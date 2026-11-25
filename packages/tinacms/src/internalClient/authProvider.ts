@@ -8,7 +8,11 @@ import {
   isSessionCheckUnavailableError,
   SessionCheckUnavailableError,
 } from '@toolkit/core/session-expired';
-import { AUTH_TOKEN_KEY, authenticate } from '../auth/authenticate';
+import {
+  AUTH_REDIRECTING,
+  AUTH_TOKEN_KEY,
+  authenticate,
+} from '../auth/authenticate';
 import {
   canBindTokens,
   createProof,
@@ -366,6 +370,9 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
       this.identityApiUrl,
       this.frontendUrl
     );
+    if (result === AUTH_REDIRECTING) {
+      return result;
+    }
     if (result) {
       this.setToken(result);
       return result;
