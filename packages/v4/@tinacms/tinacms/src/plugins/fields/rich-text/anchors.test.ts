@@ -121,6 +121,20 @@ describe('anchor split and fold', () => {
     expect(source).not.toContain('Gone');
   });
 
+  it('writes no prop for a field left empty or cleared', () => {
+    const value = splitAnchors(
+      mdxCodec.parse('<Cta title="Old" />\n', body),
+      body
+    );
+    const edited = {
+      ...value,
+      'anchor-0': { title: 'Old', icon: undefined, link: null },
+    };
+    expect(serializeRichText(edited, mdxCodec, body)).toBe(
+      '<Cta title="Old" />\n'
+    );
+  });
+
   it('compares the folded source, so keys never make two documents differ', () => {
     const parsed = splitAnchors(mdxCodec.parse(MDX, body), body);
     const rekeyed = {

@@ -82,6 +82,11 @@ export const withoutCarriedData = (node: RichTextNode): RichTextNode => {
   ) as RichTextNode;
 };
 
+// A field the editor never filled holds `undefined`, and a cleared one `null`.
+// Neither belongs in the file.
+const withoutEmpty = (data: AnchorData): AnchorData =>
+  Object.fromEntries(Object.entries(data).filter(([, value]) => value != null));
+
 /** The node with `data` folded back in, and no anchor key. */
 export const withCarriedData = (
   node: RichTextNode,
@@ -91,7 +96,11 @@ export const withCarriedData = (
   if (!kind) return node;
   const { [ANCHOR_KEY]: _key, ...rest } = withoutCarriedData(node);
   if (kind.kind === 'embed') {
-    return { ...rest, type: node.type, props: data } as RichTextNode;
+    return {
+      ...rest,
+      type: node.type,
+      props: withoutEmpty(data),
+    } as RichTextNode;
   }
   const picture = Object.fromEntries(
     PICTURE_FIELDS.filter((name) => name in data).map((name) => [
