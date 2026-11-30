@@ -248,10 +248,52 @@ export const useDraftCounts = (collection: string): DraftCounts => {
   }, [schema, unsaved, created]);
 };
 
+export interface ReferrerLookup {
+  referrers: DocumentReferrer[];
+  checked: boolean;
+}
+
+/**
+ * Lists each document once. A non-empty unsaved title wins over the saved one.
+ * Unsaved-only referrers go in path order into the provider's path-sorted list.
+ * The target is never listed.
+ */
+const mergeReferrers = (
+  target: string,
+  saved: readonly DocumentReferrer[],
+  unsaved: readonly UnsavedReferrer[]
+): DocumentReferrer[] => {
+  const edits = new Map(unsaved.map((referrer) => [referrer.path, referrer]));
+  const merged = saved.map((referrer) => ({
+    ...referrer,
+    ...edits.get(referrer.path),
+  }));
+  const known = new Set(merged.map(({ path }) => path));
+  const added = unsaved
+    .filter(({ path }) => !known.has(path))
+    .sort((a, b) => (a.path < b.path ? -1 : 1));
+  const result: DocumentReferrer[] = [];
+  let next = 0;
+  for (const referrer of merged) {
+    for (
+      let add = added[next];
+      add !== undefined && add.path < referrer.path;
+      add = added[++next]
+    ) {
+      result.push(add);
+    }
+    result.push(referrer);
+  }
+  return [...result, ...added.slice(next)].filter(
+    ({ path }) => path !== target
+  );
+};
+
 export interface CollectionActions {
   renameDocument(from: string, to: string): Promise<RenameResult>;
   deleteDocument(path: string): Promise<void>;
-  referrersOf(path: string): Promise<DocumentReferrer[]>;
+  /** Never rejects: `checked: false` means the provider lookup failed, so only unsaved referrers are listed. */
+  referrersOf(path: string): Promise<ReferrerLookup>;
   createFolder(folder: string): Promise<FolderSummary>;
   renameFolder(from: string, to: string): Promise<RenameFolderResult>;
   deleteFolder(folder: string): Promise<{ deleted: string[] }>;
@@ -370,8 +412,23 @@ export const useCollectionActions = (collection: string): CollectionActions => {
         invalidate([path], false);
       }),
 
-    referrersOf: (path) =>
-      attempt(() => requireOperation(content.referrers)(collection, path)),
+    referrersOf: async (path) => {
+      const lookup = await attempt(() =>
+        requireOperation(content.referrers)(collection, path)
+      ).then(
+        (referrers) => ({ referrers, checked: true }),
+        () => ({ referrers: [], checked: false })
+      );
+      const unsaved = findUnsavedReferrers(
+        runtime.schema.collections,
+        readUnsavedDocuments(),
+        (reference) => reference === path
+      );
+      return {
+        referrers: mergeReferrers(path, lookup.referrers, unsaved),
+        checked: lookup.checked,
+      };
+    },
 
     createFolder: (folder) =>
       attempt(async () => {

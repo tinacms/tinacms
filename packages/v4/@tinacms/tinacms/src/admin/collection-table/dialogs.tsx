@@ -25,7 +25,10 @@ import {
   type DocumentReferrer,
 } from '../../core/content/contract';
 import { isValidFileName, isValidName, nameOf } from '../../core/content/names';
-import { UnsavedReferrersError } from '../../editor/collection-documents';
+import {
+  type ReferrerLookup,
+  UnsavedReferrersError,
+} from '../../editor/collection-documents';
 import { formatAdminRoute } from '../routing';
 
 const GENERIC_FAILURE = 'Something went wrong. Please try again.';
@@ -260,17 +263,21 @@ interface DeleteDialogProps {
 
 type ReferrerState =
   | { status: 'checking' }
-  | { status: 'failed' }
-  | { status: 'ready'; referrers: DocumentReferrer[] };
+  | ({ status: 'ready' } & ReferrerLookup);
 
 function ReferrerNote({ state }: { state: ReferrerState }) {
   if (state.status === 'checking') {
     return <p className='m-0'>Checking which documents link to it…</p>;
   }
-  if (state.status === 'failed') {
-    return <p className='m-0'>Links to it could not be checked.</p>;
+  const { referrers, checked } = state;
+  if (!checked) {
+    return (
+      <div className='flex flex-col gap-1'>
+        <p className='m-0'>Links to it could not be checked.</p>
+        {referrers.length > 0 ? <DocumentList referrers={referrers} /> : null}
+      </div>
+    );
   }
-  const { referrers } = state;
   if (referrers.length === 0) {
     return <p className='m-0'>No other document links to it.</p>;
   }
@@ -292,7 +299,7 @@ function ReferrerNote({ state }: { state: ReferrerState }) {
 interface DeleteDocumentBodyProps {
   path: string;
   hasDraft: boolean;
-  referrersOf: (path: string) => Promise<DocumentReferrer[]>;
+  referrersOf: (path: string) => Promise<ReferrerLookup>;
   deleteDocument: (path: string) => Promise<void>;
   /** Called when the row should leave without a delete, because someone deleted the document already. */
   onGone: () => void;
@@ -317,14 +324,9 @@ function DeleteDocumentBody({
 
   useEffect(() => {
     let current = true;
-    lookup
-      .current(path)
-      .then((referrers) => {
-        if (current) setState({ status: 'ready', referrers });
-      })
-      .catch(() => {
-        if (current) setState({ status: 'failed' });
-      });
+    lookup.current(path).then((lookup) => {
+      if (current) setState({ status: 'ready', ...lookup });
+    });
     return () => {
       current = false;
     };

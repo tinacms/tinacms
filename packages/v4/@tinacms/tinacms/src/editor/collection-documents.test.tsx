@@ -8,6 +8,7 @@ import {
   type ContentProvider,
   ContentError,
   type DocumentEntry,
+  type DocumentReferrer,
 } from '../core/content/contract';
 import type { FieldRegistry } from '../core/field/registry';
 import type { TinaStoreState } from '../core/plugin';
@@ -774,6 +775,103 @@ describe('rename guards', () => {
       actions.current.renameDocument(target, 'content/posts/b.mdx')
     );
     expect(queryClient.getQueryState(pageList)?.isInvalidated).toBe(false);
+  });
+});
+
+describe('referrersOf', () => {
+  const target = 'content/posts/a.mdx';
+  const page = 'content/pages/p.mdx';
+  const savedPage = { collection: 'page', path: page, title: 'Saved page' };
+  const lookupWith = (content: ContentProvider) => {
+    const { wrapper } = setup(content, { collections: [LINKING_POST, PAGE] });
+    const { result } = renderHook(() => useCollectionActions('post'), {
+      wrapper,
+    });
+    return (path = target) => act(() => result.current.referrersOf(path));
+  };
+  const savedReferrers = (...referrers: DocumentReferrer[]) =>
+    provider({ referrers: vi.fn(async () => referrers) });
+  const editPage = (
+    path: string,
+    { title, related }: { title: string; related: string }
+  ) => {
+    const id = toFormId(path);
+    const store = readFormStore();
+    store.registerForm(id, toFormValues({ title: 'Saved page' }));
+    store.setFieldValue(id, 'title' as never, title);
+    store.setFieldValue(id, 'related' as never, related);
+  };
+
+  it('lists an unsaved document that adds a reference to the target', async () => {
+    const referrersOf = lookupWith(savedReferrers());
+    editPage(page, { title: 'Draft page', related: target });
+    expect(await referrersOf()).toEqual({
+      checked: true,
+      referrers: [{ collection: 'page', path: page, title: 'Draft page' }],
+    });
+  });
+
+  it('lists a saved and unsaved referrer once, under its unsaved title, sorted by path', async () => {
+    const referrersOf = lookupWith(
+      savedReferrers(savedPage, {
+        collection: 'page',
+        path: 'content/pages/z.mdx',
+      })
+    );
+    editPage(page, { title: 'Draft page', related: target });
+    editPage('content/pages/b.mdx', { title: 'B', related: target });
+    expect(await referrersOf()).toEqual({
+      checked: true,
+      referrers: [
+        { collection: 'page', path: 'content/pages/b.mdx', title: 'B' },
+        { collection: 'page', path: page, title: 'Draft page' },
+        { collection: 'page', path: 'content/pages/z.mdx' },
+      ],
+    });
+  });
+
+  it('keeps the saved title when the unsaved title is empty', async () => {
+    const referrersOf = lookupWith(savedReferrers(savedPage));
+    editPage(page, { title: '', related: target });
+    expect((await referrersOf()).referrers).toEqual([savedPage]);
+  });
+
+  it('still lists a saved referrer whose unsaved edit removed the reference', async () => {
+    const referrersOf = lookupWith(savedReferrers(savedPage));
+    editPage(page, { title: 'Draft page', related: 'content/posts/other.mdx' });
+    expect((await referrersOf()).referrers).toEqual([savedPage]);
+  });
+
+  it('stops listing an unsaved referrer after its edits are discarded', async () => {
+    const referrersOf = lookupWith(savedReferrers());
+    editPage(page, { title: 'Draft page', related: target });
+    expect((await referrersOf()).referrers).toHaveLength(1);
+    act(() => readFormStore().discardEdits(toFormId(page)));
+    expect((await referrersOf()).referrers).toEqual([]);
+  });
+
+  it('never lists the target, even when its own unsaved copy references it', async () => {
+    const referrersOf = lookupWith(savedReferrers());
+    const id = toFormId(target);
+    readFormStore().registerForm(id, toFormValues({ title: 'A' }));
+    readFormStore().setFieldValue(id, 'related' as never, target);
+    expect(await referrersOf()).toEqual({ checked: true, referrers: [] });
+  });
+
+  it('resolves unchecked with the unsaved referrers when the lookup fails', async () => {
+    const referrersOf = lookupWith(
+      provider({
+        referrers: vi.fn(async () => {
+          throw new ContentError('network');
+        }),
+      })
+    );
+    expect(await referrersOf()).toEqual({ checked: false, referrers: [] });
+    editPage(page, { title: 'Draft page', related: target });
+    expect(await referrersOf()).toEqual({
+      checked: false,
+      referrers: [{ collection: 'page', path: page, title: 'Draft page' }],
+    });
   });
 });
 
