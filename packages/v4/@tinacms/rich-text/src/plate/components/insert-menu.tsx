@@ -1,8 +1,10 @@
+import type { TRange } from '@udecode/plate';
 import { useEditorRef } from '@udecode/plate/react';
-import { Workflow } from 'lucide-react';
 import React from 'react';
-import { useMenuCloseFocus } from './use-menu-close-focus';
+import { useEditorContext } from '../editor-context';
+import { insertPicture } from '../plugins/anchors/anchor-transforms';
 import { insertMDX } from '../plugins/create-mdx-plugins';
+import { useMenuCloseFocus } from './use-menu-close-focus';
 import type { InsertTool } from '../toolbar/toolbar-layout';
 import { useToolbarContext } from '../toolbar/toolbar-provider';
 import { insertCodeBlock } from './plate-ui/code-block-toolbar-button';
@@ -34,8 +36,10 @@ export function InsertMenu({
   disabled?: boolean;
 }) {
   const { templates } = useToolbarContext();
+  const { requestImage } = useEditorContext();
   const editor = useEditorRef();
   const { open, onOpenChange } = useOpenState();
+  const savedSelection = React.useRef<TRange | null>(null);
   const closeFocus = useMenuCloseFocus();
   const { isBlocked } = useToolBlocked();
   const [filterText, setFilterText] = React.useState('');
@@ -55,7 +59,8 @@ export function InsertMenu({
       modal={false}
       open={open}
       onOpenChange={(next) => {
-        if (!next) setFilterText('');
+        if (next) savedSelection.current = editor.selection;
+        else setFilterText('');
         onOpenChange(next);
       }}
     >
@@ -82,6 +87,11 @@ export function InsertMenu({
             onKeyDown={(event) => event.stopPropagation()}
           />
         ) : null}
+        {hasTemplates && visibleTemplates.length === 0 ? (
+          <div className='px-2.5 py-2 text-sm text-muted-foreground'>
+            No templates match
+          </div>
+        ) : null}
         {visibleTemplates.map((template) => (
           <DropdownMenuItem
             key={template.name}
@@ -95,7 +105,14 @@ export function InsertMenu({
           switch (key) {
             case 'image':
               return (
-                <DropdownMenuItem key={key} disabled>
+                <DropdownMenuItem
+                  key={key}
+                  disabled={!requestImage || isBlocked(key)}
+                  onSelect={() => {
+                    const at = savedSelection.current;
+                    requestImage?.((url) => insertPicture(editor, url, at));
+                  }}
+                >
                   <MenuIcon>
                     <Icons.image />
                   </MenuIcon>

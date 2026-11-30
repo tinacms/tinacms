@@ -1,7 +1,19 @@
 export {
+  ANCHOR_KEY,
+  type AnchorData,
+  type AnchorKind,
+  anchorKeyOf,
+  anchorKindOf,
+  carriedDataOf,
+  EMBED_BLOCK_TYPE,
+  EMBED_INLINE_TYPE,
   EMPTY_RICH_TEXT,
+  PICTURE_FIELDS,
+  PICTURE_TYPE,
   type RichTextNode,
   type RichTextValue,
+  withCarriedData,
+  withoutCarriedData,
 } from './value';
 export {
   buildErrorMessage,

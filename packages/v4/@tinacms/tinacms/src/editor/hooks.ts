@@ -139,6 +139,12 @@ export function useMediaSlice(): MediaSlice {
   return slice;
 }
 
+/** The media capability, or null when no media plugin is mounted. */
+export function useOptionalMediaSlice(): MediaSlice | null {
+  const slice = useTinaStore((state) => state.media);
+  return slice && isMediaSlice(slice) ? slice : null;
+}
+
 export function useOptionalAuthSlice(): AuthSlice | null {
   const runtime = use(TinaRuntimeContext);
   invariant(

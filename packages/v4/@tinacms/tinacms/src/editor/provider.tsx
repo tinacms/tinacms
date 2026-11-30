@@ -378,7 +378,8 @@ const notifyWatchedFieldChange = (
   path: string,
   collection: CollectionSchema,
   trigger: (names: string[]) => Promise<boolean>,
-  revalidate: () => void
+  revalidate: () => void,
+  registry: ReturnType<typeof createFieldRegistry>
 ) => {
   // A refusal judged the whole document, so any change to the values ends
   // every held server message. A list action has already moved the form's
@@ -393,7 +394,9 @@ const notifyWatchedFieldChange = (
   const dependents = addressesWithValidators(
     collection.fields,
     values,
-    SELF_CONTAINED_VALIDATORS
+    SELF_CONTAINED_VALIDATORS,
+    '',
+    registry
   );
   if (dependents.length > 0) void trigger(dependents);
 };
@@ -505,7 +508,8 @@ function useFormMethodSubscriptions(
   path: string,
   collection: CollectionSchema,
   formHooks: ReturnType<typeof resolveFormHooks>,
-  methods: ReturnType<typeof useForm<TinaDocument>>
+  methods: ReturnType<typeof useForm<TinaDocument>>,
+  registry: ReturnType<typeof createFieldRegistry>
 ) {
   useEffect(() => {
     const unsubscribe = methods.subscribe({
@@ -534,11 +538,12 @@ function useFormMethodSubscriptions(
         () => {
           methods.clearErrors();
           void methods.trigger();
-        }
+        },
+        registry
       )
     );
     return () => unsubscribe();
-  }, [methods, collection, formHooks, formId, path]);
+  }, [methods, collection, formHooks, formId, path, registry]);
 }
 
 export interface FormProviderProps {
@@ -643,7 +648,14 @@ export function FormProvider({
     ]
   );
 
-  useFormMethodSubscriptions(formId, path, collection, formHooks, methods);
+  useFormMethodSubscriptions(
+    formId,
+    path,
+    collection,
+    formHooks,
+    methods,
+    registry
+  );
 
   useEffect(
     () =>
@@ -674,7 +686,13 @@ export function FormProvider({
           }
         },
         blockOnErrors: () =>
-          blockOnFormErrors(formId, view, collection, methods.getValues),
+          blockOnFormErrors(
+            formId,
+            view,
+            collection,
+            methods.getValues,
+            registry
+          ),
         reseedFields,
         resetReveal: () => view.getState().resetReveal(),
       }),
@@ -688,7 +706,7 @@ export function FormProvider({
     store.clearRevealOnOpen(formId);
     // A refusal that Save All left on this form blocks Save here as it did on an open form.
     if (Object.keys(heldServerErrors(formId, methods.getValues())).length > 0) {
-      blockOnFormErrors(formId, view, collection, methods.getValues);
+      blockOnFormErrors(formId, view, collection, methods.getValues, registry);
     }
   }, [formId, view, methods, collection]);
   useEffect(() => {

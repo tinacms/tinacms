@@ -19,9 +19,23 @@ const empty: RichTextValue = {
 const callout = {
   type: 'mdxJsxFlowElement',
   name: 'Callout',
-  props: { text: 'Mind the gap' },
+  anchor: 'anchor-0',
   children: [{ type: 'text', text: '' }],
 };
+
+const calloutData = { text: 'Mind the gap' };
+
+const withCallout: RichTextValue = {
+  type: 'root',
+  children: [paragraph('Before'), callout],
+  'anchor-0': calloutData,
+};
+
+const anchorsOf = (errorCount: number) => ({
+  anchorInfo: (key: string) =>
+    key === 'anchor-0' ? { data: calloutData, errorCount } : undefined,
+  reservedKeys: () => new Set(['anchor-0']),
+});
 
 const field = {
   templates: [
@@ -116,17 +130,19 @@ export const richTextFieldStates = [
   { name: 'read-only', props: { ...base, readOnly: true } },
   {
     name: 'with an embed',
-    props: {
-      ...base,
-      value: { type: 'root', children: [paragraph('Before'), callout] },
-    },
+    props: { ...base, value: withCallout, anchors: anchorsOf(0) },
+  },
+  {
+    name: 'with an invalid embed',
+    props: { ...base, value: withCallout, anchors: anchorsOf(2) },
   },
   {
     name: 'read-only with an embed',
     props: {
       ...base,
       readOnly: true,
-      value: { type: 'root', children: [paragraph('Before'), callout] },
+      value: withCallout,
+      anchors: anchorsOf(0),
     },
   },
   { name: 'body', props: { ...base, body: true } },

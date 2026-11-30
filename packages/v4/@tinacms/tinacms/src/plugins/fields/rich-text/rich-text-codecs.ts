@@ -4,6 +4,7 @@ import {
   type FieldSchema,
   formatForPath,
 } from '../../../core/schema/types';
+import { entryKeysOf, foldAnchors } from './anchors';
 import { markdownCodec } from './markdown.codec';
 import { mdxCodec } from './mdx.codec';
 import {
@@ -33,27 +34,39 @@ export const codecFor = (
   return codecsByFormat[format] ?? mdxCodec;
 };
 
-const sourceOfValue = new WeakMap<
-  RichTextValue,
-  { codec: RichTextCodec; node: FieldSchema; source: string }
+// Keyed by the tree: a write into an anchor's entry keeps the tree, so the
+// cached source also records the entries it read.
+const sourceOfTree = new WeakMap<
+  object,
+  { codec: RichTextCodec; node: FieldSchema; entries: string; source: string }
 >();
 
-const sourceOf = (
+const entriesOf = (value: RichTextValue): string =>
+  JSON.stringify(entryKeysOf(value).map((key) => [key, value[key]]));
+
+/** The source the codec writes for a value, with each anchor's data folded back in. */
+export const serializeRichText = (
   value: RichTextValue,
   codec: RichTextCodec,
   node: FieldSchema
 ): string => {
-  const cached = sourceOfValue.get(value);
-  if (cached && cached.codec === codec && cached.node === node) {
+  const entries = entriesOf(value);
+  const cached = sourceOfTree.get(value.children);
+  if (
+    cached &&
+    cached.codec === codec &&
+    cached.node === node &&
+    cached.entries === entries
+  ) {
     return cached.source;
   }
   let source: string;
   try {
-    source = codec.serialize(value, node);
+    source = codec.serialize(foldAnchors(value, node), node);
   } catch (cause) {
     throw new RichTextSerializeError(cause);
   }
-  sourceOfValue.set(value, { codec, node, source });
+  sourceOfTree.set(value.children, { codec, node, entries, source });
   return source;
 };
 
@@ -67,7 +80,9 @@ export const writesSameSource = (
   if (!isRichTextValue(a) || !isRichTextValue(b)) return false;
   const codec = codecFor(node, context);
   try {
-    return sourceOf(a, codec, node) === sourceOf(b, codec, node);
+    return (
+      serializeRichText(a, codec, node) === serializeRichText(b, codec, node)
+    );
   } catch (cause) {
     if (cause instanceof RichTextSerializeError) return false;
     throw cause;

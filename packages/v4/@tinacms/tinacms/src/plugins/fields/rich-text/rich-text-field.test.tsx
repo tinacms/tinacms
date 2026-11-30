@@ -117,7 +117,7 @@ describe('RichTextField templates through the node argument', () => {
   };
   const SOURCE = 'Before.\n\n<Callout text="hi" />\n\nAfter.\n';
 
-  it('parses a configured embed into an element carrying its props', async () => {
+  it('parses a configured embed into an anchor whose props sit in its entry', async () => {
     const registry = await resolveRegistry();
     const parsed = ingestDocument({ body: SOURCE }, withTemplates.fields, {
       registry,
@@ -125,8 +125,10 @@ describe('RichTextField templates through the node argument', () => {
     expect(parsed.children[1]).toMatchObject({
       type: 'mdxJsxFlowElement',
       name: 'Callout',
-      props: { text: 'hi' },
+      anchor: 'anchor-0',
     });
+    expect(parsed.children[1]).not.toHaveProperty('props');
+    expect(parsed['anchor-0']).toEqual({ text: 'hi' });
   });
 
   it('round-trips the embed back to its original source', async () => {

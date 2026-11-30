@@ -1,269 +1,138 @@
-import { ElementApi } from '@udecode/plate';
-import {
-  ParagraphPlugin,
-  PlateEditor,
-  useReadOnly,
-  useSelected,
-} from '@udecode/plate/react';
+import { Badge } from '@tinacms/ui/components/badge';
+import { Icon } from '@tinacms/ui/components/icon';
+import { cn } from '@tinacms/ui/lib/utils';
+import { type PlateElementProps, useEditorRef } from '@udecode/plate/react';
 import React from 'react';
-import { ELEMENT_MDX_INLINE } from '.';
-import { EllipsisIcon } from '../../components/plate-ui/icons';
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '../../components/plate-ui/popover';
-import { useTemplates } from '../../editor-context';
-import { useEmbedHandles, useHotkey } from '../../hooks/embed-hooks';
-import { NestedForm } from '../../nested-form';
-import { classNames } from '../ui/helpers';
+import { type AnchorData, anchorKeyOf, anchorKindOf } from '../../../value';
+import { useEditorContext } from '../../editor-context';
+import type { MdxTemplate } from '../../types';
+import { anchorDataOf } from '../anchors/anchor-state';
+import { AnchorBar, anchorLook, useAnchorCard } from '../anchors/anchor-ui';
 
-const Wrapper = ({ inline, children }) => {
-  const Component = inline ? 'span' : 'div';
-  return (
-    <Component
-      contentEditable={false}
-      style={{ userSelect: 'none' }}
-      className='relative'
-    >
-      {children}
-    </Component>
-  );
+const SUMMARY_TYPES = new Set(['string', 'number']);
+
+/** The value of the template's first field, when it is text or a number. */
+const summaryOf = (template: MdxTemplate, data: AnchorData | undefined) => {
+  const first = template.fields[0];
+  if (!first || !SUMMARY_TYPES.has(first.type ?? 'string')) return undefined;
+  const value = data?.[first.name];
+  if (typeof value === 'number') return String(value);
+  if (typeof value === 'string' && value.trim() !== '') return value;
+  return undefined;
 };
 
-interface InlineEmbedProps {
-  attributes: any;
-  children: any;
-  element: any;
-  onChange?: (value: any) => void;
-  editor: PlateEditor;
-}
+const errorWords = (count: number) =>
+  count === 1 ? '1 error' : `${count} errors`;
 
-export const InlineEmbed = ({
+/** A block embed as a card across the field, or an inline embed as a chip in its line. */
+export const EmbedElement = ({
   attributes,
   children,
   element,
-  onChange,
-  editor,
-}: InlineEmbedProps) => {
-  const selected = useSelected();
-  const { templates, fieldName, embedEditAvailable } = useTemplates();
-  const { handleClose, handleRemove, handleSelect, isExpanded } =
-    useEmbedHandles(editor, element, fieldName);
-  useHotkey('enter', () => {
-    editor.tf.insertNodes([
-      { type: ParagraphPlugin.key, children: [{ text: '' }] },
-    ]);
+}: PlateElementProps) => {
+  const editor = useEditorRef();
+  const { templates, anchorInfo } = useEditorContext();
+  const kind = anchorKindOf(element);
+  const templateName = kind?.kind === 'embed' ? kind.template : '';
+  const inline = kind?.kind === 'embed' && kind.inline;
+  const template = templates.find((item) => item.name === templateName);
+  const anchor = useAnchorCard(element, template !== undefined);
+  const key = anchorKeyOf(element);
+  const info = key ? anchorInfo?.(key) : undefined;
+  const data = info?.data ?? anchorDataOf(editor, key);
+  const errors =
+    anchor.readOnly || anchor.disabled ? 0 : (info?.errorCount ?? 0);
+
+  const label = template
+    ? template.label || template.name
+    : `Unknown embed ${templateName}`;
+  const summary = template ? summaryOf(template, data) : undefined;
+  const name = template ? `${label} embed` : label;
+  const accessibleName = [name, summary, errors > 0 ? errorWords(errors) : '']
+    .filter(Boolean)
+    .join(', ');
+  const look = anchorLook({
+    readOnly: anchor.readOnly,
+    selected: anchor.selected,
+    invalid: errors > 0,
   });
-  useHotkey('space', () => {
-    editor.tf.insertNodes([{ text: ' ' }], {
-      match: (n) => {
-        if (ElementApi.isElement(n) && n.type === ELEMENT_MDX_INLINE) {
-          return true;
-        }
-      },
-      select: true,
-    });
-  });
-
-  const activeTemplate = templates.find(
-    (template) => template.name === element.name
-  );
-
-  const formProps = {
-    activeTemplate,
-    element,
-    editor,
-    onChange,
-    onClose: handleClose,
-  };
-
-  if (!activeTemplate) {
-    return null;
-  }
-
-  const label = getLabel(activeTemplate, formProps);
-  return (
-    <span {...attributes}>
-      {children}
-      <Wrapper inline={true}>
-        <span
-          style={{ margin: '0 0.5px' }}
-          className='relative inline-flex shadow-sm rounded-sm leading-none'
-        >
-          {selected ? (
-            <span className='absolute inset-0 ring-2 ring-blue-100 ring-inset rounded-sm z-10 pointer-events-none' />
-          ) : null}
-          <span
-            style={{ fontWeight: 'inherit', maxWidth: '275px' }}
-            className='truncate cursor-pointer relative inline-flex items-center justify-start px-2 py-0.5 rounded-l-sm border border-gray-200 bg-white  hover:bg-gray-50 focus:z-10 focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500'
-            onMouseDown={handleSelect}
-          >
-            {label}
-          </span>
-          <DotMenu
-            onOpen={handleSelect}
-            onRemove={handleRemove}
-            showEdit={embedEditAvailable ?? false}
-          />
-        </span>
-        {isExpanded ? <EmbedNestedForm {...formProps} /> : null}
-      </Wrapper>
-    </span>
-  );
-};
-
-export const BlockEmbed = ({
-  attributes,
-  children,
-  element,
-  editor,
-  onChange,
-}) => {
-  const selected = useSelected();
-  const { templates, fieldName, embedEditAvailable } = useTemplates();
-  const { handleClose, handleRemove, handleSelect, isExpanded } =
-    useEmbedHandles(editor, element, fieldName);
-
-  useHotkey('enter', () => {
-    editor.tf.insertNodes([
-      { type: ParagraphPlugin.key, children: [{ text: '' }] },
-    ]);
-  });
-
-  const activeTemplate = templates.find(
-    (template) => template.name === element.name
-  );
-
-  const formProps = {
-    activeTemplate,
-    element,
-    editor,
-    onChange,
-    onClose: handleClose,
-  };
-
-  if (!activeTemplate) {
-    return null;
-  }
-
-  const label = getLabel(activeTemplate, formProps);
-  return (
-    <div {...attributes} className='w-full my-2'>
-      {children}
-      <Wrapper inline={false}>
-        <span className='relative w-full inline-flex shadow-sm rounded-sm'>
-          {selected ? (
-            <span className='absolute inset-0 ring-2 ring-blue-100 ring-inset rounded-sm z-10 pointer-events-none' />
-          ) : null}
-          <span
-            onMouseDown={handleSelect}
-            className='truncate cursor-pointer w-full relative inline-flex items-center justify-start px-4 py-2 rounded-l-sm border border-gray-200 bg-white text-sm font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500'
-          >
-            {label}
-          </span>
-          <DotMenu
-            onOpen={handleSelect}
-            onRemove={handleRemove}
-            showEdit={embedEditAvailable ?? false}
-          />
-        </span>
-        {isExpanded ? <EmbedNestedForm {...formProps} /> : null}
-      </Wrapper>
-    </div>
-  );
-};
-
-const getLabel = (activeTemplate, formProps) => {
-  const titleField = activeTemplate.fields.find((field) => field.isTitle);
-  let label = activeTemplate.label || activeTemplate.name;
-  if (titleField) {
-    const titleValue = formProps.element.props[titleField.name];
-    if (titleValue) {
-      label = `${label}: ${titleValue}`;
-    }
-  }
-
-  return label;
-};
-
-const EmbedNestedForm = ({
-  editor,
-  element,
-  activeTemplate,
-  onClose,
-  onChange,
-}) => {
-  const path = editor.findPath(element);
-  const id = [...path, activeTemplate.name].join('.');
-  return (
-    <NestedForm
-      id={id}
-      label={activeTemplate.label}
-      fields={activeTemplate.fields}
-      initialValues={element.props}
-      onChange={onChange}
-      onClose={onClose}
+  const chevron = anchor.open ? (
+    <Icon
+      glyph='chevron-right'
+      size={inline ? 14 : 16}
+      className='flex-none text-muted-foreground'
     />
-  );
-};
+  ) : null;
+  const count =
+    errors > 0 ? <Badge kind='count' of='errors' count={errors} /> : null;
+  const bar = anchor.showBar ? (
+    <AnchorBar
+      card={anchor.card}
+      label={label}
+      name={template ? label : name}
+      onEdit={anchor.open}
+      onRemove={anchor.remove}
+    />
+  ) : null;
 
-const DotMenu = ({
-  onOpen,
-  onRemove,
-  showEdit,
-}: {
-  onOpen: () => void;
-  onRemove: () => void;
-  showEdit: boolean;
-}) => {
-  const readOnly = useReadOnly();
-  if (readOnly) return null;
-  return (
-    <Popover>
-      <span className='-ml-px relative block'>
-        <PopoverTrigger asChild>
-          <span
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={(e) => e.stopPropagation()}
-            className='cursor-pointer h-full relative inline-flex items-center px-1 py-0.5 rounded-r-sm border border-gray-200 bg-white text-gray-500 hover:bg-gray-50 focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500'
-          >
-            <EllipsisIcon title='Open options' />
-          </span>
-        </PopoverTrigger>
-      </span>
-      <PopoverContent
-        align='end'
-        sideOffset={8}
-        onOpenAutoFocus={(e) => e.preventDefault()}
-        onCloseAutoFocus={(e) => e.preventDefault()}
-        className='w-auto p-0 border-0 rounded-sm shadow-lg bg-white ring-1 ring-black ring-opacity-5'
-      >
-        <div className='py-1'>
-          {showEdit ? (
-            <span
-              onClick={onOpen}
-              className={classNames(
-                'cursor-pointer text-left w-full block px-4 py-2 text-sm hover:bg-gray-100 hover:text-gray-900'
-              )}
-            >
-              Edit
-            </span>
-          ) : null}
+  if (inline) {
+    return (
+      <span {...attributes}>
+        {children}
+        <span
+          contentEditable={false}
+          className='relative inline-flex max-w-full select-none align-middle'
+        >
           <button
-            type='button'
-            onMouseDown={(e) => {
-              e.preventDefault();
-              onRemove();
-            }}
-            className={classNames(
-              'cursor-pointer text-left w-full block px-4 py-2 text-sm hover:bg-gray-100 hover:text-gray-900'
+            {...anchor.cardProps}
+            aria-label={accessibleName}
+            data-slot='rich-text-embed'
+            className={cn(
+              'relative inline-flex h-5.5 max-w-full items-center gap-1 rounded-xs border px-1.5 align-middle font-sans text-sm leading-none text-foreground',
+              look
             )}
           >
-            Remove
+            <span className='flex-none font-medium'>{label}</span>
+            {summary ? (
+              <span className='min-w-0 truncate text-muted-foreground'>
+                {summary}
+              </span>
+            ) : null}
+            {count}
+            {chevron}
           </button>
-        </div>
-      </PopoverContent>
-    </Popover>
+          {bar}
+        </span>
+      </span>
+    );
+  }
+
+  return (
+    <div {...attributes} className='my-2'>
+      {children}
+      <div contentEditable={false} className='relative select-none'>
+        <button
+          {...anchor.cardProps}
+          aria-label={accessibleName}
+          data-slot='rich-text-embed'
+          className={cn(
+            'relative box-border flex min-h-8 w-full min-w-0 items-center gap-2 rounded-sm border py-1 pr-1 pl-2.5 text-left font-sans text-foreground',
+            look
+          )}
+        >
+          <span className='flex-none text-sm leading-4.5 font-medium'>
+            {label}
+          </span>
+          <span className='min-w-0 flex-1 truncate text-sm leading-4.5 text-muted-foreground'>
+            {summary}
+          </span>
+          {count}
+          <span className='flex h-6 w-7 flex-none items-center justify-center'>
+            {chevron}
+          </span>
+        </button>
+        {bar}
+      </div>
+    </div>
   );
 };

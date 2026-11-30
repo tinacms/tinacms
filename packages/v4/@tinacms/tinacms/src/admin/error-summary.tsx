@@ -20,6 +20,7 @@ import { FormScopeContext } from '../editor/context';
 import { blockOnFormErrors } from '../editor/block-errors';
 import { inDocumentOrder } from '../editor/field-errors';
 import { fieldsAlong, REMOVED } from '../editor/form-view-state';
+import { useFieldRegistry } from '../editor/hooks';
 import { readPinned, writePinned } from '../editor/pane-pin';
 import { useFormErrors, useFormStore } from '../form/form-store';
 
@@ -43,28 +44,33 @@ function useErrorRows(): Row[] {
   const scope = useScope();
   const { getValues } = useFormContext();
   const errors = useFormErrors(scope.formId);
+  const registry = useFieldRegistry();
   const blocked = useStore(scope.view, (state) => state.errorSummary.blocked);
   return useMemo(() => {
     const live = blocked.filter((entry) => !entry.address.endsWith(REMOVED));
-    return inDocumentOrder(live, scope.collection.fields, getValues).map(
-      (entry) => {
-        const steps = fieldsAlong(
-          entry.address,
-          scope.collection.fields,
-          getValues
-        );
-        const field = steps.at(-1);
-        const message = errors[toFieldAddress(entry.address)]?.[0];
-        return {
-          id: entry.key,
-          address: entry.address,
-          label: field?.label ?? entry.address,
-          trail: steps.slice(0, -1).map((step) => step.label),
-          message: message?.trim() || 'Check this field.',
-        };
-      }
-    );
-  }, [blocked, errors, scope.collection.fields, getValues]);
+    return inDocumentOrder(
+      live,
+      scope.collection.fields,
+      getValues,
+      registry
+    ).map((entry) => {
+      const steps = fieldsAlong(
+        entry.address,
+        scope.collection.fields,
+        getValues,
+        registry
+      );
+      const field = steps.at(-1);
+      const message = errors[toFieldAddress(entry.address)]?.[0];
+      return {
+        id: entry.key,
+        address: entry.address,
+        label: field?.label ?? entry.address,
+        trail: steps.slice(0, -1).map((step) => step.label),
+        message: message?.trim() || 'Check this field.',
+      };
+    });
+  }, [blocked, errors, scope.collection.fields, getValues, registry]);
 }
 
 function useGoTo() {
@@ -87,12 +93,19 @@ export function useErrorSummary() {
   const scope = useScope();
   const { getValues } = useFormContext();
   const rows = useErrorRows();
+  const registry = useFieldRegistry();
   const goTo = useGoTo();
   const summary = useStore(scope.view, (state) => state.errorSummary);
   const blocked = summary.blocked.length > 0;
 
   const block = (): boolean =>
-    blockOnFormErrors(scope.formId, scope.view, scope.collection, getValues);
+    blockOnFormErrors(
+      scope.formId,
+      scope.view,
+      scope.collection,
+      getValues,
+      registry
+    );
 
   const resolve = () => {
     const view = scope.view.getState();
@@ -154,21 +167,33 @@ function useFollowFixes(rows: readonly Row[]) {
   const scope = useScope();
   const errors = useFormErrors(scope.formId);
   const { getValues } = useFormContext();
+  const registry = useFieldRegistry();
   const latest = useRef(rows);
   latest.current = rows;
   useEffect(() => {
+    if (scope.view.getState().errorSummary.blocked.length === 0) return;
+    // A field whose embed left the text no longer resolves: it counts as removed.
+    scope.view.getState().markRemoved((address) => {
+      const reached =
+        fieldsAlong(address, scope.collection.fields, getValues, registry).at(
+          -1
+        )?.address ?? '';
+      if (reached === address) return false;
+      const next = address.slice(reached.length).split('.').filter(Boolean)[0];
+      return next !== undefined && !/^\d+$/.test(next);
+    });
     const view = scope.view.getState();
-    if (view.errorSummary.blocked.length === 0) return;
     const { current } = view.errorSummary;
     const index = latest.current.findIndex((row) => row.id === current);
     view.fix(
       new Set(Object.keys(errors)),
       (address) =>
-        fieldsAlong(address, scope.collection.fields, getValues).at(-1)
-          ?.label ?? address,
+        fieldsAlong(address, scope.collection.fields, getValues, registry).at(
+          -1
+        )?.label ?? address,
       index >= 0 ? index : null
     );
-  }, [errors, scope, getValues]);
+  }, [errors, scope, getValues, registry]);
 }
 
 function useTuckOutside(active: boolean, tuck: () => void) {
@@ -223,6 +248,7 @@ export function DocumentErrorPane() {
 function ErrorPaneHost() {
   const scope = useScope();
   const rows = useErrorRows();
+  const registry = useFieldRegistry();
   const goTo = useGoTo();
   const summary = useStore(scope.view, (state) => state.errorSummary);
   const [pinned, setPinned] = useState(readPinned);

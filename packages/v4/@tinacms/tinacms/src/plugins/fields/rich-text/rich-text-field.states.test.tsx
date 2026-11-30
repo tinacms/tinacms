@@ -241,44 +241,41 @@ describe('rich text field states', () => {
     expect(await findEditor()).toHaveAttribute('aria-describedby', 'body-help');
   });
 
-  it('shows an embed with a menu, and no menu when read-only', async () => {
+  it('shows an embed as a card with its label and summary, and its error count', async () => {
     const live = render(
       <RichTextFieldView {...richTextFieldState('with an embed')} />
     );
-    await findEditor();
-    expect(await screen.findByText('Callout')).toBeInTheDocument();
-    expect(document.querySelector('[aria-expanded]')).not.toBeNull();
+    expect(
+      await screen.findByRole('button', {
+        name: 'Callout embed, Mind the gap',
+      })
+    ).toBeVisible();
     live.unmount();
 
     render(
-      <RichTextFieldView {...richTextFieldState('read-only with an embed')} />
+      <RichTextFieldView {...richTextFieldState('with an invalid embed')} />
     );
-    await findEditor();
-    expect(await screen.findByText('Callout')).toBeInTheDocument();
-    expect(document.querySelector('[aria-expanded]')).toBeNull();
-    expect(screen.queryByText('Remove')).toBeNull();
+    expect(
+      await screen.findByRole('button', {
+        name: 'Callout embed, Mind the gap, 2 errors',
+      })
+    ).toBeVisible();
   });
 
-  it('opens an embed from its label only when editable', async () => {
-    const onActivateEmbed = vi.fn();
-    const live = render(
-      <RichTextFieldView
-        {...richTextFieldState('with an embed')}
-        onActivateEmbed={onActivateEmbed}
-      />
-    );
-    fireEvent.mouseDown(await screen.findByText('Callout'));
-    expect(onActivateEmbed).toHaveBeenCalledTimes(1);
-    live.unmount();
-
-    onActivateEmbed.mockClear();
+  it('opens a read-only embed, with no bar to remove it', async () => {
+    const user = userEvent.setup();
+    const state = richTextFieldState('read-only with an embed');
+    const openAnchor = vi.fn();
     render(
       <RichTextFieldView
-        {...richTextFieldState('read-only with an embed')}
-        onActivateEmbed={onActivateEmbed}
+        {...state}
+        anchors={{ ...state.anchors, openAnchor }}
       />
     );
-    fireEvent.mouseDown(await screen.findByText('Callout'));
-    expect(onActivateEmbed).not.toHaveBeenCalled();
+    await user.click(
+      await screen.findByRole('button', { name: /^Callout embed/ })
+    );
+    expect(openAnchor).toHaveBeenCalledWith('anchor-0');
+    expect(screen.queryByRole('toolbar', { name: 'Callout' })).toBeNull();
   });
 });

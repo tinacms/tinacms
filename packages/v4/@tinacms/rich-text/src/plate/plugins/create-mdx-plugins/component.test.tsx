@@ -1,241 +1,367 @@
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
+  anchorNodesOf,
   bannerTemplate,
+  blockEmbed,
   blockValue,
-  ctaTemplate,
   inlineValue,
-  renderEmbedEditor,
+  paragraph,
+  renderAnchorEditor,
+  stubEditorDom,
+  words,
 } from '../../../test/embed-harness';
-import { ELEMENT_MDX_BLOCK, ELEMENT_MDX_INLINE } from '.';
+import { ANCHOR_KEY } from '../../../value';
 
-/**
- * `aria-expanded` is the one trigger attribute that both popover libraries set.
- * Every other hook (a `data-headlessui-state` attribute, a generated id) belongs
- * to one library, so a locator built on it cannot survive a port and cannot tell
- * a port that works from a port that renders nothing.
- */
-const getTrigger = (): HTMLElement => {
-  const trigger = document.querySelector('[aria-expanded]');
-  if (!(trigger instanceof HTMLElement)) {
-    throw new Error('no popover trigger in the document');
-  }
-  return trigger;
-};
+const card = (name: RegExp | string) => screen.getByRole('button', { name });
+const bar = () =>
+  screen.queryByRole('toolbar', { name: /Banner|Call to action|Unknown/ });
 
-const getEditable = (): HTMLElement => {
-  const editable = document.querySelector('[contenteditable="true"]');
-  if (!(editable instanceof HTMLElement)) {
-    throw new Error('no contentEditable in the document');
-  }
-  return editable;
-};
+stubEditorDom();
 
-/**
- * The outermost ancestor of a menu item that still excludes the trigger — the
- * panel root, wherever the popover put it. Headless UI renders the panel next
- * to the trigger; a portalled panel lands on `document.body`. Both give the
- * same element here, so a focus assertion built on it survives a port.
- */
-const getMenuPanel = (): HTMLElement => {
-  const trigger = getTrigger();
-  const item = screen.getByText('Remove');
-  let panel = item;
-  for (
-    let node = item.parentElement;
-    node !== null;
-    node = node.parentElement
-  ) {
-    if (node.contains(trigger)) {
-      break;
-    }
-    panel = node;
-  }
-  if (panel === item) {
-    throw new Error('menu item has no panel ancestor');
-  }
-  return panel;
-};
+describe('embed cards', () => {
+  it('shows a block embed as a card with its label and first field', () => {
+    renderAnchorEditor({ value: blockValue });
 
-const countEmbeds = (children: object[], type: string) =>
-  JSON.stringify(children).split(`"${type}"`).length - 1;
-
-describe('embed dot menu', () => {
-  let user: ReturnType<typeof userEvent.setup>;
-
-  beforeEach(() => {
-    user = userEvent.setup();
+    const banner = card('Banner embed, Hello');
+    expect(banner).toHaveTextContent('Banner');
+    expect(banner).toHaveTextContent('Hello');
+    expect(banner.closest('[contenteditable="false"]')?.tagName).toBe('DIV');
   });
 
-  describe('inline embed', () => {
-    it('renders the trigger as an inline span inside the contentEditable', () => {
-      renderEmbedEditor({ value: inlineValue, templates: [ctaTemplate] });
+  it('shows an inline embed as a chip made of inline boxes inside its line', () => {
+    renderAnchorEditor({ value: inlineValue });
 
-      const trigger = getTrigger();
-      const editable = getEditable();
+    const chip = card('Call to action embed, Sign up');
+    const island = chip.closest('[contenteditable="false"]');
+    expect(island?.tagName).toBe('SPAN');
+    expect(island?.closest('p, div[data-slate-node="element"]')).not.toBeNull();
+  });
 
-      expect(trigger.tagName).toBe('SPAN');
-      expect(editable.contains(trigger)).toBe(true);
+  it('shows only the label when the first field is empty or not text', () => {
+    renderAnchorEditor({
+      value: { ...blockValue, 'anchor-0': { heading: '' } },
+    });
+    expect(card('Banner embed')).toHaveTextContent(/^Banner$/);
+  });
 
-      // A void embed is an island: Slate must not treat its chrome as editable
-      // text, and a block-level box in an inline run reflows the paragraph.
-      const island = trigger.closest('[contenteditable="false"]');
-      expect(island).not.toBeNull();
-      expect(island?.tagName).toBe('SPAN');
+  it('gives no summary for a first field that is not text or a number', () => {
+    renderAnchorEditor({
+      value: { ...blockValue, 'anchor-0': { heading: true } },
+      templates: [
+        {
+          ...bannerTemplate,
+          fields: [{ name: 'heading', type: 'boolean' }],
+        },
+      ],
+    });
+    expect(card('Banner embed')).toBeInTheDocument();
+  });
 
-      // Every box the embed puts between the island and the trigger stays
-      // inline. A block-level wrapper here breaks the paragraph onto its own
-      // line. The paragraph above the island is Plate's own and is not in scope.
-      const chrome: string[] = [];
-      for (
-        let node = trigger.parentElement;
-        node !== null && node !== island;
-        node = node.parentElement
-      ) {
-        chrome.push(node.tagName);
+  it('keeps a long summary whole in the accessible name and truncates it on screen', () => {
+    const long = 'A heading that runs on well past the width of the card';
+    renderAnchorEditor({
+      value: { ...blockValue, 'anchor-0': { heading: long } },
+    });
+
+    const summary = within(card(`Banner embed, ${long}`)).getByText(long);
+    expect(summary).toHaveClass('truncate');
+  });
+
+  it('names the errors and draws a red edge and the count', () => {
+    renderAnchorEditor({ value: blockValue, errorCounts: { 'anchor-0': 2 } });
+
+    const banner = card('Banner embed, Hello, 2 errors');
+    expect(banner).toHaveClass('border-destructive');
+    expect(banner).toHaveTextContent('2');
+  });
+
+  it('says "1 error" for a single error', () => {
+    renderAnchorEditor({ value: blockValue, errorCounts: { 'anchor-0': 1 } });
+    expect(card('Banner embed, Hello, 1 error')).toBeInTheDocument();
+  });
+
+  it('shows an unknown template as "Unknown embed <name>" that does not open but still removes', async () => {
+    const user = userEvent.setup();
+    const { openAnchor, latest } = renderAnchorEditor({
+      value: {
+        type: 'root',
+        children: [paragraph(words('x')), blockEmbed('anchor-0', 'Gone')],
+        'anchor-0': { a: 1 },
+      },
+    });
+
+    const unknown = card('Unknown embed Gone');
+    await user.click(unknown);
+    await user.click(unknown);
+    expect(openAnchor).not.toHaveBeenCalled();
+
+    const toolbar = await screen.findByRole('toolbar', {
+      name: 'Unknown embed Gone',
+    });
+    expect(
+      within(toolbar).getByRole('button', { name: 'Edit Unknown embed Gone' })
+    ).toBeDisabled();
+    await user.click(
+      within(toolbar).getByRole('button', { name: 'Remove Unknown embed Gone' })
+    );
+    await waitFor(() => expect(anchorNodesOf(latest())).toHaveLength(0));
+  });
+});
+
+describe('selecting and opening', () => {
+  it('selects on the first click and shows the bar, and opens on the second', async () => {
+    const user = userEvent.setup();
+    const { openAnchor } = renderAnchorEditor({ value: blockValue });
+
+    expect(bar()).toBeNull();
+    await user.click(card(/^Banner embed/));
+    expect(openAnchor).not.toHaveBeenCalled();
+    expect(card(/^Banner embed/)).toHaveClass('border-ring');
+    const toolbar = await screen.findByRole('toolbar', { name: 'Banner' });
+    expect(
+      within(toolbar)
+        .getAllByRole('button')
+        .map((b) => b.getAttribute('aria-label'))
+    ).toEqual(['Edit Banner', 'Remove Banner']);
+
+    await user.click(card(/^Banner embed/));
+    expect(openAnchor).toHaveBeenCalledWith('anchor-0');
+  });
+
+  it('keeps the red edge while the card is selected', async () => {
+    const user = userEvent.setup();
+    renderAnchorEditor({ value: blockValue, errorCounts: { 'anchor-0': 3 } });
+
+    await user.click(card(/^Banner embed/));
+    expect(card(/^Banner embed/)).toHaveClass('border-destructive');
+  });
+
+  it('opens from Edit on the bar', async () => {
+    const user = userEvent.setup();
+    const { openAnchor } = renderAnchorEditor({ value: inlineValue });
+
+    await user.click(card(/^Call to action embed/));
+    await user.click(
+      await screen.findByRole('button', { name: 'Edit Call to action' })
+    );
+    expect(openAnchor).toHaveBeenCalledWith('anchor-0');
+  });
+
+  it('hides the bar when the caret moves off the card', async () => {
+    const user = userEvent.setup();
+    renderAnchorEditor({ value: blockValue });
+
+    await user.click(card(/^Banner embed/));
+    await screen.findByRole('toolbar', { name: 'Banner' });
+    await user.keyboard('{ArrowDown}');
+    await waitFor(() => expect(bar()).toBeNull());
+  });
+
+  it('selects on a tap without focusing the text, and opens on a second tap', async () => {
+    const user = userEvent.setup();
+    const { openAnchor } = renderAnchorEditor({ value: blockValue });
+    const tap = () =>
+      user.pointer({ keys: '[TouchA]', target: card(/^Banner embed/) });
+
+    await tap();
+    expect(
+      await screen.findByRole('toolbar', { name: 'Banner' })
+    ).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Body' })).not.toHaveFocus();
+    expect(openAnchor).not.toHaveBeenCalled();
+
+    await tap();
+    expect(openAnchor).toHaveBeenCalledWith('anchor-0');
+  });
+
+  it('hides the bar while its card is scrolled out of view', async () => {
+    const user = userEvent.setup();
+    renderAnchorEditor({ value: blockValue });
+    await user.click(card(/^Banner embed/));
+    await screen.findByRole('toolbar', { name: 'Banner' });
+
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(
+      function (this: Element) {
+        return this.matches('[data-slot="rich-text-embed"]')
+          ? new DOMRect(24, 2000, 280, 32)
+          : new DOMRect(0, 0, 1024, 768);
       }
-      expect(chrome.length).toBeGreaterThan(0);
-      expect(chrome).toEqual(chrome.map(() => 'SPAN'));
+    );
+    act(() => {
+      window.dispatchEvent(new Event('scroll'));
     });
 
-    it('shows the label from the template title field', () => {
-      renderEmbedEditor({ value: inlineValue, templates: [ctaTemplate] });
-
-      expect(screen.getByText('Call to action: Sign up')).toBeInTheDocument();
-    });
-
-    it('opens the menu when the trigger is activated, and closes it again', async () => {
-      renderEmbedEditor({ value: inlineValue, templates: [ctaTemplate] });
-
-      expect(screen.queryByText('Edit')).not.toBeInTheDocument();
-      expect(screen.queryByText('Remove')).not.toBeInTheDocument();
-      expect(getTrigger()).toHaveAttribute('aria-expanded', 'false');
-
-      await user.click(getTrigger());
-
-      expect(screen.queryByText('Edit')).not.toBeInTheDocument();
-      expect(screen.getByText('Remove')).toBeVisible();
-      expect(getTrigger()).toHaveAttribute('aria-expanded', 'true');
-
-      await user.keyboard('{Escape}');
-
-      await waitFor(() =>
-        expect(screen.queryByText('Remove')).not.toBeInTheDocument()
-      );
-      expect(screen.queryByText('Edit')).not.toBeInTheDocument();
-      expect(getTrigger()).toHaveAttribute('aria-expanded', 'false');
-    });
-
-    it('hides the Edit control while field editing is unavailable', async () => {
-      const { onActivateField } = renderEmbedEditor({
-        value: inlineValue,
-        templates: [ctaTemplate],
-      });
-
-      await user.click(getTrigger());
-
-      expect(screen.queryByText('Edit')).not.toBeInTheDocument();
-      expect(screen.getByText('Remove')).toBeVisible();
-      expect(onActivateField).not.toHaveBeenCalled();
-    });
-
-    it('deletes the embed node when Remove is chosen', async () => {
-      const { editor } = renderEmbedEditor({
-        value: inlineValue,
-        templates: [ctaTemplate],
-      });
-
-      expect(countEmbeds(editor.children, ELEMENT_MDX_INLINE)).toBe(1);
-
-      await user.click(getTrigger());
-      await user.click(screen.getByText('Remove'));
-
-      await waitFor(() =>
-        expect(countEmbeds(editor.children, ELEMENT_MDX_INLINE)).toBe(0)
-      );
-    });
-
-    /**
-     * This test measures the popover library as much as the component, and it
-     * is the weakest instrument in this file. Read the next paragraph before
-     * you treat a failure here as a regression.
-     *
-     * happy-dom drops the DOM selection when the tree mutates inside a focused
-     * contentEditable. Slate then reads a selection with a null `anchorNode` in
-     * its layout effect, and `toSlateRange` throws. `suppressThrow` does not
-     * guard that throw. A control that replaces the menu with a plain
-     * conditional `span` — no popover library, no `preventDefault` — reproduces
-     * it, so the cause is the environment, not the menu.
-     *
-     * The current menu passes because Headless UI mounts its panel in a way
-     * that happy-dom does not disturb. A different library can fail this test
-     * and still be correct in a browser. Verify a replacement in a browser.
-     */
-    it('keeps the editor selection and keyboard focus when the menu opens', async () => {
-      const { editor } = renderEmbedEditor({
-        value: inlineValue,
-        templates: [ctaTemplate],
-      });
-
-      editor.tf.focus();
-      editor.tf.select({ path: [0, 0], offset: 3 });
-      await waitFor(() => expect(editor.selection).not.toBeNull());
-      const before = JSON.stringify(editor.selection);
-
-      await user.click(getTrigger());
-
-      expect(screen.getByText('Remove')).toBeVisible();
-      expect(JSON.stringify(editor.selection)).toBe(before);
-
-      // A popover that focuses its own panel on open pulls the caret out of the
-      // editor: Slate reads the live DOM selection, so the next keystroke is
-      // lost and the embed the editor was on stops being the selected node.
-      expect(document.activeElement).not.toBeNull();
-      expect(getMenuPanel().contains(document.activeElement)).toBe(false);
-    });
+    await waitFor(() => expect(bar()).toBeNull());
   });
 
-  describe('block embed', () => {
-    it('renders the trigger inside a non-editable island', () => {
-      renderEmbedEditor({ value: blockValue, templates: [bannerTemplate] });
+  it('selects the anchor named by returnTo when it mounts', async () => {
+    renderAnchorEditor({ value: blockValue, returnTo: 'anchor-0' });
+    expect(
+      await screen.findByRole('toolbar', { name: 'Banner' })
+    ).toBeInTheDocument();
+  });
+});
 
-      const trigger = getTrigger();
+describe('keys on a selected card', () => {
+  const selectBanner = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(card(/^Banner embed/));
+    await screen.findByRole('toolbar', { name: 'Banner' });
+  };
 
-      expect(trigger.tagName).toBe('SPAN');
-      expect(getEditable().contains(trigger)).toBe(true);
-      expect(trigger.closest('[contenteditable="false"]')).not.toBeNull();
+  it('moves focus to Edit then Remove on Tab, and back to the editor on Escape', async () => {
+    const user = userEvent.setup();
+    renderAnchorEditor({ value: blockValue });
+    await selectBanner(user);
+
+    await user.keyboard('{Tab}');
+    expect(screen.getByRole('button', { name: 'Edit Banner' })).toHaveFocus();
+    await user.keyboard('{Tab}');
+    expect(screen.getByRole('button', { name: 'Remove Banner' })).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('textbox', { name: 'Body' })).toHaveFocus();
+    expect(bar()).not.toBeNull();
+  });
+
+  it('opens on Enter on the bar Edit instead of adding a paragraph', async () => {
+    const user = userEvent.setup();
+    const { openAnchor, latest } = renderAnchorEditor({ value: blockValue });
+    await selectBanner(user);
+
+    await user.keyboard('{Tab}{Enter}');
+    expect(openAnchor).toHaveBeenCalledWith('anchor-0');
+    expect(latest().children).toHaveLength(3);
+  });
+
+  it.each(['{Backspace}', '{Delete}'])(
+    'removes the card on %s',
+    async (key) => {
+      const user = userEvent.setup();
+      const { latest } = renderAnchorEditor({ value: blockValue });
+      await selectBanner(user);
+
+      await user.keyboard(key);
+      await waitFor(() => expect(anchorNodesOf(latest())).toHaveLength(0));
+      expect(latest()['anchor-0']).toEqual({ heading: 'Hello' });
+    }
+  );
+
+  it('removes the card from Remove on the bar and keeps its entry for Undo', async () => {
+    const user = userEvent.setup();
+    const { latest } = renderAnchorEditor({ value: blockValue });
+    await selectBanner(user);
+
+    await user.click(screen.getByRole('button', { name: 'Remove Banner' }));
+    await waitFor(() => expect(anchorNodesOf(latest())).toHaveLength(0));
+    expect(latest().children).toHaveLength(2);
+  });
+
+  it('adds a paragraph after a block card on Enter', async () => {
+    const user = userEvent.setup();
+    const { latest } = renderAnchorEditor({ value: blockValue });
+    await selectBanner(user);
+
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(latest().children).toHaveLength(4));
+    expect(latest().children[2]).toMatchObject({ type: 'p' });
+    expect(anchorNodesOf(latest())).toHaveLength(1);
+  });
+
+  it('adds a space after a selected inline chip on Space', async () => {
+    const user = userEvent.setup();
+    const { latest } = renderAnchorEditor({ value: inlineValue });
+    await user.click(card(/^Call to action embed/));
+    await screen.findByRole('toolbar', { name: 'Call to action' });
+
+    await user.keyboard(' ');
+    await waitFor(() =>
+      expect(JSON.stringify(latest().children)).toContain('"  after"')
+    );
+    expect(anchorNodesOf(latest())).toHaveLength(1);
+  });
+
+  it('leaves the card alone for keys typed in another field', async () => {
+    const user = userEvent.setup();
+    const { latest } = renderAnchorEditor({ value: blockValue });
+    await selectBanner(user);
+
+    await user.click(screen.getByLabelText('Title'));
+    await user.keyboard('{Backspace}{Delete}{Enter} ');
+    expect(screen.getByLabelText('Title')).toHaveValue(' ');
+    expect(anchorNodesOf(latest())).toHaveLength(1);
+    expect(latest().children).toHaveLength(3);
+  });
+
+  it('leaves a block card with Arrow Up and selects it again with Arrow Down', async () => {
+    const user = userEvent.setup();
+    renderAnchorEditor({ value: blockValue });
+    await selectBanner(user);
+
+    await user.keyboard('{ArrowUp}');
+    await waitFor(() => expect(bar()).toBeNull());
+    await user.keyboard('{ArrowDown}');
+    expect(
+      await screen.findByRole('toolbar', { name: 'Banner' })
+    ).toBeInTheDocument();
+  });
+});
+
+describe('read-only and disabled', () => {
+  it('opens a read-only card on click, with no bar, and keeps it on Backspace', async () => {
+    const user = userEvent.setup();
+    const { openAnchor, latest } = renderAnchorEditor({
+      value: blockValue,
+      readOnly: true,
+      errorCounts: { 'anchor-0': 2 },
     });
 
-    it('hides the Edit control while field editing is unavailable', async () => {
-      const { onActivateField } = renderEmbedEditor({
-        value: blockValue,
-        templates: [bannerTemplate],
-      });
+    const banner = card('Banner embed, Hello');
+    expect(banner).not.toHaveClass('border-destructive');
+    await user.click(banner);
+    expect(openAnchor).toHaveBeenCalledWith('anchor-0');
+    expect(bar()).toBeNull();
+    await user.keyboard('{Backspace}');
+    expect(latest()).toBe(blockValue);
+  });
 
-      expect(screen.queryByText('Edit')).not.toBeInTheDocument();
-
-      await user.click(getTrigger());
-
-      expect(screen.queryByText('Edit')).not.toBeInTheDocument();
-      expect(screen.getByText('Remove')).toBeVisible();
-      expect(onActivateField).not.toHaveBeenCalled();
+  it('opens a read-only card from the keyboard', async () => {
+    const user = userEvent.setup();
+    const { openAnchor } = renderAnchorEditor({
+      value: blockValue,
+      readOnly: true,
     });
 
-    it('deletes the embed node when Remove is chosen', async () => {
-      const { editor } = renderEmbedEditor({
-        value: blockValue,
-        templates: [bannerTemplate],
-      });
+    card(/^Banner embed/).focus();
+    await user.keyboard('{Enter}');
+    expect(openAnchor).toHaveBeenCalledWith('anchor-0');
+  });
 
-      expect(countEmbeds(editor.children, ELEMENT_MDX_BLOCK)).toBe(1);
+  it('keeps a disabled card closed and out of the Tab order', () => {
+    renderAnchorEditor({ value: blockValue, disabled: true });
 
-      await user.click(getTrigger());
-      await user.click(screen.getByText('Remove'));
+    const banner = card(/^Banner embed/);
+    expect(banner).toBeDisabled();
+    expect(banner).not.toHaveClass('border-destructive');
+  });
+});
 
-      await waitFor(() =>
-        expect(countEmbeds(editor.children, ELEMENT_MDX_BLOCK)).toBe(0)
-      );
-    });
+describe('Undo after a remove', () => {
+  it('brings the card back with the same key and its values, and Redo removes it again', async () => {
+    const user = userEvent.setup();
+    const { latest, editor } = renderAnchorEditor({ value: blockValue });
+    await user.click(card(/^Banner embed/));
+    await screen.findByRole('toolbar', { name: 'Banner' });
+
+    await user.keyboard('{Backspace}');
+    await waitFor(() => expect(anchorNodesOf(latest())).toHaveLength(0));
+    act(() => editor().undo());
+
+    await waitFor(() => expect(anchorNodesOf(latest())).toHaveLength(1));
+    expect(anchorNodesOf(latest())[0][ANCHOR_KEY]).toBe('anchor-0');
+    expect(card('Banner embed, Hello')).toBeInTheDocument();
+
+    act(() => editor().redo());
+    await waitFor(() => expect(anchorNodesOf(latest())).toHaveLength(0));
   });
 });

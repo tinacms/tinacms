@@ -25,11 +25,26 @@ export const fieldEqualityFor = (
   const { registry } = context;
   const declared = new Map<FieldAddress, (a: unknown, b: unknown) => boolean>();
   for (const node of fields) {
-    const isEqual = registry.get(node.type)?.isEqual;
+    const descriptor = registry.get(node.type);
+    const isEqual = descriptor?.isEqual;
+    const serialize = descriptor?.serialize;
     if (isEqual) {
       declared.set(toFieldAddress(node.name), (a, b) =>
         isEqual(a, b, node, context)
       );
+    } else if (serialize) {
+      // A compound field compares what it writes, so a field nested in it
+      // with its own equality (rich text) counts as unchanged the same way.
+      declared.set(toFieldAddress(node.name), (a, b) => {
+        try {
+          return sameValue(
+            serialize(a, node, context),
+            serialize(b, node, context)
+          );
+        } catch {
+          return false;
+        }
+      });
     }
   }
   if (declared.size === 0) return STRUCTURAL_EQUALITY;

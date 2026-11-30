@@ -1,7 +1,24 @@
 import { defineClientPlugin } from '../../../client';
 import { EMPTY_RICH_TEXT, type RichTextValue } from './rich-text-codec';
-import { codecFor, writesSameSource } from './rich-text-codecs';
-import { isRichTextEmpty, richTextSchema } from './rich-text-field.schema';
+import { joinAddress, validateFieldTree } from '../../../core/validation';
+import { isRecord } from '../../../utils/is-record';
+import {
+  PICTURE_FIELDS,
+  foldAnchors,
+  liveAnchorKeys,
+  resolveAnchor,
+  splitAnchors,
+} from './anchors';
+import {
+  codecFor,
+  serializeRichText,
+  writesSameSource,
+} from './rich-text-codecs';
+import {
+  isRichTextEmpty,
+  isRichTextValue,
+  richTextSchema,
+} from './rich-text-field.schema';
 import { RichTextField } from './rich-text-field.ui';
 
 export default defineClientPlugin({
@@ -12,15 +29,50 @@ export default defineClientPlugin({
     schema: richTextSchema,
     isEmpty: isRichTextEmpty,
     parse: (stored, node, context) =>
-      codecFor(node, context).parse(
-        typeof stored === 'string' ? stored : '',
+      splitAnchors(
+        codecFor(node, context).parse(
+          typeof stored === 'string' ? stored : '',
+          node
+        ),
         node
       ),
     serialize: (value, node, context) =>
-      codecFor(node, context).serialize(
+      serializeRichText(
         value == null ? EMPTY_RICH_TEXT : (value as RichTextValue),
+        codecFor(node, context),
         node
       ),
     isEqual: writesSameSource,
+    resolveChild: resolveAnchor,
+    toDocumentValue: (value, node) =>
+      isRichTextValue(value) ? foldAnchors(value, node) : value,
+    // ADR-009 §5: each live embed's entry validates against its template's
+    // fields. An orphan entry never blocks Save. A picture's `url` is any
+    // Markdown image URL, not only a media path, so pictures do not validate.
+    validateChildren: (value, node, address, registry, scope) => {
+      if (!isRichTextValue(value)) return {};
+      const errors: Record<string, string[]> = {};
+      for (const key of liveAnchorKeys(value)) {
+        const level = resolveAnchor(value, node, key);
+        const entry = value[key];
+        if (!level || level.fields === PICTURE_FIELDS || !isRecord(entry)) {
+          continue;
+        }
+        for (const field of level.fields) {
+          Object.assign(
+            errors,
+            validateFieldTree(
+              field,
+              registry.get(field.type),
+              entry[field.name],
+              joinAddress(joinAddress(address, key), field.name),
+              registry,
+              { ...scope, siblings: entry }
+            )
+          );
+        }
+      }
+      return errors;
+    },
   },
 });

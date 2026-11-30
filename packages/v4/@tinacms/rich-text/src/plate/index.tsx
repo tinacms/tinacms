@@ -6,9 +6,13 @@ import { Editor, EditorContainer } from './components/editor';
 import FixedToolbarButtons from './components/fixed-toolbar-buttons';
 import { FixedToolbar } from './components/plate-ui/fixed-toolbar';
 import { TooltipProvider } from './components/plate-ui/tooltip';
+import { useEditorContext } from './editor-context';
 import type { RichEditorField } from './editor-field';
 import { useCreateEditor } from './hooks/use-create-editor';
 import { helpers, normalizeLinksInCodeBlocks } from './plugins/core/common';
+import { anchorStateOf, liveKeysOf } from './plugins/anchors/anchor-state';
+import { returnToAnchor } from './plugins/anchors/anchor-transforms';
+import { AnchorFieldContext } from './plugins/anchors/anchor-ui';
 import { createEditorPlugins } from './plugins/editor-plugins';
 import { Components } from './plugins/ui/components';
 import { ToolbarProvider } from './toolbar/toolbar-provider';
@@ -75,42 +79,64 @@ export const RichEditor = ({
     value: initialValue,
     components: Components(),
   });
+  const { anchorInfo, reservedKeys, returnTo } = useEditorContext();
+  anchorStateOf(editor).host = { anchorInfo, reservedKeys };
+  const fieldState = React.useMemo(() => ({ disabled }), [disabled]);
+
+  // Slate reports a value change only when the batch's last operation edits
+  // the tree, so a transform that ends with a select would go unreported.
+  const emitted = React.useRef<unknown>(initialValue);
+
+  const [returnKey] = React.useState(returnTo);
+  React.useEffect(() => {
+    if (returnKey) returnToAnchor(editor, returnKey);
+  }, [editor, returnKey]);
 
   return (
     <div inert={disabled || undefined} aria-disabled={disabled || undefined}>
       <Plate
         editor={editor}
         readOnly={readOnly || disabled}
-        onValueChange={({ value }) => {
-          const normalized = (value as Value).map(normalizeLinksInCodeBlocks);
+        onChange={({ value }) => {
+          if (value === emitted.current) return;
+          emitted.current = value;
+          const children = (value as Value).map(normalizeLinksInCodeBlocks);
+          const { carried } = anchorStateOf(editor);
+          const entries = [...liveKeysOf(children)].flatMap((key) => {
+            const data = carried.get(key);
+            return data ? [[key, data] as const] : [];
+          });
 
           input.onChange({
+            ...Object.fromEntries(entries),
             type: 'root',
-            children: normalized,
+            children,
           });
         }}
       >
-        <EditorContainer>
-          <TooltipProvider>
-            <ToolbarProvider
-              templates={field.templates ?? []}
-              overrides={field?.overrides}
-            >
-              {readOnly ? null : (
-                <FixedToolbar layout={layout}>
-                  <FixedToolbarButtons disabled={disabled} />
-                </FixedToolbar>
-              )}
-              <Editor
-                aria-labelledby={ariaLabelledBy}
-                aria-invalid={ariaInvalid || undefined}
-                aria-describedby={ariaDescribedBy}
-                placeholder={placeholder}
-                className={layoutClass[layout]}
-              />
-            </ToolbarProvider>
-          </TooltipProvider>
-        </EditorContainer>
+        <AnchorFieldContext.Provider value={fieldState}>
+          <EditorContainer>
+            <TooltipProvider>
+              <ToolbarProvider
+                templates={field.templates ?? []}
+                overrides={field?.overrides}
+              >
+                {readOnly ? null : (
+                  <FixedToolbar layout={layout}>
+                    <FixedToolbarButtons disabled={disabled} />
+                  </FixedToolbar>
+                )}
+                <Editor
+                  aria-labelledby={ariaLabelledBy}
+                  aria-invalid={ariaInvalid || undefined}
+                  aria-describedby={ariaDescribedBy}
+                  placeholder={placeholder}
+                  className={layoutClass[layout]}
+                />
+              </ToolbarProvider>
+            </TooltipProvider>
+          </EditorContainer>
+        </AnchorFieldContext.Provider>
       </Plate>
     </div>
   );

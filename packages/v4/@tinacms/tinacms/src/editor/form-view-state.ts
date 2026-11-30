@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { createStore, type StoreApi } from 'zustand';
 import { type FieldAddress, toFieldAddress } from '../core/field/address';
 import type { FieldDescriptor } from '../core/field/contract';
+import type { FieldRegistry } from '../core/field/registry';
 import {
   fieldsetOf,
   fieldsOf,
@@ -80,6 +81,8 @@ export interface FormViewState {
   goTo: (key: string) => string | undefined;
   endDone: () => void;
   rekey: (listAddress: string, change: ListChange) => void;
+  /** Marks the listed fields that `gone` picks as removed, so the next `fix` counts them fixed. */
+  markRemoved: (gone: (address: string) => boolean) => void;
   reset: () => void;
   touched: ReadonlySet<string>;
   saveAttempted: boolean;
@@ -254,6 +257,24 @@ export const createFormViewStore = (): FormViewStore => {
               state.errorSummary.hiddenParents,
               listAddress,
               change
+            ),
+          },
+        };
+      }),
+    markRemoved: (gone) =>
+      set((state) => {
+        const { blocked } = state.errorSummary;
+        const marks = blocked.filter(
+          (entry) => !entry.address.endsWith(REMOVED) && gone(entry.address)
+        );
+        if (marks.length === 0) return state;
+        return {
+          errorSummary: {
+            ...state.errorSummary,
+            blocked: blocked.map((entry) =>
+              marks.includes(entry)
+                ? { key: entry.key, address: `${entry.address}${REMOVED}` }
+                : entry
             ),
           },
         };
@@ -468,17 +489,21 @@ export const countRevealedErrors = (
   revealedLeaves(view, errorAddresses).filter((key) => isWithin(key, address))
     .length;
 
-// Every named field and list item on the way to `address`, the field itself last.
+// Every named field and list item on the way to `address`, the field itself
+// last. A segment the fields above cannot name asks the field's descriptor to
+// resolve it (`resolveChild`), so core never names a field type.
 export const fieldsAlong = (
   address: string,
   fields: readonly FieldSchema[],
-  valueAt: (address: string) => unknown
+  valueAt: (address: string) => unknown,
+  registry?: Pick<FieldRegistry, 'get'>
 ): OpenLevel[] => {
   const along: OpenLevel[] = [];
   let siblings: readonly FieldSchema[] | undefined = fields;
   let node: FieldSchema | undefined;
   let path = '';
   for (const segment of address.split('.')) {
+    const parentPath = path;
     path = path ? `${path}.${segment}` : segment;
     if (/^\d+$/.test(segment)) {
       const item = valueAt(path);
@@ -496,8 +521,20 @@ export const fieldsAlong = (
       }
       continue;
     }
-    node = siblings?.find((field) => field.name === segment);
-    if (!node) break;
+    const named = siblings?.find((field) => field.name === segment);
+    if (!named) {
+      const resolved =
+        node && parentPath
+          ? registry
+              ?.get(node.type)
+              ?.resolveChild?.(valueAt(parentPath), node, segment)
+          : undefined;
+      if (!resolved) break;
+      along.push(itemLevel(path, resolved.label, resolved.fields));
+      siblings = resolved.fields;
+      continue;
+    }
+    node = named;
     along.push({
       address: path as FieldAddress,
       label: node.label ?? node.name,
@@ -513,9 +550,10 @@ export const fieldsAlong = (
 export const lockAbove = (
   address: string,
   fields: readonly FieldSchema[],
-  valueAt: (address: string) => unknown
+  valueAt: (address: string) => unknown,
+  registry?: Pick<FieldRegistry, 'get'>
 ): FieldLock => {
-  const above = fieldsAlong(address, fields, valueAt).filter(
+  const above = fieldsAlong(address, fields, valueAt, registry).filter(
     (step) => step.address !== address
   );
   return {
@@ -530,8 +568,9 @@ export const levelsFor = (
   address: string,
   fields: readonly FieldSchema[],
   valueAt: (address: string) => unknown,
-  drillsIn: (step: OpenLevel) => boolean
+  drillsIn: (step: OpenLevel) => boolean,
+  registry?: Pick<FieldRegistry, 'get'>
 ): OpenLevel[] =>
-  fieldsAlong(address, fields, valueAt).filter(
+  fieldsAlong(address, fields, valueAt, registry).filter(
     (step) => (step.address !== address || step.item === true) && drillsIn(step)
   );
