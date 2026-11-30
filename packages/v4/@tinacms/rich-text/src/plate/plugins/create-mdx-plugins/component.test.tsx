@@ -306,19 +306,6 @@ describe('keys on a selected card', () => {
     await waitFor(() => expect(bar()).toBeNull());
   });
 
-  it('acts on the card when the DOM caret has not moved since the card was selected', async () => {
-    const user = userEvent.setup();
-    const { latest } = renderAnchorEditor({ value: blockValue });
-    const after = screen.getByText('after').firstChild;
-    if (!after) throw new Error('no text node');
-    document.getSelection()?.collapse(after, 3);
-    await selectBanner(user);
-    document.getSelection()?.collapse(after, 3);
-
-    await user.keyboard('{Backspace}');
-    await waitFor(() => expect(anchorNodesOf(latest())).toHaveLength(0));
-  });
-
   it('leaves a block card with Arrow Up and selects it again with Arrow Down', async () => {
     const user = userEvent.setup();
     renderAnchorEditor({ value: blockValue });

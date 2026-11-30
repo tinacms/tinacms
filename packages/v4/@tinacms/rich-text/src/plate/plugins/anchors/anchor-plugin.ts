@@ -128,19 +128,10 @@ const arrowOntoAnchor = (editor: PlateEditor, event: React.KeyboardEvent) => {
 };
 
 // Slate reads a new DOM caret on a throttle. A key pressed right after a click
-// off a selected card would still act on the card, so a DOM caret that moved
-// after the card was selected wins. One that has not moved is stale.
+// off a selected card would still act on the card, so the caret the DOM holds wins.
 const adoptDomCaret = (editor: PlateEditor) => {
   const dom = editor.api.toDOMNode(editor)?.ownerDocument.getSelection();
   if (!dom || dom.rangeCount === 0) return;
-  const atSelect = anchorStateOf(editor).caretAtSelect;
-  if (
-    atSelect &&
-    atSelect.node === dom.anchorNode &&
-    atSelect.offset === dom.anchorOffset
-  ) {
-    return;
-  }
   const range = editor.api.toSlateRange(dom, {
     exactMatch: false,
     suppressThrow: true,
