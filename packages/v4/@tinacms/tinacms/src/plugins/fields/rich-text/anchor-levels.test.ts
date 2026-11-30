@@ -7,6 +7,7 @@ import { inDocumentOrder } from '../../../editor/field-errors';
 import { fieldsAlong, lockAbove } from '../../../editor/form-view-state';
 import { t } from '../../../index';
 import { required } from '../index';
+import arrayFieldPlugin from '../array/array-field.plugin';
 import imageFieldPlugin from '../image/image-field.plugin';
 import objectFieldPlugin from '../object/object-field.plugin';
 import stringFieldPlugin from '../string/string-field.plugin';
@@ -120,5 +121,49 @@ describe('the address walk through rich-text anchors', () => {
         registry
       )
     ).toEqual(['body.anchor-0.link', 'body.anchor-2.link']);
+  });
+
+  it('shows each level of rich text in a list item and inside an embed', async () => {
+    const registry = await resolveFieldPlugins([
+      stringFieldPlugin,
+      objectFieldPlugin,
+      arrayFieldPlugin,
+      richTextFieldPlugin,
+    ]);
+    const box = {
+      name: 'Box',
+      label: 'Box',
+      key: 'box',
+      fields: [
+        t.richText({ name: 'children', label: 'Inside', templates: [cta] }),
+      ],
+    };
+    const listed = [
+      t.array({
+        name: 'items',
+        label: 'Items',
+        fields: [t.richText({ name: 'text', label: 'Text', templates: [box] })],
+      }),
+    ];
+    const values = ingestDocument(
+      { items: [{ text: '<Box>\n  <Cta title="Deep" />\n</Box>\n' }] },
+      listed,
+      { registry }
+    );
+    const along = fieldsAlong(
+      'items.0.text.anchor-0.children.anchor-0.title',
+      listed,
+      (path) => get(values, path),
+      registry
+    );
+    expect(along.map((step) => step.label)).toEqual([
+      'Items',
+      'Item 1',
+      'Text',
+      'Box',
+      'Inside',
+      'Call to action',
+      'Title',
+    ]);
   });
 });

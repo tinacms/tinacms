@@ -120,6 +120,32 @@ function RemoveFirstEmbed() {
   );
 }
 
+// Stands in for typing a paragraph above the first embed.
+function ParagraphAbove() {
+  const { getValues, setValue } = useFormContext();
+  return (
+    <button
+      type='button'
+      onClick={() => {
+        const body = getValues('body');
+        setValue(
+          'body',
+          {
+            ...body,
+            children: [
+              { type: 'p', children: [{ type: 'text', text: 'Above.' }] },
+              ...body.children,
+            ],
+          },
+          { shouldDirty: true, shouldValidate: true }
+        );
+      }}
+    >
+      Paragraph above
+    </button>
+  );
+}
+
 function Status() {
   return <output aria-label='status'>{useFormStatus(useFormId())}</output>;
 }
@@ -253,6 +279,7 @@ const renderForm = (document: TinaDocument = DOCUMENT) => {
         <Activate address='section.notes.anchor-0' />
         <Status />
         <RemoveFirstEmbed />
+        <ParagraphAbove />
       </FormProvider>
     </TinaProvider>
   );
@@ -403,6 +430,7 @@ describe('an invalid embed', () => {
     await user.click(
       await screen.findByRole('button', { name: 'Resolve 1 error' })
     );
+    await user.click(screen.getByRole('button', { name: 'Paragraph above' }));
     const row = await screen.findByRole('button', { name: /^Title\b/ });
     await user.click(row);
     expect(await heading('Call to action')).toBeVisible();
@@ -430,5 +458,99 @@ describe('an invalid embed', () => {
     await user.click(screen.getByRole('button', { name: /^Save/ }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0]?.body).toBe('Intro.\n');
+  });
+});
+
+describe('an embed level with compound fields', () => {
+  const feature = {
+    name: 'Feature',
+    label: 'Feature',
+    key: 'feature',
+    fields: [
+      t.string({ name: 'title', label: 'Title' }),
+      t.object({
+        name: 'meta',
+        label: 'Meta',
+        fields: [t.string({ name: 'note', label: 'Note' })],
+      }),
+      t.array({
+        name: 'links',
+        label: 'Links',
+        fields: [t.string({ name: 'href', label: 'Href' })],
+      }),
+      t.image({ name: 'icon', label: 'Icon' }),
+      t.richText({ name: 'children', label: 'Inside', templates: [cta] }),
+    ],
+  };
+  const withFeature: CollectionSchema = {
+    name: 'post',
+    label: 'Posts',
+    format: 'mdx',
+    fields: [
+      t.string({ name: 'title', label: 'Title' }),
+      t.richText({
+        name: 'body',
+        label: 'Body',
+        isBody: true,
+        templates: [feature],
+      }),
+    ],
+  };
+
+  it('renders every field type its template declares, and a nested rich text opens its own embed', async () => {
+    const user = userEvent.setup();
+    render(
+      <TinaProvider
+        config={asResolvedConfig({
+          plugins: [
+            objectFieldPlugin,
+            arrayFieldPlugin,
+            stringFieldPlugin,
+            imageFieldPlugin,
+            richTextFieldPlugin,
+            coreValidatorsPlugin,
+            media,
+          ],
+          schema: { collections: [withFeature] },
+        })}
+      >
+        <FormProvider
+          collection={withFeature}
+          path={PATH}
+          document={{
+            title: 'Hi',
+            body: '<Feature title="F" meta={{ note: "n" }}>\n  <Cta title="Inner" />\n</Feature>\n',
+          }}
+        >
+          <LevelHead />
+          <DocumentForm />
+          <Activate address='body.anchor-0' />
+          <Activate address='body.anchor-0.children.anchor-0' />
+        </FormProvider>
+      </TinaProvider>
+    );
+    await user.click(
+      await screen.findByRole('button', { name: 'Open body.anchor-0' })
+    );
+    expect(await heading('Feature')).toBeVisible();
+    expect(screen.getByText('Meta')).toBeVisible();
+    expect(screen.getByText('Links')).toBeVisible();
+    expect(screen.getByRole('group', { name: /^Icon\b/ })).toBeVisible();
+    expect(screen.getByText('Inside')).toBeVisible();
+
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Open body.anchor-0.children.anchor-0',
+      })
+    );
+    expect(await heading('Call to action')).toBeVisible();
+    expect(screen.getByRole('textbox', { name: /^Title\b/ })).toHaveValue(
+      'Inner'
+    );
+    expect(
+      within(trail())
+        .getAllByRole('button')
+        .map((step) => step.textContent)
+    ).toEqual(expect.arrayContaining(['Feature', 'Inside']));
   });
 });
