@@ -23,6 +23,8 @@ interface AnchorState {
   carried: Map<string, AnchorData>;
   /** The host's lookups. `RichEditor` refreshes them on each render. */
   host: Host;
+  /** Where the DOM caret was when a card was last selected. */
+  caretAtSelect?: { node: Node | null; offset: number };
 }
 
 const states = new WeakMap<object, AnchorState>();

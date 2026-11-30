@@ -35,6 +35,7 @@ const anchorsOf = (errorCount: number) => ({
   anchorInfo: (key: string) =>
     key === 'anchor-0' ? { data: calloutData, errorCount } : undefined,
   reservedKeys: () => new Set(['anchor-0']),
+  openAnchor: () => {},
 });
 
 const field = {

@@ -1,7 +1,7 @@
 import { type Path, PathApi, type TElement, type TRange } from '@udecode/plate';
 import type { PlateEditor } from '@udecode/plate/react';
 import { PICTURE_TYPE, type RichTextNode } from '../../../value';
-import { findAnchorPath, isAnchorNode } from './anchor-state';
+import { anchorStateOf, findAnchorPath, isAnchorNode } from './anchor-state';
 
 type AnchorEntry = [node: RichTextNode, path: Path];
 
@@ -59,6 +59,10 @@ export const removeAnchor = (
 
 /** Selects the anchor at `path`, so it shows its bar. */
 export const selectAnchor = (editor: PlateEditor, path: Path) => {
+  const dom = editor.api.toDOMNode(editor)?.ownerDocument.getSelection();
+  anchorStateOf(editor).caretAtSelect = dom
+    ? { node: dom.anchorNode, offset: dom.anchorOffset }
+    : undefined;
   editor.tf.select(editor.api.start(path));
 };
 
