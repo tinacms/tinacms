@@ -4,6 +4,7 @@ import {
   use,
   useCallback,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -76,7 +77,12 @@ import {
   nestFieldErrors,
   toFieldErrorEntry,
 } from './field-errors';
-import { useFormViewStore } from './form-view-state';
+import {
+  followAddress,
+  levelDrillsIn,
+  levelsFor,
+  useFormViewStore,
+} from './form-view-state';
 import { buildFormResolver } from './resolver';
 
 export interface TinaProviderProps {
@@ -246,7 +252,8 @@ const syncSeededForm = (
   resetForm: (values: TinaDocument, options?: { keepErrors?: boolean }) => void,
   advanceSeedKey: (formId: FormId) => void,
   dropFieldTargets: () => void,
-  collectionName: string
+  collectionName: string,
+  rememberSaved: (values: TinaDocument) => void
 ) => {
   const incoming = toFormValues(ingested);
   const before = useFormStore.getState().forms[formId];
@@ -256,7 +263,8 @@ const syncSeededForm = (
     valuesEqual(incoming, before.baseline, equal);
   // The document this form just saved, read back with other keys: the parser's
   // own keys in place of keys the editor minted (rich-text anchors, ADR-009 §5).
-  // A reset would drop the minted keys, and an open level on one would close.
+  // The form already holds it; a reset would put the form and the store on
+  // different keys.
   const holdsIncoming =
     savedHere &&
     seedValues === ingested &&
@@ -273,6 +281,7 @@ const syncSeededForm = (
   if (seededSignature.current !== signature) {
     seededSignature.current = signature;
     if (holdsIncoming) return;
+    if (savedHere) rememberSaved(toDocument(before.values));
     resetForm(seedValues, { keepErrors: seedValues === keptSeed });
     advanceSeedKey(formId);
     if (!savedHere) dropFieldTargets();
@@ -454,7 +463,8 @@ function useSeededFormSync(
   keptSeed: TinaDocument | null,
   resetForm: (values: TinaDocument, options?: { keepErrors?: boolean }) => void,
   dropUploadTargets: () => void,
-  collectionName: string
+  collectionName: string,
+  rememberSaved: (values: TinaDocument) => void
 ) {
   const reseeds = useRef(0);
   const [seedKey, setSeedKey] = useState(() => `${formId}#${reseeds.current}`);
@@ -487,7 +497,8 @@ function useSeededFormSync(
       resetForm,
       advanceSeedKey,
       dropFieldTargets,
-      collectionName
+      collectionName,
+      rememberSaved
     );
   }, [
     formId,
@@ -500,6 +511,7 @@ function useSeededFormSync(
     advanceSeedKey,
     dropFieldTargets,
     collectionName,
+    rememberSaved,
   ]);
 
   const discardEdits = useCallback(() => {
@@ -619,6 +631,12 @@ export function FormProvider({
     [uploads, uploadForm]
   );
 
+  // The values a save's write-back replaces. An open level follows its field
+  // through the reseed that comes after.
+  const savedOver = useRef<TinaDocument | null>(null);
+  const rememberSaved = useCallback((values: TinaDocument) => {
+    savedOver.current ??= values;
+  }, []);
   const { seedKey, advanceSeedKey, discardEdits, dropFieldTargets, view } =
     useSeededFormSync(
       formId,
@@ -629,7 +647,8 @@ export function FormProvider({
       kept.seed,
       methods.reset,
       dropUploadTargets,
-      collection.name
+      collection.name,
+      rememberSaved
     );
 
   const waiting = useFormStore((state) => offeredCopies(state, formId));
@@ -688,7 +707,10 @@ export function FormProvider({
       registerFormBindings(formId, {
         validate: () => checkForm(formId, view, methods.trigger),
         getValues: methods.getValues,
-        setValue: (address, value) => methods.setValue(address, value),
+        setValue: (address, value) => {
+          rememberSaved({ ...methods.getValues() });
+          methods.setValue(address, value);
+        },
         setServerErrors: (errors) => {
           for (const [address, messages] of Object.entries(errors)) {
             methods.setError(address, toFieldErrorEntry(messages));
@@ -705,7 +727,7 @@ export function FormProvider({
         reseedFields,
         resetReveal: () => view.getState().resetReveal(),
       }),
-    [formId, methods, reseedFields, view, collection]
+    [formId, methods, reseedFields, view, collection, rememberSaved]
   );
   useEffect(() => {
     view.getState().resetReveal();
@@ -718,9 +740,41 @@ export function FormProvider({
       blockOnFormErrors(formId, view, collection, methods.getValues, registry);
     }
   }, [formId, view, methods, collection]);
+  const keepLevelsThroughSave = useEffectEvent(() => {
+    const before = savedOver.current;
+    savedOver.current = null;
+    const { openLevels, showLevels } = view.getState();
+    const top = openLevels.at(-1)?.address;
+    const followed =
+      before && top
+        ? followAddress(
+            top,
+            collection.fields,
+            (address) => get(before, address),
+            (address) => methods.getValues(address),
+            registry
+          )
+        : undefined;
+    if (followed === undefined) {
+      showLevels([]);
+      return;
+    }
+    showLevels(
+      levelsFor(
+        followed,
+        collection.fields,
+        (address) => methods.getValues(address),
+        (step) => levelDrillsIn(registry.get(step.node.type), step),
+        registry
+      )
+    );
+    if (followed !== top) {
+      useFormStore.getState().setActive(formId, toFieldAddress(followed));
+    }
+  });
   useEffect(() => {
-    view.getState().showLevels([]);
-  }, [fieldSeedKey, view]);
+    keepLevelsThroughSave();
+  }, [fieldSeedKey]);
   const [failure, setFailure] = useState<{
     formId: FormId;
     message: string;

@@ -80,7 +80,11 @@ export const RichEditor = ({
     components: Components(),
   });
   const { anchorInfo, reservedKeys, returnTo } = useEditorContext();
-  anchorStateOf(editor).host = { anchorInfo, reservedKeys };
+  anchorStateOf(editor).host = {
+    anchorInfo,
+    reservedKeys,
+    templates: field.templates ?? [],
+  };
   const fieldState = React.useMemo(() => ({ disabled }), [disabled]);
 
   // Slate reports a value change only when the batch's last operation edits

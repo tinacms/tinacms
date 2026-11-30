@@ -8,8 +8,12 @@ import {
   anchorKindOf,
 } from '../../../value';
 import type { EditorContextValue } from '../../editor-context';
+import type { MdxTemplate } from '../../types';
 
-type Host = Pick<EditorContextValue, 'anchorInfo' | 'reservedKeys'>;
+type Host = Pick<EditorContextValue, 'anchorInfo' | 'reservedKeys'> & {
+  /** The embeds this field can hold. A paste drops an embed of another template. */
+  templates?: readonly MdxTemplate[];
+};
 
 /** What one editor instance knows about its anchors, beside its tree. */
 interface AnchorState {

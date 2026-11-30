@@ -216,38 +216,3 @@ export const resolveAnchor = (
   const level = fieldsOfAnchor(node, found.anchor);
   return level ? { ...level, order: found.order } : undefined;
 };
-
-// The codec writes an embed's props through its template. A pasted embed whose
-// template this field lacks gets a stand-in, typed from its props, so its props
-// reach the file unchanged.
-type StandInField = FieldSchema & { list?: boolean; fields?: FieldSchema[] };
-
-const standInField = (name: string, value: unknown): StandInField => {
-  if (typeof value === 'number') return { type: 'number', name };
-  if (typeof value === 'boolean') return { type: 'boolean', name };
-  if (Array.isArray(value)) return { type: 'string', name, list: true };
-  if (isRecord(value)) return { type: 'object', name, fields: [] };
-  return { type: 'string', name };
-};
-
-/** The field with a stand-in template for each embed in `value` that names no template of it. */
-export const withStandInTemplates = (
-  value: RichTextValue,
-  node: FieldSchema
-): FieldSchema => {
-  const standIns = new Map<string, TemplateSchema>();
-  for (const anchor of anchorsIn(value)) {
-    const kind = anchorKindOf(anchor);
-    if (kind?.kind !== 'embed' || templateNamed(node, kind.template)) continue;
-    if (standIns.has(kind.template)) continue;
-    const props = isRecord(anchor.props) ? anchor.props : {};
-    standIns.set(kind.template, {
-      name: kind.template,
-      fields: Object.entries(props).map(([name, prop]) =>
-        standInField(name, prop)
-      ),
-    });
-  }
-  if (standIns.size === 0) return node;
-  return { ...node, templates: [...templatesOf(node), ...standIns.values()] };
-};

@@ -574,3 +574,61 @@ export const levelsFor = (
   fieldsAlong(address, fields, valueAt, registry).filter(
     (step) => (step.address !== address || step.item === true) && drillsIn(step)
   );
+
+const resolvedKeysOf = (
+  owner: FieldSchema,
+  value: unknown,
+  registry: Pick<FieldRegistry, 'get'>
+): { key: string; order: number }[] => {
+  const resolveChild = registry.get(owner.type)?.resolveChild;
+  if (!resolveChild || typeof value !== 'object' || value === null) return [];
+  return Object.keys(value).flatMap((key) => {
+    const child = resolveChild(value, owner, key);
+    return child ? [{ key, order: child.order }] : [];
+  });
+};
+
+/**
+ * Where the field at `address` sits after the form's values changed from
+ * `before` to `after`. A child that only a descriptor resolves (a rich-text
+ * anchor, ADR-009 §5) can change its key when a save reads the document back;
+ * it is followed by its place among its siblings. `undefined` when the field
+ * is gone.
+ */
+export const followAddress = (
+  address: string,
+  fields: readonly FieldSchema[],
+  before: (address: string) => unknown,
+  after: (address: string) => unknown,
+  registry: Pick<FieldRegistry, 'get'>
+): string | undefined => {
+  const steps = fieldsAlong(address, fields, before, registry);
+  if (steps.at(-1)?.address !== address) return undefined;
+  let oldPath = '';
+  let newPath = '';
+  let owner: FieldSchema | undefined;
+  for (const segment of address.split('.')) {
+    const oldParent = oldPath;
+    const newParent = newPath;
+    oldPath = oldPath ? `${oldPath}.${segment}` : segment;
+    const step = steps.find((candidate) => candidate.address === oldPath);
+    let next = segment;
+    if (step && !step.item) {
+      owner = step.node;
+    } else if (step && owner && !/^\d+$/.test(segment)) {
+      const was = resolvedKeysOf(owner, before(oldParent), registry).find(
+        (child) => child.key === segment
+      );
+      const now = resolvedKeysOf(owner, after(newParent), registry).find(
+        (child) => child.order === was?.order
+      );
+      if (!was || !now) return undefined;
+      next = now.key;
+    }
+    newPath = newPath ? `${newPath}.${next}` : next;
+  }
+  return fieldsAlong(newPath, fields, after, registry).at(-1)?.address ===
+    newPath
+    ? newPath
+    : undefined;
+};

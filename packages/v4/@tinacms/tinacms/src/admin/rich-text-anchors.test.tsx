@@ -14,7 +14,6 @@ import {
   useFormId,
   useFormStatus,
 } from '../editor';
-import { toFormId, useFormStore } from '../form/form-store';
 import { t } from '../index';
 import { required } from '../plugins/fields';
 import arrayFieldPlugin from '../plugins/fields/array/array-field.plugin';
@@ -164,10 +163,12 @@ function MintFirstKey() {
 function Refetching({
   initial,
   writes,
+  rewrite = (value) => value,
   children,
 }: {
   initial: TinaDocument;
   writes: TinaDocument[];
+  rewrite?: (value: TinaDocument) => TinaDocument;
   children: ReactNode;
 }) {
   const [document, setDocument] = useState(initial);
@@ -178,8 +179,9 @@ function Refetching({
       document={document}
       onSave={(value) => {
         writes.push(value);
-        setTimeout(() => setDocument({ ...value }), 0);
-        return { path: PATH, document: value };
+        const saved = rewrite(value);
+        setTimeout(() => setDocument({ ...saved }), 0);
+        return { path: PATH, document: saved };
       }}
     >
       {children}
@@ -187,7 +189,7 @@ function Refetching({
   );
 }
 
-const renderRefetching = () => {
+const renderRefetching = (rewrite?: (value: TinaDocument) => TinaDocument) => {
   const writes: TinaDocument[] = [];
   render(
     <TinaProvider
@@ -205,7 +207,7 @@ const renderRefetching = () => {
         schema: { collections: [collection] },
       })}
     >
-      <Refetching initial={DOCUMENT} writes={writes}>
+      <Refetching initial={DOCUMENT} writes={writes} rewrite={rewrite}>
         <LevelHead />
         <DocumentForm />
         <MintFirstKey />
@@ -262,8 +264,6 @@ const heading = (name: string) =>
 
 const trail = () => screen.getByRole('navigation', { name: 'Location' });
 
-const formValues = () => useFormStore.getState().forms[toFormId(PATH)]?.values;
-
 describe('an embed opens as the next form level', () => {
   it('shows its fields, and a save writes the edited prop and nothing else', async () => {
     const user = userEvent.setup();
@@ -315,6 +315,25 @@ describe('an embed opens as the next form level', () => {
   it('keeps the level of an embed with an editor-minted key open after a save and the refetch', async () => {
     const user = userEvent.setup();
     const writes = renderRefetching();
+    await user.click(await screen.findByRole('button', { name: 'Mint key' }));
+    await user.click(
+      await screen.findByRole('button', { name: 'Open body.anchor-k7' })
+    );
+    expect(await heading('Call to action')).toBeVisible();
+    await user.type(await screen.findByLabelText(/^Link\b/), 'x');
+    await user.click(screen.getByRole('button', { name: /^Save/ }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(await heading('Call to action')).toBeVisible();
+    expect(screen.getByLabelText(/^Link\b/)).toHaveValue('/buyx');
+  });
+
+  it('keeps the level of an embed with an editor-minted key open after a save that rewrites the body', async () => {
+    const user = userEvent.setup();
+    const writes = renderRefetching((value) => ({
+      ...value,
+      body: `${String(value.body)}\nA line the server adds.\n`,
+    }));
     await user.click(await screen.findByRole('button', { name: 'Mint key' }));
     await user.click(
       await screen.findByRole('button', { name: 'Open body.anchor-k7' })
@@ -387,7 +406,7 @@ describe('an invalid embed', () => {
     const row = await screen.findByRole('button', { name: /^Title\b/ });
     await user.click(row);
     expect(await heading('Call to action')).toBeVisible();
-    expect(formValues()?.body).toBeDefined();
+    expect(screen.getByRole('textbox', { name: /^Title\b/ })).toHaveValue('');
   });
 
   it('stops blocking Save once removed, its row leaves, and the file drops it', async () => {

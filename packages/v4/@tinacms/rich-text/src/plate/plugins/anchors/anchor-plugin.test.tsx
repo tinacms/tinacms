@@ -13,6 +13,7 @@ import {
 import {
   ANCHOR_KEY,
   EMBED_BLOCK_TYPE,
+  EMBED_INLINE_TYPE,
   type RichTextValue,
   anchorKeyOf,
 } from '../../../value';
@@ -163,6 +164,42 @@ describe('copy and paste', () => {
     act(() => editor().undo());
     await waitFor(() => expect(keysOf(latest())).toEqual(['anchor-0']));
     expect(latest()['anchor-0']).toEqual({ heading: 'Hello' });
+  });
+
+  it('leaves out a pasted embed whose template this field lacks, and keeps the text', async () => {
+    const { latest, editor } = renderAnchorEditor({ value: blockValue });
+    const fromAnotherField = [
+      {
+        type: 'p',
+        children: [
+          { text: 'kept ' },
+          {
+            type: EMBED_INLINE_TYPE,
+            name: 'Elsewhere',
+            props: { label: 'x' },
+            children: [{ text: '' }],
+          },
+          { text: ' text' },
+        ],
+      },
+      {
+        type: EMBED_BLOCK_TYPE,
+        name: 'Elsewhere',
+        props: { label: 'y' },
+        children: [{ text: '' }],
+      },
+    ] as Descendant[];
+
+    act(() => {
+      editor().tf.select(editor().api.end([2]));
+      editor().tf.insertFragment(fromAnotherField);
+    });
+
+    await waitFor(() =>
+      expect(JSON.stringify(latest().children)).toContain('kept ')
+    );
+    expect(JSON.stringify(latest().children)).not.toContain('Elsewhere');
+    expect(keysOf(latest())).toEqual(['anchor-0']);
   });
 
   it('undoes a paste in one step, and Redo brings back the same key', async () => {

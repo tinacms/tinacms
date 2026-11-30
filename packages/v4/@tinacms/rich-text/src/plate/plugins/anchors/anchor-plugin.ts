@@ -10,6 +10,7 @@ import {
   ANCHOR_KEY,
   type RichTextNode,
   anchorKeyOf,
+  anchorKindOf,
   carriedDataOf,
   withCarriedData,
   withoutCarriedData,
@@ -55,6 +56,31 @@ const mapAnchors = (
       } as Descendant;
     }
     return node;
+  });
+
+// A field writes an embed through its own template, so an embed of a template
+// the field lacks cannot be saved there. A paste leaves it out.
+const withoutForeignEmbeds = (
+  nodes: Descendant[],
+  templates: readonly { name: string }[]
+): Descendant[] =>
+  nodes.flatMap((node): Descendant[] => {
+    const kind = anchorKindOf(node);
+    if (
+      kind?.kind === 'embed' &&
+      !templates.some((template) => template.name === kind.template)
+    ) {
+      return [];
+    }
+    if (isAnchorNode(node) || !('children' in node)) return [node];
+    if (!Array.isArray(node.children)) return [node];
+    const children = withoutForeignEmbeds(node.children, templates);
+    return [
+      {
+        ...node,
+        children: children.length > 0 ? children : [{ text: '' }],
+      } as Descendant,
+    ];
   });
 
 const carriedFieldsOf = (node: RichTextNode) => {
@@ -203,7 +229,12 @@ export const AnchorPlugin = createPlatePlugin({
         const live = liveKeysOf(editor.children);
         const reserved = state.host.reservedKeys?.() ?? new Set<string>();
         const kept = new Set<string>();
-        const pasted = mapAnchors(fragment, (node) => {
+        const allowed = withoutForeignEmbeds(
+          fragment,
+          state.host.templates ?? []
+        );
+        if (allowed.length === 0) return;
+        const pasted = mapAnchors(allowed, (node) => {
           const {
             [ORIGIN]: origin,
             [ANCHOR_KEY]: _key,
