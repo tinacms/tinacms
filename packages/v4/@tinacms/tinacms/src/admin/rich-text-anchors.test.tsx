@@ -1,8 +1,15 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, use, useState } from 'react';
 import { useFormContext } from 'react-hook-form';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { asResolvedConfig } from '../config';
 import { toFieldAddress } from '../core/field/address';
 import { definePlugin } from '../core/plugin';
@@ -24,6 +31,8 @@ import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import coreValidatorsPlugin from '../plugins/validators/core-validators.plugin';
 import { LevelHead } from '../test/level-head';
 import { DocumentForm } from './document-form';
+import { FormScopeContext, type FormScope } from '../editor/context';
+import { MISSING_IMAGE_WARNING } from '../plugins/fields/image/image-field.view';
 import { DocumentErrorPane } from './error-summary';
 
 const cta = {
@@ -142,6 +151,23 @@ function ParagraphAbove() {
       }}
     >
       Paragraph above
+    </button>
+  );
+}
+
+// Stands in for picking a new file in the picture's level.
+function ReplacePicture() {
+  const { setValue } = useFormContext();
+  return (
+    <button
+      type='button'
+      onClick={() =>
+        setValue('body.anchor-1.url', '/uploads/dog.png', {
+          shouldDirty: true,
+        })
+      }
+    >
+      Replace picture
     </button>
   );
 }
@@ -280,6 +306,7 @@ const renderForm = (document: TinaDocument = DOCUMENT) => {
         <Status />
         <RemoveFirstEmbed />
         <ParagraphAbove />
+        <ReplacePicture />
       </FormProvider>
     </TinaProvider>
   );
@@ -552,5 +579,303 @@ describe('an embed level with compound fields', () => {
         .getAllByRole('button')
         .map((step) => step.textContent)
     ).toEqual(expect.arrayContaining(['Feature', 'Inside']));
+  });
+});
+
+describe('a picture card', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const pictureCard = () =>
+    screen.findByRole('button', { name: 'Picture, cat.png' });
+  const imageOf = (card: HTMLElement) => {
+    const image = card.querySelector('img');
+    if (!image) throw new Error('the card draws no image');
+    return image;
+  };
+  // The image field's preview gives up after three retries.
+  const failToLoad = async (card: HTMLElement) => {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      fireEvent.error(imageOf(card));
+      await act(() => vi.runOnlyPendingTimersAsync());
+    }
+  };
+
+  it('shows the loading look until its file loads', async () => {
+    renderForm();
+    const card = await pictureCard();
+    expect(card.querySelector('[data-slot=picture-loading]')).not.toBeNull();
+    expect(imageOf(card)).not.toBeVisible();
+    fireEvent.load(imageOf(card));
+    expect(card.querySelector('[data-slot=picture-loading]')).toBeNull();
+    expect(imageOf(card)).toBeVisible();
+  });
+
+  it('shows the missing look when its file is gone, and its image field warns', async () => {
+    renderForm();
+    const card = await pictureCard();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await failToLoad(card);
+    expect(card.querySelector('[data-slot=picture-missing]')).not.toBeNull();
+    vi.useRealTimers();
+
+    const user = userEvent.setup();
+    await user.click(
+      screen.getByRole('button', { name: 'Open body.anchor-1' })
+    );
+    expect(await heading('Picture')).toBeVisible();
+    const group = await screen.findByRole('group', { name: /^Image\b/ });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    for (let attempt = 0; attempt < 4; attempt++) {
+      fireEvent.error(within(group).getByAltText('cat.png'));
+      await act(() => vi.runOnlyPendingTimersAsync());
+    }
+    vi.useRealTimers();
+    expect(await screen.findByText(MISSING_IMAGE_WARNING)).toBeVisible();
+  });
+
+  it('loads again once a replacement is picked', async () => {
+    renderForm();
+    const card = await pictureCard();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await failToLoad(card);
+    vi.useRealTimers();
+    const user = userEvent.setup();
+    await user.click(
+      screen.getByRole('button', { name: 'Open body.anchor-1' })
+    );
+    expect(await heading('Picture')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Replace picture' }));
+    await user.click(within(trail()).getByRole('button', { name: 'Body' }));
+    const replaced = await screen.findByRole('button', {
+      name: 'Picture, dog.png',
+    });
+    expect(replaced.querySelector('[data-slot=picture-missing]')).toBeNull();
+    expect(
+      replaced.querySelector('[data-slot=picture-loading]')
+    ).not.toBeNull();
+  });
+
+  it('stays a plain card, not missing, when no media capability is mounted', async () => {
+    render(
+      <TinaProvider
+        config={asResolvedConfig({
+          plugins: [
+            objectFieldPlugin,
+            stringFieldPlugin,
+            richTextFieldPlugin,
+            coreValidatorsPlugin,
+          ],
+          schema: {
+            collections: [
+              {
+                name: 'post',
+                format: 'mdx',
+                fields: [t.richText({ name: 'body', label: 'Body' })],
+              },
+            ],
+          },
+        })}
+      >
+        <FormProvider
+          collection={{
+            name: 'post',
+            format: 'mdx',
+            fields: [t.richText({ name: 'body', label: 'Body' })],
+          }}
+          path={PATH}
+          document={{ body: '![A cat](/uploads/cat.png "The cat")\n' }}
+        >
+          <DocumentForm />
+        </FormProvider>
+      </TinaProvider>
+    );
+    const card = await pictureCard();
+    expect(card).toHaveTextContent('The cat');
+    expect(card.querySelector('[data-slot=picture-missing]')).toBeNull();
+    expect(card.querySelector('[data-slot=picture-loading]')).toBeNull();
+  });
+});
+
+describe('embeds in list items', () => {
+  const listed: CollectionSchema = {
+    name: 'post',
+    label: 'Posts',
+    format: 'mdx',
+    fields: [
+      t.string({ name: 'title', label: 'Title' }),
+      t.array({
+        name: 'items',
+        label: 'Items',
+        fields: [t.richText({ name: 'text', label: 'Text', templates: [cta] })],
+      }),
+    ],
+  };
+
+  const renderListed = () => {
+    render(
+      <TinaProvider
+        config={asResolvedConfig({
+          plugins: [
+            objectFieldPlugin,
+            arrayFieldPlugin,
+            stringFieldPlugin,
+            imageFieldPlugin,
+            richTextFieldPlugin,
+            coreValidatorsPlugin,
+            media,
+          ],
+          schema: { collections: [listed] },
+        })}
+      >
+        <FormProvider
+          collection={listed}
+          path={PATH}
+          document={{
+            title: 'Hi',
+            items: [
+              { text: '<Cta link="/no-title" />\n' },
+              { text: '<Cta title="Fine" />\n' },
+            ],
+          }}
+        >
+          <LevelHead />
+          <DocumentForm />
+          <DocumentErrorPane />
+        </FormProvider>
+      </TinaProvider>
+    );
+  };
+
+  const itemCard = (n: number) =>
+    screen.getByRole('button', { name: new RegExp(`^Item ${n}\\b`) });
+  const openActions = async (
+    user: ReturnType<typeof userEvent.setup>,
+    n: number,
+    action: RegExp
+  ) => {
+    await user.click(
+      screen.getByRole('button', { name: `Actions for Item ${n}` })
+    );
+    await user.click(await screen.findByRole('menuitem', { name: action }));
+  };
+
+  it('marks only the item that holds the invalid embed, and keeps the error on it through a reorder', async () => {
+    const user = userEvent.setup();
+    renderListed();
+    await user.type(await screen.findByLabelText(/^Title\b/), '!');
+    await user.click(screen.getByRole('button', { name: /^Save/ }));
+    expect(
+      await screen.findByRole('button', { name: 'Resolve 1 error' })
+    ).toBeVisible();
+    expect(itemCard(1)).toHaveAccessibleName(/1 error/);
+    expect(itemCard(2)).not.toHaveAccessibleName(/error/);
+
+    await openActions(user, 1, /^Move down/);
+    await waitFor(() => expect(itemCard(2)).toHaveAccessibleName(/1 error/));
+    expect(itemCard(1)).not.toHaveAccessibleName(/error/);
+    await user.click(screen.getByRole('button', { name: 'Resolve 1 error' }));
+    expect(
+      await screen.findByRole('button', { name: /^Title\b.*Item 2/ })
+    ).toBeVisible();
+  });
+});
+
+describe('Insert › Image with two rich-text fields', () => {
+  const twoFields: CollectionSchema = {
+    name: 'post',
+    label: 'Posts',
+    format: 'mdx',
+    fields: [
+      t.richText({ name: 'summary', label: 'Summary' }),
+      t.richText({ name: 'body', label: 'Body', isBody: true }),
+    ],
+  };
+  // happy-dom gaps that make Slate drop an insert at the saved selection.
+  beforeEach(() => {
+    Object.defineProperty(window.Selection, Symbol.hasInstance, {
+      configurable: true,
+      value: (value: unknown) =>
+        typeof value === 'object' &&
+        value !== null &&
+        'anchorNode' in value &&
+        'getRangeAt' in value,
+    });
+    vi.spyOn(
+      HTMLElement.prototype,
+      'isContentEditable',
+      'get'
+    ).mockImplementation(function (this: HTMLElement) {
+      const value =
+        this.closest('[contenteditable]')?.getAttribute('contenteditable');
+      return value === '' || value === 'true' || value === 'plaintext-only';
+    });
+  });
+  afterEach(() => {
+    Reflect.deleteProperty(window.Selection, Symbol.hasInstance);
+    vi.restoreAllMocks();
+  });
+
+  let scope: FormScope | null = null;
+  function ScopeProbe() {
+    scope = use(FormScopeContext);
+    return null;
+  }
+
+  const frameOf = (name: string) => {
+    const frame = screen
+      .getByRole('textbox', { name })
+      .closest('[data-slot=rich-text-frame]');
+    if (!(frame instanceof HTMLElement))
+      throw new Error(`no frame for ${name}`);
+    return frame;
+  };
+
+  it('puts the picked image only in the field that asked for it', async () => {
+    const user = userEvent.setup();
+    render(
+      <TinaProvider
+        config={asResolvedConfig({
+          plugins: [
+            objectFieldPlugin,
+            stringFieldPlugin,
+            imageFieldPlugin,
+            richTextFieldPlugin,
+            coreValidatorsPlugin,
+            media,
+          ],
+          schema: { collections: [twoFields] },
+        })}
+      >
+        <FormProvider
+          collection={twoFields}
+          path={PATH}
+          document={{ summary: 'Short.\n', body: 'Long.\n' }}
+        >
+          <DocumentForm />
+          <ScopeProbe />
+        </FormProvider>
+      </TinaProvider>
+    );
+    await screen.findByRole('textbox', { name: 'Summary' });
+    await user.click(
+      within(frameOf('Summary')).getByRole('button', { name: /^Insert/ })
+    );
+    await user.click(await screen.findByRole('menuitem', { name: 'Image' }));
+    const request = scope?.view.getState().picker;
+    expect(request?.forLabel).toBe('Summary');
+
+    act(() => request?.choose(['/uploads/dog.png']));
+    await waitFor(() =>
+      expect(
+        within(frameOf('Summary')).getByRole('button', {
+          name: 'Picture, dog.png',
+        })
+      ).toBeInTheDocument()
+    );
+    expect(
+      within(frameOf('Body')).queryByRole('button', { name: /^Picture/ })
+    ).toBeNull();
   });
 });
