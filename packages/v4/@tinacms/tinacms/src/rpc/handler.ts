@@ -462,12 +462,12 @@ const checkRouteNames = (
       : RESERVED_ROUTE_NAMES.includes(name)
         ? 'the core session ops'
         : segmentsByNamespace.has(name)
-          ? `the ops of plugin "${segmentsByNamespace.get(name)?.manifest.name}"`
+          ? `plugin "${segmentsByNamespace.get(name)?.manifest.name}"`
           : undefined;
     invariant(
       owner === undefined,
       'route-name-taken',
-      `Plugin "${plugin}" lists the route "${name}", but ${owner} already routes under that name.`
+      `Plugin "${plugin}" lists the route "${name}", but "${name}" is already the namespace of ${owner}.`
     );
   }
 };

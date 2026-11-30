@@ -6,6 +6,11 @@ import path from 'node:path';
 import { type ViteDevServer, createServer } from 'vite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { asResolvedConfig } from '../../../../config';
+import {
+  defineHook,
+  defineHooksPlugin,
+  defineServerHook,
+} from '../../../../core/form/hooks';
 import { MAX_REQUEST_BODY_BYTES } from '../../../../core/request-body';
 import { type PluginManifest, definePlugin } from '../../../../core/plugin';
 import type { CollectionSchema } from '../../../../core/schema/types';
@@ -34,6 +39,16 @@ const collections: CollectionSchema[] = [
       { type: 'string', name: 'title', validators: [{ name: 'required' }] },
       { type: 'string', name: 'summary' },
       { type: 'string', name: 'legacyId', hidden: true },
+    ],
+  },
+  {
+    name: 'vanishing',
+    path: 'content/vanishing',
+    format: 'md',
+    hooks: [{ name: 'vanish' }],
+    fields: [
+      { type: 'string', name: 'title' },
+      { type: 'string', name: 'summary' },
     ],
   },
   {
@@ -77,6 +92,21 @@ const authPlugin = definePlugin({
 });
 
 let rootDir: string;
+
+// Deletes the document between the tool's read and its write, as an editor
+// who deletes it in the admin during the call does.
+const vanishingHooks = defineHooksPlugin('test:vanish', [
+  defineHook('vanish', {
+    server: async () => ({
+      default: defineServerHook(() => ({
+        beforeSave: async (document) => {
+          await fs.rm(path.join(rootDir, 'content/vanishing/gone.md'));
+          return document;
+        },
+      })),
+    }),
+  }),
+]);
 let vite: ViteDevServer | undefined;
 let server: http.Server | undefined;
 
@@ -84,6 +114,11 @@ beforeEach(async () => {
   rootDir = await fs.mkdtemp(path.join(tmpdir(), 'tina-vite-mcp-'));
   await fs.mkdir(path.join(rootDir, 'content/posts'), { recursive: true });
   await fs.mkdir(path.join(rootDir, 'content/locked'), { recursive: true });
+  await fs.mkdir(path.join(rootDir, 'content/vanishing'), { recursive: true });
+  await fs.writeFile(
+    path.join(rootDir, 'content/vanishing/gone.md'),
+    '---\ntitle: Gone\n---\n'
+  );
   await fs.mkdir(path.join(rootDir, 'content/other'), { recursive: true });
   await fs.writeFile(
     path.join(rootDir, 'content/posts/a.md'),
@@ -119,7 +154,12 @@ const startVite = async (plugins: PluginManifest[]): Promise<string> => {
       tinaLocalDataLayerVitePlugin({
         rootDir,
         config: asResolvedConfig({
-          plugins: [coreValidatorsPlugin, ...plugins, mcpPlugin()],
+          plugins: [
+            coreValidatorsPlugin,
+            vanishingHooks,
+            ...plugins,
+            mcpPlugin(),
+          ],
           schema: { collections },
           build: { publicFolder: 'public', outputFolder: 'admin' },
         }),
@@ -274,6 +314,31 @@ describe('the MCP route on the local Data Layer with no auth plugin', () => {
     });
     await expect(readPost('missing.md')).rejects.toThrow();
   });
+
+  it.each([
+    ['with no auth plugin', [], undefined],
+    ['for a session that may create', [authPlugin], 'editor-token'],
+  ])(
+    'never re-creates a document deleted during update_document, %s',
+    async (_name, extra, token) => {
+      const url = await startVite([...extra, localContentPlugin()]);
+      const outcome = await mcpClient(send, url, token).callTool(
+        'update_document',
+        {
+          collection: 'vanishing',
+          path: 'content/vanishing/gone.md',
+          values: { summary: 'x' },
+        }
+      );
+      expect(outcome).toMatchObject({
+        isError: true,
+        value: { code: 'not-found' },
+      });
+      await expect(
+        fs.readFile(path.join(rootDir, 'content/vanishing/gone.md'), 'utf8')
+      ).rejects.toThrow();
+    }
+  );
 
   it('refuses a path outside the collection folder and reads no file', async () => {
     const url = await startVite([localContentPlugin()]);

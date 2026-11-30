@@ -659,6 +659,24 @@ export const tinaLocalDataLayerVitePlugin = (
   const contentPermission = capabilityProvider(plugins, 'content')?.requires
     ?.permission;
 
+  // The path of a document that no longer exists, after an update from a
+  // route failed: someone deleted it during the call.
+  const missingDocumentOf = async (
+    input: Record<string, unknown>
+  ): Promise<string | undefined> => {
+    const { collection, path: documentPath } = input;
+    if (typeof collection !== 'string' || typeof documentPath !== 'string') {
+      return undefined;
+    }
+    try {
+      return (await dataLayer.get(collection, documentPath)) === null
+        ? documentPath
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
   // The in-process op dispatch of a route caller (ADR-007): the local routes
   // of `content/update` and `content/create`, and the reads of the content
   // endpoint, with the same session gate.
@@ -703,29 +721,32 @@ export const tinaLocalDataLayerVitePlugin = (
       if ('refusal' in authorization) return authorization.refusal;
       session = authorization.session;
     }
-    try {
-      if (op === 'update' || op === 'create') {
-        const mayCreate =
-          op === 'create' || !authorizeRoute
-            ? true
-            : !(
-                'refusal' in
-                (await authorizeRoute(opRequest, [
-                  contentPermission,
-                  CONTENT_CREATE_PERMISSION,
-                ]))
-              );
+    if (op === 'get' || op === 'list') {
+      try {
         return Response.json(
-          await saveLocally(op, opRequest, input, session, mayCreate)
+          await dispatchContentRequest(dataLayer, {
+            ...(isRecord(input) ? input : {}),
+            op,
+          })
         );
+      } catch (cause) {
+        return toErrorResponse(cause, `Local content/${op}`);
       }
+    }
+    // An `update` from a route never creates: a document deleted during the
+    // call stays deleted (AC13).
+    try {
       return Response.json(
-        await dispatchContentRequest(dataLayer, {
-          ...(isRecord(input) ? input : {}),
-          op,
-        })
+        await saveLocally(op, opRequest, input, session, op === 'create')
       );
     } catch (cause) {
+      const deleted =
+        op === 'update' && isRecord(input)
+          ? await missingDocumentOf(input)
+          : undefined;
+      if (deleted !== undefined) {
+        return errorResponse(422, 'not-found', `No document at "${deleted}".`);
+      }
       return toErrorResponse(cause, `Local content/${op}`);
     }
   };

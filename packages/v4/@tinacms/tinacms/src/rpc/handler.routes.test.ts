@@ -262,7 +262,11 @@ describe('server segment routes on createRpcHandler', () => {
   it.each([
     ['two plugins list the same route', ['x', 'x'], /"one" and "two".*"x"/],
     ['a route named after a capability', ['content'], /"content" capability/],
-    ['a route named session', ['session'], /core session ops/],
+    [
+      'a route named session',
+      ['session'],
+      /Plugin "one" lists the route "session", but "session" is already the namespace of the core session ops\./,
+    ],
     ['a route named after a plugin with ops', ['tools'], /plugin "tools"/],
   ])('fails to compose when %s', async (_name, names, logged) => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
