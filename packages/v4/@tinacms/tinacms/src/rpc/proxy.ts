@@ -10,12 +10,12 @@ import {
 
 export const DEFAULT_RPC_URL = '/api/tina';
 
-// `hooks`, `validators`, `resolveBranch` and `searchIndex` are reserved keys of a segment, which never route.
+// `hooks`, `validators`, `resolveBranch`, `searchIndex` and `routes` are reserved keys of a segment, which never route.
 export type RpcProxy<TSegments> = {
   [Namespace in keyof TSegments]: {
     [Op in Exclude<
       keyof TSegments[Namespace],
-      'hooks' | 'validators' | 'resolveBranch' | 'searchIndex'
+      'hooks' | 'validators' | 'resolveBranch' | 'searchIndex' | 'routes'
     >]: TSegments[Namespace][Op] extends (
       ...args: infer TArgs
     ) => Promise<infer TResult>

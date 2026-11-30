@@ -77,3 +77,63 @@ export default [
     expect(code).not.toContain('AsyncLocalStorage');
   }, 120_000);
 });
+
+describe('the admin build with mcpPlugin()', () => {
+  it('keeps the MCP SDK out of the entry and its static imports', async () => {
+    const result = await build({
+      root: barebones,
+      configFile: false,
+      logLevel: 'silent',
+      plugins: [
+        tinaLocalDataLayerVitePlugin({ rootDir: barebones, collections: [] }),
+        {
+          name: 'virtual-entry',
+          resolveId: (id: string) => (id === 'virtual:mcp-entry' ? id : null),
+          load: (id: string) =>
+            id === 'virtual:mcp-entry'
+              ? `import { mcpPlugin, localContentPlugin } from '@tinacms/tinacms';
+export default [mcpPlugin(), localContentPlugin()];`
+              : null,
+        },
+      ],
+      build: {
+        write: false,
+        rollupOptions: { input: 'virtual:mcp-entry', onwarn: () => {} },
+      },
+    });
+    const chunks = (Array.isArray(result) ? result : [result])
+      .filter((output) => 'output' in output)
+      .flatMap(({ output }) => output)
+      .filter((file) => file.type === 'chunk');
+    const byName = new Map(chunks.map((chunk) => [chunk.fileName, chunk]));
+    const entry = chunks.find((chunk) => chunk.isEntry);
+    expect(entry?.code).toContain('tina-mcp');
+    const staticGraph = new Set<string>();
+    const visit = (fileName: string) => {
+      if (staticGraph.has(fileName)) return;
+      staticGraph.add(fileName);
+      for (const imported of byName.get(fileName)?.imports ?? []) {
+        visit(imported);
+      }
+    };
+    visit(entry?.fileName ?? '');
+    for (const fileName of staticGraph) {
+      const chunk = byName.get(fileName);
+      expect(
+        Object.keys(chunk?.modules ?? {}).filter((id) =>
+          id.includes('@modelcontextprotocol')
+        )
+      ).toEqual([]);
+    }
+    const lazySdk = chunks.filter(
+      (chunk) =>
+        !staticGraph.has(chunk.fileName) &&
+        Object.keys(chunk.modules).some((id) =>
+          id.includes('@modelcontextprotocol')
+        )
+    );
+    expect(lazySdk.length).toBeGreaterThan(0);
+    const all = chunks.map((chunk) => chunk.code).join('\n');
+    expect(all).not.toContain('async_hooks');
+  }, 120_000);
+});

@@ -38,10 +38,12 @@ import { AUTH_CAPABILITY, type PluginManifest } from '../../../../core/plugin';
 import { resolveServerSegments } from '../../../../core/resolve';
 import { errorResponse, toErrorResponse } from '../../../../rpc/error-response';
 import {
+  createLocalRouteServer,
   createOpContextRunner,
   createRequestAuthorizer,
   createSessionPermissionsResponder,
 } from '../../../../rpc/handler';
+import { isRecord } from '../../../../utils/is-record';
 import { DEFAULT_RPC_URL } from '../../../../rpc/proxy';
 import {
   SESSION_NAMESPACE,
@@ -73,6 +75,11 @@ import {
 } from './local-data-layer';
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+const BEARER = /^Bearer\s+(\S+)$/i;
+
+const bearerTokenOf = (request: Request): string | undefined =>
+  BEARER.exec(request.headers.get('authorization') ?? '')?.[1];
 
 const hostnameOf = (host: string): string => {
   const name = host.trim().toLowerCase();
@@ -258,7 +265,7 @@ type SaveKind = 'update' | 'create';
 
 type LocalSave = (
   kind: SaveKind,
-  req: Connect.IncomingMessage,
+  request: Request,
   input: unknown,
   session: Session | null,
   mayCreate: boolean
@@ -281,7 +288,9 @@ const createServerSaveHandler = (
         kind === 'create' || !gate
           ? true
           : await gate.allows(req, CONTENT_CREATE_PERMISSION);
-      return Response.json(await save(kind, req, input, session, mayCreate));
+      return Response.json(
+        await save(kind, sessionRequestOf(req), input, session, mayCreate)
+      );
     } catch (cause) {
       return toErrorResponse(cause, `Local content/${kind}`);
     }
@@ -545,8 +554,8 @@ export const tinaLocalDataLayerVitePlugin = (
     }
   };
   const runInOpContext = createOpContextRunner(plugins);
-  const saveLocally: LocalSave = (kind, req, input, session, mayCreate) =>
-    runInOpContext(sessionRequestOf(req), session, () =>
+  const saveLocally: LocalSave = (kind, request, input, session, mayCreate) =>
+    runInOpContext(request, session, () =>
       mayCreateStorage.run(mayCreate, async () =>
         (await loadServerSave(kind))(input, session)
       )
@@ -565,7 +574,7 @@ export const tinaLocalDataLayerVitePlugin = (
           : await contentGate.allows(req, CONTENT_CREATE_PERMISSION);
       const { entry } = await saveLocally(
         kind,
-        req,
+        sessionRequestOf(req),
         request,
         session,
         mayCreate
@@ -642,6 +651,159 @@ export const tinaLocalDataLayerVitePlugin = (
         toErrorResponse(cause, `Local content ${parsed.op}`)
       );
     }
+  };
+
+  const rpcUrl = options.config?.rpcUrl ?? DEFAULT_RPC_URL;
+  const routeServer = createLocalRouteServer(plugins, rpcUrl, { collections });
+  const authorizeRoute = contentGate ? createRequestAuthorizer(plugins) : null;
+  const contentPermission = capabilityProvider(plugins, 'content')?.requires
+    ?.permission;
+
+  // The in-process op dispatch of a route caller (ADR-007): the local routes
+  // of `content/update` and `content/create`, and the reads of the content
+  // endpoint, with the same session gate.
+  const dispatchRouteOp = async (opRequest: Request): Promise<Response> => {
+    const [namespace, op] = new URL(opRequest.url).pathname
+      .split('/')
+      .filter(Boolean)
+      .slice(-2);
+    if (
+      namespace !== 'content' ||
+      (op !== 'get' && op !== 'list' && op !== 'update' && op !== 'create')
+    ) {
+      return errorResponse(
+        404,
+        'not-found',
+        `No operation "${namespace}/${op}".`
+      );
+    }
+    let input: unknown;
+    try {
+      input = JSON.parse(await opRequest.text());
+    } catch {
+      return errorResponse(400, 'invalid-json', 'Body must be JSON.');
+    }
+    if (isRecord(input) && input.branch !== undefined) {
+      return errorResponse(
+        400,
+        'invalid-input',
+        'This project has no branches.'
+      );
+    }
+    let session: Session | null = null;
+    if (authorizeRoute) {
+      const authorization = await authorizeRoute(opRequest, [
+        contentPermission,
+        op === 'update'
+          ? CONTENT_SAVE_PERMISSION
+          : op === 'create'
+            ? CONTENT_CREATE_PERMISSION
+            : undefined,
+      ]);
+      if ('refusal' in authorization) return authorization.refusal;
+      session = authorization.session;
+    }
+    try {
+      if (op === 'update' || op === 'create') {
+        const mayCreate =
+          op === 'create' || !authorizeRoute
+            ? true
+            : !(
+                'refusal' in
+                (await authorizeRoute(opRequest, [
+                  contentPermission,
+                  CONTENT_CREATE_PERMISSION,
+                ]))
+              );
+        return Response.json(
+          await saveLocally(op, opRequest, input, session, mayCreate)
+        );
+      }
+      return Response.json(
+        await dispatchContentRequest(dataLayer, {
+          ...(isRecord(input) ? input : {}),
+          op,
+        })
+      );
+    } catch (cause) {
+      return toErrorResponse(cause, `Local content/${op}`);
+    }
+  };
+
+  // A route runs only for a loopback Host, and only with the local content
+  // provider: another provider's server ops run only on the RPC handler.
+  const serveRoute: Connect.NextHandleFunction = async (req, res, next) => {
+    if (!routeServer) return next();
+    const url = new URL(
+      req.originalUrl ?? req.url ?? '/',
+      `http://${req.headers.host ?? 'localhost'}`
+    );
+    const name = routeServer.routeNameOf(new Request(url));
+    if (!name) return next();
+    if (!isLoopbackHost(req.headers.host)) {
+      await sendResponse(
+        res,
+        errorResponse(
+          403,
+          'host-forbidden',
+          'The local Data Layer serves routes on a loopback host only.'
+        )
+      );
+      return;
+    }
+    if (!isSameOrigin(req.headers.origin, req.headers.host)) {
+      await sendResponse(
+        res,
+        errorResponse(
+          403,
+          'cross-origin-forbidden',
+          'The Origin of this request is not the origin of the route.'
+        )
+      );
+      return;
+    }
+    if (!servesContentSave) {
+      await sendResponse(
+        res,
+        errorResponse(
+          503,
+          'route-needs-backend',
+          'This route needs the site server for this content provider. Mount the Tina handler on your site server.'
+        )
+      );
+      return;
+    }
+    let body: Buffer | undefined;
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      try {
+        body = await readRequestBytes(req, MAX_REQUEST_BODY_BYTES);
+      } catch (cause) {
+        const response = toErrorResponse(cause, 'Local route body');
+        await sendResponse(res, response);
+        req.destroy();
+        return;
+      }
+    }
+    const request = new Request(url, {
+      method: req.method,
+      headers: sessionRequestOf(req).headers,
+      body: body ? new Uint8Array(body) : undefined,
+    });
+    const response = await routeServer.serve(request, name, {
+      auth: authorizeRoute ? 'session' : 'open-local',
+      as: async (routeRequest) => {
+        const token = bearerTokenOf(routeRequest);
+        if (!authorizeRoute) return { session: null, token };
+        const authorization = await authorizeRoute(routeRequest, []);
+        return 'refusal' in authorization
+          ? null
+          : { session: authorization.session, token };
+      },
+      dispatch: dispatchRouteOp,
+    });
+    res.statusCode = response.status;
+    response.headers.forEach((value, header) => res.setHeader(header, value));
+    res.end(Buffer.from(await response.arrayBuffer()));
   };
 
   return {
@@ -745,6 +907,7 @@ export const tinaLocalDataLayerVitePlugin = (
           )
         );
       }
+      if (routeServer) server.middlewares.use(serveRoute);
       if (servesContentSave) {
         for (const kind of ['update', 'create'] as const) {
           server.middlewares.use(

@@ -80,6 +80,7 @@
     "@dnd-kit/core": "catalog:",
     "@dnd-kit/sortable": "catalog:",
     "@dnd-kit/utilities": "catalog:",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@tanstack/react-query": "^5.101.4",
     "@tinacms/graphql": "workspace:*",
     "@tinacms/mdx": "workspace:*",

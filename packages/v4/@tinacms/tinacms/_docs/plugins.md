@@ -333,6 +333,89 @@ secret for writes to a hooked collection, server hooks guard saves that go
 through the admin, not every possible write. Refer to
 [ADR-028](../../../../../adr/v4/028-server-save-hooks.md) for the decision.
 
+## Server segment routes
+
+Capability RPC carries JSON ops only. Some protocols need their own HTTP
+surface: their own methods, paths, status codes and headers. A plugin can
+declare **routes** for them. The MCP plugin uses one
+([MCP](./mcp.md)).
+
+```ts
+definePlugin({
+  name: 'tina-mcp',
+  routes: ['mcp'],
+  server: () => import('./server'),
+})
+
+// server.ts
+defineServerPlugin({
+  routes: {
+    mcp: publicRoute((request, route) => handleMcp(request, route)),
+  },
+})
+```
+
+- `routes` on the manifest lists the route names. The server segment holds
+  one handler for each name under the reserved `routes` key. A name with no
+  handler, a handler with no name, or a handler not wrapped in
+  `publicRoute()` fails when the handler composes.
+- A route mounts at `<rpcUrl>/<name>` (`/api/tina/<name>` by default). It
+  receives every request at that path or below it, with any method and any
+  body.
+- A route name must not equal a capability, the name of a plugin that mounts
+  ops, or `session`. Two plugins with the same route name are a conflict.
+- A plugin that lists routes needs the schema on the handler:
+  `mountHandler(config)`. Without it, compose fails with
+  `route-needs-schema`.
+
+`publicRoute` comes from `@tinacms/tinacms/server`, with the types
+`RouteHandler`, `RouteContext`, `RouteCaller` and `RouteAuth`. A route has no
+transport authentication, because its protocol defines its own `401`. So
+every route must use `publicRoute()`, and `grep publicRoute` lists every
+route, as `grep publicOp` lists every public op.
+
+### Authenticate with `route.as()`
+
+The second argument of a route is its `RouteContext`. `route.as(request)` runs
+the `getSession` of the `auth` provider on the request. It returns `null`, or
+a caller for that session:
+
+```ts
+const caller = await route.as(request);
+if (!caller) return new Response(null, { status: 401 });
+
+const doc = await caller.server.content.get({ collection: 'post', path: 'hello.md' });
+```
+
+`caller.server` is an in-process `RpcProxy`, the same typed proxy the admin
+uses. It calls ops through the host's own dispatch, with the request's bearer
+token. Each call runs the same checks as an RPC request from the admin: the
+session, the plugin-level `requires` permission and the op permissions. A
+`content/update` runs the validators and the server save hooks. A failure
+throws the same `RpcError`. Do not check permissions by hand.
+
+`route.auth` tells the route what `as()` does on this host:
+
+- `'session'`: an auth plugin verifies a session.
+- `'open-local'`: the Local Data Layer with no auth plugin. `as()` returns a
+  caller with a `null` session and checks nothing.
+- `'none'`: the RPC handler with no auth plugin.
+
+Two hosts mount routes: the RPC handler, and `tinaLocalDataLayerVitePlugin`
+when `localContentPlugin()` provides `content`. The Vite plugin sends a route
+only requests from a loopback host. With another content provider, it answers
+`503 route-needs-backend`.
+
+### Trust
+
+A route reads the raw request, so it can read the editor's bearer token. Any
+server segment can do the same through `requestContext().request`. Install a
+route plugin only if you trust it with editor sessions.
+
+Refer to
+[ADR-007](../../../../../adr/v4/007-full-stack-plugins-client-backend-segments.md)
+for the decision.
+
 ## Replace or remove a screen
 
 A plugin replaces the screen of a different plugin with an override. The
@@ -425,6 +508,7 @@ A plugin cannot add, remove or move one panel of the default Home.
   - [The Media Manager](./media-manager.md) — the pane to browse, upload, move, download and delete media, and the media picker (`useMediaPicker()`)
 - [Search plugins](./search-plugins.md) — how a plugin gives a site full-text search
 - [Auth plugins](./auth-plugins.md): how a plugin verifies a request and signs the editor in
+- [MCP](./mcp.md): how an AI assistant reads and edits content through the site
 - [UI slots](./ui-slots.md) — how a plugin adds entries to the admin sidebar
 - [Architecture](./architecture.md) — how a plugin gets to the screen
 

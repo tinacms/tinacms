@@ -8,6 +8,7 @@ export const TINACLOUD_CONTENT_URL = 'https://content.tinajs.io';
 export const TINACLOUD_CDN_URL = 'https://assets.tina.io';
 
 export const TINACLOUD_IDENTITY_URL = 'https://identity.tinajs.io';
+export const TINACLOUD_AUTHORIZATION_SERVER_URL = 'https://auth.tina.io';
 
 export const TINACLOUD_APP_URL = 'https://app.tina.io';
 

@@ -1,0 +1,239 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createRpcHandler } from '../../rpc/handler';
+import { mcpClient, mcpRequest } from '../../test/mcp-client';
+import { tinaCloudIdentity } from '../../test/tinacloud-login';
+import {
+  TINACLOUD_AUTHORIZATION_SERVER_URL,
+  TINACLOUD_IDENTITY_URL,
+} from '../tinacloud/client';
+import { contentUrl } from '../tinacloud/content/request';
+import { tinaCloud } from '../tinacloud/tinacloud.plugin';
+import { mcpPlugin } from './mcp.plugin';
+
+const MCP_URL = 'https://site.example/api/tina/mcp';
+const ACCEPTED = 'mcp-token';
+
+const handler = createRpcHandler({
+  plugins: [tinaCloud({ clientId: 'abc' }), mcpPlugin()],
+  schema: {
+    collections: [
+      {
+        name: 'post',
+        path: 'content/posts',
+        format: 'mdx',
+        fields: [
+          { type: 'string', name: 'title' },
+          { type: 'string', name: 'summary' },
+        ],
+      },
+    ],
+  },
+});
+
+const graphQLError = (code: string) =>
+  Response.json({ errors: [{ message: code, extensions: { code } }] });
+
+// A fake TinaCloud. Identity accepts one token. Content answers on `main`.
+const stubTinaCloud = (
+  options: { refuseWrites?: boolean } = {}
+): ReturnType<typeof vi.fn> => {
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    const authorization = new Headers(init?.headers).get('authorization');
+    if (url.startsWith(TINACLOUD_IDENTITY_URL)) {
+      if (authorization !== `Bearer ${ACCEPTED}`) {
+        return new Response('unauthorized', { status: 401 });
+      }
+      if (url === `${TINACLOUD_IDENTITY_URL}/v2/apps/abc`) {
+        return Response.json({ role: 'editor', defaultBranch: 'main' });
+      }
+      return tinaCloudIdentity(url, { role: 'editor' });
+    }
+    if (url !== contentUrl('abc', 'main')) {
+      return graphQLError('BRANCH_NOT_FOUND');
+    }
+    const { query, variables } = JSON.parse(String(init?.body));
+    if (String(query).includes('updateDocument')) {
+      if (options.refuseWrites) {
+        return new Response('token refused', { status: 401 });
+      }
+      return Response.json({
+        data: {
+          updateDocument: {
+            _sys: { path: variables.path },
+            _values: variables.params,
+          },
+        },
+      });
+    }
+    if (String(query).includes('document(')) {
+      return Response.json({
+        data: {
+          document: {
+            _sys: { path: variables.path },
+            _values: { title: 'A', summary: 'old' },
+          },
+        },
+      });
+    }
+    return Response.json({
+      data: {
+        collection: {
+          documents: {
+            edges: [
+              {
+                node: {
+                  _sys: { path: 'content/posts/a.mdx', relativePath: 'a.mdx' },
+                  _values: { title: 'A' },
+                },
+              },
+            ],
+            pageInfo: { hasNextPage: false, endCursor: null },
+          },
+        },
+      },
+    });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+};
+
+type FetchCall = [string, RequestInit | undefined];
+
+const contentCalls = (fetchMock: ReturnType<typeof vi.fn>) =>
+  (fetchMock.mock.calls as FetchCall[]).filter(([url]) =>
+    url.startsWith(contentUrl('abc', ''))
+  );
+
+const writesOf = (fetchMock: ReturnType<typeof vi.fn>) =>
+  contentCalls(fetchMock).filter(([, init]) =>
+    String(init?.body).includes('updateDocument')
+  );
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('the MCP endpoint with tinaCloud()', () => {
+  it('names the TinaCloud authorization server in the metadata', async () => {
+    const response = await handler(
+      new Request(`${MCP_URL}/.well-known/oauth-protected-resource`)
+    );
+    expect(await response.json()).toMatchObject({
+      authorization_servers: [TINACLOUD_AUTHORIZATION_SERVER_URL],
+    });
+  });
+
+  it('runs list_documents with a token TinaCloud identity accepts, and sends that token to content', async () => {
+    const fetchMock = stubTinaCloud();
+    const outcome = await mcpClient(handler, MCP_URL, ACCEPTED).callTool(
+      'list_documents',
+      { collection: 'post' }
+    );
+    expect(outcome).toEqual({
+      isError: false,
+      value: { documents: [{ path: 'content/posts/a.mdx', title: 'A' }] },
+    });
+    const calls = contentCalls(fetchMock);
+    expect(calls.length).toBeGreaterThan(0);
+    for (const [, init] of calls) {
+      expect(new Headers(init?.headers).get('authorization')).toBe(
+        `Bearer ${ACCEPTED}`
+      );
+    }
+  });
+
+  it('answers 401 invalid_token for a token TinaCloud identity refuses', async () => {
+    const fetchMock = stubTinaCloud();
+    const response = await handler(
+      mcpRequest(MCP_URL, { method: 'tools/list' }, { token: 'other-site' })
+    );
+    expect(response.status).toBe(401);
+    expect(response.headers.get('www-authenticate')).toContain(
+      'error="invalid_token"'
+    );
+    expect(contentCalls(fetchMock)).toEqual([]);
+  });
+
+  it('reads with get_document and writes with update_document, with the editor token', async () => {
+    const fetchMock = stubTinaCloud();
+    const client = mcpClient(handler, MCP_URL, ACCEPTED);
+    expect(
+      await client.callTool('get_document', {
+        collection: 'post',
+        path: 'content/posts/a.mdx',
+      })
+    ).toEqual({
+      isError: false,
+      value: {
+        path: 'content/posts/a.mdx',
+        value: { title: 'A', summary: 'old' },
+      },
+    });
+    expect(
+      await client.callTool('update_document', {
+        collection: 'post',
+        path: 'content/posts/a.mdx',
+        values: { summary: 'new' },
+      })
+    ).toEqual({
+      isError: false,
+      value: { path: 'content/posts/a.mdx', hookWarnings: [] },
+    });
+    const [write] = writesOf(fetchMock);
+    expect(JSON.parse(String(write?.[1]?.body)).variables.params).toEqual({
+      title: 'A',
+      summary: 'new',
+    });
+    expect(new Headers(write?.[1]?.headers).get('authorization')).toBe(
+      `Bearer ${ACCEPTED}`
+    );
+  });
+
+  it('answers branch-not-found for a branch TinaCloud does not know', async () => {
+    stubTinaCloud();
+    const outcome = await mcpClient(handler, MCP_URL, ACCEPTED).callTool(
+      'get_document',
+      { collection: 'post', path: 'content/posts/a.mdx', branch: 'nope' }
+    );
+    expect(outcome).toMatchObject({
+      isError: true,
+      value: { code: 'branch-not-found' },
+    });
+  });
+
+  it('answers unauthorized when TinaCloud refuses the token mid-call', async () => {
+    const fetchMock = stubTinaCloud({ refuseWrites: true });
+    const outcome = await mcpClient(handler, MCP_URL, ACCEPTED).callTool(
+      'update_document',
+      {
+        collection: 'post',
+        path: 'content/posts/a.mdx',
+        values: { summary: 'new' },
+      }
+    );
+    expect(outcome).toMatchObject({
+      isError: true,
+      value: { code: 'unauthorized' },
+    });
+    expect(writesOf(fetchMock)).toHaveLength(1);
+  });
+
+  it('answers unsupported for create_document and writes nothing', async () => {
+    const fetchMock = stubTinaCloud();
+    const outcome = await mcpClient(handler, MCP_URL, ACCEPTED).callTool(
+      'create_document',
+      {
+        collection: 'post',
+        path: 'content/posts/new.mdx',
+        value: { title: 'N' },
+      }
+    );
+    expect(outcome).toEqual({
+      isError: true,
+      value: {
+        code: 'unsupported',
+        message:
+          'Creating documents over MCP is not available on TinaCloud yet. Create the document in the admin, then edit it here.',
+      },
+    });
+    expect(writesOf(fetchMock)).toEqual([]);
+  });
+});

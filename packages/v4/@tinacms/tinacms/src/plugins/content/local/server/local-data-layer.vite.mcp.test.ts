@@ -1,0 +1,477 @@
+import { promises as fs } from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { type ViteDevServer, createServer } from 'vite';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { asResolvedConfig } from '../../../../config';
+import { MAX_REQUEST_BODY_BYTES } from '../../../../core/request-body';
+import { type PluginManifest, definePlugin } from '../../../../core/plugin';
+import type { CollectionSchema } from '../../../../core/schema/types';
+import { defineServerPlugin, toUserId } from '../../../../server';
+import { mcpClient, mcpRequest } from '../../../../test/mcp-client';
+import { mcpPlugin } from '../../../mcp/mcp.plugin';
+import { tinaCloud } from '../../../tinacloud/tinacloud.plugin';
+import coreValidatorsPlugin from '../../../validators/core-validators.plugin';
+import { localContentPlugin } from '../local-content.plugin';
+import { tinaLocalDataLayerVitePlugin } from './local-data-layer.vite';
+
+vi.mock('../graphql/graphql-pipeline', () => ({
+  createGraphQLPipeline: vi.fn(),
+}));
+
+vi.mock('../../../../cli/commands/codegen', () => ({
+  runCodegen: vi.fn(async () => ({ outcome: 'unchanged', admin: [] })),
+}));
+
+const collections: CollectionSchema[] = [
+  {
+    name: 'post',
+    path: 'content/posts',
+    format: 'md',
+    fields: [
+      { type: 'string', name: 'title', validators: [{ name: 'required' }] },
+      { type: 'string', name: 'summary' },
+      { type: 'string', name: 'legacyId', hidden: true },
+    ],
+  },
+  {
+    name: 'locked',
+    path: 'content/locked',
+    format: 'md',
+    allowedActions: { canCreate: false },
+    fields: [{ type: 'string', name: 'title' }],
+  },
+];
+
+const roles: Record<string, string[]> = {
+  'editor-token': ['editor'],
+  'saver-token': ['saver'],
+  'viewer-token': ['viewer'],
+};
+
+const authPlugin = definePlugin({
+  name: 'test:auth',
+  provides: ['auth'],
+  auth: { authorizationServer: 'https://auth.example.com' },
+  server: async () => ({
+    default: defineServerPlugin({
+      getSession: async (request: Request) => {
+        const token = /^Bearer (\S+)$/i.exec(
+          request.headers.get('authorization') ?? ''
+        )?.[1];
+        const granted = token ? roles[token] : undefined;
+        return granted
+          ? { identity: { id: toUserId(String(token)) }, roles: granted }
+          : null;
+      },
+      rolePermissions: async (role: string) =>
+        role === 'editor'
+          ? ['content:save', 'content:create', 'content:read']
+          : role === 'saver'
+            ? ['content:save', 'content:read']
+            : [],
+    }),
+  }),
+});
+
+let rootDir: string;
+let vite: ViteDevServer | undefined;
+let server: http.Server | undefined;
+
+beforeEach(async () => {
+  rootDir = await fs.mkdtemp(path.join(tmpdir(), 'tina-vite-mcp-'));
+  await fs.mkdir(path.join(rootDir, 'content/posts'), { recursive: true });
+  await fs.mkdir(path.join(rootDir, 'content/locked'), { recursive: true });
+  await fs.mkdir(path.join(rootDir, 'content/other'), { recursive: true });
+  await fs.writeFile(
+    path.join(rootDir, 'content/posts/a.md'),
+    '---\ntitle: Alpha\nlegacyId: L1\n---\n'
+  );
+  await fs.writeFile(
+    path.join(rootDir, 'content/locked/l.md'),
+    '---\ntitle: Locked\n---\n'
+  );
+  await fs.writeFile(
+    path.join(rootDir, 'content/other/secret.md'),
+    '---\ntitle: Secret\n---\n'
+  );
+});
+
+afterEach(async () => {
+  await new Promise((resolve) => server?.close(resolve));
+  await vite?.close();
+  server = undefined;
+  vite = undefined;
+  await fs.rm(rootDir, { recursive: true, force: true });
+});
+
+// A real Vite dev server, so the middlewares run as `vite dev` runs them.
+const startVite = async (plugins: PluginManifest[]): Promise<string> => {
+  vite = await createServer({
+    root: rootDir,
+    configFile: false,
+    logLevel: 'silent',
+    appType: 'custom',
+    server: { middlewareMode: true, hmr: false, watch: null },
+    plugins: [
+      tinaLocalDataLayerVitePlugin({
+        rootDir,
+        config: asResolvedConfig({
+          plugins: [coreValidatorsPlugin, ...plugins, mcpPlugin()],
+          schema: { collections },
+          build: { publicFolder: 'public', outputFolder: 'admin' },
+        }),
+      }),
+    ],
+  });
+  const listening = http.createServer(vite.middlewares);
+  server = listening;
+  await new Promise<void>((resolve) =>
+    listening.listen(0, '127.0.0.1', resolve)
+  );
+  return `http://localhost:${(listening.address() as AddressInfo).port}/api/tina/mcp`;
+};
+
+// Sends over a real socket. happy-dom's fetch drops forbidden headers, so
+// `Host` and `Origin` go through node:http.
+const send = (
+  request: Request,
+  extraHeaders: Record<string, string> = {}
+): Promise<Response> =>
+  new Promise((resolve, reject) => {
+    void request.arrayBuffer().then((body) => {
+      const url = new URL(request.url);
+      const outgoing = http.request(
+        {
+          host: '127.0.0.1',
+          port: url.port,
+          path: `${url.pathname}${url.search}`,
+          method: request.method,
+          headers: {
+            ...Object.fromEntries(request.headers),
+            host: url.host,
+            ...extraHeaders,
+          },
+        },
+        (incoming) => {
+          const chunks: Buffer[] = [];
+          incoming.on('data', (chunk: Buffer) => chunks.push(chunk));
+          incoming.on('end', () => {
+            const headers = new Headers();
+            for (const [name, value] of Object.entries(incoming.headers)) {
+              if (typeof value === 'string') headers.set(name, value);
+            }
+            resolve(
+              new Response(Buffer.concat(chunks).toString('utf8'), {
+                status: incoming.statusCode,
+                headers,
+              })
+            );
+          });
+        }
+      );
+      outgoing.on('error', reject);
+      outgoing.end(Buffer.from(body));
+    }, reject);
+  });
+
+const readPost = (name: string) =>
+  fs.readFile(path.join(rootDir, 'content/posts', name), 'utf8');
+
+describe('the MCP route on the local Data Layer with no auth plugin', () => {
+  it('runs every tool with no sign-in', async () => {
+    const url = await startVite([localContentPlugin()]);
+    const client = mcpClient(send, url);
+    expect((await client.callTool('list_collections')).isError).toBe(false);
+    expect(
+      await client.callTool('list_documents', { collection: 'post' })
+    ).toMatchObject({
+      isError: false,
+      value: { documents: [{ path: 'content/posts/a.md', title: 'Alpha' }] },
+    });
+    expect(
+      await client.callTool('get_document', {
+        collection: 'post',
+        path: 'content/posts/a.md',
+      })
+    ).toEqual({
+      isError: false,
+      value: {
+        path: 'content/posts/a.md',
+        value: { title: 'Alpha', legacyId: 'L1' },
+      },
+    });
+    expect(
+      await client.callTool('update_document', {
+        collection: 'post',
+        path: 'content/posts/a.md',
+        values: { summary: 'Changed' },
+      })
+    ).toEqual({
+      isError: false,
+      value: { path: 'content/posts/a.md', hookWarnings: [] },
+    });
+    const saved = await readPost('a.md');
+    expect(saved).toContain('title: Alpha');
+    expect(saved).toContain('legacyId: L1');
+    expect(saved).toContain('summary: Changed');
+    expect(
+      await client.callTool('create_document', {
+        collection: 'post',
+        path: 'content/posts/new.md',
+        value: { title: 'New' },
+      })
+    ).toEqual({
+      isError: false,
+      value: { path: 'content/posts/new.md', hookWarnings: [] },
+    });
+    expect(await readPost('new.md')).toContain('title: New');
+  });
+
+  it('never answers 401 and serves no metadata', async () => {
+    const url = await startVite([localContentPlugin()]);
+    expect((await send(mcpRequest(url, { method: 'tools/list' }))).status).toBe(
+      200
+    );
+    expect(
+      (await send(new Request(`${url}/.well-known/oauth-protected-resource`)))
+        .status
+    ).toBe(404);
+  });
+
+  it('refuses a non-loopback Host with 403 before the route runs', async () => {
+    const url = await startVite([localContentPlugin()]);
+    const response = await send(mcpRequest(url, { method: 'tools/list' }), {
+      host: 'rebound.example',
+    });
+    expect(response.status).toBe(403);
+  });
+
+  it('refuses a foreign Origin with 403', async () => {
+    const url = await startVite([localContentPlugin()]);
+    const response = await send(mcpRequest(url, { method: 'tools/list' }), {
+      origin: 'https://evil.example',
+    });
+    expect(response.status).toBe(403);
+  });
+
+  it('answers not-found for an update to a missing path and creates no file', async () => {
+    const url = await startVite([localContentPlugin()]);
+    expect(
+      await mcpClient(send, url).callTool('update_document', {
+        collection: 'post',
+        path: 'content/posts/missing.md',
+        values: { title: 'X' },
+      })
+    ).toEqual({
+      isError: true,
+      value: {
+        code: 'not-found',
+        message: 'No document at "content/posts/missing.md".',
+      },
+    });
+    await expect(readPost('missing.md')).rejects.toThrow();
+  });
+
+  it('refuses a path outside the collection folder and reads no file', async () => {
+    const url = await startVite([localContentPlugin()]);
+    const client = mcpClient(send, url);
+    for (const outside of [
+      'content/other/secret.md',
+      '../other/secret.md',
+      `${rootDir}/content/other/secret.md`,
+    ]) {
+      const outcome = await client.callTool('get_document', {
+        collection: 'post',
+        path: outside,
+      });
+      expect(outcome).toMatchObject({
+        isError: true,
+        value: { code: 'write-refused' },
+      });
+      expect(JSON.stringify(outcome)).not.toContain('Secret');
+    }
+    const encoded = await client.callTool('get_document', {
+      collection: 'post',
+      path: 'content/posts/%2e%2e/other/secret.md',
+    });
+    expect(encoded).toMatchObject({
+      isError: true,
+      value: { code: 'not-found' },
+    });
+    expect(JSON.stringify(encoded)).not.toContain('Secret');
+  });
+
+  it('answers invalid-input for a branch', async () => {
+    const url = await startVite([localContentPlugin()]);
+    expect(
+      await mcpClient(send, url).callTool('get_document', {
+        collection: 'post',
+        path: 'content/posts/a.md',
+        branch: 'main',
+      })
+    ).toEqual({
+      isError: true,
+      value: {
+        code: 'invalid-input',
+        message: 'This project has no branches.',
+      },
+    });
+  });
+
+  it('answers forbidden for create on a canCreate: false collection, and name-taken for an existing path', async () => {
+    const url = await startVite([localContentPlugin()]);
+    const client = mcpClient(send, url);
+    expect(
+      await client.callTool('create_document', {
+        collection: 'locked',
+        path: 'content/locked/n.md',
+        value: { title: 'N' },
+      })
+    ).toMatchObject({ isError: true, value: { code: 'forbidden' } });
+    expect(
+      await client.callTool('create_document', {
+        collection: 'post',
+        path: 'content/posts/a.md',
+        value: { title: 'Over' },
+      })
+    ).toMatchObject({ isError: true, value: { code: 'name-taken' } });
+    expect(await readPost('a.md')).toContain('title: Alpha');
+  });
+
+  it('answers 413 body-too-large for a body over the limit', async () => {
+    const url = await startVite([localContentPlugin()]);
+    const response = await send(
+      new Request(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: 'x'.repeat(MAX_REQUEST_BODY_BYTES + 1),
+      })
+    );
+    expect(response.status).toBe(413);
+    expect(await response.json()).toMatchObject({
+      error: { code: 'body-too-large' },
+    });
+  });
+});
+
+describe('the MCP route on the local Data Layer with an auth plugin', () => {
+  it('answers 401 with no token and invalid_token for a refused one', async () => {
+    const url = await startVite([authPlugin, localContentPlugin()]);
+    expect((await send(mcpRequest(url, { method: 'tools/list' }))).status).toBe(
+      401
+    );
+    const refused = await send(
+      mcpRequest(url, { method: 'tools/list' }, { token: 'nobody' })
+    );
+    expect(refused.status).toBe(401);
+    expect(refused.headers.get('www-authenticate')).toContain(
+      'error="invalid_token"'
+    );
+  });
+
+  it('gates each tool as the HTTP routes gate the same session', async () => {
+    const url = await startVite([authPlugin, localContentPlugin()]);
+    const write = (token: string) =>
+      mcpClient(send, url, token).callTool('update_document', {
+        collection: 'post',
+        path: 'content/posts/a.md',
+        values: { summary: token },
+      });
+    const create = (token: string, name: string) =>
+      mcpClient(send, url, token).callTool('create_document', {
+        collection: 'post',
+        path: `content/posts/${name}.md`,
+        value: { title: name },
+      });
+    const httpSave = (
+      token: string,
+      op: 'update' | 'create',
+      body: Record<string, unknown>
+    ) =>
+      send(
+        new Request(url.replace('/mcp', `/content/${op}`), {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(body),
+        })
+      );
+
+    expect(await write('viewer-token')).toMatchObject({
+      isError: true,
+      value: { code: 'forbidden' },
+    });
+    expect(
+      (
+        await httpSave('viewer-token', 'update', {
+          collection: 'post',
+          path: 'content/posts/a.md',
+          value: { title: 'x' },
+        })
+      ).status
+    ).toBe(403);
+    expect(await create('saver-token', 'by-saver')).toMatchObject({
+      isError: true,
+      value: { code: 'forbidden' },
+    });
+    expect(
+      (
+        await httpSave('saver-token', 'create', {
+          collection: 'post',
+          path: 'content/posts/by-saver.md',
+          value: { title: 'x' },
+        })
+      ).status
+    ).toBe(403);
+    await expect(readPost('by-saver.md')).rejects.toThrow();
+    expect(await readPost('a.md')).not.toContain('summary');
+
+    expect((await write('editor-token')).isError).toBe(false);
+    expect((await create('editor-token', 'by-editor')).isError).toBe(false);
+    expect(await readPost('by-editor.md')).toContain('title: by-editor');
+  });
+
+  it('holds the content provider requires permission on reads', async () => {
+    const guarded = definePlugin({
+      ...localContentPlugin(),
+      requires: { permission: 'content:read' },
+    });
+    const url = await startVite([authPlugin, guarded]);
+    expect(
+      await mcpClient(send, url, 'viewer-token').callTool('get_document', {
+        collection: 'post',
+        path: 'content/posts/a.md',
+      })
+    ).toMatchObject({ isError: true, value: { code: 'forbidden' } });
+    expect(
+      (
+        await mcpClient(send, url, 'saver-token').callTool('get_document', {
+          collection: 'post',
+          path: 'content/posts/a.md',
+        })
+      ).isError
+    ).toBe(false);
+  });
+});
+
+describe('the MCP route under Vite with a remote content provider', () => {
+  it('answers 503 route-needs-backend and touches no local file', async () => {
+    const url = await startVite([tinaCloud({ clientId: 'abc' })]);
+    const response = await send(
+      mcpRequest(url, { method: 'tools/list' }, { token: 'editor-token' })
+    );
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({
+      error: {
+        code: 'route-needs-backend',
+        message:
+          'This route needs the site server for this content provider. Mount the Tina handler on your site server.',
+      },
+    });
+  });
+});
