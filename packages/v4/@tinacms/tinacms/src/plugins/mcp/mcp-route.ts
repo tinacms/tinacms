@@ -1,5 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
+import { bearerTokenOf } from '../../core/auth/bearer';
 import { MAX_REQUEST_BODY_BYTES } from '../../core/request-body';
 import type { RouteContext } from '../../core/route/contract';
 import type { McpContentOps } from './content-ops';
@@ -8,8 +9,6 @@ import { registerContentTools } from './tools';
 const WELL_KNOWN_PATH = '/.well-known/oauth-protected-resource';
 
 const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
-
-const BEARER = /^Bearer\s+\S+$/i;
 
 const mcpError = (
   status: number,
@@ -24,9 +23,9 @@ const metadataUrlOf = (route: RouteContext): string =>
 const unauthenticated = (route: RouteContext, invalidToken: boolean) =>
   mcpError(401, 'unauthenticated', 'Sign in to use the MCP endpoint.', {
     'www-authenticate': `Bearer resource_metadata="${metadataUrlOf(route)}"${invalidToken ? ', error="invalid_token"' : ''}`,
+    'cache-control': 'no-store',
   });
 
-// The refusals that depend on the site setup, before any other check.
 const setupRefusalOf = (route: RouteContext): Response | null => {
   if (route.auth === 'none') {
     return mcpError(
@@ -58,8 +57,6 @@ const setupRefusalOf = (route: RouteContext): Response | null => {
 
 class BodyTooLargeError extends Error {}
 
-// Counts the bytes as they arrive and stops at the limit, so a large body never
-// reaches the SDK.
 const readBodyWithin = async (
   request: Request,
   limit: number
@@ -102,11 +99,14 @@ const serveMetadata = (route: RouteContext, request: Request): Response => {
   if (request.method !== 'GET') {
     return mcpError(405, 'method-not-allowed', 'Use GET.', { allow: 'GET' });
   }
-  return Response.json({
-    resource: route.url.href,
-    authorization_servers: [route.authorizationServer],
-    bearer_methods_supported: ['header'],
-  });
+  return Response.json(
+    {
+      resource: route.url.href,
+      authorization_servers: [route.authorizationServer],
+      bearer_methods_supported: ['header'],
+    },
+    { headers: { 'cache-control': 'no-store' } }
+  );
 };
 
 /** The `mcp` route (ADR-007): Protected Resource Metadata, the 401, and stateless MCP. */
@@ -142,10 +142,7 @@ export const handleMcpRequest = async (
   }
 
   const needsSession = route.auth === 'session';
-  if (
-    needsSession &&
-    !BEARER.test(request.headers.get('authorization') ?? '')
-  ) {
+  if (needsSession && !bearerTokenOf(request)) {
     return unauthenticated(route, false);
   }
 

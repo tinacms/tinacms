@@ -7,6 +7,7 @@ import {
   type ContentFieldErrors,
   parseFieldErrors,
 } from '../core/content/contract';
+import { hasErrorBrand } from '../core/error-brand';
 
 export const DEFAULT_RPC_URL = '/api/tina';
 
@@ -24,7 +25,11 @@ export type RpcProxy<TSegments> = {
   };
 };
 
+const RPC_ERROR_BRAND: unique symbol = Symbol.for('tinacms.error.rpc');
+
 export class RpcError extends Error {
+  readonly [RPC_ERROR_BRAND] = true;
+
   constructor(
     readonly status: number,
     readonly code: string,
@@ -69,6 +74,9 @@ export const createRpcClient = <TSegments>(
 // reads `then`, and console/inspector code reads `toString`, `valueOf`, and `toJSON`.
 // Each must read as absent, or `await client.media` hangs and an inspector call sends
 // an unwanted POST.
+export const isRpcError = (value: unknown): value is RpcError =>
+  hasErrorBrand(value, RPC_ERROR_BRAND);
+
 const RESERVED_PROXY_KEYS: ReadonlySet<string> = new Set([
   'then',
   'toString',

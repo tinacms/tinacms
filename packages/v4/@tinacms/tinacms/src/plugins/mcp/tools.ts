@@ -1,22 +1,33 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
-import type { ContentFieldErrors } from '../../core/content/contract';
+import {
+  CONTENT_ERROR_MESSAGES,
+  type ContentFieldErrors,
+} from '../../core/content/contract';
 import type { RouteCaller, RouteContext } from '../../core/route/contract';
 import {
   type CollectionSchema,
   type FieldSchema,
   hasValidator,
 } from '../../core/schema/types';
-import { RpcError } from '../../rpc/proxy';
-import { TINACLOUD_AUTHORIZATION_SERVER_URL } from '../tinacloud/client';
+import { isRpcError } from '../../rpc/proxy';
+import { TINACLOUD_PLUGIN_NAME } from '../tinacloud/name';
 import type { McpContentOps } from './content-ops';
+import {
+  DocumentBusyError,
+  createDocumentQueue,
+  documentKeyOf,
+} from './document-queue';
 
 const MAX_LIST_LIMIT = 50;
 
 const DEFAULT_LIST_LIMIT = 20;
 
 const RESERVED_VALUE_KEYS = new Set(['_sys', '_template']);
+
+// Module scope, so the queue spans HTTP requests and the calls of one batch.
+const queueByDocument = createDocumentQueue();
 
 // A failure the tool reports with its own code, before or instead of an op call.
 class ToolError extends Error {
@@ -45,26 +56,47 @@ const failureResult = (failure: ToolFailure): CallToolResult => ({
 });
 
 const unsupportedMessage = (op: string, route: RouteContext): string =>
-  op === 'create' &&
-  route.authorizationServer === TINACLOUD_AUTHORIZATION_SERVER_URL
+  op === 'create' && route.contentProvider === TINACLOUD_PLUGIN_NAME
     ? 'Creating documents over MCP is not available on TinaCloud yet. Create the document in the admin, then edit it here.'
     : `This content provider does not support \`content/${op}\` over MCP.`;
 
+// An op that no plugin mounts answers 404. A missing document answers 422.
+const callOp = async <T>(
+  op: string,
+  route: RouteContext,
+  call: () => Promise<T>
+): Promise<T> => {
+  try {
+    return await call();
+  } catch (cause) {
+    if (
+      isRpcError(cause) &&
+      cause.status === 404 &&
+      cause.code === 'not-found'
+    ) {
+      throw new ToolError('unsupported', unsupportedMessage(op, route));
+    }
+    throw cause;
+  }
+};
+
 // The SDK's own catch returns a thrown message as is, so every tool catches
 // every failure here. A failure with no known code keeps its message private
-// (ADR-028 §5).
-const failureOf = (
-  cause: unknown,
-  op: string,
-  route: RouteContext
-): ToolFailure => {
+// (ADR-028 §5). The brand checks hold across module copies: under `vite dev`
+// this module and the RPC client load in two module graphs.
+const failureOf = (cause: unknown, tool: string): ToolFailure => {
   if (cause instanceof ToolError) {
     return { code: cause.code, message: cause.message };
   }
-  if (cause instanceof RpcError) {
-    // An op that no plugin mounts is a 404. A missing document is a 422.
-    if (cause.status === 404 && cause.code === 'not-found') {
-      return { code: 'unsupported', message: unsupportedMessage(op, route) };
+  if (cause instanceof DocumentBusyError) {
+    return { code: 'document-busy', message: cause.message };
+  }
+  if (isRpcError(cause)) {
+    if (cause.status === 401) {
+      return {
+        code: 'unauthorized',
+        message: CONTENT_ERROR_MESSAGES.unauthorized,
+      };
     }
     return cause.fieldErrors
       ? {
@@ -74,19 +106,18 @@ const failureOf = (
         }
       : { code: cause.code, message: cause.message };
   }
-  console.error(`[tinacms] MCP tool for content/${op} failed:`, cause);
+  console.error(`[tinacms] MCP tool "${tool}" failed:`, cause);
   return { code: 'op-failed', message: 'Operation failed.' };
 };
 
 const runTool = async (
-  op: string,
-  route: RouteContext,
+  tool: string,
   run: () => Promise<unknown>
 ): Promise<CallToolResult> => {
   try {
     return jsonResult(await run());
   } catch (cause) {
-    return failureResult(failureOf(cause, op, route));
+    return failureResult(failureOf(cause, tool));
   }
 };
 
@@ -165,6 +196,20 @@ const collectionNamed = (
 const branchInput = (branch: string | undefined) =>
   branch === undefined ? {} : { branch };
 
+// A provider's saved value can hold keys that are not fields, such as
+// TinaCloud's `__typename`. A save must not send them back.
+const savedFieldsOf = (
+  collection: CollectionSchema,
+  document: Record<string, unknown>
+): Record<string, unknown> => {
+  const fieldNames = new Set(collection.fields.map(({ name }) => name));
+  return Object.fromEntries(
+    Object.entries(document).filter(
+      ([key]) => fieldNames.has(key) || key === '_template'
+    )
+  );
+};
+
 const valuesError = (
   collection: CollectionSchema,
   values: Record<string, unknown>
@@ -197,7 +242,7 @@ export const registerContentTools = (
       inputSchema: {},
     },
     () =>
-      runTool('list', route, async () => ({
+      runTool('list_collections', async () => ({
         collections: route.schema.collections.map(collectionSummaryOf),
       }))
   );
@@ -214,7 +259,7 @@ export const registerContentTools = (
       },
     },
     ({ collection, cursor, limit = DEFAULT_LIST_LIMIT, branch }) =>
-      runTool('list', route, async () => {
+      runTool('list_documents', async () => {
         collectionNamed(route, collection);
         if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIST_LIMIT) {
           throw new ToolError(
@@ -222,14 +267,16 @@ export const registerContentTools = (
             `limit must be a whole number from 1 to ${MAX_LIST_LIMIT}.`
           );
         }
-        const page = await content.list({
-          collection,
-          query: {
-            first: limit,
-            ...(cursor === undefined ? {} : { after: cursor }),
-          },
-          ...branchInput(branch),
-        });
+        const page = await callOp('list', route, () =>
+          content.list({
+            collection,
+            query: {
+              first: limit,
+              ...(cursor === undefined ? {} : { after: cursor }),
+            },
+            ...branchInput(branch),
+          })
+        );
         const { hasNextPage, endCursor } = page.pageInfo;
         return {
           documents: page.edges.map(
@@ -257,13 +304,11 @@ export const registerContentTools = (
       },
     },
     ({ collection, path, branch }) =>
-      runTool('get', route, async () => {
+      runTool('get_document', async () => {
         collectionNamed(route, collection);
-        const entry = await content.get({
-          collection,
-          path,
-          ...branchInput(branch),
-        });
+        const entry = await callOp('get', route, () =>
+          content.get({ collection, path, ...branchInput(branch) })
+        );
         if (!entry) {
           throw new ToolError('not-found', `No document at "${path}".`);
         }
@@ -275,7 +320,7 @@ export const registerContentTools = (
     'update_document',
     {
       description:
-        'Changes top-level fields of one document. Fields you do not send keep their saved value. To change one nested field, send the whole object or list. The save runs the validators and the server save hooks.',
+        'Changes top-level fields of one document. Fields you do not send keep their saved value. To change one nested field, send the whole object or list. Send all changes to one document in one call, not in parallel calls. The save runs the validators and the server save hooks.',
       inputSchema: {
         collection: z.string(),
         path: z.string(),
@@ -284,27 +329,29 @@ export const registerContentTools = (
       },
     },
     ({ collection, path, values, branch }) =>
-      runTool('update', route, async () => {
+      runTool('update_document', async () => {
         const schema = collectionNamed(route, collection);
         const refusal = valuesError(schema, values);
         if (refusal) throw new ToolError('invalid-input', refusal);
-        // An update to a missing path is a create on the local Data Layer, so the
-        // tool reads first and never sends that update.
-        const saved = await content.get({
-          collection,
-          path,
-          ...branchInput(branch),
+        // The read and the write of one document run one call at a time (D6),
+        // so two parallel calls cannot lose an edit in this server process.
+        return queueByDocument(documentKeyOf(collection, path), async () => {
+          const saved = await callOp('get', route, () =>
+            content.get({ collection, path, ...branchInput(branch) })
+          );
+          if (!saved) {
+            throw new ToolError('not-found', `No document at "${path}".`);
+          }
+          const { entry, hookWarnings } = await callOp('update', route, () =>
+            content.update({
+              collection,
+              path,
+              value: { ...savedFieldsOf(schema, saved.document), ...values },
+              ...branchInput(branch),
+            })
+          );
+          return { path: entry.path, hookWarnings };
         });
-        if (!saved) {
-          throw new ToolError('not-found', `No document at "${path}".`);
-        }
-        const { entry, hookWarnings } = await content.update({
-          collection,
-          path,
-          value: { ...saved.document, ...values },
-          ...branchInput(branch),
-        });
-        return { path: entry.path, hookWarnings };
       })
   );
 
@@ -312,7 +359,7 @@ export const registerContentTools = (
     'create_document',
     {
       description:
-        'Creates one document at `path` in a collection. For a collection with templates, `value` holds `_template`.',
+        'Creates one document in a collection. `path` has the form `<collection.path>/<name>.<ext>`, the same form list_documents returns, for example `content/pages/new-page.md`.',
       inputSchema: {
         collection: z.string(),
         path: z.string(),
@@ -321,14 +368,11 @@ export const registerContentTools = (
       },
     },
     ({ collection, path, value, branch }) =>
-      runTool('create', route, async () => {
+      runTool('create_document', async () => {
         collectionNamed(route, collection);
-        const { entry, hookWarnings } = await content.create({
-          collection,
-          path,
-          value,
-          ...branchInput(branch),
-        });
+        const { entry, hookWarnings } = await callOp('create', route, () =>
+          content.create({ collection, path, value, ...branchInput(branch) })
+        );
         return { path: entry.path, hookWarnings };
       })
   );

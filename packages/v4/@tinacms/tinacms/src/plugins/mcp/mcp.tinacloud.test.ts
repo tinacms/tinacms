@@ -35,7 +35,10 @@ const graphQLError = (code: string) =>
 
 // A fake TinaCloud. Identity accepts one token. Content answers on `main`.
 const stubTinaCloud = (
-  options: { refuseWrites?: boolean } = {}
+  options: {
+    refuseWrites?: boolean;
+    savedValues?: Record<string, unknown>;
+  } = {}
 ): ReturnType<typeof vi.fn> => {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const authorization = new Headers(init?.headers).get('authorization');
@@ -70,7 +73,7 @@ const stubTinaCloud = (
         data: {
           document: {
             _sys: { path: variables.path },
-            _values: { title: 'A', summary: 'old' },
+            _values: options.savedValues ?? { title: 'A', summary: 'old' },
           },
         },
       });
@@ -235,5 +238,94 @@ describe('the MCP endpoint with tinaCloud()', () => {
       },
     });
     expect(writesOf(fetchMock)).toEqual([]);
+  });
+});
+
+describe('update_document on TinaCloud', () => {
+  it('queues a call with no branch and a call on the default branch as one document', async () => {
+    let saved: Record<string, unknown> = { title: 'Old', summary: 'old' };
+    const order: string[] = [];
+    let releaseFirstRead: () => void = () => {};
+    const firstRead = new Promise<void>((resolve) => {
+      releaseFirstRead = resolve;
+    });
+    let reads = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.startsWith(TINACLOUD_IDENTITY_URL)) {
+          if (url === `${TINACLOUD_IDENTITY_URL}/v2/apps/abc`) {
+            return Response.json({ role: 'editor', defaultBranch: 'main' });
+          }
+          return tinaCloudIdentity(url, { role: 'editor' });
+        }
+        const { query, variables } = JSON.parse(String(init?.body));
+        if (String(query).includes('updateDocument')) {
+          order.push('write');
+          saved = variables.params;
+          return Response.json({
+            data: {
+              updateDocument: {
+                _sys: { path: variables.path },
+                _values: saved,
+              },
+            },
+          });
+        }
+        order.push('read');
+        reads += 1;
+        if (reads === 1) await firstRead;
+        return Response.json({
+          data: {
+            document: { _sys: { path: variables.path }, _values: saved },
+          },
+        });
+      })
+    );
+    const client = mcpClient(handler, MCP_URL, ACCEPTED);
+    const first = client.callTool('update_document', {
+      collection: 'post',
+      path: 'content/posts/a.mdx',
+      values: { title: 'A' },
+    });
+    await vi.waitFor(() => expect(order).toEqual(['read']));
+    const second = client.callTool('update_document', {
+      collection: 'post',
+      path: 'content/posts/a.mdx',
+      values: { summary: 'B' },
+      branch: 'main',
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(order).toEqual(['read']);
+    releaseFirstRead();
+    expect((await first).isError).toBe(false);
+    expect((await second).isError).toBe(false);
+    expect(order).toEqual(['read', 'write', 'read', 'write']);
+    expect(saved).toEqual({ title: 'A', summary: 'B' });
+  });
+
+  it('sends back only the collection fields of a saved value', async () => {
+    const fetchMock = stubTinaCloud({
+      savedValues: {
+        __typename: 'Post',
+        _sys: { filename: 'a' },
+        title: 'A',
+        summary: 'old',
+      },
+    });
+    const outcome = await mcpClient(handler, MCP_URL, ACCEPTED).callTool(
+      'update_document',
+      {
+        collection: 'post',
+        path: 'content/posts/a.mdx',
+        values: { summary: 'new' },
+      }
+    );
+    expect(outcome.isError).toBe(false);
+    expect(
+      writesOf(fetchMock).map(
+        ([, init]) => JSON.parse(String(init?.body)).variables.params
+      )
+    ).toEqual([{ title: 'A', summary: 'new' }]);
   });
 });

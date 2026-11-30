@@ -1,8 +1,5 @@
 import { type PluginManifest, definePlugin } from '../../core/plugin';
-
-export const MCP_PLUGIN_NAME = 'tina-mcp';
-
-export const MCP_ROUTE = 'mcp';
+import { MCP_PLUGIN_NAME, MCP_ROUTE } from './name';
 
 /**
  * Serves MCP at `<rpcUrl>/mcp` (`/api/tina/mcp` by default). The plugin has no

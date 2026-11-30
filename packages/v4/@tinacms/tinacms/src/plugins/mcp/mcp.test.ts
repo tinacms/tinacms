@@ -994,3 +994,80 @@ describe('the content op shapes', () => {
     >();
   });
 });
+
+describe('the MCP tools: round 2 checks', () => {
+  it('names the op that is missing when update_document finds no content/get', async () => {
+    const handler = handlerWith([
+      authPlugin(),
+      definePlugin({
+        name: 'update-only',
+        provides: ['content'],
+        server: async () => ({
+          default: defineServerPlugin({ update: contentServer.update }),
+        }),
+      }),
+    ]);
+    expect(
+      await tools('editor-token', handler).callTool('update_document', {
+        collection: 'post',
+        path: 'content/posts/a.md',
+        values: { summary: 'x' },
+      })
+    ).toEqual({
+      isError: true,
+      value: {
+        code: 'unsupported',
+        message:
+          'This content provider does not support `content/get` over MCP.',
+      },
+    });
+  });
+
+  it('answers unauthorized when the session ends during the call', async () => {
+    const editor = sessions['editor-token'];
+    getSession.mockResolvedValueOnce(editor).mockResolvedValueOnce(null);
+    expect(
+      await tools().callTool('get_document', {
+        collection: 'post',
+        path: 'content/posts/a.md',
+      })
+    ).toEqual({
+      isError: true,
+      value: {
+        code: 'unauthorized',
+        message: 'Your session has ended. Sign in again.',
+      },
+    });
+  });
+
+  it('marks the metadata and the 401 as not cacheable', async () => {
+    const handler = handlerWith();
+    expect(
+      (await handler(new Request(METADATA_URL))).headers.get('cache-control')
+    ).toBe('no-store');
+    expect(
+      (
+        await handler(mcpRequest(MCP_URL, { method: 'tools/list' }))
+      ).headers.get('cache-control')
+    ).toBe('no-store');
+  });
+
+  it('describes the create path form and one call per document', async () => {
+    const response = await handlerWith()(
+      mcpRequest(MCP_URL, { method: 'tools/list' }, { token: 'editor-token' })
+    );
+    const { result } = (await response.json()) as {
+      result: { tools: { name: string; description: string }[] };
+    };
+    const describe = Object.fromEntries(
+      result.tools.map(({ name, description }) => [name, description])
+    );
+    expect(describe.create_document).toContain(
+      '`<collection.path>/<name>.<ext>`'
+    );
+    expect(describe.create_document).not.toContain('_template');
+    expect(describe.update_document).toContain(
+      'Send all changes to one document in one call, not in parallel calls.'
+    );
+  });
+});

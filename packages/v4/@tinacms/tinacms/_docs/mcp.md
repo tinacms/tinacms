@@ -62,12 +62,25 @@ normal account. Claude Code then gets a token for this site's MCP URL.
 - `update_document` reads the document, puts `values` over its top-level
   fields, and saves the result. Fields that `values` does not name keep their
   saved value. To change one nested field, send the whole object or list.
+  A saved key that is not a field of the collection (other than
+  `_template`) is not saved back.
 - `update_document` never creates a document. A missing path answers
   `not-found`.
 - `values` cannot be empty, and cannot hold `_sys`, `_template` or a field
   that the collection does not have.
-- For a template collection, the `value` of `create_document` holds
-  `_template`.
+- Send all changes to one document in one `update_document` call. Do not
+  send parallel calls for one document.
+- In one server process, parallel `update_document` calls on one document
+  run one after the other. A call that waits more than 30 seconds behind
+  another call on the same document answers `document-busy` ("Another
+  change to this document is still saving. Try again in a moment.") and
+  writes nothing.
+- On a host with many server instances (serverless), two calls at the same
+  time can go to different instances, and one edit can be lost.
+- An MCP save and an admin save at the same time follow last write wins.
+- The `path` of `create_document` has the form
+  `<collection.path>/<name>.<ext>`, the same form that `list_documents`
+  returns. For example: `content/pages/new-page.md`.
 - `list_collections` also lists hidden collections, with `hidden: true`.
 - A failed call answers `isError: true` with `{ code, message, fieldErrors? }`.
   A failed validator answers `validation` with `fieldErrors`. A server hook's
@@ -88,6 +101,9 @@ With the Local Data Layer (`localContentPlugin()` under
 `tinaLocalDataLayerVitePlugin`) and no auth plugin, the endpoint needs no
 sign-in. It answers only requests to a loopback host (`localhost`,
 `127.0.0.1`, `[::1]`). `create_document` works here.
+
+The Local Data Layer has no branches. A tool call with a `branch` input
+answers `invalid-input` with "This project has no branches."
 
 ```bash
 claude mcp add --transport http tina http://localhost:<port>/api/tina/mcp
@@ -185,6 +201,27 @@ The plugin does not limit requests. Rate limiting is the job of the host.
 | `mcp-needs-https` | 500 | The site server saw an `http:` URL on a host that is not loopback. |
 | `route-needs-backend` | 503 | Under Vite, the content provider is not `localContentPlugin()`. |
 | `body-too-large` | 413 | The request body is larger than the limit. |
+| `unauthenticated` | 401 | The request has no token, or the token is refused. A refused token adds `error="invalid_token"` to `WWW-Authenticate`. |
+| `cross-origin-forbidden` | 403 | The `Origin` is not the origin of the MCP URL. |
+| `host-forbidden` | 403 | On the Local Data Layer, the `Host` is not a loopback host. |
+| `not-found` | 404 | The path below the MCP URL is not known. The metadata path also answers this when there is no sign-in. |
+| `method-not-allowed` | 405 | The request to the MCP URL is `GET`, `DELETE` or `OPTIONS`, or the request to the metadata URL is not `GET`. |
+
+A failed tool call answers `isError: true` with one of these codes:
+
+- `invalid-input`: an input is not correct.
+- `not-found`: the collection or document does not exist.
+- `unsupported`: the content provider cannot do this operation.
+- `document-busy`: another change to the same document is still saving.
+- `validation`: a validator failed. `fieldErrors` names each field.
+- `hook-rejected`: a server save hook refused the change.
+- `forbidden`: the editor has no permission for this operation.
+- `unauthorized`: the session ended during the call. Sign in again.
+- `name-taken`: a document with that path already exists.
+- `write-refused`: the content server refused the save.
+- `branch-not-found`: the branch does not exist.
+- `network`: the content server could not be reached.
+- `op-failed`: the operation failed for a reason that stays private.
 
 Refer to [plugins.md](./plugins.md#server-segment-routes) for how a plugin
 mounts a route.

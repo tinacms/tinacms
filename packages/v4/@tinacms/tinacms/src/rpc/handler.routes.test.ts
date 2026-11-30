@@ -553,3 +553,61 @@ describe('the route types', () => {
     });
   });
 });
+
+describe('route checks added in round 2', () => {
+  it('returns no caller for a request with no bearer token, even when getSession accepts it', async () => {
+    const cookieSession = vi.fn(async () => ({
+      identity: { id: toUserId('cook') },
+      roles: ['editor'],
+    }));
+    const handler = createRpcHandler({
+      plugins: [
+        definePlugin({
+          name: 'cookie-auth',
+          provides: ['auth'],
+          server: async () => ({
+            default: defineServerPlugin({ getSession: cookieSession }),
+          }),
+        }),
+        routePlugin('r', async (request, route) =>
+          Response.json({ caller: (await route.as(request)) !== null })
+        ),
+      ],
+      schema,
+    });
+    const response = await handler(
+      request('/api/tina/x', { method: 'POST', headers: { cookie: 'sid=1' } })
+    );
+    expect(await response.json()).toEqual({ caller: false });
+    expect(cookieSession).not.toHaveBeenCalled();
+  });
+
+  it.each(['', '.', '..', 'a/b', 'a b', 'ä'])(
+    'fails to compose a route named %j',
+    async (name) => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const handler = createRpcHandler({
+        plugins: [
+          definePlugin({
+            name: 'odd',
+            routes: [name, 'x'],
+            server: async () => ({
+              default: defineServerPlugin({
+                routes: {
+                  [name]: publicRoute(echoRoute),
+                  x: publicRoute(echoRoute),
+                },
+              }),
+            }),
+          }),
+        ],
+        schema,
+      });
+      const response = await handler(request('/api/tina/x', { method: 'GET' }));
+      expect(response.status).toBe(500);
+      expect(String(log.mock.calls[0]?.[1])).toMatch(
+        /"odd" lists the route .*one path segment/
+      );
+    }
+  );
+});

@@ -4,6 +4,7 @@
 // A codec for richer JSON is still an open question (ADR-007).
 
 import type { TinaSchema } from '../config';
+import { bearerTokenOf } from '../core/auth/bearer';
 import { CONTENT_SAVE_PERMISSION } from '../core/content/contract';
 import {
   type ServerHookRegistry,
@@ -150,14 +151,17 @@ export const createRpcHandler = ({
       return serveRoute(routeName, routeHandler, request, composed.runtime, {
         mountUrl: `${new URL(request.url).origin}${mountPathOf(mount)}`,
         authorizationServer: authorizationServerOf(plugins),
+        contentProvider: capabilityProvider(plugins, 'content')?.name,
         auth: composed.runtime.authHooks ? 'session' : 'none',
         schema,
+        // Op calls carry only the bearer token, so a session read from
+        // anything else would refuse every op.
         as: async (routeRequest) => {
+          const token = bearerTokenOf(routeRequest);
+          if (!token) return null;
           const session =
             await composed.runtime.authHooks?.getSession(routeRequest);
-          return session
-            ? { session, token: bearerTokenOf(routeRequest) }
-            : null;
+          return session ? { session, token } : null;
         },
         dispatch: (opRequest) => handler(opRequest),
       });
@@ -397,6 +401,9 @@ const claimServerHookFactories = (
   }
 };
 
+// The unreserved characters of a URL path segment (RFC 3986 §2.3).
+const ROUTE_NAME = /^[A-Za-z0-9._~-]+$/;
+
 interface ClaimedRoute {
   plugin: string;
   handler: RouteHandler;
@@ -427,6 +434,11 @@ const claimRoutes = (
       );
     }
     for (const name of listed) {
+      invariant(
+        ROUTE_NAME.test(name) && name !== '.' && name !== '..',
+        'route-name-invalid',
+        `Plugin "${manifest.name}" lists the route ${JSON.stringify(name)}. A route name is one path segment of letters, digits, "-", ".", "_" or "~".`
+      );
       const handler = Object.hasOwn(handlers, name)
         ? handlers[name]
         : undefined;
@@ -860,11 +872,6 @@ const routeNameOf = (
   return routeNames.has(name) ? name : undefined;
 };
 
-const BEARER = /^Bearer\s+(\S+)$/i;
-
-const bearerTokenOf = (request: Request): string | undefined =>
-  BEARER.exec(request.headers.get('authorization') ?? '')?.[1];
-
 const authorizationServerOf = (plugins: PluginManifest[]): string | undefined =>
   capabilityProvider(plugins, AUTH_CAPABILITY)?.auth?.authorizationServer;
 
@@ -873,11 +880,11 @@ interface VerifiedRouteRequest {
   token: string | undefined;
 }
 
-// What a host gives `serveRoute`: the RPC handler, or the local Data Layer.
 interface RouteHost {
   /** The origin plus the mount path, with no trailing slash. */
   mountUrl: string;
   authorizationServer: string | undefined;
+  contentProvider: string | undefined;
   auth: RouteContext['auth'];
   schema: TinaSchema | undefined;
   /** The verified session of the request, or null for a refusal. */
@@ -897,6 +904,7 @@ const serveRoute = async (
   const context: RouteContext = {
     url: new URL(`${host.mountUrl}/${name}`),
     authorizationServer: host.authorizationServer,
+    contentProvider: host.contentProvider,
     auth: host.auth,
     schema: host.schema ?? { collections: [...runtime.collections] },
     as: async (routeRequest) => {
@@ -967,6 +975,7 @@ export const createLocalRouteServer = (
           host.auth === 'open-local'
             ? undefined
             : authorizationServerOf(plugins),
+        contentProvider: capabilityProvider(plugins, 'content')?.name,
         schema,
       });
     },

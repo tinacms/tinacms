@@ -14,7 +14,8 @@ import {
 import { MAX_REQUEST_BODY_BYTES } from '../../../../core/request-body';
 import { type PluginManifest, definePlugin } from '../../../../core/plugin';
 import type { CollectionSchema } from '../../../../core/schema/types';
-import { defineServerPlugin, toUserId } from '../../../../server';
+import { defineServerPlugin, publicRoute, toUserId } from '../../../../server';
+import { isRpcError } from '../../../../rpc/proxy';
 import { mcpClient, mcpRequest } from '../../../../test/mcp-client';
 import { mcpPlugin } from '../../../mcp/mcp.plugin';
 import { tinaCloud } from '../../../tinacloud/tinacloud.plugin';
@@ -35,6 +36,7 @@ const collections: CollectionSchema[] = [
     name: 'post',
     path: 'content/posts',
     format: 'md',
+    hooks: [{ name: 'hold' }],
     fields: [
       { type: 'string', name: 'title', validators: [{ name: 'required' }] },
       { type: 'string', name: 'summary' },
@@ -91,11 +93,56 @@ const authPlugin = definePlugin({
   }),
 });
 
+// A route that reports what its caller sees: whether `as()` gave a caller,
+// and the code of an empty `content/list` call.
+const probePlugin = definePlugin({
+  name: 'test:probe',
+  routes: ['probe'],
+  server: async () => ({
+    default: defineServerPlugin({
+      routes: {
+        probe: publicRoute(async (request, route) => {
+          const caller = await route.as<{
+            content: { list: () => Promise<unknown> };
+          }>(request);
+          if (!caller) return Response.json({ caller: false });
+          try {
+            await caller.server.content.list();
+            return Response.json({ caller: true, code: null });
+          } catch (cause) {
+            return Response.json({
+              caller: true,
+              code: isRpcError(cause) ? cause.code : 'not-rpc',
+            });
+          }
+        }),
+      },
+    }),
+  }),
+});
+
 let rootDir: string;
 
 // Deletes the document between the tool's read and its write, as an editor
 // who deletes it in the admin during the call does.
+// The next save of a post waits for this, when it is set.
+let holdNextSave: Promise<void> | undefined;
+let saveStarted = 0;
+
 const vanishingHooks = defineHooksPlugin('test:vanish', [
+  defineHook('hold', {
+    server: async () => ({
+      default: defineServerHook(() => ({
+        beforeSave: async (document) => {
+          saveStarted += 1;
+          const hold = holdNextSave;
+          holdNextSave = undefined;
+          if (hold) await hold;
+          return document;
+        },
+      })),
+    }),
+  }),
   defineHook('vanish', {
     server: async () => ({
       default: defineServerHook(() => ({
@@ -419,6 +466,89 @@ describe('the MCP route on the local Data Layer with no auth plugin', () => {
     expect(await response.json()).toMatchObject({
       error: { code: 'body-too-large' },
     });
+  });
+});
+
+describe('the local route host: round 2 checks', () => {
+  const probe = (url: string, headers: Record<string, string> = {}) =>
+    send(
+      new Request(url.replace('/mcp', '/probe'), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...headers },
+      })
+    );
+
+  it('reads an op with no body as no input, as the RPC handler does', async () => {
+    const url = await startVite([localContentPlugin(), probePlugin]);
+    expect(await (await probe(url)).json()).toEqual({
+      caller: true,
+      code: 'invalid-input',
+    });
+  });
+
+  it('gives no caller to a request with no bearer token, even when getSession accepts it', async () => {
+    const cookieAuth = definePlugin({
+      name: 'test:cookie-auth',
+      provides: ['auth'],
+      server: async () => ({
+        default: defineServerPlugin({
+          getSession: async () => ({
+            identity: { id: toUserId('cook') },
+            roles: ['editor'],
+          }),
+        }),
+      }),
+    });
+    const url = await startVite([
+      cookieAuth,
+      localContentPlugin(),
+      probePlugin,
+    ]);
+    expect(await (await probe(url, { cookie: 'sid=1' })).json()).toEqual({
+      caller: false,
+    });
+    expect(
+      await (await probe(url, { authorization: 'Bearer any' })).json()
+    ).toMatchObject({ caller: true });
+  });
+
+  it('refuses a request a browser marks cross-site', async () => {
+    const url = await startVite([localContentPlugin()]);
+    const response = await send(mcpRequest(url, { method: 'tools/list' }), {
+      'sec-fetch-site': 'cross-site',
+    });
+    expect(response.status).toBe(403);
+  });
+});
+
+describe('update_document under Vite, two calls at once', () => {
+  it('applies both calls on one document, spelled two ways', async () => {
+    const url = await startVite([localContentPlugin()]);
+    const client = mcpClient(send, url);
+    let release: () => void = () => {};
+    holdNextSave = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    saveStarted = 0;
+    const first = client.callTool('update_document', {
+      collection: 'post',
+      path: 'content/posts/a.md',
+      values: { title: 'Held' },
+    });
+    await vi.waitFor(() => expect(saveStarted).toBe(1));
+    const second = client.callTool('update_document', {
+      collection: 'post',
+      path: './content/posts/a.md',
+      values: { summary: 'Queued' },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(saveStarted).toBe(1);
+    release();
+    expect((await first).isError).toBe(false);
+    expect((await second).isError).toBe(false);
+    const saved = await readPost('a.md');
+    expect(saved).toContain('title: Held');
+    expect(saved).toContain('summary: Queued');
   });
 });
 

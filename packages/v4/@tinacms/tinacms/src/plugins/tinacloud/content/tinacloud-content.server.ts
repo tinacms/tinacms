@@ -10,7 +10,7 @@ import {
 import { invariant } from '../../../core/invariant';
 import type { ServerSegment } from '../../../core/plugin';
 import { requestContext } from '../../../server/request-context';
-import { bearerTokenOf } from '../auth/tinacloud-auth.server';
+import { bearerTokenOf } from '../../../core/auth/bearer';
 import { type TinaCloudOptions, createTinaCloudClient } from '../client';
 import { TINACLOUD_PLUGIN_NAME } from '../name';
 import { toContentError } from './errors';

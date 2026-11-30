@@ -20,10 +20,15 @@ export interface RouteCaller<TSegments> {
 export interface RouteContext {
   /** The public mount URL of the route, built from the request. */
   url: URL;
+  /** The name of the plugin that provides `content`. */
+  contentProvider: string | undefined;
   /** The auth provider's `auth.authorizationServer`. Undefined in `open-local`. */
   authorizationServer: string | undefined;
   auth: RouteAuth;
-  /** Null when the request carries no valid session. Never null in `open-local`. */
+  /**
+   * Null when the request carries no bearer token or no valid session. Never
+   * null in `open-local`.
+   */
   as<TSegments>(request: Request): Promise<RouteCaller<TSegments> | null>;
   schema: TinaSchema;
 }

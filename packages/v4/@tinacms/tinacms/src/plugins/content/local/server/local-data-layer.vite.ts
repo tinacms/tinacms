@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { Connect, Plugin } from 'vite';
 import { runCodegen } from '../../../../cli/commands/codegen';
 import { type ResolvedConfig, resolveBuild } from '../../../../config';
+import { bearerTokenOf } from '../../../../core/auth/bearer';
 import type { Session } from '../../../../core/auth/contract';
 import {
   CONTENT_CREATE_PERMISSION,
@@ -75,11 +76,6 @@ import {
 } from './local-data-layer';
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
-
-const BEARER = /^Bearer\s+(\S+)$/i;
-
-const bearerTokenOf = (request: Request): string | undefined =>
-  BEARER.exec(request.headers.get('authorization') ?? '')?.[1];
 
 const hostnameOf = (host: string): string => {
   const name = host.trim().toLowerCase();
@@ -696,10 +692,13 @@ export const tinaLocalDataLayerVitePlugin = (
       );
     }
     let input: unknown;
-    try {
-      input = JSON.parse(await opRequest.text());
-    } catch {
-      return errorResponse(400, 'invalid-json', 'Body must be JSON.');
+    const body = await opRequest.text();
+    if (body) {
+      try {
+        input = JSON.parse(body);
+      } catch {
+        return errorResponse(400, 'invalid-json', 'Body must be JSON.');
+      }
     }
     if (isRecord(input) && input.branch !== undefined) {
       return errorResponse(
@@ -772,7 +771,7 @@ export const tinaLocalDataLayerVitePlugin = (
       );
       return;
     }
-    if (!isSameOrigin(req.headers.origin, req.headers.host)) {
+    if (isCrossOriginRequest(req)) {
       await sendResponse(
         res,
         errorResponse(
@@ -815,6 +814,7 @@ export const tinaLocalDataLayerVitePlugin = (
       as: async (routeRequest) => {
         const token = bearerTokenOf(routeRequest);
         if (!authorizeRoute) return { session: null, token };
+        if (!token) return null;
         const authorization = await authorizeRoute(routeRequest, []);
         return 'refusal' in authorization
           ? null
