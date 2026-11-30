@@ -62,8 +62,10 @@ normal account. Claude Code then gets a token for this site's MCP URL.
 - `update_document` reads the document, puts `values` over its top-level
   fields, and saves the result. Fields that `values` does not name keep their
   saved value. To change one nested field, send the whole object or list.
-  A saved key that is not a field of the collection (other than
-  `_template`) is not saved back.
+  The tool sends only the fields of the collection (and `_template`). A
+  saved key that is not a field, such as TinaCloud's `__typename`, is not
+  sent. The content provider decides what happens to it: the Local Data
+  Layer keeps other front matter keys in the file.
 - `update_document` never creates a document. A missing path answers
   `not-found`.
 - `values` cannot be empty, and cannot hold `_sys`, `_template` or a field
