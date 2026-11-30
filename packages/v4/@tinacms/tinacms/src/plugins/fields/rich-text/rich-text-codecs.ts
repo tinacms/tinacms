@@ -4,7 +4,7 @@ import {
   type FieldSchema,
   formatForPath,
 } from '../../../core/schema/types';
-import { entryKeysOf, foldAnchors } from './anchors';
+import { entryKeysOf, foldAnchors, withStandInTemplates } from './anchors';
 import { markdownCodec } from './markdown.codec';
 import { mdxCodec } from './mdx.codec';
 import {
@@ -62,7 +62,8 @@ export const serializeRichText = (
   }
   let source: string;
   try {
-    source = codec.serialize(foldAnchors(value, node), node);
+    const folded = foldAnchors(value, node);
+    source = codec.serialize(folded, withStandInTemplates(folded, node));
   } catch (cause) {
     throw new RichTextSerializeError(cause);
   }

@@ -254,6 +254,14 @@ const syncSeededForm = (
     seededFormId.current === formId &&
     isEdited(before) &&
     valuesEqual(incoming, before.baseline, equal);
+  // The document this form just saved, read back with other keys: the parser's
+  // own keys in place of keys the editor minted (rich-text anchors, ADR-009 §5).
+  // A reset would drop the minted keys, and an open level on one would close.
+  const holdsIncoming =
+    savedHere &&
+    seedValues === ingested &&
+    valuesEqual(incoming, before.values, equal) &&
+    JSON.stringify(incoming) !== JSON.stringify(before.values);
   seededFormId.current = formId;
   useFormStore.getState().registerForm(formId, incoming, equal);
   useFormStore.getState().registerCollection(formId, collectionName);
@@ -264,6 +272,7 @@ const syncSeededForm = (
   }
   if (seededSignature.current !== signature) {
     seededSignature.current = signature;
+    if (holdsIncoming) return;
     resetForm(seedValues, { keepErrors: seedValues === keptSeed });
     advanceSeedKey(formId);
     if (!savedHere) dropFieldTargets();

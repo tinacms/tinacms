@@ -293,6 +293,19 @@ describe('keys on a selected card', () => {
     expect(latest().children).toHaveLength(3);
   });
 
+  it('acts on the text, not the card, for a key pressed before Slate reads a new caret', async () => {
+    const user = userEvent.setup();
+    const { latest } = renderAnchorEditor({ value: blockValue });
+    await selectBanner(user);
+
+    const after = screen.getByText('after').firstChild;
+    if (!after) throw new Error('no text node');
+    document.getSelection()?.collapse(after, 3);
+    await user.keyboard('{Backspace}');
+    expect(anchorNodesOf(latest())).toHaveLength(1);
+    await waitFor(() => expect(bar()).toBeNull());
+  });
+
   it('leaves a block card with Arrow Up and selects it again with Arrow Down', async () => {
     const user = userEvent.setup();
     renderAnchorEditor({ value: blockValue });

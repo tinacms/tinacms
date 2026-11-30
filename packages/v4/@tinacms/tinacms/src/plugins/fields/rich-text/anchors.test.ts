@@ -135,6 +135,25 @@ describe('anchor split and fold', () => {
     );
   });
 
+  it('writes an embed whose template the field lacks with its props unchanged', () => {
+    const plain = t.richText({ name: 'summary' });
+    const pasted = {
+      type: 'root' as const,
+      children: [
+        {
+          type: 'mdxJsxFlowElement',
+          name: 'Cta',
+          anchor: 'anchor-k1',
+          children: [{ type: 'text', text: '' }],
+        },
+      ],
+      'anchor-k1': { title: 'Buy', count: 3, open: true, tags: ['a', 'b'] },
+    };
+    expect(serializeRichText(pasted, mdxCodec, plain)).toBe(
+      '<Cta title="Buy" count={3} open={true} tags={["a", "b"]} />\n'
+    );
+  });
+
   it('compares the folded source, so keys never make two documents differ', () => {
     const parsed = splitAnchors(mdxCodec.parse(MDX, body), body);
     const rekeyed = {

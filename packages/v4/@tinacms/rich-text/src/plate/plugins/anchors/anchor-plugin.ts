@@ -1,4 +1,9 @@
-import { type Descendant, PathApi, type TElement } from '@udecode/plate';
+import {
+  type Descendant,
+  PathApi,
+  RangeApi,
+  type TElement,
+} from '@udecode/plate';
 import { type PlateEditor, createPlatePlugin } from '@udecode/plate/react';
 import type React from 'react';
 import {
@@ -96,7 +101,25 @@ const arrowOntoAnchor = (editor: PlateEditor, event: React.KeyboardEvent) => {
   return handled(event);
 };
 
+// Slate reads a new DOM caret on a throttle. A key pressed right after a click
+// off a selected card would still act on the card, so the caret the DOM holds wins.
+const adoptDomCaret = (editor: PlateEditor) => {
+  const dom = editor.api.toDOMNode(editor)?.ownerDocument.getSelection();
+  if (!dom || dom.rangeCount === 0) return;
+  const range = editor.api.toSlateRange(dom, {
+    exactMatch: false,
+    suppressThrow: true,
+  });
+  if (!range) return;
+  if (editor.selection && RangeApi.equals(range, editor.selection)) return;
+  if (editor.api.above({ at: range, match: (node) => isAnchorNode(node) })) {
+    return;
+  }
+  editor.tf.select(range);
+};
+
 const onAnchorKeyDown = (editor: PlateEditor, event: React.KeyboardEvent) => {
+  if (selectedAnchor(editor)) adoptDomCaret(editor);
   const selected = selectedAnchor(editor);
   if (!selected) return arrowOntoAnchor(editor, event);
   const [node, path] = selected;

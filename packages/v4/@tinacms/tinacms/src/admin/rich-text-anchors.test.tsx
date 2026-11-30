@@ -1,5 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { type ReactNode, useState } from 'react';
 import { useFormContext } from 'react-hook-form';
 import { describe, expect, it, vi } from 'vitest';
 import { asResolvedConfig } from '../config';
@@ -130,6 +131,91 @@ const DOCUMENT: TinaDocument = {
   section: { notes: '<Cta title="Inner" />\n' },
 };
 
+// Stands in for the editor inserting an embed: it takes a key the parser
+// never gives.
+function MintFirstKey() {
+  const { getValues, setValue } = useFormContext();
+  return (
+    <button
+      type='button'
+      onClick={() => {
+        const { 'anchor-0': entry, ...body } = getValues('body');
+        setValue(
+          'body',
+          {
+            ...body,
+            children: body.children.map((node: { anchor?: string }) =>
+              node.anchor === 'anchor-0'
+                ? { ...node, anchor: 'anchor-k7' }
+                : node
+            ),
+            'anchor-k7': { ...entry, title: 'Minted' },
+          },
+          { shouldDirty: true, shouldValidate: true }
+        );
+      }}
+    >
+      Mint key
+    </button>
+  );
+}
+
+// The document the content query hands back: after a save it is the saved one.
+function Refetching({
+  initial,
+  writes,
+  children,
+}: {
+  initial: TinaDocument;
+  writes: TinaDocument[];
+  children: ReactNode;
+}) {
+  const [document, setDocument] = useState(initial);
+  return (
+    <FormProvider
+      collection={collection}
+      path={PATH}
+      document={document}
+      onSave={(value) => {
+        writes.push(value);
+        setTimeout(() => setDocument({ ...value }), 0);
+        return { path: PATH, document: value };
+      }}
+    >
+      {children}
+    </FormProvider>
+  );
+}
+
+const renderRefetching = () => {
+  const writes: TinaDocument[] = [];
+  render(
+    <TinaProvider
+      config={asResolvedConfig({
+        plugins: [
+          objectFieldPlugin,
+          arrayFieldPlugin,
+          stringFieldPlugin,
+          imageFieldPlugin,
+          richTextFieldPlugin,
+          coreValidatorsPlugin,
+          observer,
+          media,
+        ],
+        schema: { collections: [collection] },
+      })}
+    >
+      <Refetching initial={DOCUMENT} writes={writes}>
+        <LevelHead />
+        <DocumentForm />
+        <MintFirstKey />
+        <Activate address='body.anchor-k7' />
+      </Refetching>
+    </TinaProvider>
+  );
+  return writes;
+};
+
 const renderForm = (document: TinaDocument = DOCUMENT) => {
   const writes: TinaDocument[] = [];
   render(
@@ -225,6 +311,22 @@ describe('an embed opens as the next form level', () => {
       );
     }
   );
+
+  it('keeps the level of an embed with an editor-minted key open after a save and the refetch', async () => {
+    const user = userEvent.setup();
+    const writes = renderRefetching();
+    await user.click(await screen.findByRole('button', { name: 'Mint key' }));
+    await user.click(
+      await screen.findByRole('button', { name: 'Open body.anchor-k7' })
+    );
+    expect(await heading('Call to action')).toBeVisible();
+    await user.type(await screen.findByLabelText(/^Link\b/), 'x');
+    await user.click(screen.getByRole('button', { name: /^Save/ }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(await heading('Call to action')).toBeVisible();
+    expect(screen.getByLabelText(/^Link\b/)).toHaveValue('/buyx');
+  });
 
   it('opens a picture with its image, caption and alt fields', async () => {
     const user = userEvent.setup();
