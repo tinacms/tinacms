@@ -274,7 +274,12 @@ function ReferrerNote({ state }: { state: ReferrerState }) {
     return (
       <div className='flex flex-col gap-1'>
         <p className='m-0'>Links to it could not be checked.</p>
-        {referrers.length > 0 ? <DocumentList referrers={referrers} /> : null}
+        {referrers.length > 0 ? (
+          <>
+            <p className='m-0'>Unsaved edits that link to it:</p>
+            <DocumentList referrers={referrers} />
+          </>
+        ) : null}
       </div>
     );
   }
@@ -324,8 +329,8 @@ function DeleteDocumentBody({
 
   useEffect(() => {
     let current = true;
-    lookup.current(path).then((lookup) => {
-      if (current) setState({ status: 'ready', ...lookup });
+    lookup.current(path).then((result) => {
+      if (current) setState({ status: 'ready', ...result });
     });
     return () => {
       current = false;

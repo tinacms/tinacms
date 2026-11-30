@@ -253,11 +253,7 @@ export interface ReferrerLookup {
   checked: boolean;
 }
 
-/**
- * Lists each document once. A non-empty unsaved title wins over the saved one.
- * Unsaved-only referrers go in path order into the provider's path-sorted list.
- * The target is never listed.
- */
+/** Lists each document once. A non-empty unsaved title wins over the saved one. The target is never listed. */
 const mergeReferrers = (
   target: string,
   saved: readonly DocumentReferrer[],
@@ -419,15 +415,19 @@ export const useCollectionActions = (collection: string): CollectionActions => {
         (referrers) => ({ referrers, checked: true }),
         () => ({ referrers: [], checked: false })
       );
-      const unsaved = findUnsavedReferrers(
-        runtime.schema.collections,
-        readUnsavedDocuments(),
-        (reference) => reference === path
-      );
-      return {
-        referrers: mergeReferrers(path, lookup.referrers, unsaved),
-        checked: lookup.checked,
-      };
+      try {
+        const unsaved = findUnsavedReferrers(
+          runtime.schema.collections,
+          readUnsavedDocuments(),
+          (reference) => reference === path
+        );
+        return {
+          referrers: mergeReferrers(path, lookup.referrers, unsaved),
+          checked: lookup.checked,
+        };
+      } catch {
+        return lookup;
+      }
     },
 
     createFolder: (folder) =>

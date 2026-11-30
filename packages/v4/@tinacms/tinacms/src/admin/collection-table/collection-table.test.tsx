@@ -42,6 +42,19 @@ import {
 import { guardConsole } from '../../test/console-guard';
 import { CollectionTable } from './collection-table';
 
+const unsavedScan = vi.hoisted(() => ({ fails: false }));
+
+vi.mock('../../form/form-store', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../form/form-store')>();
+  return {
+    ...actual,
+    readUnsavedDocuments: () => {
+      if (unsavedScan.fails) throw new Error('The drafts cannot be read.');
+      return actual.readUnsavedDocuments();
+    },
+  };
+});
+
 const ROOT = 'content/posts';
 const POST: CollectionSchema = {
   name: 'post',
@@ -215,6 +228,7 @@ const openMenu = async (
 };
 
 beforeEach(() => {
+  unsavedScan.fails = false;
   setWidth(1400);
   world = {
     summaries: [
@@ -864,11 +878,40 @@ describe('row actions', () => {
     expect(
       await within(dialog).findByText('Links to it could not be checked.')
     ).toBeInTheDocument();
+    const caption = within(dialog).getByText('Unsaved edits that link to it:');
+    expect(caption.nextElementSibling).toBe(within(dialog).getByRole('list'));
     expect(within(dialog).getByText('Alpha, edited')).toBeInTheDocument();
     expect(
       within(dialog).getByRole('button', { name: 'Delete' })
     ).toBeEnabled();
   });
+
+  it.each([
+    ['the saved referrers', 'found', '1 document links to it'],
+    ['the could-not-check note', 'fail', 'Links to it could not be checked.'],
+  ] as const)(
+    'shows %s when the unsaved scan throws',
+    async (_name, saved, note) => {
+      world.referrers =
+        saved === 'fail'
+          ? 'fail'
+          : [{ collection: 'post', path: `${ROOT}/gamma.md`, title: 'Gamma' }];
+      unsavedScan.fails = true;
+      editAlphaToLinkBeta();
+      renderTable();
+      const dialog = await openDeleteFor(userEvent.setup(), 'Beta');
+      expect(
+        await within(dialog).findByText(note, { exact: false })
+      ).toBeInTheDocument();
+      expect(
+        within(dialog).queryByText('Checking which documents link to it…')
+      ).toBeNull();
+      expect(within(dialog).queryByText('Alpha, edited')).toBeNull();
+      expect(
+        within(dialog).getByRole('button', { name: 'Delete' })
+      ).toBeEnabled();
+    }
+  );
 
   it('says links could not be checked and still allows Delete', async () => {
     const user = userEvent.setup();
@@ -881,6 +924,9 @@ describe('row actions', () => {
       await within(dialog).findByText('Links to it could not be checked.')
     ).toBeInTheDocument();
     expect(within(dialog).queryByRole('list')).toBeNull();
+    expect(
+      within(dialog).queryByText('Unsaved edits that link to it:')
+    ).toBeNull();
     expect(
       within(dialog).getByRole('button', { name: 'Delete' })
     ).toBeEnabled();
