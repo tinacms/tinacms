@@ -8,6 +8,11 @@ import {
 } from '../tinacloud/client';
 import { contentUrl } from '../tinacloud/content/request';
 import { tinaCloud } from '../tinacloud/tinacloud.plugin';
+
+const IDENTITY_ORIGIN = new URL(TINACLOUD_IDENTITY_URL).origin;
+
+const isIdentityUrl = (url: string): boolean =>
+  new URL(url).origin === IDENTITY_ORIGIN;
 import { mcpPlugin } from './mcp.plugin';
 
 const MCP_URL = 'https://site.example/api/tina/mcp';
@@ -42,7 +47,7 @@ const stubTinaCloud = (
 ): ReturnType<typeof vi.fn> => {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const authorization = new Headers(init?.headers).get('authorization');
-    if (url.startsWith(TINACLOUD_IDENTITY_URL)) {
+    if (isIdentityUrl(url)) {
       if (authorization !== `Bearer ${ACCEPTED}`) {
         return new Response('unauthorized', { status: 401 });
       }
@@ -103,8 +108,8 @@ const stubTinaCloud = (
 type FetchCall = [string, RequestInit | undefined];
 
 const contentCalls = (fetchMock: ReturnType<typeof vi.fn>) =>
-  (fetchMock.mock.calls as FetchCall[]).filter(([url]) =>
-    url.startsWith(contentUrl('abc', ''))
+  (fetchMock.mock.calls as FetchCall[]).filter(
+    ([url]) => new URL(url).origin === new URL(contentUrl('abc', '')).origin
   );
 
 const writesOf = (fetchMock: ReturnType<typeof vi.fn>) =>
@@ -253,7 +258,7 @@ describe('update_document on TinaCloud', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init?: RequestInit) => {
-        if (url.startsWith(TINACLOUD_IDENTITY_URL)) {
+        if (isIdentityUrl(url)) {
           if (url === `${TINACLOUD_IDENTITY_URL}/v2/apps/abc`) {
             return Response.json({ role: 'editor', defaultBranch: 'main' });
           }

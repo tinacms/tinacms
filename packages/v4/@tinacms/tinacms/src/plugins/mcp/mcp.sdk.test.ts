@@ -59,10 +59,13 @@ const siteAndAuthServer =
   ): Promise<Response> => {
     const request = new Request(input, init);
     requested.push(`${request.method} ${request.url}`);
-    if (request.url.startsWith(MCP_URL)) return handler(request);
-    const { pathname } = new URL(request.url);
+    const { origin, pathname } = new URL(request.url);
+    const mcp = new URL(MCP_URL);
+    if (origin === mcp.origin && pathname.startsWith(mcp.pathname)) {
+      return handler(request);
+    }
     if (
-      request.url.startsWith(AUTHORIZATION_SERVER) &&
+      origin === new URL(AUTHORIZATION_SERVER).origin &&
       pathname.startsWith('/.well-known/oauth-authorization-server')
     ) {
       return Response.json(authorizationServerMetadata);
@@ -119,16 +122,12 @@ describe('the MCP endpoint with the SDK client', () => {
     expect(requested).toContain(
       `GET ${MCP_URL}/.well-known/oauth-protected-resource`
     );
-    expect(
-      requested.some((line) =>
-        line.startsWith(`GET ${AUTHORIZATION_SERVER}/.well-known/`)
-      )
-    ).toBe(true);
-    expect(
-      requested.some((line) =>
-        line.startsWith('GET https://site.example/.well-known/')
-      )
-    ).toBe(false);
+    const wellKnownOrigins = requested
+      .map((line) => new URL(line.slice(line.indexOf(' ') + 1)))
+      .filter(({ pathname }) => pathname.startsWith('/.well-known/'))
+      .map(({ origin }) => origin);
+    expect(wellKnownOrigins).toContain(new URL(AUTHORIZATION_SERVER).origin);
+    expect(wellKnownOrigins).not.toContain(new URL(MCP_URL).origin);
     const authorizationUrl = provider.authorizationUrl;
     expect(authorizationUrl?.origin).toBe(AUTHORIZATION_SERVER);
     expect(authorizationUrl?.searchParams.get('resource')).toBe(MCP_URL);
