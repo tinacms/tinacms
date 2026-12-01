@@ -215,8 +215,10 @@ key, beside `children`:
   carries. Only a cut and paste inside the same field keeps its key and its
   entry.
 - An MDX embed whose template the field lacks parses as an unknown embed that
-  keeps its source (`unknown-embeds.ts`). Save writes that source back
-  unchanged.
+  keeps its source (`unknown-embeds.ts`). A node that carries a source is an
+  unknown embed in every field, even one that has the template. It does not
+  open, no validation reads it, and a paste keeps it. `foldAnchors` writes the
+  source back unchanged, in `.mdx` and `.md` fields, before the codec runs.
 - The field is the one writer of the root (`root-writer.ts`). It keeps every
   entry, so Undo of a removal brings the anchor back with its values. A new
   embed starts from its template's `defaultItem`, then each field's

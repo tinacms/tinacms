@@ -14,6 +14,7 @@ import {
   anchorKeyOf,
   anchorKindOf,
   carriedDataOf,
+  unknownEmbedSourceOf,
   withCarriedData,
   withoutCarriedData,
 } from '../../../value';
@@ -80,26 +81,24 @@ const mapAnchors = (
   });
 
 // A field writes an embed through its own template, so an embed of a template
-// the field lacks cannot be saved there. A paste leaves it out, unless it came
-// from this editor: an unknown embed already in the file keeps its props.
+// the field lacks cannot be saved there. A paste leaves it out. An unknown
+// embed carries its source and is written as it is, so it always stays.
 const withoutForeignEmbeds = (
   nodes: Descendant[],
-  templates: readonly { name: string }[],
-  instanceId: string
+  templates: readonly { name: string }[]
 ): Descendant[] =>
   nodes.flatMap((node): Descendant[] => {
     const kind = anchorKindOf(node);
-    const origin = (node as { [ORIGIN]?: unknown })[ORIGIN];
     if (
       kind?.kind === 'embed' &&
-      !templates.some((template) => template.name === kind.template) &&
-      !(isOrigin(origin) && origin.editor === instanceId)
+      unknownEmbedSourceOf(node) === undefined &&
+      !templates.some((template) => template.name === kind.template)
     ) {
       return [];
     }
     if (isAnchorNode(node) || !('children' in node)) return [node];
     if (!Array.isArray(node.children)) return [node];
-    const children = withoutForeignEmbeds(node.children, templates, instanceId);
+    const children = withoutForeignEmbeds(node.children, templates);
     return [
       {
         ...node,
@@ -135,6 +134,21 @@ const keepCaretAtJoin = (
   }
 };
 
+// A paste of empty lines adds nothing. Anything but a plain paragraph, and any
+// card, counts as content.
+const holdsContent = (nodes: Descendant[]): boolean =>
+  nodes.some((node) => {
+    if (TextApi.isText(node)) return node.text !== '';
+    if (isAnchorNode(node)) return true;
+    const element = node as TElement;
+    return element.type !== 'p' || holdsContent(element.children);
+  });
+
+const BLANK_HTML_EXCEPTIONS = /<(img|hr)[\s>/]/i;
+const isBlankHtml = (html: string) =>
+  !BLANK_HTML_EXCEPTIONS.test(html) &&
+  html.replace(/<[^>]*>/g, '').trim() === '';
+
 const pastedShape = (
   editor: PlateEditor,
   data: DataTransfer
@@ -142,16 +156,14 @@ const pastedShape = (
   const fragment = slateFragmentOf(data);
   if (fragment) {
     const state = anchorStateOf(editor);
-    const allowed = withoutForeignEmbeds(
-      fragment,
-      state.host.templates ?? [],
-      state.instanceId
-    );
-    if (allowed.length === 0) return 'none';
+    const allowed = withoutForeignEmbeds(fragment, state.host.templates ?? []);
+    if (allowed.length === 0 || !holdsContent(allowed)) return 'none';
     return holdsBlocks(allowed) ? 'blocks' : 'inline';
   }
   const html = data.getData('text/html');
-  if (html) return HTML_BLOCK.test(html) ? 'blocks' : 'inline';
+  if (html && !isBlankHtml(html)) {
+    return HTML_BLOCK.test(html) ? 'blocks' : 'inline';
+  }
   const text = data.getData('text/plain');
   if (text === '') return 'none';
   return /[\r\n]/.test(text) ? 'blocks' : 'inline';
@@ -300,6 +312,14 @@ const caretBesideCard = (
     return;
   }
   const at = pathAfterCard(editor, [node, path]);
+  const line = editor.api.node(PathApi.previous(at) ?? at);
+  if (line?.[0].type === 'lic') {
+    editor.tf.insertNodes(
+      { type: 'li', children: [{ type: 'lic', children: [{ text: '' }] }] },
+      { at: PathApi.next(PathApi.parent(line[1])), select: true }
+    );
+    return;
+  }
   editor.tf.insertNodes(
     { type: 'p', children: [{ text: '' }] },
     { at, select: true }
@@ -333,6 +353,19 @@ const onAnchorKeyDown = (editor: PlateEditor, event: React.KeyboardEvent) => {
       { at: PathApi.next(path), select: true }
     );
     return handled(event);
+  }
+  // A typed character goes after a selected chip or picture, not into nothing.
+  if (
+    !block &&
+    event.key.length === 1 &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    event.key !== ' '
+  ) {
+    const after = editor.api.after(path);
+    if (after) editor.tf.select(after);
+    return false;
   }
   if (!block && plainKey(event, ' ')) {
     const after = editor.api.after(path);
@@ -406,8 +439,7 @@ export const AnchorPlugin = createPlatePlugin({
         const kept = new Set<string>();
         const allowed = withoutForeignEmbeds(
           fragment,
-          state.host.templates ?? [],
-          state.instanceId
+          state.host.templates ?? []
         );
         if (allowed.length === 0) return;
         const pasted = mapAnchors(allowed, (node) => {

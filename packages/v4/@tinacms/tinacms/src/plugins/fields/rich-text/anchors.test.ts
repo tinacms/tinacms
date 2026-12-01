@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { t } from '../../../index';
+import { required, t } from '../../../index';
 import type { FieldSchema } from '../../../core/schema/types';
-import { foldAnchors, liveAnchorKeys, splitAnchors } from './anchors';
+import {
+  foldAnchors,
+  liveAnchorKeys,
+  resolveAnchor,
+  splitAnchors,
+} from './anchors';
 import { markdownCodec } from './markdown.codec';
 import { mdxCodec } from './mdx.codec';
 import { serializeRichText, writesSameSource } from './rich-text-codecs';
@@ -56,12 +61,12 @@ Unknown <Mystery size={3} /> stays.
 describe('anchor split and fold', () => {
   it('writes an unchanged document back byte-identical', () => {
     const value = splitAnchors(mdxCodec.parse(MDX, body), body);
-    expect(mdxCodec.serialize(foldAnchors(value, body), body)).toBe(
-      mdxCodec.serialize(mdxCodec.parse(MDX, body), body)
+    const canonical = mdxCodec.serialize(
+      foldAnchors(mdxCodec.parse(MDX, body), body),
+      body
     );
-    expect(serializeRichText(value, mdxCodec, body)).toBe(
-      mdxCodec.serialize(mdxCodec.parse(MDX, body), body)
-    );
+    expect(mdxCodec.serialize(foldAnchors(value, body), body)).toBe(canonical);
+    expect(serializeRichText(value, mdxCodec, body)).toBe(canonical);
   });
 
   it('round-trips a markdown picture with its caption as the title', () => {
@@ -298,6 +303,102 @@ describe('a blocks list inside an embed', () => {
   );
 });
 
+describe('a blocks list inside an embed, read from a file', () => {
+  const items = t.array({
+    name: 'items',
+    label: 'Items',
+    templates: [
+      {
+        name: 'card',
+        label: 'Card',
+        fields: [t.string({ name: 's', label: 'S' })],
+      },
+    ],
+  });
+  const boxed = (name: string, field: FieldSchema) =>
+    t.richText({
+      name: 'body',
+      templates: [{ name, label: name, key: name, fields: [field] }],
+    });
+
+  it.each([
+    [
+      'an object',
+      boxed(
+        'Boxed',
+        t.object({
+          name: 'box',
+          label: 'Box',
+          fields: [t.string({ name: 's', label: 'S' })],
+        })
+      ),
+      '<Boxed box={{ s: "hi" }} />\n',
+      { box: { s: 'hi' } },
+    ],
+    [
+      'an empty object',
+      boxed(
+        'Boxed',
+        t.object({
+          name: 'box',
+          label: 'Box',
+          fields: [t.string({ name: 's', label: 'S' })],
+        })
+      ),
+      '<Boxed box={{}} />\n',
+      { box: {} },
+    ],
+    [
+      'a list of objects that holds blocks',
+      boxed('Boxed', t.array({ name: 'rows', label: 'Rows', fields: [items] })),
+      '<Boxed rows={[{ items: [] }]} />\n',
+      { rows: [{ items: [] }] },
+    ],
+    [
+      'an object that holds blocks',
+      boxed('Boxed', t.object({ name: 'box', label: 'Box', fields: [items] })),
+      '<Boxed box={{ items: [] }} />\n',
+      { box: { items: [] } },
+    ],
+  ])('opens, edits and saves %s', (_, field, source, data) => {
+    const value = splitAnchors(mdxCodec.parse(source, field), field);
+    expect(value['anchor-0']).toEqual(data);
+    expect(serializeRichText(value, mdxCodec, field)).toBe(source);
+  });
+
+  it("reads a blocks-holding embed nested in another embed's rich text", () => {
+    const field = t.richText({
+      name: 'body',
+      templates: [
+        {
+          name: 'Outer',
+          label: 'Outer',
+          key: 'outer',
+          fields: [
+            t.richText({
+              name: 'children',
+              label: 'Inner',
+              templates: [
+                {
+                  name: 'Boxed',
+                  label: 'Boxed',
+                  key: 'boxed',
+                  fields: [
+                    t.object({ name: 'box', label: 'Box', fields: [items] }),
+                  ],
+                },
+              ],
+            }),
+          ],
+        },
+      ],
+    });
+    const source = '<Outer>\n  <Boxed box={{ items: [] }} />\n</Outer>\n';
+    const value = splitAnchors(mdxCodec.parse(source, field), field);
+    expect(JSON.stringify(value)).toContain('"items":[]');
+  });
+});
+
 describe('an embed whose template the field lacks', () => {
   const SOURCE = `Hi <Mystery size={3} /> there.
 
@@ -334,21 +435,59 @@ describe('an embed whose template the field lacks', () => {
     expect(serializeRichText(value, mdxCodec, body)).toBe(SOURCE);
   });
 
-  it('writes the props, not the stale source, once the field knows the template', () => {
+  it.each([
+    ['.mdx', mdxCodec],
+    ['.md', markdownCodec],
+  ])(
+    'writes its source, never the props, in a %s field even where the template is known',
+    (_, codec) => {
+      const value = splitAnchors(
+        mdxCodec.parse('<Cta title="x" />\n', body),
+        body
+      );
+      const [card] = value.children;
+      const key = String(card?.anchor);
+      const pasted = {
+        ...value,
+        children: [{ ...card, source: '<Cta title="x" />' }],
+        [key]: { title: 'Edited' },
+      };
+      expect(serializeRichText(pasted, codec, body)).toBe(
+        '<Cta title="x" />\n'
+      );
+    }
+  );
+
+  it('is not an embed with fields: it does not open and is not validated', () => {
+    const withRequired = t.richText({
+      name: 'body',
+      templates: [
+        {
+          name: 'Cta',
+          label: 'Cta',
+          key: 'cta',
+          fields: [
+            t.string({
+              name: 'title',
+              label: 'Title',
+              validators: [required()],
+            }),
+          ],
+        },
+      ],
+    });
     const value = splitAnchors(
-      mdxCodec.parse('<Cta title="x" />\n', body),
-      body
+      mdxCodec.parse('<Cta title="x" />\n', withRequired),
+      withRequired
     );
     const [card] = value.children;
     const key = String(card?.anchor);
     const pasted = {
       ...value,
       children: [{ ...card, source: '<Cta title="x" />' }],
-      [key]: { title: 'Edited' },
     };
-    expect(serializeRichText(pasted, mdxCodec, body)).toBe(
-      '<Cta title="Edited" />\n'
-    );
+    expect(resolveAnchor(pasted, withRequired, key)).toBeUndefined();
+    expect(resolveAnchor(value, withRequired, key)).toBeDefined();
   });
 
   it('stays raw HTML in a .md body', () => {

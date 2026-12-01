@@ -4,14 +4,18 @@ import {
   anchorKeyOf,
   anchorKindOf,
   carriedDataOf,
+  EMBED_BLOCK_TYPE,
+  EMBED_INLINE_TYPE,
   type RichTextNode,
   type RichTextValue,
+  unknownEmbedSourceOf,
   withCarriedData,
   withoutCarriedData,
 } from '@tinacms/rich-text';
 import { fieldsetOf, nestedValuesOf } from '../../../core/schema/children';
 import type { FieldSchema, TemplateSchema } from '../../../core/schema/types';
 import { isRecord } from '../../../utils/is-record';
+import { ARRAY_FIELD_TYPE } from '../array/array-field.schema';
 import { IMAGE_FIELD_TYPE } from '../image/image-field.schema';
 import { STRING_FIELD_TYPE } from '../string/string-field.schema';
 import { RICH_TEXT_FIELD_TYPE } from './rich-text-field.type';
@@ -48,9 +52,24 @@ const fieldsOfAnchor = (
   if (kind.kind === 'picture') {
     return { label: PICTURE_LABEL, fields: PICTURE_FIELDS };
   }
+  if (unknownEmbedSourceOf(anchor) !== undefined) return undefined;
   const template = templateNamed(node, kind.template);
   if (!template) return undefined;
   return { label: template.label ?? template.name, fields: template.fields };
+};
+
+const RAW_TYPES: Record<string, string> = {
+  [EMBED_BLOCK_TYPE]: 'html',
+  [EMBED_INLINE_TYPE]: 'html_inline',
+};
+
+// An unknown embed writes its source as the raw HTML it was read as, in every
+// format, before any codec runs.
+const asRawSource = (anchor: RichTextNode): RichTextNode | undefined => {
+  const source = unknownEmbedSourceOf(anchor);
+  const type = RAW_TYPES[anchor.type];
+  if (source === undefined || type === undefined) return undefined;
+  return { type, value: source, children: [{ type: 'text', text: '' }] };
 };
 
 const mapChildren = (
@@ -137,6 +156,46 @@ const mapFieldValue = (
     : value;
 };
 
+const isBlocksList = (field: FieldSchema) =>
+  field.type === ARRAY_FIELD_TYPE && field.templates !== undefined;
+
+const fieldsHoldBlocks = (
+  fields: readonly FieldSchema[],
+  data: AnchorData
+): boolean =>
+  fields.some((field) => {
+    const value = data[field.name];
+    if (value === undefined) return false;
+    if (isBlocksList(field)) return Array.isArray(value) && value.length > 0;
+    if (field.type === RICH_TEXT_FIELD_TYPE) {
+      return isRichTextRoot(value) && holdsBlocksData(value, field);
+    }
+    return nestedValuesOf(field, value).some(
+      (nested) =>
+        'fields' in nested &&
+        isRecord(nested.value) &&
+        fieldsHoldBlocks(nested.fields, nested.value)
+    );
+  });
+
+/**
+ * Whether a folded value has an embed whose props hold a non-empty blocks
+ * list. The codec cannot write one, so the write path refuses it. An empty or
+ * absent list writes as nothing and still saves.
+ */
+export const holdsBlocksData = (
+  value: RichTextValue,
+  node: FieldSchema
+): boolean =>
+  anchorsIn(value).some((anchor) => {
+    const template = fieldsOfAnchor(node, anchor);
+    return (
+      template !== undefined &&
+      isRecord(anchor.props) &&
+      fieldsHoldBlocks(template.fields, anchor.props)
+    );
+  });
+
 const anchorFields = (node: FieldSchema, anchor: RichTextNode): FieldSchema[] =>
   fieldsOfAnchor(node, anchor)?.fields ?? [];
 
@@ -175,6 +234,8 @@ export const foldAnchors = (
 ): RichTextValue => {
   const children = mapChildren(value.children, (child) => {
     if (!anchorKindOf(child)) return child;
+    const raw = asRawSource(child);
+    if (raw) return raw;
     const key = anchorKeyOf(child);
     const entry = key === undefined ? undefined : value[key];
     // An embed with no entry still writes `props`: the codec throws without it.

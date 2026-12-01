@@ -79,7 +79,7 @@ export const pathAfterCard = (
   [node, path]: AnchorEntry
 ): Path => {
   if (isBlockAnchor(editor, node)) return PathApi.next(path);
-  const line = editor.api.block({ at: path, highest: true });
+  const line = editor.api.block({ at: path });
   return PathApi.next(line ? line[1] : path.slice(0, 1));
 };
 

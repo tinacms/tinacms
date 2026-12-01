@@ -49,6 +49,20 @@ export const anchorKindOf = (node: unknown): AnchorKind | undefined => {
   return undefined;
 };
 
+/**
+ * The node property that holds an unknown embed's source, as the file had it.
+ * A component the field has no template for is read as raw HTML, so its source
+ * is the only copy of its props. A node that carries it is an unknown embed
+ * wherever it is, whether or not the field has a template of that name.
+ */
+export const UNKNOWN_EMBED_SOURCE = 'source';
+
+export const unknownEmbedSourceOf = (node: unknown): string | undefined => {
+  if (anchorKindOf(node)?.kind !== 'embed') return undefined;
+  const source = (node as Record<string, unknown>)[UNKNOWN_EMBED_SOURCE];
+  return typeof source === 'string' ? source : undefined;
+};
+
 export const anchorKeyOf = (node: unknown): string | undefined => {
   if (!anchorKindOf(node)) return undefined;
   const key = (node as Record<string, unknown>)[ANCHOR_KEY];

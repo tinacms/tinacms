@@ -12,21 +12,23 @@ export type MdxField = Parameters<typeof parseMDX>[1];
 
 // The shared codec reads v3 field shapes: a list is a flag on the item's own
 // type, not an `array` type. A list of objects is `object` with `list: true`.
-// It cannot read a list of templates back, at any depth, so a field that holds
-// one stays an `array`, which the codec refuses to write.
+// It cannot write a list of templates back, at any depth, so on the write path
+// a field that holds one stays an `array`, which the codec refuses to write.
+// Reading keeps the plain shape, so such an embed still opens.
 type V3Field = FieldSchema & { list?: boolean };
 
 const holdsBlocks = (node: FieldSchema): boolean =>
   (node.type === ARRAY_FIELD_TYPE && node.templates !== undefined) ||
   (fieldsOf(node)?.some(holdsBlocks) ?? false);
 
-const asV3Field = (node: FieldSchema): V3Field => {
-  if (holdsBlocks(node)) return { ...node, type: ARRAY_FIELD_TYPE };
+const asV3Field = (node: FieldSchema, forWrite: boolean): V3Field => {
+  if (forWrite && holdsBlocks(node)) return { ...node, type: ARRAY_FIELD_TYPE };
+  const convert = (child: FieldSchema) => asV3Field(child, forWrite);
   const templates = node.templates?.map((template) => ({
     ...template,
-    fields: template.fields.map(asV3Field),
+    fields: template.fields.map(convert),
   }));
-  const fields = fieldsOf(node)?.map(asV3Field);
+  const fields = fieldsOf(node)?.map(convert);
   const withChildren = {
     ...node,
     ...(templates ? { templates } : {}),
@@ -34,12 +36,14 @@ const asV3Field = (node: FieldSchema): V3Field => {
   };
   if (node.type !== ARRAY_FIELD_TYPE) return withChildren;
   const item = scalarItemOf(node);
-  if (item) return { ...asV3Field(item), name: node.name, list: true };
+  if (item) return { ...convert(item), name: node.name, list: true };
   return { ...withChildren, type: OBJECT_FIELD_TYPE, list: true };
 };
 
-export const asMdxField = (node: FieldSchema): MdxField =>
-  asV3Field(node) as MdxField;
+export const asMdxField = (
+  node: FieldSchema,
+  { forWrite = false }: { forWrite?: boolean } = {}
+): MdxField => asV3Field(node, forWrite) as MdxField;
 
 const unparsedSource = (value: RichTextValue): string | undefined => {
   const first = value.children[0] as

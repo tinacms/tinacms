@@ -1,4 +1,5 @@
 import { ContentError } from '../core/content/contract';
+import { RichTextSerializeError } from '../plugins/fields/rich-text/rich-text-codec';
 import { AfterSaveHookError, FormValidationError } from '../editor/hooks';
 
 export interface SaveFailureWords {
@@ -8,6 +9,8 @@ export interface SaveFailureWords {
   disk: boolean;
   /** The toast's main action. */
   action: string;
+  /** False when saving again cannot succeed until the editor changes something. */
+  retry: boolean;
 }
 
 const TRY_AGAIN = 'Your edits are kept. Try again in a few seconds.';
@@ -22,6 +25,7 @@ const failure = (
   text,
   disk,
   action,
+  retry: true,
 });
 
 // The words the editor reads, from a fixed set keyed by the reason. Text the
@@ -42,6 +46,18 @@ export function saveFailureWords(
       text: 'Check the browser console for the reason.',
       disk: false,
       action: 'Retry',
+      retry: true,
+    };
+  }
+  if (cause instanceof RichTextSerializeError) {
+    return {
+      ...failure(
+        "A rich-text field holds content its file can't store.",
+        'For example, a list of blocks inside an embed. Remove it, then save again. Your edits are kept.',
+        false,
+        'Dismiss'
+      ),
+      retry: false,
     };
   }
   if (cause instanceof ContentError) {

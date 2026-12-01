@@ -284,7 +284,7 @@ function SaveButton() {
     console.error('[tinacms] Save failed:', cause);
     if (isBranchGoneError(cause)) goneToasts.add(failedToastId);
     else goneToasts.delete(failedToastId);
-    const { title, text, disk, action } = saveFailureWords(
+    const { title, text, disk, action, retry } = saveFailureWords(
       cause,
       view?.defaultBranch
     );
@@ -299,6 +299,10 @@ function SaveButton() {
         label: action,
         onClick: () => {
           leaveToaster();
+          if (!retry) {
+            toast.dismiss(failedToastId);
+            return;
+          }
           const live = liveRetries.get(failedToastId);
           if (
             goneToasts.has(failedToastId) &&

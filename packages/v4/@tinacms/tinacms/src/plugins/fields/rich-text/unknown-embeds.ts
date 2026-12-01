@@ -4,25 +4,16 @@ import {
   EMBED_BLOCK_TYPE,
   EMBED_INLINE_TYPE,
   type RichTextNode,
+  UNKNOWN_EMBED_SOURCE,
   type RichTextValue,
 } from '@tinacms/rich-text';
 import type { FieldSchema } from '../../../core/schema/types';
 import { isRecord } from '../../../utils/is-record';
 import { mapNestedRichText, templateNamed } from './anchors';
 
-// The node property that holds an unknown embed's source, as the codec wrote
-// it back. The codec reads a component it has no template for as raw HTML, so
-// the source is the only copy of its props.
-const UNKNOWN_EMBED_SOURCE = 'source';
-
 const RAW_TYPES: Record<string, string> = {
   html: EMBED_BLOCK_TYPE,
   html_inline: EMBED_INLINE_TYPE,
-};
-
-const EMBED_TYPES: Record<string, string> = {
-  [EMBED_BLOCK_TYPE]: 'html',
-  [EMBED_INLINE_TYPE]: 'html_inline',
 };
 
 const COMPONENT_TAG = /^<([A-Z][\w.]*)(?=[\s/>])/;
@@ -94,28 +85,5 @@ export const withUnknownEmbeds = (
       };
     },
     withUnknownEmbeds
-  ),
-});
-
-export const withoutUnknownEmbeds = (
-  value: RichTextValue,
-  node: FieldSchema
-): RichTextValue => ({
-  ...value,
-  children: mapTree(
-    value.children,
-    node,
-    (child) => {
-      const type = EMBED_TYPES[child.type];
-      const { [UNKNOWN_EMBED_SOURCE]: source, ...known } = child;
-      if (!type || typeof source !== 'string') return child;
-      // A paste can bring an unknown embed into a field that knows its
-      // template. Its props then hold the edits, and its source is stale.
-      if (typeof child.name === 'string' && templateNamed(node, child.name)) {
-        return known;
-      }
-      return { type, value: source, children: [{ type: 'text', text: '' }] };
-    },
-    withoutUnknownEmbeds
   ),
 });

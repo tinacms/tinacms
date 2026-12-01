@@ -555,6 +555,102 @@ describe('copy and paste', () => {
     }
   );
 
+  it.each([
+    ['empty HTML', 'text/html', '<p></p>'],
+    [
+      'an empty fragment',
+      'application/x-slate-fragment',
+      window.btoa(
+        encodeURIComponent(
+          JSON.stringify([{ type: 'p', children: [{ text: '' }] }])
+        )
+      ),
+    ],
+  ])(
+    'adds no line for a paste of %s with a card selected',
+    async (_, type, data) => {
+      const { latest, editor } = renderAnchorEditor({ value: blockValue });
+      await selectCard();
+      const clipboard = new DataTransfer();
+      clipboard.setData(type, data);
+
+      fireEvent.paste(screen.getByRole('textbox', { name: 'Body' }), {
+        clipboardData: clipboard,
+      });
+
+      expect(editor().children).toHaveLength(3);
+      expect(latest().children).toHaveLength(3);
+    }
+  );
+
+  it('pastes whole lines after the list item of a selected chip, inside the list', async () => {
+    const user = userEvent.setup();
+    const { latest } = renderAnchorEditor({
+      value: {
+        type: 'root',
+        children: [
+          {
+            type: 'ul',
+            children: [
+              {
+                type: 'li',
+                children: [
+                  {
+                    type: 'lic',
+                    children: [
+                      words('a '),
+                      inlineEmbed('anchor-0', 'Banner'),
+                      words(''),
+                    ],
+                  },
+                ],
+              },
+              {
+                type: 'li',
+                children: [{ type: 'lic', children: [words('z')] }],
+              },
+            ],
+          },
+        ],
+        'anchor-0': { heading: 'new' },
+      },
+    });
+    await user.click(screen.getByRole('button', { name: /^Banner embed/ }));
+    const clipboard = new DataTransfer();
+    clipboard.setData('text/plain', 'l1\nl2');
+    fireEvent.paste(screen.getByRole('textbox', { name: 'Body' }), {
+      clipboardData: clipboard,
+    });
+
+    await waitFor(() =>
+      expect(JSON.stringify(latest().children)).toContain('l2')
+    );
+    expect(JSON.stringify(latest().children.slice(1))).not.toContain('l1');
+    const items = latest().children[0]?.children ?? [];
+    expect(JSON.stringify(items[0])).not.toContain('l1');
+    expect(JSON.stringify(items[1])).toContain('l1');
+    expect(JSON.stringify(items.at(-1))).toContain('z');
+  });
+
+  it('puts a typed character after a selected picture', async () => {
+    const user = userEvent.setup();
+    const { editor } = renderAnchorEditor({
+      value: {
+        type: 'root',
+        children: [paragraph(words('Text '), picture('anchor-p'), words(''))],
+        'anchor-p': { url: 'cat.png' },
+      },
+    });
+    await user.click(screen.getByRole('button', { name: 'Picture, cat.png' }));
+    await screen.findByRole('toolbar', { name: 'Picture' });
+
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Body' }), {
+      key: 'C',
+    });
+
+    expect(editor().selection?.focus).toEqual({ path: [0, 2], offset: 0 });
+  });
+
   describe('pasted text with a card selected', () => {
     const pasteText = (text: string) => {
       const clipboard = new DataTransfer();
@@ -623,6 +719,35 @@ describe('copy and paste', () => {
       await waitFor(() => expect(texts(latest())[0]).toBe('Text word'));
     });
   });
+
+  it.each([
+    ['a template this field lacks', 'Elsewhere'],
+    ['a template this field has', 'Banner'],
+  ])(
+    'keeps a pasted unknown embed with its source, for %s',
+    async (_, name) => {
+      const { latest, editor } = renderAnchorEditor({ value: blockValue });
+      const fromAnotherEditor = [
+        {
+          type: EMBED_BLOCK_TYPE,
+          name,
+          props: {},
+          source: `<${name} heading="x" />`,
+          children: [{ text: '' }],
+        },
+      ] as Descendant[];
+
+      act(() => {
+        editor().tf.select(editor().api.end([2]));
+        editor().tf.insertFragment(fromAnotherEditor);
+      });
+
+      await waitFor(() => expect(keysOf(latest())).toHaveLength(2));
+      expect(anchorNodesOf(latest())).toContainEqual(
+        expect.objectContaining({ name, source: `<${name} heading="x" />` })
+      );
+    }
+  );
 
   it('keeps an unknown embed cut and pasted in its own field', async () => {
     const { latest, editor } = renderAnchorEditor({

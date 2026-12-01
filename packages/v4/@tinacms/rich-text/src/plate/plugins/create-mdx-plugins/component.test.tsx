@@ -90,6 +90,25 @@ describe('embed cards', () => {
     expect(card('Banner embed, Hello, 1 error')).toBeInTheDocument();
   });
 
+  it('shows a node that carries its source as unknown, even when the field has its template', async () => {
+    const user = userEvent.setup();
+    const { openAnchor } = renderAnchorEditor({
+      value: {
+        type: 'root',
+        children: [
+          paragraph(words('x')),
+          { ...blockEmbed('anchor-0', 'Banner'), source: '<Banner />' },
+        ],
+        'anchor-0': {},
+      },
+    });
+
+    const unknown = card('Unknown embed Banner');
+    await user.click(unknown);
+    await user.click(unknown);
+    expect(openAnchor).not.toHaveBeenCalled();
+  });
+
   it('shows an unknown template as "Unknown embed <name>" that does not open but still removes', async () => {
     const user = userEvent.setup();
     const { openAnchor, latest } = renderAnchorEditor({

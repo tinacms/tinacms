@@ -12,6 +12,8 @@ export {
   PICTURE_TYPE,
   type RichTextNode,
   type RichTextValue,
+  UNKNOWN_EMBED_SOURCE,
+  unknownEmbedSourceOf,
   withCarriedData,
   withoutCarriedData,
 } from './value';

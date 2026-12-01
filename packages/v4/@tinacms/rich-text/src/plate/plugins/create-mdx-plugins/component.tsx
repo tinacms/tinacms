@@ -3,7 +3,12 @@ import { Icon } from '@tinacms/ui/components/icon';
 import { cn } from '@tinacms/ui/lib/utils';
 import { type PlateElementProps, useEditorRef } from '@udecode/plate/react';
 import React from 'react';
-import { type AnchorData, anchorKeyOf, anchorKindOf } from '../../../value';
+import {
+  type AnchorData,
+  anchorKeyOf,
+  anchorKindOf,
+  unknownEmbedSourceOf,
+} from '../../../value';
 import { useEditorContext } from '../../editor-context';
 import type { MdxTemplate } from '../../types';
 import { anchorDataOf } from '../anchors/anchor-state';
@@ -33,7 +38,10 @@ export const EmbedElement = ({
   const kind = anchorKindOf(element);
   const templateName = kind?.kind === 'embed' ? kind.template : '';
   const inline = kind?.kind === 'embed' && kind.inline;
-  const template = templates.find((item) => item.name === templateName);
+  const template =
+    unknownEmbedSourceOf(element) === undefined
+      ? templates.find((item) => item.name === templateName)
+      : undefined;
   const anchor = useAnchorCard(element, template !== undefined);
   const key = anchorKeyOf(element);
   const info = key ? anchorInfo?.(key) : undefined;
