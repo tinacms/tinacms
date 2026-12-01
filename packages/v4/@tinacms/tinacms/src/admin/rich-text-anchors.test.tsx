@@ -65,7 +65,7 @@ const BODY = `Intro.
 
 <Cta title="Buy now" link="/buy" />
 
-![A cat](/uploads/cat.png "The cat")
+![A cat](cat.png "The cat")
 `;
 
 const PATH = 'content/posts/anchors.mdx';
@@ -129,6 +129,46 @@ function RemoveFirstEmbed() {
   );
 }
 
+// Stands in for the editor's Undo of a removal: the embed comes back with its key.
+function UndoRemoval() {
+  const { getValues, setValue } = useFormContext();
+  const [held] = useState<{ body?: { children: { type: string }[] } }>({});
+  return (
+    <>
+      <button type='button' onClick={() => (held.body = getValues('body'))}>
+        Hold body
+      </button>
+      <button
+        type='button'
+        onClick={() =>
+          setValue('body', held.body, {
+            shouldDirty: true,
+            shouldValidate: true,
+          })
+        }
+      >
+        Undo removal
+      </button>
+      <button
+        type='button'
+        onClick={() => {
+          const body = getValues('body');
+          const cut = (held.body?.children ?? []).filter(
+            (node) => node.type === 'mdxJsxFlowElement'
+          );
+          setValue(
+            'body',
+            { ...body, children: [...body.children, ...cut] },
+            { shouldDirty: true, shouldValidate: true }
+          );
+        }}
+      >
+        Paste at end
+      </button>
+    </>
+  );
+}
+
 // Stands in for typing a paragraph above the first embed.
 function ParagraphAbove() {
   const { getValues, setValue } = useFormContext();
@@ -162,7 +202,7 @@ function ReplacePicture() {
     <button
       type='button'
       onClick={() =>
-        setValue('body.anchor-1.url', '/uploads/dog.png', {
+        setValue('body.anchor-1.url', 'dog.png', {
           shouldDirty: true,
         })
       }
@@ -305,6 +345,7 @@ const renderForm = (document: TinaDocument = DOCUMENT) => {
         <Activate address='section.notes.anchor-0' />
         <Status />
         <RemoveFirstEmbed />
+        <UndoRemoval />
         <ParagraphAbove />
         <ReplacePicture />
       </FormProvider>
@@ -488,6 +529,51 @@ describe('an invalid embed', () => {
   });
 });
 
+describe('a removed invalid embed that comes back', () => {
+  const blockSave = async (user: ReturnType<typeof userEvent.setup>) => {
+    renderForm({
+      title: 'Hi',
+      body: 'Intro.\n\n<Cta link="/x" />\n',
+    });
+    await user.type(await screen.findByLabelText(/^Title\b/), '!');
+    await user.click(screen.getByRole('button', { name: /^Save/ }));
+    expect(
+      await screen.findByRole('button', { name: 'Resolve 1 error' })
+    ).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Hold body' }));
+    await user.click(screen.getByRole('button', { name: 'Remove embed' }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: 'Resolve 1 error' })
+      ).toBeNull()
+    );
+  };
+
+  it('lists its error again and shows it in its level after Undo', async () => {
+    const user = userEvent.setup();
+    await blockSave(user);
+    await user.click(screen.getByRole('button', { name: 'Undo removal' }));
+    expect(
+      await screen.findByRole('button', { name: 'Resolve 1 error' })
+    ).toBeVisible();
+    await user.click(
+      screen.getByRole('button', { name: 'Open body.anchor-0' })
+    );
+    expect(await heading('Call to action')).toBeVisible();
+    expect(screen.getByRole('alert')).toBeVisible();
+  });
+
+  it('keeps its error through a cut and a paste elsewhere in the field', async () => {
+    const user = userEvent.setup();
+    await blockSave(user);
+    await user.click(screen.getByRole('button', { name: 'Paragraph above' }));
+    await user.click(screen.getByRole('button', { name: 'Paste at end' }));
+    expect(
+      await screen.findByRole('button', { name: 'Resolve 1 error' })
+    ).toBeVisible();
+  });
+});
+
 describe('an embed level with compound fields', () => {
   const feature = {
     name: 'Feature',
@@ -580,12 +666,75 @@ describe('an embed level with compound fields', () => {
         .map((step) => step.textContent)
     ).toEqual(expect.arrayContaining(['Feature', 'Inside']));
   });
+
+  it('opens an empty object, steps back and opens a list without folding the embed into itself', async () => {
+    const user = userEvent.setup();
+    const seen: { meta?: unknown; entry?: unknown } = {};
+    function ReadEntry() {
+      const { getValues } = useFormContext();
+      return (
+        <button
+          type='button'
+          onClick={() => {
+            seen.entry = getValues('body.anchor-0');
+            seen.meta = getValues('body.anchor-0.meta');
+          }}
+        >
+          Read entry
+        </button>
+      );
+    }
+    render(
+      <TinaProvider
+        config={asResolvedConfig({
+          plugins: [
+            objectFieldPlugin,
+            arrayFieldPlugin,
+            stringFieldPlugin,
+            imageFieldPlugin,
+            richTextFieldPlugin,
+            coreValidatorsPlugin,
+            media,
+          ],
+          schema: { collections: [withFeature] },
+        })}
+      >
+        <FormProvider
+          collection={withFeature}
+          path={PATH}
+          document={{ title: 'Hi', body: '<Feature title="F" />\n' }}
+        >
+          <LevelHead />
+          <DocumentForm />
+          <Activate address='body.anchor-0' />
+          <ReadEntry />
+        </FormProvider>
+      </TinaProvider>
+    );
+    await user.click(
+      await screen.findByRole('button', { name: 'Open body.anchor-0' })
+    );
+    await user.click(await screen.findByRole('button', { name: 'Open Meta' }));
+    expect(await heading('Meta')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Read entry' }));
+    expect(seen.meta).not.toBe(seen.entry);
+
+    await user.click(within(trail()).getByRole('button', { name: 'Feature' }));
+    await user.click(await screen.findByRole('button', { name: 'Open Links' }));
+    expect(await heading('Links')).toBeVisible();
+  });
 });
 
 describe('a picture card', () => {
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
   });
+  const fileIsGone = () =>
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(null, { status: 404 }))
+    );
 
   const pictureCard = () =>
     screen.findByRole('button', { name: 'Picture, cat.png' });
@@ -613,6 +762,7 @@ describe('a picture card', () => {
   });
 
   it('shows the missing look when its file is gone, and its image field warns', async () => {
+    fileIsGone();
     renderForm();
     const card = await pictureCard();
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -636,6 +786,7 @@ describe('a picture card', () => {
   });
 
   it('loads again once a replacement is picked', async () => {
+    fileIsGone();
     renderForm();
     const card = await pictureCard();
     vi.useFakeTimers({ shouldAdvanceTime: true });

@@ -83,6 +83,13 @@ export interface FormViewState {
   rekey: (listAddress: string, change: ListChange) => void;
   /** Marks the listed fields that `gone` picks as removed, so the next `fix` counts them fixed. */
   markRemoved: (gone: (address: string) => boolean) => void;
+  /**
+   * Rows `markRemoved` took out, kept until the next Save attempt. A cut and
+   * paste or an Undo brings an embed back with its key (ADR-009 §5), and
+   * `restoreReturned` lists its rows and shows its errors again.
+   */
+  removedRows: readonly BlockedField[];
+  restoreReturned: (back: (address: string) => boolean) => void;
   reset: () => void;
   touched: ReadonlySet<string>;
   saveAttempted: boolean;
@@ -130,6 +137,7 @@ export const createFormViewStore = (): FormViewStore => {
     blockedSaves: 0,
     block: (addresses, hiddenParents = []) =>
       set((state) => ({
+        removedRows: [],
         blockedSaves: state.blockedSaves + 1,
         pickerTuckedPane: state.picker !== null ? true : state.pickerTuckedPane,
         errorSummary: {
@@ -269,6 +277,7 @@ export const createFormViewStore = (): FormViewStore => {
         );
         if (marks.length === 0) return state;
         return {
+          removedRows: [...state.removedRows, ...marks],
           errorSummary: {
             ...state.errorSummary,
             blocked: blocked.map((entry) =>
@@ -279,7 +288,30 @@ export const createFormViewStore = (): FormViewStore => {
           },
         };
       }),
-    reset: () => set({ errorSummary: IDLE_SUMMARY }),
+    removedRows: [],
+    restoreReturned: (back) =>
+      set((state) => {
+        const returned = state.removedRows.filter((entry) =>
+          back(entry.address)
+        );
+        if (returned.length === 0) return state;
+        const blocked = [...state.errorSummary.blocked, ...returned];
+        const touched = new Set(state.touched);
+        for (const entry of returned) touched.add(entry.address);
+        return {
+          removedRows: state.removedRows.filter(
+            (entry) => !returned.includes(entry)
+          ),
+          touched,
+          errorSummary: {
+            ...state.errorSummary,
+            blocked,
+            done: null,
+            announcement: `${errorCountWords(blocked.length)} left.`,
+          },
+        };
+      }),
+    reset: () => set({ errorSummary: IDLE_SUMMARY, removedRows: [] }),
     touched: new Set(),
     saveAttempted: false,
     openLevels: [],
@@ -296,7 +328,8 @@ export const createFormViewStore = (): FormViewStore => {
           : { touched: new Set(state.touched).add(address) }
       ),
     attemptSave: () => set({ saveAttempted: true }),
-    resetReveal: () => set({ touched: new Set(), saveAttempted: false }),
+    resetReveal: () =>
+      set({ touched: new Set(), saveAttempted: false, removedRows: [] }),
     openLevel: (level) =>
       set((state) => ({
         openLevels: [...state.openLevels, level],

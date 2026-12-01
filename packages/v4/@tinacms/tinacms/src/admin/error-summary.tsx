@@ -171,13 +171,18 @@ function useFollowFixes(rows: readonly Row[]) {
   const latest = useRef(rows);
   latest.current = rows;
   useEffect(() => {
+    const reachedOf = (address: string) =>
+      fieldsAlong(address, scope.collection.fields, getValues, registry).at(-1)
+        ?.address ?? '';
+    scope.view
+      .getState()
+      .restoreReturned(
+        (address) => address in errors && reachedOf(address) === address
+      );
     if (scope.view.getState().errorSummary.blocked.length === 0) return;
     // A field whose embed left the text no longer resolves: it counts as removed.
     scope.view.getState().markRemoved((address) => {
-      const reached =
-        fieldsAlong(address, scope.collection.fields, getValues, registry).at(
-          -1
-        )?.address ?? '';
+      const reached = reachedOf(address);
       if (reached === address) return false;
       const next = address.slice(reached.length).split('.').filter(Boolean)[0];
       return next !== undefined && !/^\d+$/.test(next);
@@ -248,7 +253,6 @@ export function DocumentErrorPane() {
 function ErrorPaneHost() {
   const scope = useScope();
   const rows = useErrorRows();
-  const registry = useFieldRegistry();
   const goTo = useGoTo();
   const summary = useStore(scope.view, (state) => state.errorSummary);
   const [pinned, setPinned] = useState(readPinned);

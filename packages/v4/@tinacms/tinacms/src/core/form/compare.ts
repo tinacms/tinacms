@@ -1,5 +1,6 @@
 import { type FieldAddress, toFieldAddress } from '../field/address';
 import type { FieldTransformContext } from '../field/contract';
+import { fieldsOf } from '../schema/children';
 import type { FieldSchema } from '../schema/types';
 
 export const sameValue = (a: unknown, b: unknown): boolean => {
@@ -32,7 +33,7 @@ export const fieldEqualityFor = (
       declared.set(toFieldAddress(node.name), (a, b) =>
         isEqual(a, b, node, context)
       );
-    } else if (serialize) {
+    } else if (serialize && (fieldsOf(node) || node.templates)) {
       // A compound field compares what it writes, so a field nested in it
       // with its own equality (rich text) counts as unchanged the same way.
       declared.set(toFieldAddress(node.name), (a, b) => {

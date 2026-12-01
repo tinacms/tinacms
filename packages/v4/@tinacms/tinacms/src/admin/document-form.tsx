@@ -876,7 +876,13 @@ function FormFields({ scope }: { scope: FormScope }) {
           registry
         )}
       >
-        <FieldNode address={current.address} node={current.node} />
+        {/* A level reusing the last level's controllers would register its
+            address with that level's value (react-hook-form). */}
+        <FieldNode
+          key={current.address}
+          address={current.address}
+          node={current.node}
+        />
       </FieldLockContext>
     </OpenLevelFrame>
   );
