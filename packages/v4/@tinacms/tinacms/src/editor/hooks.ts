@@ -536,7 +536,10 @@ export function useFieldActivation(handler: () => void): void {
     if (
       address != null &&
       active?.formId === formId &&
-      active.address === address
+      active.address === address &&
+      // A form that remounts as a save lands must not take focus from a toast
+      // the editor has reached, such as "Save again" or Resume.
+      !document.activeElement?.closest('[data-sonner-toaster]')
     ) {
       onActivate();
     }

@@ -61,20 +61,18 @@ export type FormStatus = 'pristine' | 'dirty' | 'clean';
 export type SaveFailureReason = 'conflict' | 'branch-gone';
 
 export type SavePhase =
-  | {
-      readonly phase: 'saving';
-      /** The save makes a new branch and moves the editor to it. */
-      readonly toNewBranch?: true;
-    }
+  | { readonly phase: 'saving'; readonly toNewBranch?: true }
   | {
       readonly phase: 'saved';
-      /** The form holds changes typed while the save ran, which the save did not include. */
+      /** The write landed without changes the editor typed while it ran. */
       readonly newer?: true;
     }
   | {
       readonly phase: 'failed';
       readonly message: string;
       readonly reason?: SaveFailureReason;
+      /** Only after an afterSave failure: the write landed, as on `saved`. */
+      readonly newer?: true;
     };
 
 /** How one document ended in the latest Save All run. */
@@ -760,13 +758,9 @@ export const useFormStore = create<FormStore>()(
         clearNewer: (formId) =>
           apply((state) => {
             const save = state.saves[formId];
-            if (save?.phase !== 'saved' || !save.newer) return state;
-            return {
-              saves: {
-                ...state.saves,
-                [formId]: { phase: 'saved', at: save.at },
-              },
-            };
+            if (save?.phase === 'saving' || !save?.newer) return state;
+            const { newer: _cleared, ...rest } = save;
+            return { saves: { ...state.saves, [formId]: rest } };
           }, DEVTOOLS_ACTION.clearNewer),
 
         setAsideForConflict: (formId, theirs) => {
@@ -1391,13 +1385,11 @@ export const useSaveRunning = (): boolean => useFormStore(saveRunning);
 export const readSaveRunning = (): boolean => saveRunning(readFormStore());
 
 export interface FormSaveState {
-  /** The form's save runs. */
   saving: boolean;
-  /** The save runs, or its Save button is between a press and the save's start or end. */
+  /** Also true between a press of Save and the end of what it started. */
   busy: boolean;
-  /** Another form's save makes a new branch, so this form cannot save now. */
+  /** Another form's save makes a new branch. */
   blocked: boolean;
-  /** The last save ended with changes it did not include. */
   newer: boolean;
 }
 
@@ -1416,7 +1408,7 @@ export const useFormSaveState = (formId: FormId): FormSaveState =>
             phase.phase === 'saving' &&
             phase.toNewBranch === true
         ),
-        newer: save?.phase === 'saved' && save.newer === true,
+        newer: save?.phase !== 'saving' && save?.newer === true,
       };
     })
   );

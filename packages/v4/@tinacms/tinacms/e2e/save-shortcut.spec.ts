@@ -156,7 +156,7 @@ test('at 390px a hardware Ctrl/Cmd+S saves, Save reads Saving inside the form ba
   ).toBeLessThanOrEqual(390);
 });
 
-test('Cmd/Ctrl+S inside the preview iframe does not save the document', async ({
+test('Cmd/Ctrl+S inside the preview iframe stays the browser’s and saves nothing (preview keys are out of scope)', async ({
   page,
 }) => {
   const sent = await fakeWrites(page);
@@ -198,3 +198,55 @@ test('Cmd/Ctrl+S saves with nothing focused after drilling into a block', async 
   await expect.poll(() => sent.length).toBe(1);
   expect(await savePrevented(page)).toBe(true);
 });
+
+// Holds only the first update, so "Save again" lands at once.
+const holdFirstWrite = async (page: Page) => {
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let seen = 0;
+  await page.route('**/api/tina/content', async (route) => {
+    const body = route.request().postDataJSON() as {
+      op?: string;
+      path?: string;
+      value?: unknown;
+    } | null;
+    if (body?.op !== 'update') return route.continue();
+    seen += 1;
+    if (seen === 1) await gate;
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ path: body.path, document: body.value }),
+    });
+  });
+  return () => release();
+};
+
+for (const how of ['a click', 'Tab and Enter'] as const) {
+  test(`after a fast "Save again" by ${how}, focus ends on Save once the note has gone`, async ({
+    page,
+  }) => {
+    const release = await holdFirstWrite(page);
+    await typeTitle(page);
+    await page.keyboard.press('ControlOrMeta+s');
+    const bar = page.locator('[data-slot=form-bar]');
+    await expect(bar.getByRole('button', { name: 'Saving' })).toBeVisible();
+    await title(page).focus();
+    await page.keyboard.type('?');
+    release();
+    const again = page.getByRole('button', { name: 'Save again' });
+    await expect(again).toBeVisible();
+    if (how === 'a click') {
+      await again.click();
+    } else {
+      await again.focus();
+      await page.keyboard.press('Enter');
+    }
+    await expect(again).toHaveCount(0);
+    await expect(statusBar(page)).toContainText('Saved');
+    await page.waitForTimeout(1500);
+    await expect(bar.getByRole('button', { name: 'Save' })).toBeFocused();
+  });
+}

@@ -297,7 +297,8 @@ export const useInvalidateContent = (): (() => Promise<void>) => {
 
 /**
  * Reads a document from the provider again, past the cache, on the current
- * branch. The fresh entry goes into the cache, so an open document shows it.
+ * branch. A fresh entry goes into the cache, so an open document shows it. A
+ * failed read leaves the cache as it was, so the open document stays on screen.
  */
 export const useRereadDocument = (): ((
   collection: string,
@@ -313,12 +314,11 @@ export const useRereadDocument = (): ((
       'useRereadDocument must be used within a TinaProvider with content'
     );
     const branch = currentBranchOf(runtime.store.getState());
-    const queryKey = contentKeys.document(collection, path, branch);
-    await queryClient.invalidateQueries({ queryKey, refetchType: 'none' });
-    return queryClient.fetchQuery({
-      queryKey,
-      queryFn: () => content.get(collection, path),
-      staleTime: 0,
-    });
+    const entry = await content.get(collection, path);
+    queryClient.setQueryData(
+      contentKeys.document(collection, path, branch),
+      entry
+    );
+    return entry;
   };
 };

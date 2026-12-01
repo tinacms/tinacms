@@ -21,8 +21,8 @@ export interface ConflictTarget {
 /**
  * After a conflict, reads the saved version again, sets the editor's edits
  * aside for Resume and shows the saved version in the form (ADR-018 §4).
- * Resolves false, and changes nothing, when the read or the stored copy fails.
- * The Save button and Save All share it.
+ * Resolves false when the read or the stored copy fails: the form then keeps
+ * the editor's values. The Save button and Save All share it.
  */
 export function useTakeSavedVersion(): (
   target: ConflictTarget
@@ -30,21 +30,22 @@ export function useTakeSavedVersion(): (
   const reread = useRereadDocument();
   const registry = useFieldRegistry();
   return async ({ formId, path, collection }) => {
-    let entry: Awaited<ReturnType<typeof reread>>;
     try {
-      entry = await reread(collection.name, path);
+      const entry = await reread(collection.name, path);
+      if (!entry) return false;
+      const theirs = ingestDocument(entry.document, collection.fields, {
+        documentPath: path,
+        registry,
+      });
+      const store = useFormStore.getState();
+      if (!store.setAsideForConflict(formId, toFormValues(theirs))) {
+        return false;
+      }
+      readFormBindings(formId)?.reset(theirs);
+      return true;
     } catch (cause) {
-      console.error('[tinacms] Could not read the saved version:', cause);
+      console.error('[tinacms] Could not take the saved version:', cause);
       return false;
     }
-    if (!entry) return false;
-    const theirs = ingestDocument(entry.document, collection.fields, {
-      documentPath: path,
-      registry,
-    });
-    const store = useFormStore.getState();
-    if (!store.setAsideForConflict(formId, toFormValues(theirs))) return false;
-    readFormBindings(formId)?.reset(theirs);
-    return true;
   };
 }
