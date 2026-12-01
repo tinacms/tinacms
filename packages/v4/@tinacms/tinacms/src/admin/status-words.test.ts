@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import type { BranchMode } from '../core/branch/contract';
 import type { SaveSummary } from '../form/form-store';
 import { shortStatusWords, statusWords } from './status-words';
 
 type Row = {
   summary: SaveSummary;
-  local?: boolean;
+  mode?: BranchMode;
   long: string;
   short: string;
 };
@@ -13,7 +14,7 @@ const rows: Row[] = [
   { summary: { state: 'idle' }, long: 'No changes', short: 'No changes' },
   {
     summary: { state: 'idle' },
-    local: true,
+    mode: 'local',
     long: 'No saves yet this session',
     short: 'No saves yet',
   },
@@ -49,7 +50,13 @@ const rows: Row[] = [
   },
   {
     summary: { state: 'saving' },
-    local: true,
+    mode: 'local',
+    long: 'Saving…',
+    short: 'Saving…',
+  },
+  {
+    summary: { state: 'saving' },
+    mode: undefined,
     long: 'Saving…',
     short: 'Saving…',
   },
@@ -94,8 +101,8 @@ const rows: Row[] = [
 
 describe('status words', () => {
   it.each(rows)('$summary gives the long and short words', (row) => {
-    const local = row.local ?? false;
-    expect(statusWords(row.summary, local)).toBe(row.long);
-    expect(shortStatusWords(row.summary, local)).toBe(row.short);
+    const mode = 'mode' in row ? row.mode : 'branches';
+    expect(statusWords(row.summary, mode)).toBe(row.long);
+    expect(shortStatusWords(row.summary, mode)).toBe(row.short);
   });
 });

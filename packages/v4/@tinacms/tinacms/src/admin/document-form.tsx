@@ -82,11 +82,13 @@ import { OneViewContext } from './one-view';
 
 const toastOwners = new Map<string, number>();
 const liveRetries = new Map<string, () => void>();
-// The Save gate of each mounted Save button, newest last. Cmd/Ctrl+S presses the newest;
-// a toast's "Save again" saves and puts focus on Save.
-const saveGates = new Map<FormId, { press: () => void; again: () => void }>();
+// The Save gate of each mounted Save button, newest last. Cmd/Ctrl+S presses the newest.
+// `again` resolves whether a save started.
+const saveGates = new Map<
+  FormId,
+  { press: () => void; again: () => boolean }
+>();
 
-/** Runs the open document's Save, as a press of its Save button does. */
 export function runOpenDocumentSave(): void {
   [...saveGates.values()].at(-1)?.press();
 }
@@ -167,29 +169,60 @@ const leaveToaster = () => {
   }
 };
 
+// Discard waits while the document saves, and while a conflict sets its edits
+// aside: a discard then would leave an empty copy behind for Resume.
+const discardLockOf = (state: FormStore, formId: FormId): boolean => {
+  const save = state.saves[formId];
+  if (save?.phase === 'saving') return true;
+  return (
+    state.savePending[formId] === true &&
+    save?.phase === 'failed' &&
+    save.reason === 'conflict'
+  );
+};
+
 const isBranchGone = (save: { phase: string; reason?: string } | undefined) =>
   save?.phase === 'failed' && save.reason === 'branch-gone';
 
 const DEFAULT_LABEL = 'Save';
 const SAVING_LABEL = 'Saving';
-// Forms whose Save takes focus back when the save that "Save again" started
-// ends. The form remounts when a save lands, and its active field takes focus.
-// A key or pointer press since then means the editor moved on, so Save does not.
-const focusAfterSave = new Map<FormId, { moved: boolean; stop: () => void }>();
+// Save takes focus back when a save started from a toast, or from the Save to
+// new branch dialog, ends. The form remounts as the save lands, and its active
+// field takes focus on mount, so the hold outlives the save by a moment. A key
+// or pointer press, or an edit, means the editor moved on, and the hold lets go.
+const FOCUS_HOLD_AFTER_SAVE_MS = 1000;
+const HOLD_ENDING_EVENTS = ['pointerdown', 'keydown', 'input'] as const;
+type FocusHold = { moved: boolean; release: () => void };
+const focusHolds = new Map<FormId, FocusHold>();
 
 const holdFocusForSave = (formId: FormId) => {
-  focusAfterSave.get(formId)?.stop();
-  const entry = { moved: false, stop: () => {} };
+  focusHolds.get(formId)?.release();
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const onInput = () => {
-    entry.moved = true;
+    hold.moved = true;
   };
-  document.addEventListener('pointerdown', onInput, true);
-  document.addEventListener('keydown', onInput, true);
-  entry.stop = () => {
-    document.removeEventListener('pointerdown', onInput, true);
-    document.removeEventListener('keydown', onInput, true);
+  const unsubscribe = useFormStore.subscribe((state) => {
+    const running =
+      state.saves[formId]?.phase === 'saving' ||
+      state.savePending[formId] === true;
+    if (running || timer) return;
+    timer = setTimeout(() => hold.release(), FOCUS_HOLD_AFTER_SAVE_MS);
+  });
+  const hold: FocusHold = {
+    moved: false,
+    release: () => {
+      for (const type of HOLD_ENDING_EVENTS) {
+        document.removeEventListener(type, onInput, true);
+      }
+      unsubscribe();
+      clearTimeout(timer);
+      if (focusHolds.get(formId) === hold) focusHolds.delete(formId);
+    },
   };
-  focusAfterSave.set(formId, entry);
+  for (const type of HOLD_ENDING_EVENTS) {
+    document.addEventListener(type, onInput, true);
+  }
+  focusHolds.set(formId, hold);
 };
 let newerShows = 0;
 const NEW_BRANCH_LABEL = 'Save to new branch';
@@ -513,13 +546,14 @@ function SaveButton() {
     );
   };
 
-  const run = useEffectEvent(() => {
+  // Resolves false when the press starts nothing.
+  const run = useEffectEvent((): boolean => {
     const live = useFormStore.getState();
     const running =
       live.savePending[formId] === true ||
       live.saves[formId]?.phase === 'saving';
     if (dialog || running || newBranchElsewhere || live.saveAll.running) {
-      return;
+      return false;
     }
     if (remembered.current && view?.saveToNewBranch) {
       const { request, failure } = remembered.current;
@@ -539,7 +573,7 @@ function SaveButton() {
           openDialog('protected', startedOn ?? '', request.name);
         } else saveToProtected(request);
       });
-      return;
+      return true;
     }
     remembered.current = null;
     if (isBranchGone(useFormStore.getState().saves[formId])) {
@@ -560,30 +594,34 @@ function SaveButton() {
           openDialog('deleted', branchName ?? '');
         }
       });
-      return;
+      return true;
     }
     saveHere();
+    return true;
   });
 
-  // Sonner puts focus back once it leaves the toasts, so Save takes it a turn
-  // later. The form can remount when the save lands, so Save takes it again then.
-  const saveAgain = useEffectEvent(() => {
-    holdFocusForSave(formId);
-    run();
+  // Sonner puts focus back once it leaves the toasts, so Save takes it a turn later.
+  // Save turns disabled once the form is clean, and a disabled button drops focus,
+  // so Save stays focusable while it holds the focus a hold gave it.
+  const [keepFocusable, setKeepFocusable] = useState(() =>
+    focusHolds.has(formId)
+  );
+  const saveAgain = useEffectEvent((): boolean => {
+    if (!run()) return false;
+    if (!isProtected) holdFocusForSave(formId);
+    setKeepFocusable(true);
     setTimeout(() => saveButton.current?.focus());
+    return true;
   });
   useEffect(() => {
-    const held = focusAfterSave.get(formId);
-    if (inFlight || !held) return;
-    focusAfterSave.delete(formId);
-    held.stop();
-    if (!held.moved) saveButton.current?.focus();
+    const hold = focusHolds.get(formId);
+    if (inFlight || !hold || hold.moved) return;
+    saveButton.current?.focus();
   }, [inFlight, formId]);
 
   const { blocked } = summary;
   const enabled =
     !saveAllRunning && !newBranchElsewhere && (blocked || dirty || busy);
-  // Cmd/Ctrl+S does what a press of Save does now.
   const press = useEffectEvent(() => {
     if (!enabled) return;
     if (blocked && !inFlight) summary.resolve();
@@ -606,6 +644,8 @@ function SaveButton() {
     if (dialog.reason === 'protected') {
       setDialog(null);
       saveToProtected({ name: chosen, from: dialog.branch });
+      holdFocusForSave(formId);
+      setKeepFocusable(true);
       return;
     }
     saveFromDeleted({ name: chosen, from: undefined });
@@ -619,6 +659,11 @@ function SaveButton() {
         type='button'
         className='phone:min-w-0 phone:flex-1 phone:truncate min-w-41 shrink-0'
         disabled={!enabled}
+        focusableWhenDisabled={keepFocusable}
+        onBlur={() => {
+          // A remount removes the focused Save mid-commit, which blurs it.
+          if (keepFocusable) queueMicrotask(() => setKeepFocusable(false));
+        }}
         busy={busy}
         data-resolve=''
         aria-keyshortcuts='Meta+S Control+S'
@@ -679,7 +724,7 @@ function FormBar() {
   const values = useFormValues(formId);
   const scope = use(FormScopeContext);
   const isNewDocument = useHasNewDocument(formId);
-  const { saving } = useFormSaveState(formId);
+  const discardLocked = useFormStore((state) => discardLockOf(state, formId));
   const [confirming, setConfirming] = useState(false);
   // Read when the confirm opens, so typing in the title does not change it.
   const [documentName, setDocumentName] = useState('');
@@ -733,8 +778,8 @@ function FormBar() {
         >
           <DropdownMenuItem
             variant='destructive'
-            disabled={!dirty || saving}
-            hint={saving ? 'Saving' : undefined}
+            disabled={!dirty || discardLocked}
+            hint={discardLocked ? 'Saving' : undefined}
             onClick={() => {
               setDocumentName(documentTitle(values, scope?.path ?? ''));
               setConfirming(true);
@@ -750,9 +795,7 @@ function FormBar() {
         open={confirming}
         onOpenChange={setConfirming}
         onConfirm={() => {
-          if (useFormStore.getState().saves[formId]?.phase !== 'saving') {
-            discard();
-          }
+          if (!discardLockOf(useFormStore.getState(), formId)) discard();
         }}
         returnFocusTo={menuButton}
         isNewDocument={isNewDocument}
@@ -787,8 +830,9 @@ const showResumed = (formId: FormId, narrow: boolean) =>
       label: 'Save again',
       onClick: () => {
         leaveToaster();
-        toast.dismiss(`resumed:${formId}`);
-        saveGates.get(formId)?.again();
+        if (saveGates.get(formId)?.again()) {
+          toast.dismiss(`resumed:${formId}`);
+        }
       },
     },
   });
