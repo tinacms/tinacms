@@ -274,7 +274,9 @@ export const AnchorPlugin = createPlatePlugin({
             [ANCHOR_KEY]: origin.key,
           };
         });
+        const before = editor.children;
         insertFragment(pasted, options);
+        if (editor.children === before) return;
         // The caret goes after a pasted card, so a second paste adds a copy.
         const landed = selectedAnchor(editor);
         if (landed) caretAfter(editor, landed[1]);

@@ -1,4 +1,11 @@
-import { type Path, PathApi, type TElement, type TRange } from '@udecode/plate';
+import {
+  type Path,
+  PathApi,
+  type TElement,
+  type Point,
+  type TRange,
+  TextApi,
+} from '@udecode/plate';
 import type { PlateEditor } from '@udecode/plate/react';
 import { PICTURE_TYPE, type RichTextNode } from '../../../value';
 import { findAnchorPath, isAnchorNode } from './anchor-state';
@@ -71,11 +78,49 @@ export const returnToAnchor = (editor: PlateEditor, key: string) => {
 };
 
 /**
+ * Where a new block goes when a card is selected: after a block card, or
+ * after the whole block that holds an inline card.
+ */
+export const pathAfterCard = (
+  editor: PlateEditor,
+  [node, path]: AnchorEntry
+): Path => {
+  if (isBlockAnchor(editor, node)) return PathApi.next(path);
+  const line = editor.api.block({ at: path, highest: true });
+  return PathApi.next(line ? line[1] : path.slice(0, 1));
+};
+
+/**
+ * The start of the text right after an inline card. A tree that was never
+ * normalized can hold no text there.
+ */
+export const pointAfterInline = (
+  editor: PlateEditor,
+  path: Path
+): Point | undefined => {
+  const next = editor.api.node(PathApi.next(path));
+  return next && TextApi.isText(next[0])
+    ? { path: PathApi.next(path), offset: 0 }
+    : undefined;
+};
+
+const insertInNewParagraph = (
+  editor: PlateEditor,
+  node: RichTextNode,
+  at: Path
+) => {
+  editor.tf.insertNodes(
+    { type: 'p', children: [{ text: '' }, node, { text: '' }] } as TElement,
+    { at }
+  );
+  selectAnchor(editor, [...at, 1]);
+};
+
+/**
  * Inserts a picture at `at`, the selection saved when Insert opened. Inside a
- * line it goes at the caret, and replaces a selected range. At the end of a
- * paragraph, on a block that holds no text (a block embed, a rule), or with no
- * selection, it goes in a new paragraph after that block. The picture is then
- * selected.
+ * line it goes at the caret, and replaces a selected range. After a selected
+ * card, at the end of a line, on a block that holds no text (a rule), or with
+ * no selection, it goes in a new paragraph. The picture is then selected.
  */
 export const insertPicture = (
   editor: PlateEditor,
@@ -90,32 +135,28 @@ export const insertPicture = (
   else editor.tf.deselect();
   if (editor.selection && editor.api.isExpanded()) editor.tf.delete();
 
-  const inAnchor = selectedAnchor(editor);
-  if (inAnchor && editor.api.isInline(inAnchor[0] as TElement)) {
-    const after = editor.api.after(inAnchor[1]);
-    if (after) editor.tf.select(after);
-  }
-
   const picture = { type: PICTURE_TYPE, url, children: [{ text: '' }] };
-  const block = editor.selection ? editor.api.block() : undefined;
-
-  const atLineEnd =
-    block !== undefined &&
-    block[0].type === 'p' &&
-    editor.api.string(block[1]) !== '' &&
-    editor.selection !== null &&
-    editor.api.isEnd(editor.selection.focus, block[1]);
-  if (block && !editor.api.isVoid(block[0]) && !atLineEnd) {
-    editor.tf.insertNodes(picture, { select: true });
+  const card = selectedAnchor(editor);
+  if (card) {
+    insertInNewParagraph(editor, picture, pathAfterCard(editor, card));
     return;
   }
-
-  const paragraphPath = block
-    ? PathApi.next(block[1])
-    : [editor.children.length];
-  editor.tf.insertNodes(
-    { type: 'p', children: [{ text: '' }, picture, { text: '' }] },
-    { at: paragraphPath }
-  );
-  selectAnchor(editor, [...paragraphPath, 1]);
+  const block = editor.selection ? editor.api.block() : undefined;
+  if (!block || !editor.selection) {
+    insertInNewParagraph(editor, picture, [editor.children.length]);
+    return;
+  }
+  if (editor.api.isVoid(block[0])) {
+    insertInNewParagraph(editor, picture, PathApi.next(block[1]));
+    return;
+  }
+  const atLineEnd =
+    editor.api.string(block[1]) !== '' &&
+    editor.api.isEnd(editor.selection.focus, block[1]);
+  if (atLineEnd) {
+    const line = editor.api.block({ highest: true }) ?? block;
+    insertInNewParagraph(editor, picture, PathApi.next(line[1]));
+    return;
+  }
+  editor.tf.insertNodes(picture, { select: true });
 };

@@ -1,9 +1,10 @@
-import { PathApi } from '@udecode/plate';
 import { type PlateEditor, createPlatePlugin } from '@udecode/plate/react';
 import { EMBED_BLOCK_TYPE, EMBED_INLINE_TYPE } from '../../../value';
 import type { MdxTemplate } from '../../types';
 import {
   isBlockAnchor,
+  pathAfterCard,
+  pointAfterInline,
   selectAnchor,
   selectedAnchor,
 } from '../anchors/anchor-transforms';
@@ -44,20 +45,28 @@ export const insertMDX = (editor: PlateEditor, template: MdxTemplate) => {
     children: [{ text: '' }],
   };
   const selected = selectedAnchor(editor);
-  if (selected && isBlockAnchor(editor, selected[0])) {
-    const at = PathApi.next(selected[1]);
-    editor.tf.insertNodes(
-      template.inline
-        ? { type: 'p', children: [{ text: '' }, node, { text: '' }] }
-        : node,
-      { at }
-    );
-    selectAnchor(editor, template.inline ? [...at, 1] : at);
-    return;
-  }
   if (selected) {
-    const after = editor.api.after(selected[1]);
-    if (after) editor.tf.select(after);
+    const after =
+      template.inline && !isBlockAnchor(editor, selected[0])
+        ? pointAfterInline(editor, selected[1])
+        : undefined;
+    if (after) {
+      editor.tf.select(after);
+      insertInlineElement(editor, node);
+      return;
+    }
+    const at = pathAfterCard(editor, selected);
+    if (template.inline) {
+      editor.tf.insertNodes(
+        { type: 'p', children: [{ text: '' }, node, { text: '' }] },
+        { at }
+      );
+      selectAnchor(editor, [...at, 1]);
+      return;
+    }
+    editor.tf.insertNodes(node, { at });
+    selectAnchor(editor, at);
+    return;
   }
   if (template.inline) {
     insertInlineElement(editor, node);

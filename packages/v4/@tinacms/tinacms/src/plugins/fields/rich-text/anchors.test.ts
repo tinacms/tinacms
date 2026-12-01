@@ -129,10 +129,21 @@ describe('anchor split and fold', () => {
     );
     const edited = {
       ...value,
-      'anchor-0': { title: 'Old', icon: undefined, link: null, label: '' },
+      'anchor-0': { title: 'Old', icon: undefined, link: null },
     };
     expect(serializeRichText(edited, mdxCodec, body)).toBe(
       '<Cta title="Old" />\n'
+    );
+  });
+
+  it('keeps an empty string prop when another embed changes', () => {
+    const value = splitAnchors(
+      mdxCodec.parse('<Badge text="" />\n\n<Cta title="Old" />\n', body),
+      body
+    );
+    const edited = { ...value, 'anchor-1': { title: 'New' } };
+    expect(serializeRichText(edited, mdxCodec, body)).toBe(
+      '<Badge text="" />\n\n<Cta title="New" />\n'
     );
   });
 

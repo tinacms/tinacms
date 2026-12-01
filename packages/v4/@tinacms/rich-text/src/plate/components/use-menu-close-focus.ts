@@ -23,7 +23,14 @@ export function useMenuCloseFocus(handedOff?: React.RefObject<boolean>) {
         handedOff.current = false;
         return;
       }
+      // Focus puts the browser's caret at the start of the text, and Slate
+      // adopts it unless its own selection is drawn again. A card a row just
+      // selected would lose its selection.
+      const selection = editor.selection;
       editor.tf.focus();
+      if (!selection) return;
+      editor.tf.deselect();
+      editor.tf.select(selection);
     },
   };
 }

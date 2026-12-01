@@ -5,9 +5,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   anchorNodesOf,
   blockEmbed,
+  inlineEmbed,
   blockValue,
   inlineValue,
   paragraph,
+  picture,
   renderAnchorEditor,
   stubEditorDom,
   words,
@@ -112,6 +114,92 @@ describe('minting keys', () => {
       ).toMatchObject([{ type: EMBED_INLINE_TYPE, name: 'Cta' }]);
     });
 
+    const pictureThenCard: RichTextValue = {
+      type: 'root',
+      children: [
+        paragraph(words('Intro.')),
+        paragraph(picture('anchor-p')),
+        blockEmbed('anchor-1'),
+      ],
+      'anchor-p': { url: 'cat.png' },
+      'anchor-1': { heading: 'Kept' },
+    };
+    const selectPicture = async () => {
+      const user = userEvent.setup();
+      await user.click(
+        screen.getByRole('button', { name: 'Picture, cat.png' })
+      );
+      await screen.findByRole('toolbar', { name: 'Picture' });
+    };
+
+    it.each([
+      ['a block template', 'Banner'],
+      ['an inline template', 'Call to action'],
+    ])(
+      'adds %s after a selected picture and keeps the card after it',
+      async (_kind, name) => {
+        const { latest } = renderAnchorEditor({ value: pictureThenCard });
+        await selectPicture();
+        await insertFromMenu(name);
+
+        await waitFor(() => expect(keysOf(latest())).toHaveLength(3));
+        const keys = keysOf(latest());
+        expect(keys[0]).toBe('anchor-p');
+        expect(keys[2]).toBe('anchor-1');
+        expect(latest()['anchor-1']).toEqual({ heading: 'Kept' });
+      }
+    );
+
+    it('keeps a selected picture that is the last block', async () => {
+      const { latest } = renderAnchorEditor({
+        value: {
+          ...pictureThenCard,
+          children: pictureThenCard.children.slice(0, 2),
+        },
+      });
+      await selectPicture();
+      await insertFromMenu('Banner');
+
+      await waitFor(() => expect(keysOf(latest())).toHaveLength(2));
+      expect(keysOf(latest())[0]).toBe('anchor-p');
+    });
+
+    it('keeps a card after a selected chip at the end of a line', async () => {
+      const user = userEvent.setup();
+      const { latest } = renderAnchorEditor({
+        value: {
+          type: 'root',
+          children: [
+            paragraph(words('Text '), inlineEmbed('anchor-0')),
+            blockEmbed('anchor-1'),
+          ],
+          'anchor-0': { heading: 'Chip' },
+          'anchor-1': { heading: 'Kept' },
+        },
+      });
+      await user.click(
+        screen.getByRole('button', { name: /^Call to action embed/ })
+      );
+      await screen.findByRole('toolbar', { name: 'Call to action' });
+      await insertFromMenu('Banner');
+
+      await waitFor(() => expect(keysOf(latest())).toHaveLength(3));
+      expect(keysOf(latest())[2]).toBe('anchor-1');
+      expect(latest()['anchor-1']).toEqual({ heading: 'Kept' });
+    });
+
+    it('selects a chip added after a selected block card, and Undo takes it out whole', async () => {
+      const { latest, editor } = renderAnchorEditor({ value: blockValue });
+      await selectCard();
+      await insertFromMenu('Call to action');
+
+      expect(
+        await screen.findByRole('toolbar', { name: 'Call to action' })
+      ).toBeInTheDocument();
+      act(() => editor().undo());
+      await waitFor(() => expect(latest().children).toHaveLength(3));
+    });
+
     it('adds a template after a selected chip and keeps the chip', async () => {
       const user = userEvent.setup();
       const { latest } = renderAnchorEditor({ value: inlineValue });
@@ -193,6 +281,21 @@ describe('copy and paste', () => {
       await waitFor(() => expect(keysOf(latest())).toHaveLength(3));
     }
   );
+
+  it('adds no paragraph when a paste onto the last selected card inserts nothing', async () => {
+    const { latest, editor } = renderAnchorEditor({
+      value: { ...blockValue, children: blockValue.children.slice(0, 2) },
+    });
+    await selectCard();
+    const fragment = copyCard(editor());
+
+    act(() => {
+      editor().tf.insertFragment(fragment);
+    });
+
+    await waitFor(() => expect(editor().children).toHaveLength(2));
+    expect(latest().children).toHaveLength(2);
+  });
 
   it('keeps the key of a card cut and pasted in the same field', async () => {
     const { latest, onChange, editor } = renderAnchorEditor({
@@ -412,6 +515,48 @@ describe('Insert › Image', () => {
     );
     expect(pickImage).toHaveBeenCalledTimes(1);
     expect(screen.getByLabelText('Title')).toHaveFocus();
+  });
+
+  it('puts the picture in its own paragraph after a selected picture', async () => {
+    const user = userEvent.setup();
+    const picker = choosing('/uploads/photo.png');
+    const { latest } = renderAnchorEditor({
+      value: {
+        type: 'root',
+        children: [paragraph(picture('anchor-p')), paragraph(words('After.'))],
+        'anchor-p': { url: 'cat.png' },
+      },
+      pickImage: picker.pickImage,
+    });
+    await user.click(screen.getByRole('button', { name: 'Picture, cat.png' }));
+    await screen.findByRole('toolbar', { name: 'Picture' });
+
+    await user.click(await openImage(user));
+    picker.choose();
+
+    await waitFor(() => expect(keysOf(latest())).toHaveLength(2));
+    expect(latest().children).toHaveLength(3);
+    expect(JSON.stringify(latest().children[2])).not.toContain('img');
+  });
+
+  it('puts the picture in a new paragraph at the end of a heading', async () => {
+    const user = userEvent.setup();
+    const picker = choosing('/uploads/photo.png');
+    const { latest, editor } = renderAnchorEditor({
+      value: {
+        type: 'root',
+        children: [{ type: 'h2', children: [words('A heading')] }],
+      },
+      pickImage: picker.pickImage,
+    });
+    act(() => editor().tf.select(editor().api.end([0])));
+
+    await user.click(await openImage(user));
+    picker.choose();
+
+    await waitFor(() => expect(keysOf(latest())).toHaveLength(1));
+    expect(JSON.stringify(latest().children[0])).not.toContain('img');
+    expect(latest().children[1]).toMatchObject({ type: 'p' });
   });
 
   it('replaces a selected range', async () => {

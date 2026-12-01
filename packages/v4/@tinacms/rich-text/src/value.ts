@@ -80,12 +80,10 @@ export const withoutCarriedData = (node: RichTextNode): RichTextNode => {
   ) as RichTextNode;
 };
 
-// A field the editor never filled holds `undefined`, and a cleared one `null`
-// or `''`. None belongs in the file.
+// A field the editor never filled holds `undefined`, and a cleared one `null`.
+// Neither belongs in the file. An explicit `''` stays, so a save keeps `href=""`.
 const withoutEmpty = (data: AnchorData): AnchorData =>
-  Object.fromEntries(
-    Object.entries(data).filter(([, value]) => value != null && value !== '')
-  );
+  Object.fromEntries(Object.entries(data).filter(([, value]) => value != null));
 
 /** The node with `data` folded back in, and no anchor key. */
 export const withCarriedData = (
