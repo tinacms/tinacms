@@ -4,6 +4,7 @@ import {
   PathApi,
   RangeApi,
   type TElement,
+  TextApi,
 } from '@udecode/plate';
 import { type PlateEditor, createPlatePlugin } from '@udecode/plate/react';
 import type React from 'react';
@@ -26,6 +27,7 @@ import {
 } from './anchor-state';
 import {
   isBlockAnchor,
+  pathAfterCard,
   removeAnchor,
   selectAnchor,
   selectedAnchor,
@@ -107,7 +109,8 @@ const handled = (event: React.KeyboardEvent) => {
 
 /**
  * Arrow Up or Down, or Backspace or Delete, from the edge of a block onto a
- * block embed selects it. A second Backspace or Delete then removes it.
+ * block embed or a picture selects it. A second Backspace or Delete then
+ * removes it.
  */
 const keyOntoAnchor = (editor: PlateEditor, event: React.KeyboardEvent) => {
   const down = plainKey(event, 'ArrowDown') || plainKey(event, 'Delete');
@@ -128,7 +131,9 @@ const keyOntoAnchor = (editor: PlateEditor, event: React.KeyboardEvent) => {
     at: next,
     match: (node) => isAnchorNode(node),
   });
-  if (!anchor || !isBlockAnchor(editor, anchor[0] as RichTextNode)) {
+  if (!anchor) return false;
+  const card = anchor[0] as RichTextNode;
+  if (!isBlockAnchor(editor, card) && anchorKindOf(card)?.kind !== 'picture') {
     return false;
   }
   selectAnchor(editor, anchor[1]);
@@ -165,6 +170,29 @@ const caretAfter = (editor: PlateEditor, path: Path) => {
   editor.tf.insertNodes(
     { type: 'p', children: [{ text: '' }] },
     { at: PathApi.next(path), select: true }
+  );
+};
+
+// A paste never replaces a selected card: it goes right after an inline card
+// on its line, or in a new paragraph after a block card. A line read from a
+// file holds no text after its last card until something edits it.
+const caretBesideCard = (
+  editor: PlateEditor,
+  [node, path]: [RichTextNode, Path]
+) => {
+  if (!isBlockAnchor(editor, node)) {
+    const after = PathApi.next(path);
+    const next = editor.api.node(after);
+    if (!next || !TextApi.isText(next[0])) {
+      editor.tf.insertNodes({ text: '' }, { at: after });
+    }
+    editor.tf.select({ path: after, offset: 0 });
+    return;
+  }
+  const at = pathAfterCard(editor, [node, path]);
+  editor.tf.insertNodes(
+    { type: 'p', children: [{ text: '' }] },
+    { at, select: true }
   );
 };
 
@@ -224,6 +252,15 @@ export const AnchorPlugin = createPlatePlugin({
   priority: 1000,
   handlers: {
     onKeyDown: ({ editor, event }) => onAnchorKeyDown(editor, event),
+    // Slate drops a paste whose target sits inside an inline card.
+    onPaste: ({ editor, event }) => {
+      const selected = selectedAnchor(editor);
+      if (!selected) return false;
+      event.preventDefault();
+      caretBesideCard(editor, selected);
+      editor.tf.insertData(event.clipboardData);
+      return true;
+    },
   },
 }).overrideEditor(
   ({
@@ -274,6 +311,8 @@ export const AnchorPlugin = createPlatePlugin({
             [ANCHOR_KEY]: origin.key,
           };
         });
+        const selected = selectedAnchor(editor);
+        if (selected) caretBesideCard(editor, selected);
         const before = editor.children;
         insertFragment(pasted, options);
         if (editor.children === before) return;

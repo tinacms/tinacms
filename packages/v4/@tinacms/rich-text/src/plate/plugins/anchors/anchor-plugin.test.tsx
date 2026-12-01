@@ -1,4 +1,10 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Descendant } from '@udecode/plate';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -321,19 +327,77 @@ describe('copy and paste', () => {
     }
   );
 
-  it('adds no paragraph when a paste onto the last selected card inserts nothing', async () => {
+  it.each([
+    ['the last block', 2],
+    ['a card with text after it', 3],
+  ])(
+    'pastes after a selected card that is %s, and Undo takes the paste out in one step',
+    async (_where, count) => {
+      const { latest, editor } = renderAnchorEditor({
+        value: { ...blockValue, children: blockValue.children.slice(0, count) },
+      });
+      await selectCard();
+      const fragment = copyCard(editor());
+
+      act(() => {
+        editor().tf.insertFragment(fragment);
+      });
+
+      await waitFor(() => expect(keysOf(latest())).toHaveLength(2));
+      expect(keysOf(latest())[0]).toBe('anchor-0');
+      expect(latest().children[1]).toMatchObject({ [ANCHOR_KEY]: 'anchor-0' });
+      expect(latest().children[2]).toMatchObject({ type: EMBED_BLOCK_TYPE });
+      act(() => editor().undo());
+      await waitFor(() => expect(keysOf(latest())).toEqual(['anchor-0']));
+      expect(latest().children.slice(0, count)).toMatchObject(
+        blockValue.children.slice(0, count)
+      );
+    }
+  );
+
+  it('pastes a copied chip from the clipboard right after a selected chip that ends its line', async () => {
+    const user = userEvent.setup();
     const { latest, editor } = renderAnchorEditor({
-      value: { ...blockValue, children: blockValue.children.slice(0, 2) },
+      value: {
+        type: 'root',
+        children: [paragraph(words('Text '), inlineEmbed('anchor-0'))],
+        'anchor-0': { heading: 'Chip' },
+      },
     });
-    await selectCard();
-    const fragment = copyCard(editor());
+    const chip = screen.getByRole('button', { name: /^Call to action embed/ });
+    await user.click(chip);
+    await screen.findByRole('toolbar', { name: 'Call to action' });
+    const clipboard = new DataTransfer();
+    clipboard.setData(
+      'application/x-slate-fragment',
+      window.btoa(encodeURIComponent(JSON.stringify(copyCard(editor()))))
+    );
+
+    fireEvent.paste(screen.getByRole('textbox', { name: 'Body' }), {
+      clipboardData: clipboard,
+    });
+
+    await waitFor(() => expect(keysOf(latest())).toHaveLength(2));
+    expect(latest().children).toHaveLength(1);
+    expect(keysOf(latest())[0]).toBe('anchor-0');
+  });
+
+  it('pastes a chip right after a selected chip on its line', async () => {
+    const user = userEvent.setup();
+    const { latest, editor } = renderAnchorEditor({ value: inlineValue });
+    await user.click(
+      screen.getByRole('button', { name: /^Call to action embed/ })
+    );
+    await screen.findByRole('toolbar', { name: 'Call to action' });
+    const fragment = editor().api.getFragment();
 
     act(() => {
       editor().tf.insertFragment(fragment);
     });
 
-    await waitFor(() => expect(editor().children).toHaveLength(2));
-    expect(latest().children).toHaveLength(2);
+    await waitFor(() => expect(keysOf(latest())).toHaveLength(2));
+    expect(latest().children).toHaveLength(1);
+    expect(keysOf(latest())[0]).toBe('anchor-0');
   });
 
   it('keeps the key of a card cut and pasted in the same field', async () => {

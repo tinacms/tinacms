@@ -8,6 +8,7 @@ import {
   blockValue,
   inlineValue,
   paragraph,
+  picture,
   renderAnchorEditor,
   stubEditorDom,
   words,
@@ -273,6 +274,44 @@ describe('keys on a selected card', () => {
       await user.keyboard(key);
       expect(
         await screen.findByRole('toolbar', { name: 'Banner' })
+      ).toBeInTheDocument();
+      expect(anchorNodesOf(latest())).toHaveLength(1);
+
+      await user.keyboard(key);
+      await waitFor(() => expect(anchorNodesOf(latest())).toHaveLength(0));
+    }
+  );
+
+  it.each([
+    ['{Backspace}', 'start', [2]],
+    ['{Delete}', 'end', [0]],
+  ] as const)(
+    'selects a picture on %s at the %s of the paragraph beside it, and removes it on the next press',
+    async (key, edge, [block]) => {
+      const user = userEvent.setup();
+      const { latest, editor } = renderAnchorEditor({
+        value: {
+          type: 'root',
+          children: [
+            paragraph(words('before')),
+            paragraph(picture('anchor-p')),
+            paragraph(words('after')),
+          ],
+          'anchor-p': { url: 'cat.png' },
+        },
+      });
+      act(() => {
+        editor().tf.focus();
+        editor().tf.select(
+          edge === 'start'
+            ? editor().api.start([block])
+            : editor().api.end([block])
+        );
+      });
+
+      await user.keyboard(key);
+      expect(
+        await screen.findByRole('toolbar', { name: 'Picture' })
       ).toBeInTheDocument();
       expect(anchorNodesOf(latest())).toHaveLength(1);
 
