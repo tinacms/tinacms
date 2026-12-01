@@ -24,6 +24,7 @@ import {
   ANCHOR_KEY,
   EMBED_BLOCK_TYPE,
   EMBED_INLINE_TYPE,
+  type RichTextNode,
   type RichTextValue,
   anchorKeyOf,
 } from '../../../value';
@@ -626,7 +627,7 @@ describe('copy and paste', () => {
       expect(JSON.stringify(latest().children)).toContain('l2')
     );
     expect(JSON.stringify(latest().children.slice(1))).not.toContain('l1');
-    const items = latest().children[0]?.children ?? [];
+    const items = (latest().children[0]?.children ?? []) as RichTextNode[];
     expect(JSON.stringify(items[0])).not.toContain('l1');
     expect(JSON.stringify(items[1])).toContain('l1');
     expect(JSON.stringify(items[items.length - 1])).toContain('z');
