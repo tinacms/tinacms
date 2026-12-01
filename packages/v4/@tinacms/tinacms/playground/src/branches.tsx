@@ -34,6 +34,12 @@ const failing = params.get('fail');
 const createMode = params.get('create');
 const saveMode = params.get('save');
 let saveFailedOnce = false;
+// The documents each branch saved, keyed "<branch> <path>".
+const saved = new Map<string, Record<string, unknown>>();
+const branchOf = (state: { branch?: Record<string, unknown> }) => {
+  const current = state.branch?.current;
+  return typeof current === 'string' && current ? current : branchName;
+};
 const extraBranches = Number(params.get('many') ?? 0);
 const madeBranches: string[] = [];
 let failedOnce = false;
@@ -112,7 +118,7 @@ const content = definePlugin({
   provides: ['content'],
   client: async () => ({
     default: {
-      slice: () => ({
+      slice: (_set, get) => ({
         branches: {
           list: async () => {
             if (slowBranches) return never;
@@ -186,6 +192,7 @@ const content = definePlugin({
                     throw new Error('offline');
                   }
                   madeBranches.push(name);
+                  saved.set(`${name} ${path}`, value);
                   return {
                     path,
                     document: value,
@@ -210,13 +217,19 @@ const content = definePlugin({
         },
         get: async (_collection: string, path: string) => {
           if (!posts.some((post) => post.path === path)) return null;
-          return { path, document: { title: path } };
+          return {
+            path,
+            document: saved.get(`${branchOf(get())} ${path}`) ?? {
+              title: path,
+            },
+          };
         },
         update: async (_collection: string, path: string, value: never) => {
           if (failing === 'branch-gone') {
             branchGone = true;
             throw new ContentError('branch-not-found');
           }
+          saved.set(`${branchOf(get())} ${path}`, value);
           return { path, document: value };
         },
       }),

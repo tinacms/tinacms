@@ -570,12 +570,18 @@ function useCardTop(): number | null {
           : null
       );
     const resizes = new ResizeObserver(measure);
+    // A class change moves the card above or below the form bar without resizing it.
+    const moves = new MutationObserver(measure);
     const watch = () => {
       const next = document.querySelector('[data-slot=save-progress]');
       if (next === card) return;
       resizes.disconnect();
+      moves.disconnect();
       card = next;
-      if (card) resizes.observe(card);
+      if (card) {
+        resizes.observe(card);
+        moves.observe(card, { attributes: true, attributeFilter: ['class'] });
+      }
       measure();
     };
     watch();
@@ -584,6 +590,7 @@ function useCardTop(): number | null {
     window.addEventListener('resize', measure);
     return () => {
       resizes.disconnect();
+      moves.disconnect();
       mutations.disconnect();
       window.removeEventListener('resize', measure);
     };

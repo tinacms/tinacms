@@ -162,3 +162,29 @@ test('retries a failed write from the card and lands on the new branch', async (
     /feature\/news/
   );
 });
+
+test('keeps toasts above the held card once it moves back over the form bar', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(PROTECTED.replace('&create', '&save=slow&create'));
+  const card = await startBranchSave(page);
+  await page.evaluate(() => {
+    location.hash = '#/';
+  });
+  await expect(card).toContainText('Saved to a new branch', { timeout: 12000 });
+  await page.goBack();
+  await expect(page.getByRole('textbox', { name: /^Title/ })).toBeVisible();
+  await expect(card).toContainText('Saved to a new branch');
+  if ((await card.getByText('Edited since this save').count()) > 0) {
+    await page.getByRole('button', { name: 'Document actions' }).click();
+    await page.getByRole('menuitem', { name: /Discard unsaved edits/ }).click();
+    await page.getByRole('button', { name: 'Discard', exact: true }).click();
+  }
+  await makeBranchFirst(page);
+  const toast = page.locator('[data-slot=toast]').first();
+  await expect(toast).toContainText('cms/toast', { timeout: 6000 });
+  await expect
+    .poll(async () => (await rect(toast)).bottom - (await rect(card)).top)
+    .toBeLessThanOrEqual(0);
+});
