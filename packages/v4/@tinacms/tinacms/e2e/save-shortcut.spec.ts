@@ -251,9 +251,54 @@ for (const how of ['a click', 'Tab and Enter'] as const) {
     await expect(save).toBeFocused();
     await expect(save).toHaveAttribute('aria-disabled', 'true');
     await expect(save).toHaveCSS('opacity', '0.45');
+    if (how === 'Tab and Enter') {
+      expect(
+        await save.evaluate((node) => node.matches(':focus-visible'))
+      ).toBe(true);
+      await expect(save).toHaveCSS('box-shadow', /0px 0px 0px [1-9]\d*px/);
+    }
     await page.keyboard.press('Tab');
     await expect(save).not.toBeFocused();
     await page.keyboard.press('Shift+Tab');
     await expect(save).not.toBeFocused();
   });
 }
+
+test('during Save All the open document’s Save reads Saving at full strength', async ({
+  page,
+}) => {
+  const release = await holdWrites(page);
+  await typeTitle(page);
+  await page.getByRole('button', { name: /^Save all/ }).click();
+  const saving = page
+    .locator('[data-slot=form-bar]')
+    .getByRole('button', { name: 'Saving' });
+  await expect(saving).toBeVisible();
+  await expect(saving).toHaveCSS('opacity', '1');
+  release();
+});
+
+test('double-clicking "Save again" writes once and focus ends on Save', async ({
+  page,
+}) => {
+  const release = await holdFirstWrite(page);
+  let updates = 0;
+  page.on('request', (request) => {
+    if (request.url().includes('/api/tina/content')) {
+      const body = request.postDataJSON() as { op?: string } | null;
+      if (body?.op === 'update') updates += 1;
+    }
+  });
+  await typeTitle(page);
+  await page.keyboard.press('ControlOrMeta+s');
+  const bar = page.locator('[data-slot=form-bar]');
+  await expect(bar.getByRole('button', { name: 'Saving' })).toBeVisible();
+  await title(page).focus();
+  await page.keyboard.type('?');
+  release();
+  await page.getByRole('button', { name: 'Save again' }).dblclick();
+  await expect(statusBar(page)).toContainText('Saved');
+  await page.waitForTimeout(1500);
+  expect(updates).toBe(2);
+  await expect(bar.getByRole('button', { name: 'Save' })).toBeFocused();
+});
