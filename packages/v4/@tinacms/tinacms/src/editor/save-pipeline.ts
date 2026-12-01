@@ -47,13 +47,14 @@ interface Adopted {
 }
 
 // The stored document becomes the baseline, and every field takes the stored
-// value unless the editor changed it while the save ran. `current` holds the
-// mounted form's own values: the store mirrors only fields the editor changed,
-// so an untouched object or list there can still hold the value read from the file.
+// value unless the editor changed it while the save ran. An edit shows as a
+// change in the store's mirror since the save sent (`mirrored`). The mirror is
+// compared only with itself: it holds an untouched object or list field as read
+// from the file, where the form's own values (`submitted`) can hold another shape.
 const adoptSavedValues = (
   formId: FormId,
   submitted: FormValues,
-  current: FormValues,
+  mirrored: FormValues,
   saved: FormValues,
   setValue: (address: FieldAddress, value: unknown) => void
 ): (Adopted & { rewritten: boolean }) | null => {
@@ -61,10 +62,11 @@ const adoptSavedValues = (
   const open = store.forms[formId];
   if (!open) return null;
   const typed = new Set(
-    Object.keys({ ...submitted, ...current })
+    Object.keys({ ...mirrored, ...open.values })
       .map(toFieldAddress)
       .filter(
-        (address) => !open.equal(address, current[address], submitted[address])
+        (address) =>
+          !open.equal(address, open.values[address], mirrored[address])
       )
   );
   let rewritten = false;
@@ -287,6 +289,7 @@ export function saveDocument(
         ? current.getValues()
         : toDocument(open?.values ?? {});
       const submitted = structuredClone(toFormValues(values));
+      const mirrored = structuredClone(open?.values ?? submitted);
       const sent = structuredClone(values);
       const context = { documentPath: path, registry };
       const hookScope = { formId, path, collection };
@@ -305,13 +308,10 @@ export function saveDocument(
         throw cause;
       }
       const savedDocument = saved ? saved.document : digested;
-      const live = bindings();
       const adopted = adoptSavedValues(
         formId,
         submitted,
-        live
-          ? toFormValues(live.getValues())
-          : (useFormStore.getState().forms[formId]?.values ?? submitted),
+        mirrored,
         toFormValues(ingestDocument(savedDocument, collection.fields, context)),
         (address, value) => bindings()?.setValue(address, value)
       );
