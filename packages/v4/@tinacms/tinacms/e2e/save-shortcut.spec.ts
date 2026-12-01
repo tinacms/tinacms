@@ -247,6 +247,13 @@ for (const how of ['a click', 'Tab and Enter'] as const) {
     await expect(again).toHaveCount(0);
     await expect(statusBar(page)).toContainText('Saved');
     await page.waitForTimeout(1500);
-    await expect(bar.getByRole('button', { name: 'Save' })).toBeFocused();
+    const save = bar.getByRole('button', { name: 'Save' });
+    await expect(save).toBeFocused();
+    await expect(save).toHaveAttribute('aria-disabled', 'true');
+    await expect(save).toHaveCSS('opacity', '0.45');
+    await page.keyboard.press('Tab');
+    await expect(save).not.toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(save).not.toBeFocused();
   });
 }

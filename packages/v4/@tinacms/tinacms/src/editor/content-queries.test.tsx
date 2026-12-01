@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createStore } from 'zustand';
@@ -16,6 +16,7 @@ import {
   contentKeys,
   useCollectionDocuments,
   useDocument,
+  useRereadDocument,
   useSaveDocument,
 } from './content-queries';
 import { type TinaRuntime, TinaRuntimeContext } from './context';
@@ -623,5 +624,39 @@ describe('useSaveDocument on a collection with a custom validator', () => {
       result.current.save({ collection: 'top', path: 'p.mdx', value: {} })
     ).rejects.toMatchObject({ code: 'server-route-missing' });
     expect(provider.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('useRereadDocument', () => {
+  it('keeps the re-read when an older read of the document lands after it', async () => {
+    let endOld: (entry: DocumentEntry) => void = () => {};
+    const theirs = {
+      path: 'content/posts/hello.mdx',
+      document: { title: 'Theirs' },
+    };
+    const get = vi
+      .fn<ContentProvider['get']>()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            endOld = resolve;
+          })
+      )
+      .mockResolvedValueOnce(theirs);
+    const { wrapper, queryClient } = renderWithContent(stubProvider({ get }));
+    renderHook(() => useDocument('post', 'content/posts/hello.mdx'), {
+      wrapper,
+    });
+    const { result } = renderHook(() => useRereadDocument(), { wrapper });
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await result.current('post', 'content/posts/hello.mdx');
+    });
+    await act(async () => endOld(ENTRIES[0] as DocumentEntry));
+    expect(
+      queryClient.getQueryData(
+        contentKeys.document('post', 'content/posts/hello.mdx')
+      )
+    ).toEqual(theirs);
   });
 });

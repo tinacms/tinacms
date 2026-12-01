@@ -1390,6 +1390,7 @@ export interface FormSaveState {
   busy: boolean;
   /** Another form's save makes a new branch. */
   blocked: boolean;
+  /** The last save, or an afterSave failure after its write, left typed changes out. */
   newer: boolean;
 }
 

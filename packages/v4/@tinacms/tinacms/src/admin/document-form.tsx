@@ -184,16 +184,20 @@ const discardLockOf = (state: FormStore, formId: FormId): boolean => {
 const isBranchGone = (save: { phase: string; reason?: string } | undefined) =>
   save?.phase === 'failed' && save.reason === 'branch-gone';
 
+// A Save kept focusable while disabled carries aria-disabled, which the Button's
+// own disabled look does not match.
+const HELD_DISABLED =
+  'aria-disabled:cursor-not-allowed aria-disabled:opacity-45 aria-disabled:shadow-none';
+
 const DEFAULT_LABEL = 'Save';
 const SAVING_LABEL = 'Saving';
-// Save takes focus back when a save started from a toast, or from the Save to
-// new branch dialog, ends. The form remounts as the save lands, and its active
-// field takes focus on mount, so the hold outlives the save by a moment. A key
-// or pointer press, or an edit, means the editor moved on, and the hold lets go.
+// The form remounts as a save lands and its active field takes focus on mount,
+// so a hold outlives the save by a moment.
 const FOCUS_HOLD_AFTER_SAVE_MS = 1000;
 const HOLD_ENDING_EVENTS = ['pointerdown', 'keydown', 'input'] as const;
 type FocusHold = { moved: boolean; release: () => void };
 const focusHolds = new Map<FormId, FocusHold>();
+const holdEndWatchers = new Map<FormId, Set<() => void>>();
 
 const holdFocusForSave = (formId: FormId) => {
   focusHolds.get(formId)?.release();
@@ -216,7 +220,9 @@ const holdFocusForSave = (formId: FormId) => {
       }
       unsubscribe();
       clearTimeout(timer);
-      if (focusHolds.get(formId) === hold) focusHolds.delete(formId);
+      if (focusHolds.get(formId) !== hold) return;
+      focusHolds.delete(formId);
+      for (const watcher of holdEndWatchers.get(formId) ?? []) watcher();
     },
   };
   for (const type of HOLD_ENDING_EVENTS) {
@@ -546,7 +552,6 @@ function SaveButton() {
     );
   };
 
-  // Resolves false when the press starts nothing.
   const run = useEffectEvent((): boolean => {
     const live = useFormStore.getState();
     const running =
@@ -600,12 +605,26 @@ function SaveButton() {
     return true;
   });
 
+  // A disabled button drops focus, and Save turns disabled once the form is clean.
+  const [keepFocusable, setKeepFocusable] = useState(() => {
+    const hold = focusHolds.get(formId);
+    return hold !== undefined && !hold.moved;
+  });
+  useEffect(() => {
+    const watchers = holdEndWatchers.get(formId) ?? new Set<() => void>();
+    // A Save that holds focus keeps it until blur.
+    const watcher = () => {
+      if (document.activeElement !== saveButton.current) {
+        setKeepFocusable(false);
+      }
+    };
+    watchers.add(watcher);
+    holdEndWatchers.set(formId, watchers);
+    return () => {
+      watchers.delete(watcher);
+    };
+  }, [formId]);
   // Sonner puts focus back once it leaves the toasts, so Save takes it a turn later.
-  // Save turns disabled once the form is clean, and a disabled button drops focus,
-  // so Save stays focusable while it holds the focus a hold gave it.
-  const [keepFocusable, setKeepFocusable] = useState(() =>
-    focusHolds.has(formId)
-  );
   const saveAgain = useEffectEvent((): boolean => {
     if (!run()) return false;
     if (!isProtected) holdFocusForSave(formId);
@@ -657,7 +676,7 @@ function SaveButton() {
         ref={saveButton}
         variant='primary'
         type='button'
-        className='phone:min-w-0 phone:flex-1 phone:truncate min-w-41 shrink-0'
+        className={`phone:min-w-0 phone:flex-1 phone:truncate min-w-41 shrink-0${busy ? '' : ` ${HELD_DISABLED}`}`}
         disabled={!enabled}
         focusableWhenDisabled={keepFocusable}
         onBlur={() => {

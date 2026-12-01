@@ -64,6 +64,7 @@ let afterSaves: { path: string }[];
 let failBeforeSave: Set<string>;
 let failAfterSave: boolean;
 let gets: string[];
+let holdNextGet: Promise<void> | undefined;
 let holdList: Promise<void> | undefined;
 let listFails: boolean;
 
@@ -129,6 +130,9 @@ const contentPlugin = () =>
             path: string
           ): Promise<DocumentEntry | null> => {
             gets.push(path);
+            const held = holdNextGet;
+            holdNextGet = undefined;
+            await held;
             return files[path] ? { path, document: files[path] } : null;
           },
           create: async (
@@ -355,6 +359,7 @@ beforeEach(() => {
   failBeforeSave = new Set();
   failAfterSave = false;
   gets = [];
+  holdNextGet = undefined;
   holdList = undefined;
   listFails = false;
   serverAudit = false;
@@ -663,6 +668,32 @@ describe('Save All guards', () => {
       )
     ).toBeVisible();
     expect(await screen.findByLabelText(/^Slug\b/)).toHaveValue('their-slug');
+  });
+
+  it('keeps Discard off while a Save All conflict sets the open document aside', async () => {
+    failWrite.set(POST_B, new ContentError('conflict'));
+    const user = userEvent.setup();
+    await editSlugs(user, [POST, POST_B]);
+    files[POST_B] = { title: 'Second', slug: 'their-slug' };
+    let endRead: () => void = () => {};
+    holdNextGet = new Promise<void>((resolve) => {
+      endRead = resolve;
+    });
+    await user.click(saveAll());
+    await waitFor(() => expect(gets).toContain(POST_B));
+    await user.click(screen.getByRole('button', { name: 'Document actions' }));
+    const discard = await screen.findByRole('menuitem', {
+      name: /Discard unsaved edits/,
+    });
+    expect(discard).toHaveAttribute('aria-disabled', 'true');
+    expect(discard).toHaveTextContent('Saving');
+    await user.keyboard('{Escape}');
+    await act(async () => endRead());
+    expect(
+      await screen.findByText(
+        'Someone else saved first. Resume puts your changes on top of theirs.'
+      )
+    ).toBeVisible();
   });
 
   it('writes a file deleted from the local disk, as Save Document does', async () => {

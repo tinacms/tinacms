@@ -314,11 +314,11 @@ export const useRereadDocument = (): ((
       'useRereadDocument must be used within a TinaProvider with content'
     );
     const branch = currentBranchOf(runtime.store.getState());
+    const queryKey = contentKeys.document(collection, path, branch);
+    // An older read still running would land after this one.
+    await queryClient.cancelQueries({ queryKey });
     const entry = await content.get(collection, path);
-    queryClient.setQueryData(
-      contentKeys.document(collection, path, branch),
-      entry
-    );
+    queryClient.setQueryData(queryKey, entry);
     return entry;
   };
 };
