@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { t } from '../../../index';
+import type { FieldSchema } from '../../../core/schema/types';
 import { foldAnchors, liveAnchorKeys, splitAnchors } from './anchors';
 import { markdownCodec } from './markdown.codec';
 import { mdxCodec } from './mdx.codec';
@@ -242,54 +243,55 @@ describe('a list prop inside an embed', () => {
 });
 
 describe('a blocks list inside an embed', () => {
-  const withBlocks = t.richText({
-    name: 'body',
+  const items = t.array({
+    name: 'items',
+    label: 'Items',
     templates: [
       {
-        name: 'Feature',
-        label: 'Feature',
-        key: 'feature',
+        name: 'card',
+        label: 'Card',
         fields: [
-          t.array({
-            name: 'items',
-            label: 'Items',
-            templates: [
-              {
-                name: 'card',
-                label: 'Card',
-                fields: [
-                  t.string({ name: 'title', label: 'Title' }),
-                  t.array({
-                    name: 'tags',
-                    label: 'Tags',
-                    of: t.string({ name: 'tag' }),
-                  }),
-                ],
-              },
-            ],
-          }),
+          t.string({ name: 'title', label: 'Title' }),
+          t.array({ name: 'tags', label: 'Tags', of: t.string({ name: 'tag' }) }),
         ],
       },
     ],
   });
+  const card = { _template: 'card', title: 'A', tags: ['x'] };
+  const featureWith = (field: FieldSchema) =>
+    t.richText({
+      name: 'body',
+      templates: [
+        { name: 'Feature', label: 'Feature', key: 'feature', fields: [field] },
+      ],
+    });
 
-  it('refuses to write it, so no file it cannot read back is saved', () => {
-    const value = splitAnchors(
-      mdxCodec.parse('<Feature />\n', withBlocks),
-      withBlocks
-    );
-    const edited = {
-      ...value,
-      'anchor-0': { items: [{ _template: 'card', title: 'A', tags: ['x'] }] },
-    };
-    expect(() => serializeRichText(edited, mdxCodec, withBlocks)).toThrow(
-      expect.objectContaining({
-        cause: expect.objectContaining({
-          message: expect.stringMatching(/can't be saved as markdown yet/),
-        }),
-      })
-    );
-  });
+  it.each([
+    ['on the embed', featureWith(items), { items: [card] }],
+    [
+      'inside an object',
+      featureWith(t.object({ name: 'box', label: 'Box', fields: [items] })),
+      { box: { items: [card] } },
+    ],
+    [
+      'inside a list of objects',
+      featureWith(t.array({ name: 'rows', label: 'Rows', fields: [items] })),
+      { rows: [{ items: [card] }] },
+    ],
+  ])(
+    'refuses to write it %s, so no file it cannot read back is saved',
+    (_, field, data) => {
+      const value = splitAnchors(mdxCodec.parse('<Feature />\n', field), field);
+      const edited = { ...value, 'anchor-0': data };
+      expect(() => serializeRichText(edited, mdxCodec, field)).toThrow(
+        expect.objectContaining({
+          cause: expect.objectContaining({
+            message: expect.stringMatching(/can't be saved as markdown yet/),
+          }),
+        })
+      );
+    }
+  );
 });
 
 describe('an embed whose template the field lacks', () => {
