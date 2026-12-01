@@ -1,11 +1,4 @@
-import {
-  type Path,
-  PathApi,
-  type TElement,
-  type Point,
-  type TRange,
-  TextApi,
-} from '@udecode/plate';
+import { type Path, PathApi, type TElement, type TRange } from '@udecode/plate';
 import type { PlateEditor } from '@udecode/plate/react';
 import { PICTURE_TYPE, type RichTextNode } from '../../../value';
 import { findAnchorPath, isAnchorNode } from './anchor-state';
@@ -88,20 +81,6 @@ export const pathAfterCard = (
   if (isBlockAnchor(editor, node)) return PathApi.next(path);
   const line = editor.api.block({ at: path, highest: true });
   return PathApi.next(line ? line[1] : path.slice(0, 1));
-};
-
-/**
- * The start of the text right after an inline card. A tree that was never
- * normalized can hold no text there.
- */
-export const pointAfterInline = (
-  editor: PlateEditor,
-  path: Path
-): Point | undefined => {
-  const next = editor.api.node(PathApi.next(path));
-  return next && TextApi.isText(next[0])
-    ? { path: PathApi.next(path), offset: 0 }
-    : undefined;
 };
 
 const insertInNewParagraph = (

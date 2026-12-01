@@ -1,5 +1,6 @@
 import { useEditorRef } from '@udecode/plate/react';
 import React from 'react';
+import { selectedAnchor } from '../plugins/anchors/anchor-transforms';
 
 /**
  * Props for a menu's content: Escape returns focus to the trigger, picking a
@@ -25,10 +26,11 @@ export function useMenuCloseFocus(handedOff?: React.RefObject<boolean>) {
       }
       // Focus puts the browser's caret at the start of the text, and Slate
       // adopts it unless its own selection is drawn again. A card a row just
-      // selected would lose its selection.
-      const selection = editor.selection;
+      // selected would lose its selection. Only then, so pending marks stay.
+      const card = selectedAnchor(editor);
       editor.tf.focus();
-      if (!selection) return;
+      if (!card || !editor.selection) return;
+      const selection = editor.selection;
       editor.tf.deselect();
       editor.tf.select(selection);
     },

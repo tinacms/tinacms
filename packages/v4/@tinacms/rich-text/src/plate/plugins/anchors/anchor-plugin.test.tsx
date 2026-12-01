@@ -188,6 +188,45 @@ describe('minting keys', () => {
       expect(latest()['anchor-1']).toEqual({ heading: 'Kept' });
     });
 
+    it('adds an inline template on the same line after a chip that ends it', async () => {
+      const user = userEvent.setup();
+      const { latest } = renderAnchorEditor({
+        value: {
+          type: 'root',
+          children: [paragraph(words('Text '), inlineEmbed('anchor-0'))],
+          'anchor-0': { heading: 'Chip' },
+        },
+      });
+      await user.click(
+        screen.getByRole('button', { name: /^Call to action embed/ })
+      );
+      await screen.findByRole('toolbar', { name: 'Call to action' });
+      await insertFromMenu('Call to action');
+
+      await waitFor(() => expect(keysOf(latest())).toHaveLength(2));
+      expect(latest().children).toHaveLength(1);
+    });
+
+    it('keeps a mark picked from a menu for the next typed text', async () => {
+      const user = userEvent.setup();
+      const { latest, editor } = renderAnchorEditor({ value: blockValue });
+      act(() => {
+        editor().tf.focus();
+        editor().tf.select(editor().api.end([2]));
+      });
+      await user.click(screen.getByRole('button', { name: 'More formatting' }));
+      await user.click(
+        await screen.findByRole('menuitemcheckbox', { name: /Strikethrough/ })
+      );
+      act(() => editor().tf.insertText('XY'));
+
+      await waitFor(() =>
+        expect(latest().children[2]).toMatchObject({
+          children: [{ text: 'after' }, { text: 'XY', strikethrough: true }],
+        })
+      );
+    });
+
     it('selects a chip added after a selected block card, and Undo takes it out whole', async () => {
       const { latest, editor } = renderAnchorEditor({ value: blockValue });
       await selectCard();
