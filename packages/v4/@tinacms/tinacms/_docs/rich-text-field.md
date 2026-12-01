@@ -211,7 +211,12 @@ key, beside `children`:
   document writes back byte-identical.
 - The editor mints a random key for an inserted or pasted anchor, in the same
   Undo step. The key avoids every key in the form value, orphans included, so a
-  new anchor never takes a removed anchor's values.
+  new anchor never takes a removed anchor's values. A paste takes the values it
+  carries. Only a cut and paste inside the same field keeps its key and its
+  entry.
+- An MDX embed whose template the field lacks parses as an unknown embed that
+  keeps its source (`unknown-embeds.ts`). Save writes that source back
+  unchanged.
 - The field is the one writer of the root (`root-writer.ts`). It keeps every
   entry, so Undo of a removal brings the anchor back with its values. A new
   embed starts from its template's `defaultItem`, then each field's
