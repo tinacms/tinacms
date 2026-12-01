@@ -176,11 +176,10 @@ test('keeps toasts above the held card once it moves back over the form bar', as
   await page.goBack();
   await expect(page.getByRole('textbox', { name: /^Title/ })).toBeVisible();
   await expect(card).toContainText('Saved to a new branch');
-  if ((await card.getByText('Edited since this save').count()) > 0) {
-    await page.getByRole('button', { name: 'Document actions' }).click();
-    await page.getByRole('menuitem', { name: /Discard unsaved edits/ }).click();
-    await page.getByRole('button', { name: 'Discard', exact: true }).click();
-  }
+  await expect(card).not.toContainText('Edited since this save');
+  await expect(
+    page.getByRole('contentinfo', { name: 'Status bar' })
+  ).not.toContainText('Unsaved');
   await makeBranchFirst(page);
   const toast = page.locator('[data-slot=toast]').first();
   await expect(toast).toContainText('cms/toast', { timeout: 6000 });
@@ -299,6 +298,42 @@ test('warns on reload mid-save, and after it shows no card and keeps the edits u
     .getByRole('button', { name: 'Resume' })
     .click();
   await expect(title).toHaveValue(/!/);
+  await expect(
+    page.getByRole('contentinfo', { name: 'Status bar' })
+  ).toContainText('Unsaved');
+});
+
+test('after a reload during the last step, lands on the new branch with the saved content and the edits typed during the save unsaved', async ({
+  page,
+}) => {
+  await page.goto(TWO('slowafter', 'post-01'));
+  const title = page.getByRole('textbox', { name: /^Title/ });
+  await title.fill('Saved title!');
+  await confirmBranch(page);
+  const card = page.getByRole('region', { name: 'Save progress' });
+  await expect(card.getByRole('listitem').nth(2)).toHaveAttribute(
+    'data-state',
+    'running',
+    { timeout: 5000 }
+  );
+  await title.fill('Saved title!?');
+  let warned = false;
+  page.once('dialog', (dialog) => {
+    warned = dialog.type() === 'beforeunload';
+    void dialog.accept();
+  });
+  await page.reload();
+  expect(warned).toBe(true);
+  await expect(card).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: /^Branch: docs\/post-01-edits/ })
+  ).toBeVisible();
+  await expect(title).toHaveValue('Saved title!');
+  await page
+    .locator('[data-slot=toast]')
+    .getByRole('button', { name: 'Resume' })
+    .click();
+  await expect(title).toHaveValue('Saved title!?');
   await expect(
     page.getByRole('contentinfo', { name: 'Status bar' })
   ).toContainText('Unsaved');
