@@ -632,6 +632,60 @@ describe('copy and paste', () => {
     expect(JSON.stringify(items.at(-1))).toContain('z');
   });
 
+  it('pastes a copied card after the list, not into an empty bullet, when a chip in a list item is selected', async () => {
+    const user = userEvent.setup();
+    const { latest, editor } = renderAnchorEditor({
+      value: {
+        type: 'root',
+        children: [
+          blockEmbed('anchor-1'),
+          {
+            type: 'ul',
+            children: [
+              {
+                type: 'li',
+                children: [
+                  {
+                    type: 'lic',
+                    children: [
+                      words('a '),
+                      inlineEmbed('anchor-0', 'Banner'),
+                      words(''),
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+        'anchor-0': { heading: 'chip' },
+        'anchor-1': { heading: 'Copied' },
+      },
+    });
+    let fragment: Descendant[] = [];
+    act(() => {
+      editor().tf.select(editor().api.start([0]));
+      fragment = copyCard(editor());
+    });
+    await user.click(
+      screen.getAllByRole('button', { name: /^Banner embed/ })[1]
+    );
+    const clipboard = new DataTransfer();
+    clipboard.setData(
+      'application/x-slate-fragment',
+      window.btoa(encodeURIComponent(JSON.stringify(fragment)))
+    );
+    fireEvent.paste(screen.getByRole('textbox', { name: 'Body' }), {
+      clipboardData: clipboard,
+    });
+
+    const blockCards = () =>
+      JSON.stringify(latest().children).split(EMBED_BLOCK_TYPE).length - 1;
+    await waitFor(() => expect(blockCards()).toBe(2));
+    const list = latest().children.find((node) => node.type === 'ul');
+    expect(list?.children).toHaveLength(1);
+  });
+
   it('puts a typed character after a selected picture', async () => {
     const user = userEvent.setup();
     const { editor } = renderAnchorEditor({

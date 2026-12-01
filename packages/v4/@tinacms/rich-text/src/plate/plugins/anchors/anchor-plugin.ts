@@ -144,6 +144,20 @@ const holdsContent = (nodes: Descendant[]): boolean =>
     return element.type !== 'p' || holdsContent(element.children);
   });
 
+// Plain lines can sit in a list item. A card or heading goes after the list.
+const isOnlyLines = (nodes: Descendant[]): boolean =>
+  nodes.every(
+    (node) =>
+      !isAnchorNode(node) &&
+      (TextApi.isText(node) || (node as TElement).type === 'p') &&
+      (TextApi.isText(node) || isOnlyLines((node as TElement).children))
+  );
+
+const pastesOnlyLines = (data: DataTransfer): boolean => {
+  const fragment = slateFragmentOf(data);
+  return fragment ? isOnlyLines(fragment) : true;
+};
+
 const BLANK_HTML_EXCEPTIONS = /<(img|hr)[\s>/]/i;
 const isBlankHtml = (html: string) =>
   !BLANK_HTML_EXCEPTIONS.test(html) &&
@@ -300,7 +314,7 @@ const caretAfter = (editor: PlateEditor, path: Path) => {
 const caretBesideCard = (
   editor: PlateEditor,
   [node, path]: [RichTextNode, Path],
-  { blocks }: { blocks: boolean }
+  { blocks, lines }: { blocks: boolean; lines: boolean }
 ) => {
   if (!blocks && !isBlockAnchor(editor, node)) {
     const after = PathApi.next(path);
@@ -311,9 +325,9 @@ const caretBesideCard = (
     editor.tf.select({ path: after, offset: 0 });
     return;
   }
-  const at = pathAfterCard(editor, [node, path]);
+  const at = pathAfterCard(editor, [node, path], { lowest: lines });
   const line = editor.api.node(PathApi.previous(at) ?? at);
-  if (line?.[0].type === 'lic') {
+  if (lines && line?.[0].type === 'lic') {
     editor.tf.insertNodes(
       { type: 'li', children: [{ type: 'lic', children: [{ text: '' }] }] },
       { at: PathApi.next(PathApi.parent(line[1])), select: true }
@@ -403,7 +417,10 @@ export const AnchorPlugin = createPlatePlugin({
       event.preventDefault();
       const shape = pastedShape(editor, event.clipboardData);
       if (shape === 'none') return true;
-      caretBesideCard(editor, selected, { blocks: shape === 'blocks' });
+      caretBesideCard(editor, selected, {
+        blocks: shape === 'blocks',
+        lines: pastesOnlyLines(event.clipboardData),
+      });
       editor.tf.insertData(event.clipboardData);
       return true;
     },
@@ -464,7 +481,10 @@ export const AnchorPlugin = createPlatePlugin({
         });
         const selected = selectedAnchor(editor);
         if (selected) {
-          caretBesideCard(editor, selected, { blocks: holdsBlocks(pasted) });
+          caretBesideCard(editor, selected, {
+            blocks: holdsBlocks(pasted),
+            lines: isOnlyLines(pasted),
+          });
         }
         const before = editor.children;
         insertFragment(pasted, options);

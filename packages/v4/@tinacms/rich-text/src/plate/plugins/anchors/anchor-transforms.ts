@@ -76,10 +76,11 @@ export const returnToAnchor = (editor: PlateEditor, key: string) => {
  */
 export const pathAfterCard = (
   editor: PlateEditor,
-  [node, path]: AnchorEntry
+  [node, path]: AnchorEntry,
+  { lowest = false }: { lowest?: boolean } = {}
 ): Path => {
   if (isBlockAnchor(editor, node)) return PathApi.next(path);
-  const line = editor.api.block({ at: path });
+  const line = editor.api.block({ at: path, highest: !lowest });
   return PathApi.next(line ? line[1] : path.slice(0, 1));
 };
 
