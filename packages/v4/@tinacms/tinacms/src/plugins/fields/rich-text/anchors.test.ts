@@ -259,7 +259,11 @@ describe('a blocks list inside an embed', () => {
                 label: 'Card',
                 fields: [
                   t.string({ name: 'title', label: 'Title' }),
-                  t.array({ name: 'tags', label: 'Tags', of: t.string({ name: 'tag' }) }),
+                  t.array({
+                    name: 'tags',
+                    label: 'Tags',
+                    of: t.string({ name: 'tag' }),
+                  }),
                 ],
               },
             ],
@@ -325,7 +329,10 @@ describe('an embed whose template the field lacks', () => {
   });
 
   it('writes the props, not the stale source, once the field knows the template', () => {
-    const value = splitAnchors(mdxCodec.parse('<Cta title="x" />\n', body), body);
+    const value = splitAnchors(
+      mdxCodec.parse('<Cta title="x" />\n', body),
+      body
+    );
     const [card] = value.children;
     const key = String(card?.anchor);
     const pasted = {

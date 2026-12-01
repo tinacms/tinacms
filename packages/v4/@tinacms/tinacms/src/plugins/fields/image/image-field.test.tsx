@@ -482,19 +482,14 @@ describe('ImageField missing images', () => {
       const group = await fieldGroup('Hero');
       const image = within(group).getByRole('img');
       expect(image).toHaveAttribute('src', url);
-      expect(media.resolveUrl).not.toHaveBeenCalledWith(
-        url,
-        expect.anything()
-      );
+      expect(media.resolveUrl).not.toHaveBeenCalledWith(url, expect.anything());
       vi.useFakeTimers();
       fireEvent.error(image);
       await act(() => vi.advanceTimersByTimeAsync(5000));
       expect(
         within(group).queryByText('File not found')
       ).not.toBeInTheDocument();
-      expect(
-        group.querySelector('[data-slot="image-unknown"]')
-      ).not.toBeNull();
+      expect(group.querySelector('[data-slot="image-unknown"]')).not.toBeNull();
     }
   );
 

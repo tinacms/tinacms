@@ -37,7 +37,10 @@ interface Failure {
 export function useImagePreview(
   path: string | null,
   resolveUrl: (path: string, size: typeof PREVIEW_SIZE) => string,
-  { resetKey, askServer = false }: { resetKey?: number; askServer?: boolean } = {}
+  {
+    resetKey,
+    askServer = false,
+  }: { resetKey?: number; askServer?: boolean } = {}
 ) {
   const retryTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [failure, setFailure] = useState<Failure | null>(null);

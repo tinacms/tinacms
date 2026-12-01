@@ -549,7 +549,9 @@ describe('copy and paste', () => {
 
       expect(editor().children).toHaveLength(3);
       expect(latest().children).toHaveLength(3);
-      expect(screen.getByRole('toolbar', { name: 'Banner' })).toBeInTheDocument();
+      expect(
+        screen.getByRole('toolbar', { name: 'Banner' })
+      ).toBeInTheDocument();
     }
   );
 
@@ -683,8 +685,14 @@ describe('Insert › Image', () => {
           {
             type: 'ul',
             children: [
-              { type: 'li', children: [{ type: 'lic', children: [words('one')] }] },
-              { type: 'li', children: [{ type: 'lic', children: [words('two')] }] },
+              {
+                type: 'li',
+                children: [{ type: 'lic', children: [words('one')] }],
+              },
+              {
+                type: 'li',
+                children: [{ type: 'lic', children: [words('two')] }],
+              },
             ],
           },
         ],
@@ -712,9 +720,7 @@ describe('Insert › Image', () => {
         children: [
           {
             type: 'tr',
-            children: [
-              { type: 'td', children: [paragraph(words('cell'))] },
-            ],
+            children: [{ type: 'td', children: [paragraph(words('cell'))] }],
           },
         ],
       },
@@ -736,9 +742,7 @@ describe('Insert › Image', () => {
 
       await waitFor(() => expect(keysOf(latest())).toHaveLength(1));
       expect(JSON.stringify(latest().children[0])).toContain('"img"');
-      expect(JSON.stringify(latest().children.slice(1))).not.toContain(
-        '"img"'
-      );
+      expect(JSON.stringify(latest().children.slice(1))).not.toContain('"img"');
     }
   );
 

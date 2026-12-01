@@ -146,7 +146,11 @@ const keyOntoAnchor = (editor: PlateEditor, event: React.KeyboardEvent) => {
   const backspace = plainKey(event, 'Backspace');
   const forward = plainKey(event, 'ArrowDown') || plainKey(event, 'Delete');
   const backward = plainKey(event, 'ArrowUp') || backspace;
-  if ((!forward && !backward) || !editor.selection || !editor.api.isCollapsed()) {
+  if (
+    (!forward && !backward) ||
+    !editor.selection ||
+    !editor.api.isCollapsed()
+  ) {
     return false;
   }
   const block = editor.api.block();
@@ -162,7 +166,10 @@ const keyOntoAnchor = (editor: PlateEditor, event: React.KeyboardEvent) => {
   if (PathApi.isAncestor(block[1], anchor[1])) {
     if (!backspace && !plainKey(event, 'Delete')) return false;
   } else {
-    if (!isBlockAnchor(editor, card) && anchorKindOf(card)?.kind !== 'picture') {
+    if (
+      !isBlockAnchor(editor, card) &&
+      anchorKindOf(card)?.kind !== 'picture'
+    ) {
       return false;
     }
     const atEdge = forward
