@@ -108,6 +108,33 @@ const withoutForeignEmbeds = (
     ];
   });
 
+// Slate's join of two lines leaves the caret inside a chip that sits at the
+// join, and the next key is lost. The caret goes back to the join.
+const keepCaretAtJoin = (
+  editor: PlateEditor,
+  direction: 'backward' | 'forward',
+  remove: () => void
+) => {
+  const block =
+    editor.selection && editor.api.isCollapsed() && !selectedAnchor(editor)
+      ? editor.api.block()
+      : undefined;
+  const focus = editor.selection?.focus;
+  const atEdge =
+    block &&
+    focus &&
+    (direction === 'forward'
+      ? editor.api.isEnd(focus, block[1])
+      : editor.api.isStart(focus, block[1]));
+  const join = atEdge ? editor.api.pointRef(focus) : undefined;
+  remove();
+  const point = join?.unref();
+  const inChip = selectedAnchor(editor);
+  if (point && inChip && !isBlockAnchor(editor, inChip[0])) {
+    editor.tf.select(point);
+  }
+};
+
 const pastedShape = (
   editor: PlateEditor,
   data: DataTransfer
@@ -155,43 +182,6 @@ const isPlainParagraph = ([node, path]: [TElement, Path]) =>
   !('listStyleType' in node) &&
   !('indent' in node);
 
-const isChip = (node: unknown) =>
-  isAnchorNode(node) && anchorKindOf(node as RichTextNode)?.kind === 'embed';
-
-const isEmptyText = (node: unknown) => TextApi.isText(node) && node.text === '';
-
-// Slate's own join of two lines with a chip at the join leaves the caret in
-// the chip, so the next key is lost. The lines are joined here instead.
-const joinAcrossChip = (
-  editor: PlateEditor,
-  block: [TElement, Path],
-  forward: boolean
-) => {
-  if (!isPlainParagraph(block)) return false;
-  const index = block[1][0] ?? 0;
-  if (!forward && index === 0) return false;
-  const siblingPath = forward
-    ? PathApi.next(block[1])
-    : PathApi.previous(block[1]);
-  if (!siblingPath) return false;
-  const sibling = editor.api.node(siblingPath);
-  if (!sibling || !isPlainParagraph(sibling as [TElement, Path])) return false;
-  const [upper, lower] = forward
-    ? [block[0], sibling[0]]
-    : [sibling[0], block[0]];
-  const solid = (node: unknown) =>
-    'children' in (node as TElement)
-      ? (node as TElement).children.filter((child) => !isEmptyText(child))
-      : [];
-  if (!isChip(solid(upper).at(-1)) && !isChip(solid(lower)[0])) return false;
-  const lowerPath = forward ? siblingPath : block[1];
-  const join = editor.api.pointRef(editor.api.start(lowerPath));
-  editor.tf.mergeNodes({ at: lowerPath });
-  const point = join.unref();
-  if (point) editor.tf.select(point);
-  return true;
-};
-
 // A line that starts or ends with a picture keeps an empty text at that edge.
 const anchorBesideEmptyText = (
   editor: PlateEditor,
@@ -230,12 +220,6 @@ const keyOntoAnchor = (editor: PlateEditor, event: React.KeyboardEvent) => {
   if (!block) return false;
   const focus = editor.selection.focus;
   const deleteForward = plainKey(event, 'Delete');
-  const joining =
-    (backspace && editor.api.isStart(focus, block[1])) ||
-    (deleteForward && editor.api.isEnd(focus, block[1]));
-  if (joining && joinAcrossChip(editor, block as [TElement, Path], forward)) {
-    return handled(event);
-  }
   const next = forward ? editor.api.after(focus) : editor.api.before(focus);
   if (!next) return false;
   const anchor =
@@ -395,7 +379,7 @@ export const AnchorPlugin = createPlatePlugin({
   ({
     editor,
     api: { getFragment },
-    tf: { insertFragment, normalizeNode },
+    tf: { insertFragment, normalizeNode, deleteBackward, deleteForward },
   }) => ({
     api: {
       getFragment() {
@@ -409,6 +393,12 @@ export const AnchorPlugin = createPlatePlugin({
       },
     },
     transforms: {
+      deleteBackward(unit) {
+        keepCaretAtJoin(editor, 'backward', () => deleteBackward(unit));
+      },
+      deleteForward(unit) {
+        keepCaretAtJoin(editor, 'forward', () => deleteForward(unit));
+      },
       insertFragment(fragment, options) {
         const state = anchorStateOf(editor);
         const live = liveKeysOf(editor.children);

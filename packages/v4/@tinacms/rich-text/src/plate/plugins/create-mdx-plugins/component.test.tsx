@@ -385,36 +385,44 @@ describe('keys on a selected card', () => {
 
   it.each([
     [
-      'Backspace',
-      'at the start of a line after a line that ends with a chip',
+      'deleteBackward',
+      'a paragraph after a line that ends with a chip',
       [
         paragraph(words('Line '), inlineEmbed('anchor-0')),
         paragraph(words('Next')),
       ],
-      [1, 0],
+      1,
     ],
     [
-      'Backspace',
-      'at the start of a line that starts with a chip',
+      'deleteBackward',
+      'a heading after a line that ends with a chip',
+      [
+        paragraph(words('Line '), inlineEmbed('anchor-0')),
+        { type: 'h2', children: [words('Next')] },
+      ],
+      1,
+    ],
+    [
+      'deleteBackward',
+      'a line that starts with a chip',
       [
         paragraph(words('Line')),
         paragraph(inlineEmbed('anchor-0'), words(' next')),
       ],
-      [1, 0],
+      1,
     ],
     [
-      'Delete',
-      'at the end of a line before a line that starts with a chip',
+      'deleteForward',
+      'the line before a line that starts with a chip',
       [
         paragraph(words('Line')),
         paragraph(inlineEmbed('anchor-0'), words(' next')),
       ],
-      'end-of-first',
+      0,
     ],
   ] as const)(
-    '%s %s joins the lines, keeps the chip and puts the caret at the join',
-    async (key, _where, children, at) => {
-      const user = userEvent.setup();
+    '%s on %s joins the lines, keeps the chip and leaves the caret outside it',
+    async (transform, _where, children, line) => {
       const { latest, editor } = renderAnchorEditor({
         value: {
           type: 'root',
@@ -425,13 +433,13 @@ describe('keys on a selected card', () => {
       act(() => {
         editor().tf.focus();
         editor().tf.select(
-          at === 'end-of-first'
-            ? editor().api.end([0])
-            : editor().api.start([...at].slice(0, 1))
+          transform === 'deleteBackward'
+            ? editor().api.start([line])
+            : editor().api.end([line])
         );
       });
 
-      await user.keyboard(`{${key}}`);
+      act(() => editor().tf[transform]('character'));
       await waitFor(() => expect(latest().children).toHaveLength(1));
       expect(bar()).toBeNull();
       expect(anchorNodesOf(latest())).toHaveLength(1);
