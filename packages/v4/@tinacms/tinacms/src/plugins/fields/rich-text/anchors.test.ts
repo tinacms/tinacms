@@ -324,6 +324,20 @@ describe('an embed whose template the field lacks', () => {
     expect(serializeRichText(value, mdxCodec, body)).toBe(SOURCE);
   });
 
+  it('writes the props, not the stale source, once the field knows the template', () => {
+    const value = splitAnchors(mdxCodec.parse('<Cta title="x" />\n', body), body);
+    const [card] = value.children;
+    const key = String(card?.anchor);
+    const pasted = {
+      ...value,
+      children: [{ ...card, source: '<Cta title="x" />' }],
+      [key]: { title: 'Edited' },
+    };
+    expect(serializeRichText(pasted, mdxCodec, body)).toBe(
+      '<Cta title="Edited" />\n'
+    );
+  });
+
   it('stays raw HTML in a .md body', () => {
     const value = markdownCodec.parse('<Mystery foo="bar" />\n', body);
     expect(value.children[0]).toMatchObject({ type: 'html' });

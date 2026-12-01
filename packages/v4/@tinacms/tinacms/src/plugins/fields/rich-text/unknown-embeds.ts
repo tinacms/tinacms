@@ -10,10 +10,10 @@ import type { FieldSchema } from '../../../core/schema/types';
 import { isRecord } from '../../../utils/is-record';
 import { mapNestedRichText, templateNamed } from './anchors';
 
-// The node property that holds an unknown embed's source, exactly as the file
-// wrote it. The codec reads a component it has no template for as raw HTML, so
+// The node property that holds an unknown embed's source, as the codec wrote
+// it back. The codec reads a component it has no template for as raw HTML, so
 // the source is the only copy of its props.
-export const UNKNOWN_EMBED_SOURCE = 'source';
+const UNKNOWN_EMBED_SOURCE = 'source';
 
 const RAW_TYPES: Record<string, string> = {
   html: EMBED_BLOCK_TYPE,
@@ -107,8 +107,13 @@ export const withoutUnknownEmbeds = (
     node,
     (child) => {
       const type = EMBED_TYPES[child.type];
-      const source = child[UNKNOWN_EMBED_SOURCE];
+      const { [UNKNOWN_EMBED_SOURCE]: source, ...known } = child;
       if (!type || typeof source !== 'string') return child;
+      // A paste can bring an unknown embed into a field that knows its
+      // template. Its props then hold the edits, and its source is stale.
+      if (typeof child.name === 'string' && templateNamed(node, child.name)) {
+        return known;
+      }
       return { type, value: source, children: [{ type: 'text', text: '' }] };
     },
     withoutUnknownEmbeds
