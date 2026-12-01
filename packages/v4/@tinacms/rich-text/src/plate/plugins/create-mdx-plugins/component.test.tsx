@@ -1,4 +1,10 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -312,6 +318,62 @@ describe('keys on a selected card', () => {
       await user.keyboard(key);
       expect(
         await screen.findByRole('toolbar', { name: 'Picture' })
+      ).toBeInTheDocument();
+      expect(anchorNodesOf(latest())).toHaveLength(1);
+
+      await user.keyboard(key);
+      await waitFor(() => expect(anchorNodesOf(latest())).toHaveLength(0));
+    }
+  );
+
+  it.each(['h2', 'blockquote'])(
+    'turns a %s after a card into a paragraph on Backspace at its start, and keeps the card',
+    async (type) => {
+      const { latest, editor } = renderAnchorEditor({
+        value: {
+          ...blockValue,
+          children: [
+            blockValue.children[0],
+            blockValue.children[1],
+            { type, children: [words('Section')] },
+          ],
+        },
+      });
+      act(() => {
+        editor().tf.focus();
+        editor().tf.select(editor().api.start([2]));
+      });
+
+      // is-hotkey reads `which`, which user-event leaves out.
+      fireEvent.keyDown(screen.getByRole('textbox', { name: 'Body' }), {
+        key: 'Backspace',
+        which: 8,
+        keyCode: 8,
+      });
+      await waitFor(() =>
+        expect(latest().children[2]).toMatchObject({ type: 'p' })
+      );
+      expect(bar()).toBeNull();
+      expect(anchorNodesOf(latest())).toHaveLength(1);
+    }
+  );
+
+  it.each([
+    ['{Backspace}', 'after', { path: [0, 2], offset: 0 }],
+    ['{Delete}', 'before', { path: [0, 0], offset: 7 }],
+  ] as const)(
+    'selects a chip on %s right %s it, and removes it on the next press',
+    async (key, _where, at) => {
+      const user = userEvent.setup();
+      const { latest, editor } = renderAnchorEditor({ value: inlineValue });
+      act(() => {
+        editor().tf.focus();
+        editor().tf.select(at);
+      });
+
+      await user.keyboard(key);
+      expect(
+        await screen.findByRole('toolbar', { name: 'Call to action' })
       ).toBeInTheDocument();
       expect(anchorNodesOf(latest())).toHaveLength(1);
 

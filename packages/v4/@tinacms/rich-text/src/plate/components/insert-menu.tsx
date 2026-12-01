@@ -1,5 +1,5 @@
 import type { TRange } from '@udecode/plate';
-import { useEditorRef } from '@udecode/plate/react';
+import { type PlateEditor, useEditorRef } from '@udecode/plate/react';
 import React from 'react';
 import { useEditorContext } from '../editor-context';
 import { insertPicture } from '../plugins/anchors/anchor-transforms';
@@ -25,6 +25,21 @@ import { ToolbarButton } from './plate-ui/toolbar';
 import { useToolBlocked } from './use-tool-blocked';
 
 const TEMPLATE_COUNT_NEEDING_FILTER = 10;
+
+// The picker focuses the editor when it closes, and the browser then puts its
+// caret at the start of the text. Slate's own selection is drawn again.
+const keepSelectionOnReturn = (editor: PlateEditor, saved: TRange | null) => {
+  editor.api.toDOMNode(editor)?.addEventListener(
+    'focus',
+    () => {
+      const range = editor.selection ?? saved;
+      if (!range) return;
+      editor.tf.deselect();
+      editor.tf.select(range);
+    },
+    { once: true }
+  );
+};
 
 export function InsertMenu({
   inserts,
@@ -112,6 +127,7 @@ export function InsertMenu({
                   onSelect={() => {
                     const at = savedSelection.current;
                     pickerOpened.current = true;
+                    keepSelectionOnReturn(editor, at);
                     requestImage?.((url) => insertPicture(editor, url, at));
                   }}
                 >

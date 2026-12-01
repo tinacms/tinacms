@@ -746,3 +746,65 @@ test('Merge cells by mouse merges a dragged range', async ({ page }) => {
   await page.getByRole('menuitem', { name: 'Merge cells' }).click();
   await expect(page.locator('th, td')).toHaveCount(before - 5);
 });
+
+test.describe('typing after a picture', () => {
+  const picture = (page: Page, file: string) =>
+    body(page).getByRole('button', { name: `Picture, ${file}` });
+  const saved = async (page: Page) => {
+    await save(page).click();
+    await expect(status(page)).toHaveText('Saved');
+    return fs.readFile(path.join(PLAYGROUND, 'posts/embeds.mdx'), 'utf8');
+  };
+
+  test('lands after a picture read from the file', async ({ page }) => {
+    await page.goto(POST('embeds.mdx'));
+    await picture(page, 'sample-01.svg').click();
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.type('AFTER');
+    await expect(body(page)).toContainText('AFTER');
+    expect(await saved(page)).toMatch(/"Evening light"\)AFTER/);
+  });
+
+  test('lands after a picture from Insert › Image', async ({ page }) => {
+    await page.goto(POST('embeds.mdx'));
+    const line = body(page).locator('.slate-p', { hasText: 'and a picture.' });
+    const box = await line.boundingBox();
+    if (!box) throw new Error('the first line has no box');
+    await line.click({ position: { x: box.width - 2, y: box.height / 2 } });
+    await toolbar(page).getByRole('button', { name: 'Insert' }).click();
+    await page.getByRole('menuitem', { name: 'Image' }).click();
+    const picker = page.getByRole('region', { name: 'Choose an image' });
+    await picker.getByRole('button', { name: 'sample-02.svg' }).click();
+    await picker.getByRole('button', { name: 'Choose image' }).click();
+    await expect(picture(page, 'sample-02.svg')).toBeVisible();
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.type('AFTER');
+    await expect(body(page)).toContainText('AFTER');
+    expect(await saved(page)).toContain('![](sample-02.svg)AFTER');
+  });
+});
+
+test.describe('Escape from the picker on a phone', () => {
+  test.use({
+    viewport: { width: 375, height: 740 },
+    hasTouch: true,
+    isMobile: true,
+  });
+
+  test('keeps the caret where it was', async ({ page }) => {
+    await page.goto(POST('embeds.mdx'));
+    const line = body(page).locator('.slate-p', { hasText: 'and a picture.' });
+    await line.tap({ position: { x: 2, y: 8 } });
+    for (let step = 0; step < 6; step++) {
+      await page.keyboard.press('ArrowRight');
+    }
+    await toolbar(page).getByRole('button', { name: 'Insert' }).tap();
+    await page.getByRole('menuitem', { name: 'Image' }).tap();
+    await expect(
+      page.getByRole('region', { name: 'Choose an image' })
+    ).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.keyboard.type('X');
+    await expect(line).toContainText('A bodyX with');
+  });
+});

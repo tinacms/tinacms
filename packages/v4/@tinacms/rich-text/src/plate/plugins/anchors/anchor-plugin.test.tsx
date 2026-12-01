@@ -484,6 +484,75 @@ describe('copy and paste', () => {
     expect(keysOf(latest())).toEqual(['anchor-0']);
   });
 
+  it.each([
+    ['alone on its line', paragraph(picture('anchor-p'))],
+    [
+      'inside a line',
+      paragraph(words('A '), picture('anchor-p'), words(' line')),
+    ],
+  ])(
+    'pastes a card after a selected picture %s, below that line',
+    async (_, line) => {
+      const user = userEvent.setup();
+      const { latest, editor } = renderAnchorEditor({
+        value: {
+          type: 'root',
+          children: [blockEmbed('anchor-0'), line, paragraph(words('tail'))],
+          'anchor-0': { heading: 'Copied' },
+          'anchor-p': { url: 'cat.png' },
+        },
+      });
+      await selectCard();
+      const fragment = copyCard(editor());
+      await user.click(
+        screen.getByRole('button', { name: 'Picture, cat.png' })
+      );
+      await screen.findByRole('toolbar', { name: 'Picture' });
+
+      act(() => editor().tf.insertFragment(fragment));
+
+      await waitFor(() => expect(keysOf(latest())).toHaveLength(3));
+      expect(latest().children[1]).toMatchObject({ type: 'p' });
+      expect(JSON.stringify(latest().children[1])).toContain('"img"');
+      expect(latest().children[2]).toMatchObject({ type: EMBED_BLOCK_TYPE });
+      expect(JSON.stringify(latest().children[3])).toContain('tail');
+    }
+  );
+
+  it.each([
+    ['only embeds this field lacks', 'fragment'],
+    ['an empty clipboard', 'empty'],
+  ] as const)(
+    'leaves no empty line after a selected card for a paste of %s',
+    async (_, clipboardKind) => {
+      const { latest, editor } = renderAnchorEditor({ value: blockValue });
+      await selectCard();
+      const clipboard = new DataTransfer();
+      if (clipboardKind === 'fragment') {
+        const foreign = [
+          {
+            type: EMBED_BLOCK_TYPE,
+            name: 'Elsewhere',
+            props: { label: 'y' },
+            children: [{ text: '' }],
+          },
+        ];
+        clipboard.setData(
+          'application/x-slate-fragment',
+          window.btoa(encodeURIComponent(JSON.stringify(foreign)))
+        );
+      }
+
+      fireEvent.paste(screen.getByRole('textbox', { name: 'Body' }), {
+        clipboardData: clipboard,
+      });
+
+      expect(editor().children).toHaveLength(3);
+      expect(latest().children).toHaveLength(3);
+      expect(screen.getByRole('toolbar', { name: 'Banner' })).toBeInTheDocument();
+    }
+  );
+
   it('keeps an unknown embed cut and pasted in its own field', async () => {
     const { latest, editor } = renderAnchorEditor({
       value: {
@@ -603,6 +672,75 @@ describe('Insert › Image', () => {
       anchorNodesOf({ ...latest(), children: [latest().children[1]] })
     ).toHaveLength(1);
   });
+
+  it('puts the picture on a new item at the end of a list item', async () => {
+    const user = userEvent.setup();
+    const picker = choosing('/uploads/photo.png');
+    const { latest, editor } = renderAnchorEditor({
+      value: {
+        type: 'root',
+        children: [
+          {
+            type: 'ul',
+            children: [
+              { type: 'li', children: [{ type: 'lic', children: [words('one')] }] },
+              { type: 'li', children: [{ type: 'lic', children: [words('two')] }] },
+            ],
+          },
+        ],
+      },
+      pickImage: picker.pickImage,
+    });
+    act(() => editor().tf.select(editor().api.end([0, 0, 0])));
+
+    await user.click(await openImage(user));
+    picker.choose();
+
+    await waitFor(() => expect(keysOf(latest())).toHaveLength(1));
+    expect(JSON.stringify(latest().children.slice(1))).not.toContain('"img"');
+    const list = latest().children[0];
+    expect(list?.children).toHaveLength(3);
+    expect(JSON.stringify(list?.children?.[1])).toContain('"img"');
+  });
+
+  it.each([
+    ['a quote', { type: 'blockquote', children: [words('quoted')] }, [0]],
+    [
+      'a table cell',
+      {
+        type: 'table',
+        children: [
+          {
+            type: 'tr',
+            children: [
+              { type: 'td', children: [paragraph(words('cell'))] },
+            ],
+          },
+        ],
+      },
+      [0, 0, 0, 0],
+    ],
+  ] as const)(
+    'keeps the picture on the line at the end of %s',
+    async (_, block, linePath) => {
+      const user = userEvent.setup();
+      const picker = choosing('/uploads/photo.png');
+      const { latest, editor } = renderAnchorEditor({
+        value: { type: 'root', children: [block] } as RichTextValue,
+        pickImage: picker.pickImage,
+      });
+      act(() => editor().tf.select(editor().api.end([...linePath])));
+
+      await user.click(await openImage(user));
+      picker.choose();
+
+      await waitFor(() => expect(keysOf(latest())).toHaveLength(1));
+      expect(JSON.stringify(latest().children[0])).toContain('"img"');
+      expect(JSON.stringify(latest().children.slice(1))).not.toContain(
+        '"img"'
+      );
+    }
+  );
 
   it('leaves focus in the picker it opened', async () => {
     const user = userEvent.setup();

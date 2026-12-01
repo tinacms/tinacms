@@ -33,6 +33,10 @@ import {
   selectedAnchor,
 } from './anchor-transforms';
 
+// Clipboard types that `insertData` reads as a fragment, which
+// `insertFragment` places beside a selected card itself.
+const RICH_PASTE_TYPES = ['application/x-slate-fragment', 'text/html'];
+
 /** Marks a copied anchor with the editor and key it came from. */
 const ORIGIN = 'anchorOrigin';
 
@@ -107,34 +111,67 @@ const handled = (event: React.KeyboardEvent) => {
   return true;
 };
 
+// A heading, quote or list line is not a plain paragraph: Backspace at its
+// start resets it first (ResetNodePlugin), so the card above stays.
+const isPlainParagraph = ([node, path]: [TElement, Path]) =>
+  node.type === 'p' &&
+  path.length === 1 &&
+  !('listStyleType' in node) &&
+  !('indent' in node);
+
+// A line that starts or ends with a picture keeps an empty text at that edge.
+const anchorBesideEmptyText = (
+  editor: PlateEditor,
+  path: Path,
+  forward: boolean
+) => {
+  const leaf = editor.api.node(path);
+  if (!leaf || !TextApi.isText(leaf[0]) || leaf[0].text !== '') return;
+  const index = path.at(-1) ?? 0;
+  if (!forward && index === 0) return;
+  const sibling = forward ? PathApi.next(path) : PathApi.previous(path);
+  if (!sibling) return;
+  const entry = editor.api.node(sibling);
+  if (!entry || !isAnchorNode(entry[0])) return;
+  return entry;
+};
+
 /**
- * Arrow Up or Down, or Backspace or Delete, from the edge of a block onto a
- * block embed or a picture selects it. A second Backspace or Delete then
- * removes it.
+ * Selects a card or picture before a key would act on it. Arrow Up or Down,
+ * Backspace or Delete from the edge of a line selects a block card or a
+ * picture beside it. Backspace or Delete next to a chip or picture inside a
+ * line selects it.
  */
 const keyOntoAnchor = (editor: PlateEditor, event: React.KeyboardEvent) => {
-  const down = plainKey(event, 'ArrowDown') || plainKey(event, 'Delete');
-  const up = plainKey(event, 'ArrowUp') || plainKey(event, 'Backspace');
-  if ((!down && !up) || !editor.selection || !editor.api.isCollapsed()) {
+  const backspace = plainKey(event, 'Backspace');
+  const forward = plainKey(event, 'ArrowDown') || plainKey(event, 'Delete');
+  const backward = plainKey(event, 'ArrowUp') || backspace;
+  if ((!forward && !backward) || !editor.selection || !editor.api.isCollapsed()) {
     return false;
   }
   const block = editor.api.block();
   if (!block) return false;
   const focus = editor.selection.focus;
-  const atEdge = down
-    ? editor.api.isEnd(focus, block[1])
-    : editor.api.isStart(focus, block[1]);
-  if (!atEdge) return false;
-  const next = down ? editor.api.after(focus) : editor.api.before(focus);
+  const next = forward ? editor.api.after(focus) : editor.api.before(focus);
   if (!next) return false;
-  const anchor = editor.api.above({
-    at: next,
-    match: (node) => isAnchorNode(node),
-  });
+  const anchor =
+    editor.api.above({ at: next, match: (node) => isAnchorNode(node) }) ??
+    anchorBesideEmptyText(editor, next.path, forward);
   if (!anchor) return false;
   const card = anchor[0] as RichTextNode;
-  if (!isBlockAnchor(editor, card) && anchorKindOf(card)?.kind !== 'picture') {
-    return false;
+  if (PathApi.isAncestor(block[1], anchor[1])) {
+    if (!backspace && !plainKey(event, 'Delete')) return false;
+  } else {
+    if (!isBlockAnchor(editor, card) && anchorKindOf(card)?.kind !== 'picture') {
+      return false;
+    }
+    const atEdge = forward
+      ? editor.api.isEnd(focus, block[1])
+      : editor.api.isStart(focus, block[1]);
+    if (!atEdge) return false;
+    if (backspace && !isPlainParagraph(block as [TElement, Path])) {
+      return false;
+    }
   }
   selectAnchor(editor, anchor[1]);
   return handled(event);
@@ -173,14 +210,16 @@ const caretAfter = (editor: PlateEditor, path: Path) => {
   );
 };
 
-// A paste never replaces a selected card: it goes right after an inline card
-// on its line, or in a new paragraph after a block card. A line read from a
-// file holds no text after its last card until something edits it.
+// A paste never replaces a selected card: inline content goes right after an
+// inline card or picture on its line, and anything else in a new paragraph
+// after the card. A line read from a file holds no text after its last card
+// until something edits it.
 const caretBesideCard = (
   editor: PlateEditor,
-  [node, path]: [RichTextNode, Path]
+  [node, path]: [RichTextNode, Path],
+  { blocks }: { blocks: boolean }
 ) => {
-  if (!isBlockAnchor(editor, node)) {
+  if (!blocks && !isBlockAnchor(editor, node)) {
     const after = PathApi.next(path);
     const next = editor.api.node(after);
     if (!next || !TextApi.isText(next[0])) {
@@ -257,8 +296,15 @@ export const AnchorPlugin = createPlatePlugin({
       const selected = selectedAnchor(editor);
       if (!selected) return false;
       event.preventDefault();
-      caretBesideCard(editor, selected);
-      editor.tf.insertData(event.clipboardData);
+      const data = event.clipboardData;
+      const plainText = !data.types.some((type) =>
+        RICH_PASTE_TYPES.includes(type)
+      );
+      if (plainText) {
+        if (data.getData('text/plain') === '') return true;
+        caretBesideCard(editor, selected, { blocks: false });
+      }
+      editor.tf.insertData(data);
       return true;
     },
   },
@@ -312,7 +358,11 @@ export const AnchorPlugin = createPlatePlugin({
           };
         });
         const selected = selectedAnchor(editor);
-        if (selected) caretBesideCard(editor, selected);
+        if (selected) {
+          caretBesideCard(editor, selected, {
+            blocks: pasted.some((node) => isAnchorNode(node)),
+          });
+        }
         const before = editor.children;
         insertFragment(pasted, options);
         if (editor.children === before) return;

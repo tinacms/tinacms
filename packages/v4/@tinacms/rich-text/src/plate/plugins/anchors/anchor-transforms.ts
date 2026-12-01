@@ -95,11 +95,52 @@ const insertInNewParagraph = (
   selectAnchor(editor, [...at, 1]);
 };
 
+const LIST_LINE = 'lic';
+
+/**
+ * Puts a picture on a new line after the line at `path`, inside the list,
+ * quote or table cell that holds that line. Markdown keeps one line in a quote
+ * or a table cell, so there the picture goes at the end of that line.
+ */
+const insertPictureAfterLine = (
+  editor: PlateEditor,
+  picture: TElement,
+  path: Path
+) => {
+  const inside = editor.api.start(path);
+  const line = editor.api.block({ at: inside });
+  const outer = editor.api.block({ at: inside, highest: true });
+  if (!line || !outer) {
+    insertInNewParagraph(editor, picture, [editor.children.length]);
+    return;
+  }
+  if (line[0].type === LIST_LINE) {
+    const at = PathApi.next(PathApi.parent(line[1]));
+    editor.tf.insertNodes(
+      {
+        type: 'li',
+        children: [
+          { type: LIST_LINE, children: [{ text: '' }, picture, { text: '' }] },
+        ],
+      } as TElement,
+      { at }
+    );
+    selectAnchor(editor, [...at, 0, 1]);
+    return;
+  }
+  if (line[1].length > 1 || outer[0].type === 'blockquote') {
+    editor.tf.select(editor.api.end(line[1]));
+    editor.tf.insertNodes(picture, { select: true });
+    return;
+  }
+  insertInNewParagraph(editor, picture, PathApi.next(outer[1]));
+};
+
 /**
  * Inserts a picture at `at`, the selection saved when Insert opened. Inside a
  * line it goes at the caret, and replaces a selected range. After a selected
  * card, at the end of a line, on a block that holds no text (a rule), or with
- * no selection, it goes in a new paragraph. The picture is then selected.
+ * no selection, it goes on a new line. The picture is then selected.
  */
 export const insertPicture = (
   editor: PlateEditor,
@@ -117,7 +158,11 @@ export const insertPicture = (
   const picture = { type: PICTURE_TYPE, url, children: [{ text: '' }] };
   const card = selectedAnchor(editor);
   if (card) {
-    insertInNewParagraph(editor, picture, pathAfterCard(editor, card));
+    if (isBlockAnchor(editor, card[0])) {
+      insertInNewParagraph(editor, picture, PathApi.next(card[1]));
+    } else {
+      insertPictureAfterLine(editor, picture, card[1]);
+    }
     return;
   }
   const block = editor.selection ? editor.api.block() : undefined;
@@ -133,8 +178,7 @@ export const insertPicture = (
     editor.api.string(block[1]) !== '' &&
     editor.api.isEnd(editor.selection.focus, block[1]);
   if (atLineEnd) {
-    const line = editor.api.block({ highest: true }) ?? block;
-    insertInNewParagraph(editor, picture, PathApi.next(line[1]));
+    insertPictureAfterLine(editor, picture, block[1]);
     return;
   }
   editor.tf.insertNodes(picture, { select: true });
