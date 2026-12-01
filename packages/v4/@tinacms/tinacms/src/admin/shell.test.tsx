@@ -1305,6 +1305,9 @@ describe('Save to new branch', () => {
   const statusBar = () =>
     screen.getByRole('contentinfo', { name: 'Status bar' });
   const toastShown = () => document.querySelector('[data-slot=toast]');
+  const progressCard = () =>
+    screen.queryByRole('region', { name: 'Save progress' });
+  const findCard = () => screen.findByRole('region', { name: 'Save progress' });
   const openProtectedDialog = async () => {
     const { user, input } = await openHello();
     await user.type(input, '!');
@@ -1450,16 +1453,21 @@ describe('Save to new branch', () => {
       screen.getByRole('button', { name: /^Branch: docs\/hello-edits/ });
     expect(branch()).toBeDisabled();
     expect(
-      within(statusBar()).getByText('Saving to a new branch')
+      within(statusBar()).getByText(
+        'Saving to docs/hello-edits. Save, branches and uploads wait until it finishes.'
+      )
     ).toBeVisible();
 
     await act(async () => endFirst());
     await waitFor(() => expect(branch()).toBeEnabled());
     expect(action).toHaveBeenCalledOnce();
     expect(updates).toHaveLength(0);
+    const card = await findCard();
+    expect(card).toHaveTextContent('Saved to a new branch');
+    expect(within(card).getByText('Edited since this save')).toBeVisible();
     expect(
-      await screen.findByText('Saved. Changes made while saving aren’t in it.')
-    ).toBeVisible();
+      screen.queryByText('Saved. Changes made while saving aren’t in it.')
+    ).toBeNull();
   });
 
   it('frees the branch button when a save on the new branch is refused as invalid during the first afterSave', async () => {
@@ -1605,10 +1613,9 @@ describe('Save to new branch', () => {
         expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Hello!?')
       );
       expect(
-        await screen.findByText(
-          'Saved. Changes made while saving aren’t in it.'
-        )
+        within(await findCard()).getByText('Edited since this save')
       ).toBeVisible();
+      expect(toastShown()).toBeNull();
       await waitFor(() =>
         expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible()
       );
@@ -1734,6 +1741,8 @@ describe('Save to new branch', () => {
         .some((alert) => /Title is taken/.test(alert.textContent ?? ''))
     ).toBe(true);
     expect(switchCalls).toHaveLength(0);
+    expect(progressCard()).toBeNull();
+    expect(toastShown()).toBeNull();
     // An edit ends the message, and the protected branch's own label comes back.
     await user.type(screen.getByRole('textbox', { name: /^Title\b/ }), '?');
     expect(
@@ -1747,15 +1756,29 @@ describe('Save to new branch', () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { user, input, dialog } = await openProtectedDialog();
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(toastShown()).not.toBeNull());
-    const toast = toastShown() as HTMLElement;
-    expect(toast).toHaveTextContent("Couldn't save. Something went wrong.");
+    const card = await findCard();
+    await waitFor(() =>
+      expect(card).toHaveTextContent('Couldn’t finish saving')
+    );
+    expect(card).toHaveTextContent(
+      'Nothing is lost. Your edits are still here.'
+    );
+    expect(card).toHaveTextContent("Couldn't save. Something went wrong.");
+    expect(within(card).getAllByRole('listitem')[1]).toHaveTextContent(
+      'Save to docs/hello-edits'
+    );
+    expect(toastShown()).toBeNull();
     expect(errors).toHaveBeenCalled();
     expect(switchCalls).toHaveLength(0);
     expect(screen.getByRole('button', { name: /^Branch: main/ })).toBeVisible();
     expect(input).toHaveValue('Hello!');
     expect(within(statusBar()).getByText('Save failed')).toBeVisible();
-    await user.click(within(toast).getByRole('button', { name: 'Retry' }));
+    expect(
+      screen.getByRole('button', { name: 'Save to new branch' })
+    ).toBeEnabled();
+    const retry = within(card).getByRole('button', { name: 'Retry save' });
+    await user.click(retry);
+    await user.click(retry);
     await waitFor(() => expect(action).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(action.mock.calls[1]?.[0]).toMatchObject({
@@ -1763,8 +1786,13 @@ describe('Save to new branch', () => {
       from: 'main',
     });
     await waitFor(() => expect(switchCalls).toEqual(['docs/hello-edits']));
-    await waitFor(() => expect(toastShown()).toBeNull());
+    await waitFor(() =>
+      expect(progressCard()).toHaveTextContent('Saved to a new branch')
+    );
+    expect(progressCard()).toHaveTextContent('You’re now on docs/hello-edits');
+    expect(action).toHaveBeenCalledTimes(2);
     expect(updates).toHaveLength(0);
+    expect(toastShown()).toBeNull();
     errors.mockRestore();
   });
 
@@ -1782,13 +1810,12 @@ describe('Save to new branch', () => {
       const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
       const { user, input, dialog } = await openProtectedDialog();
       await user.click(within(dialog).getByRole('button', { name: 'Save' }));
-      await waitFor(() => expect(toastShown()).not.toBeNull());
+      const card = await findCard();
+      await within(card).findByRole('button', { name: 'Retry save' });
       BRANCHES.push({ name: made });
       try {
         await user.click(
-          within(toastShown() as HTMLElement).getByRole('button', {
-            name: 'Retry',
-          })
+          within(card).getByRole('button', { name: 'Retry save' })
         );
         const reopened = await screen.findByRole('dialog', {
           name: 'Save to a new branch',
@@ -1796,7 +1823,7 @@ describe('Save to new branch', () => {
         expect(nameField(reopened)).toHaveValue('docs/hello-edits');
         expect(within(reopened).getByRole('alert')).toHaveTextContent(reason);
         expect(action).toHaveBeenCalledTimes(1);
-        await waitFor(() => expect(toastShown()).toBeNull());
+        expect(progressCard()).toBeNull();
         await user.clear(nameField(reopened));
         await user.type(nameField(reopened), 'hello-fix');
         await user.click(
@@ -1821,14 +1848,14 @@ describe('Save to new branch', () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { user, dialog } = await openProtectedDialog();
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(toastShown()).not.toBeNull());
+    const card = await findCard();
+    await within(card).findByRole('button', { name: 'Retry save' });
     act(() => dropAction());
-    await user.click(
-      within(toastShown() as HTMLElement).getByRole('button', { name: 'Retry' })
-    );
+    await user.click(within(card).getByRole('button', { name: 'Retry save' }));
     expect(
       await screen.findByRole('dialog', { name: 'Save to a new branch' })
     ).toBeVisible();
+    expect(progressCard()).toBeNull();
     expect(action).toHaveBeenCalledOnce();
     expect(updates).toHaveLength(0);
     errors.mockRestore();
@@ -1840,7 +1867,12 @@ describe('Save to new branch', () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { user, input, dialog } = await openProtectedDialog();
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(toastShown()).not.toBeNull());
+    const card = await findCard();
+    await within(card).findByRole('button', { name: 'Retry save' });
+    expect(within(card).getAllByRole('listitem')[0]).toHaveTextContent(
+      'Check your edits'
+    );
+    expect(toastShown()).toBeNull();
     expect(action).not.toHaveBeenCalled();
     expect(switchCalls).toHaveLength(0);
     expect(input).toHaveValue('Hello!');
@@ -1850,14 +1882,15 @@ describe('Save to new branch', () => {
     errors.mockRestore();
   });
 
-  it('opens the dialog again after Discard, instead of resending a failed call', async () => {
+  it('closes the failed card after Discard, and Save opens the dialog instead of resending', async () => {
     const action = withAction();
     action.mockRejectedValueOnce(new Error('pr failed'));
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { user, input, dialog } = await openProtectedDialog();
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(toastShown()).not.toBeNull());
+    await within(await findCard()).findByRole('button', { name: 'Retry save' });
     await discardEdits(user);
+    await waitFor(() => expect(progressCard()).toBeNull());
     await user.type(input, '?');
     await pressSave(user);
     expect(
@@ -1874,19 +1907,24 @@ describe('Save to new branch', () => {
     const { user, dialog } = await openProtectedDialog();
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(switchCalls).toEqual(['docs/hello-edits']));
+    const card = await findCard();
     await waitFor(() =>
-      expect(toastShown()).toHaveTextContent(
-        'The document was saved. An afterSave hook failed.'
+      expect(card).toHaveTextContent(
+        'Saved to docs/hello-edits, but a step after the save failed.'
       )
     );
+    const steps = within(card).getAllByRole('listitem');
+    expect(steps[2]).toHaveTextContent('Finish on docs/hello-edits');
+    expect(toastShown()).toBeNull();
     failAfterSave = false;
     await user.type(await screen.findByLabelText(/^Title\b/), '?');
-    await user.click(
-      within(toastShown() as HTMLElement).getByRole('button', { name: 'Retry' })
-    );
+    await user.click(within(card).getByRole('button', { name: 'Retry save' }));
     await waitFor(() => expect(updates).toHaveLength(1));
     expect(updates[0]?.branch).toBe('docs/hello-edits');
     expect(action).toHaveBeenCalledOnce();
+    await waitFor(() =>
+      expect(progressCard()).toHaveTextContent('Saved to a new branch')
+    );
     errors.mockRestore();
   });
 
@@ -1962,6 +2000,268 @@ describe('Save to new branch', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(action).toHaveBeenCalledOnce();
     await act(async () => finish());
+  });
+
+  describe('the Save progress card', () => {
+    const navigateTo = (hash: string) =>
+      act(() => {
+        window.location.hash = hash;
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+    const stepStates = (card: HTMLElement) =>
+      within(card)
+        .getAllByRole('listitem')
+        .map((step) => step.getAttribute('data-state'));
+    const holdWrite = () => {
+      let finish: () => void = () => {};
+      const action = withAction();
+      const resolved = action.getMockImplementation();
+      action.mockImplementationOnce(async (request) => {
+        await new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        return (
+          resolved?.(request) ?? { path: request.path, document: request.value }
+        );
+      });
+      return { action, finish: () => act(async () => finish()) };
+    };
+    const startHeld = async () => {
+      const held = holdWrite();
+      const { user, dialog } = await openProtectedDialog();
+      await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(held.action).toHaveBeenCalledOnce());
+      return { ...held, user };
+    };
+    const typeThenFinish = async () => {
+      const { user, finish } = await startHeld();
+      await user.type(screen.getByLabelText(/^Title\b/), '?');
+      await finish();
+      const card = await findCard();
+      await waitFor(() =>
+        expect(card).toHaveTextContent('Saved to a new branch')
+      );
+      return { user, card };
+    };
+
+    it('shows at once with the steps, the branch and the time, advances the steps, and locks Discard and the branch button', async () => {
+      let endAfterSave: () => void = () => {};
+      holdAfterSave = new Promise<void>((resolve) => {
+        endAfterSave = resolve;
+      });
+      const { user, finish } = await startHeld();
+      expect(screen.queryByRole('dialog')).toBeNull();
+      const card = await findCard();
+      expect(card).toHaveTextContent('Saving to a new branch');
+      expect(card).toHaveTextContent('“Hello!” to docs/hello-edits');
+      expect(card).toHaveTextContent('0:00');
+      const [check, write, finishOn] = within(card).getAllByRole('listitem');
+      expect(check).toHaveTextContent('Check your edits');
+      expect(write).toHaveTextContent('Save to docs/hello-edits');
+      expect(finishOn).toHaveTextContent('Finish on docs/hello-edits');
+      expect(stepStates(card)).toEqual(['done', 'running', 'pending']);
+      expect(within(card).queryByRole('status')).toBeNull();
+      expect(card.contains(document.activeElement)).toBe(false);
+      expect(screen.getByRole('button', { name: 'Saving' })).toHaveFocus();
+      expect(
+        within(statusBar()).getByText(
+          'Saving to docs/hello-edits. Save, branches and uploads wait until it finishes.'
+        )
+      ).toBeVisible();
+      expect(
+        screen.getByRole('button', { name: /^Branch: main/ })
+      ).toBeDisabled();
+      await user.click(
+        screen.getByRole('button', { name: 'Document actions' })
+      );
+      const discard = await screen.findByRole('menuitem', {
+        name: /Discard unsaved edits/,
+      });
+      expect(discard).toHaveAttribute('aria-disabled', 'true');
+      expect(discard).toHaveTextContent('Saving');
+      await user.keyboard('{Escape}');
+
+      await finish();
+      await waitFor(() =>
+        expect(stepStates(card)).toEqual(['done', 'done', 'running'])
+      );
+      expect(
+        screen.getByRole('button', { name: /^Branch: docs\/hello-edits/ })
+      ).toBeDisabled();
+      await act(async () => endAfterSave());
+      await waitFor(() =>
+        expect(progressCard()).toHaveTextContent('Saved to a new branch')
+      );
+      const done = progressCard() as HTMLElement;
+      expect(done).toHaveTextContent('You’re now on docs/hello-edits');
+      expect(done).not.toHaveTextContent('Edited since this save');
+      expect(done).not.toHaveTextContent(/\d:\d\d/);
+      expect(within(done).queryByRole('link')).toBeNull();
+      expect(
+        screen.getByRole('button', { name: /^Branch: docs\/hello-edits/ })
+      ).toBeEnabled();
+    });
+
+    it('counts the time and keeps its step while the editor moves to Home and back', async () => {
+      const { finish } = await startHeld();
+      const card = await findCard();
+      await waitFor(() => expect(card).toHaveTextContent('0:01'), {
+        timeout: 3000,
+      });
+      navigateTo('#/');
+      await waitFor(() =>
+        expect(screen.queryByLabelText(/^Title\b/)).toBeNull()
+      );
+      const away = await findCard();
+      expect(stepStates(away)).toEqual(['done', 'running', 'pending']);
+      expect(away).toHaveTextContent(/0:0[12]/);
+      navigateTo(helloHash);
+      await screen.findByLabelText(/^Title\b/);
+      expect(stepStates(await findCard())).toEqual([
+        'done',
+        'running',
+        'pending',
+      ]);
+      await finish();
+      await waitFor(() =>
+        expect(progressCard()).toHaveTextContent('Saved to a new branch')
+      );
+    });
+
+    it('starts collapsed on a phone, with the short Status bar words', async () => {
+      stubWidth(390);
+      const { user, finish } = await startHeld();
+      const card = await findCard();
+      const toggle = within(card).getByRole('button', {
+        name: 'Save progress details',
+      });
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      expect(card).toHaveTextContent('Save to docs/hello-edits · Step 2 of 3');
+      expect(
+        within(statusBar()).getByText('Saving to docs/hello-edits…')
+      ).toBeVisible();
+      await user.click(toggle);
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      expect(within(card).getAllByRole('listitem')).toHaveLength(3);
+      await finish();
+    });
+
+    it('holds the done card until Dismiss, which ends the Save again offer and puts focus on Save', async () => {
+      const { user, card } = await typeThenFinish();
+      expect(within(card).getByText('Edited since this save')).toBeVisible();
+      await user.click(within(card).getByRole('button', { name: 'Dismiss' }));
+      expect(progressCard()).toBeNull();
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Save' })).toHaveFocus()
+      );
+      await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+      expect(toastShown()).toBeNull();
+      expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible();
+      await pressSave(user);
+      await waitFor(() => expect(updates).toHaveLength(1));
+      expect(updates[0]?.branch).toBe('docs/hello-edits');
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    it('drops the Edited since this save row once the edits are undone', async () => {
+      const { user, card } = await typeThenFinish();
+      expect(within(card).getByText('Edited since this save')).toBeVisible();
+      await user.type(screen.getByLabelText(/^Title\b/), '{Backspace}');
+      await waitFor(() =>
+        expect(within(card).queryByText('Edited since this save')).toBeNull()
+      );
+      expect(card).toHaveTextContent('Saved to a new branch');
+    });
+
+    it('saves again on the new branch from the done card with the document closed, then closes the card', async () => {
+      const { user } = await typeThenFinish();
+      navigateTo('#/');
+      await waitFor(() =>
+        expect(screen.queryByLabelText(/^Title\b/)).toBeNull()
+      );
+      const card = await findCard();
+      await user.click(
+        within(card).getByRole('button', { name: 'Save again' })
+      );
+      await waitFor(() => expect(updates).toHaveLength(1));
+      expect(updates[0]).toMatchObject({
+        branch: 'docs/hello-edits',
+        value: expect.objectContaining({ title: 'Hello!?' }),
+      });
+      expect(progressCard()).toBeNull();
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(await screen.findByLabelText(/^Title\b/)).toHaveValue('Hello!?');
+    });
+
+    it('closes a held card once the editor switches branch', async () => {
+      const { user } = await typeThenFinish();
+      await discardEdits(user);
+      await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+      const branches = await screen.findByRole('dialog', { name: 'Branches' });
+      await user.click(within(branches).getByText('other'));
+      await waitFor(() => expect(progressCard()).toBeNull());
+    });
+
+    it('opens the document, then the dialog with the taken name, when Retry runs with the document closed', async () => {
+      const action = withAction();
+      action.mockRejectedValueOnce(new Error('offline'));
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { user, dialog } = await openProtectedDialog();
+      await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+      await within(await findCard()).findByRole('button', {
+        name: 'Retry save',
+      });
+      navigateTo('#/');
+      await waitFor(() =>
+        expect(screen.queryByLabelText(/^Title\b/)).toBeNull()
+      );
+      BRANCHES.push({ name: 'docs/hello-edits' });
+      try {
+        await user.click(
+          within(await findCard()).getByRole('button', { name: 'Retry save' })
+        );
+        const reopened = await screen.findByRole('dialog', {
+          name: 'Save to a new branch',
+        });
+        expect(nameField(reopened)).toHaveValue('docs/hello-edits');
+        expect(within(reopened).getByRole('alert')).toHaveTextContent(
+          'A branch called docs/hello-edits already exists.'
+        );
+        expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Hello!');
+        expect(progressCard()).toBeNull();
+        expect(action).toHaveBeenCalledOnce();
+        await user.click(
+          within(reopened).getByRole('button', { name: 'Cancel' })
+        );
+        await waitFor(() =>
+          expect(
+            screen.getByRole('button', { name: 'Save to new branch' })
+          ).toHaveFocus()
+        );
+      } finally {
+        BRANCHES.pop();
+        errors.mockRestore();
+      }
+    });
+
+    it('sends the request anyway when Retry cannot read the branch list', async () => {
+      const action = withAction();
+      action.mockRejectedValueOnce(new Error('offline'));
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { user, dialog } = await openProtectedDialog();
+      await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+      const card = await findCard();
+      await within(card).findByRole('button', { name: 'Retry save' });
+      listError = true;
+      await user.click(
+        within(card).getByRole('button', { name: 'Retry save' })
+      );
+      await waitFor(() => expect(action).toHaveBeenCalledTimes(2));
+      await waitFor(() =>
+        expect(progressCard()).toHaveTextContent('Saved to a new branch')
+      );
+      errors.mockRestore();
+    });
   });
 
   describe('when the branch was deleted', () => {
@@ -2100,7 +2400,7 @@ describe('Save to new branch', () => {
       expect(updates).toHaveLength(0);
     });
 
-    it('shows Saving and ignores Cancel while the action runs, then closes the dialog and the toast on the new branch', async () => {
+    it('closes the dialog and the branch-gone toast at once, shows the card while the action runs, then lands on the new branch', async () => {
       let finish: () => void = () => {};
       const action = withAction();
       action.mockImplementationOnce(async ({ name, path, value }) => {
@@ -2114,15 +2414,14 @@ describe('Save to new branch', () => {
       await user.click(
         within(dialog).getByRole('button', { name: 'Save to new branch' })
       );
-      expect(
-        await within(dialog).findByRole('button', { name: 'Saving' })
-      ).toBeVisible();
-      expect(
-        within(dialog).getByRole('button', { name: 'Cancel' })
-      ).toBeDisabled();
-      await user.keyboard('{Escape}');
-      expect(screen.getByRole('dialog')).toBeVisible();
-      expect(toastShown()).not.toBeNull();
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      const card = await findCard();
+      expect(card).toHaveTextContent('Saving to a new branch');
+      expect(card).toHaveTextContent('“Hello!” to feature/news-2');
+      await waitFor(() => expect(toastShown()).toBeNull());
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: /^Saving/ })).toHaveFocus()
+      );
       expect(action).toHaveBeenCalledOnce();
       expect(action.mock.calls[0]?.[0]).toMatchObject({
         name: 'feature/news-2',
@@ -2130,19 +2429,21 @@ describe('Save to new branch', () => {
         path: 'content/posts/hello.mdx',
       });
       await act(async () => finish());
-      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-      await waitFor(() => expect(toastShown()).toBeNull());
       expect(switchCalls).toEqual(['feature/news-2']);
       expect(
         await screen.findByRole('button', { name: /^Branch: feature\/news-2/ })
       ).toBeVisible();
+      await waitFor(() =>
+        expect(progressCard()).toHaveTextContent('You’re now on feature/news-2')
+      );
+      expect(toastShown()).toBeNull();
       expect(
         await screen.findByRole('button', { name: 'Save' })
       ).toBeDisabled();
       expect(updates).toHaveLength(0);
     });
 
-    it('keeps the dialog, the toast and branch-gone when the action rejects, and resends the same call', async () => {
+    it('shows the failed card, keeps branch-gone without its toast when the action rejects, and Retry resends the same call', async () => {
       const action = withAction();
       action.mockRejectedValueOnce(new Error('nope'));
       action.mockRejectedValueOnce(new Error('nope again'));
@@ -2150,29 +2451,37 @@ describe('Save to new branch', () => {
       await user.click(
         within(dialog).getByRole('button', { name: 'Save to new branch' })
       );
-      expect(await within(dialog).findByRole('alert')).toHaveTextContent(
-        'Couldn’t make the branch. Try again.'
-      );
+      const card = await findCard();
+      await within(card).findByRole('button', { name: 'Retry save' });
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(
+        screen.queryByText('Couldn’t make the branch. Try again.')
+      ).toBeNull();
       // Outlasts the toast's exit animation, so a dismissed toast is gone.
       await act(() => new Promise((resolve) => setTimeout(resolve, 500)));
-      expect(toastShown()).toHaveTextContent(
-        "Couldn't save. This branch no longer exists."
-      );
+      expect(toastShown()).toBeNull();
       expect(
         within(statusBar()).getByText('Save failed: branch no longer exists')
       ).toBeVisible();
       expect(switchCalls).toHaveLength(0);
       await user.click(
-        within(dialog).getByRole('button', { name: 'Save to new branch' })
+        within(card).getByRole('button', { name: 'Retry save' })
       );
       await waitFor(() => expect(action).toHaveBeenCalledTimes(2));
       expect(action.mock.calls[1]?.[0]).toMatchObject({
         name: 'feature/news-2',
         from: undefined,
       });
-      await within(dialog).findByRole('alert');
-      await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await within(await findCard()).findByRole('button', {
+        name: 'Retry save',
+      });
+      await user.click(
+        within(progressCard() as HTMLElement).getByRole('button', {
+          name: 'Dismiss',
+        })
+      );
+      expect(progressCard()).toBeNull();
+      expect(screen.getByRole('button', { name: 'Save' })).toHaveFocus();
       await pressSave(user);
       expect(
         await screen.findByRole('dialog', { name: 'feature/news was deleted' })

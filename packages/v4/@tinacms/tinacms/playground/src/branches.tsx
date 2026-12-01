@@ -21,6 +21,9 @@ const signedIn = params.get('account') === '1';
 // `fail=branches` makes that read fail. `fail=branch-gone` deletes the branch
 // on the first save, so the save fails with `branch-not-found`. `create=ok|fail|failonce|failonce-unready|slow|unready`
 // adds `branches.create`: it makes the branch, fails, fails the first time only (then never gets ready), takes 2s to get ready, or never gets ready.
+// `save=ok|fail|slow|failonce|aftersave` adds `branches.saveToNewBranch`, unlike `slow=1` and `fail=`, which act on reads:
+// it saves after 1s, fails at the write, saves after 8s, fails the first time only, or saves and then fails afterSave.
+// `protected=1&save=ok` is the Save to new branch route.
 const documentCount = Number(params.get('docs') ?? 0);
 const withDates = params.get('dates') !== '0';
 const longNames = params.get('long') === '1';
@@ -29,6 +32,8 @@ const slow = params.get('slow') === '1';
 const slowBranches = slow || params.get('slowBranches') === '1';
 const failing = params.get('fail');
 const createMode = params.get('create');
+const saveMode = params.get('save');
+let saveFailedOnce = false;
 const extraBranches = Number(params.get('many') ?? 0);
 const madeBranches: string[] = [];
 let failedOnce = false;
@@ -155,6 +160,38 @@ const content = definePlugin({
                             createMode === 'failonce-unready'
                           ? Promise.reject(new Error('timed out'))
                           : undefined,
+                  };
+                },
+              }
+            : {}),
+          ...(saveMode
+            ? {
+                saveToNewBranch: async ({
+                  name,
+                  path,
+                  value,
+                }: {
+                  name: string;
+                  path: string;
+                  value: Record<string, unknown>;
+                }) => {
+                  await new Promise((resolve) =>
+                    setTimeout(resolve, saveMode === 'slow' ? 8000 : 1000)
+                  );
+                  if (
+                    saveMode === 'fail' ||
+                    (saveMode === 'failonce' && !saveFailedOnce)
+                  ) {
+                    saveFailedOnce = true;
+                    throw new Error('offline');
+                  }
+                  madeBranches.push(name);
+                  return {
+                    path,
+                    document: value,
+                    ...(saveMode === 'aftersave'
+                      ? { hookWarnings: ['The search index did not update.'] }
+                      : {}),
                   };
                 },
               }

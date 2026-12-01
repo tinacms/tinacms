@@ -47,7 +47,7 @@ useTinaStore((s) => s.branch.creating)       // { name, from, startedOn, phase }
 useTinaStore((s) => s.branch.createResult)   // { name, from, startedOn, outcome } of the last create, until the shell handles it
 ```
 
-The content provider fills the slice. A provider that reads from branches adds `branches: { list, defaultBranch }` to its content slice, and core sets `mode: 'branches'`, `list` and `protected`. A provider that can make branches also adds `branches.create`, and core then adds the `create` action to the slice. A provider that reads local files adds `local: true`, and core sets `mode: 'local'`. A provider with neither leaves `mode` unset, and the shell shows no branch spot. Only `current` persists across reloads. Core rebuilds the rest on each boot.
+The content provider fills the slice. A provider that reads from branches adds `branches: { list, defaultBranch }` to its content slice, and core sets `mode: 'branches'`, `list` and `protected`. A provider that can make branches also adds `branches.create`, and core then adds the `create` action to the slice. A provider that can save to a new branch adds `branches.saveToNewBranch`, with the request and response of the slice action, and core copies it onto the slice. A provider that reads local files adds `local: true`, and core sets `mode: 'local'`. A provider with neither leaves `mode` unset, and the shell shows no branch spot. Only `current` persists across reloads. Core rebuilds the rest on each boot.
 
 The Branch switcher blocks a switch while any form has unsaved edits. A form is dirty when the form store says so, so `branch.dirty` is not a store field yet.
 

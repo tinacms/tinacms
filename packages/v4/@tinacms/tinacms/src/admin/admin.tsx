@@ -54,12 +54,7 @@ import { useAdminScreens, useGlobalNav, useTinaSchema } from './hooks';
 import { COLLECTIONS_ROUTE, HOME_ROUTE } from './routing';
 import { useBranchSync } from '../editor/branch';
 import { UploadHost } from '../editor/uploads/upload-host';
-import {
-  ShellSaveProgress,
-  ShellStatusBar,
-  ShellTopBar,
-  useLongSave,
-} from './shell-bars';
+import { ShellSaveProgress, ShellStatusBar, ShellTopBar } from './shell-bars';
 import { copyPath } from './copy-path';
 import { useKeptEditsNotice } from './use-kept-edits-notice';
 import { useAdminRoute } from './use-admin-route';
@@ -75,6 +70,7 @@ import { Button } from '@tinacms/ui/components/button';
 import { NoPreview, PreviewSlot } from './preview-slot';
 import { useTier } from '@tinacms/ui/hooks/use-tier';
 import { useUnsavedChangesGuard } from './use-unsaved-changes-guard';
+import { useSaveRunningGuard } from './use-save-running-guard';
 
 // About ten seconds of frames to wait for the document entry of a slow collection.
 const OVERLAY_FOCUS_FRAMES = 600;
@@ -547,8 +543,7 @@ export function TinaAdmin({ config, preview, queryClient }: TinaAdminProps) {
   );
 }
 
-// Toasts sit above the Save progress card while it shows.
-const TOAST_OFFSET_ABOVE_CARD = { bottom: '8rem' };
+const TOAST_GAP_PX = 8;
 // Toasts clear the form bar when one would sit under them.
 const TOAST_OFFSET_ABOVE_BAR = { bottom: '7rem' };
 // Elsewhere toasts sit 16px above the 28px Status bar.
@@ -605,15 +600,49 @@ function useFormBarUnderToast(): boolean {
   return under;
 }
 
+// Toasts sit above the Save progress card, however tall it is, while it shows.
+function useCardTop(): number | null {
+  const [top, setTop] = useState<number | null>(null);
+  useEffect(() => {
+    let card: Element | null = null;
+    const measure = () =>
+      setTop(
+        card
+          ? Math.ceil(window.innerHeight - card.getBoundingClientRect().top)
+          : null
+      );
+    const resizes = new ResizeObserver(measure);
+    const watch = () => {
+      const next = document.querySelector('[data-slot=save-progress]');
+      if (next === card) return;
+      resizes.disconnect();
+      card = next;
+      if (card) resizes.observe(card);
+      measure();
+    };
+    watch();
+    const mutations = new MutationObserver(watch);
+    mutations.observe(document.body, { childList: true, subtree: true });
+    window.addEventListener('resize', measure);
+    return () => {
+      resizes.disconnect();
+      mutations.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, []);
+  return top;
+}
+
 function ShellToaster() {
-  const cardShowing = useLongSave();
+  const cardTop = useCardTop();
   const keyboardOpen = useKeyboardOpen();
   const barUnder = useFormBarUnderToast();
-  const offset = cardShowing
-    ? TOAST_OFFSET_ABOVE_CARD
-    : barUnder
-      ? TOAST_OFFSET_ABOVE_BAR
-      : TOAST_OFFSET_LOW;
+  const offset =
+    cardTop !== null
+      ? { bottom: `${cardTop + TOAST_GAP_PX}px` }
+      : barUnder
+        ? TOAST_OFFSET_ABOVE_BAR
+        : TOAST_OFFSET_LOW;
   return (
     <Toaster
       offset={offset}
@@ -654,6 +683,7 @@ function AdminShell({
   projectName?: string;
 }) {
   useUnsavedChangesGuard();
+  useSaveRunningGuard();
   useBranchSync();
   useSaveShortcut();
   const schema = useTinaSchema();

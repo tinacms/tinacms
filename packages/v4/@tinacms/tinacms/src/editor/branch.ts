@@ -49,10 +49,15 @@ export function useBranchSync(): void {
     if (!source) return;
     let cancelled = false;
     let stopWaiting = () => {};
-    const { create } = source;
+    const { create, saveToNewBranch } = source;
     fill({
       mode: 'branches',
       listState: 'loading',
+      ...(typeof saveToNewBranch === 'function'
+        ? {
+            saveToNewBranch: (request) => saveToNewBranch.call(source, request),
+          }
+        : {}),
       create: create
         ? createBranchAction(store, {
             ...source,
