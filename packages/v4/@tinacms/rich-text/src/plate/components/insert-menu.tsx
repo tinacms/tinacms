@@ -27,13 +27,21 @@ import { useToolBlocked } from './use-tool-blocked';
 const TEMPLATE_COUNT_NEEDING_FILTER = 10;
 
 // The picker focuses the editor when it closes, and the browser then puts its
-// caret at the start of the text. Slate's own selection is drawn again.
+// caret at the start of the text. Slate draws its own selection only after a
+// render, so a key typed at once would land at the start: the caret moves now.
 const keepSelectionOnReturn = (editor: PlateEditor, saved: TRange | null) => {
-  editor.api.toDOMNode(editor)?.addEventListener(
+  const root = editor.api.toDOMNode(editor);
+  root?.addEventListener(
     'focus',
     () => {
       const range = editor.selection ?? saved;
       if (!range) return;
+      const dom = editor.api.toDOMRange(range);
+      const selection = root.ownerDocument.getSelection();
+      if (dom && selection) {
+        selection.removeAllRanges();
+        selection.addRange(dom);
+      }
       editor.tf.deselect();
       editor.tf.select(range);
     },

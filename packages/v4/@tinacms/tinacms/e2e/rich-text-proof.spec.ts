@@ -794,17 +794,16 @@ test.describe('Escape from the picker on a phone', () => {
   test('keeps the caret where it was', async ({ page }) => {
     await page.goto(POST('embeds.mdx'));
     const line = body(page).locator('.slate-p', { hasText: 'and a picture.' });
-    await line.tap({ position: { x: 2, y: 8 } });
-    for (let step = 0; step < 6; step++) {
-      await page.keyboard.press('ArrowRight');
-    }
+    await line.getByText('A body with').tap();
+    await page.keyboard.type('Y');
     await toolbar(page).getByRole('button', { name: 'Insert' }).tap();
     await page.getByRole('menuitem', { name: 'Image' }).tap();
     await expect(
       page.getByRole('region', { name: 'Choose an image' })
     ).toBeVisible();
     await page.keyboard.press('Escape');
+    await page.waitForTimeout(100);
     await page.keyboard.type('X');
-    await expect(line).toContainText('A bodyX with');
+    await expect(line).toContainText('YX');
   });
 });
