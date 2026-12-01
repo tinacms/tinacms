@@ -302,9 +302,11 @@ function SaveProgressCard({
               size={16}
               className='motion-safe:animate-spin text-primary'
             />
-            <span className='min-w-0 flex-1 truncate'>
-              <span className='font-medium'>{steps[index]?.label}</span>
-              <span className='text-muted-foreground'>
+            <span className='flex min-w-0 flex-1'>
+              <span className='min-w-0 truncate font-medium'>
+                {steps[index]?.label}
+              </span>
+              <span className='flex-none whitespace-pre text-muted-foreground'>
                 {' · '}Step {index + 1} of {steps.length}
               </span>
             </span>

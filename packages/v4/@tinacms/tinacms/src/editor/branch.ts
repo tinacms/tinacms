@@ -53,11 +53,10 @@ export function useBranchSync(): void {
     fill({
       mode: 'branches',
       listState: 'loading',
-      ...(typeof saveToNewBranch === 'function'
-        ? {
-            saveToNewBranch: (request) => saveToNewBranch.call(source, request),
-          }
-        : {}),
+      saveToNewBranch:
+        typeof saveToNewBranch === 'function'
+          ? (request) => saveToNewBranch.call(source, request)
+          : undefined,
       create: create
         ? createBranchAction(store, {
             ...source,

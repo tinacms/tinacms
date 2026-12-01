@@ -35,7 +35,7 @@ import { useOptionalContentSlice } from '../editor/hooks';
 const SAVE_PROGRESS_DELAY_MS = 1000;
 
 /** True once a save has run for longer than the delay. */
-export function useLongSave(): boolean {
+function useLongSave(): boolean {
   const saving = useSaveSummary().state === 'saving';
   const [long, setLong] = useState(false);
   useEffect(() => {

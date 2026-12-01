@@ -105,6 +105,24 @@ describe('useBranchSync saveToNewBranch', () => {
     expect(saveToNewBranch).toHaveBeenCalledWith(request);
   });
 
+  it('drops it when the provider refills the slice without one', async () => {
+    const { result, store } = renderBranchView([{ name: 'main' }], {
+      saveToNewBranch: vi.fn(async () => ({ path: 'a.md', document: {} })),
+    });
+    await waitFor(() => expect(result.current?.saveToNewBranch).toBeDefined());
+    act(() =>
+      store.setState((state) => ({
+        content: {
+          ...state.content,
+          branches: { list: async () => [], defaultBranch: async () => 'main' },
+        },
+      }))
+    );
+    await waitFor(() =>
+      expect(result.current?.saveToNewBranch).toBeUndefined()
+    );
+  });
+
   it('leaves it undefined when the provider offers none', async () => {
     const { result } = renderBranchView([{ name: 'main' }]);
     await waitFor(() => expect(result.current?.listState).toBe('ready'));

@@ -48,10 +48,8 @@ const focusAfterClose = () => {
   const save = document.querySelector<HTMLElement>(
     '[data-slot=form-bar] [data-resolve]'
   );
-  if (save) {
-    save.focus();
-    return;
-  }
+  save?.focus();
+  if (save && document.activeElement === save) return;
   const main = document.querySelector<HTMLElement>('main');
   if (!main) return;
   if (!main.hasAttribute('tabindex')) main.tabIndex = -1;

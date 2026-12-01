@@ -691,6 +691,8 @@ describe('Save progress card', () => {
     const card = screen.getByRole('region', { name: 'Save progress' });
     expect(card).toHaveTextContent('Save your edits · Step 2 of 3');
     expect(card).toHaveTextContent('0:06');
+    // The step count never shrinks; only the step label truncates.
+    expect(screen.getByText(/Step 2 of 3/)).toHaveClass('flex-none');
     expect(screen.getByRole('button', { name: 'Save progress details' })).toBe(
       toggle
     );

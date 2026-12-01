@@ -72,6 +72,7 @@ import {
   takeSaveAgain,
   useBranchSaveStore,
 } from './branch-save';
+import { useCardTop } from './use-card-top';
 import { isConflictError, useTakeSavedVersion } from '../editor/save-conflict';
 import type { TinaDocument } from '../core/schema/types';
 import type { StoredDraft } from '../form/drafts';
@@ -1024,6 +1025,8 @@ function FormScroller({
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const remembered = useRef(0);
+  const branchCard = useBranchSaveStore((state) => state.record !== null);
+  const cardTop = useCardTop();
   useEffect(() => {
     const element = scroller.current;
     if (!element) return;
@@ -1049,6 +1052,9 @@ function FormScroller({
       data-form-part='fields'
       tabIndex={-1}
       className='min-h-0 flex-1 overflow-y-auto outline-none'
+      style={
+        branchCard && cardTop !== null ? { paddingBottom: cardTop } : undefined
+      }
       {...formRootProps(formId)}
     >
       {children}

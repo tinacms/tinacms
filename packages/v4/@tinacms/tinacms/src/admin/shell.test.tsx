@@ -124,6 +124,7 @@ const contentPlugin = () =>
                       }));
                     },
                     ...(createBranch ? { create: createBranch } : {}),
+                    ...(saveToNewBranch ? { saveToNewBranch } : {}),
                     defaultBranch: async () => {
                       await heldDefault;
                       return 'main';
@@ -2231,6 +2232,56 @@ describe('Save to new branch', () => {
       expect(screen.queryByRole('dialog')).toBeNull();
     });
 
+    it('puts focus on the main region when Dismiss closes a done card over a clean document', async () => {
+      // jsdom focuses a disabled button; browsers refuse.
+      const focus = HTMLElement.prototype.focus;
+      const refuse = vi
+        .spyOn(HTMLElement.prototype, 'focus')
+        .mockImplementation(function (this: HTMLElement, options) {
+          if (!this.hasAttribute('disabled')) focus.call(this, options);
+        });
+      onTestFinished(() => refuse.mockRestore());
+      const { user, finish } = await startHeld();
+      await finish();
+      const card = await findCard();
+      await waitFor(() =>
+        expect(card).toHaveTextContent('Saved to a new branch')
+      );
+      const dismiss = within(card).getByRole('button', { name: 'Dismiss' });
+      act(() => dismiss.focus());
+      expect(dismiss).toHaveFocus();
+      await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+      await user.keyboard('{Enter}');
+      expect(progressCard()).toBeNull();
+      await waitFor(() => expect(document.body).not.toHaveFocus());
+      expect(document.activeElement).toBe(document.querySelector('main'));
+    });
+
+    it('pads the form scroll area by the card height while a branch card shows, and not after', async () => {
+      const measure = vi
+        .spyOn(Element.prototype, 'getBoundingClientRect')
+        .mockImplementation(function (this: Element) {
+          const top = this.matches('[data-slot=save-progress]')
+            ? window.innerHeight - 140
+            : 0;
+          return { top } as DOMRect;
+        });
+      try {
+        const { user } = await typeThenFinish();
+        const fields = () =>
+          document.querySelector<HTMLElement>('[data-form-part=fields]');
+        await waitFor(() =>
+          expect(fields()?.style.paddingBottom).toBe('140px')
+        );
+        await user.click(
+          within(await findCard()).getByRole('button', { name: 'Dismiss' })
+        );
+        await waitFor(() => expect(fields()?.style.paddingBottom).toBe(''));
+      } finally {
+        measure.mockRestore();
+      }
+    });
+
     it('drops the Edited since this save row once the edits are undone', async () => {
       const { user, card } = await typeThenFinish();
       expect(within(card).getByText('Edited since this save')).toBeVisible();
@@ -2337,6 +2388,102 @@ describe('Save to new branch', () => {
         BRANCHES.pop();
         errors.mockRestore();
       }
+    });
+
+    describe('when a blocking failure has no form to show it', () => {
+      const refused = () =>
+        new ContentError('validation', undefined, {
+          [toFieldAddress('title')]: ['Title is taken'],
+        });
+      const expectFailedCard = async (states: (string | null)[]) => {
+        const card = await findCard();
+        await waitFor(() => expect(stepStates(card)).toEqual(states));
+        expect(card).toHaveTextContent(/Couldn.t save\./);
+        expect(
+          within(card).getByRole('button', { name: 'Retry save' })
+        ).toBeVisible();
+        expect(
+          within(card).getByRole('button', { name: 'Dismiss' })
+        ).toBeVisible();
+        expect(toastShown()?.textContent ?? '').not.toMatch(/Couldn.t save/);
+      };
+
+      it('ends the first save on a failed card when Retry is refused with the document closed', async () => {
+        const action = withAction();
+        action.mockRejectedValueOnce(new Error('offline'));
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const { user, dialog } = await openProtectedDialog();
+        await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+        await within(await findCard()).findByRole('button', {
+          name: 'Retry save',
+        });
+        navigateTo('#/');
+        await waitFor(() =>
+          expect(screen.queryByLabelText(/^Title\b/)).toBeNull()
+        );
+        action.mockRejectedValueOnce(refused());
+        await user.click(
+          within(await findCard()).getByRole('button', { name: 'Retry save' })
+        );
+        await waitFor(() => expect(action).toHaveBeenCalledTimes(2));
+        await expectFailedCard(['done', 'failed', 'pending']);
+        errors.mockRestore();
+      });
+
+      it('ends the save on a failed card when edits typed during it leave no field error to show', async () => {
+        const action = withAction();
+        let refuse: () => void = () => {};
+        action.mockImplementationOnce(async () => {
+          await new Promise<void>((resolve) => {
+            refuse = resolve;
+          });
+          throw refused();
+        });
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const { user, dialog } = await openProtectedDialog();
+        await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+        await waitFor(() => expect(action).toHaveBeenCalledOnce());
+        await user.type(screen.getByLabelText(/^Title\b/), '?');
+        await act(async () => refuse());
+        const card = await findCard();
+        await waitFor(() =>
+          expect(stepStates(card)).toEqual(['done', 'failed', 'pending'])
+        );
+        expect(card).toHaveTextContent(/Couldn.t save\./);
+        expect(toastShown()).toBeNull();
+        errors.mockRestore();
+      });
+
+      it('ends the step 3 Retry on a failed card when it is refused with the document closed', async () => {
+        withAction();
+        failAfterSave = true;
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const { user, dialog } = await openProtectedDialog();
+        await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+        await waitFor(() => expect(switchCalls).toEqual(['docs/hello-edits']));
+        await waitFor(async () =>
+          expect(await findCard()).toHaveTextContent('a step after the save')
+        );
+        failAfterSave = false;
+        navigateTo('#/');
+        await waitFor(() =>
+          expect(screen.queryByLabelText(/^Title\b/)).toBeNull()
+        );
+        updateError = refused();
+        await user.click(
+          within(await findCard()).getByRole('button', { name: 'Retry save' })
+        );
+        const card = await findCard();
+        await waitFor(() =>
+          expect(stepStates(card)).toEqual(['done', 'done', 'failed'])
+        );
+        expect(card).toHaveTextContent(/Couldn.t save\./);
+        expect(
+          within(card).getByRole('button', { name: 'Retry save' })
+        ).toBeVisible();
+        expect(toastShown()).toBeNull();
+        errors.mockRestore();
+      });
     });
 
     it('sends the request anyway when Retry cannot read the branch list', async () => {

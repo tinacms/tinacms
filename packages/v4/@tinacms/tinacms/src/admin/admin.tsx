@@ -70,6 +70,8 @@ import { Button } from '@tinacms/ui/components/button';
 import { NoPreview, PreviewSlot } from './preview-slot';
 import { useTier } from '@tinacms/ui/hooks/use-tier';
 import { useUnsavedChangesGuard } from './use-unsaved-changes-guard';
+import { useCardTop } from './use-card-top';
+import { dropStaleBranchRequests } from './branch-save';
 import { useSaveRunningGuard } from './use-save-running-guard';
 import { useFormBarUnder } from './use-form-bar-under';
 
@@ -558,46 +560,6 @@ const TOAST_LAYER = { zIndex: 40 };
 // With the on-screen keyboard open the toast would cover the field being typed in.
 const TOAST_HIDDEN = { ...TOAST_LAYER, visibility: 'hidden' } as const;
 
-// Toasts sit above the Save progress card, however tall it is, while it shows.
-function useCardTop(): number | null {
-  const [top, setTop] = useState<number | null>(null);
-  useEffect(() => {
-    let card: Element | null = null;
-    const measure = () =>
-      setTop(
-        card
-          ? Math.ceil(window.innerHeight - card.getBoundingClientRect().top)
-          : null
-      );
-    const resizes = new ResizeObserver(measure);
-    // A class change moves the card above or below the form bar without resizing it.
-    const moves = new MutationObserver(measure);
-    const watch = () => {
-      const next = document.querySelector('[data-slot=save-progress]');
-      if (next === card) return;
-      resizes.disconnect();
-      moves.disconnect();
-      card = next;
-      if (card) {
-        resizes.observe(card);
-        moves.observe(card, { attributes: true, attributeFilter: ['class'] });
-      }
-      measure();
-    };
-    watch();
-    const mutations = new MutationObserver(watch);
-    mutations.observe(document.body, { childList: true, subtree: true });
-    window.addEventListener('resize', measure);
-    return () => {
-      resizes.disconnect();
-      moves.disconnect();
-      mutations.disconnect();
-      window.removeEventListener('resize', measure);
-    };
-  }, []);
-  return top;
-}
-
 function ShellToaster() {
   const cardTop = useCardTop();
   const keyboardOpen = useKeyboardOpen();
@@ -655,6 +617,9 @@ function AdminShell({
   const screens = useAdminScreens();
   const globalNav = useGlobalNav();
   const { route, navigate } = useAdminRoute();
+  const openFormId =
+    route.view === 'document' ? toFormId(route.path) : undefined;
+  useEffect(() => dropStaleBranchRequests(openFormId), [openFormId]);
   const branch = useCurrentBranch();
   const tier = useTier();
   const phone = tier === 'phone';

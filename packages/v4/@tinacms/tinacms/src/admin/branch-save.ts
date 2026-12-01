@@ -18,6 +18,7 @@ import {
   readSaveRunning,
   useFormStore,
 } from '../form/form-store';
+import { firstInvalidField } from './first-invalid-field';
 import { saveFailureWords } from './save-failure';
 
 export type BranchSaveStep = 1 | 2 | 3;
@@ -66,6 +67,29 @@ export const useBranchSaveStore = create<BranchSaveState>(() => ({
   saveAgain: null,
 }));
 
+// A new signed-in user must not see the last user's card or one-shot requests.
+useFormStore.subscribe((state, previous) => {
+  if (state.userId !== previous.userId) {
+    useBranchSaveStore.setState({
+      record: null,
+      reopen: null,
+      saveAgain: null,
+    });
+  }
+});
+
+/** Drops one-shot requests for any document other than the one the editor has open. */
+export function dropStaleBranchRequests(open: FormId | undefined): void {
+  const { reopen, saveAgain } = useBranchSaveStore.getState();
+  const staleReopen = reopen !== null && reopen.formId !== open;
+  const staleAgain = saveAgain !== null && saveAgain !== open;
+  if (!staleReopen && !staleAgain) return;
+  useBranchSaveStore.setState({
+    ...(staleReopen ? { reopen: null } : {}),
+    ...(staleAgain ? { saveAgain: null } : {}),
+  });
+}
+
 export type SaveWrite = (input: {
   collection: string;
   path: string;
@@ -105,6 +129,36 @@ const isBlocking = (cause: unknown): boolean => {
   return isServerFieldRefusal(cause);
 };
 
+/**
+ * Ends a save that a validation error or a server field refusal blocked. The open form
+ * shows it when `blockOnErrors()` returns true and the card closes. Otherwise the card
+ * ends failed with the failure's words, as Save All does for a form it cannot block.
+ */
+const endBlocked = (
+  runtime: TinaRuntime,
+  record: BranchSave,
+  cause: unknown,
+  step: BranchSaveStep
+): void => {
+  if (readFormBindings(record.formId)?.blockOnErrors() === true) {
+    if (live(record.run)) useBranchSaveStore.setState({ record: null });
+    return;
+  }
+  const collection = runtime.schema.collections.find(
+    ({ name }) => name === record.collection
+  );
+  const text =
+    cause instanceof FormValidationError && collection
+      ? `Couldn't save. ${firstInvalidField(record.formId, collection)}`
+      : saveFailureWords(cause).title;
+  console.error('[tinacms] Save blocked:', cause);
+  patch(record.run, {
+    state: 'failed',
+    heldOn: branchNow(runtime),
+    failure: { step, text },
+  });
+};
+
 const retryFailureText = (cause: unknown, name: string): string => {
   if (cause instanceof AfterSaveHookError) return afterSaveText(name);
   return saveFailureWords(cause).title;
@@ -132,7 +186,7 @@ const afterSaveText = (name: string) =>
   `Saved to ${name}, but a step after the save failed.`;
 
 /** Whether no save runs, so a branch save can start. */
-export const readCanStartBranchSave = (): boolean =>
+const readCanStartBranchSave = (): boolean =>
   !readSaveRunning() &&
   useFormStore.getState().saveAll.running === null &&
   useBranchSaveStore.getState().record?.state !== 'running';
@@ -144,7 +198,7 @@ export function closeBranchSave(): void {
   if (record.state === 'done') {
     useFormStore.getState().clearNewer(record.formId);
   }
-  useBranchSaveStore.setState({ record: null });
+  useBranchSaveStore.setState({ record: null, reopen: null, saveAgain: null });
 }
 
 export function setBranchSaveCollapsed(collapsed: boolean): void {
@@ -203,8 +257,7 @@ async function sendToNewBranch(
       useFormStore.getState().restoreSavePhase(record.formId, previous);
     }
     if (isBlocking(cause)) {
-      readFormBindings(record.formId)?.blockOnErrors();
-      if (live(run)) useBranchSaveStore.setState({ record: null });
+      endBlocked(runtime, record, cause, reached.step);
       return;
     }
     console.error('[tinacms] Save failed:', cause);
@@ -264,8 +317,7 @@ async function saveOnNewBranch(
     patch(run, { state: 'done', heldOn: branchNow(runtime) });
   } catch (cause) {
     if (isBlocking(cause)) {
-      readFormBindings(record.formId)?.blockOnErrors();
-      if (live(run)) useBranchSaveStore.setState({ record: null });
+      endBlocked(runtime, record, cause, 3);
       return;
     }
     console.error('[tinacms] Save failed:', cause);

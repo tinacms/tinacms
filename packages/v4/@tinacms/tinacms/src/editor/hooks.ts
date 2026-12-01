@@ -303,15 +303,14 @@ export function useFormCheck(): () => Promise<boolean> {
   );
 }
 
-// The admin's Save to new branch swaps the write step. Not exported from `editor/index.ts`.
-export function useFormSaveWith(): (steps?: SaveSteps) => Promise<void> {
+export function useFormSave(): () => Promise<void> {
   const registry = useFieldRegistry();
   const runtime = use(TinaRuntimeContext);
   const scope = useFormScope('form-save-outside-provider', 'useFormSave');
   const { formId, path, collection, onSave, hooks } = scope;
   const validators = runtime?.validators;
   return useCallback(
-    (steps = {}) =>
+    () =>
       saveDocument(
         {
           formId,
@@ -322,15 +321,10 @@ export function useFormSaveWith(): (steps?: SaveSteps) => Promise<void> {
           validators: validators ?? new Map(),
         },
         () => readFormBindings(formId),
-        { ...steps, write: steps.write ?? onSave }
+        { write: onSave }
       ),
     [formId, path, collection, hooks, registry, validators, onSave]
   );
-}
-
-export function useFormSave(): () => Promise<void> {
-  const saveWith = useFormSaveWith();
-  return useCallback(() => saveWith(), [saveWith]);
 }
 
 export function useFieldAddress(): FieldAddress {

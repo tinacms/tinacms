@@ -37,6 +37,7 @@ import {
   useSaveAllState,
 } from '../form/form-store';
 import { formatAdminRoute } from './routing';
+import { firstInvalidField } from './first-invalid-field';
 import { saveFailureWords } from './save-failure';
 import { dismissSaveFailedToast } from './document-form';
 import { statusWords } from './status-words';
@@ -53,35 +54,6 @@ const STOPPING_CODES: readonly string[] = [
 ];
 
 const documentName = (formId: FormId) => formId.split('/').at(-1) ?? formId;
-
-// The label of the deepest field the address names. A list index has no label of its own.
-const labelAt = (
-  collection: CollectionSchema,
-  address: string
-): string | undefined => {
-  let level: FieldSchema[] | undefined = collection.fields;
-  let label: string | undefined;
-  for (const segment of address.split('.')) {
-    if (/^\d+$/.test(segment)) continue;
-    const node = level?.find((field) => field.name === segment);
-    if (!node) break;
-    label = node.label ?? node.name;
-    level = fieldsOf(node);
-  }
-  return label;
-};
-
-const firstInvalidField = (
-  formId: FormId,
-  collection: CollectionSchema
-): string => {
-  const form = useFormStore.getState().forms[formId];
-  const [address, messages] =
-    Object.entries(isEdited(form) ? form.errors : {})[0] ?? [];
-  const message = messages?.[0];
-  if (!address || !message) return 'Some fields are not valid';
-  return `${labelAt(collection, address) ?? address}: ${message}`;
-};
 
 const failureOf = (
   cause: unknown,
