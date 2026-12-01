@@ -19,6 +19,10 @@ import {
   useBranchSaveStore,
 } from './branch-save';
 import { useAdminRoute } from './use-admin-route';
+import { useFormBarUnder } from './use-form-bar-under';
+
+// The corner card's width and its right inset.
+const CARD_REACH_PX = 376;
 
 const elapsedWords = (ms: number) => {
   const seconds = Math.max(0, Math.floor(ms / 1000));
@@ -94,6 +98,7 @@ function BranchSaveCard({ record }: { record: BranchSave }) {
   const { save } = useSaveDocument();
   const { navigate } = useAdminRoute();
   const phone = useTier() === 'phone';
+  const overFormBar = useFormBarUnder(CARD_REACH_PX);
   const elapsed = useElapsed(record);
   useHeldCardLifecycle(record);
   const newer = useFormStore((state) => {
@@ -122,6 +127,7 @@ function BranchSaveCard({ record }: { record: BranchSave }) {
   };
   return (
     <SaveProgressCard
+      className={overFormBar ? 'bottom-23' : undefined}
       steps={stepsOf(record)}
       elapsed={elapsed}
       collapsed={record.collapsed ?? phone}

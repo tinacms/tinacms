@@ -71,6 +71,7 @@ import { NoPreview, PreviewSlot } from './preview-slot';
 import { useTier } from '@tinacms/ui/hooks/use-tier';
 import { useUnsavedChangesGuard } from './use-unsaved-changes-guard';
 import { useSaveRunningGuard } from './use-save-running-guard';
+import { useFormBarUnder } from './use-form-bar-under';
 
 // About ten seconds of frames to wait for the document entry of a slow collection.
 const OVERLAY_FOCUS_FRAMES = 600;
@@ -557,49 +558,6 @@ const TOAST_LAYER = { zIndex: 40 };
 // With the on-screen keyboard open the toast would cover the field being typed in.
 const TOAST_HIDDEN = { ...TOAST_LAYER, visibility: 'hidden' } as const;
 
-// The Toaster renders outside the shell, so it reads the form bar from the page.
-function useFormBarUnderToast(): boolean {
-  const [under, setUnder] = useState(false);
-  useEffect(() => {
-    const measure = () => {
-      const bar = document.querySelector('[data-slot=form-bar]');
-      setUnder(
-        bar !== null &&
-          bar.getBoundingClientRect().right >
-            window.innerWidth - TOAST_RIGHT_PX - TOAST_WIDEST_PX
-      );
-    };
-    const observer = new ResizeObserver(measure);
-    // Collapsing the sidebar moves the form bar without resizing it, so the
-    // sidebar's gap is watched too.
-    let watched: (Element | null)[] = [];
-    const watch = () => {
-      const next = [
-        document.querySelector('[data-slot=form-bar]'),
-        document.querySelector('[data-slot=sidebar-gap]'),
-      ];
-      if (next.every((element, index) => element === watched[index])) return;
-      observer.disconnect();
-      watched = next;
-      for (const element of next) {
-        if (element) observer.observe(element);
-      }
-      measure();
-    };
-    watch();
-    // The form bar mounts and unmounts with the open document.
-    const mutations = new MutationObserver(watch);
-    mutations.observe(document.body, { childList: true, subtree: true });
-    window.addEventListener('resize', measure);
-    return () => {
-      observer.disconnect();
-      mutations.disconnect();
-      window.removeEventListener('resize', measure);
-    };
-  }, []);
-  return under;
-}
-
 // Toasts sit above the Save progress card, however tall it is, while it shows.
 function useCardTop(): number | null {
   const [top, setTop] = useState<number | null>(null);
@@ -636,7 +594,7 @@ function useCardTop(): number | null {
 function ShellToaster() {
   const cardTop = useCardTop();
   const keyboardOpen = useKeyboardOpen();
-  const barUnder = useFormBarUnderToast();
+  const barUnder = useFormBarUnder(TOAST_RIGHT_PX + TOAST_WIDEST_PX);
   const offset =
     cardTop !== null
       ? { bottom: `${cardTop + TOAST_GAP_PX}px` }
