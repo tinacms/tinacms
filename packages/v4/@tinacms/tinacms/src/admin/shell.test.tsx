@@ -1308,6 +1308,10 @@ describe('Save to new branch', () => {
   const progressCard = () =>
     screen.queryByRole('region', { name: 'Save progress' });
   const findCard = () => screen.findByRole('region', { name: 'Save progress' });
+  const stepStates = (card: HTMLElement) =>
+    within(card)
+      .getAllByRole('listitem')
+      .map((step) => step.getAttribute('data-state'));
   const openProtectedDialog = async () => {
     const { user, input } = await openHello();
     await user.type(input, '!');
@@ -1918,7 +1922,16 @@ describe('Save to new branch', () => {
     expect(toastShown()).toBeNull();
     failAfterSave = false;
     await user.type(await screen.findByLabelText(/^Title\b/), '?');
+    holdUpdates = true;
     await user.click(within(card).getByRole('button', { name: 'Retry save' }));
+    await waitFor(() =>
+      expect(stepStates(card)).toEqual(['done', 'done', 'running'])
+    );
+    expect(
+      screen.getByRole('button', { name: /^Branch: docs\/hello-edits/ })
+    ).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Saving' })).toBeVisible();
+    await act(async () => releaseUpdate?.());
     await waitFor(() => expect(updates).toHaveLength(1));
     expect(updates[0]?.branch).toBe('docs/hello-edits');
     expect(action).toHaveBeenCalledOnce();
@@ -2008,10 +2021,6 @@ describe('Save to new branch', () => {
         window.location.hash = hash;
         window.dispatchEvent(new PopStateEvent('popstate'));
       });
-    const stepStates = (card: HTMLElement) =>
-      within(card)
-        .getAllByRole('listitem')
-        .map((step) => step.getAttribute('data-state'));
     const holdWrite = () => {
       let finish: () => void = () => {};
       const action = withAction();
@@ -2060,6 +2069,9 @@ describe('Save to new branch', () => {
       expect(write).toHaveTextContent('Save to docs/hello-edits');
       expect(finishOn).toHaveTextContent('Finish on docs/hello-edits');
       expect(stepStates(card)).toEqual(['done', 'running', 'pending']);
+      expect(
+        within(card).queryByRole('button', { name: 'Dismiss' })
+      ).toBeNull();
       expect(within(card).queryByRole('status')).toBeNull();
       expect(card.contains(document.activeElement)).toBe(false);
       expect(screen.getByRole('button', { name: 'Saving' })).toHaveFocus();
@@ -2100,6 +2112,22 @@ describe('Save to new branch', () => {
       expect(
         screen.getByRole('button', { name: /^Branch: docs\/hello-edits/ })
       ).toBeEnabled();
+    });
+
+    it('keeps the dialog’s main action off while another save runs', async () => {
+      const action = withAction();
+      const other = toFormId('content/posts/other.mdx');
+      act(() =>
+        useFormStore.getState().setSavePhase(other, { phase: 'saving' })
+      );
+      const { dialog } = await openProtectedDialog();
+      const main = within(dialog).getByRole('button', { name: 'Save' });
+      expect(main).toBeDisabled();
+      act(() =>
+        useFormStore.getState().setSavePhase(other, { phase: 'saved' })
+      );
+      await waitFor(() => expect(main).toBeEnabled());
+      expect(action).not.toHaveBeenCalled();
     });
 
     it('counts the time and keeps its step while the editor moves to Home and back', async () => {
