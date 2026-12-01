@@ -293,6 +293,7 @@ const causeOf = (
   equal: ReturnType<typeof fieldEqualityFor>
 ): WaitingCause => {
   if (newest.leftover) return 'leftover';
+  if (newest.cause === 'conflict') return 'conflict';
   const same = Object.keys({ ...newest.baseline, ...ingested }).every((name) =>
     equal(toFieldAddress(name), newest.baseline[name], ingested[name])
   );
@@ -676,9 +677,22 @@ export function FormProvider({
         blockOnErrors: () =>
           blockOnFormErrors(formId, view, collection, methods.getValues),
         reseedFields,
+        reset: (values) => {
+          methods.reset(values);
+          advanceSeedKey(formId);
+          dropFieldTargets();
+        },
         resetReveal: () => view.getState().resetReveal(),
       }),
-    [formId, methods, reseedFields, view, collection]
+    [
+      formId,
+      methods,
+      reseedFields,
+      view,
+      collection,
+      advanceSeedKey,
+      dropFieldTargets,
+    ]
   );
   useEffect(() => {
     view.getState().resetReveal();

@@ -37,7 +37,22 @@ const rows: Row[] = [
     long: 'Unsaved changes',
     short: 'Unsaved',
   },
-  { summary: { state: 'saving' }, long: 'Saving…', short: 'Saving…' },
+  {
+    summary: { state: 'saving' },
+    long: 'Saving. You can switch branch and upload when it finishes.',
+    short: 'Saving…',
+  },
+  {
+    summary: { state: 'saving', toNewBranch: true },
+    long: 'Saving to a new branch',
+    short: 'Saving…',
+  },
+  {
+    summary: { state: 'saving' },
+    local: true,
+    long: 'Saving…',
+    short: 'Saving…',
+  },
   {
     summary: { state: 'saving', runIndex: 2, runTotal: 5 },
     long: 'Saving 2 of 5…',

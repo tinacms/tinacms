@@ -12,6 +12,8 @@ export interface FormBindings {
   /** Lists the failing fields in the Errors pane. False when none fail. */
   blockOnErrors: () => boolean;
   reseedFields: () => void;
+  /** Replaces every value with `values`, as a Discard does. */
+  reset: (values: TinaDocument) => void;
   resetReveal: () => void;
 }
 

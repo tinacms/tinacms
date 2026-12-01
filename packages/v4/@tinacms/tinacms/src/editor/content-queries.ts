@@ -24,7 +24,12 @@ import type { FieldSchema, TinaDocument } from '../core/schema/types';
 import { RpcError } from '../rpc/proxy';
 import { type SavedDocument, TinaRuntimeContext } from './context';
 import { isMissingRouteError } from './rpc-errors';
-import { useContentSlice, useRpcClient, useTinaStore } from './hooks';
+import {
+  useContentSlice,
+  useOptionalContentSlice,
+  useRpcClient,
+  useTinaStore,
+} from './hooks';
 
 // The branch is the last element, so `all()` still prefixes every key. A key
 // built without a branch names the default branch.
@@ -288,4 +293,32 @@ export const useSaveDocument = (): DocumentSave => {
 export const useInvalidateContent = (): (() => Promise<void>) => {
   const queryClient = useQueryClient();
   return () => queryClient.invalidateQueries({ queryKey: contentKeys.all() });
+};
+
+/**
+ * Reads a document from the provider again, past the cache, on the current
+ * branch. The fresh entry goes into the cache, so an open document shows it.
+ */
+export const useRereadDocument = (): ((
+  collection: string,
+  path: string
+) => Promise<DocumentEntry | null>) => {
+  const runtime = use(TinaRuntimeContext);
+  const content = useOptionalContentSlice();
+  const queryClient = useQueryClient();
+  return async (collection, path) => {
+    invariant(
+      runtime && content,
+      'reread-document-outside-provider',
+      'useRereadDocument must be used within a TinaProvider with content'
+    );
+    const branch = currentBranchOf(runtime.store.getState());
+    const queryKey = contentKeys.document(collection, path, branch);
+    await queryClient.invalidateQueries({ queryKey, refetchType: 'none' });
+    return queryClient.fetchQuery({
+      queryKey,
+      queryFn: () => content.get(collection, path),
+      staleTime: 0,
+    });
+  };
 };

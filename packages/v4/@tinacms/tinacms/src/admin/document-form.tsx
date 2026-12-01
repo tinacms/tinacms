@@ -60,12 +60,14 @@ import {
 import {
   type FormId,
   useFormErrors,
+  useFormSaveState,
   useFormStore,
   useFormValues,
   useHasNewDocument,
   useIsFormDirty,
   type FormStore,
 } from '../form/form-store';
+import { isConflictError, useTakeSavedVersion } from '../editor/save-conflict';
 import type { TinaDocument } from '../core/schema/types';
 import type { StoredDraft } from '../form/drafts';
 import { DiscardConfirm } from './discard-confirm';
@@ -80,6 +82,14 @@ import { OneViewContext } from './one-view';
 
 const toastOwners = new Map<string, number>();
 const liveRetries = new Map<string, () => void>();
+// The Save gate of each mounted Save button, newest last. Cmd/Ctrl+S presses the newest;
+// a toast's "Save again" saves and puts focus on Save.
+const saveGates = new Map<FormId, { press: () => void; again: () => void }>();
+
+/** Runs the open document's Save, as a press of its Save button does. */
+export function runOpenDocumentSave(): void {
+  [...saveGates.values()].at(-1)?.press();
+}
 const TOAST_REMOUNT_GRACE_MS = 400;
 
 const dismissTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -161,6 +171,27 @@ const isBranchGone = (save: { phase: string; reason?: string } | undefined) =>
   save?.phase === 'failed' && save.reason === 'branch-gone';
 
 const DEFAULT_LABEL = 'Save';
+const SAVING_LABEL = 'Saving';
+// Forms whose Save takes focus back when the save that "Save again" started
+// ends. The form remounts when a save lands, and its active field takes focus.
+// A key or pointer press since then means the editor moved on, so Save does not.
+const focusAfterSave = new Map<FormId, { moved: boolean; stop: () => void }>();
+
+const holdFocusForSave = (formId: FormId) => {
+  focusAfterSave.get(formId)?.stop();
+  const entry = { moved: false, stop: () => {} };
+  const onInput = () => {
+    entry.moved = true;
+  };
+  document.addEventListener('pointerdown', onInput, true);
+  document.addEventListener('keydown', onInput, true);
+  entry.stop = () => {
+    document.removeEventListener('pointerdown', onInput, true);
+    document.removeEventListener('keydown', onInput, true);
+  };
+  focusAfterSave.set(formId, entry);
+};
+let newerShows = 0;
 const NEW_BRANCH_LABEL = 'Save to new branch';
 const SHORT_BRANCH_LABEL = 'Save to branch';
 const shortResolveLabel = (count: number) =>
@@ -181,18 +212,18 @@ function SaveButton() {
   const view = useBranchView();
   const summary = useErrorSummary();
   const phone = useTier() === 'phone';
-  const [pending, setPendingState] = useState(false);
+  const {
+    saving: inFlight,
+    busy,
+    blocked: newBranchElsewhere,
+    newer,
+  } = useFormSaveState(formId);
   const saveAllRunning = useFormStore(
     (state) => state.saveAll.running !== null
   );
-  const setPending = (next: boolean) => {
-    setPendingState(next);
+  const setPending = (next: boolean) =>
     useFormStore.getState().setSavePending(formId, next);
-  };
-  useEffect(
-    () => () => useFormStore.getState().setSavePending(formId, false),
-    [formId]
-  );
+  const takeSavedVersion = useTakeSavedVersion();
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [name, setName] = useState('');
   const [revealed, setRevealed] = useState(false);
@@ -263,6 +294,34 @@ function SaveButton() {
   };
 
   const savePhase = useFormStore((state) => state.saves[formId]);
+  const newerToast = useRef<string | null>(null);
+  useEffect(() => {
+    if (newer && !dirty) useFormStore.getState().clearNewer(formId);
+  }, [newer, dirty, formId]);
+  const showNewer = newer && dirty;
+  useEffect(() => {
+    if (!showNewer) return;
+    newerToast.current = toast({
+      id: `saved-newer:${formId}#${++newerShows}`,
+      tone: 'neutral',
+      title: 'Saved. Changes made while saving aren’t in it.',
+      text: 'Save again to include them.',
+      actionsInline: !narrow,
+      duration: Number.POSITIVE_INFINITY,
+      action: {
+        label: 'Save again',
+        onClick: () => {
+          leaveToaster();
+          saveAgain();
+        },
+      },
+      onEnd: () => useFormStore.getState().clearNewer(formId),
+    }).toString();
+    return () => {
+      if (newerToast.current !== null) toast.dismiss(newerToast.current);
+      newerToast.current = null;
+    };
+  }, [showNewer, formId, narrow]);
   // Discard and a branch switch clear the failure. The toast that named it goes
   // too, and Retry no longer sends the remembered request.
   useEffect(() => {
@@ -329,6 +388,15 @@ function SaveButton() {
         branchName !== undefined && names?.includes(branchName) === true
     );
 
+  // Someone else saved first: the form takes their version, and the editor's
+  // edits wait for Resume. Save stays busy until this ends.
+  const settleConflict = async (cause: unknown): Promise<boolean> => {
+    if (!isConflictError(cause) || !scope) return false;
+    const taken = await takeSavedVersion(scope);
+    if (taken) toast.dismiss(failedToastId);
+    return taken;
+  };
+
   const isBlockingFailure = (cause: unknown): boolean => {
     if (cause instanceof FormValidationError) return true;
     return isServerFieldRefusal(cause);
@@ -353,11 +421,12 @@ function SaveButton() {
     }
     save()
       .then(() => toast.dismiss(failedToastId))
-      .catch((cause) => {
+      .catch(async (cause) => {
         if (isBlockingFailure(cause) && summary.block()) {
           toast.dismiss(failedToastId);
           return;
         }
+        if (await settleConflict(cause)) return;
         showFailure(cause);
         if (isBranchGoneError(cause)) {
           openDialog('deleted', branchName ?? '');
@@ -371,6 +440,7 @@ function SaveButton() {
     const action = view?.saveToNewBranch;
     if (!action || !scope) return;
     await saveWith({
+      toNewBranch: true,
       write: (value) =>
         action({
           ...request,
@@ -380,6 +450,9 @@ function SaveButton() {
         }),
       afterWrite: () => {
         remembered.current = null;
+        // The form, its running save and its drafts move first, so the
+        // switch does not reset them (`setBranch` ignores the same branch).
+        useFormStore.getState().setBranch(request.name, [formId]);
         view.switchTo(request.name);
       },
     });
@@ -389,11 +462,12 @@ function SaveButton() {
     setPending(true);
     sendToNewBranch(request)
       .then(() => toast.dismiss(failedToastId))
-      .catch((cause) => {
+      .catch(async (cause) => {
         if (isBlockingFailure(cause) && summary.block()) {
           toast.dismiss(failedToastId);
           return;
         }
+        if (await settleConflict(cause)) return;
         if (!(cause instanceof AfterSaveHookError)) {
           remembered.current = {
             request,
@@ -440,7 +514,13 @@ function SaveButton() {
   };
 
   const run = useEffectEvent(() => {
-    if (dialog || pending || useFormStore.getState().saveAll.running) return;
+    const live = useFormStore.getState();
+    const running =
+      live.savePending[formId] === true ||
+      live.saves[formId]?.phase === 'saving';
+    if (dialog || running || newBranchElsewhere || live.saveAll.running) {
+      return;
+    }
     if (remembered.current && view?.saveToNewBranch) {
       const { request, failure } = remembered.current;
       const startedOn = branchName;
@@ -485,6 +565,39 @@ function SaveButton() {
     saveHere();
   });
 
+  // Sonner puts focus back once it leaves the toasts, so Save takes it a turn
+  // later. The form can remount when the save lands, so Save takes it again then.
+  const saveAgain = useEffectEvent(() => {
+    holdFocusForSave(formId);
+    run();
+    setTimeout(() => saveButton.current?.focus());
+  });
+  useEffect(() => {
+    const held = focusAfterSave.get(formId);
+    if (inFlight || !held) return;
+    focusAfterSave.delete(formId);
+    held.stop();
+    if (!held.moved) saveButton.current?.focus();
+  }, [inFlight, formId]);
+
+  const { blocked } = summary;
+  const enabled =
+    !saveAllRunning && !newBranchElsewhere && (blocked || dirty || busy);
+  // Cmd/Ctrl+S does what a press of Save does now.
+  const press = useEffectEvent(() => {
+    if (!enabled) return;
+    if (blocked && !inFlight) summary.resolve();
+    else run();
+  });
+  useEffect(() => {
+    const gate = { press: () => press(), again: () => saveAgain() };
+    saveGates.delete(formId);
+    saveGates.set(formId, gate);
+    return () => {
+      if (saveGates.get(formId) === gate) saveGates.delete(formId);
+    };
+  }, [formId]);
+
   const confirm = (typed: string) => {
     if (!dialog) return;
     const chosen = typed.trim();
@@ -498,7 +611,6 @@ function SaveButton() {
     saveFromDeleted({ name: chosen, from: undefined });
   };
 
-  const { blocked } = summary;
   return (
     <>
       <Button
@@ -506,23 +618,26 @@ function SaveButton() {
         variant='primary'
         type='button'
         className='phone:min-w-0 phone:flex-1 phone:truncate min-w-41 shrink-0'
-        disabled={saveAllRunning || !(blocked || dirty || pending)}
-        busy={pending}
+        disabled={!enabled}
+        busy={busy}
         data-resolve=''
-        icon={blocked ? 'error' : undefined}
-        aria-expanded={blocked ? summary.paneOpen : undefined}
-        aria-controls={blocked ? 'error-pane' : undefined}
-        onClick={blocked ? summary.resolve : run}
+        aria-keyshortcuts='Meta+S Control+S'
+        icon={blocked && !inFlight ? 'error' : undefined}
+        aria-expanded={blocked && !inFlight ? summary.paneOpen : undefined}
+        aria-controls={blocked && !inFlight ? 'error-pane' : undefined}
+        onClick={blocked && !inFlight ? summary.resolve : run}
       >
-        {blocked
-          ? phone
-            ? shortResolveLabel(summary.count)
-            : tinaResolveLabel(summary.count)
-          : isProtected
+        {inFlight
+          ? SAVING_LABEL
+          : blocked
             ? phone
-              ? SHORT_BRANCH_LABEL
-              : NEW_BRANCH_LABEL
-            : DEFAULT_LABEL}
+              ? shortResolveLabel(summary.count)
+              : tinaResolveLabel(summary.count)
+            : isProtected
+              ? phone
+                ? SHORT_BRANCH_LABEL
+                : NEW_BRANCH_LABEL
+              : DEFAULT_LABEL}
       </Button>
       <SaveToBranchDialog
         open={dialog !== null}
@@ -564,6 +679,7 @@ function FormBar() {
   const values = useFormValues(formId);
   const scope = use(FormScopeContext);
   const isNewDocument = useHasNewDocument(formId);
+  const { saving } = useFormSaveState(formId);
   const [confirming, setConfirming] = useState(false);
   // Read when the confirm opens, so typing in the title does not change it.
   const [documentName, setDocumentName] = useState('');
@@ -617,7 +733,8 @@ function FormBar() {
         >
           <DropdownMenuItem
             variant='destructive'
-            disabled={!dirty}
+            disabled={!dirty || saving}
+            hint={saving ? 'Saving' : undefined}
             onClick={() => {
               setDocumentName(documentTitle(values, scope?.path ?? ''));
               setConfirming(true);
@@ -632,7 +749,11 @@ function FormBar() {
       <DiscardConfirm
         open={confirming}
         onOpenChange={setConfirming}
-        onConfirm={discard}
+        onConfirm={() => {
+          if (useFormStore.getState().saves[formId]?.phase !== 'saving') {
+            discard();
+          }
+        }}
         returnFocusTo={menuButton}
         isNewDocument={isNewDocument}
         title={`Discard unsaved edits to “${documentName}”?`}
@@ -644,6 +765,8 @@ function FormBar() {
 const RESUME_TEXT = {
   kept: 'Kept in this browser since your last visit.',
   changed: 'The document changed since. Resume puts your edits on top.',
+  conflict:
+    'Someone else saved first. Resume puts your changes on top of theirs.',
 } as const;
 
 const documentTitle = (values: TinaDocument | undefined, path: string) => {
@@ -651,6 +774,24 @@ const documentTitle = (values: TinaDocument | undefined, path: string) => {
   if (typeof named === 'string' && named.trim() !== '') return named;
   return path.split('/').at(-1) ?? path;
 };
+
+// After Resume of edits set aside by a conflict: they sit on top of the saved version, unsaved.
+const showResumed = (formId: FormId, narrow: boolean) =>
+  toast({
+    id: `resumed:${formId}`,
+    tone: 'neutral',
+    title: 'Your changes are back on top of the saved version.',
+    text: 'Save again to add them.',
+    actionsInline: !narrow,
+    action: {
+      label: 'Save again',
+      onClick: () => {
+        leaveToaster();
+        toast.dismiss(`resumed:${formId}`);
+        saveGates.get(formId)?.again();
+      },
+    },
+  });
 
 // The prompt is a bottom-right toast, so the form stays editable behind it. One
 // toast per document: its id holds the path, and leaving the document removes it
@@ -674,6 +815,7 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
     // Sonner returns focus to its toast; the new form column must find focus on `body`.
     leaveToaster();
     stale?.resume();
+    if (cause === 'conflict') showResumed(scope.formId, narrow);
   });
   // The picker closes with the discard. The toast's Discard button goes away with the copies,
   // so focus returns to the picker's opener, else to the form's scroll region.

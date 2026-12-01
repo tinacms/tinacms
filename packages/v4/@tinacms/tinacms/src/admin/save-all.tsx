@@ -15,6 +15,7 @@ import { useBranchView } from '../editor/branch';
 import { TinaRuntimeContext } from '../editor/context';
 import { useSaveDocument } from '../editor/content-queries';
 import { readFormBindings } from '../editor/form-bindings';
+import { isConflictError, useTakeSavedVersion } from '../editor/save-conflict';
 import {
   AfterSaveHookError,
   FormValidationError,
@@ -126,6 +127,7 @@ const failureOf = (
 function useSaveAllRun(): () => Promise<string> {
   const runtime = use(TinaRuntimeContext);
   const { save } = useSaveDocument();
+  const takeSavedVersion = useTakeSavedVersion();
   const branch = useBranchView();
   return async () => {
     if (!runtime) return '';
@@ -186,6 +188,16 @@ function useSaveAllRun(): () => Promise<string> {
           dismissSaveFailedToast(formId);
           continue;
         } catch (cause) {
+          if (
+            isConflictError(cause) &&
+            (await takeSavedVersion({ formId, path: formId, collection }))
+          ) {
+            record(formId, {
+              status: 'not-saved',
+              words: saveFailureWords(cause).title,
+            });
+            continue;
+          }
           outcome = failureOf(cause, stage, formId, collection);
           if (outcome.result.status === 'saved-with-warning') {
             dismissSaveFailedToast(formId);

@@ -26,7 +26,9 @@ export function statusWords(summary: SaveSummary, local: boolean): string {
       if (summary.runIndex !== undefined) {
         return `Saving ${summary.runIndex} of ${summary.runTotal}…`;
       }
-      return 'Saving…';
+      if (local) return 'Saving…';
+      if (summary.toNewBranch) return 'Saving to a new branch';
+      return 'Saving. You can switch branch and upload when it finishes.';
     case 'saved':
       if (summary.runSaved) {
         return savedWords(summary.runSaved, summary.runWarnings);

@@ -18,6 +18,8 @@ export interface StoredDraft {
   readonly leftover?: boolean;
   /** Marks a document that has no file yet. A draft stored before this marker reads as not new. */
   readonly new?: true;
+  /** Marks a copy set aside because someone else saved the document first. */
+  readonly cause?: 'conflict';
 }
 
 // A draft belongs to the branch it was typed on. The default branch has no
@@ -62,6 +64,7 @@ const asDraft = (entry: unknown): StoredDraft | undefined => {
     baseline: entry.baseline,
     ...(entry.leftover === true ? { leftover: true } : {}),
     ...(entry.new === true ? { new: true } : {}),
+    ...(entry.cause === 'conflict' ? { cause: 'conflict' } : {}),
   };
 };
 
@@ -234,4 +237,42 @@ export const moveDrafts = (
   const copies = [...keptWaiting, ...waiting, ...aside];
   if (copies.length > 0) writeWaitingDrafts(to, copies, userId, branch);
   removeAllDrafts(from, userId, branch);
+};
+
+const removeQuietly = (remove: () => void): StoreResult => {
+  try {
+    remove();
+    return 'ok';
+  } catch (cause) {
+    console.warn('[tinacms] could not remove the draft:', cause);
+    return 'failed';
+  }
+};
+
+/**
+ * Moves a form's live and waiting copies from one branch's keys to another's.
+ * The old keys keep the copies until every write under the new keys is
+ * confirmed. A remove that throws leaves a copy under the old keys, and never
+ * throws on.
+ */
+export const moveDraftsToBranch = (
+  formId: FormId,
+  userId: DraftUserScope,
+  from: string | undefined,
+  to: string | undefined
+): StoreResult => {
+  if (userId === null || from === to) return 'off';
+  const live = readDraft(formId, userId, from);
+  const waiting = readWaitingDrafts(formId, userId, from);
+  if (!live && waiting.length === 0) return 'ok';
+  const results = [
+    live ? writeDraft(formId, live, userId, to) : 'ok',
+    waiting.length > 0 ? writeWaitingDrafts(formId, waiting, userId, to) : 'ok',
+  ];
+  if (results.includes('failed')) {
+    removeQuietly(() => removeAllDrafts(formId, userId, to));
+    return 'failed';
+  }
+  removeQuietly(() => removeAllDrafts(formId, userId, from));
+  return results.includes('off') ? 'off' : 'ok';
 };

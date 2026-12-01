@@ -3217,7 +3217,7 @@ describe('uploading: New files', () => {
 });
 
 describe('uploading: while a save runs', () => {
-  const SAVING = 'Saving. You can upload once it finishes.';
+  const SAVING = 'Saving. You can upload when it finishes.';
 
   it('turns Upload off with the reason in words, and turns a drop away with the same words', async () => {
     renderPane();

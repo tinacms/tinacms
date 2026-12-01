@@ -606,6 +606,30 @@ describe('Save All guards', () => {
     );
   });
 
+  it('sets a document aside for Resume when someone else saved it first, and saves the rest', async () => {
+    failWrite.set(POST, new ContentError('conflict'));
+    const user = userEvent.setup();
+    await editSlugs(user, [POST, POST_B]);
+    files[POST] = { title: 'Hello', slug: 'their-slug' };
+    await user.click(saveAll());
+    await waitFor(() =>
+      expect(writes.map(({ path }) => path)).toEqual([POST_B])
+    );
+    expect(
+      within(await openResults(user)).getAllByRole('listitem')[0]
+    ).toHaveTextContent(
+      "Not saved: Couldn't save. Someone else saved this document first."
+    );
+    await user.keyboard('{Escape}');
+    await goTo('post', POST);
+    expect(
+      await screen.findByText(
+        'Someone else saved first. Resume puts your changes on top of theirs.'
+      )
+    ).toBeVisible();
+    expect(await screen.findByLabelText(/^Slug\b/)).toHaveValue('their-slug');
+  });
+
   it('writes a file deleted from the local disk, as Save Document does', async () => {
     const user = userEvent.setup();
     await editSlugs(user, [POST, POST_B]);
@@ -1159,7 +1183,11 @@ describe('Save All and the branch switcher', () => {
     await user.type(await screen.findByLabelText(/^Slug\b/), '!');
     await user.click(screen.getByRole('button', { name: /^Save$/ }));
     await waitFor(() => expect(held.has(POST)).toBe(true));
-    expect(within(statusBar()).getByText('Saving…')).toBeVisible();
+    expect(
+      within(statusBar()).getByText(
+        'Saving. You can switch branch and upload when it finishes.'
+      )
+    ).toBeVisible();
     expect(branch()).toBeDisabled();
     await release(POST);
     await waitFor(() => expect(branch()).toBeEnabled());
