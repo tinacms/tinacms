@@ -4845,6 +4845,9 @@ describe('saving state transitions', () => {
       await waitFor(() => expect(updates).toHaveLength(2));
       await act(() => new Promise((resolve) => setTimeout(resolve, 600)));
       expect(saveButton()).not.toHaveFocus();
+      await act(() => new Promise((resolve) => setTimeout(resolve, 1200)));
+      expect(saveButton()).toBeDisabled();
+      expect(saveButton()).not.toHaveAttribute('aria-disabled');
     });
 
     it('keeps the note when Save again starts nothing', async () => {

@@ -314,11 +314,15 @@ export const useRereadDocument = (): ((
       'useRereadDocument must be used within a TinaProvider with content'
     );
     const branch = currentBranchOf(runtime.store.getState());
+    const queryKey = contentKeys.document(collection, path, branch);
     const entry = await content.get(collection, path);
-    queryClient.setQueryData(
-      contentKeys.document(collection, path, branch),
-      entry
-    );
+    // An older read still running would land after this one. It is left to end,
+    // not cancelled, because other callers (the preview) wait on it too.
+    const running = queryClient.getQueryCache().find({ queryKey, exact: true });
+    if (running?.state.fetchStatus === 'fetching') {
+      await running.promise?.catch(() => undefined);
+    }
+    queryClient.setQueryData(queryKey, entry);
     return entry;
   };
 };

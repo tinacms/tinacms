@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createStore } from 'zustand';
@@ -16,6 +16,7 @@ import {
   contentKeys,
   useCollectionDocuments,
   useDocument,
+  useRereadDocument,
   useSaveDocument,
 } from './content-queries';
 import { type TinaRuntime, TinaRuntimeContext } from './context';
@@ -623,5 +624,73 @@ describe('useSaveDocument on a collection with a custom validator', () => {
       result.current.save({ collection: 'top', path: 'p.mdx', value: {} })
     ).rejects.toMatchObject({ code: 'server-route-missing' });
     expect(provider.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('useRereadDocument', () => {
+  it('keeps the re-read when an older read of the document lands after it', async () => {
+    let endOld: (entry: DocumentEntry) => void = () => {};
+    const theirs = {
+      path: 'content/posts/hello.mdx',
+      document: { title: 'Theirs' },
+    };
+    const get = vi
+      .fn<ContentProvider['get']>()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            endOld = resolve;
+          })
+      )
+      .mockResolvedValueOnce(theirs);
+    const { wrapper, queryClient } = renderWithContent(stubProvider({ get }));
+    renderHook(() => useDocument('post', 'content/posts/hello.mdx'), {
+      wrapper,
+    });
+    const { result } = renderHook(() => useRereadDocument(), { wrapper });
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+    const reread = result.current('post', 'content/posts/hello.mdx');
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      endOld(ENTRIES[0] as DocumentEntry);
+      await reread;
+    });
+    expect(
+      queryClient.getQueryData(
+        contentKeys.document('post', 'content/posts/hello.mdx')
+      )
+    ).toEqual(theirs);
+  });
+
+  it('leaves another caller’s read of the document to finish', async () => {
+    let endOld: (entry: DocumentEntry) => void = () => {};
+    const theirs = {
+      path: 'content/posts/hello.mdx',
+      document: { title: 'Theirs' },
+    };
+    const get = vi
+      .fn<ContentProvider['get']>()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            endOld = resolve;
+          })
+      )
+      .mockResolvedValueOnce(theirs);
+    const { wrapper, queryClient } = renderWithContent(stubProvider({ get }));
+    const key = contentKeys.document('post', 'content/posts/hello.mdx');
+    const other = queryClient.fetchQuery({
+      queryKey: key,
+      queryFn: () => get('post', 'content/posts/hello.mdx'),
+    });
+    const { result } = renderHook(() => useRereadDocument(), { wrapper });
+    const reread = result.current('post', 'content/posts/hello.mdx');
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    endOld(ENTRIES[0] as DocumentEntry);
+    await expect(other).resolves.toEqual(ENTRIES[0]);
+    await act(async () => {
+      await reread;
+    });
+    expect(queryClient.getQueryData(key)).toEqual(theirs);
   });
 });

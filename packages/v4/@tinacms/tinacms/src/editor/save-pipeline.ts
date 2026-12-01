@@ -46,11 +46,8 @@ interface Adopted {
   values: FormValues;
 }
 
-// The stored document becomes the baseline, and every field takes the stored
-// value unless the editor changed it while the save ran. An edit shows as a
-// change in the store's mirror since the save sent (`mirrored`). The mirror is
-// compared only with itself: it holds an untouched object or list field as read
-// from the file, where the form's own values (`submitted`) can hold another shape.
+// The mirror is compared only with its own snapshot (`mirrored`): it keeps an
+// untouched object or list field in the file's shape, which `submitted` does not.
 const adoptSavedValues = (
   formId: FormId,
   submitted: FormValues,
