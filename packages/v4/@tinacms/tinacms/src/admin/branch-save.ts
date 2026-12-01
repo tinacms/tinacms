@@ -147,10 +147,10 @@ const endBlocked = (
   const collection = runtime.schema.collections.find(
     ({ name }) => name === record.collection
   );
-  const text =
-    cause instanceof FormValidationError && collection
-      ? `Couldn't save. ${firstInvalidField(record.formId, collection)}`
-      : saveFailureWords(cause).title;
+  let text = saveFailureWords(cause).title;
+  if (cause instanceof FormValidationError && collection) {
+    text = `Couldn't save. ${firstInvalidField(record.formId, collection)}`;
+  }
   console.error('[tinacms] Save blocked:', cause);
   patch(record.run, {
     state: 'failed',
