@@ -740,4 +740,27 @@ describe('useRereadDocument', () => {
     onlineManager.setOnline(true);
     await paused;
   });
+
+  it('keeps a newer read that starts during the re-read and lands first', async () => {
+    const path = 'content/posts/hello.mdx';
+    const newest = { path, document: { title: 'Newest' } };
+    let endGet: (entry: DocumentEntry) => void = () => {};
+    const get = vi.fn<ContentProvider['get']>().mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          endGet = resolve;
+        })
+    );
+    const { wrapper, queryClient } = renderWithContent(stubProvider({ get }));
+    const key = contentKeys.document('post', path);
+    const { result } = renderHook(() => useRereadDocument(), { wrapper });
+    const reread = result.current('post', path);
+    await queryClient.fetchQuery({
+      queryKey: key,
+      queryFn: async () => newest,
+    });
+    await act(async () => endGet(ENTRIES[0] as DocumentEntry));
+    await expect(reread).resolves.toEqual(newest);
+    expect(queryClient.getQueryData(key)).toEqual(newest);
+  });
 });
