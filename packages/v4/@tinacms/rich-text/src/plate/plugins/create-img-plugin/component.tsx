@@ -10,8 +10,7 @@ import { AnchorBar, anchorLook, useAnchorCard } from '../anchors/anchor-ui';
 
 const textOf = (value: unknown) => (typeof value === 'string' ? value : '');
 
-/** The last segment of the path, without a query or a hash. */
-export const fileNameOf = (url: string) =>
+const fileNameOf = (url: string) =>
   url.split(/[?#]/)[0].split('/').filter(Boolean).at(-1) ?? '';
 
 const Thumbnail = ({ url }: { url: string }) => {
@@ -28,7 +27,6 @@ const Thumbnail = ({ url }: { url: string }) => {
   return <img src={url} alt='' className='size-full object-cover' />;
 };
 
-/** A picture as a card with its image, caption and file name. */
 export const PictureElement = ({
   attributes,
   children,
@@ -43,7 +41,7 @@ export const PictureElement = ({
   const shownName = fileName || 'No image';
 
   return (
-    <span {...attributes} className='block'>
+    <span {...attributes} data-slot='picture-node' className='block'>
       {children}
       <span contentEditable={false} className='relative my-2 block select-none'>
         <button

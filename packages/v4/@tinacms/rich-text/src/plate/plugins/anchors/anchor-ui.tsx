@@ -43,12 +43,7 @@ export const anchorLook = ({
     readOnly && 'focus-visible:shadow-focus-ring outline-none'
   );
 
-/**
- * The gestures of a card (ADR-009 §5 anchors). A click or tap selects an
- * unselected card and a second one opens it. A tap does not focus the
- * editor, so the on-screen keyboard stays down. A read-only card opens on
- * the first click, and a disabled card does nothing.
- */
+// A tap does not focus the editor, so the on-screen keyboard stays down.
 export const useAnchorCard = (element: TElement, canOpen: boolean) => {
   const editor = useEditorRef();
   const readOnly = useReadOnly();
@@ -113,12 +108,7 @@ export const useAnchorCard = (element: TElement, canOpen: boolean) => {
   };
 };
 
-/**
- * The bar over a selected card: Edit and Remove. It stays inside the field
- * and the visible area, follows the card when the text scrolls, and hides
- * when the card leaves the view. Escape returns focus to the editor with
- * the card still selected.
- */
+// Escape returns focus to the editor with the card still selected.
 export const AnchorBar = ({
   card,
   label,

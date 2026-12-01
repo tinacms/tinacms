@@ -196,11 +196,18 @@ describe('selecting and opening', () => {
     await waitFor(() => expect(bar()).toBeNull());
   });
 
-  it('selects the anchor named by returnTo when it mounts', async () => {
+  it('selects the anchor named by returnTo when it mounts, and scrolls it into view', async () => {
+    const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView');
     renderAnchorEditor({ value: blockValue, returnTo: 'anchor-0' });
     expect(
       await screen.findByRole('toolbar', { name: 'Banner' })
     ).toBeInTheDocument();
+    expect(
+      scrolled.mock.contexts.some((element) =>
+        (element as Element).contains(card(/^Banner embed/))
+      )
+    ).toBe(true);
+    scrolled.mockRestore();
   });
 });
 
@@ -244,6 +251,33 @@ describe('keys on a selected card', () => {
       await user.keyboard(key);
       await waitFor(() => expect(anchorNodesOf(latest())).toHaveLength(0));
       expect(latest()['anchor-0']).toEqual({ heading: 'Hello' });
+    }
+  );
+
+  it.each([
+    ['{Backspace}', 'at the start of the paragraph after it', 'start'],
+    ['{Delete}', 'at the end of the paragraph before it', 'end'],
+  ] as const)(
+    'selects the card on %s %s, and removes it on the next press',
+    async (key, _where, edge) => {
+      const user = userEvent.setup();
+      const { latest, editor } = renderAnchorEditor({ value: blockValue });
+      const path = edge === 'start' ? [2] : [0];
+      act(() => {
+        editor().tf.focus();
+        editor().tf.select(
+          edge === 'start' ? editor().api.start(path) : editor().api.end(path)
+        );
+      });
+
+      await user.keyboard(key);
+      expect(
+        await screen.findByRole('toolbar', { name: 'Banner' })
+      ).toBeInTheDocument();
+      expect(anchorNodesOf(latest())).toHaveLength(1);
+
+      await user.keyboard(key);
+      await waitFor(() => expect(anchorNodesOf(latest())).toHaveLength(0));
     }
   );
 

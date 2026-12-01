@@ -1,5 +1,6 @@
 import {
   type Descendant,
+  type Path,
   PathApi,
   RangeApi,
   type TElement,
@@ -59,22 +60,26 @@ const mapAnchors = (
   });
 
 // A field writes an embed through its own template, so an embed of a template
-// the field lacks cannot be saved there. A paste leaves it out.
+// the field lacks cannot be saved there. A paste leaves it out, unless it came
+// from this editor: an unknown embed already in the file keeps its props.
 const withoutForeignEmbeds = (
   nodes: Descendant[],
-  templates: readonly { name: string }[]
+  templates: readonly { name: string }[],
+  instanceId: string
 ): Descendant[] =>
   nodes.flatMap((node): Descendant[] => {
     const kind = anchorKindOf(node);
+    const origin = (node as { [ORIGIN]?: unknown })[ORIGIN];
     if (
       kind?.kind === 'embed' &&
-      !templates.some((template) => template.name === kind.template)
+      !templates.some((template) => template.name === kind.template) &&
+      !(isOrigin(origin) && origin.editor === instanceId)
     ) {
       return [];
     }
     if (isAnchorNode(node) || !('children' in node)) return [node];
     if (!Array.isArray(node.children)) return [node];
-    const children = withoutForeignEmbeds(node.children, templates);
+    const children = withoutForeignEmbeds(node.children, templates, instanceId);
     return [
       {
         ...node,
@@ -100,10 +105,13 @@ const handled = (event: React.KeyboardEvent) => {
   return true;
 };
 
-/** Arrow Up or Down from the edge of a block onto a block embed selects it. */
-const arrowOntoAnchor = (editor: PlateEditor, event: React.KeyboardEvent) => {
-  const down = plainKey(event, 'ArrowDown');
-  const up = plainKey(event, 'ArrowUp');
+/**
+ * Arrow Up or Down, or Backspace or Delete, from the edge of a block onto a
+ * block embed selects it. A second Backspace or Delete then removes it.
+ */
+const keyOntoAnchor = (editor: PlateEditor, event: React.KeyboardEvent) => {
+  const down = plainKey(event, 'ArrowDown') || plainKey(event, 'Delete');
+  const up = plainKey(event, 'ArrowUp') || plainKey(event, 'Backspace');
   if ((!down && !up) || !editor.selection || !editor.api.isCollapsed()) {
     return false;
   }
@@ -144,10 +152,26 @@ const adoptDomCaret = (editor: PlateEditor) => {
   editor.tf.select(range);
 };
 
+// Between two block cards there is no text, so the caret gets a new paragraph.
+const caretAfter = (editor: PlateEditor, path: Path) => {
+  const after = editor.api.after(path);
+  if (
+    after &&
+    !editor.api.above({ at: after, match: (node) => isAnchorNode(node) })
+  ) {
+    editor.tf.select(after);
+    return;
+  }
+  editor.tf.insertNodes(
+    { type: 'p', children: [{ text: '' }] },
+    { at: PathApi.next(path), select: true }
+  );
+};
+
 const onAnchorKeyDown = (editor: PlateEditor, event: React.KeyboardEvent) => {
   if (selectedAnchor(editor)) adoptDomCaret(editor);
   const selected = selectedAnchor(editor);
-  if (!selected) return arrowOntoAnchor(editor, event);
+  if (!selected) return keyOntoAnchor(editor, event);
   const [node, path] = selected;
   const block = isBlockAnchor(editor, node);
 
@@ -191,14 +215,9 @@ const onAnchorKeyDown = (editor: PlateEditor, event: React.KeyboardEvent) => {
 };
 
 /**
- * Keeps one key per anchor (ADR-009 §5). In the same operation batch as an
- * insert or a paste, it gives a fresh key to an anchor with no key or with
- * a key that another anchor uses, so one Undo removes the insert and Redo
- * brings back the same key. Data a node carries moves into the editor's
- * carried map in the same step, so the host's entry is the only copy.
- *
- * Every key reaches this editor through its own key handling, so keys in
- * another field or on a card's bar never act on a card.
+ * Keeps one key per anchor (ADR-009 §5). Keys are minted in the same
+ * operation batch as the insert or paste, so one Undo removes it and Redo
+ * brings back the same key.
  */
 export const AnchorPlugin = createPlatePlugin({
   key: 'anchors',
@@ -231,7 +250,8 @@ export const AnchorPlugin = createPlatePlugin({
         const kept = new Set<string>();
         const allowed = withoutForeignEmbeds(
           fragment,
-          state.host.templates ?? []
+          state.host.templates ?? [],
+          state.instanceId
         );
         if (allowed.length === 0) return;
         const pasted = mapAnchors(allowed, (node) => {
@@ -255,6 +275,9 @@ export const AnchorPlugin = createPlatePlugin({
           };
         });
         insertFragment(pasted, options);
+        // The caret goes after a pasted card, so a second paste adds a copy.
+        const landed = selectedAnchor(editor);
+        if (landed) caretAfter(editor, landed[1]);
       },
       normalizeNode(entry) {
         const [node, path] = entry;

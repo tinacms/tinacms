@@ -40,7 +40,8 @@ export function InsertMenu({
   const editor = useEditorRef();
   const { open, onOpenChange } = useOpenState();
   const savedSelection = React.useRef<TRange | null>(null);
-  const closeFocus = useMenuCloseFocus();
+  const pickerOpened = React.useRef(false);
+  const closeFocus = useMenuCloseFocus(pickerOpened);
   const { isBlocked } = useToolBlocked();
   const [filterText, setFilterText] = React.useState('');
 
@@ -110,6 +111,7 @@ export function InsertMenu({
                   disabled={!requestImage || isBlocked(key)}
                   onSelect={() => {
                     const at = savedSelection.current;
+                    pickerOpened.current = true;
                     requestImage?.((url) => insertPicture(editor, url, at));
                   }}
                 >

@@ -27,7 +27,6 @@ export const PICTURE_TYPE = 'img';
 /** The node property that holds an anchor's key. It is not the editor's per-node `id`. */
 export const ANCHOR_KEY = 'anchor';
 
-/** The data an anchor holds in its entry. */
 export type AnchorData = Record<string, unknown>;
 
 export type AnchorKind =
@@ -71,7 +70,6 @@ export const carriedDataOf = (node: RichTextNode): AnchorData | undefined => {
   return Object.fromEntries(carried.map((name) => [name, node[name]]));
 };
 
-/** The node without the data it carries. */
 export const withoutCarriedData = (node: RichTextNode): RichTextNode => {
   const kind = anchorKindOf(node);
   if (!kind) return node;
@@ -82,10 +80,12 @@ export const withoutCarriedData = (node: RichTextNode): RichTextNode => {
   ) as RichTextNode;
 };
 
-// A field the editor never filled holds `undefined`, and a cleared one `null`.
-// Neither belongs in the file.
+// A field the editor never filled holds `undefined`, and a cleared one `null`
+// or `''`. None belongs in the file.
 const withoutEmpty = (data: AnchorData): AnchorData =>
-  Object.fromEntries(Object.entries(data).filter(([, value]) => value != null));
+  Object.fromEntries(
+    Object.entries(data).filter(([, value]) => value != null && value !== '')
+  );
 
 /** The node with `data` folded back in, and no anchor key. */
 export const withCarriedData = (

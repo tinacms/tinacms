@@ -43,7 +43,6 @@ export const isAnchorNode = (node: unknown): node is RichTextNode =>
 
 type AnchorEntry = [node: RichTextNode, path: Path];
 
-/** Every anchor in the tree, in document order. */
 export const anchorsIn = (
   nodes: readonly Descendant[] | readonly RichTextNode[],
   parent: Path = []

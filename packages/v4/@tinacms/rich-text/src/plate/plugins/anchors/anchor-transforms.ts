@@ -57,24 +57,25 @@ export const removeAnchor = (
   if (point) editor.tf.select(point);
 };
 
-/** Selects the anchor at `path`, so it shows its bar. */
 export const selectAnchor = (editor: PlateEditor, path: Path) => {
   editor.tf.select(editor.api.start(path));
 };
 
-/** Selects the anchor whose level the form just left, and focuses the editor. */
 export const returnToAnchor = (editor: PlateEditor, key: string) => {
   const path = findAnchorPath(editor, key);
   if (!path) return;
   focusEditor(editor);
   selectAnchor(editor, path);
+  const card = editor.api.toDOMNode(editor.api.node(path)?.[0] as TElement);
+  card?.scrollIntoView({ block: 'nearest' });
 };
 
 /**
  * Inserts a picture at `at`, the selection saved when Insert opened. Inside a
- * line it goes at the caret, and replaces a selected range. On a block that
- * holds no text (a block embed, a rule), or with no selection, it goes in a
- * new paragraph after that block. The picture is then selected.
+ * line it goes at the caret, and replaces a selected range. At the end of a
+ * paragraph, on a block that holds no text (a block embed, a rule), or with no
+ * selection, it goes in a new paragraph after that block. The picture is then
+ * selected.
  */
 export const insertPicture = (
   editor: PlateEditor,
@@ -98,7 +99,13 @@ export const insertPicture = (
   const picture = { type: PICTURE_TYPE, url, children: [{ text: '' }] };
   const block = editor.selection ? editor.api.block() : undefined;
 
-  if (block && !editor.api.isVoid(block[0])) {
+  const atLineEnd =
+    block !== undefined &&
+    block[0].type === 'p' &&
+    editor.api.string(block[1]) !== '' &&
+    editor.selection !== null &&
+    editor.api.isEnd(editor.selection.focus, block[1]);
+  if (block && !editor.api.isVoid(block[0]) && !atLineEnd) {
     editor.tf.insertNodes(picture, { select: true });
     return;
   }

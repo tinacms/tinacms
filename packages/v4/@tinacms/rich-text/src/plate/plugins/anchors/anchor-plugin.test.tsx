@@ -4,7 +4,9 @@ import type { Descendant } from '@udecode/plate';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   anchorNodesOf,
+  blockEmbed,
   blockValue,
+  inlineValue,
   paragraph,
   renderAnchorEditor,
   stubEditorDom,
@@ -73,6 +75,58 @@ describe('minting keys', () => {
     expect(keysOf(latest())).toEqual(['anchor-0', 'anchor-9']);
   });
 
+  describe('with a card selected', () => {
+    const insertFromMenu = async (name: string) => {
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: 'Insert' }));
+      await user.click(await screen.findByRole('menuitem', { name }));
+    };
+
+    it('adds a block template as a new card after the selected card', async () => {
+      const { latest } = renderAnchorEditor({ value: blockValue });
+      await selectCard();
+      await insertFromMenu('Banner');
+
+      await waitFor(() => expect(keysOf(latest())).toHaveLength(2));
+      expect(latest().children[1]).toMatchObject({
+        name: 'Banner',
+        [ANCHOR_KEY]: 'anchor-0',
+      });
+      expect(latest().children[2]).toMatchObject({ type: EMBED_BLOCK_TYPE });
+      expect(latest()['anchor-0']).toEqual({ heading: 'Hello' });
+    });
+
+    it('adds an inline template in a new paragraph after the selected card', async () => {
+      const { latest } = renderAnchorEditor({ value: blockValue });
+      await selectCard();
+      await insertFromMenu('Call to action');
+
+      await waitFor(() => expect(keysOf(latest())).toHaveLength(2));
+      expect(latest().children[1]).toMatchObject({
+        name: 'Banner',
+        [ANCHOR_KEY]: 'anchor-0',
+      });
+      expect(latest().children[2]).toMatchObject({ type: 'p' });
+      expect(
+        anchorNodesOf({ ...latest(), children: [latest().children[2]] })
+      ).toMatchObject([{ type: EMBED_INLINE_TYPE, name: 'Cta' }]);
+    });
+
+    it('adds a template after a selected chip and keeps the chip', async () => {
+      const user = userEvent.setup();
+      const { latest } = renderAnchorEditor({ value: inlineValue });
+      await user.click(
+        screen.getByRole('button', { name: /^Call to action embed/ })
+      );
+      await screen.findByRole('toolbar', { name: 'Call to action' });
+      await insertFromMenu('Call to action');
+
+      await waitFor(() => expect(keysOf(latest())).toHaveLength(2));
+      expect(keysOf(latest())[0]).toBe('anchor-0');
+      expect(latest()['anchor-0']).toEqual({ heading: 'Sign up' });
+    });
+  });
+
   it('reports no change for a click that only selects a card', async () => {
     const { onChange } = renderAnchorEditor({ value: blockValue });
     await selectCard();
@@ -117,6 +171,28 @@ describe('copy and paste', () => {
     expect(latest()[second]).toEqual({ heading: 'Hello' });
     expect(latest()[first]).not.toBe(latest()[second]);
   });
+
+  it.each([
+    ['at the end of a line', [0]],
+    ['at the end of the body', [2]],
+  ])(
+    'leaves the caret after a pasted card %s, so a second paste adds a copy',
+    async (_where, path) => {
+      const { latest, editor } = renderAnchorEditor({ value: blockValue });
+      await selectCard();
+      const fragment = copyCard(editor());
+
+      act(() => {
+        editor().tf.select(editor().api.end(path));
+        editor().tf.insertFragment(fragment);
+      });
+      act(() => {
+        editor().tf.insertFragment(fragment);
+      });
+
+      await waitFor(() => expect(keysOf(latest())).toHaveLength(3));
+    }
+  );
 
   it('keeps the key of a card cut and pasted in the same field', async () => {
     const { latest, onChange, editor } = renderAnchorEditor({
@@ -202,6 +278,36 @@ describe('copy and paste', () => {
     expect(keysOf(latest())).toEqual(['anchor-0']);
   });
 
+  it('keeps an unknown embed cut and pasted in its own field', async () => {
+    const { latest, editor } = renderAnchorEditor({
+      value: {
+        type: 'root',
+        children: [
+          paragraph(words('before')),
+          {
+            ...blockEmbed('anchor-0', 'Mystery'),
+            source: '<Mystery foo="bar" />',
+          },
+          paragraph(words('after')),
+        ],
+        'anchor-0': {},
+      },
+    });
+    let fragment: Descendant[] = [];
+    act(() => {
+      editor().tf.select(editor().api.start([1]));
+      fragment = copyCard(editor());
+      editor().tf.removeNodes({ at: [1] });
+      editor().tf.select(editor().api.end([1]));
+      editor().tf.insertFragment(fragment);
+    });
+
+    await waitFor(() => expect(keysOf(latest())).toEqual(['anchor-0']));
+    expect(anchorNodesOf(latest())).toMatchObject([
+      { name: 'Mystery', source: '<Mystery foo="bar" />' },
+    ]);
+  });
+
   it('undoes a paste in one step, and Redo brings back the same key', async () => {
     const { latest, editor } = renderAnchorEditor({ value: blockValue });
     await selectCard();
@@ -270,6 +376,42 @@ describe('Insert › Image', () => {
     expect(
       screen.getByRole('button', { name: 'Picture, photo.png' })
     ).toBeInTheDocument();
+  });
+
+  it('puts the picture in a new paragraph when the caret is at the end of a line', async () => {
+    const user = userEvent.setup();
+    const picker = choosing('/uploads/photo.png');
+    const { latest, editor } = renderAnchorEditor({
+      value: lineValue,
+      pickImage: picker.pickImage,
+    });
+    act(() => editor().tf.select(editor().api.end([0])));
+
+    await user.click(await openImage(user));
+    picker.choose();
+
+    await waitFor(() => expect(keysOf(latest())).toHaveLength(1));
+    expect(latest().children).toHaveLength(2);
+    expect(JSON.stringify(latest().children[0])).not.toContain('img');
+    expect(
+      anchorNodesOf({ ...latest(), children: [latest().children[1]] })
+    ).toHaveLength(1);
+  });
+
+  it('leaves focus in the picker it opened', async () => {
+    const user = userEvent.setup();
+    const pickImage = vi.fn(() => {
+      screen.getByLabelText('Title').focus();
+    });
+    const { editor } = renderAnchorEditor({ value: lineValue, pickImage });
+    act(() => editor().tf.select({ path: [0, 0], offset: 5 }));
+
+    await user.click(await openImage(user));
+    await waitFor(() =>
+      expect(screen.queryByRole('menu', { name: 'Insert' })).toBeNull()
+    );
+    expect(pickImage).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText('Title')).toHaveFocus();
   });
 
   it('replaces a selected range', async () => {

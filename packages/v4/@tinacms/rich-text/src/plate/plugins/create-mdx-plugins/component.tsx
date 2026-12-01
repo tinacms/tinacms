@@ -11,7 +11,6 @@ import { AnchorBar, anchorLook, useAnchorCard } from '../anchors/anchor-ui';
 
 const SUMMARY_TYPES = new Set(['string', 'number']);
 
-/** The value of the template's first field, when it is text or a number. */
 const summaryOf = (template: MdxTemplate, data: AnchorData | undefined) => {
   const first = template.fields[0];
   if (!first || !SUMMARY_TYPES.has(first.type ?? 'string')) return undefined;
@@ -24,7 +23,6 @@ const summaryOf = (template: MdxTemplate, data: AnchorData | undefined) => {
 const errorWords = (count: number) =>
   count === 1 ? '1 error' : `${count} errors`;
 
-/** A block embed as a card across the field, or an inline embed as a chip in its line. */
 export const EmbedElement = ({
   attributes,
   children,

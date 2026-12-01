@@ -49,7 +49,3 @@ export const EditorContext = React.createContext<EditorContextValue>({
 export const useEditorContext = () => {
   return React.useContext(EditorContext);
 };
-
-export const useTemplates = () => {
-  return React.useContext(EditorContext);
-};

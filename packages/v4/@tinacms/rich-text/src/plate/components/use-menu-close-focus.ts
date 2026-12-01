@@ -1,8 +1,12 @@
 import { useEditorRef } from '@udecode/plate/react';
 import React from 'react';
 
-/** Props for a menu's content: Escape returns focus to the trigger, picking a row returns it to the text. */
-export function useMenuCloseFocus() {
+/**
+ * Props for a menu's content: Escape returns focus to the trigger, picking a
+ * row returns it to the text. A row that opens a dialog sets `handedOff`, so
+ * focus stays where that dialog put it.
+ */
+export function useMenuCloseFocus(handedOff?: React.RefObject<boolean>) {
   const editor = useEditorRef();
   const escaped = React.useRef(false);
   return {
@@ -15,6 +19,10 @@ export function useMenuCloseFocus() {
         return;
       }
       event.preventDefault();
+      if (handedOff?.current) {
+        handedOff.current = false;
+        return;
+      }
       editor.tf.focus();
     },
   };
