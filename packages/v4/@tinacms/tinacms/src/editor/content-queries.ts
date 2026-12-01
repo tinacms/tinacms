@@ -315,9 +315,13 @@ export const useRereadDocument = (): ((
     );
     const branch = currentBranchOf(runtime.store.getState());
     const queryKey = contentKeys.document(collection, path, branch);
-    // An older read still running would land after this one.
-    await queryClient.cancelQueries({ queryKey });
     const entry = await content.get(collection, path);
+    // An older read still running would land after this one. It is left to end,
+    // not cancelled, because other callers (the preview) wait on it too.
+    const running = queryClient.getQueryCache().find({ queryKey, exact: true });
+    if (running?.state.fetchStatus === 'fetching') {
+      await running.promise?.catch(() => undefined);
+    }
     queryClient.setQueryData(queryKey, entry);
     return entry;
   };
