@@ -368,7 +368,7 @@ describe('keys on a selected card', () => {
       const { latest, editor } = renderAnchorEditor({ value: inlineValue });
       act(() => {
         editor().tf.focus();
-        editor().tf.select(at);
+        editor().tf.select({ path: [...at.path], offset: at.offset });
       });
 
       await user.keyboard(key);
