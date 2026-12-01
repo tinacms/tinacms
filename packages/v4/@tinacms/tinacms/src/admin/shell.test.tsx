@@ -4540,13 +4540,15 @@ describe('saving state transitions', () => {
   describe('someone else saved first', () => {
     const hello = () =>
       DATA['feature/news']?.find((entry) => entry.path.endsWith('hello.mdx'));
+    // A new entry object, so the cached one stays as it was and only a re-read sees theirs.
     const theirs = (title: string) => {
+      const entries = DATA['feature/news'];
       const entry = hello();
-      if (!entry) throw new Error('fixture');
-      const before = entry.document;
-      entry.document = { title };
+      if (!entries || !entry) throw new Error('fixture');
+      const at = entries.indexOf(entry);
+      entries[at] = { ...entry, document: { title } };
       onTestFinished(() => {
-        entry.document = before;
+        entries[at] = entry;
       });
     };
 
