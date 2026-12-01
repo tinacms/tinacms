@@ -58,6 +58,7 @@ import {
 import {
   type FormId,
   useFormErrors,
+  formStatus,
   useFormSaveState,
   useFormStore,
   useFormValues,
@@ -191,9 +192,9 @@ const isBranchGone = (save: { phase: string; reason?: string } | undefined) =>
   save?.phase === 'failed' && save.reason === 'branch-gone';
 
 // A Save kept focusable while disabled carries aria-disabled, which the Button's
-// own disabled look does not match.
+// own disabled look does not match. The focus ring must stay.
 const HELD_DISABLED =
-  'aria-disabled:cursor-not-allowed aria-disabled:opacity-45 aria-disabled:shadow-none';
+  'aria-disabled:cursor-not-allowed aria-disabled:opacity-45';
 
 const DEFAULT_LABEL = 'Save';
 const SAVING_LABEL = 'Saving';
@@ -546,10 +547,22 @@ function SaveButton() {
   }, [formId]);
   // Sonner puts focus back once it leaves the toasts, so Save takes it a turn later.
   const saveAgain = useEffectEvent((): boolean => {
-    if (!run()) return false;
+    // The press on the toast is what the hold waits for, so it is not moving on.
+    const held = focusHolds.get(formId);
+    if (held) held.moved = false;
+    const refocus = () => {
+      setKeepFocusable(true);
+      setTimeout(() => saveButton.current?.focus());
+    };
+    // A second press once the first save ended has nothing left to write.
+    const started =
+      formStatus(useFormStore.getState().forms[formId]) === 'dirty' && run();
+    if (!started) {
+      if (held) refocus();
+      return false;
+    }
     if (!isProtected) holdFocusForSave(formId);
-    setKeepFocusable(true);
-    setTimeout(() => saveButton.current?.focus());
+    refocus();
     return true;
   });
   useEffect(() => {
@@ -559,8 +572,9 @@ function SaveButton() {
   }, [inFlight, formId]);
 
   const { blocked } = summary;
+  // A busy Save keeps its busy look, also during Save All.
   const enabled =
-    !saveAllRunning && !newBranchElsewhere && (blocked || dirty || busy);
+    busy || (!saveAllRunning && !newBranchElsewhere && (blocked || dirty));
   const press = useEffectEvent(() => {
     if (!enabled) return;
     if (blocked && !inFlight) summary.resolve();

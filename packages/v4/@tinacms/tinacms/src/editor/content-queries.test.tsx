@@ -1,4 +1,8 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  QueryClient,
+  QueryClientProvider,
+  onlineManager,
+} from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -692,5 +696,48 @@ describe('useRereadDocument', () => {
       await reread;
     });
     expect(queryClient.getQueryData(key)).toEqual(theirs);
+  });
+
+  it('does not wait for a read that starts after it, or for a paused one', async () => {
+    const path = 'content/posts/hello.mdx';
+    const theirs = { path, document: { title: 'Theirs' } };
+    let endGet: (entry: DocumentEntry) => void = () => {};
+    const get = vi.fn<ContentProvider['get']>().mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          endGet = resolve;
+        })
+    );
+    const { wrapper, queryClient } = renderWithContent(stubProvider({ get }));
+    const key = contentKeys.document('post', path);
+    const { result } = renderHook(() => useRereadDocument(), { wrapper });
+    const reread = result.current('post', path);
+    let endNewer: (entry: DocumentEntry) => void = () => {};
+    void queryClient.fetchQuery({
+      queryKey: key,
+      queryFn: () =>
+        new Promise<DocumentEntry>((resolve) => {
+          endNewer = resolve;
+        }),
+    });
+    await act(async () => endGet(theirs));
+    await expect(reread).resolves.toEqual(theirs);
+    endNewer(ENTRIES[0] as DocumentEntry);
+
+    const other = 'content/posts/second.mdx';
+    const otherKey = contentKeys.document('post', other);
+    onlineManager.setOnline(false);
+    const paused = queryClient.fetchQuery({
+      queryKey: otherKey,
+      queryFn: async () => ENTRIES[1] as DocumentEntry,
+    });
+    expect(queryClient.getQueryState(otherKey)?.fetchStatus).toBe('paused');
+    get.mockResolvedValueOnce({ path: other, document: { title: 'Mine' } });
+    await expect(result.current('post', other)).resolves.toEqual({
+      path: other,
+      document: { title: 'Mine' },
+    });
+    onlineManager.setOnline(true);
+    await paused;
   });
 });

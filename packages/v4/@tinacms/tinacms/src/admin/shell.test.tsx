@@ -4997,6 +4997,46 @@ describe('saving state transitions', () => {
       expect(saveButton()).not.toHaveAttribute('aria-disabled');
     });
 
+    it('turns Save plain disabled when the hold ends with no key or click and focus elsewhere', async () => {
+      const { user, input } = await openHello();
+      holdUpdates = true;
+      await user.type(input, '!');
+      await user.click(saveButton());
+      await user.type(input, '?');
+      act(() => releaseUpdate?.());
+      holdUpdates = false;
+      await user.click(
+        await screen.findByRole('button', { name: 'Save again' })
+      );
+      await waitFor(() => expect(updates).toHaveLength(2));
+      await waitFor(() => expect(newerToast()).toBeNull());
+      await waitFor(() => expect(saveButton()).toHaveFocus());
+      act(() => screen.getByLabelText(/^Title\b/).focus());
+      await act(() => new Promise((resolve) => setTimeout(resolve, 1300)));
+      expect(saveButton()).not.toHaveFocus();
+      expect(saveButton()).toBeDisabled();
+      expect(saveButton()).not.toHaveAttribute('aria-disabled');
+    });
+
+    it('writes once when Save again is pressed a second time after the first save ended', async () => {
+      const { user, input } = await openHello();
+      holdUpdates = true;
+      await user.type(input, '!');
+      await user.click(saveButton());
+      await user.type(input, '?');
+      act(() => releaseUpdate?.());
+      const again = await screen.findByRole('button', { name: 'Save again' });
+      holdUpdates = false;
+      await user.click(again);
+      await waitFor(() => expect(updates).toHaveLength(2));
+      await waitFor(() =>
+        expect(within(statusBar()).getByText(/^Saved/)).toBeVisible()
+      );
+      fireEvent.click(again);
+      await act(async () => {});
+      expect(updates).toHaveLength(2);
+    });
+
     it('keeps the note when Save again starts nothing', async () => {
       const { user, input } = await openHello();
       holdUpdates = true;
