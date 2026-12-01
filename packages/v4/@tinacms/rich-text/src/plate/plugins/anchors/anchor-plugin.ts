@@ -33,9 +33,23 @@ import {
   selectedAnchor,
 } from './anchor-transforms';
 
-// Clipboard types that `insertData` reads as a fragment, which
-// `insertFragment` places beside a selected card itself.
-const RICH_PASTE_TYPES = ['application/x-slate-fragment', 'text/html'];
+const SLATE_FRAGMENT = 'application/x-slate-fragment';
+const HTML_BLOCK = /<(p|div|h[1-6]|ul|ol|li|blockquote|pre|table|tr|hr)[\s>/]/i;
+
+// More than one block, or any block but a paragraph, goes on new lines.
+const holdsBlocks = (nodes: Descendant[]) =>
+  nodes.length > 1 || nodes.some((node) => 'type' in node && node.type !== 'p');
+
+const slateFragmentOf = (data: DataTransfer): Descendant[] | undefined => {
+  const encoded = data.getData(SLATE_FRAGMENT);
+  if (!encoded) return undefined;
+  try {
+    const nodes: unknown = JSON.parse(decodeURIComponent(window.atob(encoded)));
+    return Array.isArray(nodes) ? (nodes as Descendant[]) : undefined;
+  } catch {
+    return undefined;
+  }
+};
 
 /** Marks a copied anchor with the editor and key it came from. */
 const ORIGIN = 'anchorOrigin';
@@ -94,6 +108,28 @@ const withoutForeignEmbeds = (
     ];
   });
 
+const pastedShape = (
+  editor: PlateEditor,
+  data: DataTransfer
+): 'none' | 'inline' | 'blocks' => {
+  const fragment = slateFragmentOf(data);
+  if (fragment) {
+    const state = anchorStateOf(editor);
+    const allowed = withoutForeignEmbeds(
+      fragment,
+      state.host.templates ?? [],
+      state.instanceId
+    );
+    if (allowed.length === 0) return 'none';
+    return holdsBlocks(allowed) ? 'blocks' : 'inline';
+  }
+  const html = data.getData('text/html');
+  if (html) return HTML_BLOCK.test(html) ? 'blocks' : 'inline';
+  const text = data.getData('text/plain');
+  if (text === '') return 'none';
+  return /[\r\n]/.test(text) ? 'blocks' : 'inline';
+};
+
 const carriedFieldsOf = (node: RichTextNode) => {
   const kept = withoutCarriedData(node);
   return Object.keys(node).filter((name) => !(name in kept));
@@ -118,6 +154,43 @@ const isPlainParagraph = ([node, path]: [TElement, Path]) =>
   path.length === 1 &&
   !('listStyleType' in node) &&
   !('indent' in node);
+
+const isChip = (node: unknown) =>
+  isAnchorNode(node) && anchorKindOf(node as RichTextNode)?.kind === 'embed';
+
+const isEmptyText = (node: unknown) => TextApi.isText(node) && node.text === '';
+
+// Slate's own join of two lines with a chip at the join leaves the caret in
+// the chip, so the next key is lost. The lines are joined here instead.
+const joinAcrossChip = (
+  editor: PlateEditor,
+  block: [TElement, Path],
+  forward: boolean
+) => {
+  if (!isPlainParagraph(block)) return false;
+  const index = block[1][0] ?? 0;
+  if (!forward && index === 0) return false;
+  const siblingPath = forward
+    ? PathApi.next(block[1])
+    : PathApi.previous(block[1]);
+  if (!siblingPath) return false;
+  const sibling = editor.api.node(siblingPath);
+  if (!sibling || !isPlainParagraph(sibling as [TElement, Path])) return false;
+  const [upper, lower] = forward
+    ? [block[0], sibling[0]]
+    : [sibling[0], block[0]];
+  const solid = (node: unknown) =>
+    'children' in (node as TElement)
+      ? (node as TElement).children.filter((child) => !isEmptyText(child))
+      : [];
+  if (!isChip(solid(upper).at(-1)) && !isChip(solid(lower)[0])) return false;
+  const lowerPath = forward ? siblingPath : block[1];
+  const join = editor.api.pointRef(editor.api.start(lowerPath));
+  editor.tf.mergeNodes({ at: lowerPath });
+  const point = join.unref();
+  if (point) editor.tf.select(point);
+  return true;
+};
 
 // A line that starts or ends with a picture keeps an empty text at that edge.
 const anchorBesideEmptyText = (
@@ -156,6 +229,13 @@ const keyOntoAnchor = (editor: PlateEditor, event: React.KeyboardEvent) => {
   const block = editor.api.block();
   if (!block) return false;
   const focus = editor.selection.focus;
+  const deleteForward = plainKey(event, 'Delete');
+  const joining =
+    (backspace && editor.api.isStart(focus, block[1])) ||
+    (deleteForward && editor.api.isEnd(focus, block[1]));
+  if (joining && joinAcrossChip(editor, block as [TElement, Path], forward)) {
+    return handled(event);
+  }
   const next = forward ? editor.api.after(focus) : editor.api.before(focus);
   if (!next) return false;
   const anchor =
@@ -164,7 +244,7 @@ const keyOntoAnchor = (editor: PlateEditor, event: React.KeyboardEvent) => {
   if (!anchor) return false;
   const card = anchor[0] as RichTextNode;
   if (PathApi.isAncestor(block[1], anchor[1])) {
-    if (!backspace && !plainKey(event, 'Delete')) return false;
+    if (!backspace && !deleteForward) return false;
   } else {
     if (
       !isBlockAnchor(editor, card) &&
@@ -298,20 +378,16 @@ export const AnchorPlugin = createPlatePlugin({
   priority: 1000,
   handlers: {
     onKeyDown: ({ editor, event }) => onAnchorKeyDown(editor, event),
-    // Slate drops a paste whose target sits inside an inline card.
+    // Slate drops a paste whose target sits inside a card, so the caret moves
+    // beside it first, and only for a paste that adds something.
     onPaste: ({ editor, event }) => {
       const selected = selectedAnchor(editor);
       if (!selected) return false;
       event.preventDefault();
-      const data = event.clipboardData;
-      const plainText = !data.types.some((type) =>
-        RICH_PASTE_TYPES.includes(type)
-      );
-      if (plainText) {
-        if (data.getData('text/plain') === '') return true;
-        caretBesideCard(editor, selected, { blocks: false });
-      }
-      editor.tf.insertData(data);
+      const shape = pastedShape(editor, event.clipboardData);
+      if (shape === 'none') return true;
+      caretBesideCard(editor, selected, { blocks: shape === 'blocks' });
+      editor.tf.insertData(event.clipboardData);
       return true;
     },
   },
@@ -366,9 +442,7 @@ export const AnchorPlugin = createPlatePlugin({
         });
         const selected = selectedAnchor(editor);
         if (selected) {
-          caretBesideCard(editor, selected, {
-            blocks: pasted.some((node) => isAnchorNode(node)),
-          });
+          caretBesideCard(editor, selected, { blocks: holdsBlocks(pasted) });
         }
         const before = editor.children;
         insertFragment(pasted, options);

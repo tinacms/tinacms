@@ -252,7 +252,11 @@ describe('a blocks list inside an embed', () => {
         label: 'Card',
         fields: [
           t.string({ name: 'title', label: 'Title' }),
-          t.array({ name: 'tags', label: 'Tags', of: t.string({ name: 'tag' }) }),
+          t.array({
+            name: 'tags',
+            label: 'Tags',
+            of: t.string({ name: 'tag' }),
+          }),
         ],
       },
     ],

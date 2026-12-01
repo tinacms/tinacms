@@ -12,6 +12,7 @@ import {
   bannerTemplate,
   blockEmbed,
   blockValue,
+  inlineEmbed,
   inlineValue,
   paragraph,
   picture,
@@ -379,6 +380,67 @@ describe('keys on a selected card', () => {
 
       await user.keyboard(key);
       await waitFor(() => expect(anchorNodesOf(latest())).toHaveLength(0));
+    }
+  );
+
+  it.each([
+    [
+      'Backspace',
+      'at the start of a line after a line that ends with a chip',
+      [
+        paragraph(words('Line '), inlineEmbed('anchor-0')),
+        paragraph(words('Next')),
+      ],
+      [1, 0],
+    ],
+    [
+      'Backspace',
+      'at the start of a line that starts with a chip',
+      [
+        paragraph(words('Line')),
+        paragraph(inlineEmbed('anchor-0'), words(' next')),
+      ],
+      [1, 0],
+    ],
+    [
+      'Delete',
+      'at the end of a line before a line that starts with a chip',
+      [
+        paragraph(words('Line')),
+        paragraph(inlineEmbed('anchor-0'), words(' next')),
+      ],
+      'end-of-first',
+    ],
+  ] as const)(
+    '%s %s joins the lines, keeps the chip and puts the caret at the join',
+    async (key, _where, children, at) => {
+      const user = userEvent.setup();
+      const { latest, editor } = renderAnchorEditor({
+        value: {
+          type: 'root',
+          children: [...children],
+          'anchor-0': { heading: 'Sign up' },
+        },
+      });
+      act(() => {
+        editor().tf.focus();
+        editor().tf.select(
+          at === 'end-of-first'
+            ? editor().api.end([0])
+            : editor().api.start([...at].slice(0, 1))
+        );
+      });
+
+      await user.keyboard(`{${key}}`);
+      await waitFor(() => expect(latest().children).toHaveLength(1));
+      expect(bar()).toBeNull();
+      expect(anchorNodesOf(latest())).toHaveLength(1);
+
+      act(() => editor().tf.insertText('Q'));
+      await waitFor(() =>
+        expect(JSON.stringify(latest().children[0])).toMatch(/Q/)
+      );
+      expect(anchorNodesOf(latest())).toHaveLength(1);
     }
   );
 

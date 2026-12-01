@@ -748,6 +748,12 @@ test('Merge cells by mouse merges a dragged range', async ({ page }) => {
 });
 
 test.describe('typing after a picture', () => {
+  test.afterEach(async () => {
+    await Promise.all(
+      [...snapshot].map(([file, contents]) => fs.writeFile(file, contents))
+    );
+  });
+
   const picture = (page: Page, file: string) =>
     body(page).getByRole('button', { name: `Picture, ${file}` });
   const saved = async (page: Page) => {
@@ -805,5 +811,71 @@ test.describe('Escape from the picker on a phone', () => {
     await page.waitForTimeout(100);
     await page.keyboard.type('X');
     await expect(line).toContainText('YX');
+  });
+});
+
+test.describe('a pasted web page with a card selected', () => {
+  const pasteHtml = (page: Page, html: string) =>
+    body(page).evaluate((editor, markup) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData('text/html', markup);
+      clipboardData.setData(
+        'text/plain',
+        markup
+          .replace(/<\/p>/g, '\n\n')
+          .replace(/<[^>]+>/g, '')
+          .trim()
+      );
+      editor.dispatchEvent(
+        new ClipboardEvent('paste', {
+          clipboardData,
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    }, html);
+  const lines = (page: Page) =>
+    body(page)
+      .locator(':scope > [data-slate-node=element]')
+      .evaluateAll((nodes) =>
+        nodes
+          .map((node) =>
+            (node.textContent ?? '')
+              .replace(/[\u200B-\u200D\u2060\uFEFF]/g, '')
+              .trim()
+          )
+          .filter((line) => line !== '')
+      );
+
+  test('adds its paragraphs after a selected card', async ({ page }) => {
+    await page.goto(POST('embeds.mdx'));
+    await body(page)
+      .getByRole('button', { name: /^Call to action embed/ })
+      .click();
+    await expect(
+      page.getByRole('toolbar', { name: 'Call to action' })
+    ).toBeVisible();
+    await pasteHtml(page, '<p>one</p><p>two</p>');
+    await expect.poll(() => lines(page)).toContain('two');
+    const after = await lines(page);
+    expect(after.slice(1, 4)).toEqual([
+      'Call to actionRead the guide',
+      'one',
+      'two',
+    ]);
+  });
+
+  test('adds its paragraphs below the line of a selected picture', async ({
+    page,
+  }) => {
+    await page.goto(POST('embeds.mdx'));
+    await body(page)
+      .getByRole('button', { name: 'Picture, sample-01.svg' })
+      .click();
+    await expect(page.getByRole('toolbar', { name: 'Picture' })).toBeVisible();
+    await pasteHtml(page, '<p>one</p><p>two</p>');
+    await expect.poll(() => lines(page)).toContain('two');
+    const after = await lines(page);
+    expect(after.slice(-2)).toEqual(['one', 'two']);
   });
 });

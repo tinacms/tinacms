@@ -555,6 +555,75 @@ describe('copy and paste', () => {
     }
   );
 
+  describe('pasted text with a card selected', () => {
+    const pasteText = (text: string) => {
+      const clipboard = new DataTransfer();
+      clipboard.setData('text/plain', text);
+      fireEvent.paste(screen.getByRole('textbox', { name: 'Body' }), {
+        clipboardData: clipboard,
+      });
+    };
+    const texts = (value: RichTextValue) =>
+      value.children.map((node) =>
+        JSON.stringify(node)
+          .match(/"text":"[^"]*"/g)
+          ?.map((text) => text.slice(8, -1))
+          .join('')
+      );
+
+    it('adds its lines after a selected block card', async () => {
+      const { latest } = renderAnchorEditor({ value: blockValue });
+      await selectCard();
+      pasteText('one\ntwo');
+
+      await waitFor(() => expect(texts(latest())).toContain('two'));
+      expect(texts(latest())).toEqual(['before', '', 'one', 'two', 'after']);
+    });
+
+    it('adds its lines below the line of a selected picture, and keeps the line whole', async () => {
+      const user = userEvent.setup();
+      const { latest } = renderAnchorEditor({
+        value: {
+          type: 'root',
+          children: [
+            paragraph(words('Text '), picture('anchor-p'), words(' middle')),
+          ],
+          'anchor-p': { url: 'cat.png' },
+        },
+      });
+      await user.click(
+        screen.getByRole('button', { name: 'Picture, cat.png' })
+      );
+      await screen.findByRole('toolbar', { name: 'Picture' });
+      pasteText('one\ntwo');
+
+      await waitFor(() => expect(texts(latest())).toContain('two'));
+      expect(texts(latest()).slice(0, 3)).toEqual([
+        'Text  middle',
+        'one',
+        'two',
+      ]);
+    });
+
+    it('puts a word right after a selected picture on its line', async () => {
+      const user = userEvent.setup();
+      const { latest } = renderAnchorEditor({
+        value: {
+          type: 'root',
+          children: [paragraph(words('Text '), picture('anchor-p'))],
+          'anchor-p': { url: 'cat.png' },
+        },
+      });
+      await user.click(
+        screen.getByRole('button', { name: 'Picture, cat.png' })
+      );
+      await screen.findByRole('toolbar', { name: 'Picture' });
+      pasteText('word');
+
+      await waitFor(() => expect(texts(latest())[0]).toBe('Text word'));
+    });
+  });
+
   it('keeps an unknown embed cut and pasted in its own field', async () => {
     const { latest, editor } = renderAnchorEditor({
       value: {
