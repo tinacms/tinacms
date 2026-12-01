@@ -13,9 +13,10 @@ import {
   useState,
 } from 'react';
 import { mediaNameOf } from '../../media-manager/media-types';
-import type { ImageCoverLook } from './image-field.schema';
+import { type ImageCoverLook, isMediaPath } from './image-field.schema';
 import { CHOOSING_IN_PICKER } from './image-words';
 import { PREVIEW_SIZE, useImagePreview } from './image-preview';
+import { PlainImage } from './plain-image';
 
 export type ImageTileLook = ImageCoverLook | 'default' | 'gallery';
 
@@ -92,7 +93,10 @@ export function ImageTile({
   dropLabel,
   localSrc,
 }: ImageTileProps) {
-  const preview = useImagePreview(path, resolveUrl, previewKey);
+  const plain = path !== null && !isMediaPath(path);
+  const preview = useImagePreview(plain ? null : path, resolveUrl, {
+    resetKey: previewKey,
+  });
   const missing = path === null || forcedMissing || preview.missing;
   const name = path === null ? fallbackName : mediaNameOf(path);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -181,7 +185,9 @@ export function ImageTile({
           >
             <Icon glyph='image-missing' size={20} />
           </span>
-        ) : preview.failed ? null : (
+        ) : plain ? (
+          <PlainImage url={path} alt={name} unknownSlot='image-unknown' />
+        ) : (
           <img
             src={preview.src ?? undefined}
             alt={name}

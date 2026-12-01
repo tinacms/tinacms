@@ -1,8 +1,8 @@
 import { Icon } from '@tinacms/ui/components/icon';
-import { useState } from 'react';
 import { useOptionalMediaSlice } from '../../../editor/hooks';
 import { isMediaPath } from '../image/image-field.schema';
 import { useImagePreview } from '../image/image-preview';
+import { PlainImage, UnknownImage } from '../image/plain-image';
 
 /**
  * A picture's image in the rich text. A media path gets the image field's
@@ -11,23 +11,10 @@ import { useImagePreview } from '../image/image-preview';
  */
 export function PicturePreview({ url }: { url: string }) {
   const media = useOptionalMediaSlice();
-  if (url !== '' && !isMediaPath(url)) return <PlainPicture url={url} />;
+  if (url !== '' && !isMediaPath(url))
+    return <PlainImage url={url} alt='' unknownSlot='picture-unknown' />;
   if (!media) return null;
   return <ResolvedPicture url={url} resolveUrl={media.resolveUrl} />;
-}
-
-function PlainPicture({ url }: { url: string }) {
-  const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  if (failedUrl === url) return null;
-  return (
-    <img
-      src={url}
-      alt=''
-      draggable={false}
-      className='size-full object-cover'
-      onError={() => setFailedUrl(url)}
-    />
-  );
 }
 
 function ResolvedPicture({
@@ -37,7 +24,9 @@ function ResolvedPicture({
   url: string;
   resolveUrl: Parameters<typeof useImagePreview>[1];
 }) {
-  const preview = useImagePreview(url === '' ? null : url, resolveUrl);
+  const preview = useImagePreview(url === '' ? null : url, resolveUrl, {
+    askServer: true,
+  });
   if (url === '' || preview.missing) {
     return (
       <span
@@ -48,7 +37,7 @@ function ResolvedPicture({
       </span>
     );
   }
-  if (preview.failed) return null;
+  if (preview.failed) return <UnknownImage slot='picture-unknown' />;
   return (
     <>
       {preview.loaded ? null : (

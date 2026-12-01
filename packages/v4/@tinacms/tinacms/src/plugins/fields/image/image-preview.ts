@@ -9,9 +9,8 @@ const withRetry = (url: string, attempt: number): string =>
 
 export const PREVIEW_SIZE = { width: 400, height: 400 };
 
-// An image that never loads is missing only when its server answers that the
-// file is gone. A network failure says nothing about the file, so the picture
-// stays unknown. `Accept` keeps a dev server from answering with its HTML page.
+// A network failure says nothing about the file, so it is not gone. `Accept`
+// keeps a dev server from answering with its HTML page.
 const isGone = async (url: string): Promise<boolean> => {
   try {
     const response = await fetch(url, {
@@ -31,10 +30,14 @@ interface Failure {
   gone?: boolean;
 }
 
+/**
+ * `askServer` marks an image missing only when its server answers that the
+ * file is gone. Without it, an image is missing when every retry fails.
+ */
 export function useImagePreview(
   path: string | null,
   resolveUrl: (path: string, size: typeof PREVIEW_SIZE) => string,
-  resetKey?: number
+  { resetKey, askServer = false }: { resetKey?: number; askServer?: boolean } = {}
 ) {
   const retryTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -62,6 +65,7 @@ export function useImagePreview(
       return;
     }
     setFailure(next);
+    if (!askServer) return;
     void isGone(url).then((gone) =>
       setFailure((latest) => (latest === next ? { ...next, gone } : latest))
     );
@@ -72,8 +76,7 @@ export function useImagePreview(
     loaded: src !== null && loadedSrc === src,
     /** Every load failed, whatever the cause. */
     failed,
-    /** Every load failed, and the server says the file is gone. */
-    missing: failed && current?.gone === true,
+    missing: failed && (!askServer || current?.gone === true),
     onLoad: () => setLoadedSrc(src),
     onError,
   };

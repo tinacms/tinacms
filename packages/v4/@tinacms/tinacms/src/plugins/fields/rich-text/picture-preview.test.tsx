@@ -78,6 +78,7 @@ describe('a picture in rich text', () => {
       fireEvent.error(image);
       expect(slot('picture-missing')).toBeNull();
       expect(card().querySelector('img')).toBeNull();
+      expect(slot('picture-unknown')).not.toBeNull();
     }
   );
 
@@ -100,5 +101,6 @@ describe('a picture in rich text', () => {
     expect(slot('picture-missing')).toBeNull();
     expect(slot('picture-loading')).toBeNull();
     expect(card().querySelector('img')).toBeNull();
+    expect(slot('picture-unknown')).not.toBeNull();
   });
 });
