@@ -90,7 +90,12 @@ function SheetContent({
   return (
     <SheetPortal>
       <SheetOverlay {...scrim} />
-      <SheetPrimitive.Popup {...popup} data-side={side} {...props}>
+      <SheetPrimitive.Popup
+        {...popup}
+        aria-modal='true'
+        data-side={side}
+        {...props}
+      >
         {children}
         {chrome}
         {!footSheet && showCloseButton ? (

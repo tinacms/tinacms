@@ -13,7 +13,7 @@ import { definePlugin } from '../core/plugin';
 import type { FieldSchema, TinaDocument } from '../core/schema/types';
 import { toFieldAddress } from '../core/field/address';
 import { draftKey } from '../form/drafts';
-import { toFormId, useFormStore } from '../form/form-store';
+import { formStatus, toFormId, useFormStore } from '../form/form-store';
 import { required } from '../plugins/fields';
 import arrayFieldPlugin from '../plugins/fields/array/array-field.plugin';
 import objectFieldPlugin from '../plugins/fields/object/object-field.plugin';
@@ -40,6 +40,7 @@ const consoleGuard = guardConsole();
 const PAGE = 'content/pages/about.mdx';
 const POST = 'content/posts/hello.mdx';
 const POST_B = 'content/posts/second.mdx';
+const NOTE = 'content/notes/bare.mdx';
 const hashOf = (collection: string, path: string) =>
   `#/collections/${collection}/${encodeURIComponent(path)}`;
 
@@ -203,6 +204,29 @@ const deepField = {
   ],
 } as FieldSchema;
 
+// Optional object (with a nested object) and list fields, for a file that lacks them.
+const metaField = {
+  name: 'meta',
+  label: 'Meta',
+  type: 'object',
+  fields: [
+    { name: 'summary', label: 'Summary', type: 'string' },
+    {
+      name: 'social',
+      label: 'Social',
+      type: 'object',
+      fields: [{ name: 'handle', label: 'Handle', type: 'string' }],
+    },
+  ],
+} as FieldSchema;
+
+const tagsField = {
+  name: 'tags',
+  label: 'Tags',
+  type: 'array',
+  fields: [{ name: 'name', label: 'Name', type: 'string' }],
+} as FieldSchema;
+
 const linksField = {
   name: 'links',
   label: 'Links',
@@ -258,6 +282,17 @@ const renderAdmin = () =>
                   validators: [required()],
                 },
                 { name: 'slug', label: 'Slug', type: 'string' },
+              ],
+            },
+            {
+              name: 'note',
+              label: 'Notes',
+              path: 'content/notes',
+              format: 'mdx',
+              fields: [
+                { name: 'title', label: 'Title', type: 'string' },
+                metaField,
+                tagsField,
               ],
             },
           ],
@@ -1195,6 +1230,50 @@ describe('Save All and the branch switcher', () => {
 });
 
 describe('changes made during a single save', () => {
+  it('reads clean, with no note, after a plain save of a file that lacks its object and list fields', async () => {
+    files[NOTE] = { title: 'Note' };
+    const user = userEvent.setup();
+    window.location.hash = hashOf('note', NOTE);
+    renderAdmin();
+    await user.type(await titleInput(), '!');
+    await user.click(screen.getByRole('button', { name: /^Save$/ }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    await waitFor(() =>
+      expect(within(statusBar()).getByText(/^Saved/)).toBeVisible()
+    );
+    expect(
+      screen.queryByText('Saved. Changes made while saving aren’t in it.')
+    ).toBeNull();
+    expect(formStatus(useFormStore.getState().forms[toFormId(NOTE)])).not.toBe(
+      'dirty'
+    );
+  });
+
+  it('reads clean, with no note, when that plain save lands while the document is closed', async () => {
+    files[NOTE] = { title: 'Note' };
+    holdPaths.add(NOTE);
+    const user = userEvent.setup();
+    window.location.hash = hashOf('note', NOTE);
+    renderAdmin();
+    await user.type(await titleInput(), '!');
+    await user.click(screen.getByRole('button', { name: /^Save$/ }));
+    await waitFor(() => expect(held.has(NOTE)).toBe(true));
+    await goTo('post', POST);
+    await screen.findByLabelText(/^Slug\b/);
+    await release(NOTE);
+    await goTo('note', NOTE);
+    expect(await titleInput()).toHaveValue('Note!');
+    await waitFor(() =>
+      expect(within(statusBar()).getByText(/^Saved/)).toBeVisible()
+    );
+    expect(
+      screen.queryByText('Saved. Changes made while saving aren’t in it.')
+    ).toBeNull();
+    expect(formStatus(useFormStore.getState().forms[toFormId(NOTE)])).not.toBe(
+      'dirty'
+    );
+  });
+
   it('keeps a nested edit and a list item added mid-save, unsaved, with the note', async () => {
     holdPaths.add(PAGE);
     const user = userEvent.setup();

@@ -215,10 +215,7 @@ function useSaveAllRun(): () => Promise<string> {
     } finally {
       useFormStore.getState().endSaveAll();
     }
-    return statusWords(
-      summarizeSaves(useFormStore.getState()),
-      branch?.mode === 'local'
-    );
+    return statusWords(summarizeSaves(useFormStore.getState()), branch?.mode);
   };
 }
 

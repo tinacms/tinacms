@@ -471,8 +471,8 @@ export function ShellStatusBar() {
     state.record?.state === 'running' ? state.record.name : undefined
   );
   const words = phone
-    ? shortStatusWords(summary, local, newBranch)
-    : statusWords(summary, local, newBranch);
+    ? shortStatusWords(summary, branch?.mode, newBranch)
+    : statusWords(summary, branch?.mode, newBranch);
   if (local) {
     return (
       <StatusBar local state={state}>
