@@ -1194,6 +1194,33 @@ describe('Save All and the branch switcher', () => {
   });
 });
 
+describe('changes made during a single save', () => {
+  it('keeps a nested edit and a list item added mid-save, unsaved, with the note', async () => {
+    holdPaths.add(PAGE);
+    const user = userEvent.setup();
+    window.location.hash = hashOf('page', PAGE);
+    renderAdmin();
+    await user.type(await titleInput(), '!');
+    await user.click(screen.getByRole('button', { name: /^Save$/ }));
+    await waitFor(() => expect(held.has(PAGE)).toBe(true));
+    const form = screen.getByRole('complementary', { name: 'Document form' });
+    await user.type(form.querySelector('#seo\\.heading') as HTMLElement, '!');
+    await user.click(within(form).getByRole('button', { name: 'Add item' }));
+    await release(PAGE);
+    expect(
+      await screen.findByText('Saved. Changes made while saving aren’t in it.')
+    ).toBeVisible();
+    const values = useFormStore.getState().forms[toFormId(PAGE)]?.values;
+    expect(values?.[toFieldAddress('seo')]).toEqual({ heading: 'Hi!' });
+    expect(values?.[toFieldAddress('links')]).toHaveLength(3);
+    expect(writes[0]?.value).toMatchObject({
+      seo: { heading: 'Hi' },
+      links: [{ url: 'a' }, { url: 'b' }],
+    });
+    expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible();
+  });
+});
+
 describe('Discarding a failed document', () => {
   it('removes its failed entry so the status bar leaves "Save failed"', async () => {
     const user = userEvent.setup();

@@ -3243,6 +3243,17 @@ describe('uploading: while a save runs', () => {
     expect(within(await pane()).queryByText(SAVING)).toBeNull();
   });
 
+  it('keeps Upload off through a save’s afterSave step, once the phase reads saved', async () => {
+    renderPane();
+    await file('logo.png');
+    await act(async () => useFormStore.getState().beginSave());
+    await setSave({ phase: 'saved' });
+    expect(await uploadButton()).toBeDisabled();
+    expect(await uploadButton()).toHaveAccessibleDescription(SAVING);
+    await act(async () => useFormStore.getState().endSave());
+    await waitFor(async () => expect(await uploadButton()).toBeEnabled());
+  });
+
   it.each([
     ['works', { phase: 'saved' }],
     ['fails', { phase: 'failed', message: 'offline' }],

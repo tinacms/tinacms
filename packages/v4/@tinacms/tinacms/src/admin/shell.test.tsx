@@ -32,7 +32,7 @@ import { ContentError, type DocumentEntry } from '../core/content/contract';
 import { toFieldAddress } from '../core/field/address';
 import { definePlugin } from '../core/plugin';
 import { TinaRuntimeContext } from '../editor/context';
-import { draftKey, readDraft } from '../form/drafts';
+import { draftKey, readDraft, readWaitingDrafts } from '../form/drafts';
 import { readAnyFormDirty, toFormId, useFormStore } from '../form/form-store';
 import type { TinaDocument } from '../core/schema/types';
 import { required } from '../plugins/fields';
@@ -1550,6 +1550,48 @@ describe('Save to new branch', () => {
     };
     const storedOn = (branch?: string) =>
       readDraft(helloId, undefined, branch)?.values.title;
+    const storedAnywhereOnMain = () =>
+      [undefined, 'main'].some(
+        (branch) =>
+          readDraft(helloId, undefined, branch) !== undefined ||
+          readWaitingDrafts(helloId, undefined, branch).length > 0
+      );
+    // Saves on the new branch, then switches back to the protected one.
+    const saveThenReturn = async (user: ReturnType<typeof userEvent.setup>) => {
+      await pressSave(user);
+      await waitFor(() => expect(updates).toHaveLength(1));
+      await waitFor(() =>
+        expect(
+          screen.getByRole('button', { name: /^Branch: docs\/hello-edits/ })
+        ).toBeEnabled()
+      );
+      await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+      const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+      await user.click(within(dialog).getByRole('button', { name: /^main/ }));
+      expect(
+        await screen.findByRole('button', { name: /^Branch: main/ })
+      ).toBeVisible();
+      await screen.findByLabelText(/^Title\b/);
+    };
+    const discardKeptCopy = async (
+      user: ReturnType<typeof userEvent.setup>
+    ) => {
+      expect(
+        await screen.findByText('Resume your unsaved edits?')
+      ).toBeVisible();
+      expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Hello');
+      expect(within(statusBar()).queryByText(/^Saving/)).toBeNull();
+      const prompt = screen
+        .getByText('Resume your unsaved edits?')
+        .closest('[data-slot=toast]') as HTMLElement;
+      await user.click(within(prompt).getByRole('button', { name: 'Discard' }));
+      await user.click(
+        within(await screen.findByRole('alertdialog')).getByRole('button', {
+          name: 'Discard',
+        })
+      );
+      await waitFor(() => expect(storedAnywhereOnMain()).toBe(false));
+    };
 
     it('brings them to the new branch, in the form and in storage, and saves them there', async () => {
       const { user, finish } = await typeWhileSaving();
@@ -1581,6 +1623,18 @@ describe('Save to new branch', () => {
         value: expect.objectContaining({ title: 'Hello!?' }),
       });
       await waitFor(() => expect(storedOn('docs/hello-edits')).toBeUndefined());
+
+      updates.length = 0;
+      await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+      const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+      await user.click(within(dialog).getByRole('button', { name: /^main/ }));
+      expect(
+        await screen.findByRole('button', { name: /^Branch: main/ })
+      ).toBeEnabled();
+      expect(await screen.findByLabelText(/^Title\b/)).toHaveValue('Hello');
+      expect(within(statusBar()).queryByText(/^Saving|Unsaved/)).toBeNull();
+      expect(screen.queryByText('Resume your unsaved edits?')).toBeNull();
+      expect(storedAnywhereOnMain()).toBe(false);
     });
 
     it('keeps the draft under the protected branch and warns when storage refuses the new key', async () => {
@@ -1605,6 +1659,11 @@ describe('Save to new branch', () => {
       ).toBeVisible();
       expect(storedOn('docs/hello-edits')).toBeUndefined();
       expect(storedOn('main') ?? storedOn(undefined)).toBe('Hello!?');
+
+      spy.mockRestore();
+      const user = userEvent.setup();
+      await saveThenReturn(user);
+      await discardKeptCopy(user);
     });
 
     it('lands on the new branch with no failure toast when the old copy cannot be removed', async () => {
@@ -1634,6 +1693,25 @@ describe('Save to new branch', () => {
       );
       expect(screen.queryByText(/Couldn't save/)).toBeNull();
       expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+      expect(storedOn('docs/hello-edits')).toBe('Hello!?');
+      expect(storedAnywhereOnMain()).toBe(true);
+
+      spy.mockRestore();
+      const user = userEvent.setup();
+      await saveThenReturn(user);
+      await discardKeptCopy(user);
+    });
+
+    it('keeps the typed changes in the form when the new branch cannot be read yet', async () => {
+      const { finish } = await typeWhileSaving();
+      failGet = true;
+      await finish();
+      expect(
+        await screen.findByRole('heading', { name: 'Cannot open document' })
+      ).toBeVisible();
+      expect(
+        useFormStore.getState().forms[helloId]?.values[toFieldAddress('title')]
+      ).toBe('Hello!?');
       expect(storedOn('docs/hello-edits')).toBe('Hello!?');
     });
   });
@@ -4183,6 +4261,11 @@ describe('saving state transitions', () => {
       expect(dialog).toHaveAttribute('aria-modal', 'true');
       await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
       await waitFor(() => expect(saveButton()).toHaveFocus());
+      saveKey(saveButton(), { metaKey: true });
+      await screen.findByRole('dialog', { name: 'Save to a new branch' });
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await waitFor(() => expect(saveButton()).toHaveFocus());
     });
 
     it('on a phone, saves nothing behind the Search panel and saves with the branch panel open', async () => {
@@ -4278,6 +4361,25 @@ describe('saving state transitions', () => {
   });
 
   describe('changes made while saving', () => {
+    it('keeps the note open until it is closed, with no timeout', async () => {
+      const { user, input } = await openHello();
+      holdUpdates = true;
+      await user.type(input, '!');
+      await user.click(saveButton());
+      await user.type(input, '?');
+      act(() => releaseUpdate?.());
+      await screen.findByText('Saved. Changes made while saving aren’t in it.');
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        await act(async () => {
+          vi.advanceTimersByTime(30_000);
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(newerToast()).toBeVisible();
+    });
+
     it('keeps the change, says the save left it out, and Save again saves it', async () => {
       const { user, input } = await openHello();
       holdUpdates = true;
@@ -4300,6 +4402,22 @@ describe('saving state transitions', () => {
       expect(updates[1]?.value.title).toBe('Hello!?');
       await waitFor(() => expect(saveButton()).toHaveFocus());
       await waitFor(() => expect(newerToast()).toBeNull());
+    });
+
+    it('works from the keyboard alone: Save again by Enter saves and focus lands on Save', async () => {
+      const { user, input } = await openHello();
+      holdUpdates = true;
+      await user.type(input, '!');
+      await user.keyboard('{Control>}s{/Control}');
+      await waitFor(() => expect(saveButton()).toHaveAccessibleName('Saving'));
+      await user.type(input, '?');
+      act(() => releaseUpdate?.());
+      const again = await screen.findByRole('button', { name: 'Save again' });
+      holdUpdates = false;
+      act(() => again.focus());
+      await user.keyboard('{Enter}');
+      await waitFor(() => expect(updates).toHaveLength(2));
+      await waitFor(() => expect(saveButton()).toHaveFocus());
     });
 
     it('shows no note when the change is typed back to what the save sent', async () => {
@@ -4371,6 +4489,54 @@ describe('saving state transitions', () => {
     });
   });
 
+  describe('failed saves', () => {
+    it.each([
+      ['network', "Couldn't save. Can't reach the content server."],
+      ['not-indexed', "Couldn't save. This branch isn't ready yet."],
+      ['forbidden', "Couldn't save. You don't have permission to save."],
+      ['unauthorized', "Couldn't save. Your session has ended."],
+      ['unknown', "Couldn't save. Something went wrong."],
+    ] as const)(
+      'keeps the edit after a %s failure, shows fixed words only, and Retry saves',
+      async (code, words) => {
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const { user, input } = await openHello();
+        updateError =
+          code === 'unknown'
+            ? new Error('provider wrote this')
+            : new ContentError(code, 'provider wrote this');
+        await user.type(input, '!');
+        await user.click(saveButton());
+        expect(await screen.findByText(words)).toBeVisible();
+        expect(
+          screen.getByText('Your edits are kept. Try again in a few seconds.')
+        ).toBeVisible();
+        expect(document.body).not.toHaveTextContent('provider wrote this');
+        expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Hello!');
+        updateError = undefined;
+        await user.click(screen.getByRole('button', { name: 'Retry' }));
+        await waitFor(() => expect(updates).toHaveLength(1));
+        expect(updates[0]?.value.title).toBe('Hello!');
+        await waitFor(() =>
+          expect(within(statusBar()).getByText(/^Saved/)).toBeVisible()
+        );
+        expect(within(statusBar()).queryByText(/failed/)).toBeNull();
+        errors.mockRestore();
+      }
+    );
+
+    it('saves and reports its own result when the branch list cannot be read', async () => {
+      listError = true;
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      await user.click(saveButton());
+      await waitFor(() => expect(updates).toHaveLength(1));
+      await waitFor(() =>
+        expect(within(statusBar()).getByText(/^Saved/)).toBeVisible()
+      );
+    });
+  });
+
   describe('someone else saved first', () => {
     const hello = () =>
       DATA['feature/news']?.find((entry) => entry.path.endsWith('hello.mdx'));
@@ -4404,7 +4570,8 @@ describe('saving state transitions', () => {
       ).toBeVisible();
       expect(screen.queryByText(/Couldn't save/)).toBeNull();
       updateError = undefined;
-      await user.click(screen.getByRole('button', { name: 'Resume' }));
+      act(() => screen.getByRole('button', { name: 'Resume' }).focus());
+      await user.keyboard('{Enter}');
       await waitFor(() =>
         expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Hello!')
       );
@@ -4416,9 +4583,11 @@ describe('saving state transitions', () => {
       expect(
         within(statusBar()).queryByText('Save failed: someone else saved first')
       ).toBeNull();
-      await user.click(screen.getByRole('button', { name: 'Save again' }));
+      act(() => screen.getByRole('button', { name: 'Save again' }).focus());
+      await user.keyboard('{Enter}');
       await waitFor(() => expect(updates).toHaveLength(1));
       expect(updates[0]?.value.title).toBe('Hello!');
+      await waitFor(() => expect(saveButton()).toHaveFocus());
       errors.mockRestore();
     });
 

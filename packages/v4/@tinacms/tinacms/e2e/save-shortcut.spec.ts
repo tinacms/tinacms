@@ -46,7 +46,7 @@ const typeTitle = async (page: Page) => {
   await title(page).click();
   await page.keyboard.press('End');
   await page.keyboard.type('!');
-  await expect(statusBar(page)).toContainText('Unsaved changes');
+  await expect(statusBar(page)).toContainText('Unsaved');
   await watchSaveKey(page);
 };
 
@@ -80,4 +80,92 @@ test('Cmd/Ctrl+S with the search dialog open saves nothing, and the browser dial
   await page.keyboard.press('Escape');
   await expect(statusBar(page)).toContainText('Unsaved changes');
   expect(sent).toHaveLength(0);
+});
+
+// Holds each update until `release` runs, so a test can act mid-save.
+const holdWrites = async (page: Page) => {
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/tina/content', async (route) => {
+    const body = route.request().postDataJSON() as {
+      op?: string;
+      path?: string;
+      value?: unknown;
+    } | null;
+    if (body?.op !== 'update') return route.continue();
+    await gate;
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ path: body.path, document: body.value }),
+    });
+  });
+  return () => release();
+};
+
+test('at 390px a hardware Ctrl/Cmd+S saves, Save reads Saving inside the form bar, and the note fits above it', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const release = await holdWrites(page);
+  await typeTitle(page);
+  await page.keyboard.press('ControlOrMeta+s');
+  const bar = page.locator('[data-slot=form-bar]');
+  const saving = bar.getByRole('button', { name: 'Saving' });
+  await expect(saving).toBeVisible();
+  const [button, barBox] = [
+    await saving.boundingBox(),
+    await bar.boundingBox(),
+  ];
+  expect(button && barBox).toBeTruthy();
+  if (button && barBox) {
+    expect(button.x + button.width).toBeLessThanOrEqual(
+      barBox.x + barBox.width
+    );
+  }
+  await title(page).focus();
+  await page.keyboard.type('?');
+  release();
+  const note = page
+    .locator('[data-slot=toast]')
+    .filter({ hasText: 'Changes made while saving' });
+  await expect(note).toBeVisible();
+  // Sonner slides the toast in from below; measure once it has settled.
+  await expect
+    .poll(async () => {
+      const [noteBox, barBox] = [
+        await note.boundingBox(),
+        await bar.boundingBox(),
+      ];
+      return noteBox && barBox ? barBox.y - (noteBox.y + noteBox.height) : -1;
+    })
+    .toBeGreaterThanOrEqual(-1);
+  const [noteBox, barAfter] = [
+    await note.boundingBox(),
+    await bar.boundingBox(),
+  ];
+  if (noteBox && barAfter) {
+    expect(noteBox.y + noteBox.height).toBeLessThanOrEqual(barAfter.y + 1);
+    expect(noteBox.x).toBeGreaterThanOrEqual(0);
+    expect(noteBox.x + noteBox.width).toBeLessThanOrEqual(390);
+  }
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth)
+  ).toBeLessThanOrEqual(390);
+});
+
+test('Cmd/Ctrl+S inside the preview iframe does not save the document', async ({
+  page,
+}) => {
+  const sent = await fakeWrites(page);
+  await typeTitle(page);
+  const preview = page.frameLocator('iframe[title="Preview"]');
+  await preview.locator('body').click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press('ControlOrMeta+s');
+  await page.waitForTimeout(500);
+  expect(sent).toHaveLength(0);
+  await expect(statusBar(page)).toContainText('Unsaved changes');
+  await expect(title(page)).toHaveValue(/!$/);
 });
