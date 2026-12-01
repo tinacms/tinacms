@@ -629,7 +629,7 @@ describe('copy and paste', () => {
     const items = latest().children[0]?.children ?? [];
     expect(JSON.stringify(items[0])).not.toContain('l1');
     expect(JSON.stringify(items[1])).toContain('l1');
-    expect(JSON.stringify(items.at(-1))).toContain('z');
+    expect(JSON.stringify(items[items.length - 1])).toContain('z');
   });
 
   it('pastes a copied card after the list, not into an empty bullet, when a chip in a list item is selected', async () => {
