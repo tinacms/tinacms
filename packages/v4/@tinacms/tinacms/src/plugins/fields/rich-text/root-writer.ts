@@ -12,11 +12,8 @@ import { anchorsIn, entryKeysOf, templateNamed } from './anchors';
 // Slate freezes its nodes, and the editor may hand over a frozen carried value.
 const unfrozen = (data: AnchorData): AnchorData => structuredClone(data);
 
-/** A new embed's values: its template's `defaultItem`, then each field's `defaultValue` for fields still empty. */
-export const defaultsFor = (
-  node: FieldSchema,
-  templateName: string
-): AnchorData => {
+// `defaultItem` wins: a field `defaultValue` fills only fields still empty.
+const defaultsFor = (node: FieldSchema, templateName: string): AnchorData => {
   const template = templateNamed(node, templateName);
   if (!template) return {};
   const data: AnchorData = template.defaultItem

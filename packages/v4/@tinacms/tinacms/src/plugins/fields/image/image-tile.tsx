@@ -175,10 +175,13 @@ export function ImageTile({
             />
           ) : null
         ) : missing ? (
-          <span className='flex size-full items-center justify-center text-muted-foreground'>
+          <span
+            data-slot='image-missing'
+            className='flex size-full items-center justify-center text-muted-foreground'
+          >
             <Icon glyph='image-missing' size={20} />
           </span>
-        ) : (
+        ) : preview.failed ? null : (
           <img
             src={preview.src ?? undefined}
             alt={name}

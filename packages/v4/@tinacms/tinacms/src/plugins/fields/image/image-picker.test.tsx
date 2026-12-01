@@ -175,7 +175,14 @@ beforeEach(() => {
 
 afterEach(() => {
   localStorage.clear();
+  vi.unstubAllGlobals();
 });
+
+const mediaSaysGone = () =>
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response(null, { status: 404 }))
+  );
 
 describe('choosing an image with the picker', () => {
   it('opens over the form with no dialog, and the field says it is being chosen for', async () => {
@@ -528,6 +535,7 @@ describe('Escape inside the picker', () => {
 
 describe('the picker for a missing image', () => {
   it('opens in the old folder with a card that names the old file', async () => {
+    mediaSaysGone();
     renderField({ hero: 'posts/gone.jpg' });
     const hero = await group('Hero');
     vi.useFakeTimers();
@@ -699,6 +707,7 @@ describe('round 2 behaviours', () => {
   });
 
   it('moves the Replace card to the old folder when the picture turns out missing', async () => {
+    mediaSaysGone();
     renderField({ hero: 'posts/gone.jpg' });
     const hero = await group('Hero');
     await userEvent.click(
@@ -716,6 +725,7 @@ describe('round 2 behaviours', () => {
   });
 
   it('falls back to the Media root when the old folder lists as empty', async () => {
+    mediaSaysGone();
     renderField({ hero: 'nofolder/gone.jpg' });
     const hero = await group('Hero');
     vi.useFakeTimers();

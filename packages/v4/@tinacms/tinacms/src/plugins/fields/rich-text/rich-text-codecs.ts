@@ -44,7 +44,6 @@ const sourceOfTree = new WeakMap<
 const entriesOf = (value: RichTextValue): string =>
   JSON.stringify(entryKeysOf(value).map((key) => [key, value[key]]));
 
-/** The source the codec writes for a value, with each anchor's data folded back in. */
 export const serializeRichText = (
   value: RichTextValue,
   codec: RichTextCodec,

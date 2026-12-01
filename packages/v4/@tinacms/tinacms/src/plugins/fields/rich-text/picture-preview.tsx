@@ -1,16 +1,33 @@
 import { Icon } from '@tinacms/ui/components/icon';
+import { useState } from 'react';
 import { useOptionalMediaSlice } from '../../../editor/hooks';
+import { isMediaPath } from '../image/image-field.schema';
 import { useImagePreview } from '../image/image-preview';
 
 /**
- * A picture's image in the rich text, with the image field's loading and
- * missing looks. Without a media capability the picture is unknown, not
- * missing, so it draws nothing and the card stays plain.
+ * A picture's image in the rich text. A media path gets the image field's
+ * loading and missing looks. Any other URL, or a picture without a media
+ * capability, is unknown: it never shows as missing.
  */
 export function PicturePreview({ url }: { url: string }) {
   const media = useOptionalMediaSlice();
+  if (url !== '' && !isMediaPath(url)) return <PlainPicture url={url} />;
   if (!media) return null;
   return <ResolvedPicture url={url} resolveUrl={media.resolveUrl} />;
+}
+
+function PlainPicture({ url }: { url: string }) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  if (failedUrl === url) return null;
+  return (
+    <img
+      src={url}
+      alt=''
+      draggable={false}
+      className='size-full object-cover'
+      onError={() => setFailedUrl(url)}
+    />
+  );
 }
 
 function ResolvedPicture({
@@ -31,6 +48,7 @@ function ResolvedPicture({
       </span>
     );
   }
+  if (preview.failed) return null;
   return (
     <>
       {preview.loaded ? null : (

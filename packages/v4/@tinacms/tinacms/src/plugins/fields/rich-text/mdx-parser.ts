@@ -1,13 +1,38 @@
 import { parseMDX, serializeMDX } from '@tinacms/mdx';
 import { INVALID_MARKDOWN_TYPE } from '@tinacms/rich-text';
+import { fieldsOf, scalarItemOf } from '../../../core/schema/children';
 import type { FieldSchema } from '../../../core/schema/types';
+import { ARRAY_FIELD_TYPE } from '../array/array-field.schema';
+import { OBJECT_FIELD_TYPE } from '../object/object-field.schema';
 import type { RichTextValue } from './rich-text-codec';
 
 const passthroughMedia = (url: string): string => url;
 
 export type MdxField = Parameters<typeof parseMDX>[1];
 
-export const asMdxField = (node: FieldSchema): MdxField => node as MdxField;
+// The shared codec reads v3 field shapes: a list is a flag on the item's own
+// type, not an `array` type. A list of objects is `object` with `list: true`.
+type V3Field = FieldSchema & { list?: boolean };
+
+const asV3Field = (node: FieldSchema): V3Field => {
+  const templates = node.templates?.map((template) => ({
+    ...template,
+    fields: template.fields.map(asV3Field),
+  }));
+  const fields = fieldsOf(node)?.map(asV3Field);
+  const withChildren = {
+    ...node,
+    ...(templates ? { templates } : {}),
+    ...(fields ? { fields } : {}),
+  };
+  if (node.type !== ARRAY_FIELD_TYPE) return withChildren;
+  const item = scalarItemOf(node);
+  if (item) return { ...asV3Field(item), name: node.name, list: true };
+  return { ...withChildren, type: OBJECT_FIELD_TYPE, list: true };
+};
+
+export const asMdxField = (node: FieldSchema): MdxField =>
+  asV3Field(node) as MdxField;
 
 const unparsedSource = (value: RichTextValue): string | undefined => {
   const first = value.children[0] as

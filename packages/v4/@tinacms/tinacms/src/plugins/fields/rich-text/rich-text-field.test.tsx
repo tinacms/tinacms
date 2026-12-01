@@ -141,12 +141,19 @@ describe('RichTextField templates through the node argument', () => {
     });
   });
 
-  it('degrades the embed to raw html when templates are absent', async () => {
+  it('reads the embed as unknown when templates are absent, and saves it unchanged', async () => {
     const registry = await resolveRegistry();
-    const parsed = ingestDocument({ body: SOURCE }, collection.fields, {
+    const values = ingestDocument({ body: SOURCE }, collection.fields, {
       registry,
-    }).body as RichTextValue;
-    expect(parsed.children[1]).toMatchObject({ type: 'html' });
+    });
+    expect((values.body as RichTextValue).children[1]).toMatchObject({
+      type: 'mdxJsxFlowElement',
+      name: 'Callout',
+      anchor: 'anchor-0',
+    });
+    expect(digestDocument(values, collection.fields, { registry })).toEqual({
+      body: SOURCE,
+    });
   });
 });
 

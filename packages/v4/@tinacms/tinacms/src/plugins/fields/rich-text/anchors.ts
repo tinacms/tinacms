@@ -22,7 +22,7 @@ import { RICH_TEXT_FIELD_TYPE } from './rich-text-field.type';
 const isRichTextRoot = (value: unknown): value is RichTextValue =>
   isRecord(value) && value.type === 'root' && Array.isArray(value.children);
 
-export const PICTURE_LABEL = 'Picture';
+const PICTURE_LABEL = 'Picture';
 
 export const PICTURE_FIELDS: FieldSchema[] = [
   { type: IMAGE_FIELD_TYPE, name: 'url', label: 'Image' },
@@ -39,8 +39,7 @@ export const templateNamed = (
 ): TemplateSchema | undefined =>
   templatesOf(node).find((template) => template.name === name);
 
-/** The fields of an anchor's level: its template's fields, or the picture's fieldset. */
-export const fieldsOfAnchor = (
+const fieldsOfAnchor = (
   node: FieldSchema,
   anchor: RichTextNode
 ): { label: string; fields: FieldSchema[] } | undefined => {
@@ -69,7 +68,6 @@ const mapChildren = (
     };
   });
 
-/** Every anchor in the tree, depth-first, in document order. */
 export const anchorsIn = (value: RichTextValue): RichTextNode[] => {
   const found: RichTextNode[] = [];
   const walk = (nodes: readonly unknown[]) => {
@@ -86,19 +84,17 @@ export const anchorsIn = (value: RichTextValue): RichTextNode[] => {
   return found;
 };
 
-/** The keys of the anchors in the tree, in document order. */
 export const liveAnchorKeys = (value: RichTextValue): string[] =>
   anchorsIn(value).flatMap((anchor) => {
     const key = anchorKeyOf(anchor);
     return key === undefined ? [] : [key];
   });
 
-/** Every entry key the value holds, live or orphan. */
 export const entryKeysOf = (value: RichTextValue): string[] =>
   Object.keys(value).filter((key) => key !== 'type' && key !== 'children');
 
 // Rich text anywhere inside a template's fields: directly, or in an object or a list.
-const mapNestedRichText = (
+export const mapNestedRichText = (
   fields: readonly FieldSchema[],
   data: AnchorData,
   map: (value: RichTextValue, node: FieldSchema) => RichTextValue
@@ -181,7 +177,11 @@ export const foldAnchors = (
     if (!anchorKindOf(child)) return child;
     const key = anchorKeyOf(child);
     const entry = key === undefined ? undefined : value[key];
-    const data = isRecord(entry) ? entry : carriedDataOf(child);
+    // An embed with no entry still writes `props`: the codec throws without it.
+    const data = isRecord(entry)
+      ? entry
+      : (carriedDataOf(child) ??
+        (anchorKindOf(child)?.kind === 'embed' ? {} : undefined));
     if (data === undefined) {
       const { [ANCHOR_KEY]: _key, ...rest } = child;
       return rest as RichTextNode;
@@ -204,7 +204,7 @@ const anchorWithKey = (
   return anchor ? { anchor, order } : undefined;
 };
 
-/** The level of the live anchor with this key. `undefined` for an orphan, or an unknown template. */
+// `undefined` for an orphan, or an embed whose template the field lacks.
 export const resolveAnchor = (
   value: unknown,
   node: FieldSchema,

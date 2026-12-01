@@ -83,6 +83,7 @@ describe('anchor split and fold', () => {
       'anchor-1',
       'anchor-2',
       'anchor-3',
+      'anchor-4',
     ]);
   });
 
@@ -128,7 +129,7 @@ describe('anchor split and fold', () => {
     );
     const edited = {
       ...value,
-      'anchor-0': { title: 'Old', icon: undefined, link: null },
+      'anchor-0': { title: 'Old', icon: undefined, link: null, label: '' },
     };
     expect(serializeRichText(edited, mdxCodec, body)).toBe(
       '<Cta title="Old" />\n'
@@ -166,5 +167,124 @@ describe('anchor split and fold', () => {
     const before = serializeRichText(value, mdxCodec, body);
     (value['anchor-0'] as Record<string, unknown>).title = 'New';
     expect(serializeRichText(value, mdxCodec, body)).not.toBe(before);
+  });
+});
+
+describe('a list prop inside an embed', () => {
+  const withLists = t.richText({
+    name: 'body',
+    templates: [
+      {
+        name: 'Feature',
+        label: 'Feature',
+        key: 'feature',
+        fields: [
+          t.array({
+            name: 'links',
+            label: 'Links',
+            fields: [t.string({ name: 'href', label: 'Href' })],
+          }),
+          t.array({
+            name: 'tags',
+            label: 'Tags',
+            of: t.string({ name: 'tag' }),
+          }),
+          t.object({
+            name: 'meta',
+            label: 'Meta',
+            fields: [
+              t.array({
+                name: 'rows',
+                label: 'Rows',
+                fields: [t.number({ name: 'n', label: 'N' })],
+              }),
+            ],
+          }),
+        ],
+      },
+    ],
+  });
+
+  const SOURCE =
+    '<Feature links={[{ href: "x" }]} tags={["a", "b"]} meta={{ rows: [{ n: 1 }] }} />\n';
+
+  it('reads, edits and writes list data', () => {
+    const value = splitAnchors(mdxCodec.parse(SOURCE, withLists), withLists);
+    expect(value['anchor-0']).toEqual({
+      links: [{ href: 'x' }],
+      tags: ['a', 'b'],
+      meta: { rows: [{ n: 1 }] },
+    });
+    const edited = {
+      ...value,
+      'anchor-0': {
+        links: [{ href: 'x' }, { href: 'y' }],
+        tags: ['c'],
+        meta: { rows: [{ n: 2 }] },
+      },
+    };
+    const source = serializeRichText(edited, mdxCodec, withLists);
+    expect(
+      splitAnchors(mdxCodec.parse(source, withLists), withLists)['anchor-0']
+    ).toEqual(edited['anchor-0']);
+  });
+});
+
+describe('an embed whose template the field lacks', () => {
+  const SOURCE = `Hi <Mystery size={3} /> there.
+
+<Mystery foo="bar" n={3} />
+
+<Mystery a="1">
+  Inner **text**
+</Mystery>
+
+<Cta title="x">
+  Note <Mystery deep={[1, 2]} />
+</Cta>
+
+<div class="html">kept</div>
+`;
+
+  it('reads as an unknown embed and writes its source back unchanged', () => {
+    const value = splitAnchors(mdxCodec.parse(SOURCE, body), body);
+    const block = value.children[1];
+    expect(block).toMatchObject({
+      type: 'mdxJsxFlowElement',
+      name: 'Mystery',
+      source: '<Mystery foo="bar" n={3} />',
+    });
+    expect(value[String(block?.anchor)]).toEqual({});
+    expect(value.children[0]?.children).toContainEqual(
+      expect.objectContaining({
+        type: 'mdxJsxTextElement',
+        name: 'Mystery',
+        source: '<Mystery size={3} />',
+      })
+    );
+    expect(value.children[4]).toMatchObject({ type: 'html' });
+    expect(serializeRichText(value, mdxCodec, body)).toBe(SOURCE);
+  });
+
+  it('stays raw HTML in a .md body', () => {
+    const value = markdownCodec.parse('<Mystery foo="bar" />\n', body);
+    expect(value.children[0]).toMatchObject({ type: 'html' });
+  });
+});
+
+describe('an embed with a key but no entry', () => {
+  it('writes the embed with no props instead of throwing', () => {
+    const value = {
+      type: 'root' as const,
+      children: [
+        {
+          type: 'mdxJsxFlowElement',
+          name: 'Cta',
+          anchor: 'anchor-0',
+          children: [{ type: 'text', text: '' }],
+        },
+      ],
+    };
+    expect(serializeRichText(value, mdxCodec, body)).toBe('<Cta />\n');
   });
 });
