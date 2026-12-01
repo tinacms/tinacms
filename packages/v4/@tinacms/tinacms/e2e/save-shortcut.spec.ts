@@ -169,3 +169,32 @@ test('Cmd/Ctrl+S inside the preview iframe does not save the document', async ({
   await expect(statusBar(page)).toContainText('Unsaved changes');
   await expect(title(page)).toHaveValue(/!$/);
 });
+
+test('Cmd/Ctrl+S saves from inside the rich-text field', async ({ page }) => {
+  const sent = await fakeWrites(page);
+  await page.goto(DOCUMENT);
+  const body = page.getByRole('textbox', { name: /^Body/ });
+  await body.click();
+  await body.pressSequentially('More. ');
+  await expect(statusBar(page)).toContainText('Unsaved');
+  await watchSaveKey(page);
+  await page.keyboard.press('ControlOrMeta+s');
+  await expect.poll(() => sent.length).toBe(1);
+  expect(await savePrevented(page)).toBe(true);
+});
+
+test('Cmd/Ctrl+S saves with nothing focused after drilling into a block', async ({
+  page,
+}) => {
+  const sent = await fakeWrites(page);
+  await typeTitle(page);
+  await page.getByText('Hero', { exact: true }).click();
+  await page.evaluate(() => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+  });
+  await page.keyboard.press('ControlOrMeta+s');
+  await expect.poll(() => sent.length).toBe(1);
+  expect(await savePrevented(page)).toBe(true);
+});
