@@ -302,3 +302,31 @@ test('double-clicking "Save again" writes once and focus ends on Save', async ({
   expect(updates).toBe(2);
   await expect(bar.getByRole('button', { name: 'Save' })).toBeFocused();
 });
+
+test('two quick Enter presses on "Save again" write once and focus ends on Save', async ({
+  page,
+}) => {
+  const release = await holdFirstWrite(page);
+  let updates = 0;
+  page.on('request', (request) => {
+    if (request.url().includes('/api/tina/content')) {
+      const body = request.postDataJSON() as { op?: string } | null;
+      if (body?.op === 'update') updates += 1;
+    }
+  });
+  await typeTitle(page);
+  await page.keyboard.press('ControlOrMeta+s');
+  const bar = page.locator('[data-slot=form-bar]');
+  await expect(bar.getByRole('button', { name: 'Saving' })).toBeVisible();
+  await title(page).focus();
+  await page.keyboard.type('?');
+  release();
+  const again = page.getByRole('button', { name: 'Save again' });
+  await again.focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await expect(statusBar(page)).toContainText('Saved');
+  await page.waitForTimeout(1500);
+  expect(updates).toBe(2);
+  await expect(bar.getByRole('button', { name: 'Save' })).toBeFocused();
+});

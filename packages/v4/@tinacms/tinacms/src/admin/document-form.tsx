@@ -203,7 +203,18 @@ const holdEndWatchers = new Map<FormId, Set<() => void>>();
 const holdFocusForSave = (formId: FormId) => {
   focusHolds.get(formId)?.release();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const onInput = () => {
+  const onInput = (event: Event) => {
+    // Enter or Space on Save, or on the bare page, is another press of the
+    // action that started the hold.
+    if (
+      event instanceof KeyboardEvent &&
+      (event.key === 'Enter' || event.key === ' ') &&
+      (event.target === document.body ||
+        (event.target instanceof Element &&
+          event.target.closest('[data-resolve]')))
+    ) {
+      return;
+    }
     hold.moved = true;
   };
   const unsubscribe = useFormStore.subscribe((state) => {
@@ -632,6 +643,7 @@ function SaveButton() {
     if (held) held.moved = false;
     const refocus = () => {
       setKeepFocusable(true);
+      saveButton.current?.focus();
       setTimeout(() => saveButton.current?.focus());
     };
     // A second press once the first save ended has nothing left to write.
