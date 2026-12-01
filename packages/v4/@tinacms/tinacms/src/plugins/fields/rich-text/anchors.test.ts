@@ -241,6 +241,53 @@ describe('a list prop inside an embed', () => {
   });
 });
 
+describe('a blocks list inside an embed', () => {
+  const withBlocks = t.richText({
+    name: 'body',
+    templates: [
+      {
+        name: 'Feature',
+        label: 'Feature',
+        key: 'feature',
+        fields: [
+          t.array({
+            name: 'items',
+            label: 'Items',
+            templates: [
+              {
+                name: 'card',
+                label: 'Card',
+                fields: [
+                  t.string({ name: 'title', label: 'Title' }),
+                  t.array({ name: 'tags', label: 'Tags', of: t.string({ name: 'tag' }) }),
+                ],
+              },
+            ],
+          }),
+        ],
+      },
+    ],
+  });
+
+  it('refuses to write it, so no file it cannot read back is saved', () => {
+    const value = splitAnchors(
+      mdxCodec.parse('<Feature />\n', withBlocks),
+      withBlocks
+    );
+    const edited = {
+      ...value,
+      'anchor-0': { items: [{ _template: 'card', title: 'A', tags: ['x'] }] },
+    };
+    expect(() => serializeRichText(edited, mdxCodec, withBlocks)).toThrow(
+      expect.objectContaining({
+        cause: expect.objectContaining({
+          message: expect.stringMatching(/can't be saved as markdown yet/),
+        }),
+      })
+    );
+  });
+});
+
 describe('an embed whose template the field lacks', () => {
   const SOURCE = `Hi <Mystery size={3} /> there.
 

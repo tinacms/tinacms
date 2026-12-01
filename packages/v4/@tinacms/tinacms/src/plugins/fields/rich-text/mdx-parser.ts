@@ -12,6 +12,8 @@ export type MdxField = Parameters<typeof parseMDX>[1];
 
 // The shared codec reads v3 field shapes: a list is a flag on the item's own
 // type, not an `array` type. A list of objects is `object` with `list: true`.
+// It cannot read a list of templates back, so that list stays an `array`,
+// which the codec refuses to write.
 type V3Field = FieldSchema & { list?: boolean };
 
 const asV3Field = (node: FieldSchema): V3Field => {
@@ -25,7 +27,7 @@ const asV3Field = (node: FieldSchema): V3Field => {
     ...(templates ? { templates } : {}),
     ...(fields ? { fields } : {}),
   };
-  if (node.type !== ARRAY_FIELD_TYPE) return withChildren;
+  if (node.type !== ARRAY_FIELD_TYPE || node.templates) return withChildren;
   const item = scalarItemOf(node);
   if (item) return { ...asV3Field(item), name: node.name, list: true };
   return { ...withChildren, type: OBJECT_FIELD_TYPE, list: true };
