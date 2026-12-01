@@ -1249,6 +1249,31 @@ describe('changes made during a single save', () => {
     );
   });
 
+  it('reads clean, with no note, when that plain save lands while the document is closed', async () => {
+    files[NOTE] = { title: 'Note' };
+    holdPaths.add(NOTE);
+    const user = userEvent.setup();
+    window.location.hash = hashOf('note', NOTE);
+    renderAdmin();
+    await user.type(await titleInput(), '!');
+    await user.click(screen.getByRole('button', { name: /^Save$/ }));
+    await waitFor(() => expect(held.has(NOTE)).toBe(true));
+    await goTo('post', POST);
+    await screen.findByLabelText(/^Slug\b/);
+    await release(NOTE);
+    await goTo('note', NOTE);
+    expect(await titleInput()).toHaveValue('Note!');
+    await waitFor(() =>
+      expect(within(statusBar()).getByText(/^Saved/)).toBeVisible()
+    );
+    expect(
+      screen.queryByText('Saved. Changes made while saving aren’t in it.')
+    ).toBeNull();
+    expect(formStatus(useFormStore.getState().forms[toFormId(NOTE)])).not.toBe(
+      'dirty'
+    );
+  });
+
   it('keeps a nested edit and a list item added mid-save, unsaved, with the note', async () => {
     holdPaths.add(PAGE);
     const user = userEvent.setup();
