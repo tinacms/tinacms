@@ -36,6 +36,7 @@ import { draftKey, readDraft, readWaitingDrafts } from '../form/drafts';
 import { resetToastClocks } from './document-form';
 import { readAnyFormDirty, toFormId, useFormStore } from '../form/form-store';
 import {
+  forgetKeptAfterSave,
   forgetKeptAfterSaves,
   hasKeptAfterSave,
 } from '../editor/save-pipeline';
@@ -1156,7 +1157,17 @@ describe('save state', () => {
       );
       await act(async () => new Promise((r) => setTimeout(r, 480)));
       goTo('hello');
-      await act(async () => new Promise((r) => setTimeout(r, 1500)));
+      await waitFor(
+        () =>
+          expect(
+            document.querySelector('[data-sonner-toast][data-removed="true"]')
+          ).toBeNull(),
+        { timeout: 5000 }
+      );
+      expect(
+        await screen.findByRole('button', { name: 'Retry' }, { timeout: 5000 })
+      ).toBeInTheDocument();
+      await new Promise((r) => setTimeout(r, 800));
       expect(screen.getByText(FAILED)).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
       errors.mockRestore();
@@ -1251,8 +1262,43 @@ describe('save state', () => {
       goTo('hello');
       await user.type(await screen.findByLabelText(/^Title\b/), 'Z');
       await user.click(await screen.findByRole('button', { name: /^Save$/ }));
-      await act(async () => new Promise((r) => setTimeout(r, 1500)));
+      await waitFor(
+        () =>
+          expect(
+            document.querySelector('[data-sonner-toast][data-removed="true"]')
+          ).toBeNull(),
+        { timeout: 5000 }
+      );
+      expect(
+        await screen.findByRole('button', { name: 'Retry' }, { timeout: 5000 })
+      ).toBeInTheDocument();
+      await new Promise((r) => setTimeout(r, 800));
       expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+      errors.mockRestore();
+    });
+
+    it('shows no failure toast for a Retry that fails after its step was forgotten', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      failAfterSave = true;
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      await user.click(await screen.findByRole('button', { name: 'Retry' }));
+      await screen.findByText(FAILED);
+      let end: () => void = () => {};
+      holdAfterSave = new Promise<void>((resolve) => {
+        end = resolve;
+      });
+      await user.click(screen.getByRole('button', { name: 'Retry' }));
+      await screen.findByRole('button', { name: 'Saving' });
+      await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+      await waitFor(() =>
+        expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+      );
+      act(() => forgetKeptAfterSave(toFormId('content/posts/hello.mdx')));
+      await act(async () => end());
+      await new Promise((r) => setTimeout(r, 800));
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
       errors.mockRestore();
     });
 
