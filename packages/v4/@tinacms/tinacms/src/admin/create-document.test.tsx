@@ -333,6 +333,18 @@ describe('a document of a collection with templates', () => {
     expect(update).not.toHaveBeenCalled();
   });
 
+  it('says the draft names no template when it holds none', async () => {
+    useFormStore
+      .getState()
+      .storeNewDocumentDraft(toFormId('content/pages/bare.mdx'), {
+        headline: 'x',
+      });
+    renderAdmin(open('content/pages/bare.mdx'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'This unsaved document names no template of Pages.'
+    );
+  });
+
   it('offers Discard for an unsaved document whose template is gone', async () => {
     const user = userEvent.setup();
     const id = toFormId('content/pages/old.mdx');

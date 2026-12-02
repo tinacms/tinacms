@@ -160,6 +160,7 @@ function NameForm({
   const [templateMessage, setTemplateMessage] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const [busy, setBusy] = useState(false);
+  const edits = useRef(0);
   const error = refusal === null ? null : refusal.message;
 
   const submit = async (event: FormEvent) => {
@@ -181,10 +182,15 @@ function NameForm({
     }
     if (!valid || templateMissing) return;
     setBusy(true);
+    const submittedAt = edits.current;
     try {
       await onSubmit(name, template ?? undefined);
       onClose();
     } catch (cause) {
+      if (submittedAt !== edits.current) {
+        setBusy(false);
+        return;
+      }
       if (
         templates &&
         cause instanceof ContentError &&
@@ -214,6 +220,7 @@ function NameForm({
             }))}
             value={template}
             onValueChange={(next) => {
+              edits.current += 1;
               setTemplate(next);
               setTemplateMessage(null);
             }}
@@ -258,6 +265,7 @@ function NameForm({
             aria-invalid={error === null ? undefined : true}
             aria-describedby={error === null ? undefined : errorId}
             onChange={(event) => {
+              edits.current += 1;
               setName(event.target.value);
               setRefusal(null);
             }}

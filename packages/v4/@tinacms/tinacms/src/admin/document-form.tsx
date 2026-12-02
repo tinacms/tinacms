@@ -949,10 +949,16 @@ function DocumentNoticeView({ notice }: { notice: DocumentNotice }) {
       ) : null}
       {notice.kind === 'vanished-template' ? (
         <>
-          <p className='m-0'>
-            This unsaved document uses the template{' '}
-            <code>{notice.template}</code>, which {label} no longer has.
-          </p>
+          {notice.template === '' ? (
+            <p className='m-0'>
+              This unsaved document names no template of {label}.
+            </p>
+          ) : (
+            <p className='m-0'>
+              This unsaved document uses the template{' '}
+              <code>{notice.template}</code>, which {label} no longer has.
+            </p>
+          )}
           <Button
             ref={discardButton}
             variant='destructive'

@@ -50,6 +50,8 @@ interface World {
   renameCalls: number;
   /** Thrown by every document lookup. */
   getFails: ContentError | null;
+  /** Holds every document lookup until it resolves. */
+  getGate: Promise<void> | null;
 }
 
 let world: World;
@@ -70,6 +72,7 @@ const provider = (): ContentProvider => ({
       query,
     }),
   get: async (_collection, path) => {
+    if (world.getGate) await world.getGate;
     if (world.getFails) throw world.getFails;
     return world.summaries.some((entry) => entry.path === path)
       ? { path, document: {} }
@@ -268,6 +271,7 @@ beforeEach(() => {
     renameFails: null,
     renameCalls: 0,
     getFails: null,
+    getGate: null,
   };
 });
 
@@ -624,6 +628,32 @@ describe('the keyboard', () => {
     expect(
       within(dialog).getByRole('button', { name: 'Create document' })
     ).toBeEnabled();
+  });
+
+  it('drops a late name-taken answer once the name has been edited', async () => {
+    const user = userEvent.setup();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    renderTable();
+    await openNewMenu(user);
+    await user.click(screen.getByRole('menuitem', { name: 'Document' }));
+    const dialog = await screen.findByRole('dialog');
+    const box = within(dialog).getByRole('textbox', { name: 'File name' });
+    await user.type(box, 'alpha');
+    world.getGate = gate;
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Create document' })
+    );
+    await user.type(box, '2');
+    release();
+    await waitFor(() =>
+      expect(
+        within(dialog).getByRole('button', { name: 'Create document' })
+      ).toBeEnabled()
+    );
+    expect(within(dialog).queryByRole('alert')).toBeNull();
   });
 
   it('returns focus to the New button on Cancel and Escape', async () => {
