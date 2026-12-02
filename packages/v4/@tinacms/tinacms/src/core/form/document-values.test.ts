@@ -62,4 +62,32 @@ describe('the document the preview reads', () => {
     expect(posted).toContain('"props":{"title":"In list"}');
     expect(document.title).toBe('Hi');
   });
+
+  it('converts the rich-text items of a list of rich text, so a picture keeps its url, caption and alt', async () => {
+    const listFields = [
+      t.array({
+        name: 'notes',
+        label: 'Notes',
+        of: t.richText({ name: 'note', label: 'Note' }),
+      }),
+    ];
+    const registry = await resolveFieldPlugins([
+      stringFieldPlugin,
+      arrayFieldPlugin,
+      richTextFieldPlugin,
+    ]);
+    const context = { registry, documentPath: 'a.mdx' };
+    const values = ingestDocument(
+      { notes: ['![A cat](/cat.png "Sleepy")\n'] },
+      listFields,
+      context
+    );
+    const posted = JSON.stringify(
+      documentValuesOf(values, listFields, context)
+    );
+    expect(posted).toContain(
+      '"url":"/cat.png","caption":"Sleepy","alt":"A cat"'
+    );
+    expect(posted).not.toContain('anchor');
+  });
 });

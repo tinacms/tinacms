@@ -4,14 +4,16 @@ import { fieldsOf, scalarItemOf } from '../../../core/schema/children';
 import type { FieldSchema } from '../../../core/schema/types';
 import { ARRAY_FIELD_TYPE } from '../array/array-field.schema';
 import { OBJECT_FIELD_TYPE } from '../object/object-field.schema';
+import { SELECT_FIELD_TYPE } from '../select/select-field.schema';
+import { STRING_FIELD_TYPE } from '../string/string-field.schema';
 import type { RichTextValue } from './rich-text-codec';
 
 const passthroughMedia = (url: string): string => url;
 
 export type MdxField = Parameters<typeof parseMDX>[1];
 
-// The shared codec reads v3 field shapes: a list is a flag on the item's own
-// type, not an `array` type. A list of objects is `object` with `list: true`.
+// The shared codec reads v3 field shapes: a `select` is a `string`, and a list is a flag on
+// the item's own type, not an `array` type. A list of objects is `object` with `list: true`.
 // It cannot write a list of templates back, at any depth, so on the write path
 // a field that holds one stays an `array`, which the codec refuses to write.
 // Reading keeps the plain shape, so such an embed still opens.
@@ -23,6 +25,8 @@ const holdsBlocks = (node: FieldSchema): boolean =>
 
 const asV3Field = (node: FieldSchema, forWrite: boolean): V3Field => {
   if (forWrite && holdsBlocks(node)) return { ...node, type: ARRAY_FIELD_TYPE };
+  if (node.type === SELECT_FIELD_TYPE)
+    return { ...node, type: STRING_FIELD_TYPE };
   const convert = (child: FieldSchema) => asV3Field(child, forWrite);
   const templates = node.templates?.map((template) => ({
     ...template,
