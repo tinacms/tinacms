@@ -103,6 +103,15 @@ const TOAST_REMOUNT_GRACE_MS = 400;
 // The grace, then Sonner's exit: after this a toast under the same id can show again.
 const TOAST_CLOSED_BY_MS = TOAST_REMOUNT_GRACE_MS + 300;
 const ownerLeftAt = new Map<string, number>();
+// When a toast was last closed for want of an owner. Sonner needs a moment before it shows that id again.
+const SONNER_EXIT_MS = 300;
+const closedAt = new Map<string, number>();
+
+/** Forgets when toasts last closed. For tests that share the module. */
+export const resetToastClocks = () => {
+  closedAt.clear();
+  ownerLeftAt.clear();
+};
 
 const dismissTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -117,6 +126,7 @@ const dismissNowIfUnowned = (toastId: string) => {
   clearDismissTimer(toastId);
   if (toastOwners.get(toastId)) return;
   toast.dismiss(toastId);
+  closedAt.set(toastId, Date.now());
   if (toastId.startsWith(FAILED_TOAST_PREFIX)) {
     unofferKeptAfterSave(toastId.slice(FAILED_TOAST_PREFIX.length) as FormId);
   }
@@ -352,7 +362,7 @@ function SaveButton() {
     }
     setPending(true);
     step
-      .then(() => toast.dismiss(failedToastId))
+      .then(() => closeFailureToast())
       .catch(showFailure)
       .finally(() => setPending(false));
   });
@@ -428,14 +438,28 @@ function SaveButton() {
       !keepGoneToast.current &&
       goneToasts.delete(failedToastId)
     ) {
-      toast.dismiss(failedToastId);
+      closeFailureToast();
     }
   }, [savePhase, formId, failedToastId]);
+
+  // Closing the failure toast ends every kept step of this document that it
+  // spoke for, so a branch round trip shows the step again.
+  const closeFailureToast = () => {
+    toast.dismiss(failedToastId);
+    unofferKeptAfterSave(formId);
+  };
 
   const showFailure = (cause: unknown, log = true) => {
     // The raw reason is for the console. The editor reads fixed words.
     if (log) console.error('[tinacms] Save failed:', cause);
     if (cause instanceof AfterSaveHookError) markKeptAfterSaveOffered(formId);
+    // Sonner drops a toast shown while an earlier one under its id still closes.
+    const closing =
+      (closedAt.get(failedToastId) ?? 0) + SONNER_EXIT_MS - Date.now();
+    if (closing > 0 && cause instanceof AfterSaveHookError) {
+      setTimeout(() => showFailure(cause, false), closing);
+      return;
+    }
     if (isBranchGoneError(cause)) goneToasts.add(failedToastId);
     else goneToasts.delete(failedToastId);
     const { title, text, disk, action } = saveFailureWords(
@@ -461,13 +485,13 @@ function SaveButton() {
                 goneToasts.has(failedToastId) &&
                 !isBranchGone(useFormStore.getState().saves[formId])
               ) {
-                toast.dismiss(failedToastId);
+                closeFailureToast();
               } else if (live) live(cause);
-              else toast.dismiss(failedToastId);
+              else closeFailureToast();
             },
           },
       secondaryAction: disk
-        ? { label: 'Dismiss', onClick: () => toast.dismiss(failedToastId) }
+        ? { label: 'Dismiss', onClick: () => closeFailureToast() }
         : undefined,
     });
     dismissIfUnowned(failedToastId);
@@ -523,7 +547,7 @@ function SaveButton() {
   const settleConflict = async (cause: unknown): Promise<boolean> => {
     if (!isConflictError(cause) || !scope) return false;
     const taken = await takeSavedVersion(scope);
-    if (taken) toast.dismiss(failedToastId);
+    if (taken) closeFailureToast();
     return taken;
   };
 
@@ -539,21 +563,21 @@ function SaveButton() {
       check()
         .then((valid) => {
           if (valid) {
-            toast.dismiss(failedToastId);
+            closeFailureToast();
             openDialog('protected', branchName);
           } else if (summary.block()) {
             useFormStore.getState().restoreSavePhase(formId, previous);
-            toast.dismiss(failedToastId);
+            closeFailureToast();
           } else showFailure(new FormValidationError());
         })
         .finally(() => setPending(false));
       return;
     }
     save()
-      .then(() => toast.dismiss(failedToastId))
+      .then(() => closeFailureToast())
       .catch(async (cause) => {
         if (isBlockingFailure(cause) && summary.block()) {
-          toast.dismiss(failedToastId);
+          closeFailureToast();
           return;
         }
         if (await settleConflict(cause)) return;
@@ -591,10 +615,10 @@ function SaveButton() {
   const saveToProtected = (request: NewBranchRequest) => {
     setPending(true);
     sendToNewBranch(request)
-      .then(() => toast.dismiss(failedToastId))
+      .then(() => closeFailureToast())
       .catch(async (cause) => {
         if (isBlockingFailure(cause) && summary.block()) {
-          toast.dismiss(failedToastId);
+          closeFailureToast();
           return;
         }
         if (await settleConflict(cause)) return;
@@ -622,7 +646,7 @@ function SaveButton() {
         done();
         setDialog(null);
         goneToasts.delete(failedToastId);
-        toast.dismiss(failedToastId);
+        closeFailureToast();
       },
       (cause) => {
         done();
@@ -665,7 +689,7 @@ function SaveButton() {
         } else if (names && takenBy(request.name, names) !== undefined) {
           setPending(false);
           setReread(names);
-          toast.dismiss(failedToastId);
+          closeFailureToast();
           openDialog('protected', startedOn ?? '', request.name);
         } else saveToProtected(request);
       });

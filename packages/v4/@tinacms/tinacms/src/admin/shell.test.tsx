@@ -33,6 +33,7 @@ import { toFieldAddress } from '../core/field/address';
 import { definePlugin } from '../core/plugin';
 import { TinaRuntimeContext } from '../editor/context';
 import { draftKey, readDraft, readWaitingDrafts } from '../form/drafts';
+import { resetToastClocks } from './document-form';
 import { readAnyFormDirty, toFormId, useFormStore } from '../form/form-store';
 import {
   forgetKeptAfterSaves,
@@ -389,6 +390,7 @@ beforeEach(() => {
   updateError = undefined;
   hookWarnings = undefined;
   forgetKeptAfterSaves();
+  resetToastClocks();
   listOmits = undefined;
   holdNextList = undefined;
   heldDefault = undefined;
@@ -1223,11 +1225,34 @@ describe('save state', () => {
       await user.type(await screen.findByLabelText(/^Title\b/), 'Z');
       await user.click(await screen.findByRole('button', { name: /^Save$/ }));
       await waitFor(() => expect(updates).toHaveLength(2));
+      await waitFor(() =>
+        expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+      );
       await switchTo(/^feature\/news/, 'feature/news');
       expect(hasKeptAfterSave(toFormId('content/posts/hello.mdx'))).toBe(true);
       expect(
         await screen.findByRole('button', { name: 'Retry' }, { timeout: 3000 })
       ).toBeInTheDocument();
+      errors.mockRestore();
+    });
+
+    it('keeps the toast of a new failure that lands while the old one is still closing', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      failAfterSave = true;
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      await screen.findByText(FAILED);
+      goTo('breaking');
+      await waitFor(() =>
+        expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Breaking')
+      );
+      await act(async () => new Promise((r) => setTimeout(r, 450)));
+      goTo('hello');
+      await user.type(await screen.findByLabelText(/^Title\b/), 'Z');
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      await act(async () => new Promise((r) => setTimeout(r, 1500)));
+      expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
       errors.mockRestore();
     });
 
