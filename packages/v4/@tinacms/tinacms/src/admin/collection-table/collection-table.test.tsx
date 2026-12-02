@@ -33,9 +33,27 @@ import { nameOf } from '../../core/content/names';
 import type { TinaStoreState } from '../../core/plugin';
 import type { CollectionSchema } from '../../core/schema/types';
 import { type TinaRuntime, TinaRuntimeContext } from '../../editor/context';
-import { useFormStore } from '../../form/form-store';
+import {
+  readFormStore,
+  toFormId,
+  toFormValues,
+  useFormStore,
+} from '../../form/form-store';
 import { guardConsole } from '../../test/console-guard';
 import { CollectionTable } from './collection-table';
+
+const unsavedScan = vi.hoisted(() => ({ fails: false }));
+
+vi.mock('../../form/form-store', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../form/form-store')>();
+  return {
+    ...actual,
+    readUnsavedDocuments: () => {
+      if (unsavedScan.fails) throw new Error('The drafts cannot be read.');
+      return actual.readUnsavedDocuments();
+    },
+  };
+});
 
 const ROOT = 'content/posts';
 const POST: CollectionSchema = {
@@ -43,7 +61,15 @@ const POST: CollectionSchema = {
   label: 'Posts',
   path: ROOT,
   format: 'md',
-  fields: [{ name: 'title', label: 'Title', type: 'string' }],
+  fields: [
+    { name: 'title', label: 'Title', type: 'string' },
+    {
+      name: 'related',
+      label: 'Related',
+      type: 'reference',
+      collections: ['post'],
+    },
+  ],
 };
 
 interface World {
@@ -202,6 +228,7 @@ const openMenu = async (
 };
 
 beforeEach(() => {
+  unsavedScan.fails = false;
   setWidth(1400);
   world = {
     summaries: [
@@ -227,6 +254,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  cleanup();
   useFormStore.setState({ forms: {} });
 });
 
@@ -806,6 +834,103 @@ describe('row actions', () => {
     expect(await screen.findByText('Deleted p050.md')).toBeVisible();
   });
 
+  const editAlphaToLinkBeta = () => {
+    const id = toFormId(`${ROOT}/alpha.md`);
+    readFormStore().registerForm(id, toFormValues({ title: 'Alpha' }));
+    readFormStore().setFieldValue(id, 'title' as never, 'Alpha, edited');
+    readFormStore().setFieldValue(id, 'related' as never, `${ROOT}/beta.md`);
+  };
+
+  const openDeleteFor = async (
+    user: ReturnType<typeof userEvent.setup>,
+    name: string
+  ) => {
+    await openMenu(user, name);
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+    return screen.findByRole('alertdialog');
+  };
+
+  it('says no other document links to it when nothing saved or unsaved does', async () => {
+    renderTable();
+    const dialog = await openDeleteFor(userEvent.setup(), 'Beta');
+    expect(
+      await within(dialog).findByText('No other document links to it.')
+    ).toBeInTheDocument();
+  });
+
+  it('lists an unsaved document that links to the one being deleted', async () => {
+    editAlphaToLinkBeta();
+    renderTable();
+    const dialog = await openDeleteFor(userEvent.setup(), 'Beta');
+    expect(
+      await within(dialog).findByText('1 document links to it', {
+        exact: false,
+      })
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText('Alpha, edited')).toBeInTheDocument();
+  });
+
+  it('lists unsaved referrers under the could-not-check note and still allows Delete', async () => {
+    world.referrers = 'fail';
+    editAlphaToLinkBeta();
+    renderTable();
+    const dialog = await openDeleteFor(userEvent.setup(), 'Beta');
+    expect(
+      await within(dialog).findByText('Links to it could not be checked.')
+    ).toBeInTheDocument();
+    const caption = within(dialog).getByText('Unsaved edits that link to it:');
+    expect(caption.nextElementSibling).toBe(within(dialog).getByRole('list'));
+    expect(within(dialog).getByText('Alpha, edited')).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole('button', { name: 'Delete' })
+    ).toBeEnabled();
+  });
+
+  it.each([
+    [
+      'the saved referrers',
+      [{ collection: 'post', path: `${ROOT}/gamma.md`, title: 'Gamma' }],
+      ['1 document links to it', 'Unsaved edits could not be checked.'],
+    ],
+    [
+      'no saved referrer',
+      [],
+      ['No saved document links to it.', 'Unsaved edits could not be checked.'],
+    ],
+    [
+      'the could-not-check note',
+      'fail',
+      [
+        'Links to it could not be checked.',
+        'Unsaved edits could not be checked.',
+      ],
+    ],
+  ] as const)(
+    'shows %s when the unsaved scan throws',
+    async (_name, saved, notes) => {
+      world.referrers = saved === 'fail' ? 'fail' : [...saved];
+      unsavedScan.fails = true;
+      editAlphaToLinkBeta();
+      renderTable();
+      const dialog = await openDeleteFor(userEvent.setup(), 'Beta');
+      for (const note of notes) {
+        expect(
+          await within(dialog).findByText(note, { exact: false })
+        ).toBeInTheDocument();
+      }
+      expect(
+        within(dialog).queryByText('No other document links to it.')
+      ).toBeNull();
+      expect(
+        within(dialog).queryByText('Checking which documents link to it…')
+      ).toBeNull();
+      expect(within(dialog).queryByText('Alpha, edited')).toBeNull();
+      expect(
+        within(dialog).getByRole('button', { name: 'Delete' })
+      ).toBeEnabled();
+    }
+  );
+
   it('says links could not be checked and still allows Delete', async () => {
     const user = userEvent.setup();
     world.referrers = 'fail';
@@ -816,6 +941,10 @@ describe('row actions', () => {
     expect(
       await within(dialog).findByText('Links to it could not be checked.')
     ).toBeInTheDocument();
+    expect(within(dialog).queryByRole('list')).toBeNull();
+    expect(
+      within(dialog).queryByText('Unsaved edits that link to it:')
+    ).toBeNull();
     expect(
       within(dialog).getByRole('button', { name: 'Delete' })
     ).toBeEnabled();
