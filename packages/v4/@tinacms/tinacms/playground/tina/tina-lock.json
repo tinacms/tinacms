@@ -837,6 +837,147 @@
             ]
           }
         ]
+      },
+      {
+        "name": "variants",
+        "label": "Variants",
+        "path": "content/variants",
+        "description": "Twelve templates, so the New document template list scrolls on a phone.",
+        "format": "mdx",
+        "templates": [
+          {
+            "name": "variant1",
+            "label": "Variant 1",
+            "fields": [
+              {
+                "name": "title",
+                "label": "Title",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "name": "variant2",
+            "label": "Variant 2",
+            "fields": [
+              {
+                "name": "title",
+                "label": "Title",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "name": "variant3",
+            "label": "Variant 3",
+            "fields": [
+              {
+                "name": "title",
+                "label": "Title",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "name": "variant4",
+            "label": "Variant 4",
+            "fields": [
+              {
+                "name": "title",
+                "label": "Title",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "name": "variant5",
+            "label": "Variant 5",
+            "fields": [
+              {
+                "name": "title",
+                "label": "Title",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "name": "variant6",
+            "label": "Variant 6",
+            "fields": [
+              {
+                "name": "title",
+                "label": "Title",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "name": "variant7",
+            "label": "Variant 7",
+            "fields": [
+              {
+                "name": "title",
+                "label": "Title",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "name": "variant8",
+            "label": "Variant 8",
+            "fields": [
+              {
+                "name": "title",
+                "label": "Title",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "name": "variant9",
+            "label": "Variant 9",
+            "fields": [
+              {
+                "name": "title",
+                "label": "Title",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "name": "variant10",
+            "label": "Variant 10",
+            "fields": [
+              {
+                "name": "title",
+                "label": "Title",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "name": "variant11",
+            "label": "Variant 11",
+            "fields": [
+              {
+                "name": "title",
+                "label": "Title",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "name": "variant12",
+            "label": "Variant 12",
+            "fields": [
+              {
+                "name": "title",
+                "label": "Title",
+                "type": "string"
+              }
+            ]
+          }
+        ]
       }
     ],
     "version": {

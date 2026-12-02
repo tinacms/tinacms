@@ -278,6 +278,20 @@ export const templatesCollection = {
   ],
 } satisfies CollectionSchema;
 
+export const manyTemplatesCollection = {
+  name: 'variants',
+  label: 'Variants',
+  path: 'content/variants',
+  description:
+    'Twelve templates, so the New document template list scrolls on a phone.',
+  format: 'mdx',
+  templates: Array.from({ length: 12 }, (_, index) => ({
+    name: `variant${index + 1}`,
+    label: `Variant ${index + 1}`,
+    fields: [t.string({ name: 'title', label: 'Title' })],
+  })),
+} satisfies CollectionSchema;
+
 export default defineConfig({
   plugins: [
     localContentPlugin(),
@@ -296,6 +310,7 @@ export default defineConfig({
       lockableCollection,
       seoDefaultsCollection,
       templatesCollection,
+      manyTemplatesCollection,
     ],
   },
 });

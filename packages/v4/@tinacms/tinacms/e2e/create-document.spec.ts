@@ -120,3 +120,39 @@ test('on a phone the dialog, the Template list and the name box fit the screen',
   );
   expect(overflow).toBeLessThanOrEqual(0);
 });
+
+test('on a phone a list of twelve templates scrolls inside the screen and reaches the last one', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 500 });
+  await page.goto('/#/collections/variants?max');
+  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Document' }).click();
+  const dialog = page.getByRole('dialog', { name: /^New document in/ });
+  await dialog.getByRole('combobox', { name: 'Template' }).click();
+
+  const list = page.getByRole('listbox');
+  await expect(list).toBeVisible();
+  const box = await list.boundingBox();
+  expect(box).not.toBeNull();
+  if (box) {
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(390);
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(500);
+  }
+  const scrolls = await page
+    .locator('[data-slot="select-content"], [role="listbox"]')
+    .evaluateAll((nodes) =>
+      nodes.some((node) => node.scrollHeight > node.clientHeight + 1)
+    );
+  expect(scrolls).toBe(true);
+
+  await page
+    .getByRole('option', { name: 'Variant 12' })
+    .scrollIntoViewIfNeeded();
+  await page.getByRole('option', { name: 'Variant 12' }).click();
+  await expect(
+    dialog.getByRole('combobox', { name: 'Template' })
+  ).toContainText('Variant 12');
+});
