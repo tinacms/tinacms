@@ -324,6 +324,13 @@ export const useRereadDocument = (): ((
     const running = cache.find({ queryKey, exact: true });
     const older =
       running?.state.fetchStatus === 'fetching' ? running : undefined;
+    let olderLanded = false;
+    older?.promise.then(
+      () => {
+        olderLanded = true;
+      },
+      () => {}
+    );
     let landed = 0;
     const stop = cache.subscribe((event) => {
       if (
@@ -336,13 +343,9 @@ export const useRereadDocument = (): ((
     });
     try {
       const entry = await content.get(collection, path);
-      const olderLanded =
-        older && older.state.fetchStatus === 'fetching'
-          ? await older.promise.then(
-              () => true,
-              () => false
-            )
-          : false;
+      if (older && older.state.fetchStatus === 'fetching') {
+        await older.promise.catch(() => {});
+      }
       if (landed > (olderLanded ? 1 : 0)) {
         return queryClient.getQueryData<DocumentEntry | null>(queryKey) ?? null;
       }
