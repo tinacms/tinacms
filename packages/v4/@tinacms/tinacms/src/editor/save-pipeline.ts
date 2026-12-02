@@ -125,7 +125,8 @@ export const forgetKeptAfterSave = (formId: FormId) => {
 /**
  * Runs the kept `afterSave` step of a document again, and nothing else. Returns
  * nothing when no step is kept for the branch the editor is on. A step kept for
- * another branch stays, for when the editor is back on that branch.
+ * another branch stays: it is offered again when the editor is back on that
+ * branch.
  */
 export function retryAfterSave(formId: FormId): Promise<void> | undefined {
   const kept = keptAfterSave.get(formId);
@@ -333,7 +334,6 @@ export function saveDocument(
     formId,
     async (report) => {
       stage('validate');
-      keptAfterSave.delete(formId);
       forgetServerErrors(formId);
       const mounted = bindings();
       if (mounted) {
@@ -341,6 +341,7 @@ export function saveDocument(
       } else {
         validateWithoutForm(target);
       }
+      keptAfterSave.delete(formId);
       const open = useFormStore.getState().forms[formId];
       const current = bindings();
       const values = current
