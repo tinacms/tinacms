@@ -201,6 +201,22 @@ describe('setBranch carry', () => {
       expect(readDraft(postA, undefined, 'main')?.values.title).toBe('Typed');
     });
 
+    it('keeps an older live copy through typing when the move is refused', () => {
+      seedOlder();
+      const stop = syncDrafts();
+      store.getState().setBranch('main');
+      store.getState().registerForm(postA, { [title]: 'Hello' });
+      store
+        .getState()
+        .setSavePhase(postA, { phase: 'saving', toNewBranch: true });
+      failWrites((key) => key === `${draftKey(postA, undefined, NEW)}#waiting`);
+      store.getState().setBranch(NEW, [postA]);
+      store.getState().setFieldValue(postA, title, 'Typed');
+      stop();
+
+      expect(readDraft(postA, undefined, NEW)).toEqual(olderLive);
+    });
+
     it('puts the older copies back byte for byte when the waiting write is refused', () => {
       seedOlder();
       const stop = editOnMain();

@@ -738,7 +738,14 @@ export const useFormStore = create<FormStore>()(
                 }),
                 kept.unstored
               ),
-              held: unmoved.reduce(withoutKey, kept.held),
+              // An older live copy left under the new key is not the form's own.
+              held: unmoved.reduce(
+                (held, formId) =>
+                  readDraft(formId, before.userId, branch)
+                    ? { ...held, [formId]: true as const }
+                    : withoutKey(held, formId),
+                kept.held
+              ),
               failures: unmoved.reduce(withFailure, kept.failures),
               active: null,
               hovered: null,
