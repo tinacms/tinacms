@@ -37,6 +37,7 @@ export const CONTENT_ERROR_MESSAGES = {
   'invalid-path': 'That name is not allowed.',
   'folder-not-owned':
     'This folder holds files that this collection does not manage, so it cannot be renamed or deleted here.',
+  conflict: 'Someone else saved this document first.',
 } satisfies Record<string, string>;
 
 // The refusals whose message the server writes for the editor.

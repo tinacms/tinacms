@@ -12,8 +12,10 @@ import {
   type FormId,
   type FormValues,
   toDocument,
+  formStatus,
   toFormValues,
   useFormStore,
+  valuesEqual,
 } from '../form/form-store';
 import type { SaveHandler, SavedDocument } from './context';
 import type { FormViewStore } from './form-view-state';
@@ -37,46 +39,76 @@ export class AfterSaveHookError extends Error {
   }
 }
 
-// The stored document becomes the baseline. A field the save changed takes the
-// stored value, unless the editor changed it again while the save ran. Returns
-// the fields it wrote, or null when the save changed nothing.
+// What the write left in the form: whether the editor had changed a value the
+// save did not send, and the form's values once the saved ones were in.
+interface Adopted {
+  typed: boolean;
+  values: FormValues;
+}
+
+// The mirror is compared only with its own snapshot (`mirrored`): it keeps an
+// untouched object or list field in the file's shape, which `submitted` does not.
 const adoptSavedValues = (
   formId: FormId,
   submitted: FormValues,
+  mirrored: FormValues,
   saved: FormValues,
   setValue: (address: FieldAddress, value: unknown) => void
-): FieldAddress[] | null => {
+): (Adopted & { rewritten: boolean }) | null => {
   const store = useFormStore.getState();
   const open = store.forms[formId];
   if (!open) return null;
-  const changed = Object.keys(saved)
-    .map(toFieldAddress)
-    .filter(
-      (address) => !open.equal(address, submitted[address], saved[address])
-    );
-  if (changed.length === 0) return null;
-  const written = changed.filter((address) =>
-    open.equal(address, open.values[address], submitted[address])
+  const typed = new Set(
+    Object.keys({ ...mirrored, ...open.values })
+      .map(toFieldAddress)
+      .filter(
+        (address) =>
+          !open.equal(address, open.values[address], mirrored[address])
+      )
   );
-  for (const address of written) {
+  let rewritten = false;
+  for (const address of Object.keys(saved).map(toFieldAddress)) {
+    if (typed.has(address)) continue;
     store.setFieldValue(formId, address, saved[address]);
-    setValue(address, saved[address]);
+    if (!open.equal(address, submitted[address], saved[address])) {
+      setValue(address, saved[address]);
+      rewritten = true;
+    }
   }
   store.markSaved(formId, saved);
-  return written;
+  return {
+    typed: typed.size > 0,
+    values: useFormStore.getState().forms[formId]?.values ?? saved,
+    rewritten,
+  };
+};
+
+// The save left changes out: the editor changed a value while it was written,
+// or a value after it, while `afterSave` ran.
+const leftChangesOut = (formId: FormId, adopted: Adopted | undefined) => {
+  const open = useFormStore.getState().forms[formId];
+  if (!adopted || !open || formStatus(open) !== 'dirty') return false;
+  return adopted.typed || !valuesEqual(open.values, adopted.values, open.equal);
 };
 
 async function recordSavePhase(
   formId: FormId,
-  run: () => Promise<void>
+  run: (report: (adopted: Adopted) => void) => Promise<void>,
+  toNewBranch: boolean
 ): Promise<void> {
   const { setSavePhase, restoreSavePhase, saves, beginSave, endSave } =
     useFormStore.getState();
   const previous = saves[formId];
-  setSavePhase(formId, { phase: 'saving' });
+  setSavePhase(
+    formId,
+    toNewBranch ? { phase: 'saving', toNewBranch } : { phase: 'saving' }
+  );
   beginSave();
+  let adopted: Adopted | undefined;
   try {
-    await run();
+    await run((next) => {
+      adopted = next;
+    });
   } catch (cause) {
     endSave();
     if (cause instanceof FormValidationError) {
@@ -87,13 +119,25 @@ async function recordSavePhase(
     if (cause instanceof Error && cause.message) message = cause.message;
     if (cause instanceof ContentError && cause.code === 'branch-not-found') {
       setSavePhase(formId, { phase: 'failed', message, reason: 'branch-gone' });
+    } else if (cause instanceof ContentError && cause.code === 'conflict') {
+      setSavePhase(formId, { phase: 'failed', message, reason: 'conflict' });
+    } else if (
+      cause instanceof AfterSaveHookError &&
+      leftChangesOut(formId, adopted)
+    ) {
+      setSavePhase(formId, { phase: 'failed', message, newer: true });
     } else {
       setSavePhase(formId, { phase: 'failed', message });
     }
     throw cause;
   }
   endSave();
-  setSavePhase(formId, { phase: 'saved' });
+  setSavePhase(
+    formId,
+    leftChangesOut(formId, adopted)
+      ? { phase: 'saved', newer: true }
+      : { phase: 'saved' }
+  );
 }
 
 // Checks every field, not only the edited ones, so a required field the editor
@@ -142,6 +186,7 @@ export interface SaveSteps {
   afterWrite?: () => void;
   /** Reports the step the save has reached, so a caller can say which one failed. */
   onStage?: (stage: SaveStage) => void;
+  toNewBranch?: boolean;
 }
 
 const mirrorErrors = (flat: Record<string, string[]>): FieldErrors => {
@@ -220,63 +265,69 @@ const showServerFieldErrors = (
 export function saveDocument(
   target: SaveTarget,
   bindings: () => FormBindings | undefined,
-  { write, afterWrite, onStage }: SaveSteps = {}
+  { write, afterWrite, onStage, toNewBranch = false }: SaveSteps = {}
 ): Promise<void> {
   const { formId, path, collection, hooks, registry } = target;
   const stage = (next: SaveStage) => onStage?.(next);
-  return recordSavePhase(formId, async () => {
-    stage('validate');
-    forgetServerErrors(formId);
-    const mounted = bindings();
-    if (mounted) {
-      if (!(await mounted.validate())) throw new FormValidationError();
-    } else {
-      validateWithoutForm(target);
-    }
-    const open = useFormStore.getState().forms[formId];
-    const current = bindings();
-    const values = current
-      ? current.getValues()
-      : toDocument(open?.values ?? {});
-    const submitted = structuredClone(toFormValues(values));
-    const sent = structuredClone(values);
-    const context = { documentPath: path, registry };
-    const hookScope = { formId, path, collection };
-    stage('beforeSave');
-    const digested = await runBeforeSave(
-      hooks,
-      digestDocument(values, collection.fields, context),
-      hookScope
-    );
-    stage('write');
-    let saved: void | SavedDocument;
-    try {
-      saved = await write?.(digested);
-    } catch (cause) {
-      showServerFieldErrors(target, bindings(), cause, sent);
-      throw cause;
-    }
-    const savedDocument = saved ? saved.document : digested;
-    const written = adoptSavedValues(
-      formId,
-      submitted,
-      toFormValues(ingestDocument(savedDocument, collection.fields, context)),
-      (address, value) => bindings()?.setValue(address, value)
-    );
-    if (!written) useFormStore.getState().markSaved(formId, submitted);
-    if (written && written.length > 0) bindings()?.reseedFields();
-    useFormStore.getState().clearFailedResult(formId);
-    afterWrite?.();
-    stage('afterSave');
-    try {
-      await runAfterSave(hooks, savedDocument, hookScope);
-    } catch (cause) {
-      throw new AfterSaveHookError(cause);
-    }
-    bindings()?.resetReveal();
-    const warnings = saved ? (saved.hookWarnings ?? []) : [];
-    if (warnings.length > 0) {
-      throw new AfterSaveHookError(new Error(warnings.join(' ')));
-    }
-  });
+  return recordSavePhase(
+    formId,
+    async (report) => {
+      stage('validate');
+      forgetServerErrors(formId);
+      const mounted = bindings();
+      if (mounted) {
+        if (!(await mounted.validate())) throw new FormValidationError();
+      } else {
+        validateWithoutForm(target);
+      }
+      const open = useFormStore.getState().forms[formId];
+      const current = bindings();
+      const values = current
+        ? current.getValues()
+        : toDocument(open?.values ?? {});
+      const submitted = structuredClone(toFormValues(values));
+      const mirrored = structuredClone(open?.values ?? submitted);
+      const sent = structuredClone(values);
+      const context = { documentPath: path, registry };
+      const hookScope = { formId, path, collection };
+      stage('beforeSave');
+      const digested = await runBeforeSave(
+        hooks,
+        digestDocument(values, collection.fields, context),
+        hookScope
+      );
+      stage('write');
+      let saved: void | SavedDocument;
+      try {
+        saved = await write?.(digested);
+      } catch (cause) {
+        showServerFieldErrors(target, bindings(), cause, sent);
+        throw cause;
+      }
+      const savedDocument = saved ? saved.document : digested;
+      const adopted = adoptSavedValues(
+        formId,
+        submitted,
+        mirrored,
+        toFormValues(ingestDocument(savedDocument, collection.fields, context)),
+        (address, value) => bindings()?.setValue(address, value)
+      );
+      if (adopted) report(adopted);
+      if (adopted?.rewritten) bindings()?.reseedFields();
+      useFormStore.getState().clearFailedResult(formId);
+      afterWrite?.();
+      stage('afterSave');
+      try {
+        await runAfterSave(hooks, savedDocument, hookScope);
+      } catch (cause) {
+        throw new AfterSaveHookError(cause);
+      }
+      bindings()?.resetReveal();
+      const warnings = saved ? (saved.hookWarnings ?? []) : [];
+      if (warnings.length > 0) {
+        throw new AfterSaveHookError(new Error(warnings.join(' ')));
+      }
+    },
+    toNewBranch
+  );
 }

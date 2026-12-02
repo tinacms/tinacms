@@ -280,7 +280,11 @@ function SearchDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       {phone ? (
-        <ScreenContent title='Search' closeLabel='Close search'>
+        <ScreenContent
+          title='Search'
+          closeLabel='Close search'
+          aria-modal='true'
+        >
           {body}
         </ScreenContent>
       ) : (

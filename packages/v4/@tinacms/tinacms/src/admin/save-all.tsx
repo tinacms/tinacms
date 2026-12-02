@@ -15,6 +15,7 @@ import { useBranchView } from '../editor/branch';
 import { TinaRuntimeContext } from '../editor/context';
 import { useSaveDocument } from '../editor/content-queries';
 import { readFormBindings } from '../editor/form-bindings';
+import { isConflictError, useTakeSavedVersion } from '../editor/save-conflict';
 import {
   AfterSaveHookError,
   FormValidationError,
@@ -126,6 +127,20 @@ const failureOf = (
 function useSaveAllRun(): () => Promise<string> {
   const runtime = use(TinaRuntimeContext);
   const { save } = useSaveDocument();
+  const takeSavedVersion = useTakeSavedVersion();
+  // Pending while the conflict settles, so Discard waits as it does for Save.
+  const settleConflict = async (
+    formId: FormId,
+    collection: CollectionSchema
+  ): Promise<boolean> => {
+    const store = useFormStore.getState();
+    store.setSavePending(formId, true);
+    try {
+      return await takeSavedVersion({ formId, path: formId, collection });
+    } finally {
+      useFormStore.getState().setSavePending(formId, false);
+    }
+  };
   const branch = useBranchView();
   return async () => {
     if (!runtime) return '';
@@ -186,6 +201,16 @@ function useSaveAllRun(): () => Promise<string> {
           dismissSaveFailedToast(formId);
           continue;
         } catch (cause) {
+          if (
+            isConflictError(cause) &&
+            (await settleConflict(formId, collection))
+          ) {
+            record(formId, {
+              status: 'not-saved',
+              words: saveFailureWords(cause).title,
+            });
+            continue;
+          }
           outcome = failureOf(cause, stage, formId, collection);
           if (outcome.result.status === 'saved-with-warning') {
             dismissSaveFailedToast(formId);
@@ -203,10 +228,7 @@ function useSaveAllRun(): () => Promise<string> {
     } finally {
       useFormStore.getState().endSaveAll();
     }
-    return statusWords(
-      summarizeSaves(useFormStore.getState()),
-      branch?.mode === 'local'
-    );
+    return statusWords(summarizeSaves(useFormStore.getState()), branch?.mode);
   };
 }
 

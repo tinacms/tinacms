@@ -13,7 +13,7 @@ import { definePlugin } from '../core/plugin';
 import type { FieldSchema, TinaDocument } from '../core/schema/types';
 import { toFieldAddress } from '../core/field/address';
 import { draftKey } from '../form/drafts';
-import { toFormId, useFormStore } from '../form/form-store';
+import { formStatus, toFormId, useFormStore } from '../form/form-store';
 import { required } from '../plugins/fields';
 import arrayFieldPlugin from '../plugins/fields/array/array-field.plugin';
 import objectFieldPlugin from '../plugins/fields/object/object-field.plugin';
@@ -40,6 +40,7 @@ const consoleGuard = guardConsole();
 const PAGE = 'content/pages/about.mdx';
 const POST = 'content/posts/hello.mdx';
 const POST_B = 'content/posts/second.mdx';
+const NOTE = 'content/notes/bare.mdx';
 const hashOf = (collection: string, path: string) =>
   `#/collections/${collection}/${encodeURIComponent(path)}`;
 
@@ -63,6 +64,7 @@ let afterSaves: { path: string }[];
 let failBeforeSave: Set<string>;
 let failAfterSave: boolean;
 let gets: string[];
+let holdNextGet: Promise<void> | undefined;
 let holdList: Promise<void> | undefined;
 let listFails: boolean;
 
@@ -128,6 +130,9 @@ const contentPlugin = () =>
             path: string
           ): Promise<DocumentEntry | null> => {
             gets.push(path);
+            const held = holdNextGet;
+            holdNextGet = undefined;
+            await held;
             return files[path] ? { path, document: files[path] } : null;
           },
           create: async (
@@ -203,6 +208,29 @@ const deepField = {
   ],
 } as FieldSchema;
 
+// Optional object (with a nested object) and list fields, for a file that lacks them.
+const metaField = {
+  name: 'meta',
+  label: 'Meta',
+  type: 'object',
+  fields: [
+    { name: 'summary', label: 'Summary', type: 'string' },
+    {
+      name: 'social',
+      label: 'Social',
+      type: 'object',
+      fields: [{ name: 'handle', label: 'Handle', type: 'string' }],
+    },
+  ],
+} as FieldSchema;
+
+const tagsField = {
+  name: 'tags',
+  label: 'Tags',
+  type: 'array',
+  fields: [{ name: 'name', label: 'Name', type: 'string' }],
+} as FieldSchema;
+
 const linksField = {
   name: 'links',
   label: 'Links',
@@ -258,6 +286,17 @@ const renderAdmin = () =>
                   validators: [required()],
                 },
                 { name: 'slug', label: 'Slug', type: 'string' },
+              ],
+            },
+            {
+              name: 'note',
+              label: 'Notes',
+              path: 'content/notes',
+              format: 'mdx',
+              fields: [
+                { name: 'title', label: 'Title', type: 'string' },
+                metaField,
+                tagsField,
               ],
             },
           ],
@@ -320,6 +359,7 @@ beforeEach(() => {
   failBeforeSave = new Set();
   failAfterSave = false;
   gets = [];
+  holdNextGet = undefined;
   holdList = undefined;
   listFails = false;
   serverAudit = false;
@@ -604,6 +644,56 @@ describe('Save All guards', () => {
     expect(useFormStore.getState().forms[toFormId(POST)]?.status).toBe(
       'edited'
     );
+  });
+
+  it('sets a document aside for Resume when someone else saved it first, and saves the rest', async () => {
+    failWrite.set(POST, new ContentError('conflict'));
+    const user = userEvent.setup();
+    await editSlugs(user, [POST, POST_B]);
+    files[POST] = { title: 'Hello', slug: 'their-slug' };
+    await user.click(saveAll());
+    await waitFor(() =>
+      expect(writes.map(({ path }) => path)).toEqual([POST_B])
+    );
+    expect(
+      within(await openResults(user)).getAllByRole('listitem')[0]
+    ).toHaveTextContent(
+      "Not saved: Couldn't save. Someone else saved this document first."
+    );
+    await user.keyboard('{Escape}');
+    await goTo('post', POST);
+    expect(
+      await screen.findByText(
+        'Someone else saved first. Resume puts your changes on top of theirs.'
+      )
+    ).toBeVisible();
+    expect(await screen.findByLabelText(/^Slug\b/)).toHaveValue('their-slug');
+  });
+
+  it('keeps Discard off while a Save All conflict sets the open document aside', async () => {
+    failWrite.set(POST_B, new ContentError('conflict'));
+    const user = userEvent.setup();
+    await editSlugs(user, [POST, POST_B]);
+    files[POST_B] = { title: 'Second', slug: 'their-slug' };
+    let endRead: () => void = () => {};
+    holdNextGet = new Promise<void>((resolve) => {
+      endRead = resolve;
+    });
+    await user.click(saveAll());
+    await waitFor(() => expect(gets).toContain(POST_B));
+    await user.click(screen.getByRole('button', { name: 'Document actions' }));
+    const discard = await screen.findByRole('menuitem', {
+      name: /Discard unsaved edits/,
+    });
+    expect(discard).toHaveAttribute('aria-disabled', 'true');
+    expect(discard).toHaveTextContent('Saving');
+    await user.keyboard('{Escape}');
+    await act(async () => endRead());
+    expect(
+      await screen.findByText(
+        'Someone else saved first. Resume puts your changes on top of theirs.'
+      )
+    ).toBeVisible();
   });
 
   it('writes a file deleted from the local disk, as Save Document does', async () => {
@@ -1159,10 +1249,85 @@ describe('Save All and the branch switcher', () => {
     await user.type(await screen.findByLabelText(/^Slug\b/), '!');
     await user.click(screen.getByRole('button', { name: /^Save$/ }));
     await waitFor(() => expect(held.has(POST)).toBe(true));
-    expect(within(statusBar()).getByText('Saving…')).toBeVisible();
+    expect(
+      within(statusBar()).getByText(
+        'Saving. You can switch branch and upload when it finishes.'
+      )
+    ).toBeVisible();
     expect(branch()).toBeDisabled();
     await release(POST);
     await waitFor(() => expect(branch()).toBeEnabled());
+  });
+});
+
+describe('changes made during a single save', () => {
+  it('reads clean, with no note, after a plain save of a file that lacks its object and list fields', async () => {
+    files[NOTE] = { title: 'Note' };
+    const user = userEvent.setup();
+    window.location.hash = hashOf('note', NOTE);
+    renderAdmin();
+    await user.type(await titleInput(), '!');
+    await user.click(screen.getByRole('button', { name: /^Save$/ }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    await waitFor(() =>
+      expect(within(statusBar()).getByText(/^Saved/)).toBeVisible()
+    );
+    expect(
+      screen.queryByText('Saved. Changes made while saving aren’t in it.')
+    ).toBeNull();
+    expect(formStatus(useFormStore.getState().forms[toFormId(NOTE)])).not.toBe(
+      'dirty'
+    );
+  });
+
+  it('reads clean, with no note, when that plain save lands while the document is closed', async () => {
+    files[NOTE] = { title: 'Note' };
+    holdPaths.add(NOTE);
+    const user = userEvent.setup();
+    window.location.hash = hashOf('note', NOTE);
+    renderAdmin();
+    await user.type(await titleInput(), '!');
+    await user.click(screen.getByRole('button', { name: /^Save$/ }));
+    await waitFor(() => expect(held.has(NOTE)).toBe(true));
+    await goTo('post', POST);
+    await screen.findByLabelText(/^Slug\b/);
+    await release(NOTE);
+    await goTo('note', NOTE);
+    expect(await titleInput()).toHaveValue('Note!');
+    await waitFor(() =>
+      expect(within(statusBar()).getByText(/^Saved/)).toBeVisible()
+    );
+    expect(
+      screen.queryByText('Saved. Changes made while saving aren’t in it.')
+    ).toBeNull();
+    expect(formStatus(useFormStore.getState().forms[toFormId(NOTE)])).not.toBe(
+      'dirty'
+    );
+  });
+
+  it('keeps a nested edit and a list item added mid-save, unsaved, with the note', async () => {
+    holdPaths.add(PAGE);
+    const user = userEvent.setup();
+    window.location.hash = hashOf('page', PAGE);
+    renderAdmin();
+    await user.type(await titleInput(), '!');
+    await user.click(screen.getByRole('button', { name: /^Save$/ }));
+    await waitFor(() => expect(held.has(PAGE)).toBe(true));
+    const form = screen.getByRole('complementary', { name: 'Document form' });
+    await user.type(form.querySelector('#seo\\.heading') as HTMLElement, '!');
+    await user.click(within(form).getByRole('button', { name: 'Add item' }));
+    await release(PAGE);
+    expect(
+      await screen.findByText('Saved. Changes made while saving aren’t in it.')
+    ).toBeVisible();
+    const values = useFormStore.getState().forms[toFormId(PAGE)]?.values;
+    expect(values?.[toFieldAddress('seo')]).toEqual({ heading: 'Hi!' });
+    expect(values?.[toFieldAddress('links')]).toHaveLength(3);
+    expect(writes[0]?.value).toMatchObject({
+      seo: { heading: 'Hi' },
+      links: [{ url: 'a' }, { url: 'b' }],
+    });
+    expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible();
   });
 });
 

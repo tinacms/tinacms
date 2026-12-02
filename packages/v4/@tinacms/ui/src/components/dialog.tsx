@@ -108,6 +108,7 @@ function DialogContent({
       <DialogOverlay {...scrim} />
       <DialogPrimitive.Popup
         {...popup}
+        aria-modal='true'
         data-close-button={showCloseButton || phone ? '' : undefined}
         data-keyboard={keyboard ? '' : undefined}
         {...props}

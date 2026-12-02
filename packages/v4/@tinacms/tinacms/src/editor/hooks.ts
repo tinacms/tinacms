@@ -536,7 +536,14 @@ export function useFieldActivation(handler: () => void): void {
     if (
       address != null &&
       active?.formId === formId &&
-      active.address === address
+      active.address === address &&
+      // A form that remounts as a save lands must not take focus from a toast
+      // the editor has reached, such as "Save again" or Resume, or from the
+      // held Save that "Save again" returns it to. An enabled Resolve button
+      // does hand focus to the field.
+      !document.activeElement?.closest(
+        '[data-sonner-toaster], [data-resolve]:is([disabled], [aria-disabled=true])'
+      )
     ) {
       onActivate();
     }
