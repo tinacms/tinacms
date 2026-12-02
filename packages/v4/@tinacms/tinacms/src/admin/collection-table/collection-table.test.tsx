@@ -887,22 +887,40 @@ describe('row actions', () => {
   });
 
   it.each([
-    ['the saved referrers', 'found', '1 document links to it'],
-    ['the could-not-check note', 'fail', 'Links to it could not be checked.'],
+    [
+      'the saved referrers',
+      [{ collection: 'post', path: `${ROOT}/gamma.md`, title: 'Gamma' }],
+      ['1 document links to it', 'Unsaved edits could not be checked.'],
+    ],
+    [
+      'no saved referrer',
+      [],
+      ['No saved document links to it.', 'Unsaved edits could not be checked.'],
+    ],
+    [
+      'the could-not-check note',
+      'fail',
+      [
+        'Links to it could not be checked.',
+        'Unsaved edits could not be checked.',
+      ],
+    ],
   ] as const)(
     'shows %s when the unsaved scan throws',
-    async (_name, saved, note) => {
-      world.referrers =
-        saved === 'fail'
-          ? 'fail'
-          : [{ collection: 'post', path: `${ROOT}/gamma.md`, title: 'Gamma' }];
+    async (_name, saved, notes) => {
+      world.referrers = saved === 'fail' ? 'fail' : [...saved];
       unsavedScan.fails = true;
       editAlphaToLinkBeta();
       renderTable();
       const dialog = await openDeleteFor(userEvent.setup(), 'Beta');
+      for (const note of notes) {
+        expect(
+          await within(dialog).findByText(note, { exact: false })
+        ).toBeInTheDocument();
+      }
       expect(
-        await within(dialog).findByText(note, { exact: false })
-      ).toBeInTheDocument();
+        within(dialog).queryByText('No other document links to it.')
+      ).toBeNull();
       expect(
         within(dialog).queryByText('Checking which documents link to it…')
       ).toBeNull();

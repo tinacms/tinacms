@@ -269,7 +269,10 @@ function ReferrerNote({ state }: { state: ReferrerState }) {
   if (state.status === 'checking') {
     return <p className='m-0'>Checking which documents link to it…</p>;
   }
-  const { referrers, checked } = state;
+  const { referrers, checked, unsavedChecked } = state;
+  const unsavedNote = unsavedChecked ? null : (
+    <p className='m-0'>Unsaved edits could not be checked.</p>
+  );
   if (!checked) {
     return (
       <div className='flex flex-col gap-1'>
@@ -280,11 +283,21 @@ function ReferrerNote({ state }: { state: ReferrerState }) {
             <DocumentList referrers={referrers} />
           </>
         ) : null}
+        {unsavedNote}
       </div>
     );
   }
   if (referrers.length === 0) {
-    return <p className='m-0'>No other document links to it.</p>;
+    return (
+      <div className='flex flex-col gap-1'>
+        <p className='m-0'>
+          {unsavedChecked
+            ? 'No other document links to it.'
+            : 'No saved document links to it.'}
+        </p>
+        {unsavedNote}
+      </div>
+    );
   }
   return (
     <div className='flex flex-col gap-1'>
@@ -297,6 +310,7 @@ function ReferrerNote({ state }: { state: ReferrerState }) {
         . They will show a missing reference.
       </p>
       <DocumentList referrers={referrers} />
+      {unsavedNote}
     </div>
   );
 }

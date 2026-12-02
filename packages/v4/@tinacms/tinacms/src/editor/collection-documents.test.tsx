@@ -34,6 +34,19 @@ import {
 import { contentKeys } from './content-queries';
 import { type TinaRuntime, TinaRuntimeContext } from './context';
 
+const unsavedScan = vi.hoisted(() => ({ fails: false }));
+
+vi.mock('../form/form-store', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../form/form-store')>();
+  return {
+    ...actual,
+    readUnsavedDocuments: () => {
+      if (unsavedScan.fails) throw new Error('The drafts cannot be read.');
+      return actual.readUnsavedDocuments();
+    },
+  };
+});
+
 const POST: CollectionSchema = {
   name: 'post',
   path: 'content/posts',
@@ -159,6 +172,7 @@ const keepEditsTo = (path: string, title: string) => {
 let stopSyncingDrafts: () => void;
 
 beforeEach(() => {
+  unsavedScan.fails = false;
   useFormStore.setState({ userId: undefined });
   stopSyncingDrafts = syncDrafts();
 });
@@ -807,6 +821,7 @@ describe('referrersOf', () => {
     editPage(page, { title: 'Draft page', related: target });
     expect(await referrersOf()).toEqual({
       checked: true,
+      unsavedChecked: true,
       referrers: [{ collection: 'page', path: page, title: 'Draft page' }],
     });
   });
@@ -822,6 +837,7 @@ describe('referrersOf', () => {
     editPage('content/pages/b.mdx', { title: 'B', related: target });
     expect(await referrersOf()).toEqual({
       checked: true,
+      unsavedChecked: true,
       referrers: [
         { collection: 'page', path: 'content/pages/b.mdx', title: 'B' },
         { collection: 'page', path: page, title: 'Draft page' },
@@ -855,7 +871,11 @@ describe('referrersOf', () => {
     const id = toFormId(target);
     readFormStore().registerForm(id, toFormValues({ title: 'A' }));
     readFormStore().setFieldValue(id, 'related' as never, target);
-    expect(await referrersOf()).toEqual({ checked: true, referrers: [] });
+    expect(await referrersOf()).toEqual({
+      checked: true,
+      unsavedChecked: true,
+      referrers: [],
+    });
   });
 
   it('resolves unchecked with the unsaved referrers when the lookup fails', async () => {
@@ -866,11 +886,61 @@ describe('referrersOf', () => {
         }),
       })
     );
-    expect(await referrersOf()).toEqual({ checked: false, referrers: [] });
+    expect(await referrersOf()).toEqual({
+      checked: false,
+      unsavedChecked: true,
+      referrers: [],
+    });
     editPage(page, { title: 'Draft page', related: target });
     expect(await referrersOf()).toEqual({
       checked: false,
+      unsavedChecked: true,
       referrers: [{ collection: 'page', path: page, title: 'Draft page' }],
+    });
+  });
+  it('resolves with the saved referrers and unsaved unchecked when the unsaved scan throws', async () => {
+    const referrersOf = lookupWith(savedReferrers(savedPage));
+    editPage('content/pages/b.mdx', { title: 'B', related: target });
+    unsavedScan.fails = true;
+    expect(await referrersOf()).toEqual({
+      checked: true,
+      unsavedChecked: false,
+      referrers: [savedPage],
+    });
+  });
+
+  it('resolves empty with unsaved unchecked when the unsaved scan throws and nothing saved links', async () => {
+    const referrersOf = lookupWith(savedReferrers());
+    editPage(page, { title: 'Draft page', related: target });
+    unsavedScan.fails = true;
+    expect(await referrersOf()).toEqual({
+      checked: true,
+      unsavedChecked: false,
+      referrers: [],
+    });
+  });
+
+  it('never lists the target when the unsaved scan throws', async () => {
+    const referrersOf = lookupWith(
+      savedReferrers({ collection: 'post', path: target }, savedPage)
+    );
+    unsavedScan.fails = true;
+    expect((await referrersOf()).referrers).toEqual([savedPage]);
+  });
+
+  it('resolves with both halves unchecked when the lookup and the unsaved scan fail', async () => {
+    const referrersOf = lookupWith(
+      provider({
+        referrers: vi.fn(async () => {
+          throw new ContentError('network');
+        }),
+      })
+    );
+    unsavedScan.fails = true;
+    expect(await referrersOf()).toEqual({
+      checked: false,
+      unsavedChecked: false,
+      referrers: [],
     });
   });
 });

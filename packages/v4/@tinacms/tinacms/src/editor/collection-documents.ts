@@ -250,7 +250,10 @@ export const useDraftCounts = (collection: string): DraftCounts => {
 
 export interface ReferrerLookup {
   referrers: DocumentReferrer[];
+  /** False when the provider lookup failed, so no saved referrer is listed. */
   checked: boolean;
+  /** False when the scan of unsaved edits failed, so no unsaved referrer is listed. */
+  unsavedChecked: boolean;
 }
 
 /** Lists each document once. A non-empty unsaved title wins over the saved one. The target is never listed. */
@@ -288,7 +291,7 @@ const mergeReferrers = (
 export interface CollectionActions {
   renameDocument(from: string, to: string): Promise<RenameResult>;
   deleteDocument(path: string): Promise<void>;
-  /** Never rejects: `checked: false` means the provider lookup failed, so only unsaved referrers are listed. */
+  /** Never rejects. A failed provider lookup or unsaved-edits scan resolves with that half unchecked. */
   referrersOf(path: string): Promise<ReferrerLookup>;
   createFolder(folder: string): Promise<FolderSummary>;
   renameFolder(from: string, to: string): Promise<RenameFolderResult>;
@@ -424,9 +427,14 @@ export const useCollectionActions = (collection: string): CollectionActions => {
         return {
           referrers: mergeReferrers(path, lookup.referrers, unsaved),
           checked: lookup.checked,
+          unsavedChecked: true,
         };
       } catch {
-        return lookup;
+        return {
+          referrers: mergeReferrers(path, lookup.referrers, []),
+          checked: lookup.checked,
+          unsavedChecked: false,
+        };
       }
     },
 
