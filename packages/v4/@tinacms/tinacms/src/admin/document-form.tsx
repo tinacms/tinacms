@@ -189,7 +189,7 @@ const isBranchGone = (save: { phase: string; reason?: string } | undefined) =>
 // own disabled look does not match. It fades fill and label by colour, not by
 // opacity, so the focus ring keeps full strength.
 const HELD_DISABLED =
-  'aria-disabled:cursor-not-allowed aria-disabled:bg-primary/45 aria-disabled:hover:bg-primary/45 aria-disabled:text-primary-foreground/70 aria-disabled:not-focus-visible:shadow-none';
+  'aria-disabled:cursor-not-allowed aria-disabled:bg-primary/45 aria-disabled:hover:bg-primary/45 aria-disabled:text-primary-foreground aria-disabled:not-focus-visible:shadow-none';
 
 const DEFAULT_LABEL = 'Save';
 const SAVING_LABEL = 'Saving';
