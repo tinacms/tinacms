@@ -464,10 +464,12 @@ function SaveButton() {
   const showFailure = (cause: unknown, log = true, waited = 0) => {
     // The raw reason is for the console. The editor reads fixed words.
     if (log) console.error('[tinacms] Save failed:', cause);
-    if (retryableHookFailure(cause)) {
-      // The step is gone once a Retry, Discard or full save ended it.
-      if (!hasKeptAfterSave(formId)) return;
-      markKeptAfterSaveOffered(formId);
+    if (cause instanceof AfterSaveHookError) {
+      if (retryableHookFailure(cause)) {
+        // The step is gone once a Retry, Discard or full save ended it.
+        if (!hasKeptAfterSave(formId)) return;
+        markKeptAfterSaveOffered(formId);
+      }
       // Sonner drops a toast shown while an earlier one under its id still closes.
       if (toastsClosing(failedToastId) && waited < TOAST_HOLD_MAX_MS) {
         setTimeout(

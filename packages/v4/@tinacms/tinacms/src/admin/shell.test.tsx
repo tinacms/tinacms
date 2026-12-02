@@ -1277,6 +1277,36 @@ describe('save state', () => {
       errors.mockRestore();
     });
 
+    it('shows a server hook warning that lands while the old failure toast is still closing', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      failAfterSave = true;
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      await screen.findByText(FAILED);
+      goTo('breaking');
+      await waitFor(() =>
+        expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Breaking')
+      );
+      await act(async () => new Promise((r) => setTimeout(r, 450)));
+      goTo('hello');
+      failAfterSave = false;
+      hookWarnings = ['server hook says hi'];
+      await user.type(await screen.findByLabelText(/^Title\b/), 'Z');
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      await waitFor(
+        () =>
+          expect(
+            document.querySelector('[data-sonner-toast][data-removed="true"]')
+          ).toBeNull(),
+        { timeout: 5000 }
+      );
+      expect(
+        await screen.findByText(FAILED, undefined, { timeout: 5000 })
+      ).toBeInTheDocument();
+      errors.mockRestore();
+    });
+
     it('shows no failure toast for a Retry that fails after its step was forgotten', async () => {
       const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
       failAfterSave = true;
