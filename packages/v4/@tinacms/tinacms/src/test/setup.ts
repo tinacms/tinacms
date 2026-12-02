@@ -3,6 +3,7 @@ import { configure } from '@testing-library/dom';
 import { toast } from '@tinacms/ui/components/toast';
 import { afterAll, afterEach, beforeEach } from 'vitest';
 import { resolveClientSegments } from '../core/plugin';
+import { useBranchSaveStore } from '../admin/branch-save';
 import { IDLE_SAVE_ALL, useFormStore } from '../form/form-store';
 import { corePlugins } from '../plugins/fields';
 
@@ -50,6 +51,7 @@ beforeEach(() => {
     savePending: {},
     saveAll: IDLE_SAVE_ALL,
   });
+  useBranchSaveStore.setState({ record: null, reopen: null, saveAgain: null });
   localStorage.clear();
   toast.dismiss();
 });

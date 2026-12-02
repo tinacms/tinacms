@@ -26,8 +26,6 @@ type SaveToBranchDialogProps = {
   onNameChange?: (name: string) => void;
   /** Why the name cannot be used, shown at the field. */
   error?: string;
-  /** While true the main action is busy and nothing can close the dialog. */
-  saving?: boolean;
   /** `false` turns the main action off, as when nothing can make the branch yet. */
   canSave?: boolean;
   onSave: (name: string) => void;
@@ -52,7 +50,6 @@ function SaveToBranchDialog({
   name: controlledName,
   onNameChange,
   error,
-  saving = false,
   canSave = true,
   onSave,
   onCancel,
@@ -65,13 +62,11 @@ function SaveToBranchDialog({
   const deleted = reason === 'deleted';
 
   const close = () => {
-    if (saving) return;
     onCancel?.();
     onOpenChange(false);
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (saving) return;
     onSave(name);
   };
 
@@ -89,7 +84,6 @@ function SaveToBranchDialog({
         showCloseButton={false}
         initialFocus={input}
         finalFocus={returnFocusTo}
-        aria-busy={saving || undefined}
       >
         <form className='flex flex-col gap-4' noValidate onSubmit={submit}>
           <DialogHeader>
@@ -114,7 +108,6 @@ function SaveToBranchDialog({
               autoComplete='off'
               spellCheck={false}
               value={name}
-              readOnly={saving}
               aria-invalid={error ? true : undefined}
               aria-describedby={error ? errorId : undefined}
               onChange={(event) => {
@@ -137,7 +130,6 @@ function SaveToBranchDialog({
               type='button'
               variant='ghost'
               className='max-md:h-auto max-md:min-h-9'
-              disabled={saving}
               onClick={close}
             >
               Cancel
@@ -146,11 +138,10 @@ function SaveToBranchDialog({
               type='submit'
               variant='primary'
               className='max-md:h-auto max-md:min-h-9'
-              busy={saving}
               disabled={!canSave}
             >
               <span className='min-w-0 max-md:py-1.5 max-md:whitespace-normal'>
-                {saving ? 'Saving' : WORDS[reason].action}
+                {WORDS[reason].action}
               </span>
             </Button>
           </DialogFooter>

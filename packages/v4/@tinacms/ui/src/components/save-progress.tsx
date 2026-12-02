@@ -78,7 +78,12 @@ type SaveProgressCardProps = Omit<
   title?: string;
   subtitle?: string;
   /** A failed step: what went wrong, and the one way to go on. */
-  failure?: { title?: string; text: string; onRetry: () => void };
+  failure?: {
+    title?: string;
+    text: string;
+    onRetry: () => void;
+    onDismiss?: () => void;
+  };
   /** A finished save: where it landed and the pull request. */
   done?: {
     title: string;
@@ -138,11 +143,15 @@ function Steps({
   return (
     <ol className='m-0 flex list-none flex-col gap-2 p-0'>
       {steps.map((step, index) => (
-        <li key={index} className='flex items-start gap-2.5'>
+        <li
+          key={index}
+          data-state={step.state}
+          className='flex items-start gap-2.5'
+        >
           <StepMark state={step.state} index={index} />
           {step.state === 'failed' && failure ? (
             <div className='flex min-w-0 flex-1 flex-col gap-1.5 rounded-sm bg-status-failed-subtle p-2'>
-              <span className='font-medium text-status-failed'>
+              <span className='font-medium text-status-failed [overflow-wrap:anywhere]'>
                 {step.label}
               </span>
               <span className='text-muted-foreground-strong'>
@@ -157,7 +166,7 @@ function Steps({
           ) : (
             <span
               className={cn(
-                'pt-0.5',
+                'min-w-0 pt-0.5 [overflow-wrap:anywhere]',
                 step.state === 'pending'
                   ? 'text-muted-foreground'
                   : step.state === 'running'
@@ -270,80 +279,83 @@ function SaveProgressCard({
   const failed = failure !== undefined;
   const current = steps.findIndex((step) => step.state !== 'done');
   const index = current === -1 ? steps.length - 1 : current;
-  const toggle = (
-    <Button
-      variant='icon'
-      size='sm'
-      icon={isCollapsed ? 'chevron-up' : 'chevron-down'}
-      aria-label={
-        isCollapsed ? 'Expand save progress' : 'Collapse save progress'
-      }
-      aria-expanded={!isCollapsed}
-      onClick={() => setCollapsed(!isCollapsed)}
-    />
-  );
-
-  if (isCollapsed && !failed) {
-    return (
-      <section
-        aria-label='Save progress'
-        data-slot='save-progress'
-        data-placement={placement}
-        className={cn(
-          frame,
-          'flex items-center gap-2 py-1.5 pr-1.5 pl-3 text-sm'
-        )}
-        onKeyDown={collapseOnEscape}
-        {...props}
-      >
-        <Icon
-          glyph='spinner'
-          size={16}
-          className='motion-safe:animate-spin text-primary'
-        />
-        <span className='min-w-0 flex-1 truncate'>
-          <span className='font-medium'>{steps[index]?.label}</span>
-          <span className='text-muted-foreground'>
-            {' · '}Step {index + 1} of {steps.length}
-          </span>
-        </span>
-        {elapsed ? (
-          <span className='text-xs text-muted-foreground tabular-nums'>
-            {elapsed}
-          </span>
-        ) : null}
-        {toggle}
-      </section>
-    );
-  }
+  const shut = isCollapsed && !failed;
 
   return (
     <section
       aria-label='Save progress'
       data-slot='save-progress'
       data-placement={placement}
-      className={cn(frame, 'flex flex-col gap-3 p-3.5')}
+      data-collapsed={shut || undefined}
+      className={cn(
+        frame,
+        shut ? 'flex flex-col py-1.5 pr-1.5 pl-3' : 'flex flex-col gap-3 p-3.5'
+      )}
       onKeyDown={collapseOnEscape}
       {...props}
     >
-      <div className='flex items-start gap-2'>
-        <div className='flex min-w-0 flex-1 flex-col'>
-          <span className='font-semibold'>
-            {failed ? (failure.title ?? 'Couldn’t finish saving') : title}
-          </span>
-          <span className='text-muted-foreground'>
-            {failed ? 'Nothing is lost. Your edits are still here.' : subtitle}
-          </span>
-        </div>
+      <div className={cn('flex gap-2', shut ? 'items-center' : 'items-start')}>
+        {shut ? (
+          <>
+            <Icon
+              glyph='spinner'
+              size={16}
+              className='motion-safe:animate-spin text-primary'
+            />
+            <span className='flex min-w-0 flex-1'>
+              <span className='min-w-0 truncate font-medium'>
+                {steps[index]?.label}
+              </span>
+              <span className='flex-none whitespace-pre text-muted-foreground'>
+                {' · '}Step {index + 1} of {steps.length}
+              </span>
+            </span>
+          </>
+        ) : (
+          <div className='flex min-w-0 flex-1 flex-col'>
+            <span className='font-semibold'>
+              {failed ? (failure.title ?? 'Couldn’t finish saving') : title}
+            </span>
+            <span className='text-muted-foreground [overflow-wrap:anywhere]'>
+              {failed
+                ? 'Nothing is lost. Your edits are still here.'
+                : subtitle}
+            </span>
+          </div>
+        )}
         {elapsed ? (
-          <span className='pt-0.5 text-xs text-muted-foreground tabular-nums'>
+          <span
+            className={cn(
+              'text-xs text-muted-foreground tabular-nums',
+              !shut && 'pt-0.5'
+            )}
+          >
             {elapsed}
           </span>
         ) : null}
-        {toggle}
+        {failed ? (
+          failure.onDismiss ? (
+            <Button
+              variant='icon'
+              size='sm'
+              icon='close'
+              aria-label='Dismiss'
+              onClick={failure.onDismiss}
+            />
+          ) : null
+        ) : (
+          <Button
+            variant='icon'
+            size='sm'
+            icon={shut ? 'chevron-up' : 'chevron-down'}
+            aria-label='Save progress details'
+            aria-expanded={!shut}
+            onClick={() => setCollapsed(!shut)}
+          />
+        )}
       </div>
-      <Steps steps={steps} failure={failure} />
-      {failed ? null : (
+      {shut ? null : <Steps steps={steps} failure={failure} />}
+      {shut || failed ? null : (
         <p className='m-0 text-muted-foreground'>
           You can keep editing. New edits go in your next save.
         </p>

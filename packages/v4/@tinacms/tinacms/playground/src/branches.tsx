@@ -21,6 +21,10 @@ const signedIn = params.get('account') === '1';
 // `fail=branches` makes that read fail. `fail=branch-gone` deletes the branch
 // on the first save, so the save fails with `branch-not-found`. `create=ok|fail|failonce|failonce-unready|slow|unready`
 // adds `branches.create`: it makes the branch, fails, fails the first time only (then never gets ready), takes 2s to get ready, or never gets ready.
+// `save=ok|fail|slow|failonce|aftersave|slowafter` adds `branches.saveToNewBranch`, unlike `slow=1` and `fail=`, which act on reads:
+// it saves after 1s, fails at the write, saves after 8s, fails the first time only, saves and then fails afterSave,
+// or saves after 1s with an afterSave that takes 8s.
+// `protected=1&save=ok` is the Save to new branch route.
 const documentCount = Number(params.get('docs') ?? 0);
 const withDates = params.get('dates') !== '0';
 const longNames = params.get('long') === '1';
@@ -29,8 +33,33 @@ const slow = params.get('slow') === '1';
 const slowBranches = slow || params.get('slowBranches') === '1';
 const failing = params.get('fail');
 const createMode = params.get('create');
+const saveMode = params.get('save');
+let saveFailedOnce = false;
+// The branches made and the documents each branch saved, keyed "<branch> <path>".
+// Kept in sessionStorage, so a reload mid-save finds what the save wrote.
+const readKept = <T,>(key: string, fallback: T): T => {
+  const raw = sessionStorage.getItem(`playground:${key}`);
+  return raw ? (JSON.parse(raw) as T) : fallback;
+};
+const keep = (key: string, value: unknown) =>
+  sessionStorage.setItem(`playground:${key}`, JSON.stringify(value));
+const saved = new Map<string, Record<string, unknown>>(
+  Object.entries(readKept<Record<string, Record<string, unknown>>>('saved', {}))
+);
+const save = (key: string, value: Record<string, unknown>) => {
+  saved.set(key, value);
+  keep('saved', Object.fromEntries(saved));
+};
+const branchOf = (state: { branch?: Record<string, unknown> }) => {
+  const current = state.branch?.current;
+  return typeof current === 'string' && current ? current : branchName;
+};
 const extraBranches = Number(params.get('many') ?? 0);
-const madeBranches: string[] = [];
+const madeBranches: string[] = readKept<string[]>('made', []);
+const made = (name: string) => {
+  madeBranches.push(name);
+  keep('made', madeBranches);
+};
 let failedOnce = false;
 
 const AUTHORS = ['Priya Raman', 'Josh Berman', 'Ada Lovelace'];
@@ -73,16 +102,38 @@ const homeOverride = definePlugin({
   }),
 });
 
+// `save=slowafter` gives posts an afterSave hook that takes 8s, so a save can be reloaded in its last step.
+const slowAfter = definePlugin({
+  name: 'playground:slow-after',
+  provides: ['hooks'],
+  hooks: ['slow-after'],
+  client: async () => ({
+    default: {
+      hooks: {
+        'slow-after': () => ({
+          afterSave: () =>
+            new Promise<void>((resolve) => setTimeout(resolve, 8000)),
+        }),
+      },
+    },
+  }),
+});
+
+const postsCollection =
+  saveMode === 'slowafter'
+    ? { ...postCollection, hooks: [{ name: 'slow-after' }] }
+    : postCollection;
+
 const collections = longNames
   ? [
       {
-        ...postCollection,
+        ...postsCollection,
         label:
           'Posts-and-announcements-and-a-really-long-collection-name-without-a-space',
       },
       pageCollection,
     ]
-  : [postCollection, pageCollection];
+  : [postsCollection, pageCollection];
 
 const auth = definePlugin({
   name: 'playground:branch-auth',
@@ -107,7 +158,7 @@ const content = definePlugin({
   provides: ['content'],
   client: async () => ({
     default: {
-      slice: () => ({
+      slice: (_set, get) => ({
         branches: {
           list: async () => {
             if (slowBranches) return never;
@@ -143,7 +194,7 @@ const content = definePlugin({
                     failedOnce = true;
                     throw new Error('offline');
                   }
-                  madeBranches.push(name);
+                  made(name);
                   return {
                     name,
                     ready:
@@ -155,6 +206,39 @@ const content = definePlugin({
                             createMode === 'failonce-unready'
                           ? Promise.reject(new Error('timed out'))
                           : undefined,
+                  };
+                },
+              }
+            : {}),
+          ...(saveMode
+            ? {
+                saveToNewBranch: async ({
+                  name,
+                  path,
+                  value,
+                }: {
+                  name: string;
+                  path: string;
+                  value: Record<string, unknown>;
+                }) => {
+                  await new Promise((resolve) =>
+                    setTimeout(resolve, saveMode === 'slow' ? 8000 : 1000)
+                  );
+                  if (
+                    saveMode === 'fail' ||
+                    (saveMode === 'failonce' && !saveFailedOnce)
+                  ) {
+                    saveFailedOnce = true;
+                    throw new Error('offline');
+                  }
+                  made(name);
+                  save(`${name} ${path}`, value);
+                  return {
+                    path,
+                    document: value,
+                    ...(saveMode === 'aftersave'
+                      ? { hookWarnings: ['The search index did not update.'] }
+                      : {}),
                   };
                 },
               }
@@ -173,13 +257,19 @@ const content = definePlugin({
         },
         get: async (_collection: string, path: string) => {
           if (!posts.some((post) => post.path === path)) return null;
-          return { path, document: { title: path } };
+          return {
+            path,
+            document: saved.get(`${branchOf(get())} ${path}`) ?? {
+              title: path,
+            },
+          };
         },
         update: async (_collection: string, path: string, value: never) => {
           if (failing === 'branch-gone') {
             branchGone = true;
             throw new ContentError('branch-not-found');
           }
+          save(`${branchOf(get())} ${path}`, value);
           return { path, document: value };
         },
       }),
@@ -194,6 +284,7 @@ const config = defineConfig({
     localMediaPlugin(),
     ...(signedIn ? [auth] : []),
     ...(customHome ? [homeOverride] : []),
+    ...(saveMode === 'slowafter' ? [slowAfter] : []),
   ],
   schema: { collections },
 });

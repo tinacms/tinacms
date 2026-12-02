@@ -15,10 +15,12 @@ const shortSavedWords = (saved: number, warnings: boolean | undefined) =>
 /**
  * The Status bar's words for a save summary. Local files say so when nothing
  * has saved; only a branch switcher gets the words about switching branch.
+ * `newBranch` names the branch a running Save to new branch goes to.
  */
 export function statusWords(
   summary: SaveSummary,
-  mode: BranchMode | undefined
+  mode: BranchMode | undefined,
+  newBranch?: string
 ): string {
   const local = mode === 'local';
   switch (summary.state) {
@@ -34,7 +36,9 @@ export function statusWords(
       if (summary.runIndex !== undefined) {
         return `Saving ${summary.runIndex} of ${summary.runTotal}…`;
       }
-      if (summary.toNewBranch) return 'Saving to a new branch';
+      if (summary.toNewBranch) {
+        return `Saving to ${newBranch ?? 'a new branch'}. Save, branches and uploads wait until it finishes.`;
+      }
       if (mode === 'branches') {
         return 'Saving. You can switch branch and upload when it finishes.';
       }
@@ -55,7 +59,8 @@ export function statusWords(
 /** The phone's Status bar words: the same branches as `statusWords`, without the reason or the document name. */
 export function shortStatusWords(
   summary: SaveSummary,
-  mode: BranchMode | undefined
+  mode: BranchMode | undefined,
+  newBranch?: string
 ): string {
   const local = mode === 'local';
   switch (summary.state) {
@@ -71,6 +76,7 @@ export function shortStatusWords(
       if (summary.runIndex !== undefined) {
         return `Saving ${summary.runIndex} of ${summary.runTotal}…`;
       }
+      if (summary.toNewBranch && newBranch) return `Saving to ${newBranch}…`;
       return 'Saving…';
     case 'saved':
       if (summary.runSaved) {

@@ -27,6 +27,8 @@ export interface BranchSource {
     name: string;
     from: string;
   }): Promise<{ name: string; ready?: Promise<void> }>;
+  /** The branch slice's `saveToNewBranch`: one all-or-nothing request that makes the branch and writes the document. */
+  saveToNewBranch?: BranchSlice['saveToNewBranch'];
 }
 
 /**
