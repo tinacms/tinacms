@@ -436,6 +436,28 @@ describe('useSaveDocument on a collection with a server hook', () => {
     ).rejects.toMatchObject({ code: 'branch-not-found' });
   });
 
+  it('reads a 409 conflict of the server route into a ContentError with the fixed message', async () => {
+    stubRoute(() =>
+      Response.json(
+        {
+          error: {
+            code: 'conflict',
+            message: 'Someone else saved this document first.',
+          },
+        },
+        { status: 409 }
+      )
+    );
+    const { save } = renderServerHooked();
+    await expect(
+      save({ collection: 'post', path: 'content/posts/a.mdx', value: {} })
+    ).rejects.toMatchObject({
+      name: 'ContentError',
+      code: 'conflict',
+      message: 'Someone else saved this document first.',
+    });
+  });
+
   it("shows a hook's rejection message", async () => {
     stubRoute(() =>
       Response.json(

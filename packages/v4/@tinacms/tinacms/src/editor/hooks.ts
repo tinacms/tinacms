@@ -64,18 +64,22 @@ import { uploadListOf } from './uploads/upload-list';
 import { readFormBindings } from './form-bindings';
 import {
   AfterSaveHookError,
+  AfterSaveHookWarning,
   FormValidationError,
   type SaveSteps,
   checkForm,
   isServerFieldRefusal,
+  retryAfterSave,
   saveDocument,
 } from './save-pipeline';
 import { countRevealedErrors, isRevealed, itemLevel } from './form-view-state';
 
 export {
   AfterSaveHookError,
+  AfterSaveHookWarning,
   FormValidationError,
   isServerFieldRefusal,
+  retryAfterSave,
   type SaveSteps,
 };
 

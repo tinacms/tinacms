@@ -249,11 +249,25 @@ const removeQuietly = (remove: () => void): StoreResult => {
   }
 };
 
+// Puts a key back to the text it held before a move. A restore that throws
+// leaves the key as it is, and never throws on.
+const restoreQuietly = (key: string, raw: string | null | undefined) => {
+  try {
+    if (raw == null) storage()?.removeItem(key);
+    else storage()?.setItem(key, raw);
+  } catch (cause) {
+    console.warn('[tinacms] could not put the draft back:', cause);
+  }
+};
+
 /**
  * Moves a form's live and waiting copies from one branch's keys to another's.
- * The old keys keep the copies until every write under the new keys is
- * confirmed. A remove that throws leaves a copy under the old keys, and never
- * throws on.
+ * Copies already under the new keys stay: a moved live copy takes the live
+ * slot, and the live copy it replaces waits behind the older waiting copies. The
+ * old keys keep the copies until every write under the new keys is confirmed.
+ * A failed write puts back only the keys this move wrote, each to the text it
+ * held. A remove that throws leaves a copy under the old keys, and never throws
+ * on.
  */
 export const moveDraftsToBranch = (
   formId: FormId,
@@ -265,12 +279,29 @@ export const moveDraftsToBranch = (
   const live = readDraft(formId, userId, from);
   const waiting = readWaitingDrafts(formId, userId, from);
   if (!live && waiting.length === 0) return 'ok';
-  const results = [
-    live ? writeDraft(formId, live, userId, to) : 'ok',
-    waiting.length > 0 ? writeWaitingDrafts(formId, waiting, userId, to) : 'ok',
+  const liveKey = draftKey(formId, userId, to);
+  const waitingAt = waitingKey(formId, userId, to);
+  const before = {
+    live: storage()?.getItem(liveKey),
+    waiting: storage()?.getItem(waitingAt),
+  };
+  const older = live ? readDraft(formId, userId, to) : undefined;
+  const copies = [
+    ...readWaitingDrafts(formId, userId, to),
+    ...(older ? [older] : []),
+    ...waiting,
   ];
+  // The waiting list goes first: a failure before the live write leaves the
+  // older live copy where it was.
+  const results = [
+    copies.length > 0 ? writeWaitingDrafts(formId, copies, userId, to) : 'ok',
+  ];
+  if (live && !results.includes('failed')) {
+    results.push(writeDraft(formId, live, userId, to));
+  }
   if (results.includes('failed')) {
-    removeQuietly(() => removeAllDrafts(formId, userId, to));
+    restoreQuietly(waitingAt, before.waiting);
+    restoreQuietly(liveKey, before.live);
     return 'failed';
   }
   removeQuietly(() => removeAllDrafts(formId, userId, from));

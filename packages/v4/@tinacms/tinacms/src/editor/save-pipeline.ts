@@ -39,6 +39,14 @@ export class AfterSaveHookError extends Error {
   }
 }
 
+/** A server-side `afterSave` hook failed. Only the provider can run it again, so the editor gets no Retry. */
+export class AfterSaveHookWarning extends AfterSaveHookError {
+  constructor(cause: unknown) {
+    super(cause);
+    this.name = 'AfterSaveHookWarning';
+  }
+}
+
 // What the write left in the form: whether the editor had changed a value the
 // save did not send, and the form's values once the saved ones were in.
 interface Adopted {
@@ -90,6 +98,41 @@ const leftChangesOut = (formId: FormId, adopted: Adopted | undefined) => {
   if (!adopted || !open || formStatus(open) !== 'dirty') return false;
   return adopted.typed || !valuesEqual(open.values, adopted.values, open.equal);
 };
+
+// The `afterSave` step of a save whose write landed and whose hook threw. The
+// toast's Retry runs it alone: no `beforeSave`, no second write. It belongs to
+// the branch the write landed on. A full save drops it.
+interface KeptAfterSave {
+  branch: string | undefined;
+  adopted: Adopted | undefined;
+  run: () => Promise<void>;
+}
+const keptAfterSave = new Map<FormId, KeptAfterSave>();
+
+/** Forgets every kept `afterSave` step. For tests that share the module. */
+export const forgetKeptAfterSaves = () => keptAfterSave.clear();
+
+/**
+ * Runs the kept `afterSave` step of a document again, and nothing else. Returns
+ * nothing when no step is kept for the branch the editor is on.
+ */
+export function retryAfterSave(formId: FormId): Promise<void> | undefined {
+  const kept = keptAfterSave.get(formId);
+  if (!kept) return undefined;
+  if (kept.branch !== useFormStore.getState().branch) {
+    keptAfterSave.delete(formId);
+    return undefined;
+  }
+  return recordSavePhase(
+    formId,
+    async (report) => {
+      if (kept.adopted) report(kept.adopted);
+      await kept.run();
+      keptAfterSave.delete(formId);
+    },
+    false
+  );
+}
 
 async function recordSavePhase(
   formId: FormId,
@@ -273,6 +316,7 @@ export function saveDocument(
     formId,
     async (report) => {
       stage('validate');
+      keptAfterSave.delete(formId);
       forgetServerErrors(formId);
       const mounted = bindings();
       if (mounted) {
@@ -305,27 +349,42 @@ export function saveDocument(
         throw cause;
       }
       const savedDocument = saved ? saved.document : digested;
-      const adopted = adoptSavedValues(
-        formId,
-        submitted,
-        mirrored,
-        toFormValues(ingestDocument(savedDocument, collection.fields, context)),
-        (address, value) => bindings()?.setValue(address, value)
-      );
+      const adopted: (Adopted & { rewritten: boolean }) | null =
+        adoptSavedValues(
+          formId,
+          submitted,
+          mirrored,
+          toFormValues(
+            ingestDocument(savedDocument, collection.fields, context)
+          ),
+          (address, value) => bindings()?.setValue(address, value)
+        );
       if (adopted) report(adopted);
       if (adopted?.rewritten) bindings()?.reseedFields();
       useFormStore.getState().clearFailedResult(formId);
       afterWrite?.();
       stage('afterSave');
+      const finishAfterSave = async () => {
+        try {
+          await runAfterSave(hooks, savedDocument, hookScope);
+        } catch (cause) {
+          throw new AfterSaveHookError(cause);
+        }
+        bindings()?.resetReveal();
+      };
       try {
-        await runAfterSave(hooks, savedDocument, hookScope);
+        await finishAfterSave();
       } catch (cause) {
-        throw new AfterSaveHookError(cause);
+        keptAfterSave.set(formId, {
+          branch: useFormStore.getState().branch,
+          adopted: adopted ?? undefined,
+          run: finishAfterSave,
+        });
+        throw cause;
       }
-      bindings()?.resetReveal();
       const warnings = saved ? (saved.hookWarnings ?? []) : [];
       if (warnings.length > 0) {
-        throw new AfterSaveHookError(new Error(warnings.join(' ')));
+        throw new AfterSaveHookWarning(new Error(warnings.join(' ')));
       }
     },
     toNewBranch

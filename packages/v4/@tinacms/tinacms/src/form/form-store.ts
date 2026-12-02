@@ -691,14 +691,31 @@ export const useFormStore = create<FormStore>()(
           const before = readFormStore();
           if (before.branch === branch) return;
           const carried = carry.filter((formId) => before.forms[formId]);
-          const unmoved = carried.filter(
+          const moves = carried.map(
             (formId) =>
-              moveDraftsToBranch(
+              [
                 formId,
-                before.userId,
-                before.branch,
-                branch
-              ) === 'failed'
+                moveDraftsToBranch(
+                  formId,
+                  before.userId,
+                  before.branch,
+                  branch
+                ),
+              ] as const
+          );
+          const unmoved = moves.flatMap(([formId, result]) =>
+            result === 'failed' ? [formId] : []
+          );
+          // Waiting copies the new branch already held now wait for this form too.
+          const joined = moves.flatMap(([formId, result]) =>
+            result === 'ok'
+              ? [
+                  [
+                    formId,
+                    readWaitingDrafts(formId, before.userId, branch),
+                  ] as const,
+                ]
+              : []
           );
           apply((state) => {
             if (state.branch === branch) return state;
@@ -707,7 +724,13 @@ export const useFormStore = create<FormStore>()(
               ...kept,
               branch,
               // A copy that stayed under the old branch is not on this one.
-              waiting: unmoved.reduce(withoutKey, kept.waiting),
+              waiting: joined.reduce(
+                (waiting, [formId, copies]) =>
+                  copies.length > 0
+                    ? { ...waiting, [formId]: copies }
+                    : waiting,
+                unmoved.reduce(withoutKey, kept.waiting)
+              ),
               unstored: unmoved.reduce(
                 (unstored, formId) => ({
                   ...unstored,
