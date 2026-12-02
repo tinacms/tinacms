@@ -101,42 +101,65 @@ const leftChangesOut = (formId: FormId, adopted: Adopted | undefined) => {
 
 // The `afterSave` step of a save whose write landed and whose hook threw. The
 // toast's Retry runs it alone: no `beforeSave`, no second write. It belongs to
-// the branch the write landed on. A full save drops it.
+// one document on one branch: a save or Discard of the document on another
+// branch leaves it. A full save of it on this branch drops it.
 interface KeptAfterSave {
-  branch: string | undefined;
   adopted: Adopted | undefined;
   run: () => Promise<void>;
+  /** The failure toast is on screen, or the editor closed it. A reopened document shows it only when this is false. */
+  offered: boolean;
 }
-const keptAfterSave = new Map<FormId, KeptAfterSave>();
+const keptAfterSave = new Map<string, KeptAfterSave>();
+const keptKey = (formId: FormId, branch: string | undefined) =>
+  `${branch ?? ''}\u0000${formId}`;
+const keptHere = (formId: FormId) =>
+  keptKey(formId, useFormStore.getState().branch);
+
+/** The id of the toast that reports a failed save of a document. */
+export const saveFailedToastId = (formId: FormId) => `save-failed:${formId}`;
 
 /** Forgets every kept `afterSave` step. For tests that share the module. */
 export const forgetKeptAfterSaves = () => keptAfterSave.clear();
 
 /** Whether a step is kept for the document on the branch the editor is on. */
 export const hasKeptAfterSave = (formId: FormId): boolean =>
-  keptAfterSave.get(formId)?.branch === useFormStore.getState().branch &&
-  keptAfterSave.has(formId);
+  keptAfterSave.has(keptHere(formId));
 
-/** Forgets the kept step of one document. Discard calls it. */
+/** Forgets the step kept for the document on this branch. Discard calls it. */
 export const forgetKeptAfterSave = (formId: FormId) => {
-  keptAfterSave.delete(formId);
+  keptAfterSave.delete(keptHere(formId));
+};
+
+/** Whether the failure toast of the step kept here was shown and not yet lost to leaving the document. */
+export const keptAfterSaveOffered = (formId: FormId): boolean =>
+  keptAfterSave.get(keptHere(formId))?.offered === true;
+
+export const markKeptAfterSaveOffered = (formId: FormId) => {
+  const kept = keptAfterSave.get(keptHere(formId));
+  if (kept) kept.offered = true;
+};
+
+/** The editor left the document: its failure toast is gone, so a reopened document shows it again. */
+export const unofferKeptAfterSave = (formId: FormId) => {
+  for (const [key, kept] of keptAfterSave) {
+    if (key.endsWith(`\u0000${formId}`)) kept.offered = false;
+  }
 };
 
 /**
  * Runs the kept `afterSave` step of a document again, and nothing else. Returns
- * nothing when no step is kept for the branch the editor is on. A step kept for
- * another branch stays: it is offered again when the editor is back on that
- * branch.
+ * nothing when no step is kept for the branch the editor is on.
  */
 export function retryAfterSave(formId: FormId): Promise<void> | undefined {
-  const kept = keptAfterSave.get(formId);
-  if (!kept || kept.branch !== useFormStore.getState().branch) return undefined;
+  const key = keptHere(formId);
+  const kept = keptAfterSave.get(key);
+  if (!kept) return undefined;
   return recordSavePhase(
     formId,
     async (report) => {
       if (kept.adopted) report(kept.adopted);
       await kept.run();
-      keptAfterSave.delete(formId);
+      keptAfterSave.delete(key);
     },
     false
   );
@@ -341,7 +364,7 @@ export function saveDocument(
       } else {
         validateWithoutForm(target);
       }
-      keptAfterSave.delete(formId);
+      keptAfterSave.delete(keptHere(formId));
       const open = useFormStore.getState().forms[formId];
       const current = bindings();
       const values = current
@@ -393,10 +416,10 @@ export function saveDocument(
       try {
         await finishAfterSave();
       } catch (cause) {
-        keptAfterSave.set(formId, {
-          branch: useFormStore.getState().branch,
+        keptAfterSave.set(keptHere(formId), {
           adopted: adopted ?? undefined,
           run: finishAfterSave,
+          offered: false,
         });
         const warned = saved ? (saved.hookWarnings ?? []) : [];
         if (warned.length > 0) {

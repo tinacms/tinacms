@@ -1160,6 +1160,77 @@ describe('save state', () => {
       errors.mockRestore();
     });
 
+    it('does not bring the toast back when a Retry, Discard or full Save ends the step while the reopen waits', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      failAfterSave = true;
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      await screen.findByText(FAILED);
+      goTo('breaking');
+      await waitFor(() =>
+        expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Breaking')
+      );
+      await act(async () => new Promise((r) => setTimeout(r, 480)));
+      goTo('hello');
+      failAfterSave = false;
+      await user.click(await screen.findByRole('button', { name: 'Retry' }));
+      await act(async () => new Promise((r) => setTimeout(r, 1500)));
+      expect(screen.queryByText(FAILED)).toBeNull();
+      expect(updates).toHaveLength(1);
+      errors.mockRestore();
+    });
+
+    it('does not show the toast on open while the Retry still runs', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      failAfterSave = true;
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      await screen.findByText(FAILED);
+      goTo('breaking');
+      await waitFor(() => expect(screen.queryByText(FAILED)).toBeNull(), {
+        timeout: 4000,
+      });
+      const helloId = toFormId('content/posts/hello.mdx');
+      act(() => useFormStore.getState().setSavePending(helloId, true));
+      goTo('hello');
+      await act(async () => new Promise((r) => setTimeout(r, 1200)));
+      expect(screen.queryByText(FAILED)).toBeNull();
+      act(() => useFormStore.getState().setSavePending(helloId, false));
+      errors.mockRestore();
+    });
+
+    it('keeps the step of one branch when the document is saved on another, and offers it back', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      failAfterSave = true;
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      await screen.findByText(FAILED);
+      const switchTo = async (name: RegExp, text: string) => {
+        await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+        const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+        await user.click(await within(dialog).findByRole('button', { name }));
+        await waitFor(() =>
+          expect(
+            screen.getByRole('button', { name: /^Branch:/ })
+          ).toHaveTextContent(text)
+        );
+      };
+      await switchTo(/^other/, 'other');
+      failAfterSave = false;
+      await user.type(await screen.findByLabelText(/^Title\b/), 'Z');
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      await waitFor(() => expect(updates).toHaveLength(2));
+      await switchTo(/^feature\/news/, 'feature/news');
+      expect(hasKeptAfterSave(toFormId('content/posts/hello.mdx'))).toBe(true);
+      expect(
+        await screen.findByRole('button', { name: 'Retry' }, { timeout: 3000 })
+      ).toBeInTheDocument();
+      errors.mockRestore();
+    });
+
     it('shows it too after a Retry that failed again, and the form still reads Save failed', async () => {
       const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
       failAfterSave = true;

@@ -57,7 +57,12 @@ import {
   heldServerErrors,
 } from './server-errors';
 import { registerFormBindings } from './form-bindings';
-import { checkForm } from './save-pipeline';
+import { toast } from '@tinacms/ui/components/toast';
+import {
+  checkForm,
+  forgetKeptAfterSave,
+  saveFailedToastId,
+} from './save-pipeline';
 import { UploadFormContext } from './uploads/upload-context';
 import { uploadListOf } from './uploads/upload-list';
 import { SELF_CONTAINED_VALIDATORS } from '../plugins/validators/core-validators.schema';
@@ -279,6 +284,9 @@ const discardFormEdits = (
   const store = readFormStore();
   const scope = store.forms[formId];
   if (!isEdited(scope)) return;
+  // The failed afterSave step belongs to the edits being discarded.
+  forgetKeptAfterSave(formId);
+  toast.dismiss(saveFailedToastId(formId));
   forgetServerErrors(formId);
   const baseline = toDocument(scope.baseline);
   store.discardEdits(formId);
