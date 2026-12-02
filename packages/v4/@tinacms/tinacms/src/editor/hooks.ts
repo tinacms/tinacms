@@ -71,8 +71,11 @@ import {
   forgetKeptAfterSave,
   hasKeptAfterSave,
   isServerFieldRefusal,
+  keptAfterSaveOffered,
+  markKeptAfterSaveOffered,
   retryAfterSave,
   saveDocument,
+  unofferKeptAfterSave,
 } from './save-pipeline';
 import { countRevealedErrors, isRevealed, itemLevel } from './form-view-state';
 
@@ -83,8 +86,11 @@ export {
   forgetKeptAfterSave,
   hasKeptAfterSave,
   isServerFieldRefusal,
+  keptAfterSaveOffered,
+  markKeptAfterSaveOffered,
   retryAfterSave,
   type SaveSteps,
+  unofferKeptAfterSave,
 };
 
 export function useFieldRegistry(): FieldRegistry {

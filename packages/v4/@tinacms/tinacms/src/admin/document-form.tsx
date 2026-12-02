@@ -48,10 +48,12 @@ import {
   AfterSaveHookError,
   AfterSaveHookWarning,
   FormValidationError,
-  forgetKeptAfterSave,
   hasKeptAfterSave,
   isServerFieldRefusal,
+  keptAfterSaveOffered,
+  markKeptAfterSaveOffered,
   retryAfterSave,
+  unofferKeptAfterSave,
   useDiscardEdits,
   useFieldRegistry,
   useFormCheck,
@@ -109,9 +111,15 @@ const clearDismissTimer = (toastId: string) => {
   dismissTimers.delete(toastId);
 };
 
+const FAILED_TOAST_PREFIX = 'save-failed:';
+
 const dismissNowIfUnowned = (toastId: string) => {
   clearDismissTimer(toastId);
-  if (!toastOwners.get(toastId)) toast.dismiss(toastId);
+  if (toastOwners.get(toastId)) return;
+  toast.dismiss(toastId);
+  if (toastId.startsWith(FAILED_TOAST_PREFIX)) {
+    unofferKeptAfterSave(toastId.slice(FAILED_TOAST_PREFIX.length) as FormId);
+  }
 };
 
 const dismissIfUnowned = (toastId: string) => {
@@ -339,6 +347,7 @@ function SaveButton() {
     const step = retryAfterSave(formId);
     if (!step) {
       toast.dismiss(failedToastId);
+      unofferKeptAfterSave(formId);
       return;
     }
     setPending(true);
@@ -426,6 +435,7 @@ function SaveButton() {
   const showFailure = (cause: unknown, log = true) => {
     // The raw reason is for the console. The editor reads fixed words.
     if (log) console.error('[tinacms] Save failed:', cause);
+    if (cause instanceof AfterSaveHookError) markKeptAfterSaveOffered(formId);
     if (isBranchGoneError(cause)) goneToasts.add(failedToastId);
     else goneToasts.delete(failedToastId);
     const { title, text, disk, action } = saveFailureWords(
@@ -464,16 +474,29 @@ function SaveButton() {
   };
 
   // An afterSave failure that landed while this document was not open, or
-  // before a branch round trip, left no toast. Opening the document shows it,
-  // with its Retry. Sonner drops a toast shown again while the old one still
-  // closes, so a document reopened in that window waits for it to go.
+  // before a branch round trip, left no toast. Opening the document shows it
+  // once, with its Retry; the editor closing it keeps it closed. Sonner drops a
+  // toast shown again while the old one still closes, so a document reopened in
+  // that window waits for it to go. The check runs again when the wait ends:
+  // a Retry, Discard or full Save in between ends the step.
   useEffect(() => {
-    if (!hasKeptAfterSave(formId)) return;
+    const due = () => {
+      const live = useFormStore.getState();
+      return (
+        hasKeptAfterSave(formId) &&
+        !keptAfterSaveOffered(formId) &&
+        live.savePending[formId] !== true &&
+        live.saves[formId]?.phase !== 'saving'
+      );
+    };
+    if (!due()) return;
     const wait = Math.max(
       0,
       (ownerLeftAt.get(failedToastId) ?? 0) + TOAST_CLOSED_BY_MS - Date.now()
     );
-    const show = () => showFailure(new AfterSaveHookError(undefined), false);
+    const show = () => {
+      if (due()) showFailure(new AfterSaveHookError(undefined), false);
+    };
     if (wait === 0) {
       show();
       return;
@@ -895,7 +918,6 @@ function FormBar() {
         onOpenChange={setConfirming}
         onConfirm={() => {
           if (discardLockOf(useFormStore.getState(), formId)) return;
-          forgetKeptAfterSave(formId);
           dismissSaveFailedToast(formId);
           discard();
         }}
