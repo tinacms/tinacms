@@ -71,6 +71,10 @@ export const FORMAT_EXTENSIONS: Record<CollectionFormat, string> = {
   yaml: '.yaml',
 };
 
+export const collectionFormats = (
+  format: CollectionBase['format']
+): CollectionFormat[] => (Array.isArray(format) ? format : [format]);
+
 export const formatForPath = (
   documentPath: string
 ): CollectionFormat | undefined => {
@@ -99,12 +103,11 @@ export const ALLOWED_ACTION_NAMES = [
   'canCreateNestedFolder',
 ] as const satisfies readonly (keyof AllowedActions)[];
 
-export interface CollectionSchema {
+export interface CollectionBase {
   name: string;
   label?: string;
   path?: string;
   format: CollectionFormat | CollectionFormat[];
-  fields: FieldSchema[];
   hooks?: HookRef[];
   allowedActions?: AllowedActions;
   /** Shown above the collection's table by a later change. */
@@ -116,6 +119,23 @@ export interface CollectionSchema {
    */
   hidden?: boolean;
 }
+
+/** A collection holds one fieldset (`fields`) or several named ones (`templates`), as in v3. */
+export type CollectionSchema = CollectionBase &
+  (
+    | { fields: FieldSchema[]; templates?: undefined }
+    | { templates: TemplateSchema[]; fields?: undefined }
+  );
+
+/**
+ * The fields one document uses: the collection's own, or the named template's.
+ * A `CollectionSchema` with `fields` is assignable to it.
+ */
+export type DocumentShape = CollectionBase & {
+  fields: FieldSchema[];
+  template?: string;
+  templates?: undefined;
+};
 
 /** True when the Admin UI lists the collection. */
 export const isListedCollection = (collection: CollectionSchema): boolean =>

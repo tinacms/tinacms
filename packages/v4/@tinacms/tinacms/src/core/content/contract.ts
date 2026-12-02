@@ -35,6 +35,7 @@ export const CONTENT_ERROR_MESSAGES = {
   'write-refused': 'The content server refused this save.',
   'name-taken': 'A document or folder with that name already exists.',
   'invalid-path': 'That name is not allowed.',
+  'invalid-template': 'Choose a template of this collection.',
   'folder-not-owned':
     'This folder holds files that this collection does not manage, so it cannot be renamed or deleted here.',
 } satisfies Record<string, string>;
@@ -208,6 +209,8 @@ export interface ContentProvider {
   branches?: BranchSource;
   /** True when the provider reads files on this computer. */
   local?: true;
+  /** True when the provider writes `_template` for a document of a `templates` collection. */
+  templateSaves?: true;
 }
 
 export type ContentSlice = ContentProvider;
@@ -298,6 +301,7 @@ const PROVIDER_REFUSAL_CODES = [
   'network',
   'name-taken',
   'invalid-path',
+  'invalid-template',
   'folder-not-owned',
 ] as const satisfies readonly ContentErrorCode[];
 

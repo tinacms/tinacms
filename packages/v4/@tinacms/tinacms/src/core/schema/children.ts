@@ -1,5 +1,11 @@
 import { isRecord } from '../../utils/is-record';
-import type { FieldSchema, TemplateSchema, TinaDocument } from './types';
+import type {
+  CollectionSchema,
+  DocumentShape,
+  FieldSchema,
+  TemplateSchema,
+  TinaDocument,
+} from './types';
 
 // ADR-017 §3: an item of a `templates` position names its template here.
 export const TEMPLATE_KEY = '_template';
@@ -103,4 +109,50 @@ export const itemHeadingOf = (
   return name === undefined
     ? 'Block with no template'
     : `Unknown block "${String(name)}"`;
+};
+
+/** Every fieldset of a collection: its `fields`, or one list per template. */
+export const fieldsetsOf = (collection: CollectionSchema): FieldSchema[][] =>
+  collection.templates
+    ? collection.templates.map((template) => template.fields)
+    : [collection.fields];
+
+const shapesByCollection = new WeakMap<
+  CollectionSchema,
+  Map<string, DocumentShape | undefined>
+>();
+
+const hasFields = (
+  collection: CollectionSchema
+): collection is Extract<CollectionSchema, { fields: FieldSchema[] }> =>
+  collection.fields !== undefined;
+
+/**
+ * The fields of one document. A `fields` collection is its own shape. A
+ * `templates` collection gives the named template, or `undefined` for a
+ * missing or unknown name. The result is the same object on every call, so
+ * a form can memoize on it.
+ */
+export const documentShapeOf = (
+  collection: CollectionSchema,
+  templateName?: unknown
+): DocumentShape | undefined => {
+  if (hasFields(collection)) return collection;
+  const { templates } = collection;
+  if (typeof templateName !== 'string') return undefined;
+  let byName = shapesByCollection.get(collection);
+  if (!byName) {
+    byName = new Map();
+    shapesByCollection.set(collection, byName);
+  }
+  if (byName.has(templateName)) return byName.get(templateName);
+  const template = templates.find(
+    (candidate) => candidate.name === templateName
+  );
+  const { templates: _templates, fields: _fields, ...base } = collection;
+  const shape = template
+    ? { ...base, fields: template.fields, template: template.name }
+    : undefined;
+  byName.set(templateName, shape);
+  return shape;
 };

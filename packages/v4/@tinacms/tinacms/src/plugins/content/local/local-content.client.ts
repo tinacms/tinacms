@@ -78,6 +78,7 @@ export const createContentSlice =
   (_set, get) => {
     const slice: ContentProvider = {
       local: true,
+      templateSaves: true,
       list: (collection, query) =>
         postContentRequest<DocumentConnection>(url, get(), {
           op: 'list',
