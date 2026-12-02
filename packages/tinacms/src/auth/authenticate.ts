@@ -7,7 +7,9 @@ export const PKCE_STORAGE_KEY = 'tinacms-pkce';
 
 const TINA_LOGIN_EVENT = 'tinaCloudLogin';
 
-export const AUTH_REDIRECTING = Symbol.for('tinacms-auth-redirecting');
+export const AUTH_REDIRECTING: unique symbol = Symbol.for(
+  'tinacms-auth-redirecting'
+) as never;
 
 export class AuthenticationCancelledError extends Error {
   constructor(message = 'Authentication cancelled') {
