@@ -1056,6 +1056,37 @@ describe('save state', () => {
     errors.mockRestore();
   });
 
+  it('writes nothing when Retry of an afterSave failure is pressed on another branch, and the toast goes', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    failAfterSave = true;
+    const { user, input } = await openHello();
+    await user.type(input, '!');
+    await user.click(screen.getByRole('button', { name: /^Save$/ }));
+    await screen.findByText(
+      'The document was saved. An afterSave hook failed.'
+    );
+    await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+    await user.click(
+      await within(dialog).findByRole('button', { name: /^other/ })
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: /^Branch:/ })
+      ).toHaveTextContent('other')
+    );
+    failAfterSave = false;
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() =>
+      expect(
+        screen.queryByText('The document was saved. An afterSave hook failed.')
+      ).toBeNull()
+    );
+    expect(updates).toHaveLength(1);
+    expect(beforeSaveCalls).toBe(1);
+    errors.mockRestore();
+  });
+
   it('writes the typed value on Save again after an afterSave failure, and the toast’s Retry is gone', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     failAfterSave = true;

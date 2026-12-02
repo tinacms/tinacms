@@ -278,14 +278,16 @@ export const moveDraftsToBranch = (
   if (userId === null || from === to) return 'off';
   const live = readDraft(formId, userId, from);
   const waiting = readWaitingDrafts(formId, userId, from);
-  if (!live && waiting.length === 0) return 'ok';
+  const older = readDraft(formId, userId, to);
+  if (!live && waiting.length === 0 && !older) return 'ok';
   const liveKey = draftKey(formId, userId, to);
   const waitingAt = waitingKey(formId, userId, to);
   const before = {
     live: storage()?.getItem(liveKey),
     waiting: storage()?.getItem(waitingAt),
   };
-  const older = live ? readDraft(formId, userId, to) : undefined;
+  // An older live copy never stays under a form that carries none: the next
+  // keystroke would overwrite it.
   const copies = [
     ...readWaitingDrafts(formId, userId, to),
     ...(older ? [older] : []),
@@ -296,8 +298,9 @@ export const moveDraftsToBranch = (
   const results = [
     copies.length > 0 ? writeWaitingDrafts(formId, copies, userId, to) : 'ok',
   ];
-  if (live && !results.includes('failed')) {
-    results.push(writeDraft(formId, live, userId, to));
+  if (!results.includes('failed')) {
+    if (live) results.push(writeDraft(formId, live, userId, to));
+    else if (older) removeQuietly(() => removeDraft(formId, userId, to));
   }
   if (results.includes('failed')) {
     restoreQuietly(waitingAt, before.waiting);
