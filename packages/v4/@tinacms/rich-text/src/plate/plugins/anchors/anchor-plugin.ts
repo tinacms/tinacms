@@ -166,7 +166,9 @@ const pastesOnlyLines = (data: DataTransfer): boolean => {
 const BLANK_HTML_EXCEPTIONS = /<(img|hr)[\s>/]/i;
 const isBlankHtml = (html: string) =>
   !BLANK_HTML_EXCEPTIONS.test(html) &&
-  html.replace(/<[^>]*>/g, '').trim() === '';
+  (
+    new DOMParser().parseFromString(html, 'text/html').body.textContent ?? ''
+  ).trim() === '';
 
 const pastedShape = (
   editor: PlateEditor,

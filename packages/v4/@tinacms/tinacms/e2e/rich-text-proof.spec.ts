@@ -821,10 +821,12 @@ test.describe('a pasted web page with a card selected', () => {
       clipboardData.setData('text/html', markup);
       clipboardData.setData(
         'text/plain',
-        markup
-          .replace(/<\/p>/g, '\n\n')
-          .replace(/<[^>]+>/g, '')
-          .trim()
+        Array.from(
+          new DOMParser()
+            .parseFromString(markup, 'text/html')
+            .querySelectorAll('p'),
+          (p) => p.textContent
+        ).join('\n\n')
       );
       editor.dispatchEvent(
         new ClipboardEvent('paste', {
