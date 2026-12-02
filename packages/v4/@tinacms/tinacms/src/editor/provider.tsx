@@ -62,6 +62,7 @@ import {
   checkForm,
   forgetKeptAfterSave,
   saveFailedToastId,
+  unofferKeptAfterSave,
 } from './save-pipeline';
 import { UploadFormContext } from './uploads/upload-context';
 import { uploadListOf } from './uploads/upload-list';
@@ -287,6 +288,7 @@ const discardFormEdits = (
   // The failed afterSave step belongs to the edits being discarded.
   forgetKeptAfterSave(formId);
   toast.dismiss(saveFailedToastId(formId));
+  unofferKeptAfterSave(formId);
   forgetServerErrors(formId);
   const baseline = toDocument(scope.baseline);
   store.discardEdits(formId);
