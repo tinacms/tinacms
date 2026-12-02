@@ -5,7 +5,7 @@ import {
   parseWithMdx,
   serializeWithMdx,
 } from './mdx-parser';
-import { holdsBlocksData } from './anchors';
+import { holdsBlocksData, readKeepingBlocks } from './anchors';
 import type { RichTextCodec } from './rich-text-codec';
 
 const markdownField = (
@@ -17,7 +17,11 @@ const markdownField = (
 });
 
 export const markdownCodec: RichTextCodec = {
-  parse: (source, node) => parseWithMdx(source, markdownField(node)),
+  parse: (source, node) =>
+    readKeepingBlocks(
+      (options) => parseWithMdx(source, markdownField(node, options)),
+      node
+    ),
   serialize: (value, node) =>
     serializeWithMdx(
       value,

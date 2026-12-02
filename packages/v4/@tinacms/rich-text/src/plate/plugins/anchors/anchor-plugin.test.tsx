@@ -558,6 +558,7 @@ describe('copy and paste', () => {
 
   it.each([
     ['empty HTML', 'text/html', '<p></p>'],
+    ['whitespace-only text', 'text/plain', '  \n'],
     [
       'an empty fragment',
       'application/x-slate-fragment',
@@ -685,6 +686,80 @@ describe('copy and paste', () => {
     await waitFor(() => expect(blockCards()).toBe(2));
     const list = latest().children.find((node) => node.type === 'ul');
     expect(list?.children).toHaveLength(1);
+  });
+
+  const chipInList = (): RichTextValue => ({
+    type: 'root',
+    children: [
+      {
+        type: 'ul',
+        children: [
+          {
+            type: 'li',
+            children: [
+              {
+                type: 'lic',
+                children: [
+                  words('a '),
+                  inlineEmbed('anchor-0', 'Banner'),
+                  words(''),
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    'anchor-0': { heading: 'new' },
+  });
+
+  it('lands pasted HTML with a heading after the list, not in a new bullet, beside a chip in a list item', async () => {
+    const user = userEvent.setup();
+    const { latest } = renderAnchorEditor({ value: chipInList() });
+    await user.click(screen.getByRole('button', { name: /^Banner embed/ }));
+    const clipboard = new DataTransfer();
+    clipboard.setData('text/html', '<h2>Head</h2><p>Body</p>');
+    fireEvent.paste(screen.getByRole('textbox', { name: 'Body' }), {
+      clipboardData: clipboard,
+    });
+
+    await waitFor(() => expect(latest().children.length).toBeGreaterThan(1));
+    const list = latest().children[0];
+    expect(list?.children).toHaveLength(1);
+  });
+
+  it('pastes lines after a quote, not into it, beside a chip in a blockquote', async () => {
+    const user = userEvent.setup();
+    const { latest } = renderAnchorEditor({
+      value: {
+        type: 'root',
+        children: [
+          {
+            type: 'blockquote',
+            children: [
+              {
+                type: 'p',
+                children: [
+                  words('a '),
+                  inlineEmbed('anchor-0', 'Banner'),
+                  words(''),
+                ],
+              },
+            ],
+          },
+        ],
+        'anchor-0': { heading: 'new' },
+      },
+    });
+    await user.click(screen.getByRole('button', { name: /^Banner embed/ }));
+    const clipboard = new DataTransfer();
+    clipboard.setData('text/plain', 'l1\nl2');
+    fireEvent.paste(screen.getByRole('textbox', { name: 'Body' }), {
+      clipboardData: clipboard,
+    });
+
+    await waitFor(() => expect(latest().children.length).toBeGreaterThan(1));
+    expect(JSON.stringify(latest().children[0])).not.toContain('l1');
   });
 
   it('puts a typed character after a selected picture', async () => {

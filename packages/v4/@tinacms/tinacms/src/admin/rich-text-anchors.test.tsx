@@ -45,6 +45,25 @@ const cta = {
   ],
 };
 
+const boxed = {
+  name: 'Boxed',
+  label: 'Boxed',
+  key: 'boxed',
+  fields: [
+    t.array({
+      name: 'items',
+      label: 'Items',
+      templates: [
+        {
+          name: 'card',
+          label: 'Card',
+          fields: [t.string({ name: 's', label: 'S' })],
+        },
+      ],
+    }),
+  ],
+};
+
 const collection: CollectionSchema = {
   name: 'post',
   label: 'Posts',
@@ -57,7 +76,12 @@ const collection: CollectionSchema = {
       label: 'Section',
       fields: [t.richText({ name: 'notes', label: 'Notes', templates: [cta] })],
     }),
-    t.richText({ name: 'body', label: 'Body', isBody: true, templates: [cta] }),
+    t.richText({
+      name: 'body',
+      label: 'Body',
+      isBody: true,
+      templates: [cta, boxed],
+    }),
   ],
 };
 
@@ -381,6 +405,16 @@ describe('an embed opens as the next form level', () => {
     expect(writes[0]?.body).toBe(
       BODY.replace('title="Buy now"', 'title="Buy now!"')
     );
+  });
+
+  it('opens a body with a filled blocks list as raw source, as before, and never rewrites it', async () => {
+    const user = userEvent.setup();
+    const body =
+      'Intro.\n\n<Boxed items={[{ _template: "card", s: "a" }]} />\n';
+    const writes = renderForm({ ...DOCUMENT, body });
+    await user.type(await screen.findByLabelText(/^Title\b/), '!');
+    expect(await screen.findByText(/Error parsing markdown/)).toBeVisible();
+    expect(writes).toHaveLength(0);
   });
 
   it.each([

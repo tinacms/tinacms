@@ -153,9 +153,14 @@ const isOnlyLines = (nodes: Descendant[]): boolean =>
       (TextApi.isText(node) || isOnlyLines((node as TElement).children))
   );
 
+// HTML from a page: a heading, list, table or quote is more than plain lines.
+const HTML_BEYOND_LINES =
+  /<(h[1-6]|ul|ol|li|blockquote|pre|table|tr|hr)[\s>/]/i;
+
 const pastesOnlyLines = (data: DataTransfer): boolean => {
   const fragment = slateFragmentOf(data);
-  return fragment ? isOnlyLines(fragment) : true;
+  if (fragment) return isOnlyLines(fragment);
+  return !HTML_BEYOND_LINES.test(data.getData('text/html'));
 };
 
 const BLANK_HTML_EXCEPTIONS = /<(img|hr)[\s>/]/i;
@@ -179,7 +184,7 @@ const pastedShape = (
     return HTML_BLOCK.test(html) ? 'blocks' : 'inline';
   }
   const text = data.getData('text/plain');
-  if (text === '') return 'none';
+  if (text.trim() === '') return 'none';
   return /[\r\n]/.test(text) ? 'blocks' : 'inline';
 };
 
@@ -325,7 +330,10 @@ const caretBesideCard = (
     editor.tf.select({ path: after, offset: 0 });
     return;
   }
-  const at = pathAfterCard(editor, [node, path], { lowest: lines });
+  const inListItem = editor.api.block({ at: path })?.[0].type === 'lic';
+  const at = pathAfterCard(editor, [node, path], {
+    lowest: lines && inListItem,
+  });
   const line = editor.api.node(PathApi.previous(at) ?? at);
   if (lines && line?.[0].type === 'lic') {
     editor.tf.insertNodes(

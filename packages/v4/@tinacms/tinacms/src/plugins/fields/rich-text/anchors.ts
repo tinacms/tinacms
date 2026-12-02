@@ -12,6 +12,7 @@ import {
   withCarriedData,
   withoutCarriedData,
 } from '@tinacms/rich-text';
+import type { FieldTransformContext } from '../../../core/field/contract';
 import { fieldsetOf, nestedValuesOf } from '../../../core/schema/children';
 import type { FieldSchema, TemplateSchema } from '../../../core/schema/types';
 import { isRecord } from '../../../utils/is-record';
@@ -196,8 +197,94 @@ export const holdsBlocksData = (
     );
   });
 
+/**
+ * Reads a source with the plain shape, so an embed with an empty or absent
+ * blocks list opens as a card. A source that already holds a filled blocks
+ * list reads again with the write shape, which the codec cannot read: the body
+ * stays raw source and Save writes it back unchanged, as before embeds opened.
+ */
+export const readKeepingBlocks = (
+  read: (options: { forWrite: boolean }) => RichTextValue,
+  node: FieldSchema
+): RichTextValue => {
+  const value = read({ forWrite: false });
+  return holdsBlocksData(value, node) ? read({ forWrite: true }) : value;
+};
+
 const anchorFields = (node: FieldSchema, anchor: RichTextNode): FieldSchema[] =>
   fieldsOfAnchor(node, anchor)?.fields ?? [];
+
+// A level's fields read and write like top-level ones: through their
+// descriptor's `parse` and `serialize`, at every depth. Rich text inside a
+// level holds a tree, not source, so it splits and folds instead.
+const levelContext = (
+  context: FieldTransformContext
+): FieldTransformContext => {
+  const registry = new Map(context.registry);
+  const level = { ...context, registry };
+  const richText = registry.get(RICH_TEXT_FIELD_TYPE);
+  if (richText) {
+    registry.set(RICH_TEXT_FIELD_TYPE, {
+      ...richText,
+      defaultValue: undefined,
+      parse: (value, node) =>
+        isRichTextRoot(value) ? splitAnchors(value, node, level) : value,
+      serialize: (value, node) =>
+        isRichTextRoot(value) ? foldAnchors(value, node, level) : value,
+    });
+  }
+  return level;
+};
+
+// `ingestDocument` fills every field a compound value lacks. A file that
+// never wrote those fields must not gain them on Save, so parsed data keeps
+// only the keys the source held.
+const keepSourceKeys = (parsed: unknown, source: unknown): unknown => {
+  if (Array.isArray(parsed) && Array.isArray(source)) {
+    return parsed.map((item, index) => keepSourceKeys(item, source[index]));
+  }
+  if (
+    !isRecord(parsed) ||
+    !isRecord(source) ||
+    isRichTextRoot(parsed) ||
+    isRichTextRoot(source)
+  ) {
+    return parsed;
+  }
+  return Object.fromEntries(
+    Object.entries(parsed)
+      .filter(([key]) => key in source)
+      .map(([key, value]) => [key, keepSourceKeys(value, source[key])])
+  );
+};
+
+const convertLevel = (
+  fields: readonly FieldSchema[],
+  data: AnchorData,
+  context: FieldTransformContext,
+  direction: 'parse' | 'serialize'
+): AnchorData => {
+  const level = levelContext(context);
+  const next: AnchorData = { ...data };
+  for (const field of fields) {
+    const value = data[field.name];
+    if (value === undefined) continue;
+    if (value === null && direction === 'serialize') {
+      delete next[field.name];
+      continue;
+    }
+    const convert = level.registry.get(field.type)?.[direction];
+    if (!convert) continue;
+    const converted = convert(value, field, level);
+    if (converted === undefined) {
+      delete next[field.name];
+    } else {
+      next[field.name] =
+        direction === 'parse' ? keepSourceKeys(converted, value) : converted;
+    }
+  }
+  return next;
+};
 
 /**
  * Moves every anchor's data out of the tree into an entry beside `children`.
@@ -206,7 +293,8 @@ const anchorFields = (node: FieldSchema, anchor: RichTextNode): FieldSchema[] =>
  */
 export const splitAnchors = (
   value: RichTextValue,
-  node: FieldSchema
+  node: FieldSchema,
+  context: FieldTransformContext
 ): RichTextValue => {
   const entries: Record<string, AnchorData> = {};
   let next = 0;
@@ -214,10 +302,11 @@ export const splitAnchors = (
     if (!anchorKindOf(child)) return child;
     const key = `anchor-${next++}`;
     const carried = carriedDataOf(child) ?? {};
-    entries[key] = mapNestedRichText(
+    entries[key] = convertLevel(
       anchorFields(node, child),
       carried,
-      splitAnchors
+      context,
+      'parse'
     );
     return { ...withoutCarriedData(child), [ANCHOR_KEY]: key };
   });
@@ -230,7 +319,8 @@ export const splitAnchors = (
  */
 export const foldAnchors = (
   value: RichTextValue,
-  node: FieldSchema
+  node: FieldSchema,
+  context: FieldTransformContext
 ): RichTextValue => {
   const children = mapChildren(value.children, (child) => {
     if (!anchorKindOf(child)) return child;
@@ -249,7 +339,7 @@ export const foldAnchors = (
     }
     return withCarriedData(
       child,
-      mapNestedRichText(anchorFields(node, child), data, foldAnchors)
+      convertLevel(anchorFields(node, child), data, context, 'serialize')
     );
   });
   return { type: 'root', children };

@@ -1,11 +1,18 @@
-import { holdsBlocksData } from './anchors';
+import { holdsBlocksData, readKeepingBlocks } from './anchors';
 import { asMdxField, parseWithMdx, serializeWithMdx } from './mdx-parser';
 import type { RichTextCodec } from './rich-text-codec';
 import { withUnknownEmbeds } from './unknown-embeds';
 
 export const mdxCodec: RichTextCodec = {
   parse: (source, node) =>
-    withUnknownEmbeds(parseWithMdx(source, asMdxField(node)), node),
+    readKeepingBlocks(
+      (options) =>
+        withUnknownEmbeds(
+          parseWithMdx(source, asMdxField(node, options)),
+          node
+        ),
+      node
+    ),
   serialize: (value, node) =>
     serializeWithMdx(
       value,

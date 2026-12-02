@@ -34,18 +34,20 @@ export default defineClientPlugin({
           typeof stored === 'string' ? stored : '',
           node
         ),
-        node
+        node,
+        context
       ),
     serialize: (value, node, context) =>
       serializeRichText(
         value == null ? EMPTY_RICH_TEXT : (value as RichTextValue),
         codecFor(node, context),
-        node
+        node,
+        context
       ),
     isEqual: writesSameSource,
     resolveChild: resolveAnchor,
-    toDocumentValue: (value, node) =>
-      isRichTextValue(value) ? foldAnchors(value, node) : value,
+    toDocumentValue: (value, node, context) =>
+      isRichTextValue(value) ? foldAnchors(value, node, context) : value,
     // ADR-009 §5: each live embed's entry validates against its template's
     // fields. An orphan entry never blocks Save. A picture's `url` is any
     // Markdown image URL, not only a media path, so pictures do not validate.

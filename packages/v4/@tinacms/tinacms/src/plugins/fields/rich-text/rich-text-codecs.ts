@@ -47,7 +47,8 @@ const entriesOf = (value: RichTextValue): string =>
 export const serializeRichText = (
   value: RichTextValue,
   codec: RichTextCodec,
-  node: FieldSchema
+  node: FieldSchema,
+  context: FieldTransformContext
 ): string => {
   const entries = entriesOf(value);
   const cached = sourceOfTree.get(value.children);
@@ -61,7 +62,7 @@ export const serializeRichText = (
   }
   let source: string;
   try {
-    source = codec.serialize(foldAnchors(value, node), node);
+    source = codec.serialize(foldAnchors(value, node, context), node);
   } catch (cause) {
     throw new RichTextSerializeError(cause);
   }
@@ -73,14 +74,15 @@ export const writesSameSource = (
   a: unknown,
   b: unknown,
   node: FieldSchema,
-  context: Pick<FieldTransformContext, 'documentPath'>
+  context: FieldTransformContext
 ): boolean => {
   if (a === b) return true;
   if (!isRichTextValue(a) || !isRichTextValue(b)) return false;
   const codec = codecFor(node, context);
   try {
     return (
-      serializeRichText(a, codec, node) === serializeRichText(b, codec, node)
+      serializeRichText(a, codec, node, context) ===
+      serializeRichText(b, codec, node, context)
     );
   } catch (cause) {
     if (cause instanceof RichTextSerializeError) return false;

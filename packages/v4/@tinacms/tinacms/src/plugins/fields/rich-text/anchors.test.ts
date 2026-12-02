@@ -7,9 +7,14 @@ import {
   resolveAnchor,
   splitAnchors,
 } from './anchors';
+import { resolveFieldPlugins } from '../../../core/field/registry';
+import { digestDocument } from '../../../core/form/ingest';
+import { corePlugins } from '../index';
 import { markdownCodec } from './markdown.codec';
 import { mdxCodec } from './mdx.codec';
 import { serializeRichText, writesSameSource } from './rich-text-codecs';
+
+const context = { registry: await resolveFieldPlugins(corePlugins) };
 
 const body = t.richText({
   name: 'body',
@@ -60,29 +65,35 @@ Unknown <Mystery size={3} /> stays.
 
 describe('anchor split and fold', () => {
   it('writes an unchanged document back byte-identical', () => {
-    const value = splitAnchors(mdxCodec.parse(MDX, body), body);
+    const value = splitAnchors(mdxCodec.parse(MDX, body), body, context);
     const canonical = mdxCodec.serialize(
-      foldAnchors(mdxCodec.parse(MDX, body), body),
+      foldAnchors(mdxCodec.parse(MDX, body), body, context),
       body
     );
-    expect(mdxCodec.serialize(foldAnchors(value, body), body)).toBe(canonical);
-    expect(serializeRichText(value, mdxCodec, body)).toBe(canonical);
+    expect(mdxCodec.serialize(foldAnchors(value, body, context), body)).toBe(
+      canonical
+    );
+    expect(serializeRichText(value, mdxCodec, body, context)).toBe(canonical);
   });
 
   it('round-trips a markdown picture with its caption as the title', () => {
     const source = '![Alt text](/uploads/a.png "A caption")\n';
-    const value = splitAnchors(markdownCodec.parse(source, body), body);
+    const value = splitAnchors(
+      markdownCodec.parse(source, body),
+      body,
+      context
+    );
     expect(value['anchor-0']).toEqual({
       url: '/uploads/a.png',
       alt: 'Alt text',
       caption: 'A caption',
     });
-    expect(serializeRichText(value, markdownCodec, body)).toBe(source);
+    expect(serializeRichText(value, markdownCodec, body, context)).toBe(source);
   });
 
   it('gives the same keys to two parses of the same source', () => {
-    const first = splitAnchors(mdxCodec.parse(MDX, body), body);
-    const second = splitAnchors(mdxCodec.parse(MDX, body), body);
+    const first = splitAnchors(mdxCodec.parse(MDX, body), body, context);
+    const second = splitAnchors(mdxCodec.parse(MDX, body), body, context);
     expect(liveAnchorKeys(first)).toEqual(liveAnchorKeys(second));
     expect(liveAnchorKeys(first)).toEqual([
       'anchor-0',
@@ -94,7 +105,7 @@ describe('anchor split and fold', () => {
   });
 
   it('keeps no data in the tree, only the key', () => {
-    const value = splitAnchors(mdxCodec.parse(MDX, body), body);
+    const value = splitAnchors(mdxCodec.parse(MDX, body), body, context);
     expect(JSON.stringify(value.children)).not.toContain('Buy now');
     expect(value['anchor-1']).toMatchObject({ title: 'Buy now' });
     expect(value['anchor-2']).toMatchObject({ url: '/uploads/cat.png' });
@@ -106,7 +117,8 @@ describe('anchor split and fold', () => {
         '<Cta title="x">\n  Hi <Badge text="inner" />\n</Cta>\n',
         body
       ),
-      body
+      body,
+      context
     );
     const note = (value['anchor-0'] as { children: Record<string, unknown> })
       .children;
@@ -116,14 +128,15 @@ describe('anchor split and fold', () => {
   it('writes an edited entry into the node, and drops an orphan entry', () => {
     const value = splitAnchors(
       mdxCodec.parse('<Cta title="Old" />\n', body),
-      body
+      body,
+      context
     );
     const edited = {
       ...value,
       'anchor-0': { title: 'New' },
       'anchor-orphan': { title: 'Gone' },
     };
-    const source = serializeRichText(edited, mdxCodec, body);
+    const source = serializeRichText(edited, mdxCodec, body, context);
     expect(source).toContain('title="New"');
     expect(source).not.toContain('Gone');
   });
@@ -131,13 +144,14 @@ describe('anchor split and fold', () => {
   it('writes no prop for a field left empty or cleared', () => {
     const value = splitAnchors(
       mdxCodec.parse('<Cta title="Old" />\n', body),
-      body
+      body,
+      context
     );
     const edited = {
       ...value,
       'anchor-0': { title: 'Old', icon: undefined, link: null },
     };
-    expect(serializeRichText(edited, mdxCodec, body)).toBe(
+    expect(serializeRichText(edited, mdxCodec, body, context)).toBe(
       '<Cta title="Old" />\n'
     );
   });
@@ -145,16 +159,17 @@ describe('anchor split and fold', () => {
   it('keeps an empty string prop when another embed changes', () => {
     const value = splitAnchors(
       mdxCodec.parse('<Badge text="" />\n\n<Cta title="Old" />\n', body),
-      body
+      body,
+      context
     );
     const edited = { ...value, 'anchor-1': { title: 'New' } };
-    expect(serializeRichText(edited, mdxCodec, body)).toBe(
+    expect(serializeRichText(edited, mdxCodec, body, context)).toBe(
       '<Badge text="" />\n\n<Cta title="New" />\n'
     );
   });
 
   it('compares the folded source, so keys never make two documents differ', () => {
-    const parsed = splitAnchors(mdxCodec.parse(MDX, body), body);
+    const parsed = splitAnchors(mdxCodec.parse(MDX, body), body, context);
     const rekeyed = {
       type: 'root' as const,
       children: parsed.children.map((node) =>
@@ -172,18 +187,22 @@ describe('anchor split and fold', () => {
       ),
     };
     expect(
-      writesSameSource(parsed, rekeyed, body, { documentPath: 'a.mdx' })
+      writesSameSource(parsed, rekeyed, body, {
+        documentPath: 'a.mdx',
+        registry: context.registry,
+      })
     ).toBe(true);
   });
 
   it('sees an edit written into an entry in place', () => {
     const value = splitAnchors(
       mdxCodec.parse('<Cta title="Old" />\n', body),
-      body
+      body,
+      context
     );
-    const before = serializeRichText(value, mdxCodec, body);
+    const before = serializeRichText(value, mdxCodec, body, context);
     (value['anchor-0'] as Record<string, unknown>).title = 'New';
-    expect(serializeRichText(value, mdxCodec, body)).not.toBe(before);
+    expect(serializeRichText(value, mdxCodec, body, context)).not.toBe(before);
   });
 });
 
@@ -226,23 +245,30 @@ describe('a list prop inside an embed', () => {
     '<Feature links={[{ href: "x" }]} tags={["a", "b"]} meta={{ rows: [{ n: 1 }] }} />\n';
 
   it('reads, edits and writes list data', () => {
-    const value = splitAnchors(mdxCodec.parse(SOURCE, withLists), withLists);
+    const value = splitAnchors(
+      mdxCodec.parse(SOURCE, withLists),
+      withLists,
+      context
+    );
     expect(value['anchor-0']).toEqual({
       links: [{ href: 'x' }],
       tags: ['a', 'b'],
-      meta: { rows: [{ n: 1 }] },
+      meta: { rows: [{ n: '1' }] },
     });
     const edited = {
       ...value,
       'anchor-0': {
         links: [{ href: 'x' }, { href: 'y' }],
         tags: ['c'],
-        meta: { rows: [{ n: 2 }] },
+        meta: { rows: [{ n: '2' }] },
       },
     };
-    const source = serializeRichText(edited, mdxCodec, withLists);
+    const source = serializeRichText(edited, mdxCodec, withLists, context);
+    expect(source).toContain('n: 2 ');
     expect(
-      splitAnchors(mdxCodec.parse(source, withLists), withLists)['anchor-0']
+      splitAnchors(mdxCodec.parse(source, withLists), withLists, context)[
+        'anchor-0'
+      ]
     ).toEqual(edited['anchor-0']);
   });
 });
@@ -290,9 +316,13 @@ describe('a blocks list inside an embed', () => {
   ])(
     'refuses to write it %s, so no file it cannot read back is saved',
     (_, field, data) => {
-      const value = splitAnchors(mdxCodec.parse('<Feature />\n', field), field);
+      const value = splitAnchors(
+        mdxCodec.parse('<Feature />\n', field),
+        field,
+        context
+      );
       const edited = { ...value, 'anchor-0': data };
-      expect(() => serializeRichText(edited, mdxCodec, field)).toThrow(
+      expect(() => serializeRichText(edited, mdxCodec, field, context)).toThrow(
         expect.objectContaining({
           cause: expect.objectContaining({
             message: expect.stringMatching(/can't be saved as markdown yet/),
@@ -361,9 +391,9 @@ describe('a blocks list inside an embed, read from a file', () => {
       { box: { items: [] } },
     ],
   ])('opens, edits and saves %s', (_, field, source, data) => {
-    const value = splitAnchors(mdxCodec.parse(source, field), field);
+    const value = splitAnchors(mdxCodec.parse(source, field), field, context);
     expect(value['anchor-0']).toEqual(data);
-    expect(serializeRichText(value, mdxCodec, field)).toBe(source);
+    expect(serializeRichText(value, mdxCodec, field, context)).toBe(source);
   });
 
   it("reads a blocks-holding embed nested in another embed's rich text", () => {
@@ -394,7 +424,7 @@ describe('a blocks list inside an embed, read from a file', () => {
       ],
     });
     const source = '<Outer>\n  <Boxed box={{ items: [] }} />\n</Outer>\n';
-    const value = splitAnchors(mdxCodec.parse(source, field), field);
+    const value = splitAnchors(mdxCodec.parse(source, field), field, context);
     expect(JSON.stringify(value)).toContain('"items":[]');
   });
 });
@@ -416,7 +446,7 @@ describe('an embed whose template the field lacks', () => {
 `;
 
   it('reads as an unknown embed and writes its source back unchanged', () => {
-    const value = splitAnchors(mdxCodec.parse(SOURCE, body), body);
+    const value = splitAnchors(mdxCodec.parse(SOURCE, body), body, context);
     const block = value.children[1];
     expect(block).toMatchObject({
       type: 'mdxJsxFlowElement',
@@ -432,7 +462,7 @@ describe('an embed whose template the field lacks', () => {
       })
     );
     expect(value.children[4]).toMatchObject({ type: 'html' });
-    expect(serializeRichText(value, mdxCodec, body)).toBe(SOURCE);
+    expect(serializeRichText(value, mdxCodec, body, context)).toBe(SOURCE);
   });
 
   it.each([
@@ -443,7 +473,8 @@ describe('an embed whose template the field lacks', () => {
     (_, codec) => {
       const value = splitAnchors(
         mdxCodec.parse('<Cta title="x" />\n', body),
-        body
+        body,
+        context
       );
       const [card] = value.children;
       const key = String(card?.anchor);
@@ -452,7 +483,7 @@ describe('an embed whose template the field lacks', () => {
         children: [{ ...card, source: '<Cta title="x" />' }],
         [key]: { title: 'Edited' },
       };
-      expect(serializeRichText(pasted, codec, body)).toBe(
+      expect(serializeRichText(pasted, codec, body, context)).toBe(
         '<Cta title="x" />\n'
       );
     }
@@ -478,7 +509,8 @@ describe('an embed whose template the field lacks', () => {
     });
     const value = splitAnchors(
       mdxCodec.parse('<Cta title="x" />\n', withRequired),
-      withRequired
+      withRequired,
+      context
     );
     const [card] = value.children;
     const key = String(card?.anchor);
@@ -509,6 +541,110 @@ describe('an embed with a key but no entry', () => {
         },
       ],
     };
-    expect(serializeRichText(value, mdxCodec, body)).toBe('<Cta />\n');
+    expect(serializeRichText(value, mdxCodec, body, context)).toBe('<Cta />\n');
+  });
+});
+
+describe('a filled blocks list inside an embed, read from a file', () => {
+  const items = t.array({
+    name: 'items',
+    label: 'Items',
+    templates: [
+      {
+        name: 'card',
+        label: 'Card',
+        fields: [t.string({ name: 's', label: 'S' })],
+      },
+    ],
+  });
+  const boxed = (field: FieldSchema) =>
+    t.richText({
+      name: 'body',
+      templates: [
+        { name: 'Boxed', label: 'Boxed', key: 'boxed', fields: [field] },
+      ],
+    });
+
+  it.each([
+    [
+      'on the embed',
+      boxed(items),
+      '<Boxed items={[{ _template: "card", s: "a" }]} />\n',
+    ],
+    [
+      'in an object',
+      boxed(t.object({ name: 'box', label: 'Box', fields: [items] })),
+      '<Boxed box={{ items: [{ _template: "card", s: "a" }] }} />\n',
+    ],
+  ])('stays raw source and saves unchanged, %s', (_, field, source) => {
+    const parsed = mdxCodec.parse(source, field);
+    expect(parsed.children.map((child) => child.type)).toEqual([
+      'invalid_markdown',
+    ]);
+    const value = splitAnchors(parsed, field, context);
+    expect(serializeRichText(value, mdxCodec, field, context)).toBe(source);
+  });
+});
+
+describe('field values inside an embed level', () => {
+  const field = t.richText({
+    name: 'body',
+    templates: [
+      {
+        name: 'Stat',
+        label: 'Stat',
+        key: 'stat',
+        fields: [
+          t.number({ name: 'value', label: 'Value' }),
+          t.select({
+            name: 'tone',
+            label: 'Tone',
+            options: [{ value: 'a', label: 'A' }],
+          }),
+          t.object({
+            name: 'meta',
+            label: 'Meta',
+            fields: [t.number({ name: 'n', label: 'N' })],
+          }),
+        ],
+      },
+    ],
+  });
+  const open = (source: string) =>
+    splitAnchors(mdxCodec.parse(source, field), field, context);
+
+  it('opens a number as the form holds it, and writes a number back', () => {
+    const value = open('<Stat value={42} meta={{ n: 3 }} />\n');
+    expect(value['anchor-0']).toEqual({ value: '42', meta: { n: '3' } });
+    const edited = {
+      ...value,
+      'anchor-0': { value: '7', meta: { n: '3' } },
+    };
+    expect(serializeRichText(edited, mdxCodec, field, context)).toBe(
+      '<Stat value={7} meta={{ n: 3 }} />\n'
+    );
+  });
+
+  it('writes an unchanged embed byte for byte, adding no field', () => {
+    const source = '<Stat value={42} tone="a" />\n';
+    expect(serializeRichText(open(source), mdxCodec, field, context)).toBe(
+      source
+    );
+  });
+
+  it('writes a cleared number the way a top-level number writes', async () => {
+    const cleared = {
+      ...open('<Stat value={42} />\n'),
+      'anchor-0': { value: '' },
+    };
+    const topLevel = digestDocument(
+      { value: '' },
+      [t.number({ name: 'value', label: 'Value' })],
+      context
+    );
+    const source = serializeRichText(cleared, mdxCodec, field, context);
+    expect(source).toBe(
+      topLevel.value === 0 ? '<Stat value={0} />\n' : '<Stat />\n'
+    );
   });
 });

@@ -9,6 +9,7 @@ import {
   useFieldActivation,
   useFieldAddress,
   useFieldFrame,
+  useFieldRegistry,
   useFieldSchema,
   useFieldValue,
   useFormSeedKey,
@@ -43,6 +44,7 @@ export function RichTextField() {
   );
 
   const documentPath = useDocumentPath();
+  const registry = useFieldRegistry();
 
   const lastValue = useRef<RichTextValue>(EMPTY_RICH_TEXT);
   const seededFor = useRef<string | null>(null);
@@ -61,13 +63,18 @@ export function RichTextField() {
   const setBody = useCallback(
     (next: RichTextValue) => {
       const root = writeRoot(next, current(), field);
-      if (writesSameSource(root, lastValue.current, field, { documentPath })) {
+      if (
+        writesSameSource(root, lastValue.current, field, {
+          documentPath,
+          registry,
+        })
+      ) {
         return;
       }
       lastValue.current = root;
       setValue(root);
     },
-    [setValue, field, documentPath, current]
+    [setValue, field, documentPath, registry, current]
   );
 
   const liveKeys = useMemo(
