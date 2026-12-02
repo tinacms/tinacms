@@ -1009,7 +1009,7 @@ describe('save state', () => {
     failAfterSave = true;
     const { user, input } = await openHello();
     await user.type(input, '!');
-    await user.click(screen.getByRole('button', { name: /^Save$/ }));
+    await user.click(await screen.findByRole('button', { name: /^Save$/ }));
     const failed = await screen.findByText(
       'The document was saved. An afterSave hook failed.'
     );
@@ -1041,7 +1041,7 @@ describe('save state', () => {
     failAfterSave = true;
     const { user, input } = await openHello();
     await user.type(input, '!');
-    await user.click(screen.getByRole('button', { name: /^Save$/ }));
+    await user.click(await screen.findByRole('button', { name: /^Save$/ }));
     await user.click(await screen.findByRole('button', { name: 'Retry' }));
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible()
@@ -1066,7 +1066,7 @@ describe('save state', () => {
     failAfterSave = true;
     const { user, input } = await openHello();
     await user.type(input, '!');
-    await user.click(screen.getByRole('button', { name: /^Save$/ }));
+    await user.click(await screen.findByRole('button', { name: /^Save$/ }));
     await screen.findByText(
       'The document was saved. An afterSave hook failed.'
     );
@@ -1130,7 +1130,7 @@ describe('save state', () => {
       failAfterSave = true;
       const { user, input } = await openHello();
       await user.type(input, '!');
-      await user.click(screen.getByRole('button', { name: /^Save$/ }));
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
       await screen.findByText(FAILED);
       await leaveAndCome();
       failAfterSave = false;
@@ -1146,7 +1146,7 @@ describe('save state', () => {
       failAfterSave = true;
       const { user, input } = await openHello();
       await user.type(input, '!');
-      await user.click(screen.getByRole('button', { name: /^Save$/ }));
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
       await screen.findByText(FAILED);
       goTo('breaking');
       await waitFor(() =>
@@ -1165,7 +1165,7 @@ describe('save state', () => {
       failAfterSave = true;
       const { user, input } = await openHello();
       await user.type(input, '!');
-      await user.click(screen.getByRole('button', { name: /^Save$/ }));
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
       await user.click(await screen.findByRole('button', { name: 'Retry' }));
       await screen.findByText(FAILED);
       await leaveAndCome();
@@ -1184,11 +1184,11 @@ describe('save state', () => {
     failAfterSave = true;
     const { user, input } = await openHello();
     await user.type(input, '!');
-    await user.click(screen.getByRole('button', { name: /^Save$/ }));
+    await user.click(await screen.findByRole('button', { name: /^Save$/ }));
     await screen.findByText(
       'The document was saved. An afterSave hook failed.'
     );
-    await user.type(screen.getByLabelText(/^Title\b/), 'Q');
+    await user.type(await screen.findByLabelText(/^Title\b/), 'Q');
     await user.click(screen.getByRole('button', { name: 'Document actions' }));
     await user.click(
       await screen.findByRole('menuitem', { name: /Discard unsaved edits/ })
@@ -1210,7 +1210,7 @@ describe('save state', () => {
     hookWarnings = ['webhook said: 500 secret detail'];
     const { user, input } = await openHello();
     await user.type(input, '!');
-    await user.click(screen.getByRole('button', { name: /^Save$/ }));
+    await user.click(await screen.findByRole('button', { name: /^Save$/ }));
     await screen.findByText(
       'The document was saved. An afterSave hook failed.'
     );
@@ -1227,7 +1227,7 @@ describe('save state', () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { user, input } = await openHello();
     await user.type(input, '!');
-    await user.click(screen.getByRole('button', { name: /^Save$/ }));
+    await user.click(await screen.findByRole('button', { name: /^Save$/ }));
     await screen.findByText(
       'The document was saved. An afterSave hook failed.'
     );
@@ -1241,12 +1241,12 @@ describe('save state', () => {
     failAfterSave = true;
     const { user, input } = await openHello();
     await user.type(input, '!');
-    await user.click(screen.getByRole('button', { name: /^Save$/ }));
+    await user.click(await screen.findByRole('button', { name: /^Save$/ }));
     await user.click(await screen.findByRole('button', { name: 'Retry' }));
     await screen.findByText(
       'The document was saved. An afterSave hook failed.'
     );
-    await user.type(screen.getByLabelText(/^Title\b/), '?');
+    await user.type(await screen.findByLabelText(/^Title\b/), '?');
     let end: () => void = () => {};
     holdAfterSave = new Promise<void>((resolve) => {
       end = resolve;
@@ -1273,9 +1273,9 @@ describe('save state', () => {
       endAfterSave = resolve;
     });
     await user.type(input, '!');
-    await user.click(screen.getByRole('button', { name: /^Save$/ }));
+    await user.click(await screen.findByRole('button', { name: /^Save$/ }));
     await waitFor(() => expect(updates).toHaveLength(1));
-    await user.type(screen.getByLabelText(/^Title\b/), '?');
+    await user.type(await screen.findByLabelText(/^Title\b/), '?');
     await act(async () => endAfterSave());
     await screen.findByText('Saved. Changes made while saving aren’t in it.');
     holdAfterSave = undefined;
@@ -1295,7 +1295,7 @@ describe('save state', () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { user, input } = await openHello();
     await user.type(input, '!');
-    await user.click(screen.getByRole('button', { name: /^Save$/ }));
+    await user.click(await screen.findByRole('button', { name: /^Save$/ }));
     expect(
       await screen.findByText(
         'The document was saved. An afterSave hook failed.'
@@ -1307,8 +1307,10 @@ describe('save state', () => {
     expect(screen.queryByText(/secret detail/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Dismiss' })).toBeVisible();
-    expect(input).toHaveValue('Hello!');
-    expect(screen.getByRole('button', { name: /^Save$/ })).toBeDisabled();
+    expect(await screen.findByLabelText(/^Title\b/)).toHaveValue('Hello!');
+    expect(
+      await screen.findByRole('button', { name: /^Save$/ })
+    ).toBeDisabled();
     expect(updates).toHaveLength(1);
     errors.mockRestore();
   });
@@ -1358,7 +1360,7 @@ describe('save state', () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { user, input } = await openHello();
     await user.clear(input);
-    await user.click(screen.getByRole('button', { name: /^Save$/ }));
+    await user.click(await screen.findByRole('button', { name: /^Save$/ }));
     await screen.findByRole('button', { name: 'Resolve 1 error' });
     expect(
       log.mock.calls.some(([first]) => String(first).includes('Save failed'))
@@ -1369,7 +1371,7 @@ describe('save state', () => {
   it('reads Save failed after a later network failure, once the blocked save is fixed', async () => {
     const { user, input } = await openHello();
     await user.clear(input);
-    await user.click(screen.getByRole('button', { name: /^Save$/ }));
+    await user.click(await screen.findByRole('button', { name: /^Save$/ }));
     await screen.findByRole('button', { name: 'Resolve 1 error' });
     await user.type(input, 'Hello!');
     updateError = new ContentError('network');
@@ -1389,7 +1391,7 @@ describe('save state', () => {
       .getState()
       .setSavePhase(toFormId('content/posts/other.mdx'), { phase: 'saved' });
     await user.clear(input);
-    await user.click(screen.getByRole('button', { name: /^Save$/ }));
+    await user.click(await screen.findByRole('button', { name: /^Save$/ }));
     await screen.findByRole('button', { name: 'Resolve 1 error' });
     expect(within(statusBar()).queryByText('Save failed')).toBeNull();
     expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible();
@@ -1401,7 +1403,7 @@ describe('save state', () => {
   it('does not call a blocked save a failed save in the Status bar', async () => {
     const { user, input } = await openHello();
     await user.clear(input);
-    await user.click(screen.getByRole('button', { name: /^Save$/ }));
+    await user.click(await screen.findByRole('button', { name: /^Save$/ }));
     expect(
       await screen.findByRole('button', { name: 'Resolve 1 error' })
     ).toBeVisible();
@@ -1421,7 +1423,7 @@ describe('toasts', () => {
     renderAdmin();
     const input = await screen.findByLabelText(/^Title\b/);
     await user.type(input, '!');
-    await user.click(screen.getByRole('button', { name: /^Save$/ }));
+    await user.click(await screen.findByRole('button', { name: /^Save$/ }));
 
     const toast = await waitFor(() => {
       const found = document.querySelector('[data-slot=toast]');
@@ -1461,7 +1463,7 @@ describe('server field errors in the document form', () => {
     renderAdmin();
     const input = await screen.findByLabelText(/^Title\b/);
     await user.type(input, '!');
-    await user.click(screen.getByRole('button', { name: /^Save$/ }));
+    await user.click(await screen.findByRole('button', { name: /^Save$/ }));
 
     expect(
       await screen.findByRole('button', { name: 'Resolve 1 error' })
@@ -1483,7 +1485,7 @@ describe('server field errors in the document form', () => {
     renderAdmin();
     const input = await screen.findByLabelText(/^Title\b/);
     await user.type(input, '!');
-    await user.click(screen.getByRole('button', { name: /^Save$/ }));
+    await user.click(await screen.findByRole('button', { name: /^Save$/ }));
     await user.click(
       await screen.findByRole('button', { name: 'Resolve 1 error' })
     );
@@ -2272,7 +2274,7 @@ describe('Save to new branch', () => {
     );
     expect(updates).toHaveLength(0);
     expect(action).toHaveBeenCalledOnce();
-    expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Hello!?');
+    expect(await screen.findByLabelText(/^Title\b/)).toHaveValue('Hello!?');
     errors.mockRestore();
   });
 
