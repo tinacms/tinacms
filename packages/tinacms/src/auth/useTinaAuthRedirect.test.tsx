@@ -378,5 +378,24 @@ describe('useTinaAuthRedirect', () => {
       expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBeNull();
       expect(window.location.reload).not.toHaveBeenCalled();
     });
+
+    it('falls back to the generic message when the error has none', async () => {
+      mockExchange();
+      const onLogin = vi.fn().mockRejectedValue(new Error());
+
+      const { result } = renderHook(() =>
+        useTinaAuthRedirect(
+          { code: CODE, state: STATE, error: null, onLogin },
+          true
+        )
+      );
+
+      await vi.waitFor(() =>
+        expect(result.current).toEqual({
+          status: 'failed',
+          message: LOGIN_FAILED_MESSAGE,
+        })
+      );
+    });
   });
 });

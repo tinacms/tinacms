@@ -38,7 +38,7 @@ class OnLoginError extends Error {
 
 const failureMessage = (err: unknown): string => {
   if (err instanceof OnLoginError) {
-    return err.message;
+    return err.message || LOGIN_FAILED_MESSAGE;
   }
   if (err instanceof TokenExchangeError && err.status === 403) {
     return NO_PROJECT_ACCESS_MESSAGE;
