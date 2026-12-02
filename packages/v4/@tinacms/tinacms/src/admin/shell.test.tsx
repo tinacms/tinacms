@@ -1100,6 +1100,9 @@ describe('save state', () => {
       ).toHaveTextContent('feature/news')
     );
     expect(hasKeptAfterSave(toFormId('content/posts/hello.mdx'))).toBe(true);
+    await screen.findByText(
+      'The document was saved. An afterSave hook failed.'
+    );
     errors.mockRestore();
   });
 
@@ -1135,6 +1138,25 @@ describe('save state', () => {
       await waitFor(() => expect(screen.queryByText(FAILED)).toBeNull());
       expect(updates).toHaveLength(1);
       expect(beforeSaveCalls).toBe(1);
+      errors.mockRestore();
+    });
+
+    it('shows it when the document is reopened while the old toast is still closing', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      failAfterSave = true;
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      await user.click(screen.getByRole('button', { name: /^Save$/ }));
+      await screen.findByText(FAILED);
+      goTo('breaking');
+      await waitFor(() =>
+        expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Breaking')
+      );
+      await act(async () => new Promise((r) => setTimeout(r, 480)));
+      goTo('hello');
+      await act(async () => new Promise((r) => setTimeout(r, 1500)));
+      expect(screen.getByText(FAILED)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
       errors.mockRestore();
     });
 

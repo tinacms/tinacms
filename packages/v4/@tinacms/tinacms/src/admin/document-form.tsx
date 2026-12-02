@@ -98,6 +98,9 @@ export function runOpenDocumentSave(): void {
   [...saveGates.values()].at(-1)?.press();
 }
 const TOAST_REMOUNT_GRACE_MS = 400;
+// The grace, then Sonner's exit: after this a toast under the same id can show again.
+const TOAST_CLOSED_BY_MS = TOAST_REMOUNT_GRACE_MS + 300;
+const ownerLeftAt = new Map<string, number>();
 
 const dismissTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -139,6 +142,7 @@ function useToastOwner(toastId: string, present: boolean) {
     toastOwners.set(toastId, (toastOwners.get(toastId) ?? 0) + 1);
     return () => {
       toastOwners.set(toastId, (toastOwners.get(toastId) ?? 1) - 1);
+      ownerLeftAt.set(toastId, Date.now());
       dismissIfUnowned(toastId);
     };
   }, [present, toastId]);
@@ -459,17 +463,23 @@ function SaveButton() {
     dismissIfUnowned(failedToastId);
   };
 
-  // An afterSave failure that landed while this document was not open left
-  // no toast. Opening the document shows it, with its Retry.
+  // An afterSave failure that landed while this document was not open, or
+  // before a branch round trip, left no toast. Opening the document shows it,
+  // with its Retry. Sonner drops a toast shown again while the old one still
+  // closes, so a document reopened in that window waits for it to go.
   useEffect(() => {
-    const last = useFormStore.getState().saves[formId];
-    if (
-      last?.phase === 'failed' &&
-      last.reason === 'after-save' &&
-      hasKeptAfterSave(formId)
-    ) {
-      showFailure(new AfterSaveHookError(undefined), false);
+    if (!hasKeptAfterSave(formId)) return;
+    const wait = Math.max(
+      0,
+      (ownerLeftAt.get(failedToastId) ?? 0) + TOAST_CLOSED_BY_MS - Date.now()
+    );
+    const show = () => showFailure(new AfterSaveHookError(undefined), false);
+    if (wait === 0) {
+      show();
+      return;
     }
+    const timer = setTimeout(show, wait);
+    return () => clearTimeout(timer);
   }, [formId]);
 
   // Query the provider again. The cached branch list can be out of date.
