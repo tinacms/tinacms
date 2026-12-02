@@ -316,7 +316,8 @@ function SaveButton() {
     currentBranch.current = branchName;
   }, [branchName]);
   // A failed client `afterSave` retries that step alone; any other failure
-  // goes through the Save gate again.
+  // goes through the Save gate again. A step left on another branch has
+  // nothing to retry here, so its toast goes.
   const retry = useEffectEvent((cause: unknown) => {
     if (!(cause instanceof AfterSaveHookError)) return run();
     const live = useFormStore.getState();
@@ -329,7 +330,10 @@ function SaveButton() {
       return;
     }
     const step = retryAfterSave(formId);
-    if (!step) return run();
+    if (!step) {
+      toast.dismiss(failedToastId);
+      return;
+    }
     setPending(true);
     step
       .then(() => toast.dismiss(failedToastId))
