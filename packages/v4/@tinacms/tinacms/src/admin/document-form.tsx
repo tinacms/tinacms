@@ -46,8 +46,10 @@ import { useBranchView } from '../editor/branch';
 import { formRootProps } from '../editor/outline-markup';
 import {
   AfterSaveHookError,
+  AfterSaveHookWarning,
   FormValidationError,
   isServerFieldRefusal,
+  retryAfterSave,
   useDiscardEdits,
   useFieldRegistry,
   useFormCheck,
@@ -82,7 +84,7 @@ import { useTier } from '@tinacms/ui/hooks/use-tier';
 import { OneViewContext } from './one-view';
 
 const toastOwners = new Map<string, number>();
-const liveRetries = new Map<string, () => void>();
+const liveRetries = new Map<string, (cause: unknown) => void>();
 // The Save gate of each mounted Save button, newest last. Cmd/Ctrl+S presses the newest.
 // `again` resolves whether a save started.
 const saveGates = new Map<
@@ -313,9 +315,29 @@ function SaveButton() {
   useEffect(() => {
     currentBranch.current = branchName;
   }, [branchName]);
-  const retry = useEffectEvent(() => run());
+  // A failed client `afterSave` retries that step alone; any other failure
+  // goes through the Save gate again.
+  const retry = useEffectEvent((cause: unknown) => {
+    if (!(cause instanceof AfterSaveHookError)) return run();
+    const live = useFormStore.getState();
+    if (
+      dialog ||
+      live.savePending[formId] === true ||
+      live.saves[formId]?.phase === 'saving' ||
+      live.saveAll.running
+    ) {
+      return;
+    }
+    const step = retryAfterSave(formId);
+    if (!step) return run();
+    setPending(true);
+    step
+      .then(() => toast.dismiss(failedToastId))
+      .catch(showFailure)
+      .finally(() => setPending(false));
+  });
   useEffect(() => {
-    const live = () => retry();
+    const live = (cause: unknown) => retry(cause);
     liveRetries.set(failedToastId, live);
     return () => {
       if (liveRetries.get(failedToastId) === live) {
@@ -399,6 +421,7 @@ function SaveButton() {
       cause,
       view?.defaultBranch
     );
+    const warning = cause instanceof AfterSaveHookWarning;
     toast({
       id: failedToastId,
       tone: 'error',
@@ -406,20 +429,22 @@ function SaveButton() {
       text,
       dismissible: !disk,
       actionsInline: !narrow && !disk,
-      action: {
-        label: action,
-        onClick: () => {
-          leaveToaster();
-          const live = liveRetries.get(failedToastId);
-          if (
-            goneToasts.has(failedToastId) &&
-            !isBranchGone(useFormStore.getState().saves[formId])
-          ) {
-            toast.dismiss(failedToastId);
-          } else if (live) live();
-          else toast.dismiss(failedToastId);
-        },
-      },
+      action: warning
+        ? undefined
+        : {
+            label: action,
+            onClick: () => {
+              leaveToaster();
+              const live = liveRetries.get(failedToastId);
+              if (
+                goneToasts.has(failedToastId) &&
+                !isBranchGone(useFormStore.getState().saves[formId])
+              ) {
+                toast.dismiss(failedToastId);
+              } else if (live) live(cause);
+              else toast.dismiss(failedToastId);
+            },
+          },
       secondaryAction: disk
         ? { label: 'Dismiss', onClick: () => toast.dismiss(failedToastId) }
         : undefined,
