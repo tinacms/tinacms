@@ -9,6 +9,7 @@ import type { JsonValue } from '../core/json';
 import { type PluginManifest, definePlugin } from '../core/plugin';
 import type {
   CollectionSchema,
+  DocumentShape,
   HookRef,
   TinaDocument,
 } from '../core/schema/types';
@@ -36,13 +37,13 @@ import {
 
 const NO_COLLECTIONS = { collections: [] };
 
-const collection: CollectionSchema = {
+const collection: DocumentShape = {
   name: 'post',
   format: 'mdx',
   fields: [t.string({ name: 'title', label: 'Title' })],
 };
 
-const requiredTitle: CollectionSchema = {
+const requiredTitle: DocumentShape = {
   name: 'post',
   format: 'mdx',
   fields: [
@@ -55,7 +56,7 @@ const observed = vi.fn();
 const stampPlugin = definePlugin({
   name: 'test:hooks:stamp',
   provides: ['hooks'],
-  hooks: ['stamp', 'veto', 'observe', 'brokenAfterSave'],
+  hooks: ['stamp', 'veto', 'observe', 'brokenAfterSave', 'dropTemplate'],
   client: async () => ({
     default: {
       hooks: {
@@ -63,6 +64,12 @@ const stampPlugin = definePlugin({
           beforeSave: (document: TinaDocument) => ({
             ...document,
             trail: `${String(document.trail ?? '')}${String(label)}`,
+          }),
+        }),
+        dropTemplate: () => ({
+          beforeSave: ({ _template: _dropped, ...rest }: TinaDocument) => ({
+            ...rest,
+            _template: 'other',
           }),
         }),
         veto: () => ({
@@ -81,7 +88,7 @@ const stampPlugin = definePlugin({
   }),
 });
 
-const withHooks = (hooks: HookRef[]): CollectionSchema => ({
+const withHooks = (hooks: HookRef[]): DocumentShape => ({
   ...collection,
   hooks,
 });
@@ -105,7 +112,7 @@ function SaveProbe({ onFailure }: { onFailure?: (cause: unknown) => void }) {
 
 const renderWithSave = (
   onSave: SaveHandler,
-  schema: CollectionSchema = collection,
+  schema: DocumentShape = collection,
   document: Record<string, unknown> = { title: 'Hi' },
   onFailure?: (cause: unknown) => void,
   extraPlugins: PluginManifest[] = []
@@ -203,6 +210,30 @@ describe('useFormSave', () => {
     await userEvent.click(screen.getByText('save'));
     expect(onSave).toHaveBeenCalledWith({ title: 'Hi!', trail: 'ba' });
     expect(await screen.findByTestId('status')).toHaveTextContent('clean');
+  });
+
+  it('puts the document template back first after a hook changes it', async () => {
+    const onSave = vi.fn();
+    const templated: DocumentShape = {
+      ...collection,
+      fields: collection.fields,
+      template: 'article',
+      hooks: [{ name: 'dropTemplate' }],
+    };
+    renderWithSave(
+      onSave,
+      templated,
+      { _template: 'article', title: 'Hi' },
+      undefined,
+      [stampPlugin]
+    );
+    await userEvent.type(await screen.findByLabelText(/^Title\b/), '!');
+    await userEvent.click(screen.getByText('save'));
+    const [saved] = onSave.mock.calls[0];
+    expect(Object.entries(saved)).toEqual([
+      ['_template', 'article'],
+      ['title', 'Hi!'],
+    ]);
   });
 
   it('runs no hooks on a collection that lists none', async () => {

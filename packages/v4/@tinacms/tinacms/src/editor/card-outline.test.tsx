@@ -6,7 +6,7 @@ import { DocumentForm } from '../admin/document-form';
 import { LevelHead } from '../test/level-head';
 import { asResolvedConfig } from '../config';
 import { toFieldAddress } from '../core/field/address';
-import type { CollectionSchema } from '../core/schema/types';
+import type { DocumentShape } from '../core/schema/types';
 import { toFormId, useFormStore } from '../form/form-store';
 import { t } from '../index';
 import arrayFieldPlugin from '../plugins/fields/array/array-field.plugin';
@@ -34,7 +34,7 @@ const blocksField = (name: string) =>
     ],
   });
 
-const page: CollectionSchema = {
+const page: DocumentShape = {
   name: 'page',
   path: 'content/pages',
   format: 'mdx',

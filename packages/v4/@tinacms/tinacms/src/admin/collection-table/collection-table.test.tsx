@@ -957,7 +957,7 @@ describe('row actions', () => {
     await user.click(screen.getByRole('button', { name: 'New' }));
     expect(
       await screen.findByRole('menuitem', { name: 'Document' })
-    ).toHaveAccessibleDescription(/not available yet/);
+    ).not.toHaveAttribute('aria-describedby');
     await user.click(screen.getByRole('menuitem', { name: 'Folder' }));
     const dialog = await screen.findByRole('dialog', { name: 'New folder' });
     await user.type(

@@ -1,9 +1,19 @@
-import { type ReactNode, use, useEffect, useRef, useState } from 'react';
+import {
+  createContext,
+  type ReactNode,
+  use,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { DocumentEntry } from '../core/content/contract';
 import { fieldEqualityFor } from '../core/form/compare';
+import { documentShapeOf, TEMPLATE_KEY } from '../core/schema/children';
 import type { CollectionSchema, TinaDocument } from '../core/schema/types';
 import { useDocument, useSaveDocument } from '../editor/content-queries';
 import { TinaRuntimeContext } from '../editor/context';
+import { useContentSlice } from '../editor/hooks';
 import { FormProvider } from '../editor/provider';
 import { readDraft } from '../form/drafts';
 import {
@@ -14,6 +24,23 @@ import {
   useFormStore,
   useHasNewDocument,
 } from '../form/form-store';
+
+/** Why the form column shows a notice in place of a form. */
+export type DocumentNotice =
+  | { kind: 'unsupported'; collection: CollectionSchema }
+  | { kind: 'unknown-template'; collection: CollectionSchema }
+  | {
+      kind: 'vanished-template';
+      collection: CollectionSchema;
+      template: string;
+      discard: () => void;
+    };
+
+const DocumentNoticeContext = createContext<DocumentNotice | null>(null);
+
+/** The notice that replaces the form of the open document, or null when a form opens. */
+export const useDocumentNotice = (): DocumentNotice | null =>
+  use(DocumentNoticeContext);
 
 export interface DocumentScopeProps {
   collection?: CollectionSchema;
@@ -56,6 +83,35 @@ export function DocumentScope({
     collection && path ? toFormId(path) : undefined
   );
   const isNew = !isLoading && loaded === null && holdsNewDocument;
+  const content = useContentSlice();
+
+  const draftTemplate = useMemo(() => {
+    if (!(path && isNew)) return undefined;
+    const { userId, branch } = readFormStore();
+    return readDraft(toFormId(path), userId, branch)?.values[TEMPLATE_KEY];
+  }, [path, isNew]);
+  const shape = collection
+    ? documentShapeOf(
+        collection,
+        entry ? entry.document[TEMPLATE_KEY] : draftTemplate
+      )
+    : undefined;
+  const hasTemplates = collection?.templates !== undefined;
+  const notice: DocumentNotice | null = (() => {
+    if (!(collection && path && hasTemplates && (entry || isNew))) return null;
+    if (!content.templateSaves) return { kind: 'unsupported', collection };
+    if (shape) return null;
+    if (entry) return { kind: 'unknown-template', collection };
+    return {
+      kind: 'vanished-template',
+      collection,
+      template: typeof draftTemplate === 'string' ? draftTemplate : '',
+      discard: () => {
+        readFormStore().discardStoredDraft(toFormId(path));
+        onDiscardNew?.();
+      },
+    };
+  })();
 
   // A document with no file opens on its stored copy, with an empty baseline, so it reads as unsaved.
   const [seededPath, setSeededPath] = useState<string | undefined>(undefined);
@@ -64,7 +120,7 @@ export function DocumentScope({
       setSeededPath(undefined);
       return;
     }
-    if (!(collection && path && runtime && isNew)) return;
+    if (!(collection && shape && path && runtime && isNew)) return;
     const formId = toFormId(path);
     const { userId, branch } = readFormStore();
     const stored = readDraft(formId, userId, branch);
@@ -72,14 +128,14 @@ export function DocumentScope({
       readFormStore().seedNewDocument(
         formId,
         toFormValues(stored.values),
-        fieldEqualityFor(collection.fields, {
+        fieldEqualityFor(shape.fields, {
           documentPath: path,
           registry: runtime.registry,
         })
       );
     }
     setSeededPath(path);
-  }, [collection, path, runtime, isNew, holdsNewDocument]);
+  }, [collection, shape, path, runtime, isNew, holdsNewDocument]);
 
   const { save: saveDocument } = useSaveDocument();
   const openDocument = (): {
@@ -100,12 +156,18 @@ export function DocumentScope({
 
   if (!(collection && path)) return children;
 
+  if (notice) {
+    return (
+      <DocumentNoticeContext value={notice}>{children}</DocumentNoticeContext>
+    );
+  }
+
   const opensNewDocument = holdsNewDocument && seededPath === path;
-  if (!entry && !opensNewDocument) return children;
+  if (!shape || (!entry && !opensNewDocument)) return children;
 
   return (
     <FormProvider
-      collection={collection}
+      collection={shape}
       path={path}
       document={entry?.document}
       onSave={save}

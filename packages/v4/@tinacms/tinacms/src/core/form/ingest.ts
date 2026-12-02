@@ -1,10 +1,6 @@
 import type { FieldTransformContext } from '../field/contract';
 import { TEMPLATE_KEY } from '../schema/children';
-import type {
-  DocumentShape,
-  FieldSchema,
-  TinaDocument,
-} from '../schema/types';
+import type { DocumentShape, FieldSchema, TinaDocument } from '../schema/types';
 
 export const ingestDocument = (
   storedDocument: TinaDocument | undefined,

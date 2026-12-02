@@ -1012,3 +1012,74 @@ describe('session/permissions', () => {
     expect([res.status, res.body]).toEqual([200, ['*']]);
   });
 });
+
+describe('saves to a collection with templates', () => {
+  const seen: unknown[] = [];
+  const stripTemplate = defineHook('stripTemplate', {
+    server: async () => ({
+      default: defineServerHook(() => ({
+        beforeSave: (document, scope) => {
+          seen.push(scope.collection);
+          const { _template: _dropped, ...rest } = document;
+          return { ...rest, title: 'Hooked' };
+        },
+      })),
+    }),
+  });
+  const DOCS: CollectionSchema = {
+    name: 'docs',
+    path: 'content/docs',
+    format: 'mdx',
+    hooks: [stripTemplate()],
+    templates: [
+      { name: 'article', fields: [{ type: 'string', name: 'title' }] },
+      { name: 'note', fields: [{ type: 'string', name: 'text' }] },
+    ],
+  };
+  const mountDocs = () =>
+    mount([defineHooksPlugin('test:hooks', [stripTemplate])], [DOCS]);
+  const create = (routes: Routes, value: Record<string, unknown>) =>
+    post(routes, '/api/tina/content/create', {
+      collection: 'docs',
+      path: 'content/docs/new.mdx',
+      value,
+    });
+
+  it.each([
+    ['no _template', { title: 'N' }],
+    ['an unknown _template', { _template: 'nope', title: 'N' }],
+  ])(
+    'answers 422 with the message for %s, before any hook',
+    async (_label, value) => {
+      seen.length = 0;
+      const result = await create(mountDocs(), value);
+      expect([result.status, result.body.error]).toEqual([
+        422,
+        {
+          code: 'invalid-template',
+          message: 'Choose a template of this collection.',
+        },
+      ]);
+      expect(seen).toEqual([]);
+      expect(onDisk('content/docs/new.mdx')).toBe(false);
+    }
+  );
+
+  it('gives the hook the template shape and keeps _template when the hook drops it', async () => {
+    seen.length = 0;
+    const result = await create(mountDocs(), {
+      _template: 'article',
+      title: 'N',
+    });
+    expect(result.status).toBe(200);
+    expect(seen).toEqual([
+      expect.objectContaining({
+        template: 'article',
+        fields: [{ type: 'string', name: 'title' }],
+      }),
+    ]);
+    expect(
+      await fs.readFile(path.join(rootDir, 'content/docs/new.mdx'), 'utf8')
+    ).toMatch(/^---\n_template: article\ntitle: Hooked\n---\n/);
+  });
+});

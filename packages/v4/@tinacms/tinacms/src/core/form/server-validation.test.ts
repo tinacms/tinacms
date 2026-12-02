@@ -153,3 +153,33 @@ describe('stored helpers after a field override', () => {
     expect(errors).toEqual({});
   });
 });
+
+describe('validateStoredDocument in a collection with templates', () => {
+  const templated: CollectionSchema = {
+    name: 'doc',
+    format: 'mdx',
+    templates: [
+      {
+        name: 'article',
+        fields: [t.string({ name: 'title', validators: [required] })],
+      },
+      { name: 'note', fields: [t.string({ name: 'text' })] },
+    ],
+  };
+  const check = (document: TinaDocument) =>
+    validateStoredDocument(templated, document, { validators, stored });
+
+  it('validates against the fields of the document own template', () => {
+    expect(Object.keys(check({ _template: 'article' }))).toEqual(['title']);
+    expect(check({ _template: 'note' })).toEqual({});
+  });
+
+  it('refuses a document whose template is missing or unknown', () => {
+    expect(() => check({ title: 'x' })).toThrow(
+      'Choose a template of this collection.'
+    );
+    expect(() => check({ _template: 'nope' })).toThrow(
+      'Choose a template of this collection.'
+    );
+  });
+});

@@ -18,6 +18,7 @@ import {
   takenBy,
 } from '@tinacms/ui/lib/branch-name';
 import {
+  Fragment,
   type ReactNode,
   use,
   useEffect,
@@ -69,6 +70,7 @@ import {
 import type { TinaDocument } from '../core/schema/types';
 import type { StoredDraft } from '../form/drafts';
 import { DiscardConfirm } from './discard-confirm';
+import { type DocumentNotice, useDocumentNotice } from './document-scope';
 import { DocumentStatus } from './document-status';
 import { ContentError } from '../core/content/contract';
 import { ErrorSuccessBubble, useErrorSummary } from './error-summary';
@@ -919,8 +921,62 @@ function FormScroller({
   );
 }
 
+function DocumentNoticeView({ notice }: { notice: DocumentNotice }) {
+  const [confirming, setConfirming] = useState(false);
+  const discardButton = useRef<HTMLButtonElement>(null);
+  const { collection } = notice;
+  const label = collection.label ?? collection.name;
+  return (
+    <div role='alert' className='m-4 flex flex-col items-start gap-3 text-sm'>
+      {notice.kind === 'unsupported' ? (
+        <p className='m-0'>
+          Documents that use a template can’t be edited here yet.
+        </p>
+      ) : null}
+      {notice.kind === 'unknown-template' ? (
+        <p className='m-0'>
+          This document does not name a template of {label}. Set{' '}
+          <code>_template</code> to one of:{' '}
+          {(collection.templates ?? []).map((template, index) => (
+            <Fragment key={template.name}>
+              {index > 0 ? ', ' : null}
+              <code>{template.name}</code>
+              {template.label ? ` (${template.label})` : null}
+            </Fragment>
+          ))}
+          .
+        </p>
+      ) : null}
+      {notice.kind === 'vanished-template' ? (
+        <>
+          <p className='m-0'>
+            This unsaved document uses the template{' '}
+            <code>{notice.template}</code>, which {label} no longer has.
+          </p>
+          <Button
+            ref={discardButton}
+            variant='destructive'
+            onClick={() => setConfirming(true)}
+          >
+            Discard
+          </Button>
+          <DiscardConfirm
+            open={confirming}
+            onOpenChange={setConfirming}
+            onConfirm={notice.discard}
+            returnFocusTo={discardButton}
+            isNewDocument
+            title='Discard this unsaved document?'
+          />
+        </>
+      ) : null}
+    </div>
+  );
+}
+
 export function DocumentForm() {
   const scope = use(FormScopeContext);
+  const notice = useDocumentNotice();
   const view = scope?.view;
   const formId = scope?.formId;
   useLayoutEffect(() => {
@@ -931,7 +987,7 @@ export function DocumentForm() {
       .find((node) => node.getAttribute('data-form-id') === formId)
       ?.focus();
   }, [view, formId]);
-  if (!scope) return null;
+  if (!scope) return notice ? <DocumentNoticeView notice={notice} /> : null;
 
   return (
     <>

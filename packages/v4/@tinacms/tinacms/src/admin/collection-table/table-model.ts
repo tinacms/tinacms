@@ -9,7 +9,6 @@ import { extensionOf, nameOf, trimSlashes } from '../../core/content/names';
 
 export const PAGE_SIZE = 50;
 export const FILTER_DELAY_MS = 250;
-export const NEW_DOCUMENT_PBI = '#TBD';
 
 export type StatusView = 'all' | 'unsaved' | 'saved';
 export type SortKey = 'title' | 'status' | 'updated';

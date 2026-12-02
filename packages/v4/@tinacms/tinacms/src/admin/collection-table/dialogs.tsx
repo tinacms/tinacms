@@ -18,6 +18,13 @@ import {
 } from '@tinacms/ui/components/dialog';
 import { Input } from '@tinacms/ui/components/input';
 import { Label } from '@tinacms/ui/components/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@tinacms/ui/components/select';
 import { toast } from '@tinacms/ui/components/toast';
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import {
@@ -47,6 +54,7 @@ const plural = (count: number, one: string, many: string): string =>
 export type FocusTarget = () => HTMLElement | null | false;
 
 const EMPTY_NAME_MESSAGE = 'Enter a name.';
+const NO_TEMPLATE_MESSAGE = 'Choose a template.';
 
 /** What the dialog shows under its box: a sentence, plus the documents that block it. */
 interface Refusal {
@@ -114,8 +122,13 @@ interface NameDialogProps {
   initialName: string;
   /** Fixed text after the box, such as `.mdx`. */
   extension?: string;
+  /**
+   * The templates of a collection that has them, by name and label. The dialog then asks for a
+   * template above the name and passes its name to `onSubmit`.
+   */
+  templates?: { name: string; label: string }[];
   /** Resolves when the action worked; throws the refusal to show under the box. */
-  onSubmit: (name: string) => Promise<void>;
+  onSubmit: (name: string, template?: string) => Promise<void>;
   onClose: () => void;
   focusAfter: FocusTarget;
 }
@@ -125,6 +138,7 @@ function NameForm({
   confirmLabel,
   initialName,
   extension,
+  templates,
   onSubmit,
   onClose,
 }: Pick<
@@ -133,12 +147,17 @@ function NameForm({
   | 'confirmLabel'
   | 'initialName'
   | 'extension'
+  | 'templates'
   | 'onSubmit'
   | 'onClose'
 >) {
   const inputId = useId();
   const errorId = useId();
+  const templateId = useId();
+  const templateErrorId = useId();
   const [name, setName] = useState(initialName);
+  const [template, setTemplate] = useState<string | null>(null);
+  const [templateMessage, setTemplateMessage] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const [busy, setBusy] = useState(false);
   const error = refusal === null ? null : refusal.message;
@@ -146,9 +165,11 @@ function NameForm({
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
+    const templateMissing = templates !== undefined && template === null;
     const valid = extension
       ? isValidFileName(`${name}${extension}`, extension)
       : isValidName(name);
+    setTemplateMessage(templateMissing ? NO_TEMPLATE_MESSAGE : null);
     if (!valid) {
       setRefusal({
         message:
@@ -157,14 +178,22 @@ function NameForm({
             : new ContentError('invalid-path').message,
         blockedBy: [],
       });
-      return;
     }
+    if (!valid || templateMissing) return;
     setBusy(true);
     try {
-      await onSubmit(name);
+      await onSubmit(name, template ?? undefined);
       onClose();
     } catch (cause) {
-      setRefusal(refusalOf(cause));
+      if (
+        templates &&
+        cause instanceof ContentError &&
+        cause.code === 'invalid-template'
+      ) {
+        setTemplateMessage(cause.message);
+      } else {
+        setRefusal(refusalOf(cause));
+      }
       setBusy(false);
     }
   };
@@ -175,6 +204,49 @@ function NameForm({
       className='flex flex-col gap-4 max-md:flex-1'
       noValidate
     >
+      {templates ? (
+        <div className='flex flex-col gap-1.5'>
+          <Label htmlFor={templateId}>Template</Label>
+          <Select
+            items={templates.map((each) => ({
+              value: each.name,
+              label: each.label,
+            }))}
+            value={template}
+            onValueChange={(next) => {
+              setTemplate(next);
+              setTemplateMessage(null);
+            }}
+          >
+            <SelectTrigger
+              id={templateId}
+              className='w-full'
+              aria-invalid={templateMessage === null ? undefined : true}
+              aria-describedby={
+                templateMessage === null ? undefined : templateErrorId
+              }
+            >
+              <SelectValue placeholder='Choose a template' />
+            </SelectTrigger>
+            <SelectContent>
+              {templates.map((each) => (
+                <SelectItem key={each.name} value={each.name}>
+                  <span className='min-w-0 truncate'>{each.label}</span>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {templateMessage === null ? null : (
+            <p
+              id={templateErrorId}
+              role='alert'
+              className='m-0 text-sm text-destructive'
+            >
+              {templateMessage}
+            </p>
+          )}
+        </div>
+      ) : null}
       <div className='flex flex-col gap-1.5'>
         <Label htmlFor={inputId}>{label}</Label>
         <div className='flex items-center gap-2'>

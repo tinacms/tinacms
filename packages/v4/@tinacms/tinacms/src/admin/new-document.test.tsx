@@ -226,7 +226,7 @@ describe('discarding an unsaved copy', () => {
       await screen.findByRole('menuitem', { name: 'Discard unsaved edits' })
     );
     const dialog = await screen.findByRole('alertdialog');
-    expect(dialog).toHaveTextContent('The unsaved copy is removed.');
+    expect(dialog).toHaveTextContent('The unsaved document is removed.');
     expect(dialog).not.toHaveTextContent('last saved version');
   });
 });

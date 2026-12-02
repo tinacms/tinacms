@@ -618,6 +618,199 @@ describe('useCollectionActions', () => {
       expect(draftOf(to)).toBeUndefined();
     });
   });
+
+  describe('duplicateDocument in a collection with templates', () => {
+    const TEMPLATED_PAGE: CollectionSchema = {
+      name: 'page',
+      path: 'content/pages',
+      format: 'mdx',
+      templates: [
+        { name: 'article', fields: [{ name: 'headline', type: 'string' }] },
+        { name: 'event', fields: [{ name: 'venue', type: 'string' }] },
+      ],
+    };
+    const copyOf = async (document: Record<string, unknown>) => {
+      const original = { path: 'content/pages/a.mdx', document };
+      const content = provider({
+        get: vi.fn(async (_c, path) =>
+          path === original.path ? original : null
+        ),
+      });
+      const { wrapper } = setup(content, { collection: TEMPLATED_PAGE });
+      const { result } = renderHook(() => useCollectionActions('page'), {
+        wrapper,
+      });
+      return act(() =>
+        result.current.duplicateDocument(original.path, 'content/pages/b.mdx')
+      );
+    };
+
+    it('keeps the template of the original', async () => {
+      await copyOf({ _template: 'event', venue: 'Hall', headline: 'ignored' });
+      expect(draftOf('content/pages/b.mdx')?.values).toEqual({
+        _template: 'event',
+        venue: 'Hall',
+      });
+    });
+
+    it('refuses an original with no known template and stores nothing', async () => {
+      await expect(copyOf({ venue: 'Hall' })).rejects.toMatchObject({
+        code: 'invalid-template',
+        message:
+          'This document names no template of this collection, so it cannot be duplicated.',
+      });
+      expect(draftOf('content/pages/b.mdx')).toBeUndefined();
+    });
+  });
+
+  describe('createDocument', () => {
+    const SEEDED: CollectionSchema = {
+      ...POST,
+      fields: [
+        {
+          name: 'title',
+          label: 'Title',
+          type: 'string',
+          defaultValue: 'Untitled',
+        },
+        { name: 'note', label: 'Note', type: 'string' },
+        {
+          name: 'seo',
+          label: 'SEO',
+          type: 'object',
+          fields: [
+            { name: 'robots', type: 'string', defaultValue: 'index' },
+            {
+              name: 'social',
+              type: 'object',
+              fields: [{ name: 'card', type: 'string', defaultValue: 'big' }],
+            },
+          ],
+        } as FieldSchema,
+      ],
+    };
+    const TEMPLATED: CollectionSchema = {
+      name: 'page',
+      path: 'content/pages',
+      format: 'mdx',
+      templates: [
+        {
+          name: 'article',
+          fields: [{ name: 'headline', type: 'string' }],
+          defaultItem: { headline: 'Big news', stray: 'dropped' },
+        },
+        { name: 'event', fields: [{ name: 'date', type: 'string' }] },
+      ],
+    };
+    const create = (
+      content: ContentProvider,
+      path: string,
+      template?: string,
+      collection: CollectionSchema = SEEDED
+    ) => {
+      const { wrapper } = setup(content, { collection });
+      const { result } = renderHook(
+        () => useCollectionActions(collection.name),
+        { wrapper }
+      );
+      return act(() => result.current.createDocument(path, template));
+    };
+
+    it('stores a new-document draft with the field defaults and writes nothing', async () => {
+      const content = provider();
+      await create(content, 'content/posts/a/fresh.mdx');
+      expect(draftOf('content/posts/a/fresh.mdx')).toMatchObject({
+        new: true,
+        baseline: {},
+        values: {
+          title: 'Untitled',
+          note: null,
+          seo: { robots: 'index', social: { card: 'big' } },
+        },
+      });
+      expect(content.create).not.toHaveBeenCalled();
+    });
+
+    it('seeds a template from its defaultItem and puts _template first', async () => {
+      await create(provider(), 'content/pages/p.mdx', 'article', TEMPLATED);
+      const stored = draftOf('content/pages/p.mdx');
+      expect(stored?.values).toEqual({
+        _template: 'article',
+        headline: 'Big news',
+      });
+      expect(Object.keys(stored?.values ?? {})[0]).toBe('_template');
+    });
+
+    it('refuses a template the collection lacks, or one a fields collection is given', async () => {
+      await expect(
+        create(provider(), 'content/pages/p.mdx', undefined, TEMPLATED)
+      ).rejects.toMatchObject({ code: 'invalid-template' });
+      await expect(
+        create(provider(), 'content/pages/p.mdx', 'nope', TEMPLATED)
+      ).rejects.toMatchObject({ code: 'invalid-template' });
+      await expect(
+        create(provider(), 'content/posts/p.mdx', 'article')
+      ).rejects.toMatchObject({ code: 'invalid-template' });
+    });
+
+    it('refuses a name a saved file holds', async () => {
+      const content = provider({
+        get: vi.fn(async () => ORIGINAL),
+      });
+      await expect(
+        create(content, 'content/posts/a/taken.mdx')
+      ).rejects.toMatchObject({ code: 'name-taken' });
+      expect(draftOf('content/posts/a/taken.mdx')).toBeUndefined();
+    });
+
+    it('refuses a name any draft holds and leaves that draft alone', async () => {
+      const store = readFormStore();
+      store.storeNewDocumentDraft(toFormId('content/posts/new-held.mdx'), {
+        title: 'Mine',
+      });
+      keepEditsTo('content/posts/edit-held.mdx', 'Edited');
+      for (const path of [
+        'content/posts/new-held.mdx',
+        'content/posts/edit-held.mdx',
+      ]) {
+        await expect(create(provider(), path)).rejects.toMatchObject({
+          code: 'name-taken',
+        });
+      }
+      expect(draftOf('content/posts/new-held.mdx')?.values).toEqual({
+        title: 'Mine',
+      });
+    });
+
+    it.each([
+      'content/posts/.hidden.mdx',
+      'content/posts/ .mdx',
+      'content/elsewhere/x.mdx',
+    ])('refuses the invalid path %s', async (path) => {
+      await expect(create(provider(), path)).rejects.toMatchObject({
+        code: 'invalid-path',
+      });
+    });
+
+    it('does not read a failed lookup as a free name', async () => {
+      const content = provider({
+        get: vi.fn(async () => {
+          throw new ContentError('network');
+        }),
+      });
+      await expect(
+        create(content, 'content/posts/fresh.mdx')
+      ).rejects.toMatchObject({ code: 'network' });
+      expect(draftOf('content/posts/fresh.mdx')).toBeUndefined();
+    });
+
+    it('refuses when the provider has no create', async () => {
+      const content = provider({ create: undefined });
+      await expect(
+        create(content, 'content/posts/fresh.mdx')
+      ).rejects.toMatchObject({ code: 'forbidden' });
+    });
+  });
 });
 
 describe('rename guards', () => {

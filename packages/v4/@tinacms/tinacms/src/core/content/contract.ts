@@ -40,10 +40,11 @@ export const CONTENT_ERROR_MESSAGES = {
     'This folder holds files that this collection does not manage, so it cannot be renamed or deleted here.',
 } satisfies Record<string, string>;
 
-// The refusals whose message the server writes for the editor.
+// The refusals whose message the server writes for the editor. `invalid-template` falls back to a stock message.
 export const CONTENT_REFUSALS = {
   hookRejected: 'hook-rejected',
   writeRefused: 'write-refused',
+  invalidTemplate: 'invalid-template',
 } as const;
 
 export type ContentRefusalCode =

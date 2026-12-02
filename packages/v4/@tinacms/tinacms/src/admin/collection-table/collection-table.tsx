@@ -26,17 +26,14 @@ import {
   SelectValue,
 } from '@tinacms/ui/components/select';
 import { Skeleton } from '@tinacms/ui/components/skeleton';
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@tinacms/ui/components/tooltip';
 import { useTier } from '@tinacms/ui/hooks/use-tier';
 import { cn } from '@tinacms/ui/lib/utils';
-import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { ContentError, type ListQuery } from '../../core/content/contract';
 import { parentOf } from '../../core/content/names';
 import {
+  directoryOf,
+  extensionOfNewDocument,
   useCollectionActions,
   useCollectionCapabilities,
   useDocumentsPage,
@@ -61,7 +58,6 @@ import {
   type DocumentRow,
   FILTER_DELAY_MS,
   type FolderRow,
-  NEW_DOCUMENT_PBI,
   PAGE_SIZE,
   type SortKey,
   type SortState,
@@ -85,6 +81,7 @@ type Pending =
   | { kind: 'duplicate'; row: DocumentRow }
   | { kind: 'delete'; row: DocumentRow }
   | { kind: 'new-folder' }
+  | { kind: 'new-document'; from: 'menu' | 'empty' }
   | { kind: 'rename-folder'; row: FolderRow }
   | { kind: 'delete-folder'; row: FolderRow };
 
@@ -92,9 +89,6 @@ const GENERIC_FAILURE = 'Something went wrong. Please try again.';
 const SKELETON_ROWS = 6;
 // `max-w-0` keeps one long unbroken title from stretching the table; the other columns have fixed widths.
 const TITLE_COLUMN = 'max-w-0 [overflow-wrap:anywhere]';
-// The item is not `disabled`: a disabled menu item leaves the arrow-key order, and the keyboard
-// would never reach the reason. It has no handler, so activating it does nothing.
-const newDocumentNote = `New document is not available yet. It arrives with ${NEW_DOCUMENT_PBI}.`;
 // A second click of a double-click on the pager lands on whatever the first click moved into its place.
 const PAGER_HOLD_MS = 400;
 
@@ -285,7 +279,6 @@ function CollectionTableBody({
   const actions = useCollectionActions(collection);
   const drafts = useDraftCounts(collection);
   const copies = useNewDocumentDrafts(collection, folder);
-  const newDocumentNoteId = useId();
   const unsavedIds = new Set<string>(useUnsavedFormIds());
 
   const [filterText, setFilterText] = useState('');
@@ -412,6 +405,7 @@ function CollectionTableBody({
   });
 
   const deleted = useRef(false);
+  const created = useRef(false);
   const headerRef = useRef<HTMLDivElement>(null);
   const newButton = useRef<HTMLButtonElement>(null);
 
@@ -440,6 +434,7 @@ function CollectionTableBody({
 
   const open = (pending: Pending) => {
     renamed.current = null;
+    created.current = false;
     setDialog({ pending, open: true });
   };
   const close = () =>
@@ -761,6 +756,21 @@ function CollectionTableBody({
     return `No documents in ${where} yet.`;
   })();
 
+  const emptyAction = (() => {
+    if (error) return { label: 'Retry', run: () => void page.refetch() };
+    const levelIsEmpty =
+      !isLoading &&
+      filterText === '' &&
+      view === 'all' &&
+      rows.length === 0 &&
+      caps.canCreateDocument;
+    if (!levelIsEmpty) return undefined;
+    return {
+      label: 'New document',
+      run: () => open({ kind: 'new-document', from: 'empty' }),
+    };
+  })();
+
   const openCollection = () =>
     navigate({ view: 'collection', collection, maximised: true });
   const goBack = () => {
@@ -831,25 +841,12 @@ function CollectionTableBody({
         </DropdownMenuTrigger>
         <DropdownMenuContent align='end' aria-label='New'>
           {caps.canCreateDocument ? (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <DropdownMenuItem
-                    icon='doc-new'
-                    data-disabled=''
-                    aria-describedby={newDocumentNoteId}
-                    closeOnClick={false}
-                    className='cursor-not-allowed opacity-60'
-                  />
-                }
-              >
-                Document
-              </TooltipTrigger>
-              <TooltipContent side='right'>{newDocumentNote}</TooltipContent>
-              <span id={newDocumentNoteId} hidden>
-                {newDocumentNote}
-              </span>
-            </Tooltip>
+            <DropdownMenuItem
+              icon='doc-new'
+              onClick={() => open({ kind: 'new-document', from: 'menu' })}
+            >
+              Document
+            </DropdownMenuItem>
           ) : null}
           {caps.canCreateFolder ? (
             <DropdownMenuItem
@@ -946,6 +943,53 @@ function CollectionTableBody({
           }}
           onClose={close}
           focusAfter={() => newButton.current ?? headingTarget()}
+        />
+      );
+    }
+    if (pending.kind === 'new-document') {
+      const where =
+        folder === '' ? label : (folder.split('/').at(-1) ?? folder);
+      const extension = collectionSchema
+        ? extensionOfNewDocument(collectionSchema)
+        : '';
+      const directory = collectionSchema
+        ? directoryOf(collectionSchema, folder)
+        : folder;
+      return (
+        <NameDialog
+          open={isOpen}
+          title={`New document in ${where}`}
+          description="The file name is part of the document's address."
+          label='File name'
+          confirmLabel='Create document'
+          initialName=''
+          extension={extension}
+          templates={collectionSchema?.templates?.map((template) => ({
+            name: template.name,
+            label: template.label ?? template.name,
+          }))}
+          onSubmit={async (name, template) => {
+            const path = [directory, `${name}${extension}`]
+              .filter((part) => part !== '')
+              .join('/');
+            await actions.createDocument(path, template);
+            created.current = true;
+            openDocument(path);
+          }}
+          onClose={close}
+          focusAfter={() => {
+            if (created.current) return false;
+            if (pending.from === 'menu') {
+              return newButton.current ?? headingTarget();
+            }
+            return (
+              tableBox.current?.querySelector<HTMLElement>(
+                '[role="status"] button'
+              ) ??
+              newButton.current ??
+              headingTarget()
+            );
+          }}
         />
       );
     }
@@ -1113,8 +1157,8 @@ function CollectionTableBody({
                         : rows.map(wide ? wideRow : listRow)
                   }
                   emptyText={emptyText}
-                  emptyActionLabel={error ? 'Retry' : undefined}
-                  onEmptyAction={error ? () => void page.refetch() : undefined}
+                  emptyActionLabel={emptyAction?.label}
+                  onEmptyAction={emptyAction?.run}
                   filter={filterControls}
                 />
               </div>

@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { asResolvedConfig } from '../config';
 import type { ContentProvider } from '../core/content/contract';
 import { definePlugin } from '../core/plugin';
-import type { CollectionSchema } from '../core/schema/types';
+import type { CollectionBase, CollectionSchema } from '../core/schema/types';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import homePlugin from '../plugins/home/home.plugin';
 import { connectionOf } from '../test/connection';
@@ -44,7 +44,7 @@ const contentPlugin = definePlugin({
 
 const collection = (
   name: string,
-  extra: Partial<CollectionSchema> = {}
+  extra: Partial<CollectionBase> = {}
 ): CollectionSchema => ({
   name,
   path: `content/${name}s`,

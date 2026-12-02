@@ -308,3 +308,45 @@ describe('arrays through the v3 pipeline', () => {
     });
   });
 });
+
+describe('graphql over a collection with templates', () => {
+  it('returns the documents of each template', async () => {
+    await fs.mkdir(path.join(rootDir, 'content/docs'), { recursive: true });
+    await fs.writeFile(
+      path.join(rootDir, 'content/docs/a.mdx'),
+      '---\n_template: article\ntitle: Alpha\n---\n\nBody prose.\n'
+    );
+    await fs.writeFile(
+      path.join(rootDir, 'content/docs/b.mdx'),
+      '---\n_template: note\ntext: Beta\n---\n'
+    );
+    const layer = createLocalDataLayer({
+      rootDir,
+      collections: [
+        {
+          name: 'doc',
+          path: 'content/docs',
+          format: 'mdx',
+          templates: [
+            {
+              name: 'article',
+              fields: [
+                t.string({ name: 'title' }),
+                { name: 'body', type: 'rich-text', isBody: true },
+              ],
+            },
+            { name: 'note', fields: [t.string({ name: 'text' })] },
+          ],
+        },
+      ],
+    });
+    const result = await layer.graphql(
+      '{ docConnection { edges { node { ... on DocArticle { title } ... on DocNote { text } } } } }'
+    );
+    expect(result.errors).toBeUndefined();
+    expect(result.data?.docConnection).toMatchObject({
+      edges: [{ node: { title: 'Alpha' } }, { node: { text: 'Beta' } }],
+    });
+    await layer.close();
+  });
+});

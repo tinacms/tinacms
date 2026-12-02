@@ -4,7 +4,7 @@ import type { ValidatorFactory } from '../core/field/contract';
 import { defineHook, defineHooksPlugin } from '../core/form/hooks';
 import { definePlugin } from '../core/plugin';
 import type {
-  CollectionSchema,
+  CollectionBase,
   FieldSchema,
   ValidatorRef,
 } from '../core/schema/types';
@@ -86,7 +86,7 @@ const recordingHooks = defineHooksPlugin('test:hooks', [
 ]);
 
 const setup = (
-  collection: Partial<CollectionSchema> & { fields: FieldSchema[] },
+  collection: Partial<CollectionBase> & { fields: FieldSchema[] },
   extra: ReturnType<typeof definePlugin>[] = [],
   options: { withSchema?: boolean } = {}
 ) => {

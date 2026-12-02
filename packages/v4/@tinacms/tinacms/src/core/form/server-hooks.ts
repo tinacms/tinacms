@@ -4,13 +4,16 @@ import {
   type ContentSaveInput,
   DocumentValidationError,
   type ContentSaveResult,
+  CONTENT_ERROR_MESSAGES,
   type DocumentEntry,
   InvalidSaveInputError,
+  ProviderRefusalError,
 } from '../content/contract';
 import { invariant } from '../invariant';
 import type { ServerValidatorRegistry } from '../validator/server-registry';
 import type { PluginManifest, ResolvedServerSegment } from '../plugin';
-import type { CollectionSchema, HookRef } from '../schema/types';
+import { documentShapeOf, TEMPLATE_KEY } from '../schema/children';
+import type { CollectionSchema, HookRef, TinaDocument } from '../schema/types';
 import {
   type StoredValidationConfig,
   validateStoredDocument,
@@ -131,6 +134,11 @@ const parseSave = (
   return { save, collection };
 };
 
+const omitTemplate = (value: TinaDocument): TinaDocument => {
+  const { [TEMPLATE_KEY]: _dropped, ...rest } = value;
+  return rest;
+};
+
 export const createServerSave =
   ({
     hooks,
@@ -143,6 +151,15 @@ export const createServerSave =
   }: ServerSaveConfig): ServerSave =>
   async (input, session) => {
     const { save, collection } = parseSave(input, collections);
+    const shape = collection
+      ? documentShapeOf(collection, save.value[TEMPLATE_KEY])
+      : undefined;
+    if (collection && !shape) {
+      throw new ProviderRefusalError(
+        'invalid-template',
+        CONTENT_ERROR_MESSAGES['invalid-template']
+      );
+    }
     const documentPath = resolvePath
       ? await resolvePath(save.collection, save.path)
       : save.path;
@@ -161,16 +178,20 @@ export const createServerSave =
         throw new DocumentValidationError(fieldErrors);
       }
     }
-    const scope: ServerHookScope | null = collection
-      ? { path: documentPath, collection, session, branch }
+    const scope: ServerHookScope | null = shape
+      ? { path: documentPath, collection: shape, session, branch }
       : null;
-    const value = scope
+    const hooked = scope
       ? await runBeforeSave(
           resolved.map((hook) => hook.hooks),
           save.value,
           scope
         )
       : save.value;
+    const value =
+      shape?.template === undefined
+        ? hooked
+        : { [TEMPLATE_KEY]: shape.template, ...omitTemplate(hooked) };
     const written = documentEntrySchema.parse(
       await write({
         collection: save.collection,

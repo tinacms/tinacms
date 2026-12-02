@@ -785,6 +785,58 @@
             "type": "string"
           }
         ]
+      },
+      {
+        "name": "templates",
+        "label": "Templates",
+        "path": "content/templates",
+        "description": "One collection whose documents use different templates.",
+        "format": "mdx",
+        "templates": [
+          {
+            "name": "article",
+            "label": "Article",
+            "fields": [
+              {
+                "name": "title",
+                "label": "Title",
+                "validators": [
+                  {
+                    "name": "required"
+                  }
+                ],
+                "type": "string"
+              },
+              {
+                "name": "summary",
+                "label": "Summary",
+                "type": "string"
+              },
+              {
+                "name": "body",
+                "label": "Body",
+                "isBody": true,
+                "type": "rich-text"
+              }
+            ]
+          },
+          {
+            "name": "announcement",
+            "label": "Announcement",
+            "fields": [
+              {
+                "name": "headline",
+                "label": "Headline",
+                "type": "string"
+              },
+              {
+                "name": "pinned",
+                "label": "Pinned",
+                "type": "boolean"
+              }
+            ]
+          }
+        ]
       }
     ],
     "version": {

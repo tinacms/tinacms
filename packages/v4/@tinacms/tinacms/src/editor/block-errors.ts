@@ -1,4 +1,4 @@
-import type { CollectionSchema, TinaDocument } from '../core/schema/types';
+import type { DocumentShape, TinaDocument } from '../core/schema/types';
 import { useFormStore } from '../form/form-store';
 import type { FormId } from '../form/form-store';
 import { failingLeaves, inDocumentOrder } from './field-errors';
@@ -8,7 +8,7 @@ import type { FormViewStore } from './form-view-state';
 export const blockOnFormErrors = (
   formId: FormId,
   view: FormViewStore,
-  collection: CollectionSchema,
+  collection: DocumentShape,
   getValues: () => TinaDocument
 ): boolean => {
   const form = useFormStore.getState().forms[formId];

@@ -53,7 +53,7 @@ the rest of v4 never touches <code>@tinacms/graphql</code>.
 <table>
   <tr><th>Piece</th><th>Why it's there</th></tr>
   <tr><td><code>toV3Field</code> / <code>toV3Collection</code></td>
-      <td>Translate v4 schema to the v3 shape the engine expects. Kept minimal on purpose: only the fields the engine actually reads.</td></tr>
+      <td>Translate v4 schema to the v3 shape the engine expects. Kept minimal on purpose: only the fields the engine actually reads. A collection with <code>templates</code> maps to v3 <code>templates</code>, each with its <code>name</code>, <code>label</code> and fields.</td></tr>
   <tr><td><code>SqliteLevel(':memory:')</code></td>
       <td>The engine needs a Level store for its index. In-memory sqlite = zero files on disk, fresh index per dev-server boot, injectable (<code>options.level</code>) for tests.</td></tr>
   <tr><td><code>FilesystemBridge</code></td>

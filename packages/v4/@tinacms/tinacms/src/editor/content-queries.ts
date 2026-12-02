@@ -19,7 +19,12 @@ import {
   isProviderRefusalCode,
 } from '../core/content/contract';
 import { invariant } from '../core/invariant';
-import { fieldsOf, scalarItemOf } from '../core/schema/children';
+import {
+  fieldsetsOf,
+  fieldsOf,
+  scalarItemOf,
+  TEMPLATE_KEY,
+} from '../core/schema/children';
 import type { FieldSchema, TinaDocument } from '../core/schema/types';
 import { RpcError } from '../rpc/proxy';
 import { type SavedDocument, TinaRuntimeContext } from './context';
@@ -228,7 +233,10 @@ export const useSaveDocument = (): DocumentSave => {
     if (!schema) return false;
     return (
       schema.hooks?.some(({ name }) => runtime.serverHooks.has(name)) ===
-        true || listsCustomValidator(schema.fields, runtime.customValidators)
+        true ||
+      fieldsetsOf(schema).some((fields) =>
+        listsCustomValidator(fields, runtime.customValidators)
+      )
     );
   };
   const saveThroughServer = async ({
@@ -256,7 +264,10 @@ export const useSaveDocument = (): DocumentSave => {
           'content-create-missing',
           'This content provider cannot create documents'
         );
-        return content.create(input.collection, input.path, input.value);
+        const template = input.value[TEMPLATE_KEY];
+        return typeof template === 'string'
+          ? content.create(input.collection, input.path, input.value, template)
+          : content.create(input.collection, input.path, input.value);
       }
       return content.update(input.collection, input.path, input.value);
     },
