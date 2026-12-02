@@ -48,6 +48,8 @@ import {
   AfterSaveHookError,
   AfterSaveHookWarning,
   FormValidationError,
+  forgetKeptAfterSave,
+  hasKeptAfterSave,
   isServerFieldRefusal,
   retryAfterSave,
   useDiscardEdits,
@@ -325,7 +327,8 @@ function SaveButton() {
       dialog ||
       live.savePending[formId] === true ||
       live.saves[formId]?.phase === 'saving' ||
-      live.saveAll.running
+      live.saveAll.running ||
+      newBranchElsewhere
     ) {
       return;
     }
@@ -416,9 +419,9 @@ function SaveButton() {
     }
   }, [savePhase, formId, failedToastId]);
 
-  const showFailure = (cause: unknown) => {
+  const showFailure = (cause: unknown, log = true) => {
     // The raw reason is for the console. The editor reads fixed words.
-    console.error('[tinacms] Save failed:', cause);
+    if (log) console.error('[tinacms] Save failed:', cause);
     if (isBranchGoneError(cause)) goneToasts.add(failedToastId);
     else goneToasts.delete(failedToastId);
     const { title, text, disk, action } = saveFailureWords(
@@ -455,6 +458,19 @@ function SaveButton() {
     });
     dismissIfUnowned(failedToastId);
   };
+
+  // An afterSave failure that landed while this document was not open left
+  // no toast. Opening the document shows it, with its Retry.
+  useEffect(() => {
+    const last = useFormStore.getState().saves[formId];
+    if (
+      last?.phase === 'failed' &&
+      last.reason === 'after-save' &&
+      hasKeptAfterSave(formId)
+    ) {
+      showFailure(new AfterSaveHookError(undefined), false);
+    }
+  }, [formId]);
 
   // Query the provider again. The cached branch list can be out of date.
   const readBranchNames = (): Promise<string[] | undefined> =>
@@ -868,7 +884,10 @@ function FormBar() {
         open={confirming}
         onOpenChange={setConfirming}
         onConfirm={() => {
-          if (!discardLockOf(useFormStore.getState(), formId)) discard();
+          if (discardLockOf(useFormStore.getState(), formId)) return;
+          forgetKeptAfterSave(formId);
+          dismissSaveFailedToast(formId);
+          discard();
         }}
         returnFocusTo={menuButton}
         isNewDocument={isNewDocument}

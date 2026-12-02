@@ -4,6 +4,7 @@ import type { SaveFailureReason, SaveSummary } from '../form/form-store';
 const FAILURE_WORDS: Record<SaveFailureReason, string> = {
   conflict: 'Save failed: someone else saved first',
   'branch-gone': 'Save failed: branch no longer exists',
+  'after-save': 'Save failed',
 };
 
 const savedWords = (saved: number, warnings: boolean | undefined) =>
