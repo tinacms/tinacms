@@ -1307,6 +1307,48 @@ describe('save state', () => {
       errors.mockRestore();
     });
 
+    it('keeps the step through a later save that fails in beforeSave, and the step Retry leaves that failure on the Status bar', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      failAfterSave = true;
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      await screen.findByText(FAILED);
+      await user.type(await screen.findByLabelText(/^Title\b/), 'Q');
+      failBeforeSave = true;
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      await waitFor(() => expect(screen.queryByText(FAILED)).toBeNull());
+      expect(hasKeptAfterSave(toFormId('content/posts/hello.mdx'))).toBe(true);
+      expect(within(statusBar()).getByText(/Save failed/)).toBeVisible();
+
+      goTo('breaking');
+      await waitFor(() =>
+        expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Breaking')
+      );
+      await waitFor(
+        () =>
+          expect(document.querySelectorAll('[data-slot=toast]')).toHaveLength(
+            0
+          ),
+        { timeout: 5000 }
+      );
+      goTo('hello');
+      await screen.findByText(FAILED, undefined, { timeout: 5000 });
+      failAfterSave = false;
+      failBeforeSave = false;
+      await waitFor(() =>
+        expect(
+          document.querySelector('[data-sonner-toast][data-removed="true"]')
+        ).toBeNull()
+      );
+      await user.click(await screen.findByRole('button', { name: 'Retry' }));
+      await waitFor(() => expect(screen.queryByText(FAILED)).toBeNull());
+      expect(screen.queryByText(/Changes made while saving/)).toBeNull();
+      expect(within(statusBar()).queryByText(/^Saved/)).toBeNull();
+      expect(updates).toHaveLength(1);
+      errors.mockRestore();
+    });
+
     it('shows no failure toast for a Retry that fails after its step was forgotten', async () => {
       const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
       failAfterSave = true;

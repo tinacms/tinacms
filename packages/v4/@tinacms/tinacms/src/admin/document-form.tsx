@@ -88,7 +88,10 @@ import { useTier } from '@tinacms/ui/hooks/use-tier';
 import { OneViewContext } from './one-view';
 
 const toastOwners = new Map<string, number>();
-const liveRetries = new Map<string, (cause: unknown) => void>();
+const liveRetries = new Map<
+  string,
+  (cause: unknown, branch: string | undefined) => void
+>();
 // The Save gate of each mounted Save button, newest last. Cmd/Ctrl+S presses the newest.
 // `again` resolves whether a save started.
 const saveGates = new Map<
@@ -356,32 +359,35 @@ function SaveButton() {
   // A failed client `afterSave` retries that step alone; any other failure
   // goes through the Save gate again. A step left on another branch has
   // nothing to retry here, so its toast goes.
-  const retry = useEffectEvent((cause: unknown) => {
-    if (!(cause instanceof AfterSaveHookError)) return run();
-    const live = useFormStore.getState();
-    if (
-      dialog ||
-      live.savePending[formId] === true ||
-      live.saves[formId]?.phase === 'saving' ||
-      live.saveAll.running ||
-      newBranchElsewhere
-    ) {
-      return;
+  const retry = useEffectEvent(
+    (cause: unknown, shownOn: string | undefined) => {
+      if (!(cause instanceof AfterSaveHookError)) return run();
+      const live = useFormStore.getState();
+      if (
+        dialog ||
+        live.savePending[formId] === true ||
+        live.saves[formId]?.phase === 'saving' ||
+        live.saveAll.running ||
+        newBranchElsewhere
+      ) {
+        return;
+      }
+      const step = retryAfterSave(formId, shownOn);
+      if (!step) {
+        toast.dismiss(failedToastId);
+        unofferKeptAfterSave(formId);
+        return;
+      }
+      setPending(true);
+      step
+        .then(() => closeFailureToast())
+        .catch(showFailure)
+        .finally(() => setPending(false));
     }
-    const step = retryAfterSave(formId);
-    if (!step) {
-      toast.dismiss(failedToastId);
-      unofferKeptAfterSave(formId);
-      return;
-    }
-    setPending(true);
-    step
-      .then(() => closeFailureToast())
-      .catch(showFailure)
-      .finally(() => setPending(false));
-  });
+  );
   useEffect(() => {
-    const live = (cause: unknown) => retry(cause);
+    const live = (cause: unknown, shownOn: string | undefined) =>
+      retry(cause, shownOn);
     liveRetries.set(failedToastId, live);
     return () => {
       if (liveRetries.get(failedToastId) === live) {
@@ -470,7 +476,6 @@ function SaveButton() {
       if (retryableHookFailure(cause)) {
         // The step is gone once a Retry, Discard or full save ended it.
         if (!hasKeptAfterSave(formId)) return;
-        markKeptAfterSaveOffered(formId);
       }
       // Sonner drops a toast shown while an earlier one under its id still closes.
       if (toastsClosing(failedToastId) && waited < TOAST_HOLD_MAX_MS) {
@@ -480,7 +485,10 @@ function SaveButton() {
         );
         return;
       }
+      if (retryableHookFailure(cause)) markKeptAfterSaveOffered(formId);
     }
+    // A Retry runs only the step kept for the branch this toast is shown on.
+    const shownOn = useFormStore.getState().branch;
     if (isBranchGoneError(cause)) goneToasts.add(failedToastId);
     else goneToasts.delete(failedToastId);
     const { title, text, disk, action } = saveFailureWords(
@@ -507,7 +515,7 @@ function SaveButton() {
                 !isBranchGone(useFormStore.getState().saves[formId])
               ) {
                 closeFailureToast();
-              } else if (live) live(cause);
+              } else if (live) live(cause, shownOn);
               else closeFailureToast();
             },
           },
@@ -524,6 +532,15 @@ function SaveButton() {
   // toast shown again while the old one still closes, so a document reopened in
   // that window waits for it to go. The check runs again when the wait ends:
   // a Retry, Discard or full Save in between ends the step.
+  const seenBranch = useRef(branchName);
+  useEffect(() => {
+    // Switching branches closes the failure toast of the branch left; a step
+    // kept for the branch switched to shows its toast below.
+    if (seenBranch.current === branchName) return;
+    seenBranch.current = branchName;
+    closeFailureToast();
+  }, [branchName]);
+
   useEffect(() => {
     const due = () => {
       const live = useFormStore.getState();
@@ -548,7 +565,7 @@ function SaveButton() {
     }
     const timer = setTimeout(show, wait);
     return () => clearTimeout(timer);
-  }, [formId]);
+  }, [formId, branchName]);
 
   // Query the provider again. The cached branch list can be out of date.
   const readBranchNames = (): Promise<string[] | undefined> =>

@@ -2,7 +2,7 @@ import type { FieldAddress } from '../core/field/address';
 import { toFieldAddress } from '../core/field/address';
 import type { ValidatorRegistry } from '../core/field/contract';
 import type { FieldRegistry } from '../core/field/registry';
-import { runAfterSave, runBeforeSave } from '../core/form/hooks';
+import { runAfterSaveHooks, runBeforeSave } from '../core/form/hooks';
 import type { FormHooks } from '../core/form/hooks';
 import { digestDocument, ingestDocument } from '../core/form/ingest';
 import { ContentError } from '../core/content/contract';
@@ -11,6 +11,7 @@ import {
   type FieldErrors,
   type FormId,
   type FormValues,
+  type SavePhase,
   toDocument,
   formStatus,
   toFormValues,
@@ -147,11 +148,16 @@ export const unofferKeptAfterSave = (formId: FormId) => {
 };
 
 /**
- * Runs the kept `afterSave` step of a document again, and nothing else. Returns
- * nothing when no step is kept for the branch the editor is on.
+ * Runs the kept `afterSave` step of a document again, and nothing else. `branch`
+ * is the branch the step's toast was shown on. Returns nothing when no step is
+ * kept for that branch, or the editor is on another one.
  */
-export function retryAfterSave(formId: FormId): Promise<void> | undefined {
-  const key = keptHere(formId);
+export function retryAfterSave(
+  formId: FormId,
+  branch: string | undefined = useFormStore.getState().branch
+): Promise<void> | undefined {
+  if (branch !== useFormStore.getState().branch) return undefined;
+  const key = keptKey(formId, branch);
   const kept = keptAfterSave.get(key);
   if (!kept) return undefined;
   return recordSavePhase(
@@ -161,14 +167,31 @@ export function retryAfterSave(formId: FormId): Promise<void> | undefined {
       await kept.run();
       keptAfterSave.delete(key);
     },
-    false
+    false,
+    settleRetry(formId)
   );
 }
+
+// What the form's save phase reads once a step Retry succeeded. A newer save
+// that failed before its write keeps its words; edits the kept save does not
+// hold read Unsaved, not Saved.
+const settleRetry = (formId: FormId) => {
+  const found = useFormStore.getState().saves[formId];
+  return (): SavePhase | null | undefined => {
+    if (found?.phase !== 'failed') return undefined;
+    if (found.reason !== 'after-save') return found;
+    const open = useFormStore.getState().forms[formId];
+    if (!found.newer && open && formStatus(open) === 'dirty') return null;
+    return undefined;
+  };
+};
 
 async function recordSavePhase(
   formId: FormId,
   run: (report: (adopted: Adopted) => void) => Promise<void>,
-  toNewBranch: boolean
+  toNewBranch: boolean,
+  // After a success: a phase to set instead of the saved one, `null` to clear it.
+  settle?: () => SavePhase | null | undefined
 ): Promise<void> {
   const { setSavePhase, restoreSavePhase, saves, beginSave, endSave } =
     useFormStore.getState();
@@ -216,12 +239,19 @@ async function recordSavePhase(
     throw cause;
   }
   endSave();
-  setSavePhase(
-    formId,
-    leftChangesOut(formId, adopted)
-      ? { phase: 'saved', newer: true }
-      : { phase: 'saved' }
-  );
+  const settled = settle?.();
+  if (settled === null) {
+    useFormStore.getState().clearSavePhase(formId);
+  } else if (settled) {
+    setSavePhase(formId, settled);
+  } else {
+    setSavePhase(
+      formId,
+      leftChangesOut(formId, adopted)
+        ? { phase: 'saved', newer: true }
+        : { phase: 'saved' }
+    );
+  }
 }
 
 // Checks every field, not only the edited ones, so a required field the editor
@@ -364,7 +394,6 @@ export function saveDocument(
       } else {
         validateWithoutForm(target);
       }
-      keptAfterSave.delete(keptHere(formId));
       const open = useFormStore.getState().forms[formId];
       const current = bindings();
       const values = current
@@ -404,12 +433,24 @@ export function saveDocument(
       if (adopted?.rewritten) bindings()?.reseedFields();
       useFormStore.getState().clearFailedResult(formId);
       afterWrite?.();
+      // A write that landed replaces the step kept for this branch. A save that
+      // stopped before its write leaves it.
+      keptAfterSave.delete(keptHere(formId));
       stage('afterSave');
+      // Hooks that threw are the only ones a Retry runs again.
+      let pending = hooks;
       const finishAfterSave = async () => {
-        try {
-          await runAfterSave(hooks, savedDocument, hookScope);
-        } catch (cause) {
-          throw new AfterSaveHookError(cause);
+        const { failed, causes } = await runAfterSaveHooks(
+          pending,
+          savedDocument,
+          hookScope
+        );
+        pending = failed;
+        if (causes.length > 0) {
+          for (const cause of causes.slice(1)) {
+            console.error('[tinacms] afterSave hook failed:', cause);
+          }
+          throw new AfterSaveHookError(causes[0]);
         }
         bindings()?.resetReveal();
       };
