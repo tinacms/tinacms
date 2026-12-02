@@ -1345,6 +1345,49 @@ describe('save state', () => {
       await waitFor(() => expect(screen.queryByText(FAILED)).toBeNull());
       expect(screen.queryByText(/Changes made while saving/)).toBeNull();
       expect(within(statusBar()).queryByText(/^Saved/)).toBeNull();
+      expect(within(statusBar()).getByText(/Save failed/)).toBeVisible();
+      expect(updates).toHaveLength(1);
+      errors.mockRestore();
+    });
+
+    it('keeps the step through a save refused by validation, and the step Retry leaves the form Unsaved', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      failAfterSave = true;
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      await screen.findByText(FAILED);
+      await user.clear(await screen.findByLabelText(/^Title\b/));
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: /^Resolve/ })).toBeVisible()
+      );
+      expect(updates).toHaveLength(1);
+      expect(hasKeptAfterSave(toFormId('content/posts/hello.mdx'))).toBe(true);
+
+      goTo('breaking');
+      await waitFor(() =>
+        expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Breaking')
+      );
+      await waitFor(
+        () =>
+          expect(document.querySelectorAll('[data-slot=toast]')).toHaveLength(
+            0
+          ),
+        { timeout: 5000 }
+      );
+      goTo('hello');
+      await screen.findByText(FAILED, undefined, { timeout: 5000 });
+      failAfterSave = false;
+      await waitFor(() =>
+        expect(
+          document.querySelector('[data-sonner-toast][data-removed="true"]')
+        ).toBeNull()
+      );
+      await user.click(await screen.findByRole('button', { name: 'Retry' }));
+      await waitFor(() => expect(screen.queryByText(FAILED)).toBeNull());
+      expect(screen.queryByText(/Changes made while saving/)).toBeNull();
+      expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible();
       expect(updates).toHaveLength(1);
       errors.mockRestore();
     });
