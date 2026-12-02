@@ -115,9 +115,11 @@ const toastsClosing = (toastId: string) =>
   document.querySelector('[data-sonner-toast][data-removed="true"]') !== null;
 
 // The failures whose toast offers Retry of a kept step. A server warning keeps none.
-const retryableHookFailure = (cause: unknown) =>
-  cause instanceof AfterSaveHookError &&
-  !(cause instanceof AfterSaveHookWarning);
+const retryableHookFailure = (cause: unknown): boolean => {
+  if (cause instanceof AfterSaveHookWarning) return false;
+  if (cause instanceof AfterSaveHookError) return true;
+  return false;
+};
 
 /** Forgets when toasts last closed. For tests that share the module. */
 export const resetToastClocks = () => {
