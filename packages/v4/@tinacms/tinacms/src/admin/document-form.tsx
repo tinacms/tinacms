@@ -186,9 +186,10 @@ const isBranchGone = (save: { phase: string; reason?: string } | undefined) =>
   save?.phase === 'failed' && save.reason === 'branch-gone';
 
 // A Save kept focusable while disabled carries aria-disabled, which the Button's
-// own disabled look does not match. The focus ring must stay.
+// own disabled look does not match. It fades fill and label by colour, not by
+// opacity, so the focus ring keeps full strength.
 const HELD_DISABLED =
-  'aria-disabled:cursor-not-allowed aria-disabled:opacity-45';
+  'aria-disabled:cursor-not-allowed aria-disabled:bg-primary/45 aria-disabled:hover:bg-primary/45 aria-disabled:text-primary-foreground/70 aria-disabled:not-focus-visible:shadow-none';
 
 const DEFAULT_LABEL = 'Save';
 const SAVING_LABEL = 'Saving';
@@ -646,7 +647,6 @@ function SaveButton() {
       saveButton.current?.focus();
       setTimeout(() => saveButton.current?.focus());
     };
-    // A second press once the first save ended has nothing left to write.
     const started =
       formStatus(useFormStore.getState().forms[formId]) === 'dirty' && run();
     if (!started) {
@@ -664,7 +664,6 @@ function SaveButton() {
   }, [inFlight, formId]);
 
   const { blocked } = summary;
-  // A busy Save keeps its busy look, also during Save All.
   const enabled =
     busy || (!saveAllRunning && !newBranchElsewhere && (blocked || dirty));
   const press = useEffectEvent(() => {

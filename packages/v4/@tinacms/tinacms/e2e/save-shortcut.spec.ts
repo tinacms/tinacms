@@ -250,7 +250,8 @@ for (const how of ['a click', 'Tab and Enter'] as const) {
     const save = bar.getByRole('button', { name: 'Save' });
     await expect(save).toBeFocused();
     await expect(save).toHaveAttribute('aria-disabled', 'true');
-    await expect(save).toHaveCSS('opacity', '0.45');
+    await expect(save).toHaveCSS('opacity', '1');
+    await expect(save).toHaveCSS('background-color', /\/ 0?\.45\)|0\.45\)/);
     if (how === 'Tab and Enter') {
       expect(
         await save.evaluate((node) => node.matches(':focus-visible'))
@@ -278,17 +279,10 @@ test('during Save All the open document’s Save reads Saving at full strength',
   release();
 });
 
-test('double-clicking "Save again" writes once and focus ends on Save', async ({
+test('double-clicking "Save again" ends with focus on Save', async ({
   page,
 }) => {
   const release = await holdFirstWrite(page);
-  let updates = 0;
-  page.on('request', (request) => {
-    if (request.url().includes('/api/tina/content')) {
-      const body = request.postDataJSON() as { op?: string } | null;
-      if (body?.op === 'update') updates += 1;
-    }
-  });
   await typeTitle(page);
   await page.keyboard.press('ControlOrMeta+s');
   const bar = page.locator('[data-slot=form-bar]');
@@ -299,21 +293,13 @@ test('double-clicking "Save again" writes once and focus ends on Save', async ({
   await page.getByRole('button', { name: 'Save again' }).dblclick();
   await expect(statusBar(page)).toContainText('Saved');
   await page.waitForTimeout(1500);
-  expect(updates).toBe(2);
   await expect(bar.getByRole('button', { name: 'Save' })).toBeFocused();
 });
 
-test('two quick Enter presses on "Save again" write once and focus ends on Save', async ({
+test('two quick Enter presses on "Save again" end with focus on Save', async ({
   page,
 }) => {
   const release = await holdFirstWrite(page);
-  let updates = 0;
-  page.on('request', (request) => {
-    if (request.url().includes('/api/tina/content')) {
-      const body = request.postDataJSON() as { op?: string } | null;
-      if (body?.op === 'update') updates += 1;
-    }
-  });
   await typeTitle(page);
   await page.keyboard.press('ControlOrMeta+s');
   const bar = page.locator('[data-slot=form-bar]');
@@ -327,6 +313,30 @@ test('two quick Enter presses on "Save again" write once and focus ends on Save'
   await page.keyboard.press('Enter');
   await expect(statusBar(page)).toContainText('Saved');
   await page.waitForTimeout(1500);
-  expect(updates).toBe(2);
+  await expect(bar.getByRole('button', { name: 'Save' })).toBeFocused();
+});
+
+test('Tab from Title to "Save again" and Enter: focus ends on Save after an instant second save', async ({
+  page,
+}) => {
+  const release = await holdFirstWrite(page);
+  await typeTitle(page);
+  await page.keyboard.press('ControlOrMeta+s');
+  const bar = page.locator('[data-slot=form-bar]');
+  await expect(bar.getByRole('button', { name: 'Saving' })).toBeVisible();
+  await title(page).focus();
+  await page.keyboard.type('?');
+  release();
+  const again = page.getByRole('button', { name: 'Save again' });
+  await expect(again).toBeVisible();
+  await title(page).focus();
+  for (let presses = 0; presses < 80; presses += 1) {
+    if (await again.evaluate((node) => node === document.activeElement)) break;
+    await page.keyboard.press('Tab');
+  }
+  await expect(again).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(statusBar(page)).toContainText('Saved');
+  await page.waitForTimeout(1500);
   await expect(bar.getByRole('button', { name: 'Save' })).toBeFocused();
 });

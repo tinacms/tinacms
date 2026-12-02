@@ -317,13 +317,13 @@ export const useRereadDocument = (): ((
     const branch = currentBranchOf(runtime.store.getState());
     const queryKey = contentKeys.document(collection, path, branch);
     // A read already running would land after this one. It is left to end, not
-    // cancelled, because other callers (the preview) wait on it too. A paused
-    // read waits for the network, and so is not waited for. Any other read that
-    // lands before this one ends is newer, and stays.
+    // cancelled, because other callers (the preview) wait on it too. It is
+    // waited for unless it has paused for the network by then. Any other read
+    // that lands before this one ends is newer, and stays.
     const cache = queryClient.getQueryCache();
     const running = cache.find({ queryKey, exact: true });
     const older =
-      running?.state.fetchStatus === 'fetching' ? running.promise : undefined;
+      running?.state.fetchStatus === 'fetching' ? running : undefined;
     let landed = 0;
     const stop = cache.subscribe((event) => {
       if (
@@ -336,16 +336,15 @@ export const useRereadDocument = (): ((
     });
     try {
       const entry = await content.get(collection, path);
-      const olderLanded = older
-        ? await older.then(
-            () => true,
-            () => false
-          )
-        : false;
+      const olderLanded =
+        older && older.state.fetchStatus === 'fetching'
+          ? await older.promise.then(
+              () => true,
+              () => false
+            )
+          : false;
       if (landed > (olderLanded ? 1 : 0)) {
-        return (
-          queryClient.getQueryData<DocumentEntry | null>(queryKey) ?? entry
-        );
+        return queryClient.getQueryData<DocumentEntry | null>(queryKey) ?? null;
       }
       queryClient.setQueryData(queryKey, entry);
       return entry;
