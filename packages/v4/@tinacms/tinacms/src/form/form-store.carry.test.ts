@@ -257,6 +257,15 @@ describe('setBranch carry', () => {
     });
   });
 
+  it('offers a held live copy in the waiting list after the carry', () => {
+    const stop = editOnMain();
+    const live = readDraft(postA, undefined, 'main');
+    store.setState((state) => ({ held: { ...state.held, [postA]: true } }));
+    store.getState().setBranch('docs/a-edits', [postA]);
+    stop();
+    expect(store.getState().waiting[postA]).toContainEqual(live);
+  });
+
   it('resets every form when nothing is carried', () => {
     const stop = editOnMain();
     store.getState().setBranch('other');

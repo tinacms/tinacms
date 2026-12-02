@@ -58,7 +58,7 @@ export const toDocument = (values: FormValues): TinaDocument => ({ ...values });
 export type FormStatus = 'pristine' | 'dirty' | 'clean';
 
 /** One form's last save, written by `useFormSave` and read by the shell. */
-export type SaveFailureReason = 'conflict' | 'branch-gone';
+export type SaveFailureReason = 'conflict' | 'branch-gone' | 'after-save';
 
 export type SavePhase =
   | { readonly phase: 'saving'; readonly toNewBranch?: true }
@@ -712,7 +712,12 @@ export const useFormStore = create<FormStore>()(
               ? [
                   [
                     formId,
-                    readWaitingDrafts(formId, before.userId, branch),
+                    waitingOf(
+                      formId,
+                      before.userId,
+                      branch,
+                      before.held[formId] === true
+                    ),
                   ] as const,
                 ]
               : []

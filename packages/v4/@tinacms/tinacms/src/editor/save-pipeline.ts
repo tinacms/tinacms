@@ -112,17 +112,24 @@ const keptAfterSave = new Map<FormId, KeptAfterSave>();
 /** Forgets every kept `afterSave` step. For tests that share the module. */
 export const forgetKeptAfterSaves = () => keptAfterSave.clear();
 
+/** Whether a step is kept for the document on the branch the editor is on. */
+export const hasKeptAfterSave = (formId: FormId): boolean =>
+  keptAfterSave.get(formId)?.branch === useFormStore.getState().branch &&
+  keptAfterSave.has(formId);
+
+/** Forgets the kept step of one document. Discard calls it. */
+export const forgetKeptAfterSave = (formId: FormId) => {
+  keptAfterSave.delete(formId);
+};
+
 /**
  * Runs the kept `afterSave` step of a document again, and nothing else. Returns
- * nothing when no step is kept for the branch the editor is on.
+ * nothing when no step is kept for the branch the editor is on. A step kept for
+ * another branch stays, for when the editor is back on that branch.
  */
 export function retryAfterSave(formId: FormId): Promise<void> | undefined {
   const kept = keptAfterSave.get(formId);
-  if (!kept) return undefined;
-  if (kept.branch !== useFormStore.getState().branch) {
-    keptAfterSave.delete(formId);
-    return undefined;
-  }
+  if (!kept || kept.branch !== useFormStore.getState().branch) return undefined;
   return recordSavePhase(
     formId,
     async (report) => {
@@ -164,11 +171,21 @@ async function recordSavePhase(
       setSavePhase(formId, { phase: 'failed', message, reason: 'branch-gone' });
     } else if (cause instanceof ContentError && cause.code === 'conflict') {
       setSavePhase(formId, { phase: 'failed', message, reason: 'conflict' });
-    } else if (
-      cause instanceof AfterSaveHookError &&
-      leftChangesOut(formId, adopted)
-    ) {
-      setSavePhase(formId, { phase: 'failed', message, newer: true });
+    } else if (cause instanceof AfterSaveHookWarning) {
+      // The write landed and the provider's hook warned: the form is saved.
+      setSavePhase(
+        formId,
+        leftChangesOut(formId, adopted)
+          ? { phase: 'saved', newer: true }
+          : { phase: 'saved' }
+      );
+    } else if (cause instanceof AfterSaveHookError) {
+      setSavePhase(
+        formId,
+        leftChangesOut(formId, adopted)
+          ? { phase: 'failed', message, reason: 'after-save', newer: true }
+          : { phase: 'failed', message, reason: 'after-save' }
+      );
     } else {
       setSavePhase(formId, { phase: 'failed', message });
     }
@@ -380,6 +397,13 @@ export function saveDocument(
           adopted: adopted ?? undefined,
           run: finishAfterSave,
         });
+        const warned = saved ? (saved.hookWarnings ?? []) : [];
+        if (warned.length > 0) {
+          console.error(
+            '[tinacms] The write also reported afterSave warnings:',
+            warned
+          );
+        }
         throw cause;
       }
       const warnings = saved ? (saved.hookWarnings ?? []) : [];
