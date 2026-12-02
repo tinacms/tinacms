@@ -236,26 +236,43 @@ const levelContext = (
   return level;
 };
 
-// `ingestDocument` fills every field a compound value lacks. A file that
-// never wrote those fields must not gain them on Save, so parsed data keeps
-// only the keys the source held.
-const keepSourceKeys = (parsed: unknown, source: unknown): unknown => {
-  if (Array.isArray(parsed) && Array.isArray(source)) {
-    return parsed.map((item, index) => keepSourceKeys(item, source[index]));
+// A compound field's `parse` and `serialize` visit only the fields its schema
+// declares. A file that holds other keys keeps them, and one that never wrote
+// a declared field does not gain it. On `parse` the result has the source's
+// keys. On `serialize` a key the schema does not declare comes back from the
+// source, unless it was cleared (null).
+const alignToSource = (
+  converted: unknown,
+  source: unknown,
+  direction: 'parse' | 'serialize'
+): unknown => {
+  if (Array.isArray(converted) && Array.isArray(source)) {
+    return converted.map((item, index) =>
+      index < source.length
+        ? alignToSource(item, source[index], direction)
+        : item
+    );
   }
   if (
-    !isRecord(parsed) ||
+    !isRecord(converted) ||
     !isRecord(source) ||
-    isRichTextRoot(parsed) ||
+    isRichTextRoot(converted) ||
     isRichTextRoot(source)
   ) {
-    return parsed;
+    return converted;
   }
-  return Object.fromEntries(
-    Object.entries(parsed)
-      .filter(([key]) => key in source)
-      .map(([key, value]) => [key, keepSourceKeys(value, source[key])])
-  );
+  const aligned: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(converted)) {
+    if (direction === 'parse' && !(key in source)) continue;
+    aligned[key] =
+      key in source ? alignToSource(value, source[key], direction) : value;
+  }
+  for (const [key, value] of Object.entries(source)) {
+    if (!(key in aligned) && (direction === 'parse' || value != null)) {
+      aligned[key] = value;
+    }
+  }
+  return aligned;
 };
 
 const convertLevel = (
@@ -279,8 +296,7 @@ const convertLevel = (
     if (converted === undefined) {
       delete next[field.name];
     } else {
-      next[field.name] =
-        direction === 'parse' ? keepSourceKeys(converted, value) : converted;
+      next[field.name] = alignToSource(converted, value, direction);
     }
   }
   return next;

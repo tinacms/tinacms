@@ -648,3 +648,44 @@ describe('field values inside an embed level', () => {
     );
   });
 });
+
+describe('keys an embed level does not declare', () => {
+  const field = t.richText({
+    name: 'body',
+    templates: [
+      {
+        name: 'Stat',
+        label: 'Stat',
+        key: 'stat',
+        fields: [
+          t.object({
+            name: 'meta',
+            label: 'Meta',
+            fields: [t.number({ name: 'n', label: 'N' })],
+          }),
+        ],
+      },
+    ],
+  });
+
+  it('writes an object with an undeclared key back unchanged', () => {
+    const source = '<Stat meta={{ n: 3, extra: 1 }} />\n';
+    const value = splitAnchors(mdxCodec.parse(source, field), field, context);
+    expect(serializeRichText(value, mdxCodec, field, context)).toBe(source);
+  });
+
+  it('still drops a declared number that was cleared', () => {
+    const value = splitAnchors(
+      mdxCodec.parse('<Stat meta={{ n: 3, extra: 1 }} />\n', field),
+      field,
+      context
+    );
+    const cleared = {
+      ...value,
+      'anchor-0': { meta: { n: null, extra: 1 } },
+    };
+    expect(serializeRichText(cleared, mdxCodec, field, context)).toBe(
+      '<Stat meta={{ extra: 1 }} />\n'
+    );
+  });
+});
