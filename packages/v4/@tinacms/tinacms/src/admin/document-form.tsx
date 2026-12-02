@@ -104,8 +104,20 @@ const TOAST_REMOUNT_GRACE_MS = 400;
 const TOAST_CLOSED_BY_MS = TOAST_REMOUNT_GRACE_MS + 300;
 const ownerLeftAt = new Map<string, number>();
 // When a toast was last closed for want of an owner. Sonner needs a moment before it shows that id again.
-const SONNER_EXIT_MS = 300;
+const SONNER_SETTLE_MS = 100;
+const TOAST_HOLD_STEP_MS = 50;
+const TOAST_HOLD_MAX_MS = 3000;
 const closedAt = new Map<string, number>();
+
+// A toast under this id was just closed, or Sonner still draws one leaving.
+const toastsClosing = (toastId: string) =>
+  Date.now() - (closedAt.get(toastId) ?? 0) < SONNER_SETTLE_MS ||
+  document.querySelector('[data-sonner-toast][data-removed="true"]') !== null;
+
+// The failures whose toast offers Retry of a kept step. A server warning keeps none.
+const retryableHookFailure = (cause: unknown) =>
+  cause instanceof AfterSaveHookError &&
+  !(cause instanceof AfterSaveHookWarning);
 
 /** Forgets when toasts last closed. For tests that share the module. */
 export const resetToastClocks = () => {
@@ -449,16 +461,21 @@ function SaveButton() {
     unofferKeptAfterSave(formId);
   };
 
-  const showFailure = (cause: unknown, log = true) => {
+  const showFailure = (cause: unknown, log = true, waited = 0) => {
     // The raw reason is for the console. The editor reads fixed words.
     if (log) console.error('[tinacms] Save failed:', cause);
-    if (cause instanceof AfterSaveHookError) markKeptAfterSaveOffered(formId);
-    // Sonner drops a toast shown while an earlier one under its id still closes.
-    const closing =
-      (closedAt.get(failedToastId) ?? 0) + SONNER_EXIT_MS - Date.now();
-    if (closing > 0 && cause instanceof AfterSaveHookError) {
-      setTimeout(() => showFailure(cause, false), closing);
-      return;
+    if (retryableHookFailure(cause)) {
+      // The step is gone once a Retry, Discard or full save ended it.
+      if (!hasKeptAfterSave(formId)) return;
+      markKeptAfterSaveOffered(formId);
+      // Sonner drops a toast shown while an earlier one under its id still closes.
+      if (toastsClosing(failedToastId) && waited < TOAST_HOLD_MAX_MS) {
+        setTimeout(
+          () => showFailure(cause, false, waited + TOAST_HOLD_STEP_MS),
+          TOAST_HOLD_STEP_MS
+        );
+        return;
+      }
     }
     if (isBranchGoneError(cause)) goneToasts.add(failedToastId);
     else goneToasts.delete(failedToastId);
