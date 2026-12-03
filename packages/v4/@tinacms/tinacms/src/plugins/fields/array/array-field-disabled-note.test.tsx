@@ -9,6 +9,7 @@ import { LabelledFields } from '../../../test/labelled-fields';
 import objectFieldPlugin from '../object/object-field.plugin';
 import stringFieldPlugin from '../string/string-field.plugin';
 import arrayFieldPlugin from './array-field.plugin';
+import { ArrayDrillInView } from './array-field.view';
 
 const NOTE = "Can't be edited in an embed: Notes can't be saved here";
 
@@ -78,5 +79,22 @@ describe('a disabled list with a note', () => {
     expect(
       await screen.findByRole('group', { name: 'Notes' })
     ).toHaveAccessibleDescription(NOTE);
+  });
+
+  it('describes the drill-in card by its help and the note', () => {
+    render(
+      <ArrayDrillInView
+        label='Notes'
+        count={0}
+        disabled
+        help='Short remarks'
+        helpId='notes-help'
+        note={NOTE}
+        noteId='notes-note'
+      />
+    );
+    expect(
+      screen.getByRole('button', { name: /Notes/ })
+    ).toHaveAccessibleDescription(`Short remarks ${NOTE}`);
   });
 });

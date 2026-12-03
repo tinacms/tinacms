@@ -513,6 +513,9 @@ export function ArrayDrillInView({
   active,
   onDrillIn,
 }: ArrayDrillInViewProps) {
+  const describedBy = [help ? helpId : undefined, note ? noteId : undefined]
+    .filter((id) => id !== undefined)
+    .join(' ');
   return (
     <FieldWrapper
       errors={errors}
@@ -530,6 +533,7 @@ export function ArrayDrillInView({
         summary={countWords(count)}
         invalidCount={invalidCount}
         disabled={disabled}
+        aria-describedby={describedBy || undefined}
         onOpen={onDrillIn ?? (() => {})}
       />
     </FieldWrapper>
