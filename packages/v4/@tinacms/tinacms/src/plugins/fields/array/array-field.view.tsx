@@ -74,7 +74,15 @@ export interface ArrayItemView {
 export interface ArrayFieldViewProps
   extends Pick<
     FieldWrapperProps,
-    'label' | 'labelId' | 'required' | 'errors' | 'warnings' | 'help' | 'helpId'
+    | 'label'
+    | 'labelId'
+    | 'required'
+    | 'errors'
+    | 'warnings'
+    | 'note'
+    | 'noteId'
+    | 'help'
+    | 'helpId'
   > {
   items: ArrayItemView[];
   /** The grey words on a card with nothing to show. */
@@ -334,6 +342,8 @@ export function ArrayFieldView({
   help,
   helpId,
   warnings,
+  note,
+  noteId,
   items,
   itemPlaceholder = 'Empty item',
   disabled,
@@ -402,6 +412,8 @@ export function ArrayFieldView({
       required={required}
       errors={errors}
       warnings={warnings}
+      note={note}
+      noteId={noteId}
       help={help}
       helpId={helpId}
       disabled={disabled}
@@ -456,7 +468,15 @@ export function ArrayFieldView({
 export interface ArrayDrillInViewProps
   extends Pick<
     FieldWrapperProps,
-    'label' | 'labelId' | 'required' | 'errors' | 'warnings' | 'help' | 'helpId'
+    | 'label'
+    | 'labelId'
+    | 'required'
+    | 'errors'
+    | 'warnings'
+    | 'note'
+    | 'noteId'
+    | 'help'
+    | 'helpId'
   > {
   /** The field name. It names the card when `label` is not text. */
   name?: string;
@@ -484,6 +504,8 @@ export function ArrayDrillInView({
   help,
   helpId,
   warnings,
+  note,
+  noteId,
   count,
   invalidCount,
   disabled,
@@ -495,6 +517,8 @@ export function ArrayDrillInView({
     <FieldWrapper
       errors={errors}
       warnings={warnings}
+      note={note}
+      noteId={noteId}
       help={help}
       helpId={helpId}
     >

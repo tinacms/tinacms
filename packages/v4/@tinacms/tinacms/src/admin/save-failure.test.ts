@@ -19,6 +19,8 @@ describe('saveFailureWords', () => {
       new RichTextSerializeError(new UnwritableListError('Cta', 'Notes'))
     );
     expect(words.title).toContain('Notes in Cta');
+    expect(words.text).toContain('Remove the embed');
+    expect(words.text).not.toContain('Clear it');
     expect(words.retry).toBe(false);
   });
 });

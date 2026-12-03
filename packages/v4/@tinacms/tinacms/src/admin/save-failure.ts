@@ -59,7 +59,7 @@ export function saveFailureWords(
     return {
       ...failure(
         `${cause.cause.field} in ${cause.cause.embed} can't be saved.`,
-        "That list can't be written in an embed. Clear it, then save again. Your edits are kept.",
+        "That list can't be written in an embed. Remove the embed, then save again. Your edits are kept.",
         false,
         'Dismiss'
       ),

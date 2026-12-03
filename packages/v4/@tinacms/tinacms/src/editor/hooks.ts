@@ -384,7 +384,15 @@ export function useFieldFrame({
   warnings,
 }: FieldFrameOptions = {}): Pick<
   FieldWrapperProps,
-  'label' | 'htmlFor' | 'labelId' | 'required' | 'errors' | 'help' | 'helpId'
+  | 'label'
+  | 'htmlFor'
+  | 'labelId'
+  | 'required'
+  | 'errors'
+  | 'help'
+  | 'helpId'
+  | 'note'
+  | 'noteId'
 > & {
   warnings: string[];
   disabled: boolean;
@@ -419,10 +427,9 @@ export function useFieldFrame({
     labelId: `${address}-label`,
     required: hasValidator(node, 'required'),
     errors: [...shown],
-    warnings: [
-      ...(warnings ?? []),
-      ...(node.disabledNote ? [node.disabledNote] : []),
-    ],
+    warnings: [...(warnings ?? [])],
+    note: node.disabledNote,
+    noteId: node.disabledNote ? `${address}-note` : undefined,
     help: node.description,
     helpId: node.description ? `${address}-help` : undefined,
     disabled: lock.disabled,
