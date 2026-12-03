@@ -585,8 +585,8 @@ function SaveButton() {
   const settleConflict = async (cause: unknown): Promise<boolean> => {
     if (!isConflictError(cause) || !scope) return false;
     const taken = await takeSavedVersion(scope);
-    if (taken) closeFailureToast();
-    return taken;
+    if (taken === true) closeFailureToast();
+    return taken !== false;
   };
 
   const isBlockingFailure = (cause: unknown): boolean => {

@@ -132,7 +132,7 @@ function useSaveAllRun(): () => Promise<string> {
   const settleConflict = async (
     formId: FormId,
     collection: CollectionSchema
-  ): Promise<boolean> => {
+  ): Promise<boolean | 'dropped'> => {
     const store = useFormStore.getState();
     store.setSavePending(formId, true);
     try {
@@ -201,10 +201,11 @@ function useSaveAllRun(): () => Promise<string> {
           dismissSaveFailedToast(formId);
           continue;
         } catch (cause) {
-          if (
-            isConflictError(cause) &&
-            (await settleConflict(formId, collection))
-          ) {
+          const settled = isConflictError(cause)
+            ? await settleConflict(formId, collection)
+            : false;
+          if (settled === 'dropped') continue;
+          if (settled) {
             record(formId, {
               status: 'not-saved',
               words: saveFailureWords(cause).title,
