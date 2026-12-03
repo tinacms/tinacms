@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { DocumentForm } from '../../../admin/document-form';
 import { asResolvedConfig } from '../../../config';
 import type { ContentProvider } from '../../../core/content/contract';
+import { toFieldAddress } from '../../../core/field/address';
 import { resolveFieldPlugins } from '../../../core/field/registry';
 import {
   ABSENT_OBJECT_KEY,
@@ -204,7 +205,10 @@ describe('AC1: removing a list item with a populated object never leaks into the
                 t.select({
                   name: 'category',
                   label: 'Category',
-                  options: ['news', 'docs'],
+                  options: [
+                    { label: 'News', value: 'news' },
+                    { label: 'Docs', value: 'docs' },
+                  ],
                 }),
                 t.datetime({ name: 'publishedAt', label: 'Published At' }),
                 t.image({ name: 'cover', label: 'Cover' }),
@@ -1012,7 +1016,10 @@ describe('AC16: post-save drill-in stability and in-flight edit dirty tracking',
             t.select({
               name: 'tier',
               label: 'Tier',
-              options: ['free', 'pro'],
+              options: [
+                { label: 'Free', value: 'free' },
+                { label: 'Pro', value: 'pro' },
+              ],
             }),
           ],
         }),
@@ -1076,7 +1083,10 @@ describe('AC16: post-save drill-in stability and in-flight edit dirty tracking',
             t.select({
               name: 'tier',
               label: 'Tier',
-              options: ['free', 'pro'],
+              options: [
+                { label: 'Free', value: 'free' },
+                { label: 'Pro', value: 'pro' },
+              ],
             }),
           ],
         }),
@@ -1328,7 +1338,7 @@ describe('AC16: post-save drill-in stability and in-flight edit dirty tracking',
       expect(
         useFormStore.getState().forms[
           toFormId('content/pages/ac16-server-mod.mdx')
-        ]?.values.seo
+        ]?.values[toFieldAddress('seo')]
       ).toEqual({
         title: 'Hello',
         description: 'Auto',
@@ -1394,7 +1404,7 @@ describe('AC16: post-save drill-in stability and in-flight edit dirty tracking',
 
     await waitFor(() => {
       const form = useFormStore.getState().forms[toFormId(path)];
-      expect(form?.values.seo).toEqual({
+      expect(form?.values[toFieldAddress('seo')]).toEqual({
         title: 'Hello',
         description: '',
         noIndex: false,
@@ -1406,7 +1416,7 @@ describe('AC16: post-save drill-in stability and in-flight edit dirty tracking',
   it('handles custom plugins with defaultValue and detects server-created objects from untouched-absent', async () => {
     const customPlugin = definePlugin({
       name: 'test:field:customDefault',
-      provides: ['field:customDefault'],
+      provides: ['field'],
       field: { type: 'customDefault', contractVersion: 1 },
       client: async () => ({
         default: {
@@ -1717,10 +1727,12 @@ describe('Post-save clearing of nullable subfields', () => {
       const storedValues =
         useFormStore.getState().forms[toFormId(path)]?.values;
       // Persisted `seo` lost its sentinel in store even though cleared in-flight
-      expect(storedValues?.seo).toEqual({ views: null });
+      expect(storedValues?.[toFieldAddress('seo')]).toEqual({ views: null });
       // Unsaved `extra` kept its sentinel in store
       expect(
-        (storedValues?.extra as Record<string, unknown>)?.[ABSENT_OBJECT_KEY]
+        (storedValues?.[toFieldAddress('extra')] as Record<string, unknown>)?.[
+          ABSENT_OBJECT_KEY
+        ]
       ).toBe(true);
     });
 
