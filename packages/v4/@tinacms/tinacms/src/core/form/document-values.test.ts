@@ -98,4 +98,32 @@ describe('the document the preview reads', () => {
     );
     expect(posted).not.toContain('anchor');
   });
+
+  it('converts the rich-text items of a list whose `of` is a plain rich-text object', async () => {
+    const listFields = [
+      t.array({
+        name: 'notes',
+        label: 'Notes',
+        of: { type: 'rich-text', name: 'note', label: 'Note' },
+      }),
+    ];
+    const registry = await resolveFieldPlugins([
+      stringFieldPlugin,
+      arrayFieldPlugin,
+      richTextFieldPlugin,
+    ]);
+    const context = { registry, documentPath: 'a.mdx' };
+    const values = ingestDocument(
+      { notes: ['![A cat](/cat.png "Sleepy")\n'] },
+      listFields,
+      context
+    );
+    const posted = JSON.stringify(
+      documentValuesOf(values, listFields, context)
+    );
+    expect(posted).toContain(
+      '"url":"/cat.png","caption":"Sleepy","alt":"A cat"'
+    );
+    expect(posted).not.toContain('anchor');
+  });
 });

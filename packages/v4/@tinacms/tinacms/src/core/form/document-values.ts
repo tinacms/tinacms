@@ -17,7 +17,10 @@ const valueOf = (
   if (Array.isArray(value)) {
     return value.map((item, index) => {
       const entry = nested.find((candidate) => candidate.index === index);
-      return entry && 'fields' in entry ? mapNested(item, entry.fields) : item;
+      if (!entry) return item;
+      return 'fields' in entry
+        ? mapNested(item, entry.fields)
+        : valueOf(entry.field, item, context);
     });
   }
   const [entry] = nested;

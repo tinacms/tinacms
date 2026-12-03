@@ -13,7 +13,11 @@ import {
   withoutCarriedData,
 } from '@tinacms/rich-text';
 import type { FieldTransformContext } from '../../../core/field/contract';
-import { fieldsetOf, nestedValuesOf } from '../../../core/schema/children';
+import {
+  fieldsetOf,
+  nestedValuesOf,
+  scalarItemOf,
+} from '../../../core/schema/children';
 import type { FieldSchema, TemplateSchema } from '../../../core/schema/types';
 import { isRecord } from '../../../utils/is-record';
 import { ARRAY_FIELD_TYPE } from '../array/array-field.schema';
@@ -275,6 +279,28 @@ const alignToSource = (
   return aligned;
 };
 
+// A cleared item of a list (null) has no source text, so a write leaves it
+// out and keeps the other items.
+const withoutClearedItems = (node: FieldSchema, value: unknown): unknown => {
+  if (Array.isArray(value)) {
+    if (scalarItemOf(node)) return value.filter((item) => item != null);
+    return value.map((item) => withoutClearedItemsIn(node, item));
+  }
+  return withoutClearedItemsIn(node, value);
+};
+
+const withoutClearedItemsIn = (node: FieldSchema, item: unknown): unknown => {
+  const fields = fieldsetOf(node, item);
+  if (!fields || !isRecord(item)) return item;
+  const next: Record<string, unknown> = { ...item };
+  for (const field of fields) {
+    if (field.name in item) {
+      next[field.name] = withoutClearedItems(field, item[field.name]);
+    }
+  }
+  return next;
+};
+
 const convertLevel = (
   fields: readonly FieldSchema[],
   data: AnchorData,
@@ -284,12 +310,15 @@ const convertLevel = (
   const level = levelContext(context);
   const next: AnchorData = { ...data };
   for (const field of fields) {
-    const value = data[field.name];
+    const raw = data[field.name];
+    const value =
+      direction === 'serialize' ? withoutClearedItems(field, raw) : raw;
     if (value === undefined) continue;
     if (value === null && direction === 'serialize') {
       delete next[field.name];
       continue;
     }
+    next[field.name] = value;
     const convert = level.registry.get(field.type)?.[direction];
     if (!convert) continue;
     const converted = convert(value, field, level);

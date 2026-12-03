@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { t } from '../../../index';
+import { isRecord } from '../../../utils/is-record';
+import { resolveFieldPlugins } from '../../../core/field/registry';
+import { corePlugins } from '../index';
+import { splitAnchors } from './anchors';
 import { mdxCodec } from './mdx.codec';
+import { serializeRichText } from './rich-text-codecs';
+
+const context = { registry: await resolveFieldPlugins(corePlugins) };
 
 const options = [{ value: 'info' }, { value: 'warn' }];
 
@@ -41,5 +48,24 @@ describe('an embed holding a select', () => {
     const value = mdxCodec.parse(source, body);
     expect(JSON.stringify(value)).toContain('"tone":"warn"');
     expect(mdxCodec.serialize(value, body)).toBe(source);
+  });
+
+  it('leaves out a cleared item of a list of selects and keeps the others, at the top and inside an object and list item', () => {
+    const value = splitAnchors(
+      mdxCodec.parse(
+        '<Callout tones={["info", "warn", "info"]} meta={{ level: "info" }} rows={[{ kind: "warn" }]} />\n',
+        body
+      ),
+      body,
+      context
+    );
+    const entry = value['anchor-0'];
+    if (!isRecord(entry) || !Array.isArray(entry.tones)) {
+      throw new Error('expected an embed with a list of tones');
+    }
+    entry.tones[1] = null;
+    expect(serializeRichText(value, mdxCodec, body, context)).toBe(
+      '<Callout tones={["info", "info"]} meta={{ level: "info" }} rows={[{ kind: "warn" }]} />\n'
+    );
   });
 });
