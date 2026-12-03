@@ -30,6 +30,7 @@ const files = new Map<string, DocumentEntry>();
 const create = vi.fn<NonNullable<ContentProvider['create']>>();
 const update = vi.fn<ContentProvider['update']>();
 let templateSaves = true;
+let getGate: Promise<void> | null = null;
 
 const contentPlugin = definePlugin({
   name: 'test:content',
@@ -43,8 +44,10 @@ const contentPlugin = definePlugin({
               ({ document: _document, ...summary }) => summary
             )
           ),
-        get: async (_collection: string, path: string) =>
-          files.get(path) ?? null,
+        get: async (_collection: string, path: string) => {
+          await getGate;
+          return files.get(path) ?? null;
+        },
         update,
         create,
         ...(templateSaves ? { templateSaves: true as const } : {}),
@@ -120,6 +123,7 @@ const documentStatus = (): HTMLElement => {
 beforeEach(() => {
   files.clear();
   templateSaves = true;
+  getGate = null;
   create.mockReset();
   update.mockReset();
   create.mockImplementation(async (_collection, path, value) => {
@@ -203,6 +207,39 @@ describe('New document in a collection with fields', () => {
     );
     expect(box).toHaveValue('taken');
     expect(readDraft(toFormId('content/posts/taken.mdx'))).toBeUndefined();
+  });
+});
+
+describe('closing the New document dialog while it creates', () => {
+  it('opens no draft when the dialog is dismissed before the check ends', async () => {
+    const user = userEvent.setup();
+    let release: () => void = () => {};
+    renderAdmin('#/collections/post?max');
+    await screen.findByText(/No documents in Posts yet\./);
+    await user.click(screen.getByRole('button', { name: 'New document' }));
+    const dialog = await screen.findByRole('dialog', {
+      name: 'New document in Posts',
+    });
+    await user.type(
+      within(dialog).getByRole('textbox', { name: 'File name' }),
+      'late'
+    );
+    getGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Create document' })
+    );
+    expect(
+      within(dialog).getByRole('button', { name: 'Cancel' })
+    ).toBeDisabled();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    release();
+    await waitFor(() =>
+      expect(readDraft(toFormId('content/posts/late.mdx'))).toBeDefined()
+    );
+    expect(window.location.hash).toBe('#/collections/post?max');
   });
 });
 
@@ -317,6 +354,60 @@ describe('a document of a collection with templates', () => {
       'This document does not name a template of Pages. Set _template to one of: article (Article), event.'
     );
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  });
+
+  it('names a template the collection does not have', async () => {
+    files.set('content/pages/old.mdx', {
+      path: 'content/pages/old.mdx',
+      document: { _template: 'legacyPromo', venue: 'x' },
+    });
+    renderAdmin(open('content/pages/old.mdx'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'This document names the template legacyPromo, which Pages does not have. Set _template to one of: article (Article), event.'
+    );
+  });
+
+  it('offers Discard for an unsaved document where the provider cannot save templates', async () => {
+    templateSaves = false;
+    const user = userEvent.setup();
+    const id = toFormId('content/pages/new.mdx');
+    useFormStore
+      .getState()
+      .storeNewDocumentDraft(id, { _template: 'event', venue: 'x' });
+    renderAdmin(open('content/pages/new.mdx'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Documents that use a template can’t be edited here yet.'
+    );
+    await user.click(screen.getByRole('button', { name: 'Discard' }));
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', {
+        name: 'Discard',
+      })
+    );
+    await waitFor(() => expect(readDraft(id)).toBeUndefined());
+  });
+
+  it('lists a draft whose template is gone as failed when Save all runs', async () => {
+    const user = userEvent.setup();
+    useFormStore
+      .getState()
+      .storeNewDocumentDraft(toFormId('content/pages/ghost.mdx'), {
+        _template: 'retired',
+        headline: 'x',
+      });
+    renderAdmin(open('content/pages/ghost.mdx'));
+    await screen.findByRole('alert');
+    await user.click(await screen.findByRole('button', { name: 'Save all' }));
+    await user.click(
+      await screen.findByRole('button', { name: 'Save results' })
+    );
+    expect(await screen.findByText(/Failed/)).toBeVisible();
+    expect(
+      await screen.findByText(
+        /This document uses a template that Pages no longer has\./
+      )
+    ).toBeVisible();
+    expect(create).not.toHaveBeenCalled();
   });
 
   it('shows the not-yet notice where the provider cannot save templates', async () => {

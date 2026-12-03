@@ -926,6 +926,7 @@ function DocumentNoticeView({ notice }: { notice: DocumentNotice }) {
   const discardButton = useRef<HTMLButtonElement>(null);
   const { collection } = notice;
   const label = collection.label ?? collection.name;
+  const discard = 'discard' in notice ? notice.discard : undefined;
   return (
     <div role='alert' className='m-4 flex flex-col items-start gap-3 text-sm'>
       {notice.kind === 'unsupported' ? (
@@ -935,8 +936,15 @@ function DocumentNoticeView({ notice }: { notice: DocumentNotice }) {
       ) : null}
       {notice.kind === 'unknown-template' ? (
         <p className='m-0'>
-          This document does not name a template of {label}. Set{' '}
-          <code>_template</code> to one of:{' '}
+          {notice.template === undefined ? (
+            <>This document does not name a template of {label}.</>
+          ) : (
+            <>
+              This document names the template <code>{notice.template}</code>,
+              which {label} does not have.
+            </>
+          )}{' '}
+          Set <code>_template</code> to one of:{' '}
           {(collection.templates ?? []).map((template, index) => (
             <Fragment key={template.name}>
               {index > 0 ? ', ' : null}
@@ -948,17 +956,19 @@ function DocumentNoticeView({ notice }: { notice: DocumentNotice }) {
         </p>
       ) : null}
       {notice.kind === 'vanished-template' ? (
+        notice.template === '' ? (
+          <p className='m-0'>
+            This unsaved document names no template of {label}.
+          </p>
+        ) : (
+          <p className='m-0'>
+            This unsaved document uses the template{' '}
+            <code>{notice.template}</code>, which {label} no longer has.
+          </p>
+        )
+      ) : null}
+      {discard ? (
         <>
-          {notice.template === '' ? (
-            <p className='m-0'>
-              This unsaved document names no template of {label}.
-            </p>
-          ) : (
-            <p className='m-0'>
-              This unsaved document uses the template{' '}
-              <code>{notice.template}</code>, which {label} no longer has.
-            </p>
-          )}
           <Button
             ref={discardButton}
             variant='destructive'
@@ -969,7 +979,7 @@ function DocumentNoticeView({ notice }: { notice: DocumentNotice }) {
           <DiscardConfirm
             open={confirming}
             onOpenChange={setConfirming}
-            onConfirm={notice.discard}
+            onConfirm={discard}
             returnFocusTo={discardButton}
             isNewDocument
             title='Discard this unsaved document?'

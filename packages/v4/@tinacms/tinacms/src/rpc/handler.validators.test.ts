@@ -85,6 +85,16 @@ const recordingHooks = defineHooksPlugin('test:hooks', [
   }),
 ]);
 
+const templateAddingHooks = defineHooksPlugin('test:template-hooks', [
+  defineHook('add-template', {
+    server: async () => ({
+      default: defineServerHook(() => ({
+        beforeSave: (document) => ({ ...document, _template: 'sneaky' }),
+      })),
+    }),
+  }),
+]);
+
 const setup = (
   collection: Partial<CollectionBase> & { fields: FieldSchema[] },
   extra: ReturnType<typeof definePlugin>[] = [],
@@ -132,6 +142,18 @@ afterEach(() => {
 });
 
 describe('the Backend runs validators before a save', () => {
+  it('drops a _template that a beforeSave hook adds to a fields collection', async () => {
+    const { save, update } = setup(
+      {
+        fields: [field('string', 'title')],
+        hooks: [{ name: 'add-template' }],
+      },
+      [templateAddingHooks]
+    );
+    expect((await save({ title: 'Hi' })).status).toBe(200);
+    expect(update.mock.calls[0][0].value).toEqual({ title: 'Hi' });
+  });
+
   it('runs the validators before the server hooks, and the hook sees a valid document only', async () => {
     const { save, update } = setup(
       {

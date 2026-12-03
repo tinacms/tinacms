@@ -120,17 +120,12 @@ export interface CollectionBase {
   hidden?: boolean;
 }
 
-/** A collection holds one fieldset (`fields`) or several named ones (`templates`), as in v3. */
 export type CollectionSchema = CollectionBase &
   (
     | { fields: FieldSchema[]; templates?: undefined }
     | { templates: TemplateSchema[]; fields?: undefined }
   );
 
-/**
- * The fields one document uses: the collection's own, or the named template's.
- * A `CollectionSchema` with `fields` is assignable to it.
- */
 export type DocumentShape = CollectionBase & {
   fields: FieldSchema[];
   template?: string;

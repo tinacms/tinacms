@@ -124,7 +124,7 @@ const failureOf = (
   if (cause instanceof ContentError) {
     const stop = STOPPING_CODES.includes(cause.code);
     const words =
-      cause.code === 'not-found'
+      cause.code === 'not-found' || cause.code === 'invalid-template'
         ? cause.message
         : saveFailureWords(cause).title;
     return { result: { status: 'failed', words }, stop };

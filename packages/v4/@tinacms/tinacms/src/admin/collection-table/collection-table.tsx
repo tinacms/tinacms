@@ -406,6 +406,7 @@ function CollectionTableBody({
 
   const deleted = useRef(false);
   const created = useRef(false);
+  const dismissed = useRef(false);
   const headerRef = useRef<HTMLDivElement>(null);
   const newButton = useRef<HTMLButtonElement>(null);
 
@@ -435,10 +436,13 @@ function CollectionTableBody({
   const open = (pending: Pending) => {
     renamed.current = null;
     created.current = false;
+    dismissed.current = false;
     setDialog({ pending, open: true });
   };
-  const close = () =>
+  const close = () => {
+    dismissed.current = true;
     setDialog((current) => (current ? { ...current, open: false } : null));
+  };
 
   const headingTarget = (): HTMLElement | null => {
     const heading =
@@ -973,6 +977,7 @@ function CollectionTableBody({
               .filter((part) => part !== '')
               .join('/');
             await actions.createDocument(path, template);
+            if (dismissed.current) return;
             created.current = true;
             openDocument(path);
           }}

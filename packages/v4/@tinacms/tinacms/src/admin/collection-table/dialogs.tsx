@@ -62,6 +62,13 @@ interface Refusal {
   blockedBy: DocumentReferrer[];
 }
 
+const isNameRefusal = (cause: unknown): boolean => {
+  if (cause instanceof ContentError) {
+    return cause.code === 'name-taken' || cause.code === 'invalid-path';
+  }
+  return false;
+};
+
 const refusalOf = (cause: unknown): Refusal => {
   if (cause instanceof UnsavedReferrersError) {
     return {
@@ -187,7 +194,8 @@ function NameForm({
       await onSubmit(name, template ?? undefined);
       onClose();
     } catch (cause) {
-      if (submittedAt !== edits.current) {
+      const nameChanged = submittedAt !== edits.current;
+      if (nameChanged && isNameRefusal(cause)) {
         setBusy(false);
         return;
       }
@@ -220,7 +228,6 @@ function NameForm({
             }))}
             value={template}
             onValueChange={(next) => {
-              edits.current += 1;
               setTemplate(next);
               setTemplateMessage(null);
             }}
@@ -290,7 +297,9 @@ function NameForm({
         )}
       </div>
       <DialogFooter>
-        <DialogClose render={<Button variant='ghost' />}>Cancel</DialogClose>
+        <DialogClose render={<Button variant='ghost' disabled={busy} />}>
+          Cancel
+        </DialogClose>
         <Button variant='primary' type='submit' busy={busy}>
           {confirmLabel}
         </Button>

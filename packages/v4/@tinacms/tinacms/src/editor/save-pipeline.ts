@@ -137,7 +137,7 @@ const pinTemplate = (document: TinaDocument, shape: DocumentShape) => {
 };
 
 /** The shape the document's own `_template` names. A vanished template refuses the save. */
-export const shapeOfValues = (
+const shapeOfValues = (
   collection: CollectionSchema,
   values: TinaDocument
 ): DocumentShape => {

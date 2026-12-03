@@ -29,6 +29,7 @@ export const CONTENT_ERROR_MESSAGES = {
   validation: 'Some fields are not valid. Fix them and try again.',
   network: "Can't reach the content server. Check your connection.",
   'backend-failure': 'Something went wrong. Please try again.',
+  'draft-not-stored': 'This browser cannot keep the new document.',
   'hook-rejected': 'A save hook rejected this save.',
   'server-route-missing':
     "This collection runs checks on the site's server, so it needs the site's server route.",
@@ -40,7 +41,7 @@ export const CONTENT_ERROR_MESSAGES = {
     'This folder holds files that this collection does not manage, so it cannot be renamed or deleted here.',
 } satisfies Record<string, string>;
 
-// The refusals whose message the server writes for the editor. `invalid-template` falls back to a stock message.
+// The refusals whose message the server writes for the editor.
 export const CONTENT_REFUSALS = {
   hookRejected: 'hook-rejected',
   writeRefused: 'write-refused',

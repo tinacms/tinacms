@@ -188,9 +188,10 @@ export const createServerSave =
           scope
         )
       : save.value;
-    const value =
-      shape?.template === undefined
-        ? hooked
+    const value = !shape
+      ? hooked
+      : shape.template === undefined
+        ? omitTemplate(hooked)
         : { [TEMPLATE_KEY]: shape.template, ...omitTemplate(hooked) };
     const written = documentEntrySchema.parse(
       await write({

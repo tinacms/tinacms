@@ -159,7 +159,6 @@ const userMay = (auth: AuthSlice | null, permission: string): boolean => {
 
 export interface CollectionCapabilities {
   canCreateFolder: boolean;
-  /** The provider's `create`, the permission and `canCreate`. */
   canCreateDocument: boolean;
   canRename: boolean;
   canDuplicate: boolean;
@@ -189,12 +188,14 @@ export const useCollectionCapabilities = (
 ): CollectionCapabilities => {
   const content: ContentProvider = useContentSlice();
   const auth = useOptionalAuthSlice();
-  const switches = useCollectionSchema(collection)?.allowedActions;
+  const schema = useCollectionSchema(collection);
+  const switches = schema?.allowedActions;
   const may = (permission: string) => userMay(auth, permission);
   const mayCreateDocument =
     content.create !== undefined &&
     may(CONTENT_CREATE_PERMISSION) &&
-    switches?.canCreate !== false;
+    switches?.canCreate !== false &&
+    (schema?.templates === undefined || content.templateSaves === true);
   return {
     canCreateFolder:
       content.createFolder !== undefined &&
@@ -307,15 +308,9 @@ export interface CollectionActions {
    * Nothing is written to the provider. The caller opens the document route.
    */
   duplicateDocument(from: string, to: string): Promise<void>;
-  /**
-   * Stores a new-document draft at `path`, seeded with the field defaults of the collection, or
-   * of `template` in a collection with templates. Nothing is written to the provider. The caller
-   * opens the document route.
-   */
   createDocument(path: string, template?: string): Promise<void>;
 }
 
-/** The extension of a new file: the first format, the one indexing uses. */
 export const extensionOfNewDocument = (collection: CollectionSchema): string =>
   FORMAT_EXTENSIONS[collectionFormats(collection.format)[0]];
 
@@ -546,10 +541,7 @@ export const useCollectionActions = (collection: string): CollectionActions => {
           values
         );
         if (stored !== 'ok') {
-          throw new ContentError(
-            'backend-failure',
-            'This browser cannot keep the copy.'
-          );
+          throw new ContentError('draft-not-stored');
         }
       }),
 
@@ -587,10 +579,7 @@ export const useCollectionActions = (collection: string): CollectionActions => {
           values
         );
         if (stored !== 'ok') {
-          throw new ContentError(
-            'backend-failure',
-            'This browser cannot keep the new document.'
-          );
+          throw new ContentError('draft-not-stored');
         }
       }),
   };

@@ -25,10 +25,17 @@ import {
   useHasNewDocument,
 } from '../form/form-store';
 
-/** Why the form column shows a notice in place of a form. */
 export type DocumentNotice =
-  | { kind: 'unsupported'; collection: CollectionSchema }
-  | { kind: 'unknown-template'; collection: CollectionSchema }
+  | {
+      kind: 'unsupported';
+      collection: CollectionSchema;
+      discard?: () => void;
+    }
+  | {
+      kind: 'unknown-template';
+      collection: CollectionSchema;
+      template?: string;
+    }
   | {
       kind: 'vanished-template';
       collection: CollectionSchema;
@@ -38,7 +45,6 @@ export type DocumentNotice =
 
 const DocumentNoticeContext = createContext<DocumentNotice | null>(null);
 
-/** The notice that replaces the form of the open document, or null when a form opens. */
 export const useDocumentNotice = (): DocumentNotice | null =>
   use(DocumentNoticeContext);
 
@@ -99,17 +105,31 @@ export function DocumentScope({
   const hasTemplates = collection?.templates !== undefined;
   const notice: DocumentNotice | null = (() => {
     if (!(collection && path && hasTemplates && (entry || isNew))) return null;
-    if (!content.templateSaves) return { kind: 'unsupported', collection };
+    const discard = () => {
+      readFormStore().discardStoredDraft(toFormId(path));
+      onDiscardNew?.();
+    };
+    if (!content.templateSaves) {
+      return {
+        kind: 'unsupported',
+        collection,
+        discard: isNew ? discard : undefined,
+      };
+    }
     if (shape) return null;
-    if (entry) return { kind: 'unknown-template', collection };
+    if (entry) {
+      const named = entry.document[TEMPLATE_KEY];
+      return {
+        kind: 'unknown-template',
+        collection,
+        template: typeof named === 'string' ? named : undefined,
+      };
+    }
     return {
       kind: 'vanished-template',
       collection,
       template: typeof draftTemplate === 'string' ? draftTemplate : '',
-      discard: () => {
-        readFormStore().discardStoredDraft(toFormId(path));
-        onDiscardNew?.();
-      },
+      discard,
     };
   })();
 
@@ -136,6 +156,18 @@ export function DocumentScope({
     }
     setSeededPath(path);
   }, [collection, shape, path, runtime, isNew, holdsNewDocument]);
+
+  const ghostDraft = notice?.kind === 'vanished-template';
+  useEffect(() => {
+    if (!(ghostDraft && collection && path)) return;
+    const formId = toFormId(path);
+    const { userId, branch } = readFormStore();
+    const stored = readDraft(formId, userId, branch);
+    if (stored?.new) {
+      readFormStore().seedNewDocument(formId, toFormValues(stored.values));
+      readFormStore().registerCollection(formId, collection.name);
+    }
+  }, [ghostDraft, collection, path]);
 
   const { save: saveDocument } = useSaveDocument();
   const openDocument = (): {

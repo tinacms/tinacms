@@ -42,7 +42,6 @@ export const digestDocument = (
   return reconstructedDocument;
 };
 
-/** The whole-document ingest: puts `_template` first when the shape has one. */
 export const ingestShape = (
   storedDocument: TinaDocument | undefined,
   shape: DocumentShape,
@@ -54,7 +53,6 @@ export const ingestShape = (
     : { [TEMPLATE_KEY]: shape.template, ...values };
 };
 
-/** The whole-document digest: puts `_template` first when the shape has one. */
 export const digestShape = (
   values: TinaDocument | undefined,
   shape: DocumentShape,

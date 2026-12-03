@@ -238,6 +238,23 @@ describe('useCollectionCapabilities', () => {
     expect(result.canDuplicate).toBe(false);
   });
 
+  it('hides New document and Duplicate for a templates collection on a provider without templateSaves', () => {
+    const templated: CollectionSchema = {
+      name: 'post',
+      path: 'content/posts',
+      format: 'mdx',
+      templates: [{ name: 'article', fields: [] }],
+    };
+    const without = capabilities(provider(), { collection: templated });
+    expect(without.canCreateDocument).toBe(false);
+    expect(without.canDuplicate).toBe(false);
+    const withFlag = capabilities(provider({ templateSaves: true }), {
+      collection: templated,
+    });
+    expect(withFlag.canCreateDocument).toBe(true);
+    expect(withFlag.canDuplicate).toBe(true);
+  });
+
   it('hides Duplicate when canCreate is off, even with canDuplicate on', () => {
     const result = capabilities(provider(), {
       collection: {
@@ -802,6 +819,24 @@ describe('useCollectionActions', () => {
         create(content, 'content/posts/fresh.mdx')
       ).rejects.toMatchObject({ code: 'network' });
       expect(draftOf('content/posts/fresh.mdx')).toBeUndefined();
+    });
+
+    it('says the browser cannot keep the document when the draft cannot be stored', async () => {
+      const blocked = vi
+        .spyOn(globalThis, 'localStorage', 'get')
+        .mockImplementation(() => {
+          throw new DOMException('Access denied', 'SecurityError');
+        });
+      try {
+        await expect(
+          create(provider(), 'content/posts/fresh.mdx')
+        ).rejects.toMatchObject({
+          code: 'draft-not-stored',
+          message: 'This browser cannot keep the new document.',
+        });
+      } finally {
+        blocked.mockRestore();
+      }
     });
 
     it('refuses when the provider has no create', async () => {
