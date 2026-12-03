@@ -759,7 +759,9 @@ describe('Save All guards', () => {
     await user.click(saveAll());
     await waitFor(() => expect(gets).toContain(POST));
     act(() => useFormStore.getState().setUserId(toUserId('someone-else')));
+    act(() => useFormStore.getState().setSavePending(toFormId(POST), true));
     await act(async () => endRead());
+    expect(useFormStore.getState().savePending[toFormId(POST)]).toBe(true);
     expect(useFormStore.getState().saveAll.results[toFormId(POST)]).toBe(
       undefined
     );

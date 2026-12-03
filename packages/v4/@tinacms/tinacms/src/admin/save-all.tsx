@@ -145,7 +145,10 @@ function useSaveAllRun(): () => Promise<string> {
         ...started,
       });
     } finally {
-      useFormStore.getState().setSavePending(formId, false);
+      const now = useFormStore.getState();
+      if (now.branch === started.branch && now.userId === started.userId) {
+        now.setSavePending(formId, false);
+      }
     }
   };
   const branch = useBranchView();
