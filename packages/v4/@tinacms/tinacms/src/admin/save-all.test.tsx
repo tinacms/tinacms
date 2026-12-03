@@ -11,6 +11,7 @@ import { ContentError } from '../core/content/contract';
 import type { DocumentEntry } from '../core/content/contract';
 import { definePlugin } from '../core/plugin';
 import type { FieldSchema, TinaDocument } from '../core/schema/types';
+import { toUserId } from '../core/auth/contract';
 import { toFieldAddress } from '../core/field/address';
 import { draftKey } from '../form/drafts';
 import { formStatus, toFormId, useFormStore } from '../form/form-store';
@@ -132,8 +133,9 @@ const contentPlugin = () =>
             gets.push(path);
             const held = holdNextGet;
             holdNextGet = undefined;
+            const document = files[path];
             await held;
-            return files[path] ? { path, document: files[path] } : null;
+            return document ? { path, document } : null;
           },
           create: async (
             _collection: string,
@@ -696,28 +698,71 @@ describe('Save All guards', () => {
     ).toBeVisible();
   });
 
-  it('drops a conflict re-read that lands after the branch changed', async () => {
+  it.each([
+    [
+      'branch',
+      async () => {
+        act(() => useFormStore.getState().setBranch('feature/news'));
+        await goTo('post', POST_B);
+        files[POST] = { title: 'Hello', slug: 'y-slug' };
+        await goTo('post', POST);
+      },
+    ],
+    [
+      'user',
+      async () => {
+        act(() => useFormStore.getState().setUserId(toUserId('someone-else')));
+      },
+    ],
+  ] as const)(
+    'drops a conflict re-read that lands after the %s changed',
+    async (_what, change) => {
+      failWrite.set(POST, new ContentError('conflict'));
+      const user = userEvent.setup();
+      window.location.hash = hashOf('post', POST);
+      renderAdmin();
+      const slug = await screen.findByLabelText(/^Slug\b/);
+      await user.type(slug, '-x');
+      files[POST] = { title: 'Hello', slug: 'their-slug' };
+      let endRead: () => void = () => {};
+      holdNextGet = new Promise<void>((resolve) => {
+        endRead = resolve;
+      });
+      await user.click(screen.getByRole('button', { name: /^Save$/ }));
+      await waitFor(() => expect(gets).toContain(POST));
+      await user.type(slug, '{Backspace}{Backspace}');
+      await change();
+      await waitFor(() =>
+        expect(useFormStore.getState().forms[toFormId(POST)]).toBeDefined()
+      );
+      const mine = (screen.getByLabelText(/^Slug\b/) as HTMLInputElement).value;
+      const stored = () => JSON.stringify({ ...localStorage });
+      const before = stored();
+      await act(async () => endRead());
+      expect(stored()).toBe(before);
+      expect(screen.getByLabelText(/^Slug\b/)).toHaveValue(mine);
+      expect(mine).not.toBe('their-slug');
+      expect(screen.queryByText(/Someone else saved first/)).toBeNull();
+      expect(toastShown()).toBeNull();
+    }
+  );
+
+  it('records no Save All result for a document whose conflict re-read lands after the user changed', async () => {
     failWrite.set(POST, new ContentError('conflict'));
     const user = userEvent.setup();
-    window.location.hash = hashOf('post', POST);
-    renderAdmin();
-    await user.type(await screen.findByLabelText(/^Slug\b/), '-x');
+    await editSlugs(user, [POST]);
     files[POST] = { title: 'Hello', slug: 'their-slug' };
     let endRead: () => void = () => {};
     holdNextGet = new Promise<void>((resolve) => {
       endRead = resolve;
     });
-    await user.click(screen.getByRole('button', { name: /^Save$/ }));
+    await user.click(saveAll());
     await waitFor(() => expect(gets).toContain(POST));
-    act(() => useFormStore.getState().setBranch('feature/news'));
-    const stored = () => JSON.stringify({ ...localStorage });
-    const before = stored();
+    act(() => useFormStore.getState().setUserId(toUserId('someone-else')));
     await act(async () => endRead());
-    expect(stored()).toBe(before);
-    expect(useFormStore.getState().branch).toBe('feature/news');
-    expect(screen.queryByText(/Someone else saved first/)).toBeNull();
-    expect(toastShown()).toBeNull();
-    expect(screen.getByLabelText(/^Slug\b/)).not.toHaveValue('their-slug');
+    expect(useFormStore.getState().saveAll.results[toFormId(POST)]).toBe(
+      undefined
+    );
   });
 
   it('writes a file deleted from the local disk, as Save Document does', async () => {

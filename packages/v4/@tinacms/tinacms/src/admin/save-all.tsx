@@ -9,6 +9,7 @@ import { Save } from 'lucide-react';
 import { type ReactNode, use, useId, useRef, useState } from 'react';
 import { ContentError } from '../core/content/contract';
 import { resolveFormHooks } from '../core/form/hooks';
+import type { DraftUserScope } from '../form/drafts';
 import { fieldsOf } from '../core/schema/children';
 import type { CollectionSchema, FieldSchema } from '../core/schema/types';
 import { useBranchView } from '../editor/branch';
@@ -131,12 +132,18 @@ function useSaveAllRun(): () => Promise<string> {
   // Pending while the conflict settles, so Discard waits as it does for Save.
   const settleConflict = async (
     formId: FormId,
-    collection: CollectionSchema
+    collection: CollectionSchema,
+    started: { branch: string | undefined; userId: DraftUserScope }
   ): Promise<boolean | 'dropped'> => {
     const store = useFormStore.getState();
     store.setSavePending(formId, true);
     try {
-      return await takeSavedVersion({ formId, path: formId, collection });
+      return await takeSavedVersion({
+        formId,
+        path: formId,
+        collection,
+        ...started,
+      });
     } finally {
       useFormStore.getState().setSavePending(formId, false);
     }
@@ -202,7 +209,10 @@ function useSaveAllRun(): () => Promise<string> {
           continue;
         } catch (cause) {
           const settled = isConflictError(cause)
-            ? await settleConflict(formId, collection)
+            ? await settleConflict(formId, collection, {
+                branch: startBranch,
+                userId,
+              })
             : false;
           if (settled === 'dropped') continue;
           if (settled) {
