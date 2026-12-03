@@ -696,6 +696,30 @@ describe('Save All guards', () => {
     ).toBeVisible();
   });
 
+  it('drops a conflict re-read that lands after the branch changed', async () => {
+    failWrite.set(POST, new ContentError('conflict'));
+    const user = userEvent.setup();
+    window.location.hash = hashOf('post', POST);
+    renderAdmin();
+    await user.type(await screen.findByLabelText(/^Slug\b/), '-x');
+    files[POST] = { title: 'Hello', slug: 'their-slug' };
+    let endRead: () => void = () => {};
+    holdNextGet = new Promise<void>((resolve) => {
+      endRead = resolve;
+    });
+    await user.click(screen.getByRole('button', { name: /^Save$/ }));
+    await waitFor(() => expect(gets).toContain(POST));
+    act(() => useFormStore.getState().setBranch('feature/news'));
+    const stored = () => JSON.stringify({ ...localStorage });
+    const before = stored();
+    await act(async () => endRead());
+    expect(stored()).toBe(before);
+    expect(useFormStore.getState().branch).toBe('feature/news');
+    expect(screen.queryByText(/Someone else saved first/)).toBeNull();
+    expect(toastShown()).toBeNull();
+    expect(screen.getByLabelText(/^Slug\b/)).not.toHaveValue('their-slug');
+  });
+
   it('writes a file deleted from the local disk, as Save Document does', async () => {
     const user = userEvent.setup();
     await editSlugs(user, [POST, POST_B]);

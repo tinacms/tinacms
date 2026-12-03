@@ -22,14 +22,18 @@ export interface ConflictTarget {
  * After a conflict, reads the saved version again, sets the editor's edits
  * aside for Resume and shows the saved version in the form (ADR-018 §4).
  * Resolves false when the read or the stored copy fails: the form then keeps
- * the editor's values. The Save button and Save All share it.
+ * the editor's values. Resolves `'dropped'` when the branch or the signed-in
+ * user changed while the read was pending: the result is not applied, and the
+ * caller must not report a failure. The Save button and Save All share it.
  */
 export function useTakeSavedVersion(): (
   target: ConflictTarget
-) => Promise<boolean> {
+) => Promise<boolean | 'dropped'> {
   const reread = useRereadDocument();
   const registry = useFieldRegistry();
   return async ({ formId, path, collection }) => {
+    const started = useFormStore.getState();
+    const { branch, userId } = started;
     try {
       const entry = await reread(collection.name, path);
       if (!entry) return false;
@@ -38,6 +42,9 @@ export function useTakeSavedVersion(): (
         registry,
       });
       const store = useFormStore.getState();
+      if (store.branch !== branch || store.userId !== userId) {
+        return 'dropped';
+      }
       if (!store.setAsideForConflict(formId, toFormValues(theirs))) {
         return false;
       }
