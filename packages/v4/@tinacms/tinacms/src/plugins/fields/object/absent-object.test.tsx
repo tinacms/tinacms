@@ -35,6 +35,7 @@ import {
   useFormStatus,
   useStaleDraft,
 } from '../../../editor';
+import type { SavedDocument } from '../../../editor/context';
 import { validateDocument } from '../../../editor/resolver';
 import { readDraft } from '../../../form/drafts';
 import {
@@ -1908,5 +1909,177 @@ describe('Post-save clearing of nullable subfields', () => {
         registry
       )
     ).toBe(currentShorter);
+  });
+});
+
+describe('AC6/AC7: server-written untouched siblings adopted while an in-flight edit lands in the same object', () => {
+  const seoCollection = (): CollectionSchema => ({
+    name: 'page',
+    label: 'Pages',
+    format: 'mdx',
+    fields: [
+      t.object({
+        name: 'seo',
+        label: 'SEO',
+        fields: [
+          t.string({ name: 'title', label: 'Title' }),
+          t.string({ name: 'description', label: 'Description' }),
+          t.boolean({ name: 'noIndex', label: 'No Index' }),
+        ],
+      }),
+    ],
+  });
+
+  const serverSeo = {
+    seo: { title: 'Hello', description: 'Auto', noIndex: true },
+  };
+
+  it('adopts a non-default server value on an untouched sibling and keeps the in-flight edit (AC6)', async () => {
+    const path = 'content/pages/ac6-inflight.mdx';
+    let finishSave!: (result: SavedDocument) => void;
+    renderForm(
+      seoCollection(),
+      {},
+      {
+        path,
+        useSeededFields: true,
+        onSave: () =>
+          new Promise<SavedDocument>((resolve) => {
+            finishSave = resolve;
+          }),
+      }
+    );
+
+    const title = (await screen.findByLabelText(
+      /^Title\b/
+    )) as HTMLInputElement;
+    await userEvent.type(title, 'Hello');
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(finishSave).toBeDefined());
+
+    const description = screen.getByLabelText(
+      /^Description\b/
+    ) as HTMLInputElement;
+    await userEvent.type(description, 'Inflight');
+
+    finishSave({ document: serverSeo });
+
+    await waitFor(() =>
+      expect(
+        useFormStore.getState().forms[toFormId(path)]?.values[
+          toFieldAddress('seo')
+        ]
+      ).toEqual({ title: 'Hello', description: 'Inflight', noIndex: true })
+    );
+    expect(statusOf(path)).toBe('dirty');
+    await waitFor(() => {
+      expect(
+        (screen.getByLabelText(/^Description\b/) as HTMLInputElement).value
+      ).toBe('Inflight');
+      expect(
+        screen.getByRole('checkbox', { name: /^No Index\b/ })
+      ).toHaveAttribute('aria-checked', 'true');
+    });
+  });
+
+  it('writes the adopted server value to the file on the next save (AC7)', async () => {
+    const path = 'content/pages/ac7-next-save.mdx';
+    const savedDocs: TinaDocument[] = [];
+    let finishFirst!: (result: SavedDocument) => void;
+    let first = true;
+    renderForm(
+      seoCollection(),
+      {},
+      {
+        path,
+        useSeededFields: true,
+        onSave: (doc) => {
+          savedDocs.push(structuredClone(doc));
+          if (first) {
+            first = false;
+            return new Promise<SavedDocument>((resolve) => {
+              finishFirst = resolve;
+            });
+          }
+          return { document: doc };
+        },
+      }
+    );
+
+    const title = (await screen.findByLabelText(
+      /^Title\b/
+    )) as HTMLInputElement;
+    await userEvent.type(title, 'Hello');
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(finishFirst).toBeDefined());
+
+    const description = screen.getByLabelText(
+      /^Description\b/
+    ) as HTMLInputElement;
+    await userEvent.type(description, 'Inflight');
+
+    finishFirst({ document: serverSeo });
+    await waitFor(() => expect(statusOf(path)).toBe('dirty'));
+
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(savedDocs).toHaveLength(2));
+    expect(savedDocs[0]).toEqual({ seo: { title: 'Hello' } });
+    expect(savedDocs[1]).toEqual({
+      seo: { title: 'Hello', description: 'Inflight', noIndex: true },
+    });
+    await waitFor(() => expect(statusOf(path)).toBe('clean'));
+    expect(
+      useFormStore.getState().forms[toFormId(path)]?.values[
+        toFieldAddress('seo')
+      ]
+    ).toEqual({ title: 'Hello', description: 'Inflight', noIndex: true });
+  });
+
+  it('reconciles a non-default server value on an untouched sibling without touching the in-flight edit', async () => {
+    const registry = await resolveFieldPlugins(corePlugins);
+    const seoField = t.object({
+      name: 'seo',
+      fields: [
+        t.string({ name: 'title' }),
+        t.string({ name: 'description' }),
+        t.boolean({ name: 'noIndex' }),
+      ],
+    });
+    const current = {
+      [ABSENT_OBJECT_KEY]: true,
+      title: 'Hello',
+      description: 'Inflight',
+      noIndex: null,
+    };
+    const saved = { title: 'Hello', description: 'Auto', noIndex: true };
+    const submitted = {
+      [ABSENT_OBJECT_KEY]: true,
+      title: 'Hello',
+      description: null,
+      noIndex: null,
+    };
+    expect(
+      reconcileSavedAbsentValues(current, saved, submitted, seoField, registry)
+    ).toEqual({ title: 'Hello', description: 'Inflight', noIndex: true });
+    // An in-flight clear (submitted held a value) stays untouched
+    expect(
+      reconcileSavedAbsentValues(
+        {
+          [ABSENT_OBJECT_KEY]: true,
+          title: 'Hello',
+          description: null,
+          noIndex: null,
+        },
+        saved,
+        {
+          [ABSENT_OBJECT_KEY]: true,
+          title: 'Hello',
+          description: 'Draft',
+          noIndex: null,
+        },
+        seoField,
+        registry
+      )
+    ).toEqual({ title: 'Hello', description: null, noIndex: true });
   });
 });

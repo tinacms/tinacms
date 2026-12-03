@@ -33,6 +33,14 @@ interface ReconcileOptions {
    * `beforeSave` still registers as a server modification.
    */
   onlyEditedAbsent?: boolean;
+  /**
+   * Adopt every server-written value on an untouched (`null` at submit and
+   * still `null`) subfield, not only the descriptor default. Used by the
+   * post-save reconcile paths, where `saved` is the persisted baseline; the
+   * adoption-decision path keeps the default-only guard so a genuine
+   * server/`beforeSave` change still counts as a change.
+   */
+  adoptUntouchedSiblings?: boolean;
 }
 
 const sameDefaultValue = (a: unknown, b: unknown): boolean => {
@@ -95,14 +103,16 @@ const reconcileRecord = (
       registry
     ) {
       const descriptor = registry.get(subfield.type);
-      if (
-        descriptor &&
-        descriptor.defaultValue !== undefined &&
-        sameDefaultValue(saved[key], descriptor.defaultValue)
-      ) {
-        out[key] = structuredClone(saved[key]);
-        changed = true;
-        continue;
+      if (descriptor !== undefined) {
+        const adopt = options.adoptUntouchedSiblings
+          ? saved[key] != null
+          : descriptor.defaultValue !== undefined &&
+            sameDefaultValue(saved[key], descriptor.defaultValue);
+        if (adopt) {
+          out[key] = structuredClone(saved[key]);
+          changed = true;
+          continue;
+        }
       }
     }
     const submittedEntry = isRecord(submitted) ? submitted[key] : undefined;
@@ -199,9 +209,9 @@ export const normalizeSubmittedForAdoption = (
 /**
  * Reconciles a live field value `current` against `saved` and `submitted`
  * after a save completes: strips `ABSENT_OBJECT_KEY` on objects persisted in
- * `saved` and aligns untouched `null` default-bearing siblings (`submitted[k]
- * === null && current[k] === null`) to their descriptor default without
- * overwriting in-flight edits or in-flight clears.
+ * `saved` and adopts server-written values on untouched (`null` at submit and
+ * still `null`) siblings without overwriting in-flight edits or in-flight
+ * clears.
  */
 export const reconcileSavedAbsentValues = (
   current: unknown,
@@ -209,7 +219,10 @@ export const reconcileSavedAbsentValues = (
   submitted: unknown,
   node: FieldSchema | undefined,
   registry: FieldRegistry
-): unknown => reconcileNode(current, saved, submitted, node, registry, {});
+): unknown =>
+  reconcileNode(current, saved, submitted, node, registry, {
+    adoptUntouchedSiblings: true,
+  });
 
 /**
  * Document-root form of `reconcileSavedAbsentValues` for reconciling a full
@@ -221,4 +234,7 @@ export const reconcileSavedDocumentValues = <T extends Record<string, unknown>>(
   submitted: T,
   fields: FieldSchema[],
   registry: FieldRegistry
-): T => reconcileRecord(current, saved, submitted, fields, registry, {}) as T;
+): T =>
+  reconcileRecord(current, saved, submitted, fields, registry, {
+    adoptUntouchedSiblings: true,
+  }) as T;
