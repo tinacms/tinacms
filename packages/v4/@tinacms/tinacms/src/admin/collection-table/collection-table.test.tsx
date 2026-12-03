@@ -1083,7 +1083,26 @@ describe('collection help', () => {
     await waitFor(() =>
       expect(screen.getByText('How to write posts')).toBeInTheDocument()
     );
-    expect(screen.getByText('How to write posts')).toHaveClass('break-words');
+    expect(screen.getByText('How to write posts')).toHaveClass(
+      'min-w-0',
+      'break-words'
+    );
+  });
+
+  it('wraps an unbreakable label inside the tooltip bubble', async () => {
+    const user = userEvent.setup();
+    // jsdom cannot measure layout: the live check in the PR evidence shows
+    // this label wrapping inside the bubble instead of escaping it.
+    const label = 'Howtowriteposts'.repeat(20);
+    const unbreakable = {
+      ...POST,
+      help: { url: 'https://wiki.example.com/posts', label },
+    } satisfies CollectionSchema;
+    renderTable('', unbreakable);
+    await rowNamed('Beta');
+    await user.hover(screen.getByRole('link', { name: label }));
+    await waitFor(() => expect(screen.getByText(label)).toBeInTheDocument());
+    expect(screen.getByText(label)).toHaveClass('min-w-0', 'break-words');
   });
 
   it('falls back to the "Open help" name and no tooltip when the label is empty or blank', async () => {

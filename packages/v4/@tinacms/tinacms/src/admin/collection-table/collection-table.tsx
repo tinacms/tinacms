@@ -287,8 +287,10 @@ function CollectionHelpLink({ help }: { help: CollectionHelp }) {
   ) : (
     <Tooltip>
       <TooltipTrigger render={anchor} />
-      <TooltipContent side='bottom' className='break-words'>
-        {label}
+      <TooltipContent side='bottom'>
+        {/* The tooltip root is a flex row, and only a min-w-0 item shrinks
+            below its text, so a long unbreakable label wraps inside. */}
+        <span className='min-w-0 break-words'>{label}</span>
       </TooltipContent>
     </Tooltip>
   );
