@@ -129,9 +129,18 @@ export async function checkForm(
   return valid;
 }
 
+const omitTemplateKey = (document: TinaDocument) => {
+  const { [TEMPLATE_KEY]: _dropped, ...rest } = document;
+  return rest;
+};
+
 // A hook cannot change or drop the document's template.
 const pinTemplate = (document: TinaDocument, shape: DocumentShape) => {
-  if (shape.template === undefined) return document;
+  if (shape.template === undefined) {
+    return shape.fields.some((field) => field.name === TEMPLATE_KEY)
+      ? document
+      : omitTemplateKey(document);
+  }
   const { [TEMPLATE_KEY]: _dropped, ...rest } = document;
   return { [TEMPLATE_KEY]: shape.template, ...rest };
 };

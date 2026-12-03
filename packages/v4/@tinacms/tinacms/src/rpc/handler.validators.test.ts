@@ -154,6 +154,17 @@ describe('the Backend runs validators before a save', () => {
     expect(update.mock.calls[0][0].value).toEqual({ title: 'Hi' });
   });
 
+  it('keeps the value of a _template field the fields collection declares', async () => {
+    const { save, update } = setup({
+      fields: [field('string', 'title'), field('string', '_template')],
+    });
+    expect((await save({ title: 'Hi', _template: 'mine' })).status).toBe(200);
+    expect(update.mock.calls[0][0].value).toEqual({
+      title: 'Hi',
+      _template: 'mine',
+    });
+  });
+
   it('runs the validators before the server hooks, and the hook sees a valid document only', async () => {
     const { save, update } = setup(
       {

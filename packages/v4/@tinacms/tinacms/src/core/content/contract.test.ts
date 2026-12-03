@@ -15,6 +15,7 @@ const CODES: ContentErrorCode[] = [
   'invalid-path',
   'invalid-template',
   'folder-not-owned',
+  'draft-not-stored',
 ];
 
 describe('ContentError', () => {

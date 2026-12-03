@@ -211,7 +211,7 @@ describe('New document in a collection with fields', () => {
 });
 
 describe('closing the New document dialog while it creates', () => {
-  it('opens no draft when the dialog is dismissed before the check ends', async () => {
+  it('opens no draft and keeps no draft when the dialog is dismissed before the check ends', async () => {
     const user = userEvent.setup();
     let release: () => void = () => {};
     renderAdmin('#/collections/post?max');
@@ -237,9 +237,42 @@ describe('closing the New document dialog while it creates', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     release();
     await waitFor(() =>
-      expect(readDraft(toFormId('content/posts/late.mdx'))).toBeDefined()
+      expect(readDraft(toFormId('content/posts/late.mdx'))).toBeUndefined()
     );
     expect(window.location.hash).toBe('#/collections/post?max');
+  });
+
+  it('does not navigate a reopened dialog when the first create resolves later', async () => {
+    const user = userEvent.setup();
+    let release: () => void = () => {};
+    renderAdmin('#/collections/post?max');
+    await screen.findByText(/No documents in Posts yet\./);
+    await user.click(screen.getByRole('button', { name: 'New document' }));
+    let dialog = await screen.findByRole('dialog', {
+      name: 'New document in Posts',
+    });
+    await user.type(
+      within(dialog).getByRole('textbox', { name: 'File name' }),
+      'first'
+    );
+    getGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Create document' })
+    );
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await user.click(screen.getByRole('button', { name: 'New document' }));
+    dialog = await screen.findByRole('dialog', {
+      name: 'New document in Posts',
+    });
+    release();
+    await waitFor(() =>
+      expect(readDraft(toFormId('content/posts/first.mdx'))).toBeUndefined()
+    );
+    expect(window.location.hash).toBe('#/collections/post?max');
+    expect(screen.getByRole('dialog')).toBe(dialog);
   });
 });
 

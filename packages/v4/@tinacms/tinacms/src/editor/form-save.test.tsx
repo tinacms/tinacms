@@ -236,6 +236,39 @@ describe('useFormSave', () => {
     ]);
   });
 
+  it('drops a _template a hook adds to a collection without templates', async () => {
+    const onSave = vi.fn();
+    renderWithSave(
+      onSave,
+      withHooks([{ name: 'dropTemplate' }]),
+      undefined,
+      undefined,
+      [stampPlugin]
+    );
+    await userEvent.type(await screen.findByLabelText(/^Title\b/), '!');
+    await userEvent.click(screen.getByText('save'));
+    expect(onSave.mock.calls[0][0]).toEqual({ title: 'Hi!' });
+  });
+
+  it('keeps a hook-written _template on a collection that declares that field', async () => {
+    const onSave = vi.fn();
+    const declared: DocumentShape = {
+      ...collection,
+      fields: [
+        ...collection.fields,
+        t.string({ name: '_template', label: 'Kind' }),
+      ],
+      hooks: [{ name: 'dropTemplate' }],
+    };
+    renderWithSave(onSave, declared, { title: 'Hi' }, undefined, [stampPlugin]);
+    await userEvent.type(await screen.findByLabelText(/^Title\b/), '!');
+    await userEvent.click(screen.getByText('save'));
+    expect(onSave.mock.calls[0][0]).toEqual({
+      title: 'Hi!',
+      _template: 'other',
+    });
+  });
+
   it('runs no hooks on a collection that lists none', async () => {
     const onSave = vi.fn();
     renderWithSave(onSave, collection, { title: 'Hi' }, undefined, [

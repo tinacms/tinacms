@@ -41,7 +41,11 @@ import {
   useNewDocumentDrafts,
   usePermissionsState,
 } from '../../editor/collection-documents';
-import { useUnsavedFormIds } from '../../form/form-store';
+import {
+  readFormStore,
+  toFormId,
+  useUnsavedFormIds,
+} from '../../form/form-store';
 import { exactTimeOf, relativeTimeOf } from '../../plugins/home/recent-rows';
 import { useTinaSchema } from '../hooks';
 import { formatAdminRoute } from '../routing';
@@ -382,6 +386,7 @@ function CollectionTableBody({
   const [dialog, setDialog] = useState<{
     pending: Pending;
     open: boolean;
+    id: number;
   } | null>(null);
   const afterDelete = useRef<string | null>(null);
   const renamed = useRef<RenameFocus | null>(null);
@@ -406,7 +411,8 @@ function CollectionTableBody({
 
   const deleted = useRef(false);
   const created = useRef(false);
-  const dismissed = useRef(false);
+  const opening = useRef(0);
+  const dismissedOpening = useRef(-1);
   const headerRef = useRef<HTMLDivElement>(null);
   const newButton = useRef<HTMLButtonElement>(null);
 
@@ -436,11 +442,12 @@ function CollectionTableBody({
   const open = (pending: Pending) => {
     renamed.current = null;
     created.current = false;
-    dismissed.current = false;
-    setDialog({ pending, open: true });
+    opening.current += 1;
+    setDialog({ pending, open: true, id: opening.current });
   };
-  const close = () => {
-    dismissed.current = true;
+  const close = (id: number) => {
+    if (id !== opening.current) return;
+    dismissedOpening.current = id;
     setDialog((current) => (current ? { ...current, open: false } : null));
   };
 
@@ -933,7 +940,11 @@ function CollectionTableBody({
 
   const dialogs = dialog ? renderDialog(dialog) : null;
 
-  function renderDialog({ pending, open: isOpen }: NonNullable<typeof dialog>) {
+  function renderDialog({
+    pending,
+    open: isOpen,
+    id,
+  }: NonNullable<typeof dialog>) {
     if (pending.kind === 'new-folder') {
       return (
         <NameDialog
@@ -945,7 +956,7 @@ function CollectionTableBody({
           onSubmit={async (name) => {
             await actions.createFolder(joinFolder(folder, name));
           }}
-          onClose={close}
+          onClose={() => close(id)}
           focusAfter={() => newButton.current ?? headingTarget()}
         />
       );
@@ -977,11 +988,14 @@ function CollectionTableBody({
               .filter((part) => part !== '')
               .join('/');
             await actions.createDocument(path, template);
-            if (dismissed.current) return;
+            if (dismissedOpening.current === id) {
+              readFormStore().discardStoredDraft(toFormId(path));
+              return;
+            }
             created.current = true;
             openDocument(path);
           }}
-          onClose={close}
+          onClose={() => close(id)}
           focusAfter={() => {
             if (created.current) return false;
             if (pending.from === 'menu') {
@@ -1025,9 +1039,13 @@ function CollectionTableBody({
               return;
             }
             await actions.duplicateDocument(row.path, to);
+            if (dismissedOpening.current === id) {
+              readFormStore().discardStoredDraft(toFormId(to));
+              return;
+            }
             openDocument(to);
           }}
-          onClose={close}
+          onClose={() => close(id)}
           focusAfter={
             isRename ? afterRenameTarget(row.key) : afterRowAction(row.key)
           }
@@ -1047,7 +1065,7 @@ function CollectionTableBody({
           onDeleted={() => {
             deleted.current = true;
           }}
-          onClose={close}
+          onClose={() => close(id)}
           focusAfter={afterDeleteTarget(row.key)}
         />
       );
@@ -1068,7 +1086,7 @@ function CollectionTableBody({
             await actions.renameFolder(row.folder.path, to);
             renamed.current = { key: `folder:${to}`, since, done: false };
           }}
-          onClose={close}
+          onClose={() => close(id)}
           focusAfter={afterRenameTarget(row.key)}
         />
       );
@@ -1085,7 +1103,7 @@ function CollectionTableBody({
         onDeleted={() => {
           deleted.current = true;
         }}
-        onClose={close}
+        onClose={() => close(id)}
         focusAfter={afterDeleteTarget(row.key)}
       />
     );
