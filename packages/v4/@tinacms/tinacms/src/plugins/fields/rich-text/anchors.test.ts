@@ -773,6 +773,28 @@ describe('a list of rich text inside an embed (AC37)', () => {
     expect(rows).toHaveProperty('defaultItem', { s: 'x' });
   });
 
+  it('keeps the disabled list out of an object field defaultValue inside a list item', () => {
+    const [, rows] = level(
+      embedWith(
+        t.array({
+          name: 'rows',
+          label: 'Rows',
+          fields: [
+            t.object({
+              name: 'val',
+              label: 'Val',
+              defaultValue: { s: 'x', notes: [{ type: 'root', children: [] }] },
+              fields: [t.string({ name: 's', label: 'S' }), richTextList()],
+            }),
+          ],
+        })
+      )
+    );
+    const innerOf = (field: unknown) =>
+      (field as { fields: FieldSchema[] }).fields[0];
+    expect(innerOf(rows)).toHaveProperty('defaultValue', { s: 'x' });
+  });
+
   it('never fills it from defaultItem or defaultValue', () => {
     const field = t.richText({
       name: 'body',

@@ -112,13 +112,16 @@ const withDisabledLists = (fields: readonly FieldSchema[]): FieldSchema[] =>
     }
     const nested = fieldsOf(field);
     if (!nested) return field;
-    const defaultItem =
-      'defaultItem' in field && isRecord(field.defaultItem)
-        ? withoutUnwritableLists(nested, field.defaultItem)
-        : undefined;
+    const defaults: Record<string, unknown> = {};
+    if ('defaultItem' in field && field.defaultItem !== undefined) {
+      defaults.defaultItem = mapNestedFields(field, field.defaultItem);
+    }
+    if ('defaultValue' in field && field.defaultValue !== undefined) {
+      defaults.defaultValue = mapNestedFields(field, field.defaultValue);
+    }
     return {
       ...field,
-      ...(defaultItem && { defaultItem }),
+      ...defaults,
       fields: withDisabledLists(nested),
     } as FieldSchema;
   });
