@@ -268,11 +268,43 @@ describe('closing the New document dialog while it creates', () => {
       name: 'New document in Posts',
     });
     release();
-    await waitFor(() =>
-      expect(readDraft(toFormId('content/posts/first.mdx'))).toBeUndefined()
-    );
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(readDraft(toFormId('content/posts/first.mdx'))).toBeUndefined();
     expect(window.location.hash).toBe('#/collections/post?max');
     expect(screen.getByRole('dialog')).toBe(dialog);
+  });
+
+  it('still discards the first create after the reopened dialog is dismissed too', async () => {
+    const user = userEvent.setup();
+    let release: () => void = () => {};
+    renderAdmin('#/collections/post?max');
+    await screen.findByText(/No documents in Posts yet\./);
+    await user.click(screen.getByRole('button', { name: 'New document' }));
+    const dialog = await screen.findByRole('dialog', {
+      name: 'New document in Posts',
+    });
+    await user.type(
+      within(dialog).getByRole('textbox', { name: 'File name' }),
+      'first'
+    );
+    getGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Create document' })
+    );
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await user.click(screen.getByRole('button', { name: 'New document' }));
+    await screen.findByRole('dialog', {
+      name: 'New document in Posts',
+    });
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(readDraft(toFormId('content/posts/first.mdx'))).toBeUndefined();
+    expect(window.location.hash).toBe('#/collections/post?max');
   });
 });
 

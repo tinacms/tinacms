@@ -412,7 +412,7 @@ function CollectionTableBody({
   const deleted = useRef(false);
   const created = useRef(false);
   const opening = useRef(0);
-  const dismissedOpening = useRef(-1);
+  const dismissedOpenings = useRef(new Set<number>());
   const headerRef = useRef<HTMLDivElement>(null);
   const newButton = useRef<HTMLButtonElement>(null);
 
@@ -447,7 +447,7 @@ function CollectionTableBody({
   };
   const close = (id: number) => {
     if (id !== opening.current) return;
-    dismissedOpening.current = id;
+    dismissedOpenings.current.add(id);
     setDialog((current) => (current ? { ...current, open: false } : null));
   };
 
@@ -988,7 +988,7 @@ function CollectionTableBody({
               .filter((part) => part !== '')
               .join('/');
             await actions.createDocument(path, template);
-            if (dismissedOpening.current === id) {
+            if (dismissedOpenings.current.has(id)) {
               readFormStore().discardStoredDraft(toFormId(path));
               return;
             }
@@ -1039,7 +1039,7 @@ function CollectionTableBody({
               return;
             }
             await actions.duplicateDocument(row.path, to);
-            if (dismissedOpening.current === id) {
+            if (dismissedOpenings.current.has(id)) {
               readFormStore().discardStoredDraft(toFormId(to));
               return;
             }
