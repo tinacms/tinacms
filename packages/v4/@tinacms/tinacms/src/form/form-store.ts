@@ -203,7 +203,11 @@ export interface FormStore {
     options?: { source: 'page' }
   ) => void;
   setHovered: (formId: FormId, address: FieldAddress | null) => void;
-  markSaved: (formId: FormId, savedValues?: FormValues) => void;
+  markSaved: (
+    formId: FormId,
+    savedValues?: FormValues,
+    reconcile?: (current: FormValues, saved: FormValues) => FormValues
+  ) => void;
   discardEdits: (formId: FormId) => void;
   /** Puts the waiting copies in the form. Returns the form's new values. */
   resumeWaiting: (formId: FormId) => FormValues | undefined;
@@ -809,16 +813,18 @@ export const useFormStore = create<FormStore>()(
             return { hovered: address == null ? null : { formId, address } };
           }, DEVTOOLS_ACTION.setHovered),
 
-        markSaved: (formId, savedValues) =>
+        markSaved: (formId, savedValues, reconcile) =>
           apply((state) => {
             const scope = state.forms[formId];
             if (!scope) return state;
             const saved = isEdited(scope) ? withoutNew(scope) : scope;
             const values = savedValues
-              ? (reconcileSavedAbsentSentinels(
-                  scope.values,
-                  savedValues
-                ) as FormValues)
+              ? reconcile
+                ? reconcile(scope.values, savedValues)
+                : (reconcileSavedAbsentSentinels(
+                    scope.values,
+                    savedValues
+                  ) as FormValues)
               : scope.values;
             return {
               forms: {

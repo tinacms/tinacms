@@ -5,7 +5,13 @@ import { DocumentForm } from '../../../admin/document-form';
 import { asResolvedConfig } from '../../../config';
 import type { ContentProvider } from '../../../core/content/contract';
 import { resolveFieldPlugins } from '../../../core/field/registry';
-import { ABSENT_OBJECT_KEY, isAbsentObject } from '../../../core/form/absent';
+import {
+  ABSENT_OBJECT_KEY,
+  isAbsentObject,
+  normalizeSubmittedForAdoption,
+  reconcileSavedAbsentSentinels,
+  reconcileSavedAbsentValues,
+} from '../../../core/form/absent';
 import { digestDocument, ingestDocument } from '../../../core/form/ingest';
 import type { MediaProvider } from '../../../core/media/contract';
 import {
@@ -24,6 +30,7 @@ import {
   TinaProvider,
   useFormId,
   useFormSave,
+  useFormSeedKey,
   useFormStatus,
   useStaleDraft,
 } from '../../../editor';
@@ -130,12 +137,17 @@ const chooseAction = async (item: number, action: string) => {
   );
 };
 
+function SeededFields() {
+  return <LabelledFields key={useFormSeedKey()} />;
+}
+
 const renderForm = (
   collection: CollectionSchema,
   document?: TinaDocument,
   options?: {
     onSave?: SaveHandler;
     useDocumentForm?: boolean;
+    useSeededFields?: boolean;
     path?: string;
   }
 ) => {
@@ -150,7 +162,13 @@ const renderForm = (
         document={document}
         onSave={options?.onSave}
       >
-        {options?.useDocumentForm ? <DocumentForm /> : <LabelledFields />}
+        {options?.useDocumentForm ? (
+          <DocumentForm />
+        ) : options?.useSeededFields ? (
+          <SeededFields />
+        ) : (
+          <LabelledFields />
+        )}
         <SaveProbe />
       </FormProvider>
     </TinaProvider>
@@ -1091,6 +1109,366 @@ describe('AC16: post-save drill-in stability and in-flight edit dirty tracking',
     // Still on the drilled-in Stats level
     expect(screen.getByLabelText(/^Views\b/)).toBeInTheDocument();
   });
+
+  it('keeps drill-in open and returns to clean after in-flight undo when untouched siblings have descriptor defaults (string, boolean, richText)', async () => {
+    const collection: CollectionSchema = {
+      name: 'page',
+      label: 'Pages',
+      format: 'mdx',
+      fields: [
+        t.object({
+          name: 'seo',
+          label: 'SEO',
+          display: 'drillIn',
+          fields: [
+            t.string({ name: 'title', label: 'Title' }),
+            t.string({ name: 'description', label: 'Description' }),
+            t.boolean({ name: 'noIndex', label: 'No Index' }),
+            t.richText({ name: 'notes', label: 'Notes' }),
+          ],
+        }),
+      ],
+    };
+
+    // (a) Normal first save: stays in drill-in and returns to clean
+    const savedDocs: TinaDocument[] = [];
+    const first = renderForm(
+      collection,
+      {},
+      {
+        path: 'content/pages/ac16-defaults-normal.mdx',
+        onSave: async (doc) => {
+          savedDocs.push(doc);
+        },
+        useDocumentForm: true,
+      }
+    );
+
+    await userEvent.click(await screen.findByRole('button', { name: /SEO/ }));
+    const title = (await screen.findByLabelText(
+      /^Title\b/
+    )) as HTMLInputElement;
+    await userEvent.type(title, 'Hello');
+
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('form-status')).toHaveTextContent('clean')
+    );
+    expect(savedDocs).toEqual([{ seo: { title: 'Hello' } }]);
+    // Still drilled into SEO (reseedFields was not called)
+    expect(screen.getByLabelText(/^Title\b/)).toBeInTheDocument();
+    first.unmount();
+
+    // (b) Slow save with in-flight edit + undo: stays in drill-in and returns to clean
+    let finishSave!: () => void;
+    const inFlightDocs: TinaDocument[] = [];
+    renderForm(
+      collection,
+      {},
+      {
+        path: 'content/pages/ac16-defaults-inflight.mdx',
+        onSave: (doc) => {
+          inFlightDocs.push(doc);
+          return new Promise<void>((resolve) => {
+            finishSave = resolve;
+          });
+        },
+        useDocumentForm: true,
+      }
+    );
+
+    await userEvent.click(await screen.findByRole('button', { name: /SEO/ }));
+    const inFlightTitle = (await screen.findByLabelText(
+      /^Title\b/
+    )) as HTMLInputElement;
+    await userEvent.type(inFlightTitle, 'Hello');
+
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(inFlightDocs).toHaveLength(1));
+
+    await userEvent.type(inFlightTitle, '!');
+    expect(inFlightTitle.value).toBe('Hello!');
+
+    finishSave();
+    await waitFor(() =>
+      expect(screen.getByTestId('form-status')).toHaveTextContent('dirty')
+    );
+    expect(screen.getByLabelText(/^Title\b/)).toBeInTheDocument();
+
+    await userEvent.type(inFlightTitle, '{Backspace}');
+    expect(inFlightTitle.value).toBe('Hello');
+    await waitFor(() =>
+      expect(statusOf('content/pages/ac16-defaults-inflight.mdx')).toBe('clean')
+    );
+  });
+
+  it('keeps drill-in open for nested objects and templates list items with default-bearing siblings', async () => {
+    const collection: CollectionSchema = {
+      name: 'page',
+      label: 'Pages',
+      format: 'mdx',
+      fields: [
+        t.array({
+          name: 'blocks',
+          label: 'Blocks',
+          templates: [
+            {
+              name: 'hero',
+              label: 'Hero',
+              fields: [
+                t.object({
+                  name: 'meta',
+                  label: 'Meta',
+                  display: 'drillIn',
+                  fields: [
+                    t.string({ name: 'heading', label: 'Heading' }),
+                    t.object({
+                      name: 'social',
+                      label: 'Social',
+                      display: 'drillIn',
+                      fields: [
+                        t.string({ name: 'handle', label: 'Handle' }),
+                        t.string({ name: 'bio', label: 'Bio' }),
+                        t.boolean({ name: 'verified', label: 'Verified' }),
+                      ],
+                    }),
+                  ],
+                }),
+              ],
+            },
+          ],
+        }),
+      ],
+    };
+
+    const savedDocs: TinaDocument[] = [];
+    renderForm(
+      collection,
+      { blocks: [{ _template: 'hero' }] },
+      {
+        path: 'content/pages/ac16-nested-templates.mdx',
+        onSave: async (doc) => {
+          savedDocs.push(doc);
+        },
+        useDocumentForm: true,
+      }
+    );
+
+    await userEvent.click(await screen.findByRole('button', { name: /Hero/ }));
+    await userEvent.click(await screen.findByRole('button', { name: /Meta/ }));
+    await userEvent.click(
+      await screen.findByRole('button', { name: /Social/ })
+    );
+
+    const handle = (await screen.findByLabelText(
+      /^Handle\b/
+    )) as HTMLInputElement;
+    await userEvent.type(handle, '@tina');
+
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('form-status')).toHaveTextContent('clean')
+    );
+    expect(savedDocs).toEqual([
+      {
+        blocks: [{ _template: 'hero', meta: { social: { handle: '@tina' } } }],
+      },
+    ]);
+    // Still drilled into Social
+    expect(screen.getByLabelText(/^Handle\b/)).toBeInTheDocument();
+  });
+
+  it('adopts genuine server modifications (trimmed field or non-default untouched sibling) on first save', async () => {
+    const collection: CollectionSchema = {
+      name: 'page',
+      label: 'Pages',
+      format: 'mdx',
+      fields: [
+        t.object({
+          name: 'seo',
+          label: 'SEO',
+          fields: [
+            t.string({ name: 'title', label: 'Title' }),
+            t.string({ name: 'description', label: 'Description' }),
+            t.boolean({ name: 'noIndex', label: 'No Index' }),
+          ],
+        }),
+      ],
+    };
+
+    renderForm(
+      collection,
+      {},
+      {
+        path: 'content/pages/ac16-server-mod.mdx',
+        useSeededFields: true,
+        onSave: async (doc) => ({
+          document: {
+            ...doc,
+            seo: {
+              ...(doc.seo as Record<string, unknown>),
+              title: String(
+                (doc.seo as Record<string, unknown>)?.title ?? ''
+              ).trim(),
+              description: 'Auto',
+              noIndex: true,
+            },
+          },
+        }),
+      }
+    );
+
+    const title = (await screen.findByLabelText(
+      /^Title\b/
+    )) as HTMLInputElement;
+    await userEvent.type(title, '  Hello  ');
+
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() =>
+      expect(
+        useFormStore.getState().forms[
+          toFormId('content/pages/ac16-server-mod.mdx')
+        ]?.values.seo
+      ).toEqual({
+        title: 'Hello',
+        description: 'Auto',
+        noIndex: true,
+      })
+    );
+    await waitFor(() => {
+      expect(
+        (screen.getByLabelText(/^Title\b/) as HTMLInputElement).value
+      ).toBe('Hello');
+      expect(
+        (screen.getByLabelText(/^Description\b/) as HTMLInputElement).value
+      ).toBe('Auto');
+      expect(
+        screen.getByRole('checkbox', { name: /^No Index\b/ })
+      ).toHaveAttribute('aria-checked', 'true');
+    });
+    expect(statusOf('content/pages/ac16-server-mod.mdx')).toBe('clean');
+  });
+
+  it('reconciles default-bearing siblings in useFormStore when the form unmounts while save is in flight', async () => {
+    const collection: CollectionSchema = {
+      name: 'page',
+      label: 'Pages',
+      format: 'mdx',
+      fields: [
+        t.object({
+          name: 'seo',
+          label: 'SEO',
+          fields: [
+            t.string({ name: 'title', label: 'Title' }),
+            t.string({ name: 'description', label: 'Description' }),
+            t.boolean({ name: 'noIndex', label: 'No Index' }),
+          ],
+        }),
+      ],
+    };
+
+    let finishSave!: () => void;
+    const path = 'content/pages/ac16-unmount-inflight.mdx';
+    const first = renderForm(
+      collection,
+      {},
+      {
+        path,
+        onSave: () =>
+          new Promise<void>((resolve) => {
+            finishSave = resolve;
+          }),
+      }
+    );
+
+    const title = (await screen.findByLabelText(
+      /^Title\b/
+    )) as HTMLInputElement;
+    await userEvent.type(title, 'Hello');
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(finishSave).toBeDefined());
+
+    // Unmount while save is in flight
+    first.unmount();
+    finishSave();
+
+    await waitFor(() => {
+      const form = useFormStore.getState().forms[toFormId(path)];
+      expect(form?.values.seo).toEqual({
+        title: 'Hello',
+        description: '',
+        noIndex: false,
+      });
+      expect(statusOf(path)).toBe('clean');
+    });
+  });
+
+  it('handles custom plugins with defaultValue and detects server-created objects from untouched-absent', async () => {
+    const customPlugin = definePlugin({
+      name: 'test:field:customDefault',
+      provides: ['field:customDefault'],
+      field: { type: 'customDefault', contractVersion: 1 },
+      client: async () => ({
+        default: {
+          field: {
+            Component: () => null,
+            defaultValue: 'fallback',
+          },
+        },
+      }),
+    });
+    const registry = await resolveFieldPlugins([...corePlugins, customPlugin]);
+    const seoField = t.object({
+      name: 'seo',
+      label: 'SEO',
+      fields: [
+        t.string({ name: 'title', label: 'Title' }),
+        { type: 'customDefault', name: 'badge', label: 'Badge' },
+      ],
+    });
+
+    // Edited-absent object: untouched customDefault null -> 'fallback' normalizes away
+    const submittedEdited = {
+      [ABSENT_OBJECT_KEY]: true,
+      title: 'Hi',
+      badge: null,
+    };
+    const savedDefault = { title: 'Hi', badge: 'fallback' };
+    expect(
+      normalizeSubmittedForAdoption(
+        submittedEdited,
+        savedDefault,
+        seoField,
+        registry
+      )
+    ).toEqual(savedDefault);
+
+    // Server setting a non-default customDefault value stays a genuine change
+    const savedCustom = { title: 'Hi', badge: 'server-badge' };
+    expect(
+      normalizeSubmittedForAdoption(
+        submittedEdited,
+        savedCustom,
+        seoField,
+        registry
+      )
+    ).toEqual({ title: 'Hi', badge: null });
+
+    // Untouched-absent object populated by server ({}) stays a genuine change
+    const submittedUntouched = {
+      [ABSENT_OBJECT_KEY]: true,
+      title: null,
+      badge: null,
+    };
+    expect(
+      normalizeSubmittedForAdoption(
+        submittedUntouched,
+        { title: '', badge: 'fallback' },
+        seoField,
+        registry
+      )
+    ).toBe(submittedUntouched);
+  });
 });
 
 describe('AC17: array subfield inside an initially absent object', () => {
@@ -1373,5 +1751,150 @@ describe('Post-save clearing of nullable subfields', () => {
       seo: {},
     });
     expect('extra' in secondSaved[0]).toBe(false);
+  });
+
+  it('AC19 & AC20: passes required() after remount, sibling server change, and in-flight clear, and respects array-length and _template boundaries', async () => {
+    const collection: CollectionSchema = {
+      name: 'page',
+      label: 'Pages',
+      format: 'mdx',
+      fields: [
+        t.string({ name: 'title', label: 'Title' }),
+        t.object({
+          name: 'seo',
+          label: 'SEO',
+          validators: [required()],
+          fields: [t.number({ name: 'views', label: 'Views' })],
+        }),
+      ],
+    };
+
+    // AC19 Path A: normal save -> unmount -> remount -> clear nullable subfield -> passes required()
+    const pathA = 'content/pages/ac19-remount-required.mdx';
+    const savedA: TinaDocument[] = [];
+    const mountedA = renderForm(
+      collection,
+      { title: 'Initial' },
+      {
+        path: pathA,
+        onSave: async (doc) => {
+          savedA.push(doc);
+        },
+      }
+    );
+    await userEvent.type(await screen.findByLabelText(/^Views\b/), '42');
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(savedA).toHaveLength(1));
+    mountedA.unmount();
+
+    const remountedA = renderForm(
+      collection,
+      { title: 'Initial', seo: { views: 42 } },
+      {
+        path: pathA,
+        onSave: async (doc) => {
+          savedA.push(doc);
+        },
+      }
+    );
+    await userEvent.clear(await screen.findByLabelText(/^Views\b/));
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(savedA).toHaveLength(2));
+    expect(savedA[1]).toEqual({ title: 'Initial', seo: {} });
+    remountedA.unmount();
+
+    // AC20(b): required object cleared while its own first save is in flight stays dirty and passes required()
+    const pathB = 'content/pages/ac20-inflight-clear-required.mdx';
+    let finishB!: () => void;
+    const savedB: TinaDocument[] = [];
+    renderForm(
+      collection,
+      { title: 'Initial' },
+      {
+        path: pathB,
+        onSave: (doc) => {
+          savedB.push(doc);
+          if (savedB.length === 1) {
+            return new Promise<void>((resolve) => {
+              finishB = resolve;
+            });
+          }
+          return Promise.resolve();
+        },
+      }
+    );
+    const viewsB = (await screen.findByLabelText(
+      /^Views\b/
+    )) as HTMLInputElement;
+    await userEvent.type(viewsB, '42');
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(savedB).toHaveLength(1));
+
+    await userEvent.clear(viewsB);
+    finishB();
+    await waitFor(() => expect(statusOf(pathB)).toBe('dirty'));
+    expect(viewsB.value).toBe('');
+
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(savedB).toHaveLength(2));
+    expect(savedB[1]).toEqual({ title: 'Initial', seo: {} });
+
+    // Invariant 4: array-length mismatch and _template mismatch leave current unchanged
+    const registry = await resolveFieldPlugins(corePlugins);
+    const blocksField = t.array({
+      name: 'blocks',
+      label: 'Blocks',
+      templates: [
+        {
+          name: 'hero',
+          fields: [
+            t.object({
+              name: 'seo',
+              fields: [t.string({ name: 'title' })],
+            }),
+          ],
+        },
+        {
+          name: 'cta',
+          fields: [
+            t.object({
+              name: 'seo',
+              fields: [t.string({ name: 'title' })],
+            }),
+          ],
+        },
+      ],
+    });
+    const currentSwapped = [
+      { _template: 'cta', seo: { [ABSENT_OBJECT_KEY]: true, title: null } },
+      { _template: 'hero', seo: { [ABSENT_OBJECT_KEY]: true, title: 'Hi' } },
+    ];
+    const savedOriginal = [
+      { _template: 'hero', seo: { title: 'Hi' } },
+      { _template: 'cta', seo: { [ABSENT_OBJECT_KEY]: true, title: null } },
+    ];
+    expect(
+      reconcileSavedAbsentValues(
+        currentSwapped,
+        savedOriginal,
+        savedOriginal,
+        blocksField,
+        registry
+      )
+    ).toBe(currentSwapped);
+    expect(reconcileSavedAbsentSentinels(currentSwapped, savedOriginal)).toBe(
+      currentSwapped
+    );
+
+    const currentShorter = [currentSwapped[0]];
+    expect(
+      reconcileSavedAbsentValues(
+        currentShorter,
+        savedOriginal,
+        savedOriginal,
+        blocksField,
+        registry
+      )
+    ).toBe(currentShorter);
   });
 });

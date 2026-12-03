@@ -1,5 +1,7 @@
 import { isRecord } from '../../utils/is-record';
-import type { TinaDocument } from '../schema/types';
+import type { FieldRegistry } from '../field/registry';
+import { fieldsetOf, scalarItemOf, TEMPLATE_KEY } from '../schema/children';
+import type { FieldSchema, TinaDocument } from '../schema/types';
 
 /**
  * Reserved internal key (alongside `_template`) marking a form-state skeleton
@@ -24,28 +26,37 @@ export const isAbsentObject = (value: unknown): value is TinaDocument => {
   return true;
 };
 
-/**
- * Reconciles `current` against `saved` after a save completes: wherever `saved`
- * holds a persisted (non-absent) object, strips `ABSENT_OBJECT_KEY` from the
- * corresponding object in `current` (even if cleared mid-save), while leaving
- * objects that remain absent in `saved` untouched (so an unsaved in-flight edit
- * keeps its sentinel until saved). Returns `current` unchanged when nothing
- * needs stripping.
- */
-export const reconcileSavedAbsentSentinels = (
+interface ReconcileOptions {
+  /**
+   * Only normalize objects that were edited-absent in `submitted` (not
+   * untouched-absent), so an untouched-absent object populated by the server or
+   * `beforeSave` still registers as a server modification.
+   */
+  onlyEditedAbsent?: boolean;
+}
+
+const sameDefaultValue = (a: unknown, b: unknown): boolean => {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== 'object' || typeof b !== 'object') return false;
+  if (a === null || b === null) return false;
+  return JSON.stringify(a) === JSON.stringify(b);
+};
+
+const hasTemplateMismatch = (
+  current: Record<string, unknown>,
+  saved: Record<string, unknown>
+): boolean =>
+  (TEMPLATE_KEY in current || TEMPLATE_KEY in saved) &&
+  current[TEMPLATE_KEY] !== saved[TEMPLATE_KEY];
+
+const reconcileRecord = (
   current: unknown,
-  saved: unknown
+  saved: unknown,
+  submitted: unknown,
+  fields: FieldSchema[] | undefined,
+  registry: FieldRegistry | undefined,
+  options: ReconcileOptions
 ): unknown => {
-  if (Array.isArray(current) && Array.isArray(saved)) {
-    if (current.length !== saved.length) return current;
-    let changed = false;
-    const next = current.map((entry, index) => {
-      const reconciled = reconcileSavedAbsentSentinels(entry, saved[index]);
-      if (reconciled !== entry) changed = true;
-      return reconciled;
-    });
-    return changed ? next : current;
-  }
   if (
     !isRecord(current) ||
     current instanceof Date ||
@@ -55,6 +66,18 @@ export const reconcileSavedAbsentSentinels = (
   ) {
     return current;
   }
+  if (hasTemplateMismatch(current, saved)) return current;
+  if (options.onlyEditedAbsent && isAbsentObject(current)) return current;
+
+  const wasAbsentInSubmitted =
+    isRecord(submitted) &&
+    submitted[ABSENT_OBJECT_KEY] === true &&
+    (!options.onlyEditedAbsent || !isAbsentObject(submitted));
+
+  const fieldByName = fields
+    ? new Map(fields.map((field) => [field.name, field]))
+    : undefined;
+
   let changed = false;
   const out: Record<string, unknown> = {};
   for (const [key, entry] of Object.entries(current)) {
@@ -62,9 +85,140 @@ export const reconcileSavedAbsentSentinels = (
       changed = true;
       continue;
     }
-    const reconciled = reconcileSavedAbsentSentinels(entry, saved[key]);
+    const subfield = fieldByName?.get(key);
+    if (
+      wasAbsentInSubmitted &&
+      entry === null &&
+      isRecord(submitted) &&
+      submitted[key] === null &&
+      subfield &&
+      registry
+    ) {
+      const descriptor = registry.get(subfield.type);
+      if (
+        descriptor &&
+        descriptor.defaultValue !== undefined &&
+        sameDefaultValue(saved[key], descriptor.defaultValue)
+      ) {
+        out[key] = structuredClone(saved[key]);
+        changed = true;
+        continue;
+      }
+    }
+    const submittedEntry = isRecord(submitted) ? submitted[key] : undefined;
+    const reconciled = reconcileNode(
+      entry,
+      saved[key],
+      submittedEntry,
+      subfield,
+      registry,
+      options
+    );
     if (reconciled !== entry) changed = true;
     out[key] = reconciled;
   }
   return changed ? out : current;
 };
+
+const reconcileNode = (
+  current: unknown,
+  saved: unknown,
+  submitted: unknown,
+  node: FieldSchema | undefined,
+  registry: FieldRegistry | undefined,
+  options: ReconcileOptions
+): unknown => {
+  if (Array.isArray(current) && Array.isArray(saved)) {
+    if (current.length !== saved.length) return current;
+    if (node && scalarItemOf(node)) return current;
+    const submittedArr =
+      Array.isArray(submitted) && submitted.length === saved.length
+        ? submitted
+        : undefined;
+    let changed = false;
+    const next = current.map((entry, index) => {
+      const savedEntry = saved[index];
+      const itemFields = node ? fieldsetOf(node, savedEntry) : undefined;
+      const reconciled = reconcileRecord(
+        entry,
+        savedEntry,
+        submittedArr?.[index],
+        itemFields,
+        registry,
+        options
+      );
+      if (reconciled !== entry) changed = true;
+      return reconciled;
+    });
+    return changed ? next : current;
+  }
+  const childFields = node ? fieldsetOf(node, saved) : undefined;
+  return reconcileRecord(
+    current,
+    saved,
+    submitted,
+    childFields,
+    registry,
+    options
+  );
+};
+
+/**
+ * Reconciles `current` against `saved` after a save completes: wherever `saved`
+ * holds a persisted (non-absent) object, strips `ABSENT_OBJECT_KEY` from the
+ * corresponding object in `current` (even if cleared mid-save), while leaving
+ * objects that remain absent in `saved` untouched (so an unsaved in-flight edit
+ * keeps its sentinel until saved). Returns `current` unchanged when nothing
+ * needs stripping or when array lengths or `_template` values diverge.
+ */
+export const reconcileSavedAbsentSentinels = (
+  current: unknown,
+  saved: unknown
+): unknown =>
+  reconcileNode(current, saved, undefined, undefined, undefined, {});
+
+/**
+ * Normalizes a `submitted` field value against re-ingested `saved` for
+ * first-save adoption: strips `ABSENT_OBJECT_KEY` on edited-absent objects and
+ * aligns untouched `null` subfields that received their descriptor
+ * `defaultValue`, so non-server re-ingest seeding does not trigger
+ * `reseedFields()`. Genuine server/`beforeSave` changes (including populating
+ * an untouched-absent object or setting a non-default value on an untouched
+ * sibling) are preserved as differences.
+ */
+export const normalizeSubmittedForAdoption = (
+  submitted: unknown,
+  saved: unknown,
+  node: FieldSchema | undefined,
+  registry: FieldRegistry
+): unknown =>
+  reconcileNode(submitted, saved, submitted, node, registry, {
+    onlyEditedAbsent: true,
+  });
+
+/**
+ * Reconciles a live field value `current` against `saved` and `submitted`
+ * after a save completes: strips `ABSENT_OBJECT_KEY` on objects persisted in
+ * `saved` and aligns untouched `null` default-bearing siblings (`submitted[k]
+ * === null && current[k] === null`) to their descriptor default without
+ * overwriting in-flight edits or in-flight clears.
+ */
+export const reconcileSavedAbsentValues = (
+  current: unknown,
+  saved: unknown,
+  submitted: unknown,
+  node: FieldSchema | undefined,
+  registry: FieldRegistry
+): unknown => reconcileNode(current, saved, submitted, node, registry, {});
+
+/**
+ * Document-root form of `reconcileSavedAbsentValues` for reconciling a full
+ * `FormValues` record in `useFormStore.markSaved`.
+ */
+export const reconcileSavedDocumentValues = <T extends Record<string, unknown>>(
+  current: T,
+  saved: T,
+  submitted: T,
+  fields: FieldSchema[],
+  registry: FieldRegistry
+): T => reconcileRecord(current, saved, submitted, fields, registry, {}) as T;

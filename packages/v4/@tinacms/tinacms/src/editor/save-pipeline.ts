@@ -3,11 +3,19 @@ import type { FieldAddress } from '../core/field/address';
 import { toFieldAddress } from '../core/field/address';
 import type { ValidatorRegistry } from '../core/field/contract';
 import type { FieldRegistry } from '../core/field/registry';
-import { reconcileSavedAbsentSentinels } from '../core/form/absent';
+import {
+  normalizeSubmittedForAdoption,
+  reconcileSavedAbsentValues,
+  reconcileSavedDocumentValues,
+} from '../core/form/absent';
 import type { FormHooks } from '../core/form/hooks';
 import { runAfterSave, runBeforeSave } from '../core/form/hooks';
 import { digestDocument, ingestDocument } from '../core/form/ingest';
-import type { CollectionSchema, TinaDocument } from '../core/schema/types';
+import type {
+  CollectionSchema,
+  FieldSchema,
+  TinaDocument,
+} from '../core/schema/types';
 import {
   type FieldErrors,
   type FormId,
@@ -45,15 +53,24 @@ const adoptSavedValues = (
   formId: FormId,
   submitted: FormValues,
   saved: FormValues,
+  fields: FieldSchema[],
+  registry: FieldRegistry,
   setValue: (address: FieldAddress, value: unknown) => void
 ): FieldAddress[] | null => {
   const store = useFormStore.getState();
   const open = store.forms[formId];
   if (!open) return null;
+  const fieldByName = new Map(fields.map((field) => [field.name, field]));
   const addresses = Object.keys(saved).map(toFieldAddress);
-  const changed = addresses.filter(
-    (address) => !open.equal(address, submitted[address], saved[address])
-  );
+  const changed = addresses.filter((address) => {
+    const normalizedSubmitted = normalizeSubmittedForAdoption(
+      submitted[address],
+      saved[address],
+      fieldByName.get(address),
+      registry
+    );
+    return !open.equal(address, normalizedSubmitted, saved[address]);
+  });
   const written = changed.filter((address) =>
     open.equal(address, open.values[address], submitted[address])
   );
@@ -62,15 +79,30 @@ const adoptSavedValues = (
     store.setFieldValue(formId, address, saved[address]);
     setValue(address, saved[address]);
   }
-  // Reconcile absent sentinels in RHF against what `saved` persisted (while
-  // `markSaved` reconciles `useFormStore` directly) without calling `reseedFields()`.
+  // Reconcile absent sentinels and untouched default-bearing siblings in RHF
+  // against what `saved` persisted (while `markSaved` reconciles `useFormStore`
+  // directly) without calling `reseedFields()`.
   for (const address of addresses) {
     if (writtenSet.has(address)) continue;
     const current = open.values[address];
-    const reconciled = reconcileSavedAbsentSentinels(current, saved[address]);
+    const reconciled = reconcileSavedAbsentValues(
+      current,
+      saved[address],
+      submitted[address],
+      fieldByName.get(address),
+      registry
+    );
     if (reconciled !== current) setValue(address, reconciled);
   }
-  store.markSaved(formId, saved);
+  store.markSaved(formId, saved, (current, nextSaved) =>
+    reconcileSavedDocumentValues(
+      current,
+      nextSaved,
+      submitted,
+      fields,
+      registry
+    )
+  );
   return changed.length === 0 ? null : written;
 };
 
@@ -272,6 +304,8 @@ export function saveDocument(
       formId,
       submitted,
       savedValues,
+      collection.fields,
+      registry,
       (address, value) => bindings()?.setValue(address, value)
     );
     if (written && written.length > 0) bindings()?.reseedFields();
