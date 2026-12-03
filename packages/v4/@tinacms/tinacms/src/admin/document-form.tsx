@@ -582,9 +582,17 @@ function SaveButton() {
 
   // Someone else saved first: the form takes their version, and the editor's
   // edits wait for Resume. Save stays busy until this ends.
-  const settleConflict = async (cause: unknown): Promise<boolean> => {
+  const saveStart = () => {
+    const { branch, userId } = useFormStore.getState();
+    return { branch, userId };
+  };
+
+  const settleConflict = async (
+    cause: unknown,
+    started: ReturnType<typeof saveStart>
+  ): Promise<boolean> => {
     if (!isConflictError(cause) || !scope) return false;
-    const taken = await takeSavedVersion(scope);
+    const taken = await takeSavedVersion({ ...scope, ...started });
     if (taken === true) closeFailureToast();
     return taken !== false;
   };
@@ -596,6 +604,7 @@ function SaveButton() {
 
   const saveHere = () => {
     setPending(true);
+    const started = saveStart();
     if (isProtected && branchName !== undefined) {
       const previous = useFormStore.getState().saves[formId];
       check()
@@ -618,7 +627,7 @@ function SaveButton() {
           closeFailureToast();
           return;
         }
-        if (await settleConflict(cause)) return;
+        if (await settleConflict(cause, started)) return;
         showFailure(cause);
         if (isBranchGoneError(cause)) {
           openDialog('deleted', branchName ?? '');
@@ -652,6 +661,7 @@ function SaveButton() {
 
   const saveToProtected = (request: NewBranchRequest) => {
     setPending(true);
+    const started = saveStart();
     sendToNewBranch(request)
       .then(() => closeFailureToast())
       .catch(async (cause) => {
@@ -659,7 +669,7 @@ function SaveButton() {
           closeFailureToast();
           return;
         }
-        if (await settleConflict(cause)) return;
+        if (await settleConflict(cause, started)) return;
         if (!(cause instanceof AfterSaveHookError)) {
           remembered.current = {
             request,
