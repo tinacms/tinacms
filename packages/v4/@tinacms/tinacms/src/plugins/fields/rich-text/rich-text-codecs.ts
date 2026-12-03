@@ -35,6 +35,15 @@ export const codecFor = (
   return codecsByFormat[format] ?? mdxCodec;
 };
 
+// The markdown codec writes no embed, so a `.md` body offers none to insert.
+export const withInsertableTemplates = <Node extends FieldSchema>(
+  node: Node,
+  context: Pick<FieldTransformContext, 'documentPath'>
+): Node =>
+  codecFor(node, context) === markdownCodec
+    ? { ...node, templates: undefined }
+    : node;
+
 // Keyed by the tree: a write into an anchor's entry keeps the tree, so the
 // cached source also records the entries it read.
 const sourceOfTree = new WeakMap<

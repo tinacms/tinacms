@@ -21,7 +21,7 @@ import { useParentLabel } from '../image/image-picker';
 import { liveAnchorKeys, resolveAnchor } from './anchors';
 import { PicturePreview } from './picture-preview';
 import { writeRoot } from './root-writer';
-import { writesSameSource } from './rich-text-codecs';
+import { withInsertableTemplates, writesSameSource } from './rich-text-codecs';
 import type { RichTextFieldSchema } from './rich-text-field.schema';
 import { RichTextFieldView } from './rich-text-field.view';
 
@@ -45,6 +45,11 @@ export function RichTextField() {
 
   const documentPath = useDocumentPath();
   const registry = useFieldRegistry();
+
+  const viewField = useMemo(
+    () => withInsertableTemplates(field, { documentPath }),
+    [field, documentPath]
+  );
 
   const lastValue = useRef<RichTextValue>(EMPTY_RICH_TEXT);
   const seededFor = useRef<string | null>(null);
@@ -169,7 +174,7 @@ export function RichTextField() {
         id={address}
         value={value ?? EMPTY_RICH_TEXT}
         onChange={setBody}
-        field={field}
+        field={viewField}
         body={field.isBody}
         onActivateEmbed={activateEmbed}
         anchors={{

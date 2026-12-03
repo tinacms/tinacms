@@ -13,7 +13,11 @@ import { corePlugins } from '../index';
 import { markdownCodec } from './markdown.codec';
 import { mdxCodec } from './mdx.codec';
 import { writeRoot } from './root-writer';
-import { serializeRichText, writesSameSource } from './rich-text-codecs';
+import {
+  serializeRichText,
+  withInsertableTemplates,
+  writesSameSource,
+} from './rich-text-codecs';
 
 const context = { registry: await resolveFieldPlugins(corePlugins) };
 
@@ -731,8 +735,9 @@ describe('a list of rich text inside an embed (AC37)', () => {
     expect(list).toMatchObject({
       disabled: true,
       validators: undefined,
-      description:
-        "Shown below\nCan't be edited in an embed: a list of rich text can't be saved here",
+      description: 'Shown below',
+      disabledNote:
+        "Can't be edited in an embed: a list of rich text can't be saved here",
     });
   });
 
@@ -755,7 +760,7 @@ describe('a list of rich text inside an embed (AC37)', () => {
     expect(innerOf(rows)).toMatchObject({ disabled: true });
     expect(direct).toMatchObject({
       disabled: true,
-      description: expect.stringContaining('a list of blocks'),
+      disabledNote: expect.stringContaining('a list of blocks'),
     });
   });
 
@@ -870,6 +875,68 @@ describe('a list of rich text inside an embed (AC37)', () => {
     ).toEqual(['invalid_markdown']);
   });
 
+  const nestedIn = (attr: string) =>
+    `First.\n\n<Lists\n  title="a"\n  content={<>\n    Inside\n\n    <Leaf title="t" ${attr} />\n  </>}\n/>\n`;
+
+  it.each([
+    ['a rich-text list', nestedIn('notes={["a"]}')],
+    ['an empty rich-text list', nestedIn('notes={[]}')],
+    [
+      'a filled blocks list',
+      nestedIn('blocks={[{ _template: "Para", text: "p" }]}'),
+    ],
+  ])(
+    'opens an embed holding %s, nested in another embed, in raw mode',
+    (_, source) => {
+      const para = {
+        name: 'Para',
+        label: 'Para',
+        fields: [t.string({ name: 'text', label: 'Text' })],
+      };
+      const blocks = t.array({
+        name: 'blocks',
+        label: 'Blocks',
+        templates: [para],
+      });
+      const leaf = {
+        name: 'Leaf',
+        label: 'Leaf',
+        key: 'leaf',
+        fields: [
+          t.string({ name: 'title', label: 'Leaf title' }),
+          notes,
+          blocks,
+        ],
+      };
+      const field = t.richText({
+        name: 'body',
+        templates: [
+          {
+            name: 'Lists',
+            label: 'Lists',
+            key: 'lists',
+            fields: [
+              t.string({ name: 'title', label: 'Title' }),
+              notes,
+              blocks,
+              t.richText({
+                name: 'content',
+                label: 'Content',
+                templates: [leaf],
+              }),
+            ],
+          },
+        ],
+      });
+      const parsed = mdxCodec.parse(source, field);
+      expect(parsed.children.map((child) => child.type)).toEqual([
+        'invalid_markdown',
+      ]);
+      const value = splitAnchors(parsed, field, context);
+      expect(serializeRichText(value, mdxCodec, field, context)).toBe(source);
+    }
+  );
+
   it('refuses a value that reaches Save, naming the embed and the field', () => {
     const field = embedWith(notes);
     const value = splitAnchors(
@@ -886,5 +953,27 @@ describe('a list of rich text inside an embed (AC37)', () => {
         }),
       })
     );
+  });
+});
+
+describe('templates offered to Insert', () => {
+  it('are left out of a .md body, whose codec writes no embed', () => {
+    expect(
+      withInsertableTemplates(body, { documentPath: 'posts/a.md' }).templates
+    ).toBeUndefined();
+    expect(
+      withInsertableTemplates(body, { documentPath: 'posts/a.mdx' }).templates
+    ).toBe(body.templates);
+  });
+
+  it('are dropped by the markdown codec when written anyway', () => {
+    const value = splitAnchors(
+      mdxCodec.parse('<Cta title="x" />\n', body),
+      body,
+      context
+    );
+    expect(
+      serializeRichText(value, markdownCodec, body, context)
+    ).not.toContain('Cta');
   });
 });

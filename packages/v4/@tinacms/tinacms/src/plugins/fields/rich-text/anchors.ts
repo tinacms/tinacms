@@ -6,6 +6,7 @@ import {
   carriedDataOf,
   EMBED_BLOCK_TYPE,
   EMBED_INLINE_TYPE,
+  INVALID_MARKDOWN_TYPE,
   type RichTextNode,
   type RichTextValue,
   unknownEmbedSourceOf,
@@ -107,7 +108,7 @@ const withDisabledLists = (fields: readonly FieldSchema[]): FieldSchema[] =>
         defaultValue: undefined,
         defaultItem: undefined,
         disabled: true,
-        description: field.description ? `${field.description}\n${note}` : note,
+        disabledNote: note,
       } as FieldSchema;
     }
     const nested = fieldsOf(field);
@@ -314,11 +315,40 @@ export const holdsUnwritableList = (
  * it back unchanged, as before embeds opened.
  */
 export const readKeepingBlocks = (
+  source: string,
   read: (options: { forWrite: boolean }) => RichTextValue,
   node: FieldSchema
 ): RichTextValue => {
   const value = read({ forWrite: false });
-  return holdsUnwritableList(value, node) ? read({ forWrite: true }) : value;
+  if (!holdsUnwritableList(value, node)) return value;
+  const written = read({ forWrite: true });
+  const failed = unreadableIn(written.children);
+  if (!failed || written.children[0]?.type === INVALID_MARKDOWN_TYPE) {
+    return written;
+  }
+  return {
+    ...written,
+    children: [
+      { ...failed, value: source, children: [{ type: 'text', text: '' }] },
+    ],
+  };
+};
+
+// A level the write shape cannot read fails inside the embed that holds it, at
+// any depth. The whole body then stays raw, as it does for a top-level failure.
+const unreadableIn = (nodes: readonly unknown[]): RichTextNode | undefined => {
+  for (const node of nodes) {
+    if (!isRecord(node)) continue;
+    if (node.type === INVALID_MARKDOWN_TYPE) return node as RichTextNode;
+    const found = unreadableIn([
+      ...(Array.isArray(node.children) ? node.children : []),
+      ...(isRecord(node.props) ? Object.values(node.props) : []).flatMap(
+        (prop) => (isRichTextRoot(prop) ? prop.children : [])
+      ),
+    ]);
+    if (found) return found;
+  }
+  return undefined;
 };
 
 const anchorFields = (node: FieldSchema, anchor: RichTextNode): FieldSchema[] =>

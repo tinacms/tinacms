@@ -19,6 +19,7 @@ const markdownField = (
 export const markdownCodec: RichTextCodec = {
   parse: (source, node) =>
     readKeepingBlocks(
+      source,
       (options) => parseWithMdx(source, markdownField(node, options)),
       node
     ),

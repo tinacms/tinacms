@@ -419,7 +419,10 @@ export function useFieldFrame({
     labelId: `${address}-label`,
     required: hasValidator(node, 'required'),
     errors: [...shown],
-    warnings: [...(warnings ?? [])],
+    warnings: [
+      ...(warnings ?? []),
+      ...(node.disabledNote ? [node.disabledNote] : []),
+    ],
     help: node.description,
     helpId: node.description ? `${address}-help` : undefined,
     disabled: lock.disabled,

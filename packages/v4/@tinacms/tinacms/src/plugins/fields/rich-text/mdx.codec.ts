@@ -6,6 +6,7 @@ import { withUnknownEmbeds } from './unknown-embeds';
 export const mdxCodec: RichTextCodec = {
   parse: (source, node) =>
     readKeepingBlocks(
+      source,
       (options) =>
         withUnknownEmbeds(
           parseWithMdx(source, asMdxField(node, options)),
