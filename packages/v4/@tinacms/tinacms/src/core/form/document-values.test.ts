@@ -63,12 +63,18 @@ describe('the document the preview reads', () => {
     expect(document.title).toBe('Hi');
   });
 
-  it('converts the rich-text items of a list of rich text, so a picture keeps its url, caption and alt', async () => {
+  it('converts rich text inside a list of templates, so a picture keeps its url, caption and alt', async () => {
     const listFields = [
       t.array({
-        name: 'notes',
-        label: 'Notes',
-        of: t.richText({ name: 'note', label: 'Note' }),
+        name: 'blocks',
+        label: 'Blocks',
+        templates: [
+          {
+            name: 'Note',
+            label: 'Note',
+            fields: [t.richText({ name: 'text', label: 'Text' })],
+          },
+        ],
       }),
     ];
     const registry = await resolveFieldPlugins([
@@ -78,7 +84,9 @@ describe('the document the preview reads', () => {
     ]);
     const context = { registry, documentPath: 'a.mdx' };
     const values = ingestDocument(
-      { notes: ['![A cat](/cat.png "Sleepy")\n'] },
+      {
+        blocks: [{ _template: 'Note', text: '![A cat](/cat.png "Sleepy")\n' }],
+      },
       listFields,
       context
     );
