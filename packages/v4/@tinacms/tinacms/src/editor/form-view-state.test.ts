@@ -139,6 +139,39 @@ describe('items as levels', () => {
     }));
     expect(along.map((step) => step.address)).toEqual(['blocks']);
   });
+
+  it('resolves a child of the rich-text item of a list with `of`', () => {
+    const noteItems = t.array({
+      name: 'noteItems',
+      label: 'Note items',
+      of: t.string({ name: 'note', label: 'Note' }),
+    });
+    const richText: FieldDescriptor = {
+      Component: () => null,
+      resolveChild: (_value, _node, segment) =>
+        segment === 'anchor-0'
+          ? {
+              label: 'Picture',
+              fields: [t.string({ name: 'caption' })],
+              order: 0,
+            }
+          : undefined,
+    };
+    const registry = {
+      get: (type: string) => (type === 'string' ? richText : undefined),
+    };
+    const along = fieldsAlong(
+      'noteItems.0.anchor-0.caption',
+      [noteItems],
+      () => ({}),
+      registry
+    );
+    expect(along.map((step) => step.address)).toEqual([
+      'noteItems',
+      'noteItems.0.anchor-0',
+      'noteItems.0.anchor-0.caption',
+    ]);
+  });
 });
 
 const fields = [

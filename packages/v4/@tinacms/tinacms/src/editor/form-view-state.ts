@@ -540,8 +540,8 @@ export const fieldsAlong = (
     path = path ? `${path}.${segment}` : segment;
     if (/^\d+$/.test(segment)) {
       const item = valueAt(path);
-      siblings =
-        node && !scalarItemOf(node) ? fieldsetOf(node, item) : undefined;
+      const scalar = node && scalarItemOf(node);
+      siblings = node && !scalar ? fieldsetOf(node, item) : undefined;
       if (node && siblings) {
         along.push(
           itemLevel(
@@ -552,6 +552,7 @@ export const fieldsAlong = (
           )
         );
       }
+      if (scalar) node = scalar;
       continue;
     }
     const named = siblings?.find((field) => field.name === segment);
@@ -648,6 +649,8 @@ export const followAddress = (
     let next = segment;
     if (step && !step.item) {
       owner = step.node;
+    } else if (owner && /^\d+$/.test(segment)) {
+      owner = scalarItemOf(owner) ?? owner;
     } else if (step && owner && !/^\d+$/.test(segment)) {
       const was = resolvedKeysOf(owner, before(oldParent), registry).find(
         (child) => child.key === segment

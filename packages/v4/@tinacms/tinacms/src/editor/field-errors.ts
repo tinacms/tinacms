@@ -99,10 +99,9 @@ const orderKey = (
     path = path ? `${path}.${segment}` : segment;
     if (/^\d+$/.test(segment)) {
       key.push(Number(segment));
-      siblings =
-        node && !scalarItemOf(node)
-          ? fieldsetOf(node, valueAt(path))
-          : undefined;
+      const scalar = node && scalarItemOf(node);
+      siblings = node && !scalar ? fieldsetOf(node, valueAt(path)) : undefined;
+      if (scalar) node = scalar;
       continue;
     }
     const index = siblings?.findIndex((field) => field.name === segment) ?? -1;
