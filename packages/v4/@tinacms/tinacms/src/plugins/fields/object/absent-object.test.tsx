@@ -1279,4 +1279,99 @@ describe('Post-save clearing of nullable subfields', () => {
     expect(savedDocs[1]).toEqual({ seo: {} });
     expect(JSON.stringify(savedDocs[1])).not.toContain(ABSENT_OBJECT_KEY);
   });
+
+  it('reconciles store values across unmount/remount, sibling server changes, and in-flight edits/clears', async () => {
+    const collection: CollectionSchema = {
+      name: 'page',
+      label: 'Pages',
+      format: 'mdx',
+      fields: [
+        t.string({ name: 'title', label: 'Title' }),
+        t.object({
+          name: 'seo',
+          label: 'SEO',
+          fields: [t.number({ name: 'views', label: 'Views' })],
+        }),
+        t.object({
+          name: 'extra',
+          label: 'Extra',
+          fields: [t.number({ name: 'rank', label: 'Rank' })],
+        }),
+      ],
+    };
+
+    let finishSave!: () => void;
+    const savedDocs: TinaDocument[] = [];
+    const path = 'content/pages/reconcile-sentinels.mdx';
+    const onSave: SaveHandler = (doc) => {
+      savedDocs.push(doc);
+      // Simulate server normalizing sibling `title` (triggers changed.length > 0)
+      return new Promise((resolve) => {
+        finishSave = () =>
+          resolve({
+            document: {
+              ...doc,
+              title: `${String(doc.title ?? '')} (normalized)`,
+            },
+          });
+      });
+    };
+
+    const first = renderForm(collection, { title: 'Hello' }, { path, onSave });
+    const views = (await screen.findByLabelText(
+      /^Views\b/
+    )) as HTMLInputElement;
+    const rank = screen.getByLabelText(/^Rank\b/) as HTMLInputElement;
+
+    // Edit `seo.views` (saved in this request), leave `extra` absent
+    await userEvent.type(views, '42');
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(savedDocs).toHaveLength(1));
+
+    // While save is in flight:
+    // 1. Clear `seo.views` back to null (already being persisted)
+    // 2. Edit `extra.rank` to 7 (unsaved absent object)
+    await userEvent.clear(views);
+    await userEvent.type(rank, '7');
+    finishSave();
+
+    await waitFor(() => {
+      const storedValues =
+        useFormStore.getState().forms[toFormId(path)]?.values;
+      // Persisted `seo` lost its sentinel in store even though cleared in-flight
+      expect(storedValues?.seo).toEqual({ views: null });
+      // Unsaved `extra` kept its sentinel in store
+      expect(
+        (storedValues?.extra as Record<string, unknown>)?.[ABSENT_OBJECT_KEY]
+      ).toBe(true);
+    });
+
+    // Unmount and remount against the same store (no reload)
+    first.unmount();
+    const secondSaved: TinaDocument[] = [];
+    renderForm(
+      collection,
+      { title: 'Hello (normalized)', seo: { views: 42 } },
+      {
+        path,
+        onSave: async (doc) => {
+          secondSaved.push(doc);
+        },
+      }
+    );
+
+    // Clear unsaved `extra.rank` -> reverts `extra` to untouched absent (omitted on save)
+    // While `seo` stays present as `{}`!
+    const remountedRank = (await screen.findByLabelText(
+      /^Rank\b/
+    )) as HTMLInputElement;
+    await userEvent.clear(remountedRank);
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(secondSaved).toHaveLength(1));
+    expect(secondSaved[0]).toEqual({
+      title: 'Hello (normalized)',
+      seo: {},
+    });
+    expect('extra' in secondSaved[0]).toBe(false);
+  });
 });

@@ -25,33 +25,46 @@ export const isAbsentObject = (value: unknown): value is TinaDocument => {
 };
 
 /**
- * Returns a copy of `value` with `ABSENT_OBJECT_KEY` removed from every edited
- * (non-absent) object recursively, leaving untouched absent objects intact.
- * Returns `value` unchanged when no edited sentinel is present.
+ * Reconciles `current` against `saved` after a save completes: wherever `saved`
+ * holds a persisted (non-absent) object, strips `ABSENT_OBJECT_KEY` from the
+ * corresponding object in `current` (even if cleared mid-save), while leaving
+ * objects that remain absent in `saved` untouched (so an unsaved in-flight edit
+ * keeps its sentinel until saved). Returns `current` unchanged when nothing
+ * needs stripping.
  */
-export const stripEditedAbsentSentinels = (value: unknown): unknown => {
-  if (Array.isArray(value)) {
+export const reconcileSavedAbsentSentinels = (
+  current: unknown,
+  saved: unknown
+): unknown => {
+  if (Array.isArray(current) && Array.isArray(saved)) {
+    if (current.length !== saved.length) return current;
     let changed = false;
-    const next = value.map((entry) => {
-      const stripped = stripEditedAbsentSentinels(entry);
-      if (stripped !== entry) changed = true;
-      return stripped;
+    const next = current.map((entry, index) => {
+      const reconciled = reconcileSavedAbsentSentinels(entry, saved[index]);
+      if (reconciled !== entry) changed = true;
+      return reconciled;
     });
-    return changed ? next : value;
+    return changed ? next : current;
   }
-  if (!isRecord(value) || value instanceof Date || isAbsentObject(value)) {
-    return value;
+  if (
+    !isRecord(current) ||
+    current instanceof Date ||
+    !isRecord(saved) ||
+    saved instanceof Date ||
+    isAbsentObject(saved)
+  ) {
+    return current;
   }
   let changed = false;
   const out: Record<string, unknown> = {};
-  for (const [key, entry] of Object.entries(value)) {
+  for (const [key, entry] of Object.entries(current)) {
     if (key === ABSENT_OBJECT_KEY && entry === true) {
       changed = true;
       continue;
     }
-    const stripped = stripEditedAbsentSentinels(entry);
-    if (stripped !== entry) changed = true;
-    out[key] = stripped;
+    const reconciled = reconcileSavedAbsentSentinels(entry, saved[key]);
+    if (reconciled !== entry) changed = true;
+    out[key] = reconciled;
   }
-  return changed ? out : value;
+  return changed ? out : current;
 };

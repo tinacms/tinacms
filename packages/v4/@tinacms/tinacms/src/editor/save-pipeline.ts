@@ -3,7 +3,7 @@ import type { FieldAddress } from '../core/field/address';
 import { toFieldAddress } from '../core/field/address';
 import type { ValidatorRegistry } from '../core/field/contract';
 import type { FieldRegistry } from '../core/field/registry';
-import { stripEditedAbsentSentinels } from '../core/form/absent';
+import { reconcileSavedAbsentSentinels } from '../core/form/absent';
 import type { FormHooks } from '../core/form/hooks';
 import { runAfterSave, runBeforeSave } from '../core/form/hooks';
 import { digestDocument, ingestDocument } from '../core/form/ingest';
@@ -54,28 +54,24 @@ const adoptSavedValues = (
   const changed = addresses.filter(
     (address) => !open.equal(address, submitted[address], saved[address])
   );
-  if (changed.length === 0) {
-    // Strip absent sentinels from objects that were just saved so clearing a
-    // nullable subfield post-save keeps the saved object present as `{}`.
-    for (const address of addresses) {
-      const current = open.values[address];
-      const cleaned = stripEditedAbsentSentinels(current);
-      if (cleaned !== current) {
-        store.setFieldValue(formId, address, cleaned);
-        setValue(address, cleaned);
-      }
-    }
-    return null;
-  }
   const written = changed.filter((address) =>
     open.equal(address, open.values[address], submitted[address])
   );
+  const writtenSet = new Set(written);
   for (const address of written) {
     store.setFieldValue(formId, address, saved[address]);
     setValue(address, saved[address]);
   }
+  // Reconcile absent sentinels in RHF against what `saved` persisted (while
+  // `markSaved` reconciles `useFormStore` directly) without calling `reseedFields()`.
+  for (const address of addresses) {
+    if (writtenSet.has(address)) continue;
+    const current = open.values[address];
+    const reconciled = reconcileSavedAbsentSentinels(current, saved[address]);
+    if (reconciled !== current) setValue(address, reconciled);
+  }
   store.markSaved(formId, saved);
-  return written;
+  return changed.length === 0 ? null : written;
 };
 
 async function recordSavePhase(
@@ -278,7 +274,6 @@ export function saveDocument(
       savedValues,
       (address, value) => bindings()?.setValue(address, value)
     );
-    if (!written) useFormStore.getState().markSaved(formId, savedValues);
     if (written && written.length > 0) bindings()?.reseedFields();
     useFormStore.getState().clearFailedResult(formId);
     afterWrite?.();

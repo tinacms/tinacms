@@ -4,6 +4,7 @@ import { devtools } from 'zustand/middleware';
 import { useShallow } from 'zustand/react/shallow';
 import type { Brand } from '../core/brand';
 import { type FieldAddress, toFieldAddress } from '../core/field/address';
+import { reconcileSavedAbsentSentinels } from '../core/form/absent';
 import {
   type FieldEquality,
   STRUCTURAL_EQUALITY,
@@ -19,9 +20,9 @@ import {
   readWaitingDrafts,
   removeAllDrafts,
   removeDraft,
-  setDraftAside,
   type StoredDraft,
   type StoreResult,
+  setDraftAside,
   writeDraft,
   writeWaitingDrafts,
 } from './drafts';
@@ -813,12 +814,19 @@ export const useFormStore = create<FormStore>()(
             const scope = state.forms[formId];
             if (!scope) return state;
             const saved = isEdited(scope) ? withoutNew(scope) : scope;
+            const values = savedValues
+              ? (reconcileSavedAbsentSentinels(
+                  scope.values,
+                  savedValues
+                ) as FormValues)
+              : scope.values;
             return {
               forms: {
                 ...state.forms,
                 [formId]: {
                   ...saved,
                   status: 'edited',
+                  values,
                   // A caller passes the form library's own value tree, which it
                   // keeps mutating in place. The baseline must be a private
                   // snapshot or a later edit mutates it too and never reads as
