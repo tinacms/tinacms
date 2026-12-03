@@ -174,13 +174,13 @@ function Where() {
   );
 }
 
-const renderTable = (folder = '', children?: ReactNode) => {
+const renderTable = (folder = '', collection = POST, children?: ReactNode) => {
   const store = createStore<TinaStoreState>()(() => ({
     content: provider() as unknown as Record<string, unknown>,
   }));
   const runtime = {
     store,
-    schema: { collections: [POST] },
+    schema: { collections: [collection] },
     serverHooks: new Set<string>(),
     rpcUrl: '/api/tina',
   } as unknown as TinaRuntime;
@@ -996,6 +996,108 @@ describe('narrow screens', () => {
     expect(
       screen.getByRole('combobox', { name: 'Filter by status' })
     ).toBeInTheDocument();
+  });
+});
+
+describe('collection help', () => {
+  const withHelp = {
+    ...POST,
+    help: {
+      url: 'https://wiki.example.com/posts',
+      label: 'How to write posts',
+    },
+  } satisfies CollectionSchema;
+
+  const helpOf = () => screen.getByRole('link', { name: 'How to write posts' });
+
+  it('shows a (?) link beside the breadcrumb that opens the help url in a new tab', async () => {
+    renderTable('', withHelp);
+    await rowNamed('Beta');
+    const help = helpOf();
+    expect(help).toHaveAttribute('href', 'https://wiki.example.com/posts');
+    expect(help).toHaveAttribute('target', '_blank');
+    expect(help).toHaveAttribute('rel', 'noopener noreferrer');
+  });
+
+  it('shows the same (?) link inside a collection folder', async () => {
+    renderTable('guides', withHelp);
+    await rowNamed('Intro');
+    const help = helpOf();
+    expect(help).toHaveAttribute('href', 'https://wiki.example.com/posts');
+    expect(help).toHaveAttribute('target', '_blank');
+  });
+
+  it('puts the (?) link in the tab order, and it takes focus and activation', async () => {
+    const user = userEvent.setup();
+    renderTable('', withHelp);
+    await rowNamed('Beta');
+    const help = helpOf();
+    let activations = 0;
+    help.addEventListener('click', (event) => {
+      event.preventDefault();
+      activations += 1;
+    });
+    for (let tabs = 0; tabs < 20 && document.activeElement !== help; tabs++) {
+      await user.tab();
+    }
+    expect(help).toHaveFocus();
+    await user.click(help);
+    expect(activations).toBe(1);
+  });
+
+  it('adds no link to the header when help is unset, at each width tier', async () => {
+    for (const width of [1400, 900, 390]) {
+      setWidth(width);
+      const { unmount } = renderTable();
+      await rowNamed('Beta');
+      const header = document.querySelector('[data-slot="panel-header"]');
+      expect(header?.querySelector('a')).toBeNull();
+      unmount();
+    }
+  });
+
+  it('keeps the (?) link and its name at the phone tier and at tablet width', async () => {
+    const user = userEvent.setup();
+    for (const width of [390, 600]) {
+      setWidth(width);
+      const { unmount } = renderTable('', withHelp);
+      await rowNamed('Beta');
+      const help = helpOf();
+      expect(help).toHaveAttribute('rel', 'noopener noreferrer');
+      for (let tabs = 0; tabs < 20 && document.activeElement !== help; tabs++) {
+        await user.tab();
+      }
+      expect(help).toHaveFocus();
+      unmount();
+    }
+  });
+
+  it('shows the label in a tooltip on hover', async () => {
+    const user = userEvent.setup();
+    renderTable('', withHelp);
+    await rowNamed('Beta');
+    await user.hover(helpOf());
+    await waitFor(() =>
+      expect(screen.getByText('How to write posts')).toBeInTheDocument()
+    );
+  });
+
+  it('falls back to the "Open help" name and no tooltip when the label is empty or blank', async () => {
+    const user = userEvent.setup();
+    for (const label of [undefined, '', '   ']) {
+      const blank = {
+        ...POST,
+        help: { url: 'https://wiki.example.com/posts', label },
+      } satisfies CollectionSchema;
+      const { unmount } = renderTable('', blank);
+      await rowNamed('Beta');
+      const help = screen.getByRole('link', { name: 'Open help' });
+      expect(help).toHaveAttribute('href', 'https://wiki.example.com/posts');
+      await user.hover(help);
+      await act(() => new Promise((resolve) => setTimeout(resolve, 600)));
+      expect(screen.queryByText('Open help')).toBeNull();
+      unmount();
+    }
   });
 });
 

@@ -1,7 +1,7 @@
 # ADR-032: Collection Options Live at the Top Level, Not Under `ui`
 
 ## Status
-**Proposed** (2026-11-12). Decided by Ivan, Josh and Matt, except the property names in Decision 1, which are open (see Open questions). Josh added Decision 3 (`hidden`) on 2026-11-26. Completes the carve-out in [ADR-029](./029-field-ui-options.md), which left collection options to their own ADR. Builds on [ADR-015](./015-execution-boundary.md), [ADR-016](./016-schema-compiled-artifact.md) and [ADR-017](./017-content-model.md).
+**Proposed** (2026-11-12). Decided by Ivan, Josh and Matt, except the property names in Decision 1, which are open (see Open questions). Josh added Decision 3 (`hidden`) on 2026-11-26 and Decision 4 (`help`) on 2026-12-03. Completes the carve-out in [ADR-029](./029-field-ui-options.md), which left collection options to their own ADR. Builds on [ADR-015](./015-execution-boundary.md), [ADR-016](./016-schema-compiled-artifact.md) and [ADR-017](./017-content-model.md).
 
 ## Context
 v3 configures a collection through a `ui` object (`UICollection`, `packages/@tinacms/schema-tools/src/types/index.ts:1265`). It holds `filename`, `allowedActions`, `global`, `router` and `beforeSubmit`. v4 collections have no `ui` object (`CollectionSchema`, `core/schema/types.ts:83`).
@@ -61,10 +61,28 @@ export const seoDefaults = {
 } satisfies CollectionSchema;
 ```
 
+### 4. `help: { url, label? }` is a top-level collection option
+Asked for in [#7461](https://github.com/tinacms/tinacms/issues/7461). A collection takes a link to the team's own documentation. The scope is a link out only: no embedded help content and no help authoring.
+
+`url` must start with `https://` or `http://`. The build fails on any other value, so a scheme-less url or a `javascript:` url cannot reach the editor. An unknown key inside `help` fails the build too.
+
+The Admin UI shows a (?) icon in the collection's header bar, beside the breadcrumb, on the collection screen and inside its folders. It opens `url` in a new tab. `label` names the link for its tooltip and its accessible name; "Open help" is used when `label` is unset or blank.
+
+`help` on a `hidden: true` collection compiles into `tina-lock.json` but never renders. That is knowingly inert, not a bug.
+
+```ts
+export const postCollection = {
+  name: 'post',
+  path: 'content/posts',
+  format: 'mdx',
+  help: { url: 'https://wiki.example.com/posts', label: 'How to write posts' },
+  fields: [t.string({ name: 'title' })],
+} satisfies CollectionSchema;
+```
+
 ## Deferred
 These options stay undecided. Each needs its own decision.
 
-- A help link ([#7461](https://github.com/tinacms/tinacms/issues/7461)).
 - `filename` (`parse`, `slugify`, `readonly`, `showFirst`, `description`). It belongs with the work that creates documents.
 - `global`, `router` and `beforeSubmit`. ADR-014 and ADR-028 already cover save hooks.
 
@@ -92,4 +110,5 @@ These options stay undecided. Each needs its own decision.
 
 ## References
 - [#8042](https://github.com/tinacms/tinacms/issues/8042): UI | Browsing a collection's documents
+- [#7461](https://github.com/tinacms/tinacms/issues/7461): A (?) help link on a collection
 - [ADR-015](./015-execution-boundary.md), [ADR-016](./016-schema-compiled-artifact.md), [ADR-017](./017-content-model.md), [ADR-029](./029-field-ui-options.md)

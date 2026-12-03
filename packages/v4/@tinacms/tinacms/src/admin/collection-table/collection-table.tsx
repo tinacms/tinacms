@@ -1,7 +1,7 @@
 import { Badge } from '@tinacms/ui/components/badge';
 import { RowHint } from '../row-hint';
 import { Breadcrumb } from '@tinacms/ui/components/breadcrumb';
-import { Button } from '@tinacms/ui/components/button';
+import { Button, buttonVariants } from '@tinacms/ui/components/button';
 import {
   type DataTableCell,
   type DataTableColumn,
@@ -15,6 +15,7 @@ import {
   DropdownMenuTrigger,
 } from '@tinacms/ui/components/dropdown-menu';
 import { EmptyState } from '@tinacms/ui/components/empty-state';
+import { Icon } from '@tinacms/ui/components/icon';
 import { PanelHeader } from '@tinacms/ui/components/panel-header';
 import { SearchBox } from '@tinacms/ui/components/search-box';
 import { Segmented } from '@tinacms/ui/components/segmented';
@@ -770,6 +771,20 @@ function CollectionTableBody({
     if (parent === '') return openCollection();
     return navigate({ view: 'folder', collection, folder: parent });
   };
+  const help = collectionSchema?.help;
+  const helpLabel = (help?.label ?? '').trim();
+  const helpAnchor =
+    help === undefined ? null : (
+      <a
+        href={help.url}
+        target='_blank'
+        rel='noopener noreferrer'
+        aria-label={helpLabel === '' ? 'Open help' : helpLabel}
+        className={buttonVariants({ variant: 'icon', size: 'sm' })}
+      >
+        <Icon glyph='help' size={16} />
+      </a>
+    );
   const headerAction = (
     <div className='flex min-w-0 items-center gap-1'>
       <Button
@@ -811,6 +826,14 @@ function CollectionTableBody({
           ),
         ]}
       />
+      {helpAnchor === null ? null : helpLabel === '' ? (
+        helpAnchor
+      ) : (
+        <Tooltip>
+          <TooltipTrigger render={helpAnchor} />
+          <TooltipContent side='bottom'>{helpLabel}</TooltipContent>
+        </Tooltip>
+      )}
     </div>
   );
 

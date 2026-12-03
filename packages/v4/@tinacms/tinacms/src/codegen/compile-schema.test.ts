@@ -581,6 +581,97 @@ describe('compileSchema collection actions', () => {
   });
 });
 
+describe('compileSchema collection help', () => {
+  const configFor = (extra: object) =>
+    asResolvedConfig({
+      plugins: [fieldPlugin('string', 1)],
+      schema: {
+        collections: [
+          {
+            name: 'post',
+            path: 'content/posts',
+            format: 'md',
+            fields: [{ name: 'title', type: 'string' }],
+            ...extra,
+          },
+        ],
+      },
+    });
+
+  it('carries help into the lock exactly as written, and adds no key when it is unset', () => {
+    const help = {
+      url: 'https://wiki.example.com/posts',
+      label: 'How to write posts',
+    };
+    expect(
+      compileSchema(configFor({ help })).schema.collections[0]
+    ).toMatchObject({ help });
+    expect(
+      compileSchema(configFor({ help: { url: 'HTTPS://WIKI.EXAMPLE.COM' } }))
+        .schema.collections[0]
+    ).toMatchObject({ help: { url: 'HTTPS://WIKI.EXAMPLE.COM' } });
+    expect(
+      compileSchema(configFor({})).schema.collections[0]
+    ).not.toHaveProperty('help');
+  });
+
+  it('refuses every invalid help, naming the collection and the value', () => {
+    const cases: [unknown, RegExp][] = [
+      [
+        'https://wiki.example.com',
+        /sets "help" to "https:\/\/wiki\.example\.com"\. "help" takes \{ url, label\? \}/,
+      ],
+      [{ label: 'Docs' }, /sets "url" to undefined inside "help"/],
+      [{ url: 1 }, /sets "url" to 1 inside "help"/],
+      [{ url: '' }, /sets "url" to "" inside "help"/],
+      [{ url: '   ' }, /sets "url" to "   " inside "help"/],
+      [
+        { url: 'example.com/docs' },
+        /sets "url" to "example\.com\/docs" inside "help"\. A url is a non-empty string that starts with "https:\/\/" or "http:\/\/"/,
+      ],
+      [
+        { url: 'javascript:alert(1)' },
+        /sets "url" to "javascript:alert\(1\)" inside "help"/,
+      ],
+      [
+        { url: 'https://wiki.example.com', label: 1 },
+        /sets "label" to 1 inside "help"/,
+      ],
+      [
+        { url: 'https://wiki.example.com', labl: 'Docs' },
+        /sets "labl" inside "help", which v4 does not have/,
+      ],
+    ];
+    for (const [help, message] of cases) {
+      expect(() => compileSchema(configFor({ help }))).toThrow(message);
+    }
+  });
+
+  it('refuses a ui key on the collection, pointing at the top level', () => {
+    expect(() =>
+      compileSchema(
+        configFor({ ui: { help: { url: 'https://wiki.example.com' } } })
+      )
+    ).toThrow(
+      /Collection "post" sets "ui", which v4 does not have\. Put collection options such as description, hidden and help at the top level/
+    );
+  });
+
+  it('reports a lock that lacks help as stale once a collection gains help', () => {
+    const withHelp = configFor({ help: { url: 'https://wiki.example.com' } });
+    expect(checkLock(compileSchema(configFor({})), withHelp).status).toBe(
+      'stale'
+    );
+    expect(checkLock(compileSchema(withHelp), withHelp)).toEqual({
+      status: 'current',
+    });
+    const without = configFor({});
+    expect(checkLock(compileSchema(without), without)).toEqual({
+      status: 'current',
+    });
+  });
+});
+
 describe('compileSchema array options', () => {
   const plugins = [fieldPlugin('string', 1), fieldPlugin('array', 1)];
   const blocks = (extra: object): FieldSchema[] => [
