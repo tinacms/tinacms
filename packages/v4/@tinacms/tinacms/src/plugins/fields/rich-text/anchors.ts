@@ -104,14 +104,23 @@ const withDisabledLists = (fields: readonly FieldSchema[]): FieldSchema[] =>
       return {
         ...field,
         validators: undefined,
+        defaultValue: undefined,
+        defaultItem: undefined,
         disabled: true,
         description: field.description ? `${field.description}\n${note}` : note,
       } as FieldSchema;
     }
     const nested = fieldsOf(field);
-    return nested
-      ? ({ ...field, fields: withDisabledLists(nested) } as FieldSchema)
-      : field;
+    if (!nested) return field;
+    const defaultItem =
+      'defaultItem' in field && isRecord(field.defaultItem)
+        ? withoutUnwritableLists(nested, field.defaultItem)
+        : undefined;
+    return {
+      ...field,
+      ...(defaultItem && { defaultItem }),
+      fields: withDisabledLists(nested),
+    } as FieldSchema;
   });
 
 const fieldsOfAnchor = (
