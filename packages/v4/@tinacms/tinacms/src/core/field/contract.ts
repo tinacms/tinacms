@@ -115,6 +115,12 @@ export interface FieldDescriptor<TValue = unknown, TStored = unknown> {
   /** Draws a drillable field where it drills in. Without it, the generic button shows. */
   DrillInComponent?: ComponentType;
   defaultValue?: TValue;
+  /**
+   * Form value for an absent stored field (`stored === undefined`). Takes
+   * precedence over `defaultValue` and `null` during ingestion so a compound
+   * field can populate nested paths without seeding defaults on save.
+   */
+  absentValue?: (node: FieldSchema, context: FieldTransformContext) => TValue;
   metadata?: FieldMetadata;
   schema?: (node: FieldSchema) => ZodType;
   validate?: Validate<TValue>;
@@ -127,11 +133,15 @@ export interface FieldDescriptor<TValue = unknown, TStored = unknown> {
     node: FieldSchema,
     context: FieldTransformContext
   ) => TValue;
+  /**
+   * Converts the form value back to the stored shape. Returning `undefined`
+   * omits the key from the reconstructed document.
+   */
   serialize?: (
     value: TValue,
     node: FieldSchema,
     context: FieldTransformContext
-  ) => TStored;
+  ) => TStored | undefined;
   isEqual?: (
     a: TValue,
     b: TValue,

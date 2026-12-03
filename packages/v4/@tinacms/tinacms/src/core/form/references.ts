@@ -4,6 +4,7 @@ import type {
   FieldSchema,
   TinaDocument,
 } from '../schema/types';
+import { ABSENT_OBJECT_KEY, isAbsentObject } from './absent';
 
 export interface ReferenceTarget {
   collection: string;
@@ -90,9 +91,10 @@ export const resolveReferences = (
   };
   const walk = (document: TinaDocument, nodes: FieldSchema[]): TinaDocument => {
     const resolved: TinaDocument = { ...document };
+    delete resolved[ABSENT_OBJECT_KEY];
     for (const node of nodes) {
       const value = document[node.name];
-      if (value === null) {
+      if (value === null || isAbsentObject(value)) {
         delete resolved[node.name];
         continue;
       }

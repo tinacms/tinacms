@@ -1,0 +1,1229 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { DocumentForm } from '../../../admin/document-form';
+import { asResolvedConfig } from '../../../config';
+import type { ContentProvider } from '../../../core/content/contract';
+import { resolveFieldPlugins } from '../../../core/field/registry';
+import { ABSENT_OBJECT_KEY, isAbsentObject } from '../../../core/form/absent';
+import { digestDocument, ingestDocument } from '../../../core/form/ingest';
+import type { MediaProvider } from '../../../core/media/contract';
+import {
+  definePlugin,
+  type PluginManifest,
+  resolveClientSegments,
+} from '../../../core/plugin';
+import type {
+  CollectionSchema,
+  TinaDocument,
+} from '../../../core/schema/types';
+import { createValidatorRegistry } from '../../../core/validator/registry';
+import {
+  FormProvider,
+  type SaveHandler,
+  TinaProvider,
+  useFormId,
+  useFormSave,
+  useFormStatus,
+  useStaleDraft,
+} from '../../../editor';
+import { validateDocument } from '../../../editor/resolver';
+import { readDraft } from '../../../form/drafts';
+import {
+  formStatus,
+  syncDrafts,
+  toFormId,
+  useFormStore,
+} from '../../../form/form-store';
+import { corePlugins, required, t } from '../../../plugins/fields';
+import { connectionOf } from '../../../test/connection';
+import { LabelledFields } from '../../../test/labelled-fields';
+import { simulateReload } from '../../../test/simulate-reload';
+
+const DOCUMENT_PATH = 'content/pages/absent-test.mdx';
+const SCHEMA = {
+  collections: [
+    {
+      name: 'author',
+      label: 'Authors',
+      path: 'content/authors',
+      format: 'mdx' as const,
+      fields: [t.string({ name: 'name', label: 'Name' })],
+    },
+  ],
+};
+
+const stubContentPlugin: PluginManifest = definePlugin({
+  name: 'test:content:stub',
+  provides: ['content'],
+  client: async () => ({
+    default: {
+      slice: () =>
+        ({
+          list: async () => connectionOf([]),
+          get: async () => null,
+          update: async (_collection, path, value) => ({
+            path,
+            document: value,
+          }),
+        }) satisfies ContentProvider,
+    },
+  }),
+});
+
+const stubMediaPlugin: PluginManifest = definePlugin({
+  name: 'test:media:stub',
+  provides: ['media'],
+  client: async () => ({
+    default: {
+      slice: () =>
+        ({
+          upload: async (file: File) => `uploads/${file.name}`,
+          list: async () => ({ items: [] }),
+          delete: async () => {},
+          resolveUrl: (path: string) => `/uploads/${path}`,
+        }) satisfies MediaProvider,
+    },
+  }),
+});
+
+const PLUGINS = [...corePlugins, stubContentPlugin, stubMediaPlugin];
+
+function SaveProbe() {
+  const save = useFormSave();
+  const currentStatus = useFormStatus(useFormId());
+  const stale = useStaleDraft();
+  return (
+    <div>
+      <button type='button' onClick={() => save().catch(() => {})}>
+        probe-save
+      </button>
+      {stale ? (
+        <button type='button' onClick={stale.resume}>
+          probe-resume
+        </button>
+      ) : null}
+      <span data-testid='form-status'>{currentStatus}</span>
+    </div>
+  );
+}
+
+const openItems = async () => {
+  await screen.findAllByRole('group');
+  for (const head of screen.queryAllByRole('button', { expanded: false })) {
+    if (
+      !/^(Actions for|Move|Add a block|SEO|Meta)/.test(
+        head.getAttribute('aria-label') ?? head.textContent ?? ''
+      )
+    ) {
+      await userEvent.click(head);
+    }
+  }
+};
+
+const chooseAction = async (item: number, action: string) => {
+  await userEvent.click(
+    await screen.findByRole('button', { name: `Actions for Item ${item}` })
+  );
+  await userEvent.click(
+    await screen.findByRole('menuitem', { name: new RegExp(`^${action}`) })
+  );
+};
+
+const renderForm = (
+  collection: CollectionSchema,
+  document?: TinaDocument,
+  options?: {
+    onSave?: SaveHandler;
+    useDocumentForm?: boolean;
+    path?: string;
+  }
+) => {
+  const path = options?.path ?? DOCUMENT_PATH;
+  return render(
+    <TinaProvider
+      config={asResolvedConfig({ plugins: PLUGINS, schema: SCHEMA })}
+    >
+      <FormProvider
+        collection={collection}
+        path={path}
+        document={document}
+        onSave={options?.onSave}
+      >
+        {options?.useDocumentForm ? <DocumentForm /> : <LabelledFields />}
+        <SaveProbe />
+      </FormProvider>
+    </TinaProvider>
+  );
+};
+
+const statusOf = (path = DOCUMENT_PATH) =>
+  formStatus(useFormStore.getState().forms[toFormId(path)]);
+
+afterEach(() => {
+  localStorage.clear();
+});
+
+describe('AC1: removing a list item with a populated object never leaks into the next absent item', () => {
+  it('clears every subfield type in a fields array when item 0 is removed', async () => {
+    const collection: CollectionSchema = {
+      name: 'page',
+      label: 'Pages',
+      format: 'mdx',
+      fields: [
+        t.array({
+          name: 'items',
+          label: 'Items',
+          fields: [
+            t.object({
+              name: 'seo',
+              label: 'SEO',
+              fields: [
+                t.string({ name: 'title', label: 'Title' }),
+                t.boolean({ name: 'draft', label: 'Draft' }),
+                t.richText({ name: 'summary', label: 'Summary' }),
+                t.number({ name: 'views', label: 'Views' }),
+                t.select({
+                  name: 'category',
+                  label: 'Category',
+                  options: ['news', 'docs'],
+                }),
+                t.datetime({ name: 'publishedAt', label: 'Published At' }),
+                t.image({ name: 'cover', label: 'Cover' }),
+                t.reference({
+                  name: 'author',
+                  label: 'Author',
+                  collections: ['author'],
+                }),
+                t.array({
+                  name: 'tags',
+                  label: 'Tags',
+                  fields: [t.string({ name: 'label', label: 'Tag Label' })],
+                }),
+              ],
+            }),
+          ],
+        }),
+      ],
+    };
+
+    const savedDocs: TinaDocument[] = [];
+    renderForm(
+      collection,
+      {
+        items: [
+          {
+            seo: {
+              title: 'Removed Title',
+              draft: true,
+              summary: 'Removed body',
+              views: 42,
+              category: 'news',
+              publishedAt: '2025-05-01T12:00:00.000Z',
+              cover: '/uploads/removed.png',
+              author: 'content/authors/alice.mdx',
+              tags: [{ label: 'stale-tag' }],
+            },
+          },
+          {},
+        ],
+      },
+      {
+        onSave: async (doc) => {
+          savedDocs.push(doc);
+        },
+      }
+    );
+
+    await chooseAction(1, 'Remove');
+    await openItems();
+
+    const title = (await screen.findByLabelText(
+      /^Title\b/
+    )) as HTMLInputElement;
+    const draft = screen.getByRole('checkbox', { name: /^Draft\b/ });
+    const views = screen.getByLabelText(/^Views\b/) as HTMLInputElement;
+    const category = screen.getByLabelText(/^Category\b/);
+    const publishedAt = screen.getByLabelText(
+      /^Published At\b/
+    ) as HTMLInputElement;
+
+    expect(title.value).toBe('');
+    expect(draft).toHaveAttribute('aria-checked', 'false');
+    expect(views.value).toBe('');
+    expect(category).not.toHaveTextContent('news');
+    expect(publishedAt.value).toBe('');
+    expect(screen.queryByDisplayValue('/uploads/removed.png')).toBeNull();
+    expect(screen.queryByText('content/authors/alice.mdx')).toBeNull();
+    expect(screen.queryByText('Removed body')).toBeNull();
+    expect(screen.queryByDisplayValue('stale-tag')).toBeNull();
+
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(savedDocs).toHaveLength(1));
+    expect(savedDocs[0]).toEqual({ items: [{}] });
+    expect(JSON.stringify(savedDocs[0])).not.toContain(ABSENT_OBJECT_KEY);
+  });
+
+  it('clears subfields in a templates blocks array across same and different templates', async () => {
+    const collection: CollectionSchema = {
+      name: 'page',
+      label: 'Pages',
+      format: 'mdx',
+      fields: [
+        t.array({
+          name: 'blocks',
+          label: 'Blocks',
+          templates: [
+            {
+              name: 'card',
+              label: 'Card',
+              fields: [
+                t.object({
+                  name: 'meta',
+                  label: 'Meta',
+                  fields: [
+                    t.string({ name: 'heading', label: 'Heading' }),
+                    t.boolean({ name: 'pinned', label: 'Pinned' }),
+                    t.number({ name: 'rank', label: 'Rank' }),
+                  ],
+                }),
+              ],
+            },
+            {
+              name: 'hero',
+              label: 'Hero',
+              fields: [
+                t.object({
+                  name: 'meta',
+                  label: 'Meta',
+                  fields: [
+                    t.string({ name: 'heading', label: 'Heading' }),
+                    t.number({ name: 'rank', label: 'Rank' }),
+                  ],
+                }),
+              ],
+            },
+          ],
+        }),
+      ],
+    };
+
+    const savedDocs: TinaDocument[] = [];
+    renderForm(
+      collection,
+      {
+        blocks: [
+          {
+            _template: 'card',
+            meta: { heading: 'Stale Card', pinned: true, rank: 7 },
+          },
+          { _template: 'hero' },
+          { _template: 'card' },
+        ],
+      },
+      {
+        onSave: async (doc) => {
+          savedDocs.push(doc);
+        },
+        useDocumentForm: true,
+      }
+    );
+
+    await chooseAction(1, 'Remove');
+    await userEvent.click(await screen.findByRole('button', { name: /Hero/ }));
+
+    const heading = (await screen.findByLabelText(
+      /^Heading\b/
+    )) as HTMLInputElement;
+    const rank = screen.getByLabelText(/^Rank\b/) as HTMLInputElement;
+    expect(heading.value).toBe('');
+    expect(rank.value).toBe('');
+
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(savedDocs).toHaveLength(1));
+    expect(savedDocs[0]).toEqual({
+      blocks: [{ _template: 'hero' }, { _template: 'card' }],
+    });
+  });
+});
+
+describe('AC2: nested absent objects in a list item', () => {
+  const collection: CollectionSchema = {
+    name: 'page',
+    label: 'Pages',
+    format: 'mdx',
+    fields: [
+      t.array({
+        name: 'items',
+        label: 'Items',
+        fields: [
+          t.object({
+            name: 'meta',
+            label: 'Meta',
+            fields: [
+              t.object({
+                name: 'social',
+                label: 'Social',
+                fields: [t.string({ name: 'handle', label: 'Handle' })],
+              }),
+              t.object({
+                name: 'other',
+                label: 'Other',
+                fields: [t.string({ name: 'note', label: 'Note' })],
+              }),
+            ],
+          }),
+        ],
+      }),
+    ],
+  };
+
+  it('shows empty nested handle after removing populated item 0 and omits absent parents on save', async () => {
+    const savedDocs: TinaDocument[] = [];
+    const { unmount } = renderForm(
+      collection,
+      {
+        items: [{ meta: { social: { handle: '@alice' } } }, {}],
+      },
+      {
+        onSave: async (doc) => {
+          savedDocs.push(doc);
+        },
+        useDocumentForm: true,
+      }
+    );
+
+    await chooseAction(1, 'Remove');
+    await userEvent.click(
+      await screen.findByRole('button', { name: /^Item 1\b/ })
+    );
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Open Social' })
+    );
+    expect(
+      ((await screen.findByLabelText(/^Handle\b/)) as HTMLInputElement).value
+    ).toBe('');
+
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(savedDocs).toHaveLength(1));
+    expect(savedDocs[0]).toEqual({ items: [{}] });
+    expect(JSON.stringify(savedDocs[0])).not.toContain(ABSENT_OBJECT_KEY);
+    unmount();
+
+    // Case B: meta is present ({}), social is absent
+    const savedPresentParent: TinaDocument[] = [];
+    renderForm(
+      collection,
+      {
+        items: [{ meta: { social: { handle: '@alice' } } }, { meta: {} }],
+      },
+      {
+        path: 'content/pages/absent-nested-present-parent.mdx',
+        onSave: async (doc) => {
+          savedPresentParent.push(doc);
+        },
+        useDocumentForm: true,
+      }
+    );
+
+    await chooseAction(1, 'Remove');
+    await userEvent.click(
+      await screen.findByRole('button', { name: /^Item 1\b/ })
+    );
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Open Social' })
+    );
+    expect(
+      ((await screen.findByLabelText(/^Handle\b/)) as HTMLInputElement).value
+    ).toBe('');
+
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(savedPresentParent).toHaveLength(1));
+    expect(savedPresentParent[0]).toEqual({ items: [{ meta: {} }] });
+    expect(JSON.stringify(savedPresentParent[0])).not.toContain(
+      ABSENT_OBJECT_KEY
+    );
+  });
+
+  it('editing a deeply nested subfield marks both inner and outer objects present while omitting untouched siblings', async () => {
+    const savedDocs: TinaDocument[] = [];
+    renderForm(
+      collection,
+      {
+        items: [{ meta: { social: { handle: '@alice' } } }, {}],
+      },
+      {
+        onSave: async (doc) => {
+          savedDocs.push(doc);
+        },
+        useDocumentForm: true,
+      }
+    );
+
+    await chooseAction(1, 'Remove');
+    await userEvent.click(
+      await screen.findByRole('button', { name: /^Item 1\b/ })
+    );
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Open Social' })
+    );
+
+    const handle = (await screen.findByLabelText(
+      /^Handle\b/
+    )) as HTMLInputElement;
+    expect(handle.value).toBe('');
+    await userEvent.type(handle, '@bob');
+
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(savedDocs).toHaveLength(1));
+    expect(savedDocs[0]).toEqual({
+      items: [{ meta: { social: { handle: '@bob' } } }],
+    });
+    expect(JSON.stringify(savedDocs[0])).not.toContain(ABSENT_OBJECT_KEY);
+  });
+});
+
+describe('AC3: reorder, add/insert, duplicate, and clear wrong-shape in a list', () => {
+  const collection: CollectionSchema = {
+    name: 'page',
+    label: 'Pages',
+    format: 'mdx',
+    fields: [
+      t.array({
+        name: 'items',
+        label: 'Items',
+        fields: [
+          t.object({
+            name: 'seo',
+            label: 'SEO',
+            fields: [
+              t.string({ name: 'title', label: 'Title' }),
+              t.number({ name: 'views', label: 'Views' }),
+            ],
+          }),
+        ],
+      }),
+    ],
+  };
+
+  it('(a) moving item 1 (absent) to index 0 shows empty subfields and omits object on save', async () => {
+    const savedDocs: TinaDocument[] = [];
+    renderForm(
+      collection,
+      { items: [{ seo: { title: 'Populated', views: 5 } }, {}] },
+      {
+        onSave: async (doc) => {
+          savedDocs.push(doc);
+        },
+      }
+    );
+
+    await chooseAction(2, 'Move up');
+    await openItems();
+
+    const titles = (await screen.findAllByLabelText(
+      /^Title\b/
+    )) as HTMLInputElement[];
+    const views = screen.getAllByLabelText(/^Views\b/) as HTMLInputElement[];
+    expect(titles.map((el) => el.value)).toEqual(['', 'Populated']);
+    expect(views.map((el) => el.value)).toEqual(['', '5']);
+
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(savedDocs).toHaveLength(1));
+    expect(savedDocs[0]).toEqual({
+      items: [{}, { seo: { title: 'Populated', views: 5 } }],
+    });
+  });
+
+  it('(b) removing item 0 and adding a new item without defaultItem shows empty subfields and omits on save', async () => {
+    const savedDocs: TinaDocument[] = [];
+    renderForm(
+      collection,
+      { items: [{ seo: { title: 'Populated', views: 5 } }] },
+      {
+        onSave: async (doc) => {
+          savedDocs.push(doc);
+        },
+      }
+    );
+
+    await chooseAction(1, 'Remove');
+    await userEvent.click(screen.getByRole('button', { name: 'Add item' }));
+    await openItems();
+
+    const title = (await screen.findByLabelText(
+      /^Title\b/
+    )) as HTMLInputElement;
+    const views = screen.getByLabelText(/^Views\b/) as HTMLInputElement;
+    expect(title.value).toBe('');
+    expect(views.value).toBe('');
+
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(savedDocs).toHaveLength(1));
+    expect(savedDocs[0]).toEqual({ items: [{}] });
+  });
+
+  it('(c) duplicating an item with an absent object shows empty subfields and omits on save', async () => {
+    const savedDocs: TinaDocument[] = [];
+    renderForm(
+      collection,
+      { items: [{ seo: { title: 'Populated', views: 5 } }, {}] },
+      {
+        onSave: async (doc) => {
+          savedDocs.push(doc);
+        },
+      }
+    );
+
+    await chooseAction(2, 'Duplicate');
+    await chooseAction(1, 'Remove');
+    await openItems();
+
+    const titles = (await screen.findAllByLabelText(
+      /^Title\b/
+    )) as HTMLInputElement[];
+    expect(titles.map((el) => el.value)).toEqual(['', '']);
+
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(savedDocs).toHaveLength(1));
+    expect(savedDocs[0]).toEqual({ items: [{}, {}] });
+  });
+
+  it('(d) clearing a wrong-shape object in a shifted slot shows empty subfields and omits on save', async () => {
+    const savedDocs: TinaDocument[] = [];
+    renderForm(
+      collection,
+      {
+        items: [
+          { seo: { title: 'Populated', views: 5 } },
+          { seo: 'bad-shape' },
+        ],
+      },
+      {
+        onSave: async (doc) => {
+          savedDocs.push(doc);
+        },
+      }
+    );
+
+    await chooseAction(1, 'Remove');
+    await openItems();
+    expect(
+      await screen.findByText(/not a group of fields/)
+    ).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    const title = (await screen.findByLabelText(
+      /^Title\b/
+    )) as HTMLInputElement;
+    const views = screen.getByLabelText(/^Views\b/) as HTMLInputElement;
+    expect(title.value).toBe('');
+    expect(views.value).toBe('');
+
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(savedDocs).toHaveLength(1));
+    expect(savedDocs[0]).toEqual({ items: [{}] });
+  });
+});
+
+describe('AC4: display modes (fieldset, collapsible, drillIn) inside a list item', () => {
+  it('shows empty subfields in fieldset and "Not set" in collapsible and drillIn after removing item 0', async () => {
+    const collection: CollectionSchema = {
+      name: 'page',
+      label: 'Pages',
+      format: 'mdx',
+      fields: [
+        t.array({
+          name: 'items',
+          label: 'Items',
+          fields: [
+            t.object({
+              name: 'flat',
+              label: 'Flat',
+              display: 'fieldset',
+              fields: [t.string({ name: 'flatTitle', label: 'Flat Title' })],
+            }),
+            t.object({
+              name: 'fold',
+              label: 'Fold',
+              display: 'collapsible',
+              fields: [t.string({ name: 'foldTitle', label: 'Fold Title' })],
+            }),
+            t.object({
+              name: 'deep',
+              label: 'Deep',
+              display: 'drillIn',
+              fields: [t.string({ name: 'deepTitle', label: 'Deep Title' })],
+            }),
+          ],
+        }),
+      ],
+    };
+
+    renderForm(
+      collection,
+      {
+        items: [
+          {
+            flat: { flatTitle: 'Alpha Flat' },
+            fold: { foldTitle: 'Alpha Fold' },
+            deep: { deepTitle: 'Alpha Deep' },
+          },
+          {},
+        ],
+      },
+      { useDocumentForm: true }
+    );
+
+    await chooseAction(1, 'Remove');
+    // Open the remaining item card (Item 1)
+    await userEvent.click(
+      await screen.findByRole('button', { name: /^Item 1\b/ })
+    );
+
+    // Fieldset is rendered inline and empty
+    const flatTitle = (await screen.findByLabelText(
+      /^Flat Title\b/
+    )) as HTMLInputElement;
+    expect(flatTitle.value).toBe('');
+
+    // Collapsible is closed and shows "Not set", never "Alpha Fold"
+    const foldButton = screen.getByRole('button', { name: /Fold/ });
+    expect(foldButton).toHaveTextContent('Not set');
+    expect(foldButton).not.toHaveTextContent('Alpha Fold');
+
+    await userEvent.click(foldButton);
+    const foldTitle = (await screen.findByLabelText(
+      /^Fold Title\b/
+    )) as HTMLInputElement;
+    expect(foldTitle.value).toBe('');
+
+    // Drill-in card shows "Not set", never "Alpha Deep"
+    const deepButton = screen.getByRole('button', { name: /Deep/ });
+    expect(deepButton).toHaveTextContent('Not set');
+    expect(deepButton).not.toHaveTextContent('Alpha Deep');
+
+    await userEvent.click(deepButton);
+    const deepTitle = (await screen.findByLabelText(
+      /^Deep Title\b/
+    )) as HTMLInputElement;
+    expect(deepTitle.value).toBe('');
+  });
+});
+
+describe('AC5 & AC6: absent objects omit on save while explicitly stored objects survive', () => {
+  it('omits top-level, list-item, and nested absent objects while keeping explicit {}, default-only, and null objects', async () => {
+    const registry = await resolveFieldPlugins(corePlugins);
+    const fields = [
+      t.object({
+        name: 'absentTop',
+        fields: [t.string({ name: 'title' })],
+      }),
+      t.object({
+        name: 'emptyNonDefault',
+        fields: [t.number({ name: 'views' })],
+      }),
+      t.object({
+        name: 'emptyNoFields',
+        fields: [],
+      }),
+      t.object({
+        name: 'defaultOnly',
+        fields: [t.string({ name: 'title' }), t.boolean({ name: 'draft' })],
+      }),
+      t.object({
+        name: 'nullParent',
+        fields: [
+          t.object({
+            name: 'child',
+            fields: [t.string({ name: 'note' })],
+          }),
+        ],
+      }),
+    ];
+
+    const stored: TinaDocument = {
+      emptyNonDefault: {},
+      emptyNoFields: {},
+      defaultOnly: { title: '', draft: false },
+      nullParent: null,
+    };
+
+    const ingested = ingestDocument(stored, fields, { registry });
+    const digested = digestDocument(ingested, fields, { registry });
+
+    expect(digested).toEqual({
+      emptyNonDefault: {},
+      emptyNoFields: {},
+      defaultOnly: { title: '', draft: false },
+      nullParent: {},
+    });
+    expect('absentTop' in digested).toBe(false);
+    expect(JSON.stringify(digested)).not.toContain(ABSENT_OBJECT_KEY);
+  });
+});
+
+describe('AC7 & AC8: live edit, save adoption, and dirty tracking', () => {
+  it('starts pristine with absent objects, dirties on edit, saves cleanly without sentinel, and returns to clean on undo', async () => {
+    const collection: CollectionSchema = {
+      name: 'page',
+      label: 'Pages',
+      format: 'mdx',
+      fields: [
+        t.object({
+          name: 'seo',
+          label: 'SEO',
+          fields: [
+            t.string({ name: 'title', label: 'Title' }),
+            t.number({ name: 'views', label: 'Views' }),
+          ],
+        }),
+        t.object({
+          name: 'present',
+          label: 'Present',
+          fields: [t.string({ name: 'label', label: 'Label' })],
+        }),
+      ],
+    };
+
+    const savedDocs: TinaDocument[] = [];
+    renderForm(
+      collection,
+      { present: { label: 'Initial' } },
+      {
+        onSave: async (doc) => {
+          savedDocs.push(doc);
+        },
+      }
+    );
+
+    const title = (await screen.findByLabelText(
+      /^Title\b/
+    )) as HTMLInputElement;
+    const label = screen.getByLabelText(/^Label\b/) as HTMLInputElement;
+    expect(statusOf()).toBe('pristine');
+
+    // Present object edit + undo returns to clean
+    await userEvent.type(label, '!');
+    expect(statusOf()).toBe('dirty');
+    await userEvent.clear(label);
+    await userEvent.type(label, 'Initial');
+    expect(statusOf()).toBe('clean');
+
+    // Absent object edit marks dirty, saves only non-null subfields without sentinel, and returns to pristine/saved
+    await userEvent.type(title, 'Hello');
+    expect(statusOf()).toBe('dirty');
+
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(savedDocs).toHaveLength(1));
+    expect(savedDocs[0]).toEqual({
+      seo: { title: 'Hello' },
+      present: { label: 'Initial' },
+    });
+    expect(JSON.stringify(savedDocs[0])).not.toContain(ABSENT_OBJECT_KEY);
+    await waitFor(() =>
+      expect(screen.getByTestId('form-status')).toHaveTextContent('clean')
+    );
+  });
+});
+
+describe('AC9 & AC10: required object validation and list item error isolation', () => {
+  it('fails required on absent objects (top-level, nested, list) and passes once a subfield is set', async () => {
+    const collection: CollectionSchema = {
+      name: 'page',
+      label: 'Pages',
+      format: 'mdx',
+      fields: [
+        t.object({
+          name: 'seo',
+          label: 'SEO',
+          validators: [required()],
+          fields: [
+            t.string({
+              name: 'title',
+              label: 'SEO Title',
+              validators: [required()],
+            }),
+          ],
+        }),
+        t.object({
+          name: 'outer',
+          label: 'Outer',
+          fields: [
+            t.object({
+              name: 'inner',
+              label: 'Inner',
+              validators: [required()],
+              fields: [t.string({ name: 'code', label: 'Code' })],
+            }),
+          ],
+        }),
+      ],
+    };
+
+    const registry = await resolveFieldPlugins(corePlugins);
+    const validators = createValidatorRegistry(
+      await resolveClientSegments(corePlugins)
+    );
+    const ingested = ingestDocument({}, collection.fields, { registry });
+    expect(
+      validateDocument(collection, registry, validators, ingested)
+    ).toEqual({
+      seo: ['SEO is required'],
+      'seo.title': ['SEO Title is required'],
+      'outer.inner': ['Inner is required'],
+    });
+
+    const onSave = vi.fn();
+    renderForm(collection, {}, { onSave });
+
+    await screen.findByLabelText(/^SEO Title\b/);
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+
+    await waitFor(() => {
+      const alerts = screen.getAllByRole('alert').map((el) => el.textContent);
+      expect(alerts).toContain('SEO is required');
+      expect(alerts).toContain('SEO Title is required');
+      expect(alerts).toContain('Inner is required');
+    });
+    expect(onSave).not.toHaveBeenCalled();
+
+    await userEvent.type(screen.getByLabelText(/^SEO Title\b/), 'Valid');
+    await userEvent.type(screen.getByLabelText(/^Code\b/), 'OK');
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+  });
+
+  it('isolates required object errors to the absent list item before and after removing item 0', async () => {
+    const collection: CollectionSchema = {
+      name: 'page',
+      label: 'Pages',
+      format: 'mdx',
+      fields: [
+        t.array({
+          name: 'items',
+          label: 'Items',
+          fields: [
+            t.object({
+              name: 'seo',
+              label: 'SEO',
+              validators: [required()],
+              fields: [
+                t.string({
+                  name: 'title',
+                  label: 'Title',
+                  validators: [required()],
+                }),
+              ],
+            }),
+          ],
+        }),
+      ],
+    };
+
+    const registry = await resolveFieldPlugins(corePlugins);
+    const validators = createValidatorRegistry(
+      await resolveClientSegments(corePlugins)
+    );
+    const ingested = ingestDocument(
+      { items: [{ seo: { title: 'Valid' } }, {}] },
+      collection.fields,
+      { registry }
+    );
+    expect(
+      validateDocument(collection, registry, validators, ingested)
+    ).toEqual({
+      'items.1.seo': ['SEO is required'],
+      'items.1.seo.title': ['Title is required'],
+    });
+
+    const onSave = vi.fn();
+    renderForm(
+      collection,
+      { items: [{ seo: { title: 'Valid' } }, {}] },
+      { onSave }
+    );
+
+    await screen.findAllByRole('group');
+    await openItems();
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+
+    // Item 0 has no alerts; Item 1 has the required errors
+    await waitFor(() => {
+      const cards = document.querySelectorAll('[data-slot="list-card"]');
+      expect(cards).toHaveLength(2);
+      expect(within(cards[0] as HTMLElement).queryAllByRole('alert')).toEqual(
+        []
+      );
+      expect(
+        within(cards[1] as HTMLElement)
+          .getAllByRole('alert')
+          .map((el) => el.textContent)
+      ).toEqual(['Title is required', 'SEO is required']);
+    });
+
+    await chooseAction(1, 'Remove');
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+
+    await waitFor(() => {
+      const cards = document.querySelectorAll('[data-slot="list-card"]');
+      expect(cards).toHaveLength(1);
+      expect(
+        within(cards[0] as HTMLElement)
+          .getAllByRole('alert')
+          .map((el) => el.textContent)
+      ).toEqual(['Title is required', 'SEO is required']);
+    });
+    expect(onSave).not.toHaveBeenCalled();
+  });
+});
+
+describe('AC16: post-save drill-in stability and in-flight edit dirty tracking', () => {
+  it('stays on the drill-in level on save and returns to clean if an in-flight edit is undone', async () => {
+    const collection: CollectionSchema = {
+      name: 'page',
+      label: 'Pages',
+      format: 'mdx',
+      fields: [
+        t.object({
+          name: 'stats',
+          label: 'Stats',
+          display: 'drillIn',
+          fields: [
+            t.number({ name: 'views', label: 'Views' }),
+            t.select({
+              name: 'tier',
+              label: 'Tier',
+              options: ['free', 'pro'],
+            }),
+          ],
+        }),
+      ],
+    };
+
+    let finishSave!: () => void;
+    const savedDocs: TinaDocument[] = [];
+    const onSave: SaveHandler = (doc) => {
+      savedDocs.push(doc);
+      return new Promise<void>((resolve) => {
+        finishSave = resolve;
+      });
+    };
+
+    renderForm(collection, {}, { onSave, useDocumentForm: true });
+
+    // Drill into the absent object
+    await userEvent.click(await screen.findByRole('button', { name: /Stats/ }));
+    const views = (await screen.findByLabelText(
+      /^Views\b/
+    )) as HTMLInputElement;
+    await userEvent.type(views, '10');
+
+    // Start save (in flight)
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(savedDocs).toHaveLength(1));
+    expect(savedDocs[0]).toEqual({ stats: { views: 10 } });
+
+    // Make a second edit while save is in flight
+    await userEvent.type(views, '5');
+    expect(views.value).toBe('105');
+
+    // Finish the save
+    finishSave();
+    await waitFor(() =>
+      expect(screen.getByTestId('form-status')).toHaveTextContent('dirty')
+    );
+
+    // Still drilled into Stats (not kicked back to root)
+    expect(screen.getByLabelText(/^Views\b/)).toBeInTheDocument();
+
+    // Undo the in-flight edit back to the saved value -> returns to clean
+    await userEvent.clear(views);
+    await userEvent.type(views, '10');
+    await waitFor(() => expect(statusOf()).toBe('clean'));
+  });
+
+  it('stays on the drill-in level when saving an edited absent object with no in-flight edits', async () => {
+    const collection: CollectionSchema = {
+      name: 'page',
+      label: 'Pages',
+      format: 'mdx',
+      fields: [
+        t.object({
+          name: 'stats',
+          label: 'Stats',
+          display: 'drillIn',
+          fields: [
+            t.number({ name: 'views', label: 'Views' }),
+            t.select({
+              name: 'tier',
+              label: 'Tier',
+              options: ['free', 'pro'],
+            }),
+          ],
+        }),
+      ],
+    };
+
+    const savedDocs: TinaDocument[] = [];
+    renderForm(
+      collection,
+      {},
+      {
+        onSave: async (doc) => {
+          savedDocs.push(doc);
+        },
+        useDocumentForm: true,
+      }
+    );
+
+    await userEvent.click(await screen.findByRole('button', { name: /Stats/ }));
+    const views = (await screen.findByLabelText(
+      /^Views\b/
+    )) as HTMLInputElement;
+    await userEvent.type(views, '7');
+
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('form-status')).toHaveTextContent('clean')
+    );
+    expect(savedDocs).toEqual([{ stats: { views: 7 } }]);
+    // Still on the drilled-in Stats level
+    expect(screen.getByLabelText(/^Views\b/)).toBeInTheDocument();
+  });
+});
+
+describe('AC17: array subfield inside an initially absent object', () => {
+  it('shows an empty nested list after removing a populated sibling and marks parent present on Add', async () => {
+    const collection: CollectionSchema = {
+      name: 'page',
+      label: 'Pages',
+      format: 'mdx',
+      fields: [
+        t.array({
+          name: 'items',
+          label: 'Items',
+          fields: [
+            t.object({
+              name: 'layout',
+              label: 'Layout',
+              fields: [
+                t.array({
+                  name: 'rows',
+                  label: 'Rows',
+                  addLabel: 'Add row',
+                  fields: [t.string({ name: 'label', label: 'Row Label' })],
+                }),
+              ],
+            }),
+          ],
+        }),
+      ],
+    };
+
+    const savedDocs: TinaDocument[] = [];
+    renderForm(
+      collection,
+      {
+        items: [{ layout: { rows: [{ label: 'Stale Row' }] } }, {}],
+      },
+      {
+        onSave: async (doc) => {
+          savedDocs.push(doc);
+        },
+        useDocumentForm: true,
+      }
+    );
+
+    await chooseAction(1, 'Remove');
+    await userEvent.click(
+      await screen.findByRole('button', { name: /^Item 1\b/ })
+    );
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Open Rows' })
+    );
+
+    expect(screen.queryByText('Stale Row')).toBeNull();
+    expect(screen.queryByLabelText(/^Row Label\b/)).toBeNull();
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Add row' })
+    );
+    const rowLabel = (await screen.findByLabelText(
+      /^Row Label\b/
+    )) as HTMLInputElement;
+    await userEvent.type(rowLabel, 'Fresh Row');
+
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(savedDocs).toHaveLength(1));
+    expect(savedDocs[0]).toEqual({
+      items: [{ layout: { rows: [{ label: 'Fresh Row' }] } }],
+    });
+    expect(JSON.stringify(savedDocs[0])).not.toContain(ABSENT_OBJECT_KEY);
+  });
+});
+
+describe('AC18: edited-absent v3 draft restore and save', () => {
+  it('restores a v3 draft of an edited initially-absent object and saves without sentinel', async () => {
+    onTestFinished(syncDrafts());
+
+    const collection: CollectionSchema = {
+      name: 'page',
+      label: 'Pages',
+      format: 'mdx',
+      fields: [
+        t.object({
+          name: 'seo',
+          label: 'SEO',
+          fields: [
+            t.string({ name: 'title', label: 'Title' }),
+            t.number({ name: 'views', label: 'Views' }),
+          ],
+        }),
+      ],
+    };
+
+    const draftPath = 'content/pages/draft-restore.mdx';
+    const first = renderForm(collection, {}, { path: draftPath });
+    const title = (await screen.findByLabelText(
+      /^Title\b/
+    )) as HTMLInputElement;
+    await userEvent.type(title, 'Draft Title');
+
+    const stored = readDraft(toFormId(draftPath));
+    expect(stored).toBeDefined();
+    expect(isAbsentObject(stored?.baseline.seo)).toBe(true);
+    expect(isAbsentObject(stored?.values.seo)).toBe(false);
+
+    first.unmount();
+    simulateReload();
+
+    const savedDocs: TinaDocument[] = [];
+    renderForm(
+      collection,
+      {},
+      {
+        path: draftPath,
+        onSave: async (doc) => {
+          savedDocs.push(doc);
+        },
+      }
+    );
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'probe-resume' })
+    );
+    const restoredTitle = (await screen.findByLabelText(
+      /^Title\b/
+    )) as HTMLInputElement;
+    expect(restoredTitle.value).toBe('Draft Title');
+
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(savedDocs).toHaveLength(1));
+    expect(savedDocs[0]).toEqual({ seo: { title: 'Draft Title' } });
+    expect(JSON.stringify(savedDocs[0])).not.toContain(ABSENT_OBJECT_KEY);
+    await waitFor(() =>
+      expect(screen.getByTestId('form-status')).toHaveTextContent('clean')
+    );
+  });
+});

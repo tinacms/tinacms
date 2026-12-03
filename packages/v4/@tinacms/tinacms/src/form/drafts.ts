@@ -5,7 +5,7 @@ import type { FormId } from './form-store';
 
 const DRAFT_KEY_PREFIX = 'tina-drafts:';
 const USER_DRAFT_KEY_PREFIX = 'tina-drafts@';
-const DRAFT_VERSION = 2;
+const DRAFT_VERSION = 3;
 
 // `undefined` scopes drafts to a project with no auth plugin; `null` marks a
 // signed-out or loading session under an auth plugin, where drafts stay off.

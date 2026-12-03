@@ -1052,7 +1052,7 @@ describe('TinaAdmin stale drafts', () => {
     localStorage.setItem(
       draftKey(helloFormId),
       JSON.stringify({
-        version: 2,
+        version: 3,
         values: { title: 'Mine' },
         baseline: { title: 'Old' },
       })
@@ -1139,7 +1139,7 @@ describe('TinaAdmin draft recovery contract', () => {
   const store = (id: typeof hello, values: object, baseline: object) =>
     localStorage.setItem(
       draftKey(id),
-      JSON.stringify({ version: 2, values, baseline })
+      JSON.stringify({ version: 3, values, baseline })
     );
   const openDoc = async (name: RegExp) => {
     const user = userEvent.setup();
@@ -1985,7 +1985,7 @@ describe('TinaAdmin rail', () => {
     localStorage.setItem(
       draftKey(gone),
       JSON.stringify({
-        version: 2,
+        version: 3,
         values: { title: 'Kept' },
         baseline: { title: 'Deleted' },
       })
@@ -2021,7 +2021,7 @@ describe('TinaAdmin rail', () => {
     localStorage.setItem(
       draftKey(toFormId('content/posts/hello.mdx')),
       JSON.stringify({
-        version: 2,
+        version: 3,
         values: { title: 'Kept' },
         baseline: { title: 'Hello' },
       })

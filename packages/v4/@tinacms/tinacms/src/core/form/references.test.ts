@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CollectionSchema, FieldSchema } from '../schema/types';
+import { ABSENT_OBJECT_KEY } from './absent';
 import { collectReferences, resolveReferences } from './references';
 
 const collections: CollectionSchema[] = [
@@ -196,5 +197,107 @@ describe('resolveReferences', () => {
     const values = { page: 'content/pages/test.mdx' };
     resolveReferences(values, fields, collections, resolve);
     expect(values).toEqual({ page: 'content/pages/test.mdx' });
+  });
+
+  it('omits untouched absent objects and strips sentinels from edited objects everywhere', () => {
+    const objectFields: FieldSchema[] = [
+      {
+        name: 'seo',
+        type: 'object',
+        fields: [
+          { name: 'title', type: 'string' },
+          pageReference,
+          {
+            name: 'social',
+            type: 'object',
+            fields: [{ name: 'handle', type: 'string' }],
+          } as FieldSchema,
+        ],
+      } as FieldSchema,
+      {
+        name: 'items',
+        type: 'array',
+        fields: [
+          {
+            name: 'meta',
+            type: 'object',
+            fields: [{ name: 'title', type: 'string' }, pageReference],
+          } as FieldSchema,
+        ],
+      } as FieldSchema,
+      {
+        name: 'blocks',
+        type: 'array',
+        templates: [
+          {
+            name: 'card',
+            fields: [
+              {
+                name: 'meta',
+                type: 'object',
+                fields: [{ name: 'title', type: 'string' }, pageReference],
+              } as FieldSchema,
+            ],
+          },
+        ],
+      },
+    ];
+
+    const resolved = resolveReferences(
+      {
+        seo: {
+          [ABSENT_OBJECT_KEY]: true,
+          title: null,
+          page: null,
+          social: { [ABSENT_OBJECT_KEY]: true, handle: null },
+        },
+        items: [
+          {
+            meta: {
+              [ABSENT_OBJECT_KEY]: true,
+              title: null,
+              page: null,
+            },
+          },
+          {
+            meta: {
+              [ABSENT_OBJECT_KEY]: true,
+              title: 'Edited',
+              page: 'content/pages/test.mdx',
+            },
+          },
+        ],
+        blocks: [
+          {
+            _template: 'card',
+            meta: {
+              [ABSENT_OBJECT_KEY]: true,
+              title: null,
+              page: null,
+            },
+          },
+          {
+            _template: 'card',
+            meta: {
+              [ABSENT_OBJECT_KEY]: true,
+              title: 'Card',
+              page: 'content/pages/test.mdx',
+            },
+          },
+        ],
+      },
+      objectFields,
+      collections,
+      resolve
+    );
+
+    expect(resolved).toEqual({
+      items: [{}, { meta: { title: 'Edited', page } }],
+      blocks: [
+        { _template: 'card' },
+        { _template: 'card', meta: { title: 'Card', page } },
+      ],
+    });
+    expect(JSON.stringify(resolved)).not.toContain(ABSENT_OBJECT_KEY);
   });
 });

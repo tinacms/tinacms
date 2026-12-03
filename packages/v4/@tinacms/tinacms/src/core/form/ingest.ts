@@ -12,7 +12,10 @@ export const ingestDocument = (
     const descriptor = registry.get(node.type);
     const stored = storedDocument?.[node.name];
     if (stored === undefined) {
-      values[node.name] = descriptor?.defaultValue ?? null;
+      values[node.name] =
+        descriptor?.absentValue?.(node, context) ??
+        descriptor?.defaultValue ??
+        null;
       continue;
     }
     const parsed = descriptor?.parse
@@ -34,9 +37,12 @@ export const digestDocument = (
     const value = values?.[node.name];
     if (value == null) continue;
     const descriptor = registry.get(node.type);
-    reconstructedDocument[node.name] = descriptor?.serialize
+    const serialized = descriptor?.serialize
       ? descriptor.serialize(value, node, context)
       : value;
+    if (serialized !== undefined) {
+      reconstructedDocument[node.name] = serialized;
+    }
   }
   return reconstructedDocument;
 };
