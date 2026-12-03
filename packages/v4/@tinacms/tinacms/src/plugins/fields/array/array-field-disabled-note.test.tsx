@@ -97,4 +97,22 @@ describe('a disabled list with a note', () => {
       screen.getByRole('button', { name: /Notes/ })
     ).toHaveAccessibleDescription(`Short remarks ${NOTE}`);
   });
+
+  it('keeps the invalid-count description on the drill-in card', () => {
+    render(
+      <ArrayDrillInView
+        label='Notes'
+        count={2}
+        invalidCount={2}
+        note={NOTE}
+        noteId='notes-note'
+      />
+    );
+    expect(
+      screen.getByRole('button', { name: /Notes/ })
+    ).toHaveAccessibleDescription(expect.stringContaining(NOTE));
+    expect(
+      screen.getByRole('button', { name: /Notes/ })
+    ).toHaveAccessibleDescription(expect.stringContaining('2 errors'));
+  });
 });
