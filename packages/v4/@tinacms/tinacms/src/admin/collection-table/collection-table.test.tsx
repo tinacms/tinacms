@@ -1072,7 +1072,7 @@ describe('collection help', () => {
     }
   });
 
-  it('shows the label in a tooltip on hover', async () => {
+  it('shows the label in a tooltip on hover, wrapped so a long label cannot escape it', async () => {
     const user = userEvent.setup();
     renderTable('', withHelp);
     await rowNamed('Beta');
@@ -1080,6 +1080,7 @@ describe('collection help', () => {
     await waitFor(() =>
       expect(screen.getByText('How to write posts')).toBeInTheDocument()
     );
+    expect(screen.getByText('How to write posts')).toHaveClass('break-words');
   });
 
   it('falls back to the "Open help" name and no tooltip when the label is empty or blank', async () => {

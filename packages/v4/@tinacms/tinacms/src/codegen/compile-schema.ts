@@ -216,7 +216,7 @@ const assertHelpIsALink = (collections: CollectionSchema[]): void => {
     }
     const url: unknown = help.url;
     invariant(
-      typeof url === 'string' && /^https?:\/\//i.test(url),
+      typeof url === 'string' && /^https?:\/\/\S/i.test(url),
       'schema-collection-help-url',
       `Collection "${collection.name}" sets "url" to ${JSON.stringify(url)} inside "help". A url is a non-empty string that starts with "https://" or "http://".`
     );

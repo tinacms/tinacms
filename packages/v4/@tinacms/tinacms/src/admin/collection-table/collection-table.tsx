@@ -831,7 +831,9 @@ function CollectionTableBody({
       ) : (
         <Tooltip>
           <TooltipTrigger render={helpAnchor} />
-          <TooltipContent side='bottom'>{helpLabel}</TooltipContent>
+          <TooltipContent side='bottom' className='break-words'>
+            {helpLabel}
+          </TooltipContent>
         </Tooltip>
       )}
     </div>

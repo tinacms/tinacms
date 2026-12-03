@@ -633,6 +633,11 @@ describe('compileSchema collection help', () => {
         { url: 'javascript:alert(1)' },
         /sets "url" to "javascript:alert\(1\)" inside "help"/,
       ],
+      [{ url: 'https://' }, /sets "url" to "https:\/\/" inside "help"/],
+      [
+        { url: 'http://' },
+        /sets "url" to "http:\/\/" inside "help"/,
+      ],
       [
         { url: 'https://wiki.example.com', label: 1 },
         /sets "label" to 1 inside "help"/,
