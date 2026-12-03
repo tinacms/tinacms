@@ -1041,6 +1041,9 @@ describe('collection help', () => {
       await user.tab();
     }
     expect(help).toHaveFocus();
+    // jsdom does not turn Enter into a click on a link, so a direct click
+    // asserts activation; Enter works through the native anchor in a real
+    // browser (the PR's keyboard capture shows it).
     await user.click(help);
     expect(activations).toBe(1);
   });

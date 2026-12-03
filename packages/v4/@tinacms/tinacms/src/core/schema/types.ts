@@ -102,9 +102,17 @@ export const ALLOWED_ACTION_NAMES = [
 export interface CollectionHelp {
   /** Must start with `https://` or `http://`. The build fails on anything else. */
   url: string;
-  /** Names the link for its tooltip and its accessible name. "Open help" is used when it is unset. */
+  /**
+   * Names the link for its tooltip and its accessible name. The Admin UI
+   * shows "Open help" when `label` is unset or blank.
+   */
   label?: string;
 }
+
+export const HELP_KEY_NAMES = [
+  'url',
+  'label',
+] as const satisfies readonly (keyof CollectionHelp)[];
 
 export interface CollectionSchema {
   name: string;

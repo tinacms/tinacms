@@ -37,6 +37,7 @@ import { cn } from '@tinacms/ui/lib/utils';
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { ContentError, type ListQuery } from '../../core/content/contract';
 import { parentOf } from '../../core/content/names';
+import type { CollectionHelp } from '../../core/schema/types';
 import {
   useCollectionActions,
   useCollectionCapabilities,
@@ -266,6 +267,31 @@ interface TableBodyProps {
   folder: string;
   /** Called before Restore opens the tree, so the shell can open `folder` in it. */
   onRestore?: (folder: string) => void;
+}
+
+function CollectionHelpLink({ help }: { help: CollectionHelp }) {
+  const label = (help.label ?? '').trim();
+  const anchor = (
+    <a
+      href={help.url}
+      target='_blank'
+      rel='noopener noreferrer'
+      aria-label={label === '' ? 'Open help' : label}
+      className={buttonVariants({ variant: 'icon', size: 'sm' })}
+    >
+      <Icon glyph='help' size={16} />
+    </a>
+  );
+  return label === '' ? (
+    anchor
+  ) : (
+    <Tooltip>
+      <TooltipTrigger render={anchor} />
+      <TooltipContent side='bottom' className='break-words'>
+        {label}
+      </TooltipContent>
+    </Tooltip>
+  );
 }
 
 function CollectionTableBody({
@@ -772,19 +798,6 @@ function CollectionTableBody({
     return navigate({ view: 'folder', collection, folder: parent });
   };
   const help = collectionSchema?.help;
-  const helpLabel = (help?.label ?? '').trim();
-  const helpAnchor =
-    help === undefined ? null : (
-      <a
-        href={help.url}
-        target='_blank'
-        rel='noopener noreferrer'
-        aria-label={helpLabel === '' ? 'Open help' : helpLabel}
-        className={buttonVariants({ variant: 'icon', size: 'sm' })}
-      >
-        <Icon glyph='help' size={16} />
-      </a>
-    );
   const headerAction = (
     <div className='flex min-w-0 items-center gap-1'>
       <Button
@@ -826,16 +839,7 @@ function CollectionTableBody({
           ),
         ]}
       />
-      {helpAnchor === null ? null : helpLabel === '' ? (
-        helpAnchor
-      ) : (
-        <Tooltip>
-          <TooltipTrigger render={helpAnchor} />
-          <TooltipContent side='bottom' className='break-words'>
-            {helpLabel}
-          </TooltipContent>
-        </Tooltip>
-      )}
+      {help === undefined ? null : <CollectionHelpLink help={help} />}
     </div>
   );
 

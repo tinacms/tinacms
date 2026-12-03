@@ -662,6 +662,10 @@ describe('compileSchema collection help', () => {
     );
   });
 
+  it('treats a ui key set to undefined as unset, like help and hidden', () => {
+    expect(() => compileSchema(configFor({ ui: undefined }))).not.toThrow();
+  });
+
   it('reports a lock that lacks help as stale once a collection gains help', () => {
     const withHelp = configFor({ help: { url: 'https://wiki.example.com' } });
     expect(checkLock(compileSchema(configFor({})), withHelp).status).toBe(

@@ -10,6 +10,7 @@ import { scalarItemOf } from '../core/schema/children';
 import type { FieldProvision, PluginManifest } from '../core/plugin';
 import {
   ALLOWED_ACTION_NAMES,
+  HELP_KEY_NAMES,
   type CollectionSchema,
   type FieldSchema,
   type TemplateSchema,
@@ -196,8 +197,6 @@ const assertHiddenIsBoolean = (collections: CollectionSchema[]): void => {
   }
 };
 
-const HELP_KEYS = ['url', 'label'];
-
 const assertHelpIsALink = (collections: CollectionSchema[]): void => {
   for (const collection of collections) {
     const help: unknown = collection.help;
@@ -209,9 +208,9 @@ const assertHelpIsALink = (collections: CollectionSchema[]): void => {
     );
     for (const key of Object.keys(help)) {
       invariant(
-        HELP_KEYS.includes(key),
+        HELP_KEY_NAMES.some((name) => name === key),
         'schema-collection-help-unknown-key',
-        `Collection "${collection.name}" sets "${key}" inside "help", which v4 does not have. "help" takes ${HELP_KEYS.map((name) => `"${name}"`).join(' and ')}.`
+        `Collection "${collection.name}" sets "${key}" inside "help", which v4 does not have. "help" takes ${HELP_KEY_NAMES.map((name) => `"${name}"`).join(' and ')}.`
       );
     }
     const url: unknown = help.url;
@@ -231,10 +230,13 @@ const assertHelpIsALink = (collections: CollectionSchema[]): void => {
 
 // A v3 migrator copies the issue's outdated `ui: { help: … }` wording; the
 // dropped-option walk reads field nodes only, so collections need their own guard.
+// A spread v3 collection carries `ui: undefined`; `undefined` means unset, as
+// for every other collection option.
 const assertNoCollectionUi = (collections: CollectionSchema[]): void => {
   for (const collection of collections) {
+    const ui: unknown = 'ui' in collection ? collection.ui : undefined;
     invariant(
-      !('ui' in collection),
+      ui === undefined,
       'schema-collection-ui',
       `Collection "${collection.name}" sets "ui", which v4 does not have. Put collection options such as description, hidden and help at the top level of the collection.`
     );
