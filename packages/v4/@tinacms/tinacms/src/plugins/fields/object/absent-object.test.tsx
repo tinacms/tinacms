@@ -2083,3 +2083,63 @@ describe('AC6/AC7: server-written untouched siblings adopted while an in-flight 
     ).toEqual({ title: 'Hello', description: null, noIndex: true });
   });
 });
+
+describe('AC6 (rich text): an adopted server value reaches the Plate editor on the reconcile path', () => {
+  it('remounts the editor with the server-written rich text while an in-flight edit lands in a sibling', async () => {
+    const collection: CollectionSchema = {
+      name: 'page',
+      label: 'Pages',
+      format: 'mdx',
+      fields: [
+        t.object({
+          name: 'seo',
+          label: 'SEO',
+          fields: [
+            t.string({ name: 'title', label: 'Title' }),
+            t.string({ name: 'description', label: 'Description' }),
+            t.richText({ name: 'body', label: 'Body' }),
+          ],
+        }),
+      ],
+    };
+    const path = 'content/pages/ac6-rich-text.mdx';
+    let finishSave!: (result: SavedDocument) => void;
+    renderForm(
+      collection,
+      {},
+      {
+        path,
+        useSeededFields: true,
+        onSave: () =>
+          new Promise<SavedDocument>((resolve) => {
+            finishSave = resolve;
+          }),
+      }
+    );
+
+    const title = (await screen.findByLabelText(
+      /^Title\b/
+    )) as HTMLInputElement;
+    await userEvent.type(title, 'Hello');
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(finishSave).toBeDefined());
+
+    const description = screen.getByLabelText(
+      /^Description\b/
+    ) as HTMLInputElement;
+    await userEvent.type(description, 'Inflight');
+
+    finishSave({
+      document: {
+        seo: { title: 'Hello', description: 'Auto', body: 'Server words' },
+      },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('Server words')).toBeVisible();
+    });
+    expect(
+      (screen.getByLabelText(/^Description\b/) as HTMLInputElement).value
+    ).toBe('Inflight');
+  });
+});
