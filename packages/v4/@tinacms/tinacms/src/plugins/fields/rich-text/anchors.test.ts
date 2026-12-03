@@ -12,6 +12,7 @@ import { digestDocument } from '../../../core/form/ingest';
 import { corePlugins } from '../index';
 import { markdownCodec } from './markdown.codec';
 import { mdxCodec } from './mdx.codec';
+import { writeRoot } from './root-writer';
 import { serializeRichText, writesSameSource } from './rich-text-codecs';
 
 const context = { registry: await resolveFieldPlugins(corePlugins) };
@@ -325,7 +326,8 @@ describe('a blocks list inside an embed', () => {
       expect(() => serializeRichText(edited, mdxCodec, field, context)).toThrow(
         expect.objectContaining({
           cause: expect.objectContaining({
-            message: expect.stringMatching(/can't be saved as markdown yet/),
+            embed: 'Feature',
+            field: expect.any(String),
           }),
         })
       );
@@ -686,6 +688,167 @@ describe('keys an embed level does not declare', () => {
     };
     expect(serializeRichText(cleared, mdxCodec, field, context)).toBe(
       '<Stat meta={{ extra: 1 }} />\n'
+    );
+  });
+});
+
+describe('a list of rich text inside an embed (AC37)', () => {
+  const richTextList = (extra: Record<string, unknown> = {}) =>
+    ({
+      type: 'array',
+      name: 'notes',
+      label: 'Notes',
+      of: { type: 'rich-text', name: 'note' },
+      ...extra,
+    }) as unknown as FieldSchema;
+  const notes = richTextList({
+    description: 'Shown below',
+    validators: [required()],
+  });
+  const embedWith = (...fields: FieldSchema[]) =>
+    t.richText({
+      name: 'body',
+      templates: [
+        {
+          name: 'Cta',
+          label: 'Call to action',
+          key: 'cta',
+          fields: [t.string({ name: 'title', label: 'Title' }), ...fields],
+        },
+      ],
+    });
+  const level = (field: FieldSchema) => {
+    const value = splitAnchors(
+      mdxCodec.parse('<Cta title="x" />\n', field),
+      field,
+      context
+    );
+    return resolveAnchor(value, field, 'anchor-0')?.fields ?? [];
+  };
+
+  it('shows the list disabled with a note beside its description, and no required check', () => {
+    const [, list] = level(embedWith(notes));
+    expect(list).toMatchObject({
+      disabled: true,
+      validators: undefined,
+      description:
+        "Shown below\nCan't be edited in an embed: a list of rich text can't be saved here",
+    });
+  });
+
+  it('disables it inside an object and a list of objects, and names a blocks list as blocks', () => {
+    const blocks = t.array({
+      name: 'blocks',
+      label: 'Blocks',
+      templates: [{ name: 'a', label: 'A', fields: [] }],
+    });
+    const [, box, rows, direct] = level(
+      embedWith(
+        t.object({ name: 'box', label: 'Box', fields: [notes] }),
+        t.array({ name: 'rows', label: 'Rows', fields: [notes] }),
+        blocks
+      )
+    );
+    const innerOf = (field: unknown) =>
+      (field as { fields: FieldSchema[] }).fields[0];
+    expect(innerOf(box)).toMatchObject({ disabled: true });
+    expect(innerOf(rows)).toMatchObject({ disabled: true });
+    expect(direct).toMatchObject({
+      disabled: true,
+      description: expect.stringContaining('a list of blocks'),
+    });
+  });
+
+  it('never fills it from defaultItem or defaultValue', () => {
+    const field = t.richText({
+      name: 'body',
+      templates: [
+        {
+          name: 'Cta',
+          label: 'Cta',
+          key: 'cta',
+          defaultItem: { title: 'T', notes: [{ type: 'root', children: [] }] },
+          fields: [
+            t.string({ name: 'title', label: 'Title' }),
+            richTextList({ defaultValue: [] }),
+          ],
+        },
+      ],
+    });
+    const next = splitAnchors(
+      mdxCodec.parse('<Cta title="x" />\n', field),
+      field,
+      context
+    );
+    const written = writeRoot(
+      { type: 'root', children: next.children },
+      { type: 'root', children: [] },
+      field
+    );
+    expect(written['anchor-0']).toEqual({ title: 'T' });
+  });
+
+  it('saves the other fields with no attribute for the list, even when its key is undefined', () => {
+    const field = embedWith(notes);
+    const value = splitAnchors(
+      mdxCodec.parse('<Cta title="x" />\n', field),
+      field,
+      context
+    );
+    const edited = {
+      ...value,
+      'anchor-0': { title: 'y', notes: undefined },
+    };
+    expect(serializeRichText(edited, mdxCodec, field, context)).toBe(
+      '<Cta title="y" />\n'
+    );
+    const emptied = { ...value, 'anchor-0': { title: 'y', notes: [] } };
+    expect(serializeRichText(emptied, mdxCodec, field, context)).toBe(
+      '<Cta title="y" />\n'
+    );
+  });
+
+  it.each([
+    ['a filled list', '<Cta title="x" notes={["a"]} />\n'],
+    ['an empty list', '<Cta title="x" notes={[]} />\n'],
+  ])(
+    'opens a file with %s in raw mode and saves it byte-identical',
+    (_, source) => {
+      const field = embedWith(notes);
+      const parsed = mdxCodec.parse(source, field);
+      expect(parsed.children.map((child) => child.type)).toEqual([
+        'invalid_markdown',
+      ]);
+      const value = splitAnchors(parsed, field, context);
+      expect(serializeRichText(value, mdxCodec, field, context)).toBe(source);
+    }
+  );
+
+  it('opens a file with a rich-text list inside an object in raw mode', () => {
+    const field = embedWith(
+      t.object({ name: 'box', label: 'Box', fields: [notes] })
+    );
+    const source = '<Cta title="x" box={{ notes: ["a"] }} />\n';
+    expect(
+      mdxCodec.parse(source, field).children.map((child) => child.type)
+    ).toEqual(['invalid_markdown']);
+  });
+
+  it('refuses a value that reaches Save, naming the embed and the field', () => {
+    const field = embedWith(notes);
+    const value = splitAnchors(
+      mdxCodec.parse('<Cta title="x" />\n', field),
+      field,
+      context
+    );
+    const edited = { ...value, 'anchor-0': { title: 'x', notes: ['a'] } };
+    expect(() => serializeRichText(edited, mdxCodec, field, context)).toThrow(
+      expect.objectContaining({
+        cause: expect.objectContaining({
+          embed: 'Call to action',
+          field: 'Notes',
+        }),
+      })
     );
   });
 });

@@ -4,12 +4,13 @@ import {
   type FieldSchema,
   formatForPath,
 } from '../../../core/schema/types';
-import { entryKeysOf, foldAnchors } from './anchors';
+import { entryKeysOf, foldAnchors, unwritableListIn } from './anchors';
 import { markdownCodec } from './markdown.codec';
 import { mdxCodec } from './mdx.codec';
 import {
   type RichTextCodec,
   RichTextSerializeError,
+  UnwritableListError,
   type RichTextValue,
 } from './rich-text-codec';
 import {
@@ -62,7 +63,12 @@ export const serializeRichText = (
   }
   let source: string;
   try {
-    source = codec.serialize(foldAnchors(value, node, context), node);
+    const folded = foldAnchors(value, node, context);
+    const unwritable = unwritableListIn(folded, node);
+    if (unwritable) {
+      throw new UnwritableListError(unwritable.embed, unwritable.field);
+    }
+    source = codec.serialize(folded, node);
   } catch (cause) {
     throw new RichTextSerializeError(cause);
   }

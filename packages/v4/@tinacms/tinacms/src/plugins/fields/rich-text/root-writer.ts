@@ -7,7 +7,12 @@ import {
 import { isEmptyValue } from '../../../core/validation';
 import type { FieldSchema } from '../../../core/schema/types';
 import { isRecord } from '../../../utils/is-record';
-import { anchorsIn, entryKeysOf, templateNamed } from './anchors';
+import {
+  anchorsIn,
+  entryKeysOf,
+  templateNamed,
+  withoutUnwritableLists,
+} from './anchors';
 
 // Slate freezes its nodes, and the editor may hand over a frozen carried value.
 const unfrozen = (data: AnchorData): AnchorData => structuredClone(data);
@@ -24,7 +29,7 @@ const defaultsFor = (node: FieldSchema, templateName: string): AnchorData => {
       data[field.name] = structuredClone(field.defaultValue);
     }
   }
-  return data;
+  return withoutUnwritableLists(template.fields, data);
 };
 
 /**

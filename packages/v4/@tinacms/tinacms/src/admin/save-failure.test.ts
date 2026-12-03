@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { RichTextSerializeError } from '../plugins/fields/rich-text/rich-text-codec';
+import {
+  RichTextSerializeError,
+  UnwritableListError,
+} from '../plugins/fields/rich-text/rich-text-codec';
 import { saveFailureWords } from './save-failure';
 
 describe('saveFailureWords', () => {
@@ -9,5 +12,13 @@ describe('saveFailureWords', () => {
     expect(words.text).not.toMatch(/try again in a few seconds/i);
     expect(words.retry).toBe(false);
     expect(words.action).toBe('Dismiss');
+  });
+
+  it('names the embed and the field of a list that cannot be written', () => {
+    const words = saveFailureWords(
+      new RichTextSerializeError(new UnwritableListError('Cta', 'Notes'))
+    );
+    expect(words.title).toContain('Notes in Cta');
+    expect(words.retry).toBe(false);
   });
 });

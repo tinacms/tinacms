@@ -5,7 +5,7 @@ import {
   parseWithMdx,
   serializeWithMdx,
 } from './mdx-parser';
-import { holdsBlocksData, readKeepingBlocks } from './anchors';
+import { holdsUnwritableList, readKeepingBlocks } from './anchors';
 import type { RichTextCodec } from './rich-text-codec';
 
 const markdownField = (
@@ -25,6 +25,6 @@ export const markdownCodec: RichTextCodec = {
   serialize: (value, node) =>
     serializeWithMdx(
       value,
-      markdownField(node, { forWrite: holdsBlocksData(value, node) })
+      markdownField(node, { forWrite: holdsUnwritableList(value, node) })
     ),
 };

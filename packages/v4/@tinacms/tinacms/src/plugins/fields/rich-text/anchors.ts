@@ -14,6 +14,7 @@ import {
 } from '@tinacms/rich-text';
 import type { FieldTransformContext } from '../../../core/field/contract';
 import {
+  fieldsOf,
   fieldsetOf,
   nestedValuesOf,
   scalarItemOf,
@@ -48,6 +49,71 @@ export const templateNamed = (
 ): TemplateSchema | undefined =>
   templatesOf(node).find((template) => template.name === name);
 
+const isBlocksList = (field: FieldSchema) =>
+  field.type === ARRAY_FIELD_TYPE && field.templates !== undefined;
+
+const isRichTextList = (field: FieldSchema) =>
+  field.type === ARRAY_FIELD_TYPE &&
+  scalarItemOf(field)?.type === RICH_TEXT_FIELD_TYPE;
+
+// The MDX codec writes neither: a list of rich text, or a list of blocks.
+const unwritableListNoun = (field: FieldSchema): string | undefined => {
+  if (isRichTextList(field)) return 'a list of rich text';
+  if (isBlocksList(field)) return 'a list of blocks';
+  return undefined;
+};
+
+/** Drops the key of every list the codec cannot write, at any depth, from data seeded by defaults. */
+export const withoutUnwritableLists = (
+  fields: readonly FieldSchema[],
+  data: AnchorData
+): AnchorData => {
+  const next: AnchorData = { ...data };
+  for (const field of fields) {
+    if (!(field.name in next)) continue;
+    if (unwritableListNoun(field)) {
+      delete next[field.name];
+      continue;
+    }
+    next[field.name] = mapNestedFields(field, next[field.name]);
+  }
+  return next;
+};
+
+const mapNestedFields = (field: FieldSchema, value: unknown): unknown => {
+  const nested = fieldsOf(field);
+  if (!nested) return value;
+  if (Array.isArray(value)) {
+    return value.map((item) =>
+      isRecord(item) ? withoutUnwritableLists(nested, item) : item
+    );
+  }
+  return isRecord(value) ? withoutUnwritableLists(nested, value) : value;
+};
+
+const disabledListNote = (noun: string) =>
+  `Can't be edited in an embed: ${noun} can't be saved here`;
+
+// An embed's level shows each list the codec can't write disabled with a note,
+// at any depth of its objects and object lists.
+const withDisabledLists = (fields: readonly FieldSchema[]): FieldSchema[] =>
+  fields.map((field) => {
+    const noun = unwritableListNoun(field);
+    if (noun) {
+      const note = disabledListNote(noun);
+      return {
+        ...field,
+        validators: undefined,
+        disabled: true,
+        description: field.description ? `${field.description}\n${note}` : note,
+      } as FieldSchema;
+    }
+    const nested = fieldsOf(field);
+    return nested
+      ? ({ ...field, fields: withDisabledLists(nested) } as FieldSchema)
+      : field;
+  });
+
 const fieldsOfAnchor = (
   node: FieldSchema,
   anchor: RichTextNode
@@ -60,7 +126,10 @@ const fieldsOfAnchor = (
   if (unknownEmbedSourceOf(anchor) !== undefined) return undefined;
   const template = templateNamed(node, kind.template);
   if (!template) return undefined;
-  return { label: template.label ?? template.name, fields: template.fields };
+  return {
+    label: template.label ?? template.name,
+    fields: withDisabledLists(template.fields),
+  };
 };
 
 const RAW_TYPES: Record<string, string> = {
@@ -161,58 +230,83 @@ const mapFieldValue = (
     : value;
 };
 
-const isBlocksList = (field: FieldSchema) =>
-  field.type === ARRAY_FIELD_TYPE && field.templates !== undefined;
+export type UnwritableList = { embed: string; field: string };
 
-const fieldsHoldBlocks = (
+const isFilledList = (field: FieldSchema, value: unknown): boolean =>
+  isBlocksList(field)
+    ? Array.isArray(value) && value.length > 0
+    : value != null;
+
+const unwritableListInFields = (
   fields: readonly FieldSchema[],
-  data: AnchorData
-): boolean =>
-  fields.some((field) => {
+  data: AnchorData,
+  embed: string
+): UnwritableList | undefined => {
+  for (const field of fields) {
     const value = data[field.name];
-    if (value === undefined) return false;
-    if (isBlocksList(field)) return Array.isArray(value) && value.length > 0;
-    if (field.type === RICH_TEXT_FIELD_TYPE) {
-      return isRichTextRoot(value) && holdsBlocksData(value, field);
+    if (value === undefined) continue;
+    if (unwritableListNoun(field)) {
+      if (isFilledList(field, value)) {
+        return { embed, field: field.label ?? field.name };
+      }
+      continue;
     }
-    return nestedValuesOf(field, value).some(
-      (nested) =>
-        'fields' in nested &&
-        isRecord(nested.value) &&
-        fieldsHoldBlocks(nested.fields, nested.value)
-    );
-  });
+    if (field.type === RICH_TEXT_FIELD_TYPE) {
+      const inner = isRichTextRoot(value)
+        ? unwritableListIn(value, field)
+        : undefined;
+      if (inner) return inner;
+      continue;
+    }
+    for (const nested of nestedValuesOf(field, value)) {
+      if (!('fields' in nested) || !isRecord(nested.value)) continue;
+      const inner = unwritableListInFields(nested.fields, nested.value, embed);
+      if (inner) return inner;
+    }
+  }
+  return undefined;
+};
 
 /**
- * Whether a folded value has an embed whose props hold a non-empty blocks
- * list. The codec cannot write one, so the write path refuses it. An empty or
- * absent list writes as nothing and still saves.
+ * The first embed prop, at any depth, that holds a value the codec cannot
+ * write: any value for a list of rich text, a non-empty list of blocks. An
+ * empty blocks list, or an absent one, writes as nothing and still saves.
  */
-export const holdsBlocksData = (
+export const unwritableListIn = (
   value: RichTextValue,
   node: FieldSchema
-): boolean =>
-  anchorsIn(value).some((anchor) => {
+): UnwritableList | undefined => {
+  for (const anchor of anchorsIn(value)) {
     const template = fieldsOfAnchor(node, anchor);
-    return (
-      template !== undefined &&
-      isRecord(anchor.props) &&
-      fieldsHoldBlocks(template.fields, anchor.props)
+    if (!template || !isRecord(anchor.props)) continue;
+    const found = unwritableListInFields(
+      template.fields,
+      anchor.props,
+      template.label
     );
-  });
+    if (found) return found;
+  }
+  return undefined;
+};
+
+export const holdsUnwritableList = (
+  value: RichTextValue,
+  node: FieldSchema
+): boolean => unwritableListIn(value, node) !== undefined;
 
 /**
  * Reads a source with the plain shape, so an embed with an empty or absent
  * blocks list opens as a card. A source that already holds a filled blocks
- * list reads again with the write shape, which the codec cannot read: the body
- * stays raw source and Save writes it back unchanged, as before embeds opened.
+ * list, or any attribute for a list of rich text, reads again with the write
+ * shape, which the codec cannot read: the body stays raw source and Save writes
+ * it back unchanged, as before embeds opened.
  */
 export const readKeepingBlocks = (
   read: (options: { forWrite: boolean }) => RichTextValue,
   node: FieldSchema
 ): RichTextValue => {
   const value = read({ forWrite: false });
-  return holdsBlocksData(value, node) ? read({ forWrite: true }) : value;
+  return holdsUnwritableList(value, node) ? read({ forWrite: true }) : value;
 };
 
 const anchorFields = (node: FieldSchema, anchor: RichTextNode): FieldSchema[] =>
@@ -289,12 +383,21 @@ const withoutClearedItems = (node: FieldSchema, value: unknown): unknown => {
   return withoutClearedItemsIn(node, value);
 };
 
+const isUnsetList = (field: FieldSchema, value: unknown): boolean =>
+  unwritableListNoun(field) !== undefined &&
+  (value === undefined ||
+    value === null ||
+    (isRichTextList(field) && Array.isArray(value) && value.length === 0));
+
 const withoutClearedItemsIn = (node: FieldSchema, item: unknown): unknown => {
   const fields = fieldsetOf(node, item);
   if (!fields || !isRecord(item)) return item;
   const next: Record<string, unknown> = { ...item };
   for (const field of fields) {
-    if (field.name in item) {
+    if (!(field.name in item)) continue;
+    if (isUnsetList(field, item[field.name])) {
+      delete next[field.name];
+    } else {
       next[field.name] = withoutClearedItems(field, item[field.name]);
     }
   }
@@ -311,6 +414,10 @@ const convertLevel = (
   const next: AnchorData = { ...data };
   for (const field of fields) {
     const raw = data[field.name];
+    if (direction === 'serialize' && isUnsetList(field, raw)) {
+      delete next[field.name];
+      continue;
+    }
     const value =
       direction === 'serialize' ? withoutClearedItems(field, raw) : raw;
     if (value === undefined) continue;

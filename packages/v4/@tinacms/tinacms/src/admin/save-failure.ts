@@ -1,5 +1,8 @@
 import { ContentError } from '../core/content/contract';
-import { RichTextSerializeError } from '../plugins/fields/rich-text/rich-text-codec';
+import {
+  RichTextSerializeError,
+  UnwritableListError,
+} from '../plugins/fields/rich-text/rich-text-codec';
 import { AfterSaveHookError, FormValidationError } from '../editor/hooks';
 
 export interface SaveFailureWords {
@@ -47,6 +50,20 @@ export function saveFailureWords(
       disk: false,
       action: 'Retry',
       retry: true,
+    };
+  }
+  if (
+    cause instanceof RichTextSerializeError &&
+    cause.cause instanceof UnwritableListError
+  ) {
+    return {
+      ...failure(
+        `${cause.cause.field} in ${cause.cause.embed} can't be saved.`,
+        "That list can't be written in an embed. Clear it, then save again. Your edits are kept.",
+        false,
+        'Dismiss'
+      ),
+      retry: false,
     };
   }
   if (cause instanceof RichTextSerializeError) {
