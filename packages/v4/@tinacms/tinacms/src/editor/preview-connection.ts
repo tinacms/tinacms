@@ -4,8 +4,8 @@ import { get } from 'react-hook-form';
 import type { DocumentEntry } from '../core/content/contract';
 import { type FieldAddress, toFieldAddress } from '../core/field/address';
 import {
-  type ReferenceTarget,
   collectReferences,
+  type ReferenceTarget,
   resolveReferences,
 } from '../core/form/references';
 import { invariant } from '../core/invariant';
@@ -19,10 +19,10 @@ import {
   useFormStore,
 } from '../form/form-store';
 import {
-  type Mark,
   isActivateMessage,
   isDocumentsMessage,
   isReadyMessage,
+  type Mark,
   outlineMessage,
   valuesMessage,
 } from '../preview/protocol';
@@ -31,23 +31,23 @@ import {
   contentKeys,
   useCurrentBranch,
 } from './content-queries';
-import {
-  CARD_SELECTOR,
-  FORM_ROOT_SELECTOR,
-  cardAddressOf,
-  formIdOf,
-  listOf,
-} from './outline-markup';
 import { fieldsAlong } from './form-view-state';
 import { useOptionalContentSlice, useSchemaCollections } from './hooks';
 import {
-  type DocumentRef,
-  type ReferenceStep,
+  CARD_SELECTOR,
+  cardAddressOf,
+  FORM_ROOT_SELECTOR,
+  formIdOf,
+  listOf,
+} from './outline-markup';
+import {
   collectionOfPath,
+  type DocumentRef,
   decidePlacement,
   findCrossing,
+  type ReferenceStep,
 } from './preview-activate';
-import { type Follower, createFollower } from './preview-follow';
+import { createFollower, type Follower } from './preview-follow';
 
 export type { DocumentRef, ReferenceStep } from './preview-activate';
 
@@ -159,7 +159,17 @@ function createHandlers(deps: Deps) {
   // A referenced document's live form wins over its saved copy.
   const resolveReference = (reference: ReferenceTarget) => {
     const live = forms()[toFormId(reference.path)];
-    return live ? documentOf(live.values) : cachedDocument(reference);
+    if (!live) return cachedDocument(reference);
+    const collection = collections.find((c) => c.name === reference.collection);
+    const liveDoc = documentOf(live.values);
+    return collection
+      ? resolveReferences(
+          liveDoc,
+          collection.fields,
+          collections,
+          () => undefined
+        )
+      : liveDoc;
   };
 
   const resolved = (

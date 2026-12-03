@@ -23,3 +23,35 @@ export const isAbsentObject = (value: unknown): value is TinaDocument => {
   }
   return true;
 };
+
+/**
+ * Returns a copy of `value` with `ABSENT_OBJECT_KEY` removed from every edited
+ * (non-absent) object recursively, leaving untouched absent objects intact.
+ * Returns `value` unchanged when no edited sentinel is present.
+ */
+export const stripEditedAbsentSentinels = (value: unknown): unknown => {
+  if (Array.isArray(value)) {
+    let changed = false;
+    const next = value.map((entry) => {
+      const stripped = stripEditedAbsentSentinels(entry);
+      if (stripped !== entry) changed = true;
+      return stripped;
+    });
+    return changed ? next : value;
+  }
+  if (!isRecord(value) || value instanceof Date || isAbsentObject(value)) {
+    return value;
+  }
+  let changed = false;
+  const out: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (key === ABSENT_OBJECT_KEY && entry === true) {
+      changed = true;
+      continue;
+    }
+    const stripped = stripEditedAbsentSentinels(entry);
+    if (stripped !== entry) changed = true;
+    out[key] = stripped;
+  }
+  return changed ? out : value;
+};

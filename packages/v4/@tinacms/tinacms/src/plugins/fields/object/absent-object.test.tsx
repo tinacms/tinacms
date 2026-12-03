@@ -1227,3 +1227,56 @@ describe('AC18: edited-absent v3 draft restore and save', () => {
     );
   });
 });
+
+describe('Post-save clearing of nullable subfields', () => {
+  it('reverts to absent when cleared before first save, and keeps {} (and passes required) when cleared after first save', async () => {
+    const collection: CollectionSchema = {
+      name: 'page',
+      label: 'Pages',
+      format: 'mdx',
+      fields: [
+        t.object({
+          name: 'seo',
+          label: 'SEO',
+          validators: [required()],
+          fields: [t.number({ name: 'views', label: 'Views' })],
+        }),
+      ],
+    };
+
+    const savedDocs: TinaDocument[] = [];
+    renderForm(
+      collection,
+      {},
+      {
+        path: 'content/pages/post-save-clear.mdx',
+        onSave: async (doc) => {
+          savedDocs.push(doc);
+        },
+      }
+    );
+
+    const views = (await screen.findByLabelText(
+      /^Views\b/
+    )) as HTMLInputElement;
+
+    // Pre-save edit then clear reverts to untouched absent (clean)
+    await userEvent.type(views, '42');
+    expect(statusOf('content/pages/post-save-clear.mdx')).toBe('dirty');
+    await userEvent.clear(views);
+    expect(statusOf('content/pages/post-save-clear.mdx')).toBe('clean');
+
+    // Edit and save: first save persists { seo: { views: 42 } } and strips sentinel
+    await userEvent.type(views, '42');
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(savedDocs).toHaveLength(1));
+    expect(savedDocs[0]).toEqual({ seo: { views: 42 } });
+
+    // Clear after first save: object stays present as {} and still passes required()
+    await userEvent.clear(views);
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(savedDocs).toHaveLength(2));
+    expect(savedDocs[1]).toEqual({ seo: {} });
+    expect(JSON.stringify(savedDocs[1])).not.toContain(ABSENT_OBJECT_KEY);
+  });
+});

@@ -300,4 +300,28 @@ describe('resolveReferences', () => {
     });
     expect(JSON.stringify(resolved)).not.toContain(ABSENT_OBJECT_KEY);
   });
+
+  it('omits untouched absent objects and strips sentinels inside referenced live documents', () => {
+    const livePage = {
+      title: 'Live Page',
+      untouched: { [ABSENT_OBJECT_KEY]: true, note: null },
+      edited: { [ABSENT_OBJECT_KEY]: true, note: 'Hi' },
+    };
+    const resolved = resolveReferences(
+      {
+        title: 'Hello',
+        page: 'content/pages/test.mdx',
+        pages: ['content/pages/test.mdx'],
+      },
+      fields,
+      collections,
+      () => livePage
+    );
+    expect(resolved).toEqual({
+      title: 'Hello',
+      page: { title: 'Live Page', edited: { note: 'Hi' } },
+      pages: [{ title: 'Live Page', edited: { note: 'Hi' } }],
+    });
+    expect(JSON.stringify(resolved)).not.toContain(ABSENT_OBJECT_KEY);
+  });
 });

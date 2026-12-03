@@ -1,11 +1,12 @@
+import { ContentError } from '../core/content/contract';
 import type { FieldAddress } from '../core/field/address';
 import { toFieldAddress } from '../core/field/address';
 import type { ValidatorRegistry } from '../core/field/contract';
 import type { FieldRegistry } from '../core/field/registry';
-import { runAfterSave, runBeforeSave } from '../core/form/hooks';
+import { stripEditedAbsentSentinels } from '../core/form/absent';
 import type { FormHooks } from '../core/form/hooks';
+import { runAfterSave, runBeforeSave } from '../core/form/hooks';
 import { digestDocument, ingestDocument } from '../core/form/ingest';
-import { ContentError } from '../core/content/contract';
 import type { CollectionSchema, TinaDocument } from '../core/schema/types';
 import {
   type FieldErrors,
@@ -15,11 +16,11 @@ import {
   toFormValues,
   useFormStore,
 } from '../form/form-store';
-import type { SaveHandler, SavedDocument } from './context';
-import type { FormViewStore } from './form-view-state';
+import type { SavedDocument, SaveHandler } from './context';
 import { type FormBindings } from './form-bindings';
-import { forgetServerErrors, holdServerErrors } from './server-errors';
+import type { FormViewStore } from './form-view-state';
 import { validateDocument } from './resolver';
+import { forgetServerErrors, holdServerErrors } from './server-errors';
 
 // Save refused because the document has validation errors. The form stays
 // dirty and every field keeps its messages (ADR-018 §2).
@@ -49,12 +50,23 @@ const adoptSavedValues = (
   const store = useFormStore.getState();
   const open = store.forms[formId];
   if (!open) return null;
-  const changed = Object.keys(saved)
-    .map(toFieldAddress)
-    .filter(
-      (address) => !open.equal(address, submitted[address], saved[address])
-    );
-  if (changed.length === 0) return null;
+  const addresses = Object.keys(saved).map(toFieldAddress);
+  const changed = addresses.filter(
+    (address) => !open.equal(address, submitted[address], saved[address])
+  );
+  if (changed.length === 0) {
+    // Strip absent sentinels from objects that were just saved so clearing a
+    // nullable subfield post-save keeps the saved object present as `{}`.
+    for (const address of addresses) {
+      const current = open.values[address];
+      const cleaned = stripEditedAbsentSentinels(current);
+      if (cleaned !== current) {
+        store.setFieldValue(formId, address, cleaned);
+        setValue(address, cleaned);
+      }
+    }
+    return null;
+  }
   const written = changed.filter((address) =>
     open.equal(address, open.values[address], submitted[address])
   );
@@ -257,13 +269,16 @@ export function saveDocument(
       throw cause;
     }
     const savedDocument = saved ? saved.document : digested;
+    const savedValues = toFormValues(
+      ingestDocument(savedDocument, collection.fields, context)
+    );
     const written = adoptSavedValues(
       formId,
       submitted,
-      toFormValues(ingestDocument(savedDocument, collection.fields, context)),
+      savedValues,
       (address, value) => bindings()?.setValue(address, value)
     );
-    if (!written) useFormStore.getState().markSaved(formId, submitted);
+    if (!written) useFormStore.getState().markSaved(formId, savedValues);
     if (written && written.length > 0) bindings()?.reseedFields();
     useFormStore.getState().clearFailedResult(formId);
     afterWrite?.();
