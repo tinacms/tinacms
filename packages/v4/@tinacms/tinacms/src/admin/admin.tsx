@@ -40,6 +40,7 @@ import { documentTitle } from './document-title';
 import { TinaProvider } from '../editor/provider';
 import { AuthGate } from './auth-gate';
 import { DocumentForm, useLevelTrail } from './document-form';
+import { useSaveShortcut } from './save-shortcut';
 import { DocumentErrorPane } from './error-summary';
 import { MediaPickerHost } from '../plugins/media-manager/media-picker-host';
 import { DocumentScope } from './document-scope';
@@ -654,6 +655,7 @@ function AdminShell({
 }) {
   useUnsavedChangesGuard();
   useBranchSync();
+  useSaveShortcut();
   const schema = useTinaSchema();
   const screens = useAdminScreens();
   const globalNav = useGlobalNav();
