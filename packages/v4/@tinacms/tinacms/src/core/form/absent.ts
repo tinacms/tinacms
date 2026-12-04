@@ -61,10 +61,11 @@ const sameItem = (a: unknown, b: unknown): boolean => jsonEqual(a, b);
  * pairing it with `saved[i]` would strip another item's sentinel or adopt
  * another item's server value. Items pair by content: an item that still
  * matches its submitted content anchors where it sits, and the one item that
- * matches nothing is the item the editor typed into. The reconcile may run
- * only while that pairing keeps every item at its own index; a moved pairing
- * (a reorder, with or without an edit) or an ambiguous one (two or more
- * unmatched items) leaves the list to the next save.
+ * matches nothing is the item the editor typed into, when it still shares a
+ * content value with its submitted twin. The reconcile may run only while
+ * that pairing keeps every item at its own index; a moved pairing (a reorder,
+ * with or without an edit) or an ambiguous one (two or more unmatched items)
+ * leaves the list to the next save.
  */
 const keepsOrder = (current: unknown[], submitted: unknown[]): boolean => {
   const pairs = new Map<number, number>();
@@ -90,9 +91,25 @@ const keepsOrder = (current: unknown[], submitted: unknown[]): boolean => {
   if (unmatched.length === 1) {
     const left = submitted.findIndex((_, index) => !paired.has(index));
     if (left === -1) return false;
+    // A removed item leaves one unmatched slot, and a fresh item matches
+    // nothing: without shared content the two are not the same item, so the
+    // fallback would pair a fresh item with the removed one's saved entry.
+    if (!sharesContent(current[unmatched[0]], submitted[left])) return false;
     pair(unmatched[0], left);
   }
   return current.every((_, index) => pairs.get(index) === index);
+};
+
+const sharesContent = (a: unknown, b: unknown): boolean => {
+  if (!isRecord(a) || !isRecord(b)) return false;
+  for (const [key, entry] of Object.entries(a)) {
+    if (key === ABSENT_OBJECT_KEY || key === TEMPLATE_KEY) continue;
+    const other = b[key];
+    if (entry == null || other == null) continue;
+    if (isAbsentObject(entry) || isAbsentObject(other)) continue;
+    if (jsonEqual(entry, other)) return true;
+  }
+  return false;
 };
 
 const reconcileRecord = (
@@ -184,13 +201,10 @@ const reconcileNode = (
   if (Array.isArray(current) && Array.isArray(saved)) {
     if (current.length !== saved.length) return current;
     if (node && scalarItemOf(node)) return current;
-    const submittedArr =
-      Array.isArray(submitted) && submitted.length === saved.length
-        ? submitted
-        : undefined;
-    if (submittedArr && !keepsOrder(current, submittedArr)) {
+    if (Array.isArray(submitted) && !keepsOrder(current, submitted)) {
       return current;
     }
+    const submittedArr = Array.isArray(submitted) ? submitted : undefined;
     let changed = false;
     const next = current.map((entry, index) => {
       const savedEntry = saved[index];

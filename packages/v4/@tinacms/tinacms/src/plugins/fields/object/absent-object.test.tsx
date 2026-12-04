@@ -2559,4 +2559,169 @@ describe('Round 3: render, stated objects, required recovery, and reorder safety
       )
     ).toEqual(current);
   });
+
+  it('skips the reconcile when a removed item’s slot is taken by a fresh one mid-save', async () => {
+    const registry = await resolveFieldPlugins(corePlugins);
+    const stated = {
+      heading: 'B',
+      seo: { title: 'B seo', description: null, featured: null },
+    };
+    const current = {
+      items: [
+        {
+          heading: 'A',
+          seo: { title: 'A seo', description: null, featured: null },
+        },
+        {
+          heading: '',
+          seo: {
+            [ABSENT_OBJECT_KEY]: true,
+            title: null,
+            description: null,
+            featured: null,
+          },
+        },
+      ],
+    };
+    const submitted = {
+      items: [
+        {
+          heading: 'A',
+          seo: { title: 'A seo', description: null, featured: null },
+        },
+        stated,
+      ],
+    };
+    const saved: TinaDocument = { items: [{ ...current.items[0] }, stated] };
+    expect(
+      reconcileSavedDocumentValues(
+        current,
+        saved,
+        submitted,
+        itemsCollection().fields,
+        registry
+      )
+    ).toEqual(current);
+  });
+
+  it('skips the reconcile when a single-item list’s item is replaced by a fresh one mid-save', async () => {
+    const registry = await resolveFieldPlugins(corePlugins);
+    const current = {
+      items: [
+        {
+          heading: '',
+          seo: {
+            [ABSENT_OBJECT_KEY]: true,
+            title: null,
+            description: null,
+            featured: null,
+          },
+        },
+      ],
+    };
+    const submitted = {
+      items: [
+        {
+          heading: 'A',
+          seo: { title: 'A seo', description: null, featured: null },
+        },
+      ],
+    };
+    const saved: TinaDocument = { items: [submitted.items[0]] };
+    expect(
+      reconcileSavedDocumentValues(
+        current,
+        saved,
+        submitted,
+        itemsCollection().fields,
+        registry
+      )
+    ).toEqual(current);
+  });
+
+  it('pairs by content even when a beforeSave changed the saved list’s length', async () => {
+    const registry = await resolveFieldPlugins(corePlugins);
+    const a = {
+      heading: 'A',
+      seo: { title: 'A seo', description: null, featured: null },
+    };
+    const b = {
+      heading: 'B',
+      seo: {
+        [ABSENT_OBJECT_KEY]: true,
+        title: null,
+        description: null,
+        featured: null,
+      },
+    };
+    // `beforeSave` dropped the third submitted item from the saved list, and
+    // the editor moved B above A while the save was in flight.
+    const submitted = {
+      items: [
+        a,
+        b,
+        {
+          heading: 'C',
+          seo: {
+            [ABSENT_OBJECT_KEY]: true,
+            title: null,
+            description: null,
+            featured: null,
+          },
+        },
+      ],
+    };
+    const saved: TinaDocument = { items: [a, b] };
+    const current = { items: [b, a] };
+    expect(
+      reconcileSavedDocumentValues(
+        current,
+        saved,
+        submitted,
+        itemsCollection().fields,
+        registry
+      )
+    ).toEqual(current);
+  });
+
+  it('omits the object on the next save when an item is removed and a fresh one added mid-save', async () => {
+    const path = 'content/pages/r4-delete-add.mdx';
+    const savedDocs: TinaDocument[] = [];
+    let finishSave!: () => void;
+    renderForm(
+      itemsCollection(),
+      {
+        title: 'Two items',
+        items: [
+          { heading: 'First' },
+          { heading: 'Second', seo: { title: 'Second seo' } },
+        ],
+      },
+      {
+        path,
+        useDocumentForm: true,
+        onSave: (doc) => {
+          savedDocs.push(doc);
+          return new Promise<void>((resolve) => {
+            finishSave = resolve;
+          });
+        },
+      }
+    );
+
+    await openItems();
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(finishSave).toBeDefined());
+    await chooseAction(2, 'Remove');
+    await userEvent.click(screen.getByRole('button', { name: 'Add item' }));
+    finishSave();
+
+    await waitFor(() => expect(statusOf(path)).toBe('dirty'));
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(savedDocs).toHaveLength(2));
+    expect(savedDocs[1]).toEqual({
+      title: 'Two items',
+      items: [{ heading: 'First' }, { heading: '' }],
+    });
+  });
 });
