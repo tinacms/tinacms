@@ -623,6 +623,18 @@ describe('useCollectionActions', () => {
       ).rejects.toMatchObject({ code: 'name-taken' });
     });
 
+    it('refuses a name that holds an unsaved edit and leaves that draft alone', async () => {
+      const path = 'content/posts/a/ghost.mdx';
+      writeDraft(toFormId(path), {
+        values: { title: 'Mine' },
+        baseline: { title: 'Old' },
+      });
+      await expect(duplicate(reading(), path)).rejects.toMatchObject({
+        code: 'name-taken',
+      });
+      expect(draftOf(path)).toMatchObject({ values: { title: 'Mine' } });
+    });
+
     it.each([
       'content/posts/a/.hidden.mdx',
       'content/posts/a/hello-copy.md',

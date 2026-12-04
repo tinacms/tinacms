@@ -520,7 +520,7 @@ export const useCollectionActions = (collection: string): CollectionActions => {
         ) {
           throw new ContentError('invalid-path');
         }
-        if ((await content.get(collection, to)) !== null || holdsNewDraft(to)) {
+        if ((await content.get(collection, to)) !== null || holdsAnyDraft(to)) {
           throw new ContentError('name-taken');
         }
         const original = await content.get(collection, from);
@@ -536,7 +536,7 @@ export const useCollectionActions = (collection: string): CollectionActions => {
           documentPath: to,
           registry: runtime.registry,
         });
-        if (holdsNewDraft(to)) throw new ContentError('name-taken');
+        if (holdsAnyDraft(to)) throw new ContentError('name-taken');
         const stored = readFormStore().storeNewDocumentDraft(
           toFormId(to),
           values
