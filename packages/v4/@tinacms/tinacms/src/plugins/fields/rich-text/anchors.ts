@@ -461,9 +461,9 @@ const FENCE_LINE = /^[ \t]*(`{3,}|~{3,})(.*)$/;
 
 const blank = (text: string) => text.replace(/[^\r\n]/g, ' ');
 
-// The source with fenced code, inline code and quoted attribute values blanked
-// out, so a prop written as an example or inside a string is never read as one.
-// Offsets stay the same.
+// The source with fenced code, and inline code and quoted attribute values on
+// one line, blanked out, so a prop written as an example or inside a string is
+// never read as one. Offsets stay the same.
 const outsideCode = (source: string): string => {
   let open: string | undefined;
   return source
@@ -483,8 +483,8 @@ const outsideCode = (source: string): string => {
       return inCode ? blank(line) : line;
     })
     .join('\n')
-    .replace(/(`+)(?:(?!\n[ \t]*\r?\n)[^`])*?\1/g, blank)
-    .replace(/=\s*("[^"]*"|'[^']*')/g, (value) => blank(value));
+    .replace(/(`+)[^`\n]*?\1/g, blank)
+    .replace(/=[ \t]*("[^"\n]*"|'[^'\n]*')/g, blank);
 };
 
 const escapeRegExp = (text: string) =>

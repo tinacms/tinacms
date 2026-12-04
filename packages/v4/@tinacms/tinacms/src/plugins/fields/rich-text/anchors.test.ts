@@ -1137,6 +1137,18 @@ describe('a rich-text prop that is not a fragment', () => {
       '<Holder title="x"content={<p>hi</p>} />\n',
     ],
     [
+      'stray quotes in its text surround a lost prop',
+      '<Holder title="a" content={<>\n  a = "b\n  <Holder content={<p>x</p>} />\n  c = "d\n</>} />\n',
+    ],
+    [
+      'stray backticks in its text surround a lost prop',
+      '<Holder content={<>\n  use ` here\n  <Holder content={<p>x</p>} />\n  and ` there\n</>} />\n',
+    ],
+    [
+      'stray backticks around it hide a lost prop',
+      'a ` b\n<Holder content={<p>hi</p>} />\nc ` d\n',
+    ],
+    [
       'a lost word names a node key',
       '<Holder content={<>\n  hello\n  **text**</>} />\n',
     ],
@@ -1169,8 +1181,8 @@ describe('a rich-text prop that is not a fragment', () => {
       '```\r\n<Holder content={x} />\r\n```\r\n\r\n<Holder content={<>\r\n  y\r\n</>} />\r\n',
     ],
     [
-      'inline code across a line break mentions the prop',
-      'See `a\ncontent={x}` here.\n\n<Holder content={<>\n  y\n</>} />\n',
+      'inline code mentions the prop',
+      'See `<Holder content={x} />` here.\n\n<Holder content={<>\n  y\n</>} />\n',
     ],
   ])('opens the embed as a card when %s', (_case, source) => {
     const types = mdxCodec.parse(source, holder).children.map((c) => c.type);
