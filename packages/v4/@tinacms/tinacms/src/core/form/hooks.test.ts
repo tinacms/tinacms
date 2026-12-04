@@ -187,7 +187,7 @@ describe('runAfterSaveHooks', () => {
       scope
     );
     expect(calls).toEqual(['a', 'b']);
-    expect(result).toEqual({ failed: [], causes: [] });
+    expect(result).toEqual({ failed: [], causes: [], unstarted: [] });
   });
 
   it('runs every hook and reports the ones that threw, in order', async () => {
@@ -215,23 +215,24 @@ describe('runAfterSaveHooks', () => {
     ]);
   });
 
-  it('starts no further hook once proceed returns false', async () => {
+  it('starts no further hook once proceed returns false, and reports the rest as unstarted', async () => {
     let open = true;
-    const later = vi.fn();
-    await runAfterSaveHooks(
+    const later: FormHooks = { afterSave: vi.fn() };
+    const { unstarted } = await runAfterSaveHooks(
       [
         {
           afterSave: () => {
             open = false;
           },
         },
-        { afterSave: later },
+        later,
       ],
       { title: 'x' },
       scope,
       () => open
     );
-    expect(later).not.toHaveBeenCalled();
+    expect(later.afterSave).not.toHaveBeenCalled();
+    expect(unstarted).toEqual([later]);
   });
 });
 
