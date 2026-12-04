@@ -1036,7 +1036,7 @@ describe('an embed whose rich-text prop is not a fragment', () => {
       );
       expect(await screen.findByText(/Error parsing markdown/)).toBeVisible();
       expect(
-        screen.getByText(/"content" value of <Holder> is not a fragment/)
+        screen.getByText(/"content" value of <Holder> can't be read/)
       ).toBeVisible();
       await user.type(screen.getByLabelText(/^Title\b/), '!');
       await user.click(screen.getByRole('button', { name: /^Save/ }));

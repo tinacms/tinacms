@@ -1044,6 +1044,25 @@ describe('a rich-text prop that is not a fragment', () => {
     }
   );
 
+  it.each([
+    ['the writer gives an emptied prop', '<Holder content={<>\n\n  </>} />\n'],
+    [
+      'beside an embed with no such prop',
+      '<Holder content={<>\n\n  </>} />\n\n<Holder />\n',
+    ],
+  ])('reads the empty fragment %s as an embed, not raw', (_case, source) => {
+    const value = mdxCodec.parse(source, holder);
+    expect(value.children[0]?.type).toBe('mdxJsxFlowElement');
+  });
+
+  it('keeps a one-line fragment raw, and asks for its own lines', () => {
+    const value = mdxCodec.parse('<Holder content={<>x</>} />\n', holder);
+    expect(value.children[0]).toMatchObject({
+      type: 'invalid_markdown',
+      message: expect.stringContaining('on their own lines'),
+    });
+  });
+
   it('still reads a fragment', () => {
     const value = mdxCodec.parse(
       '<Holder content={<>\n  <Inner content={<>\n    hi\n  </>} />\n</>} />\n',

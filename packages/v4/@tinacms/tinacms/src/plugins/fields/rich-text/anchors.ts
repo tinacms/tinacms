@@ -341,7 +341,7 @@ export const readKeepingBlocks = (
 ): RichTextValue => {
   const value = read({ forWrite: false });
   const lost = isRichTextRoot(value)
-    ? lostRichTextIn(value.children, node)
+    ? lostRichTextIn(value.children, node, source)
     : undefined;
   if (lost) return rawBody(source, lostRichTextMessage(lost));
   if (!holdsUnwritableList(value, node)) return value;
@@ -374,14 +374,25 @@ const rawBody = (source: string, message: string): RichTextValue => ({
 type LostRichText = { embed: string; field: string };
 
 const lostRichTextMessage = ({ embed, field }: LostRichText) =>
-  `The "${field}" value of <${embed}> is not a fragment. Put it between <> and </> to edit it here.`;
+  `The "${field}" value of <${embed}> can't be read. To edit it here, write it as a fragment with <> and </> on their own lines.`;
 
-// The shared codec reads a rich-text prop only from a fragment. It reads any
-// other value (`content={<Boxed />}`, `content={3}`) as `{}`, and the content
-// is lost. Such a body stays raw source, so Save writes it back unchanged.
+const escapeRegExp = (text: string) =>
+  text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// The shared codec reads a rich-text prop only from a fragment whose `<>` and
+// `</>` are on their own lines. It reads any other value (`content={<Boxed />}`,
+// `content={<>x</>}`, `content={3}`) as `{}`, and the content is lost. It also
+// reads an empty fragment as `{}`, so the source tells the two apart. A body
+// that holds a lost prop stays raw source, so Save writes it back unchanged.
+const holdsUnreadableProp = (source: string, field: string): boolean =>
+  new RegExp(`\\b${escapeRegExp(field)}=\\{(?!\\s*<>[ \\t]*\\r?\\n)`).test(
+    source
+  );
+
 const lostRichTextIn = (
   nodes: readonly unknown[],
-  node: FieldSchema
+  node: FieldSchema,
+  source: string
 ): LostRichText | undefined => {
   for (const child of nodes) {
     if (!isRecord(child)) continue;
@@ -396,14 +407,15 @@ const lostRichTextIn = (
         }
         const value = props[field.name];
         if (!isRichTextRoot(value)) {
+          if (!holdsUnreadableProp(source, field.name)) continue;
           return { embed: template.name, field: field.name };
         }
-        const inner = lostRichTextIn(value.children, field);
+        const inner = lostRichTextIn(value.children, field, source);
         if (inner) return inner;
       }
     }
     if (Array.isArray(child.children)) {
-      const inner = lostRichTextIn(child.children, node);
+      const inner = lostRichTextIn(child.children, node, source);
       if (inner) return inner;
     }
   }
