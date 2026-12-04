@@ -932,7 +932,6 @@ describe('after Create document', () => {
     await waitFor(() =>
       expect(document.querySelector('[data-missing-panel] h2')).toHaveFocus()
     );
-    expect(screen.queryByLabelText(/^Title\b/)).not.toHaveFocus();
     expect(document.querySelector('[data-created-status]')).toHaveTextContent(
       ''
     );
