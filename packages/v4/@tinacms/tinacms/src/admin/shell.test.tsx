@@ -26,7 +26,7 @@ import type {
   BranchSlice,
   BranchSource,
 } from '../core/branch/contract';
-import { AuthError } from '../core/auth/contract';
+import { AuthError, toUserId } from '../core/auth/contract';
 import { BranchCreateError, currentBranchOf } from '../core/branch/contract';
 import { ContentError, type DocumentEntry } from '../core/content/contract';
 import { toFieldAddress } from '../core/field/address';
@@ -90,6 +90,7 @@ let saveToNewBranch:
 let created: Record<string, DocumentEntry[]>;
 let switchCalls: string[];
 let beforeSaveCalls: number;
+let afterSaveCalls: number;
 let failBeforeSave: boolean;
 let stampBeforeSave: boolean;
 let dropAction: () => void;
@@ -202,6 +203,7 @@ const auditPlugin = definePlugin({
             return stampBeforeSave ? { ...document, audited: 'yes' } : document;
           },
           afterSave: async () => {
+            afterSaveCalls += 1;
             await holdAfterSave;
             if (failAfterSave) throw new Error('audit endpoint down');
           },
@@ -388,6 +390,7 @@ beforeEach(() => {
   listCalls = 0;
   failAfterSave = false;
   holdAfterSave = undefined;
+  afterSaveCalls = 0;
   updateError = undefined;
   hookWarnings = undefined;
   forgetKeptAfterSaves();
@@ -1109,6 +1112,47 @@ describe('save state', () => {
     errors.mockRestore();
   });
 
+  it('runs nothing from the failure toast’s Retry once the signed-in user changed, and offers the step to no later user', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const FAILED = 'The document was saved. An afterSave hook failed.';
+    failAfterSave = true;
+    const { user, input } = await openHello();
+    await user.type(input, '!');
+    await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+    await screen.findByText(FAILED);
+    expect(afterSaveCalls).toBe(1);
+
+    act(() => useFormStore.getState().setUserId(toUserId('someone-else')));
+    expect(hasKeptAfterSave(toFormId('content/posts/hello.mdx'))).toBe(false);
+    failAfterSave = false;
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(screen.queryByText(FAILED)).toBeNull());
+    expect(afterSaveCalls).toBe(1);
+    expect(beforeSaveCalls).toBe(1);
+    expect(updates).toHaveLength(1);
+    expect(within(statusBar()).queryByText(/Save failed/)).toBeNull();
+
+    act(() => {
+      window.location.hash =
+        '#/collections/post/content%2Fposts%2Fbreaking.mdx';
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await waitFor(() =>
+      expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Breaking')
+    );
+    act(() => {
+      window.location.hash = '#/collections/post/content%2Fposts%2Fhello.mdx';
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await waitFor(() =>
+      expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Hello!')
+    );
+    await act(async () => new Promise((r) => setTimeout(r, 900)));
+    expect(screen.queryByText(FAILED)).toBeNull();
+    expect(afterSaveCalls).toBe(1);
+    errors.mockRestore();
+  });
+
   describe('an afterSave failure and leaving the document', () => {
     const FAILED = 'The document was saved. An afterSave hook failed.';
     const goTo = (file: string) =>
@@ -1274,6 +1318,64 @@ describe('save state', () => {
       ).toBeInTheDocument();
       await new Promise((r) => setTimeout(r, 800));
       expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+      errors.mockRestore();
+    });
+
+    it('offers a failure that waited for a closing toast once the editor comes back from another branch', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      failAfterSave = true;
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      await screen.findByText(FAILED);
+      const closing = document.createElement('div');
+      closing.setAttribute('data-sonner-toast', '');
+      closing.setAttribute('data-removed', 'true');
+      document.body.append(closing);
+      await user.click(screen.getByRole('button', { name: 'Retry' }));
+      await waitFor(() => expect(afterSaveCalls).toBe(2));
+      const switchTo = async (name: RegExp, label: string) => {
+        await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+        const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+        await user.click(await within(dialog).findByRole('button', { name }));
+        await waitFor(() =>
+          expect(
+            screen.getByRole('button', { name: /^Branch:/ })
+          ).toHaveTextContent(label)
+        );
+      };
+      await switchTo(/^other/, 'other');
+      closing.remove();
+      await act(async () => new Promise((r) => setTimeout(r, 200)));
+      expect(screen.queryByText(FAILED)).toBeNull();
+      await switchTo(/^feature\/news/, 'feature/news');
+      expect(
+        await screen.findByText(FAILED, undefined, { timeout: 3000 })
+      ).toBeVisible();
+      failAfterSave = false;
+      await user.click(screen.getByRole('button', { name: 'Retry' }));
+      await waitFor(() => expect(screen.queryByText(FAILED)).toBeNull());
+      expect(afterSaveCalls).toBe(3);
+      expect(updates).toHaveLength(1);
+      errors.mockRestore();
+    });
+
+    it('drops a held failure toast once the signed-in user changed', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      hookWarnings = ['server hook says hi'];
+      const { user, input } = await openHello();
+      const closing = document.createElement('div');
+      closing.setAttribute('data-sonner-toast', '');
+      closing.setAttribute('data-removed', 'true');
+      document.body.append(closing);
+      await user.type(input, '!');
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      await waitFor(() => expect(updates).toHaveLength(1));
+      await act(async () => new Promise((r) => setTimeout(r, 100)));
+      act(() => useFormStore.getState().setUserId(toUserId('someone-else')));
+      closing.remove();
+      await act(async () => new Promise((r) => setTimeout(r, 300)));
+      expect(screen.queryByText(FAILED)).toBeNull();
       errors.mockRestore();
     });
 
@@ -2044,6 +2146,34 @@ describe('Save to new branch', () => {
     expect(
       await screen.findByText('Saved. Changes made while saving aren’t in it.')
     ).toBeVisible();
+  });
+
+  it('clears Save’s busy state on the new branch when the held afterSave of its own save then fails, and offers the step Retry', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    withAction();
+    let endFirst: () => void = () => {};
+    holdAfterSave = new Promise<void>((resolve) => {
+      endFirst = resolve;
+    });
+    const { user, dialog } = await openProtectedDialog();
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(switchCalls).toEqual(['docs/hello-edits']));
+    const formId = toFormId('content/posts/hello.mdx');
+    await waitFor(() =>
+      expect(useFormStore.getState().savePending[formId]).toBe(true)
+    );
+    failAfterSave = true;
+    await act(async () => endFirst());
+    await waitFor(() =>
+      expect(useFormStore.getState().savePending[formId]).toBeUndefined()
+    );
+    expect(
+      await screen.findByText(
+        'The document was saved. An afterSave hook failed.'
+      )
+    ).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible();
+    errors.mockRestore();
   });
 
   it('frees the branch button when a save on the new branch is refused as invalid during the first afterSave', async () => {

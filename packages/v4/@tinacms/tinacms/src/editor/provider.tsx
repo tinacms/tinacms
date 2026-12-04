@@ -91,6 +91,8 @@ export interface TinaProviderProps {
   children: ReactNode;
 }
 
+const TINA_QUERY_KEY = ['tina'];
+
 const createDefaultQueryClient = () =>
   new QueryClient({ defaultOptions: { queries: { retry: 1 } } });
 
@@ -194,6 +196,18 @@ export function TinaProvider({
   }, [pluginsKey]);
 
   useEffect(() => syncDrafts(), []);
+
+  // Tina queries read under the signed-in user. The first user known at boot
+  // replaces no one, and a host's own queries stay.
+  useEffect(
+    () =>
+      useFormStore.subscribe((state, previous) => {
+        if (state.userEpoch === previous.userEpoch) return;
+        if (previous.userId === undefined) return;
+        void activeQueryClient.resetQueries({ queryKey: TINA_QUERY_KEY });
+      }),
+    [activeQueryClient]
+  );
 
   const runtime = useMemo(
     () =>

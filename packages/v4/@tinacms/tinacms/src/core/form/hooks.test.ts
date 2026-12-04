@@ -17,7 +17,7 @@ import {
   defineHooksPlugin,
   defineServerHook,
   resolveFormHooks,
-  runAfterSave,
+  runAfterSaveHooks,
   runBeforeSave,
   runOnChange,
 } from './hooks';
@@ -167,10 +167,10 @@ describe('runBeforeSave', () => {
   });
 });
 
-describe('runAfterSave', () => {
+describe('runAfterSaveHooks', () => {
   it('calls each hook in order with the same document', async () => {
     const calls: string[] = [];
-    await runAfterSave(
+    const result = await runAfterSaveHooks(
       [
         {
           afterSave: () => {
@@ -187,36 +187,51 @@ describe('runAfterSave', () => {
       scope
     );
     expect(calls).toEqual(['a', 'b']);
+    expect(result).toEqual({ failed: [], causes: [] });
   });
 
-  it('runs every hook, then rethrows the first failure and logs the rest', async () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  it('runs every hook and reports the ones that threw, in order', async () => {
     const later = vi.fn();
-    await expect(
-      runAfterSave(
-        [
-          {
-            afterSave: () => {
-              throw new Error('first');
-            },
-          },
-          { afterSave: later },
-          {
-            afterSave: () => {
-              throw new Error('second');
-            },
-          },
-        ],
-        { title: 'x' },
-        scope
-      )
-    ).rejects.toThrow('first');
-    expect(later).toHaveBeenCalled();
-    expect(error).toHaveBeenCalledWith(
-      '[tinacms] afterSave hook failed:',
-      expect.objectContaining({ message: 'second' })
+    const first: FormHooks = {
+      afterSave: () => {
+        throw new Error('first');
+      },
+    };
+    const second: FormHooks = {
+      afterSave: () => {
+        throw new Error('second');
+      },
+    };
+    const { failed, causes } = await runAfterSaveHooks(
+      [first, { afterSave: later }, second],
+      { title: 'x' },
+      scope
     );
-    error.mockRestore();
+    expect(later).toHaveBeenCalled();
+    expect(failed).toEqual([first, second]);
+    expect(causes).toEqual([
+      expect.objectContaining({ message: 'first' }),
+      expect.objectContaining({ message: 'second' }),
+    ]);
+  });
+
+  it('starts no further hook once proceed returns false', async () => {
+    let open = true;
+    const later = vi.fn();
+    await runAfterSaveHooks(
+      [
+        {
+          afterSave: () => {
+            open = false;
+          },
+        },
+        { afterSave: later },
+      ],
+      { title: 'x' },
+      scope,
+      () => open
+    );
+    expect(later).not.toHaveBeenCalled();
   });
 });
 

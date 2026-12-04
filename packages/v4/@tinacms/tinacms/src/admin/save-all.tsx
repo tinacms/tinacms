@@ -9,7 +9,6 @@ import { Save } from 'lucide-react';
 import { type ReactNode, use, useId, useRef, useState } from 'react';
 import { ContentError } from '../core/content/contract';
 import { resolveFormHooks } from '../core/form/hooks';
-import type { DraftUserScope } from '../form/drafts';
 import { fieldsOf } from '../core/schema/children';
 import type { CollectionSchema, FieldSchema } from '../core/schema/types';
 import { useBranchView } from '../editor/branch';
@@ -21,16 +20,20 @@ import {
   AfterSaveHookError,
   FormValidationError,
   type SaveStage,
+  StaleSaveError,
   isServerFieldRefusal,
   saveDocument,
 } from '../editor/save-pipeline';
 import {
   type FormId,
   type SaveAllResult,
+  type ScopeTicket,
   formStatus,
   formEntries,
   isEdited,
+  isStaleTicket,
   summarizeSaves,
+  takeScopeTicket,
   useAnyFormDirty,
   useAnySaveRunning,
   useFormStore,
@@ -133,21 +136,19 @@ function useSaveAllRun(): () => Promise<string> {
   const settleConflict = async (
     formId: FormId,
     collection: CollectionSchema,
-    started: { branch: string | undefined; userId: DraftUserScope }
+    ticket: ScopeTicket
   ): Promise<boolean | 'dropped'> => {
-    const store = useFormStore.getState();
-    store.setSavePending(formId, true);
+    useFormStore.getState().setSavePending(formId, true);
     try {
       return await takeSavedVersion({
         formId,
         path: formId,
         collection,
-        ...started,
+        ticket,
       });
     } finally {
-      const now = useFormStore.getState();
-      if (now.branch === started.branch && now.userId === started.userId) {
-        now.setSavePending(formId, false);
+      if (!isStaleTicket(ticket)) {
+        useFormStore.getState().setSavePending(formId, false);
       }
     }
   };
@@ -158,15 +159,18 @@ function useSaveAllRun(): () => Promise<string> {
     const snapshot = formEntries(startStore.forms)
       .filter(([, form]) => formStatus(form) === 'dirty')
       .map(([formId]) => formId);
-    const { userId, branch: startBranch } = startStore;
+    const ticket = takeScopeTicket();
     startStore.startSaveAll(snapshot.length);
-    const record = (formId: FormId, result: SaveAllResult) =>
-      useFormStore.getState().recordSaveAllResult(formId, result);
+    const record = (formId: FormId, result: SaveAllResult) => {
+      if (!isStaleTicket(ticket)) {
+        useFormStore.getState().recordSaveAllResult(formId, result);
+      }
+    };
     const context = () => useFormStore.getState();
     try {
       for (const [index, formId] of snapshot.entries()) {
         const state = context();
-        if (state.userId !== userId || state.branch !== startBranch) break;
+        if (isStaleTicket(ticket)) break;
         state.setSaveAllIndex(index + 1);
         const scope = state.forms[formId];
         if (formStatus(scope) !== 'dirty') continue;
@@ -211,11 +215,9 @@ function useSaveAllRun(): () => Promise<string> {
           dismissSaveFailedToast(formId);
           continue;
         } catch (cause) {
+          if (cause instanceof StaleSaveError) break;
           const settled = isConflictError(cause)
-            ? await settleConflict(formId, collection, {
-                branch: startBranch,
-                userId,
-              })
+            ? await settleConflict(formId, collection, ticket)
             : false;
           if (settled === 'dropped') continue;
           if (settled) {
@@ -240,7 +242,8 @@ function useSaveAllRun(): () => Promise<string> {
         break;
       }
     } finally {
-      useFormStore.getState().endSaveAll();
+      // A run that a user change left ends without ending a newer user's run.
+      if (!isStaleTicket(ticket)) useFormStore.getState().endSaveAll();
     }
     return statusWords(summarizeSaves(useFormStore.getState()), branch?.mode);
   };
