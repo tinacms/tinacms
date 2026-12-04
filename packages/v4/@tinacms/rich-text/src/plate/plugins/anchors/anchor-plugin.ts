@@ -283,6 +283,8 @@ const keyOntoAnchor = (editor: PlateEditor, event: React.KeyboardEvent) => {
 
 // Slate reads a new DOM caret on a throttle. A key pressed right after a click
 // off a selected card would still act on the card, so the caret the DOM holds wins.
+// An edit the same key makes starts its own Undo step, as it would after Slate
+// read the caret itself.
 const adoptDomCaret = (editor: PlateEditor) => {
   const dom = editor.api.toDOMNode(editor)?.ownerDocument.getSelection();
   if (!dom || dom.rangeCount === 0) return;
@@ -296,6 +298,7 @@ const adoptDomCaret = (editor: PlateEditor) => {
     return;
   }
   editor.tf.select(range);
+  editor.tf.setSplittingOnce(true);
 };
 
 // Between two block cards there is no text, so the caret gets a new paragraph.
@@ -363,9 +366,10 @@ const CARET_KEYS = new Set([
 const beforeCaretKey = new WeakMap<PlateEditor, PlateEditor['selection']>();
 
 // The browser moves the caret for a caret key, and Chrome can run the next
-// key before it tells Slate. Slate then splits or types at the old caret, and
-// restores the old caret after the edit. A selection that changed since the
-// caret key came from Slate or from code, so it wins over the DOM.
+// key before it tells Slate. Keydown handlers then read the old caret, and
+// Slate's beforeinput edits at the browser's caret but puts the old caret back
+// after the edit. A selection that changed since the caret key came from Slate
+// or from code, so it wins over the DOM.
 const catchUpCaret = (editor: PlateEditor, event: React.KeyboardEvent) => {
   if (beforeCaretKey.has(editor)) {
     const before = beforeCaretKey.get(editor);

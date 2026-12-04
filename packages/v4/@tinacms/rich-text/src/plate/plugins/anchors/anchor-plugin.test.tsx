@@ -6,7 +6,8 @@ import {
   within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { Descendant } from '@udecode/plate';
+import type { Descendant, Point } from '@udecode/plate';
+import type { PlateEditor } from '@udecode/plate/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   anchorNodesOf,
@@ -1054,29 +1055,86 @@ describe('Insert › Image', () => {
     expect(editor().api.string([])).toBe('XXhello world');
   });
 
+  const caretKeyUnread = (
+    editor: () => PlateEditor,
+    key: string,
+    moveTo: Point,
+    between: () => void = () => {}
+  ) => {
+    const body = screen.getByRole('textbox', { name: 'Body' });
+    const unread = (event: Event) => event.stopImmediatePropagation();
+    window.addEventListener('selectionchange', unread, true);
+    try {
+      fireEvent.keyDown(body, { key });
+      const [node, offset] = editor().api.toDOMPoint(moveTo);
+      act(() => {
+        document.getSelection()?.collapse(node, offset);
+        between();
+      });
+    } finally {
+      window.removeEventListener('selectionchange', unread, true);
+    }
+    return body;
+  };
+
   it('breaks the line where End put the caret, before Slate reads the move', () => {
     const { editor } = renderAnchorEditor({ value: lineValue });
-    const body = screen.getByRole('textbox', { name: 'Body' });
     act(() => {
       editor().tf.focus();
       editor().tf.select({ path: [0, 0], offset: 5 });
     });
-    const unread = (event: Event) => event.stopImmediatePropagation();
-    window.addEventListener('selectionchange', unread, true);
-    try {
-      fireEvent.keyDown(body, { key: 'End' });
-      const [node, offset] = editor().api.toDOMPoint(editor().api.end([0]));
-      act(() => {
-        document.getSelection()?.collapse(node, offset);
-      });
-      fireEvent.keyDown(body, { key: 'Enter' });
-      act(() => editor().tf.insertBreak());
-    } finally {
-      window.removeEventListener('selectionchange', unread, true);
-    }
+    const body = caretKeyUnread(editor, 'End', editor().api.end([0]));
+    fireEvent.keyDown(body, { key: 'Enter' });
+    act(() => editor().tf.insertBreak());
 
     expect(editor().api.string([0])).toBe('hello world');
     expect(editor().selection?.anchor.path).toEqual([1, 0]);
+  });
+
+  it('keeps a selection Slate or code set after the caret key', () => {
+    const { editor } = renderAnchorEditor({ value: lineValue });
+    act(() => {
+      editor().tf.focus();
+      editor().tf.select({ path: [0, 0], offset: 5 });
+    });
+    const body = caretKeyUnread(editor, 'End', editor().api.end([0]), () =>
+      editor().tf.select({ path: [0, 0], offset: 2 })
+    );
+    fireEvent.keyDown(body, { key: 'Enter' });
+    act(() => editor().tf.insertBreak());
+
+    expect(editor().api.string([0])).toBe('he');
+  });
+
+  it('undoes a soft break after a caret key in its own step', async () => {
+    const { editor } = renderAnchorEditor({
+      value: {
+        type: 'root',
+        children: [
+          paragraph(words('hello world')),
+          paragraph(words('second line')),
+        ],
+      },
+    });
+    await act(async () => {
+      editor().tf.focus();
+      editor().tf.select(editor().api.end([0]));
+      editor().tf.insertText('abc');
+    });
+    await act(async () => {
+      editor().tf.select(editor().api.start([1]));
+    });
+    const body = caretKeyUnread(editor, 'End', editor().api.end([1]));
+    act(() => {
+      fireEvent.keyDown(body, { key: 'Enter', shiftKey: true });
+    });
+    const breaks = () =>
+      JSON.stringify(editor().children[1]).match(/"type":"break"/g) ?? [];
+    expect(breaks()).toHaveLength(1);
+
+    act(() => editor().undo());
+    expect(breaks()).toHaveLength(0);
+    expect(editor().api.string([0])).toBe('hello worldabc');
   });
 
   it('removes only the embed with one Undo, keeping text typed just before it', async () => {
