@@ -1993,7 +1993,7 @@ describe('content between a shortcode’s tags', () => {
     expect(mdxCodec.serialize(value, field)).toBe(source);
   });
 
-  it('reopens a shortcode the writer put in a rich-text prop as cards', () => {
+  it('opens a shortcode the writer put in a rich-text prop raw', () => {
     const note = {
       name: 'note',
       label: 'Note',
@@ -2022,7 +2022,7 @@ describe('content between a shortcode’s tags', () => {
     });
     const source =
       '<Holder\n  content={<>\n    {{< note kind="a" >}}\n    inside\n    {{< /note >}}\n  </>}\n/>\n';
-    expect(opened(source, field)).toEqual(['mdxJsxFlowElement']);
+    expect(opened(source, field)).toEqual(['invalid_markdown']);
   });
 });
 
@@ -2144,18 +2144,6 @@ describe('what the writer writes, the reader opens the same', () => {
           content: root(block('Cta', { title: 'in' }), ...rich.children),
         }),
       ],
-      [
-        `a shortcode in a rich-text prop #${index}`,
-        block('Holder', {
-          content: root(block('note', { kind: 'a', children: rich })),
-        }),
-      ],
-      [
-        `a shortcode without children in a rich-text prop #${index}`,
-        block('Holder', {
-          content: root(block('pin', { kind: 'a' }), ...rich.children),
-        }),
-      ],
     ]),
   ];
 
@@ -2188,6 +2176,21 @@ describe('what the writer writes, the reader opens the same', () => {
       'a block with filled rich text in a list item',
       listItem(inline('Holder', { content: richTexts[0] })),
     ],
+    ['a shortcode in a list item', listItem(inline('pin', { kind: 'x' }))],
+    ...richTexts.flatMap((rich, index): [string, object][] => [
+      [
+        `a shortcode in a rich-text prop #${index}`,
+        block('Holder', {
+          content: root(block('note', { kind: 'a', children: rich })),
+        }),
+      ],
+      [
+        `a shortcode without children in a rich-text prop #${index}`,
+        block('Holder', {
+          content: root(block('pin', { kind: 'a' }), ...rich.children),
+        }),
+      ],
+    ]),
   ])(
     'saves %s so it reopens raw, as specified, and saves the same',
     (_case, node) => {
@@ -2244,7 +2247,7 @@ describe('shortcodes the writer writes with other names and delimiters', () => {
   ];
 
   it.each(cases)(
-    'reopens %s as cards, also in a rich-text prop where the codec reads one',
+    'reopens %s as cards, and raw in a rich-text prop',
     (_case, template, props, inProp) => {
       const holder = {
         name: 'Holder',
@@ -2278,8 +2281,11 @@ describe('shortcodes the writer writes with other names and delimiters', () => {
         props: { content: { type: 'root', children: [element, paragraph] } },
         children: [{ type: 'text', text: '' }],
       };
-      const bodies = [[element, paragraph], ...(inProp ? [[inHolder]] : [])];
-      for (const children of bodies) {
+      const bodies: [object[], boolean][] = [
+        [[element, paragraph], false],
+        ...(inProp ? [[[inHolder], true] as [object[], boolean]] : []),
+      ];
+      for (const [children, raw] of bodies) {
         const written = mdxCodec.serialize(
           { type: 'root', children } as never,
           field
@@ -2289,13 +2295,185 @@ describe('shortcodes the writer writes with other names and delimiters', () => {
           field,
           context
         );
-        expect(reopened.children.map((child) => child.type)).not.toContain(
-          'invalid_markdown'
-        );
+        const types = reopened.children.map((child) => child.type);
+        if (raw) expect(types).toEqual(['invalid_markdown']);
+        else expect(types).not.toContain('invalid_markdown');
         expect(serializeRichText(reopened, mdxCodec, field, context)).toBe(
           written
         );
       }
     }
   );
+});
+
+describe('shortcodes the codec reads only in the top-level body', () => {
+  const pin = (match = { start: '{{<', end: '>}}' }) => ({
+    name: 'pin',
+    label: 'Pin',
+    key: 'pin',
+    match,
+    fields: [t.string({ name: 'kind', label: 'Kind' })],
+  });
+  const badge = {
+    name: 'Badge',
+    label: 'Badge',
+    key: 'badge',
+    inline: true,
+    fields: [t.string({ name: 'text', label: 'Text' })],
+  };
+  const note = (children: FieldSchema) => ({
+    name: 'note',
+    label: 'Note',
+    key: 'note',
+    match: { start: '{{<', end: '>}}' },
+    fields: [t.string({ name: 'kind', label: 'Kind' }), children],
+  });
+  const box = (templates: object[]) => ({
+    name: 'Box',
+    label: 'Box',
+    key: 'box',
+    fields: [
+      t.richText({
+        name: 'children',
+        label: 'Children',
+        templates: templates as RichTextTemplate[],
+      }),
+    ],
+  });
+  const holder = (templates: object[]) => ({
+    name: 'Holder',
+    label: 'Holder',
+    key: 'holder',
+    fields: [
+      t.richText({
+        name: 'content',
+        label: 'Content',
+        templates: templates as RichTextTemplate[],
+      }),
+    ],
+  });
+  const richNote = note(t.richText({ name: 'children', label: 'Children' }));
+  const leafNote = {
+    name: 'note',
+    label: 'Note',
+    key: 'note',
+    fields: [t.string({ name: 'kind', label: 'Kind' })],
+  };
+  const fieldOf = (templates: object[]) =>
+    t.richText({ name: 'body', templates: templates as RichTextTemplate[] });
+
+  const raw: [string, FieldSchema, string][] = [
+    [
+      'a shortcode whose children field is a string, holding text',
+      fieldOf([
+        note(t.string({ name: 'children', label: 'Children' })),
+        { ...leafNote, name: 'Cta', key: 'cta' },
+      ]),
+      '<Cta />\n\n{{< note >}}\nkept text\n{{< /note >}}\n',
+    ],
+    [
+      "a shortcode declared only in an embed's children field",
+      fieldOf([box([pin(), badge])]),
+      '<Box>\n  {{< pin kind="x" >}}\n</Box>\n',
+    ],
+    [
+      "a shortcode with other delimiters declared only in an embed's field",
+      fieldOf([box([pin({ start: '[[', end: ']]' }), badge])]),
+      '<Box>\n  [[ pin kind="x" ]]\n</Box>\n',
+    ],
+    [
+      "a shortcode declared only in a top-level shortcode's children",
+      fieldOf([
+        note(t.richText({ name: 'children', label: 'C', templates: [pin()] })),
+        badge,
+      ]),
+      '{{< note kind="a" >}}\n{{< pin kind="x" >}}\n{{< /note >}}\n',
+    ],
+    [
+      "a top-level shortcode inside a top-level shortcode's children",
+      fieldOf([richNote, pin()]),
+      '{{< note kind="a" >}}\n{{< pin kind="x" >}}\n{{< /note >}}\n',
+    ],
+    [
+      'a top-level shortcode inside a rich-text prop',
+      fieldOf([pin(), holder([pin()])]),
+      '<Holder\n  content={<>\n    {{< pin kind="x" >}}\n  </>}\n/>\n',
+    ],
+    [
+      'a shortcode named like a template in an embed’s field',
+      fieldOf([richNote, box([leafNote])]),
+      '<Box>\n  {{< note kind="b" >}}\n  kept\n  {{< /note >}}\n</Box>\n',
+    ],
+    [
+      'the same, in a rich-text prop',
+      fieldOf([richNote, holder([leafNote])]),
+      '<Holder\n  content={<>\n    {{< note kind="b" >}}\n    kept\n    {{< /note >}}\n  </>}\n/>\n',
+    ],
+    [
+      'a JSX element named like a shortcode, in an embed’s field',
+      fieldOf([richNote, box([leafNote])]),
+      '<Box>\n  <note kind="b" />\n</Box>\n',
+    ],
+    [
+      'a JSX element named like a shortcode, in a rich-text prop',
+      fieldOf([richNote, holder([leafNote])]),
+      '<Holder\n  content={<>\n    <note kind="b" />\n  </>}\n/>\n',
+    ],
+  ];
+
+  it.each(raw)(
+    'opens %s raw and saves it unchanged',
+    (_case, field, source) => {
+      const value = mdxCodec.parse(source, field);
+      expect(value.children).toEqual([
+        expect.objectContaining({ type: 'invalid_markdown' }),
+      ]);
+      expect(serializeRichText(value, mdxCodec, field, context)).toBe(source);
+    }
+  );
+
+  it.each([
+    [
+      'a shortcode whose children field is a string, empty',
+      fieldOf([note(t.string({ name: 'children', label: 'C' })), badge]),
+      '<Badge text="b" />\n\n{{< note >}}\n{{< /note >}}\n',
+    ],
+    [
+      'a top-level shortcode beside an embed whose field shares no name',
+      fieldOf([richNote, box([badge])]),
+      '<Box>\n  a <Badge text="b" /> c\n</Box>\n\n{{< note kind="a" >}}\nin\n{{< /note >}}\n',
+    ],
+  ])('still opens %s as cards', (_case, field, source) => {
+    const types = mdxCodec.parse(source, field).children.map((c) => c.type);
+    expect(types).not.toContain('invalid_markdown');
+  });
+
+  it("leaves shortcodes, and templates named like one, out of an embed field's Insert menu, at any depth", () => {
+    const inner = {
+      name: 'Inner',
+      label: 'Inner',
+      key: 'inner',
+      fields: [
+        t.richText({
+          name: 'body',
+          label: 'Body',
+          templates: [pin(), leafNote, badge] as RichTextTemplate[],
+        }),
+      ],
+    };
+    const field = fieldOf([richNote, box([pin(), leafNote, badge, inner])]);
+    const value = splitAnchors(
+      mdxCodec.parse('<Box>\n  <Inner />\n</Box>\n', field),
+      field,
+      context
+    );
+    const [boxKey] = liveAnchorKeys(value);
+    const children = resolveAnchor(value, field, boxKey as string)?.fields[0];
+    const offered = children?.templates?.map((template) => template.name);
+    expect(offered).toEqual(['Badge', 'Inner']);
+    const innerBody = children?.templates?.[1]?.fields[0];
+    expect(innerBody?.templates?.map((template) => template.name)).toEqual([
+      'Badge',
+    ]);
+  });
 });
