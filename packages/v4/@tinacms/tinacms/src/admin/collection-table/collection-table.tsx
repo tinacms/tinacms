@@ -1,7 +1,7 @@
 import { Badge } from '@tinacms/ui/components/badge';
 import { RowHint } from '../row-hint';
 import { Breadcrumb } from '@tinacms/ui/components/breadcrumb';
-import { Button } from '@tinacms/ui/components/button';
+import { Button, buttonVariants } from '@tinacms/ui/components/button';
 import {
   type DataTableCell,
   type DataTableColumn,
@@ -15,6 +15,7 @@ import {
   DropdownMenuTrigger,
 } from '@tinacms/ui/components/dropdown-menu';
 import { EmptyState } from '@tinacms/ui/components/empty-state';
+import { Icon } from '@tinacms/ui/components/icon';
 import { PanelHeader } from '@tinacms/ui/components/panel-header';
 import { SearchBox } from '@tinacms/ui/components/search-box';
 import { Segmented } from '@tinacms/ui/components/segmented';
@@ -26,11 +27,18 @@ import {
   SelectValue,
 } from '@tinacms/ui/components/select';
 import { Skeleton } from '@tinacms/ui/components/skeleton';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@tinacms/ui/components/tooltip';
 import { useTier } from '@tinacms/ui/hooks/use-tier';
 import { cn } from '@tinacms/ui/lib/utils';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { ContentError, type ListQuery } from '../../core/content/contract';
 import { parentOf } from '../../core/content/names';
+import { HELP_URL_PATTERN } from '../../core/schema/types';
+import { isRecord } from '../../utils/is-record';
 import {
   directoryOf,
   extensionOfNewDocument,
@@ -264,6 +272,38 @@ interface TableBodyProps {
   folder: string;
   /** Called before Restore opens the tree, so the shell can open `folder` in it. */
   onRestore?: (folder: string) => void;
+}
+
+// The admin renders `config.schema` as-is and a plain `vite build` never runs
+// codegen, so the link guards its own config (ADR-032 §4).
+function CollectionHelpLink({ help }: { help: unknown }) {
+  if (!isRecord(help)) return null;
+  const url: unknown = help.url;
+  if (typeof url !== 'string' || !HELP_URL_PATTERN.test(url)) return null;
+  const label = typeof help.label === 'string' ? help.label.trim() : '';
+  const anchor = (
+    <a
+      href={url}
+      target='_blank'
+      rel='noopener noreferrer'
+      aria-label={label === '' ? 'Open help' : label}
+      className={buttonVariants({ variant: 'icon', size: 'sm' })}
+    >
+      <Icon glyph='help' size={16} />
+    </a>
+  );
+  return label === '' ? (
+    anchor
+  ) : (
+    <Tooltip>
+      <TooltipTrigger render={anchor} />
+      <TooltipContent side='bottom'>
+        {/* The tooltip root is a flex row, and only a min-w-0 item shrinks
+            below its text, so a long unbreakable label wraps inside. */}
+        <span className='min-w-0 break-words'>{label}</span>
+      </TooltipContent>
+    </Tooltip>
+  );
 }
 
 function CollectionTableBody({
@@ -792,6 +832,7 @@ function CollectionTableBody({
     if (parent === '') return openCollection();
     return navigate({ view: 'folder', collection, folder: parent });
   };
+  const help = collectionSchema?.help;
   const headerAction = (
     <div className='flex min-w-0 items-center gap-1'>
       <Button
@@ -833,6 +874,7 @@ function CollectionTableBody({
           ),
         ]}
       />
+      {help === undefined ? null : <CollectionHelpLink help={help} />}
     </div>
   );
 
