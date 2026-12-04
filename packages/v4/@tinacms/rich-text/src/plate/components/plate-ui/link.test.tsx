@@ -152,6 +152,28 @@ describe('Link box', () => {
     expect(textOf(editor)).toBe('XXXXhello world');
   });
 
+  it('removes only the link with one Undo, keeping text typed while the box was open', async () => {
+    const user = userEvent.setup();
+    const editor = mount(words('hello world'));
+    select(editor, [0, 0], 6, 11);
+
+    await user.click(screen.getByRole('button', { name: 'Link' }));
+    act(() => {
+      editor.tf.select({ path: [0, 0], offset: 0 });
+      editor.tf.insertText('XX');
+    });
+    await user.type(
+      screen.getByRole('textbox', { name: 'Link' }),
+      'https://tina.io'
+    );
+    await user.click(screen.getByRole('button', { name: 'OK' }));
+    expect(linkNodes(editor)).toHaveLength(1);
+
+    act(() => editor.undo());
+    expect(linkNodes(editor)).toHaveLength(0);
+    expect(textOf(editor)).toBe('XXhello world');
+  });
+
   it('keeps a bad address in the box with the error and makes no link', async () => {
     const user = userEvent.setup();
     const editor = mount(words('hello world'));

@@ -38,7 +38,10 @@ export const createMdxBlockPlugin = createPlatePlugin({
  * template's defaults. A selected card is never replaced: the embed goes
  * after it.
  */
-export const insertMDX = (editor: PlateEditor, template: MdxTemplate) => {
+export const insertMDX = (editor: PlateEditor, template: MdxTemplate) =>
+  editor.tf.withNewBatch(() => insertMDXNode(editor, template));
+
+const insertMDXNode = (editor: PlateEditor, template: MdxTemplate) => {
   const node = {
     type: template.inline ? ELEMENT_MDX_INLINE : ELEMENT_MDX_BLOCK,
     name: template.name,

@@ -97,8 +97,12 @@ export function LinkToolbarButton({
 
   const submit = (draft: LinkDraft) => {
     const selection = box?.selection?.current;
-    if (selection) editor.tf.select(selection);
-    if (!applyLink(editor, draft)) return false;
+    let applied = false;
+    editor.tf.withNewBatch(() => {
+      if (selection) editor.tf.select(selection);
+      applied = applyLink(editor, draft);
+    });
+    if (!applied) return false;
     box?.selection?.unref();
     setBox(null);
     row?.onRun();

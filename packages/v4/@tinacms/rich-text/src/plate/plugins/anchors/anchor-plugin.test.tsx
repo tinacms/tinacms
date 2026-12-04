@@ -1005,6 +1005,53 @@ describe('Insert › Image', () => {
     expect(JSON.stringify(line)).not.toContain('world');
   });
 
+  it('puts the picture at the caret when Insert is opened again while the picker is open', async () => {
+    const user = userEvent.setup();
+    const picker = choosing('/uploads/photo.png');
+    const { latest, editor } = renderAnchorEditor({
+      value: {
+        type: 'root',
+        children: [
+          paragraph(words('hello world')),
+          paragraph(words('second line')),
+        ],
+      },
+      pickImage: picker.pickImage,
+    });
+    act(() => editor().tf.select({ path: [0, 0], offset: 5 }));
+
+    await user.click(await openImage(user));
+    await user.click(screen.getByRole('button', { name: 'Insert' }));
+    await user.keyboard('{Escape}');
+    picker.choose();
+
+    await waitFor(() => expect(keysOf(latest())).toHaveLength(1));
+    expect(JSON.stringify(latest().children[0])).toContain('"img"');
+    expect(JSON.stringify(latest().children[1])).not.toContain('"img"');
+  });
+
+  it('removes only the picture with one Undo, keeping text typed while the picker was open', async () => {
+    const user = userEvent.setup();
+    const picker = choosing('/uploads/photo.png');
+    const { latest, editor } = renderAnchorEditor({
+      value: lineValue,
+      pickImage: picker.pickImage,
+    });
+    act(() => editor().tf.select({ path: [0, 0], offset: 5 }));
+
+    await user.click(await openImage(user));
+    act(() => {
+      editor().tf.select({ path: [0, 0], offset: 0 });
+      editor().tf.insertText('XX');
+    });
+    picker.choose();
+    await waitFor(() => expect(keysOf(latest())).toHaveLength(1));
+
+    act(() => editor().undo());
+    await waitFor(() => expect(keysOf(latest())).toHaveLength(0));
+    expect(editor().api.string([])).toBe('XXhello world');
+  });
+
   it('puts the picture in a new paragraph when the caret is at the end of a line', async () => {
     const user = userEvent.setup();
     const picker = choosing('/uploads/photo.png');

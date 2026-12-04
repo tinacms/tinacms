@@ -147,6 +147,12 @@ export const insertPicture = (
   editor: PlateEditor,
   url: string,
   at: TRange | null
+) => editor.tf.withNewBatch(() => insertPictureAt(editor, url, at));
+
+const insertPictureAt = (
+  editor: PlateEditor,
+  url: string,
+  at: TRange | null
 ) => {
   const usable =
     at !== null &&
