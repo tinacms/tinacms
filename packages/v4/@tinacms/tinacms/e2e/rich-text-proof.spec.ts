@@ -46,6 +46,44 @@ const status = (page: Page) =>
     .locator('[data-slot="form-bar"]')
     .getByText(/^(No changes|Unsaved|Saved)$/);
 
+const logFocus = async (page: Page, label: string) => {
+  const state = await page.evaluate(() => {
+    const el = document.activeElement;
+    const sel = window.getSelection();
+    const menu = document.querySelector(
+      '[role="listbox"], [role="menu"], [role="combobox"][aria-expanded="true"]'
+    );
+    const vv = window.visualViewport;
+    return {
+      active: el
+        ? {
+            tag: el.tagName,
+            role: el.getAttribute('role'),
+            ariaLabel: el.getAttribute('aria-label'),
+            data: Object.fromEntries(
+              [...el.attributes]
+                .filter((a) => a.name.startsWith('data-'))
+                .map((a) => [a.name, a.value])
+            ),
+          }
+        : null,
+      inSlateEditor: Boolean(el?.closest('[data-slate-editor="true"]')),
+      selection: sel
+        ? {
+            anchorText: sel.anchorNode?.textContent?.slice(0, 80) ?? null,
+            offset: sel.anchorOffset,
+          }
+        : null,
+      viewport: { w: window.innerWidth, h: window.innerHeight },
+      visualViewport: vv
+        ? { w: vv.width, h: vv.height, top: vv.offsetTop, scale: vv.scale }
+        : null,
+      menu: menu?.outerHTML.slice(0, 2000) ?? null,
+    };
+  });
+  console.log(`[AC21-diag] ${label} ${JSON.stringify(state)}`);
+};
+
 const openTool = async (page: Page, name: string) => {
   const direct = toolbar(page).getByRole('button', { name, exact: true });
   if (await direct.count()) {
@@ -197,28 +235,45 @@ test.describe('with the keyboard up at 390px', () => {
   test('AC21: typing after / lists rows above the keyboard', async ({
     page,
   }) => {
-    await body(page).getByText('Body paragraph 1 keeps').first().click();
-    await page.keyboard.press('End');
-    await page.keyboard.press('Enter');
-    await setKeyboardHeight(page, KEYBOARD_TOP);
-    const slashInput = page.getByRole('combobox', { expanded: true });
-    await page.keyboard.type('/');
-    await expect(slashInput).toBeFocused();
-    await page.keyboard.type('head');
-    const rows = page.getByRole('option');
-    await expect(rows.first()).toBeVisible();
-    await slashInput.evaluate((input) => {
-      input.scrollIntoView({ block: 'center' });
-    });
-    const lastRow = rows.last();
-    await expect
-      .poll(async () => {
-        const box = await lastRow.boundingBox();
-        return box ? Math.round(box.y + box.height) : Number.NaN;
-      })
-      .toBeLessThanOrEqual(KEYBOARD_TOP);
-    const first = await rows.first().boundingBox();
-    expect(first?.y ?? -1).toBeGreaterThanOrEqual(0);
+    try {
+      await body(page).getByText('Body paragraph 1 keeps').first().click();
+      await page.keyboard.press('End');
+      await page.keyboard.press('Enter');
+      await setKeyboardHeight(page, KEYBOARD_TOP);
+      const slashInput = page.getByRole('combobox', { expanded: true });
+      await logFocus(page, 'before-slash');
+      await page.keyboard.type('/');
+      await logFocus(page, 'after-slash');
+      await expect(slashInput).toBeFocused();
+      await page.keyboard.type('head');
+      const rows = page.getByRole('option');
+      await expect(rows.first()).toBeVisible();
+      await slashInput.evaluate((input) => {
+        input.scrollIntoView({ block: 'center' });
+      });
+      const lastRow = rows.last();
+      await expect
+        .poll(async () => {
+          const box = await lastRow.boundingBox();
+          return box ? Math.round(box.y + box.height) : Number.NaN;
+        })
+        .toBeLessThanOrEqual(KEYBOARD_TOP);
+      const first = await rows.first().boundingBox();
+      expect(first?.y ?? -1).toBeGreaterThanOrEqual(0);
+    } catch (cause) {
+      await logFocus(page, 'failure');
+      const html = await page.content();
+      const caret = await page.evaluate(() => {
+        const sel = window.getSelection();
+        const text = sel?.anchorNode?.textContent ?? '';
+        const at = sel?.anchorOffset ?? 0;
+        return text.slice(Math.max(0, at - 40), at + 40);
+      });
+      console.log(
+        `[AC21-diag] failure content=${html.length} caretText=${JSON.stringify(caret)}`
+      );
+      throw cause;
+    }
   });
 
   test('AC21: the code language search lists rows above the keyboard', async ({
