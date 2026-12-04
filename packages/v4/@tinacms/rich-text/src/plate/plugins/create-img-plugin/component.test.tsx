@@ -28,7 +28,10 @@ describe('picture cards', () => {
       }),
     });
 
-    const card = screen.getByRole('button', { name: 'Picture, photo.png' });
+    const card = screen.getByRole('button', {
+      name: 'Our team, photo.png, picture',
+      exact: true,
+    });
     expect(card).toHaveTextContent('Our team');
     expect(card).toHaveTextContent('photo.png');
     expect(card.querySelector('img')).toHaveAttribute(
@@ -41,7 +44,7 @@ describe('picture cards', () => {
     renderAnchorEditor({ value: withPicture({ url: '/uploads/photo.png' }) });
 
     const name = within(
-      screen.getByRole('button', { name: 'Picture, photo.png' })
+      screen.getByRole('button', { name: 'photo.png, picture' })
     ).getByText('photo.png');
     expect(name).toHaveClass('truncate');
   });
@@ -60,7 +63,7 @@ describe('picture cards', () => {
   it('shows a file icon, not an image, for a file that is not an image', () => {
     renderAnchorEditor({ value: withPicture({ url: '/uploads/doc.pdf' }) });
 
-    const card = screen.getByRole('button', { name: 'Picture, doc.pdf' });
+    const card = screen.getByRole('button', { name: 'doc.pdf, picture' });
     expect(card.querySelector('img')).toBeNull();
     expect(card.querySelector('[data-slot="icon"]')).not.toBeNull();
   });
@@ -71,7 +74,7 @@ describe('picture cards', () => {
       value: withPicture({ url: '' }),
     });
 
-    const card = screen.getByRole('button', { name: 'Picture, No image' });
+    const card = screen.getByRole('button', { name: 'No image, picture' });
     expect(card.querySelector('[data-slot="image-missing"]')).not.toBeNull();
 
     await user.click(card);

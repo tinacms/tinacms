@@ -771,7 +771,7 @@ describe('a picture card', () => {
     );
 
   const pictureCard = () =>
-    screen.findByRole('button', { name: 'Picture, cat.png' });
+    screen.findByRole('button', { name: /cat\.png, picture$/ });
   const imageOf = (card: HTMLElement) => {
     const image = card.querySelector('img');
     if (!image) throw new Error('the card draws no image');
@@ -834,7 +834,7 @@ describe('a picture card', () => {
     await user.click(screen.getByRole('button', { name: 'Replace picture' }));
     await user.click(within(trail()).getByRole('button', { name: 'Body' }));
     const replaced = await screen.findByRole('button', {
-      name: 'Picture, dog.png',
+      name: /dog\.png, picture$/,
     });
     expect(replaced.querySelector('[data-slot=picture-missing]')).toBeNull();
     expect(
@@ -1055,12 +1055,12 @@ describe('Insert › Image with two rich-text fields', () => {
     await waitFor(() =>
       expect(
         within(frameOf('Summary')).getByRole('button', {
-          name: 'Picture, dog.png',
+          name: /dog\.png, picture$/,
         })
       ).toBeInTheDocument()
     );
     expect(
-      within(frameOf('Body')).queryByRole('button', { name: /^Picture/ })
+      within(frameOf('Body')).queryByRole('button', { name: /, picture$/ })
     ).toBeNull();
   });
 });

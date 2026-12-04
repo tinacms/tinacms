@@ -39,6 +39,9 @@ export const PictureElement = ({
   const caption = textOf(data?.caption);
   const fileName = fileNameOf(url);
   const shownName = fileName || 'No image';
+  const accessibleName = [caption, shownName, 'picture']
+    .filter(Boolean)
+    .join(', ');
 
   return (
     <span {...attributes} data-slot='picture-node' className='block'>
@@ -46,7 +49,7 @@ export const PictureElement = ({
       <span contentEditable={false} className='relative my-2 block select-none'>
         <button
           {...anchor.cardProps}
-          aria-label={`Picture, ${shownName}`}
+          aria-label={accessibleName}
           data-slot='rich-text-picture'
           className={cn(
             'relative box-border flex w-full min-w-0 items-center gap-2.5 rounded-sm border p-1 text-left font-sans text-foreground',
