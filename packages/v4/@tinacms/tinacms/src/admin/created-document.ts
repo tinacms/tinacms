@@ -16,3 +16,8 @@ export const takeJustCreated = (id: FormId): boolean => {
 
 /** Whether `id` waits for its first view. Lets the view hold off until the document has settled. */
 export const isJustCreated = (id: FormId): boolean => justCreated === id;
+
+/** Drops the mark when the editor leaves the document before its first view. */
+export const dropJustCreated = (id: FormId): void => {
+  if (justCreated === id) justCreated = null;
+};

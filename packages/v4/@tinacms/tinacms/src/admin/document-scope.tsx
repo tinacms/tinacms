@@ -18,7 +18,11 @@ import { TinaRuntimeContext } from '../editor/context';
 import { useContentSlice } from '../editor/hooks';
 import { FormProvider } from '../editor/provider';
 import { readDraft } from '../form/drafts';
-import { isJustCreated, takeJustCreated } from './created-document';
+import {
+  dropJustCreated,
+  isJustCreated,
+  takeJustCreated,
+} from './created-document';
 import {
   formStatus,
   readFormStore,
@@ -86,7 +90,11 @@ export function DocumentScope({
   children,
 }: DocumentScopeProps) {
   const runtime = use(TinaRuntimeContext);
-  const { entry: loaded, isLoading } = useDocument(collection?.name, path);
+  const {
+    entry: loaded,
+    isLoading,
+    error: loadError,
+  } = useDocument(collection?.name, path);
   const entry = usePinnedDocument(path, loaded ?? undefined);
   const holdsNewDocument = useHasNewDocument(
     collection && path ? toFormId(path) : undefined
@@ -193,14 +201,36 @@ export function DocumentScope({
   const hasNotice = notice !== null;
   const formShows = Boolean(shape) && !hasNotice && opensNewDocument;
   const [announcement, setAnnouncement] = useState('');
+  const shownPath = useRef(path);
+  useEffect(() => {
+    const left = shownPath.current;
+    shownPath.current = path;
+    if (left === undefined || left === path) return;
+    dropJustCreated(toFormId(left));
+    setAnnouncement('');
+  }, [path]);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      const left = shownPath.current;
+      queueMicrotask(() => {
+        if (left !== undefined && !mounted.current) {
+          dropJustCreated(toFormId(left));
+        }
+      });
+    };
+  }, []);
+  const loadFailed = loadError != null;
   useEffect(() => {
     if (!(collection && path) || isLoading) return;
     const formId = toFormId(path);
     if (!isJustCreated(formId)) return;
-    const waitingForSeed = isNew && !hasNotice && !formShows;
+    const waitingForSeed = isNew && !hasNotice && !formShows && !loadFailed;
     if (waitingForSeed) return;
     takeJustCreated(formId);
-    const first = formShows ? shape?.fields[0] : undefined;
+    const first = formShows && !loadFailed ? shape?.fields[0] : undefined;
     if (first && shape) {
       useFormStore.getState().setActive(formId, toFieldAddress(first.name));
       setAnnouncement(`Created “${nameOf(path)}”.`);
@@ -209,12 +239,21 @@ export function DocumentScope({
       const root = document.querySelector(`[data-form-id="${formId}"]`);
       if (first && root?.contains(document.activeElement)) return;
       const heading = document.querySelector<HTMLElement>(
-        '[data-form-part="head"] h2'
+        loadFailed ? '[data-missing-panel] h2' : '[data-form-part="head"] h2'
       );
       heading?.setAttribute('tabindex', '-1');
       heading?.focus();
     });
-  }, [collection, path, isLoading, isNew, hasNotice, formShows, shape]);
+  }, [
+    collection,
+    path,
+    isLoading,
+    isNew,
+    hasNotice,
+    formShows,
+    shape,
+    loadFailed,
+  ]);
 
   if (!(collection && path)) return children;
 

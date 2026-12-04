@@ -639,7 +639,12 @@ function MissingPanel({
     <SidebarInset
       className={hideBelowLg ? 'min-w-0 below-desktop:hidden' : 'min-w-0'}
     >
-      <PanelHeader heading={title} closeLabel='Close' onClose={onClose} />
+      <PanelHeader
+        data-missing-panel=''
+        heading={title}
+        closeLabel='Close'
+        onClose={onClose}
+      />
       <div className='min-h-0 flex-1 overflow-y-auto'>
         <Placeholder>{children}</Placeholder>
       </div>

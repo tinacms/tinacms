@@ -1,5 +1,6 @@
 import { QueryClient } from '@tanstack/react-query';
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -21,7 +22,7 @@ import type { ContentProvider, DocumentEntry } from '../core/content/contract';
 import { definePlugin } from '../core/plugin';
 import { readDraft } from '../form/drafts';
 import { toFormId, useFormStore } from '../form/form-store';
-import { markJustCreated } from './created-document';
+import { isJustCreated, markJustCreated } from './created-document';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import coreValidatorsPlugin from '../plugins/validators/core-validators.plugin';
 import { connectionOf } from '../test/connection';
@@ -34,6 +35,7 @@ let templateSaves = true;
 let getGate: Promise<void> | null = null;
 let getsDone = 0;
 let getCalls = 0;
+let getError: Error | null = null;
 let stalledCall: { nth: number; until: Promise<void> } | null = null;
 
 const contentPlugin = definePlugin({
@@ -53,6 +55,7 @@ const contentPlugin = definePlugin({
           getGate = null;
           await gate;
           getCalls += 1;
+          if (getError) throw getError;
           if (stalledCall?.nth === getCalls) await stalledCall.until;
           getsDone += 1;
           return files.get(path) ?? null;
@@ -149,6 +152,7 @@ beforeEach(() => {
   getGate = null;
   getsDone = 0;
   getCalls = 0;
+  getError = null;
   stalledCall = null;
   create.mockReset();
   update.mockReset();
@@ -177,6 +181,12 @@ afterAll(() => {
 
 const spyOnDiscard = () =>
   vi.spyOn(useFormStore.getState(), 'discardStoredDraft');
+
+const goTo = (hash: string) =>
+  act(() => {
+    window.location.hash = hash;
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
 
 const startDialog = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.click(await screen.findByRole('button', { name: 'New' }));
@@ -758,7 +768,14 @@ describe('the New document dialog, as the prototype draws it', () => {
       within(dialog).getByText('The file name is part of the page’s address.')
     ).toHaveAttribute('data-slot', 'dialog-description');
     expect(within(dialog).queryByText('File name')).toBeNull();
-    await user.click(within(dialog).getByRole('button', { name: 'Close' }));
+    const create = within(dialog).getByRole('button', {
+      name: 'Create document',
+    });
+    const close = within(dialog).getByRole('button', { name: 'Close' });
+    expect(
+      create.compareDocumentPosition(close) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    await user.click(close);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(screen.getByRole('button', { name: 'New' })).toHaveFocus();
   });
@@ -901,5 +918,79 @@ describe('after Create document', () => {
       expect(document.querySelector('[data-form-part="head"] h2')).toHaveFocus()
     );
     expect(document.querySelector('[data-created-status]')).toBeNull();
+  });
+
+  it('focuses the heading and announces nothing when the new document fails to load', async () => {
+    const id = toFormId('content/posts/broken.mdx');
+    useFormStore.getState().storeNewDocumentDraft(id, { title: 'x' });
+    markJustCreated(id);
+    getError = new Error('disk gone');
+    renderAdmin(
+      `#/collections/post/${encodeURIComponent('content/posts/broken.mdx')}`
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent('disk gone');
+    await waitFor(() =>
+      expect(document.querySelector('[data-missing-panel] h2')).toHaveFocus()
+    );
+    expect(screen.queryByLabelText(/^Title\b/)).not.toHaveFocus();
+    expect(document.querySelector('[data-created-status]')).toHaveTextContent(
+      ''
+    );
+  });
+
+  it('drops the mark when the editor leaves before the document settles', async () => {
+    const id = toFormId('content/posts/slow.mdx');
+    useFormStore.getState().storeNewDocumentDraft(id, { title: 'x' });
+    markJustCreated(id);
+    let release = () => {};
+    getGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    renderAdmin(
+      `#/collections/post/${encodeURIComponent('content/posts/slow.mdx')}`
+    );
+    await waitFor(() => expect(getGate).toBeNull());
+    goTo('#/collections/post?max');
+    await screen.findByRole('button', { name: 'New' });
+    release();
+    await waitFor(() => expect(isJustCreated(id)).toBe(false));
+  });
+
+  it('clears the Created status when another document opens', async () => {
+    files.set('content/posts/old.mdx', {
+      path: 'content/posts/old.mdx',
+      document: { title: 'Old' },
+    });
+    const user = userEvent.setup();
+    renderAdmin('#/collections/post?max');
+    const dialog = await startDialog(user);
+    await user.type(
+      within(dialog).getByRole('textbox', { name: 'File name' }),
+      'hello'
+    );
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Create document' })
+    );
+    await waitFor(() =>
+      expect(document.querySelector('[data-created-status]')).toHaveTextContent(
+        'Created “hello.mdx”.'
+      )
+    );
+    goTo(`#/collections/post/${encodeURIComponent('content/posts/old.mdx')}`);
+    await waitFor(() =>
+      expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Old')
+    );
+    expect(document.querySelector('[data-created-status]')).toHaveTextContent(
+      ''
+    );
+  });
+
+  it('keeps a long unbroken title clear of the close button', async () => {
+    const user = userEvent.setup();
+    renderAdmin('#/collections/post?max');
+    const dialog = await startDialog(user);
+    const title = within(dialog).getByRole('heading');
+    expect(title).toHaveClass('pr-10');
+    expect(title.className).toContain('overflow-wrap:anywhere');
   });
 });

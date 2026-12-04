@@ -376,7 +376,9 @@ export function NameDialog({
         finalFocus={() => focusAfter()}
       >
         <DialogHeader className='max-md:pt-3'>
-          <DialogTitle>{title}</DialogTitle>
+          <DialogTitle className='pr-10 [overflow-wrap:anywhere]'>
+            {title}
+          </DialogTitle>
           {description && form.templates === undefined ? (
             <DialogDescription className='max-md:text-base md:text-sm'>
               {description}
