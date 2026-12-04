@@ -201,6 +201,19 @@ test.describe('with the keyboard up at 390px', () => {
     await page.keyboard.press('End');
     await page.keyboard.press('Enter');
     await setKeyboardHeight(page, KEYBOARD_TOP);
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const caret = window.getSelection()?.anchorNode;
+          const editor = document.activeElement?.closest(
+            '[data-slate-editor="true"]'
+          );
+          return Boolean(
+            editor && caret && caret.textContent?.startsWith('enough that')
+          );
+        })
+      )
+      .toBe(true);
     const slashInput = page.getByRole('combobox', { expanded: true });
     await page.keyboard.type('/');
     await expect(slashInput).toBeFocused();
