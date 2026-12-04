@@ -390,9 +390,6 @@ type RichTextProp = LostRichText & { value: unknown };
 const lostRichTextMessage = ({ embed, field }: LostRichText) =>
   `The "${field}" value of <${embed}> can't be read. To edit it here, write it as a fragment with <> and </> on their own lines.`;
 
-const lostWordMessage = (word: string) =>
-  `Part of this body can't be read, so ${word === RULE ? 'a rule' : word === FENCE ? 'a code block' : `"${word}"`} would be lost on save. To edit an embed's rich text here, write it as a fragment with <> and </> on their own lines.`;
-
 // The rich-text props of each embed, at any depth, with the field they fill.
 const richTextPropsIn = (
   nodes: readonly unknown[],
@@ -442,162 +439,117 @@ const isEmptied = (value: unknown) =>
 // A word is a run of letters and digits, or one mark that markdown never
 // consumes. A number counts by its value and a `\u` escape by its character,
 // as the read holds them.
-const ESCAPES: Record<string, string> = {
-  n: '\n',
-  t: '\t',
-  r: '\r',
-  b: '\b',
-  f: '\f',
-  v: '\v',
-};
-
-const wordsOf = (text: string): string[] =>
-  text
-    .replace(
-      /\\(?:u\{([\da-f]+)\}|u([\da-f]{4})|x([\da-f]{2})|([ntrbfv]))/gi,
-      (_, braced?: string, unicode?: string, hex?: string, letter?: string) =>
-        letter
-          ? (ESCAPES[letter] ?? letter)
-          : String.fromCodePoint(
-              Number.parseInt(braced ?? unicode ?? hex ?? '0', 16)
-            )
-    )
-    .replace(/&#?\w+;/g, ' ')
-    .replace(/!\[/g, '[')
-    .replace(
-      /0x[\da-f]+|0o[0-7]+|0b[01]+|\d+(?:\.\d+)?(?:e[+-]?\d+)?/gi,
-      (number) => String(Number(number))
-    )
-    .match(/[\p{L}\p{N}]+|[!?]/gu) ?? [];
-
-type WordCounts = Map<string, number>;
-
-const count = (word: string, counts: WordCounts) =>
-  counts.set(word, (counts.get(word) ?? 0) + 1);
-
-const countWords = (text: string, counts: WordCounts): WordCounts => {
-  for (const word of wordsOf(text)) count(word, counts);
-  return counts;
-};
-
-const RULE = '\0rule';
-const FENCE = '\0fence';
-const CHECKED = '\0checked';
-
-// The words a read holds: its text and values, and inside props their keys
-// and booleans too, since the source spells those out. A rule, a code block
-// and a ticked box count once each, as they hold no word.
-const wordsIn = (
-  value: unknown,
-  counts: WordCounts,
-  inProps = false
-): WordCounts => {
-  if (typeof value === 'string' || typeof value === 'number') {
-    countWords(String(value), counts);
-  } else if (typeof value === 'boolean') {
-    if (inProps) count(String(value), counts);
-  } else if (Array.isArray(value)) {
-    for (const item of value) wordsIn(item, counts, inProps);
-  } else if (isRecord(value)) {
-    if (!inProps) {
-      if (value.type === 'hr') count(RULE, counts);
-      if (value.type === 'code_block') count(FENCE, counts);
-      if (value.checked === true) count(CHECKED, counts);
-    }
-    for (const [key, item] of Object.entries(value)) {
-      if (inProps) countWords(key, counts);
-      else if (key === 'type' || key === 'message') continue;
-      wordsIn(
-        item,
-        counts,
-        (inProps || key === 'props') && !isRichTextRoot(item)
-      );
+// Every rich-text field name of a template, at any depth.
+const richTextNamesOf = (
+  node: FieldSchema,
+  names = new Map<string, string>(),
+  seen = new Set<TemplateSchema>()
+): Map<string, string> => {
+  for (const template of templatesOf(node)) {
+    if (seen.has(template)) continue;
+    seen.add(template);
+    for (const field of template.fields) {
+      if (field.type !== RICH_TEXT_FIELD_TYPE) continue;
+      if (!names.has(field.name)) names.set(field.name, template.name);
+      richTextNamesOf(field, names, seen);
     }
   }
-  return counts;
+  return names;
 };
 
-const LIST_MARKERS = /^[ \t>]*(?:(?:[-*+]|\d+[.)])(?:[ \t]+|$))+/gm;
-const TICKED_BOX =
-  /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)+\[[xX]\](?=[ \t]|<\/>|$)/;
-const BOX = /^([ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)+)\[[ xX]\](?=[ \t]|<\/>|$)/gm;
-const RULE_LINE = /^[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*(?:<\/>.*)?$/;
 const FENCE_LINE = /^[ \t]*(`{3,}|~{3,})(.*)$/;
-const NOT_A_PARAGRAPH =
-  /^[ \t]*(?:$|#|`{3}|~{3}|[-*_](?:[ \t]*[-*_]){2,}[ \t]*$)/;
 
-// What the source spells out, as `wordsIn` counts it. Closing tags, entities,
-// list markers and task boxes hold no word. A `---` under a paragraph line
-// underlines a heading, not a rule; one that ends a fragment is still a rule.
-// A fence closes only on its own mark, at least as long, with nothing after.
-const wordsOfSource = (source: string): WordCounts => {
-  const counts = countWords(
-    source
-      .replace(/<\/[^>]*>/g, ' ')
-      .replace(BOX, '$1 ')
-      .replace(LIST_MARKERS, ' '),
-    new Map()
-  );
+// The source with fenced and inline code blanked out, so a prop written as an
+// example in code is never read as one. Offsets stay the same.
+const outsideCode = (source: string): string => {
   let open: string | undefined;
-  let previous = '';
-  for (const line of source.split(/\r?\n/)) {
-    const fence = FENCE_LINE.exec(line);
-    if (open !== undefined) {
-      if (
+  return source
+    .split('\n')
+    .map((line) => {
+      const fence = FENCE_LINE.exec(line);
+      const inCode = open !== undefined || fence !== null;
+      if (open === undefined && fence?.[1]) open = fence[1];
+      else if (
+        open !== undefined &&
         fence?.[1]?.[0] === open[0] &&
         fence[1].length >= open.length &&
         !fence[2]?.trim()
       ) {
         open = undefined;
       }
-    } else if (fence?.[1]) {
-      open = fence[1];
-      count(FENCE, counts);
-    } else {
-      if (TICKED_BOX.test(line)) count(CHECKED, counts);
-      if (
-        RULE_LINE.test(line) &&
-        (!line.trim().startsWith('-') || NOT_A_PARAGRAPH.test(previous))
-      ) {
-        count(RULE, counts);
-      }
-    }
-    previous = line;
-  }
-  return counts;
+      const blank = (text: string) => text.replace(/[^\r]/g, ' ');
+      return inCode
+        ? blank(line)
+        : line.replace(/(`+)[^`]*?\1/g, (code) => blank(code));
+    })
+    .join('\n');
 };
 
-// The first word that the source holds more often than the read does.
-const missingWordIn = (source: string, value: RichTextValue) => {
-  const read = wordsIn(value, new Map());
-  return [...wordsOfSource(source)].find(
-    ([word, times]) => times > (read.get(word) ?? 0)
-  )?.[0];
+const escapeRegExp = (text: string) =>
+  text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// The one shape the codec reads a rich-text prop from: `<>` ends its line, and
+// `</>` starts its own, then `}`. The writer always writes it, and `<></>` is
+// empty.
+const holdsFragmentAt = (source: string, start: number): boolean => {
+  if (/^<>[ \t]*<\/>[ \t]*\}/.test(source.slice(start))) return true;
+  if (!/^<>[ \t]*\r?\n/.test(source.slice(start))) return false;
+  const tags = /<\/?>/g;
+  tags.lastIndex = start + 2;
+  let depth = 1;
+  for (let tag = tags.exec(source); tag; tag = tags.exec(source)) {
+    depth += tag[0] === '<>' ? 1 : -1;
+    if (depth > 0) continue;
+    const line = source.slice(
+      source.lastIndexOf('\n', tag.index) + 1,
+      tag.index
+    );
+    return !line.trim() && /^[ \t]*\}/.test(source.slice(tag.index + 3));
+  }
+  return false;
+};
+
+// The first rich-text prop in the source that is not written as a fragment.
+const misshapenPropIn = (
+  source: string,
+  node: FieldSchema
+): LostRichText | undefined => {
+  const names = richTextNamesOf(node);
+  if (names.size === 0) return undefined;
+  const code = outsideCode(source);
+  const props = new RegExp(
+    `(?<=\\s)(${[...names.keys()].map(escapeRegExp).join('|')})=\\{[ \\t]*`,
+    'g'
+  );
+  for (const prop of code.matchAll(props)) {
+    const field = prop[1] ?? '';
+    if (holdsFragmentAt(code, prop.index + prop[0].length)) continue;
+    const opener = code.slice(0, prop.index).match(/.*<([\p{L}_][\w.]*)/su);
+    return { embed: opener?.[1] ?? names.get(field) ?? '', field };
+  }
+  return undefined;
 };
 
 // The shared codec reads a rich-text prop only from a fragment whose `<>` and
-// `</>` are on their own lines. Any other value is lost: it reads as `{}`, as
-// a root holding an `invalid_markdown` node, or as a root missing its last
-// lines. So when a body holds an embed with rich text, a prop that is not a
-// root or that fails to read, or a word of the source that the read lost,
-// keeps the body raw source, and Save writes it back unchanged.
+// `</>` are on their own lines, and loses any other shape. A body that holds an
+// embed with rich text stays raw source when a prop is written another way, or
+// when a prop read back is not a root or fails to read, so Save writes it back
+// unchanged.
 const lostRichTextIn = (
   value: RichTextValue,
   node: FieldSchema,
   source: string
 ): string | undefined => {
   if (!holdsRichTextEmbed(value.children, node)) return undefined;
-  const props = richTextPropsIn(value.children, node);
-  const failed = props.find(({ value: prop }) =>
-    isRichTextRoot(prop)
-      ? unreadableIn(prop.children) !== undefined
-      : !isEmptied(prop)
+  const misshapen = misshapenPropIn(source, node);
+  if (misshapen) return lostRichTextMessage(misshapen);
+  const failed = richTextPropsIn(value.children, node).find(
+    ({ value: prop }) =>
+      isRichTextRoot(prop)
+        ? unreadableIn(prop.children) !== undefined
+        : !isEmptied(prop)
   );
-  if (failed) return lostRichTextMessage(failed);
-  const word = missingWordIn(source, value);
-  if (word === undefined) return undefined;
-  const emptied = props.find(({ value: prop }) => isEmptied(prop));
-  return emptied ? lostRichTextMessage(emptied) : lostWordMessage(word);
+  return failed ? lostRichTextMessage(failed) : undefined;
 };
 
 // A level the write shape cannot read fails inside the embed that holds it, at

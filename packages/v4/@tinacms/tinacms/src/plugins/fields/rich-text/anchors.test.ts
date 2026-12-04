@@ -1101,6 +1101,35 @@ describe('a rich-text prop that is not a fragment', () => {
       '<Holder content={<>\n  x\n\n  - [x]</>} />\n',
     ],
     [
+      'the last line is an emoji',
+      '<Holder title="x" content={<>\n  First\n\n  🚀</>} />\n',
+    ],
+    [
+      'the last line is an ellipsis',
+      '<Holder content={<>\n  First\n\n  ...</>} />\n',
+    ],
+    [
+      'the last line is a dash and a smiley',
+      '<Holder content={<>\n  First\n\n  — :)</>} />\n',
+    ],
+    [
+      'the last line is an entity',
+      '<Holder content={<>\n  First\n\n  &copy;</>} />\n',
+    ],
+    [
+      'the last line is an empty item',
+      '<Holder content={<>\n  - a\n  -</>} />\n',
+    ],
+    [
+      'the lost word is one an autolink adds',
+      'www.example.com\n\n<Holder content={<>\n  First\n\n  http</>} />\n',
+    ],
+    [
+      'a Prettier-split element holds text',
+      '<Holder\n  title="x"\n  content={\n    <Callout type="info">\n      Hi\n    </Callout>\n  }\n/>\n',
+    ],
+    ['a bare element is on one line', '<Holder content={<p>hi</p>} />\n'],
+    [
       'a lost word names a node key',
       '<Holder content={<>\n  hello\n  **text**</>} />\n',
     ],
@@ -1129,6 +1158,42 @@ describe('a rich-text prop that is not a fragment', () => {
       'mdxJsxFlowElement'
     );
   });
+
+  it.each([
+    ['an emoji last line', ['First', '🚀']],
+    ['punctuation and an entity', ['...', '— :)', '©']],
+  ])(
+    'writes %s so the body opens again as a card, unchanged',
+    (_case, lines) => {
+      const value = {
+        type: 'root' as const,
+        children: [
+          {
+            type: 'mdxJsxFlowElement',
+            name: 'Holder',
+            props: {
+              title: 'x',
+              content: {
+                type: 'root',
+                children: lines.map((text) => ({
+                  type: 'p',
+                  children: [{ type: 'text', text }],
+                })),
+              },
+            },
+            children: [{ type: 'text', text: '' }],
+          },
+        ],
+      };
+      const written = mdxCodec.serialize(value, holder);
+      const read = mdxCodec.parse(written, holder);
+      expect(read.children.map((child) => child.type)).toEqual([
+        'mdxJsxFlowElement',
+      ]);
+      expect(read.children[0]?.props).toEqual(value.children[0]?.props);
+      expect(mdxCodec.serialize(read, holder)).toBe(written);
+    }
+  );
 
   const filled = '<Holder content={<>\n  y\n</>} />\n';
   it.each([
