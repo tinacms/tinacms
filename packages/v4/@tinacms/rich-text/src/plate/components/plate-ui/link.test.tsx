@@ -131,6 +131,27 @@ describe('Link box', () => {
     expect(textOf(editor)).toBe('hello world');
   });
 
+  it('links the words that were selected when the box opened, even if the body changed meanwhile', async () => {
+    const user = userEvent.setup();
+    const editor = mount(words('hello world'));
+    select(editor, [0, 0], 6, 11);
+
+    await user.click(screen.getByRole('button', { name: 'Link' }));
+    act(() =>
+      editor.tf.insertText('XXXX', { at: { path: [0, 0], offset: 0 } })
+    );
+    await user.type(
+      screen.getByRole('textbox', { name: 'Link' }),
+      'https://tina.io'
+    );
+    await user.click(screen.getByRole('button', { name: 'OK' }));
+
+    const [[node, path]] = linkNodes(editor) as [[{ url?: string }, number[]]];
+    expect(node).toMatchObject({ url: 'https://tina.io' });
+    expect(editor.api.string(path)).toBe('world');
+    expect(textOf(editor)).toBe('XXXXhello world');
+  });
+
   it('keeps a bad address in the box with the error and makes no link', async () => {
     const user = userEvent.setup();
     const editor = mount(words('hello world'));

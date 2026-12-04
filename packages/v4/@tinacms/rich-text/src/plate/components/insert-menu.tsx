@@ -1,4 +1,4 @@
-import type { TRange } from '@udecode/plate';
+import type { RangeRef, TRange } from '@udecode/plate';
 import { type PlateEditor, useEditorRef } from '@udecode/plate/react';
 import React from 'react';
 import { useEditorContext } from '../editor-context';
@@ -62,7 +62,14 @@ export function InsertMenu({
   const { requestImage } = useEditorContext();
   const editor = useEditorRef();
   const { open, onOpenChange } = useOpenState();
-  const savedSelection = React.useRef<TRange | null>(null);
+  // A RangeRef follows the body's edits while the picker is open.
+  const savedSelection = React.useRef<RangeRef | null>(null);
+  React.useEffect(
+    () => () => {
+      savedSelection.current?.unref();
+    },
+    []
+  );
   const pickerOpened = React.useRef(false);
   const closeFocus = useMenuCloseFocus(pickerOpened);
   const { isBlocked } = useToolBlocked();
@@ -83,8 +90,12 @@ export function InsertMenu({
       modal={false}
       open={open}
       onOpenChange={(next) => {
-        if (next) savedSelection.current = editor.selection;
-        else setFilterText('');
+        if (next) {
+          savedSelection.current?.unref();
+          savedSelection.current = editor.selection
+            ? editor.api.rangeRef(editor.selection)
+            : null;
+        } else setFilterText('');
         onOpenChange(next);
       }}
     >
@@ -133,10 +144,16 @@ export function InsertMenu({
                   key={key}
                   disabled={!requestImage || isBlocked(key)}
                   onSelect={() => {
-                    const at = savedSelection.current;
+                    const held = savedSelection.current;
                     pickerOpened.current = true;
-                    keepSelectionOnReturn(editor, at);
-                    requestImage?.((url) => insertPicture(editor, url, at));
+                    keepSelectionOnReturn(editor, held?.current ?? null);
+                    requestImage?.((url) => {
+                      insertPicture(editor, url, held?.current ?? null);
+                      if (held && savedSelection.current === held) {
+                        held.unref();
+                        savedSelection.current = null;
+                      }
+                    });
                   }}
                 >
                   <MenuIcon>

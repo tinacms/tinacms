@@ -134,7 +134,7 @@ describe('minting keys', () => {
     const selectPicture = async () => {
       const user = userEvent.setup();
       await user.click(
-        screen.getByRole('button', { name: 'Picture, cat.png' })
+        screen.getByRole('button', { name: 'cat.png, picture' })
       );
       await screen.findByRole('toolbar', { name: 'Picture' });
     };
@@ -506,7 +506,7 @@ describe('copy and paste', () => {
       await selectCard();
       const fragment = copyCard(editor());
       await user.click(
-        screen.getByRole('button', { name: 'Picture, cat.png' })
+        screen.getByRole('button', { name: 'cat.png, picture' })
       );
       await screen.findByRole('toolbar', { name: 'Picture' });
 
@@ -771,7 +771,7 @@ describe('copy and paste', () => {
         'anchor-p': { url: 'cat.png' },
       },
     });
-    await user.click(screen.getByRole('button', { name: 'Picture, cat.png' }));
+    await user.click(screen.getByRole('button', { name: 'cat.png, picture' }));
     await screen.findByRole('toolbar', { name: 'Picture' });
 
     fireEvent.keyDown(screen.getByRole('textbox', { name: 'Body' }), {
@@ -818,7 +818,7 @@ describe('copy and paste', () => {
         },
       });
       await user.click(
-        screen.getByRole('button', { name: 'Picture, cat.png' })
+        screen.getByRole('button', { name: 'cat.png, picture' })
       );
       await screen.findByRole('toolbar', { name: 'Picture' });
       pasteText('one\ntwo');
@@ -841,7 +841,7 @@ describe('copy and paste', () => {
         },
       });
       await user.click(
-        screen.getByRole('button', { name: 'Picture, cat.png' })
+        screen.getByRole('button', { name: 'cat.png, picture' })
       );
       await screen.findByRole('toolbar', { name: 'Picture' });
       pasteText('word');
@@ -975,8 +975,34 @@ describe('Insert › Image', () => {
       await screen.findByRole('toolbar', { name: 'Picture' })
     ).toBeInTheDocument();
     expect(
-      screen.getByRole('button', { name: 'Picture, photo.png' })
+      screen.getByRole('button', { name: 'photo.png, picture' })
     ).toBeInTheDocument();
+  });
+
+  it('replaces the text that was selected when Insert opened, even if the body changed while the picker was open', async () => {
+    const user = userEvent.setup();
+    const picker = choosing('/uploads/photo.png');
+    const { latest, editor } = renderAnchorEditor({
+      value: lineValue,
+      pickImage: picker.pickImage,
+    });
+    act(() =>
+      editor().tf.select({
+        anchor: { path: [0, 0], offset: 6 },
+        focus: { path: [0, 0], offset: 11 },
+      })
+    );
+
+    await user.click(await openImage(user));
+    act(() =>
+      editor().tf.insertText('XXXX', { at: { path: [0, 0], offset: 0 } })
+    );
+    picker.choose();
+
+    await waitFor(() => expect(keysOf(latest())).toHaveLength(1));
+    const line = latest().children[0];
+    expect(JSON.stringify(line)).toContain('"text":"XXXXhello "');
+    expect(JSON.stringify(line)).not.toContain('world');
   });
 
   it('puts the picture in a new paragraph when the caret is at the end of a line', async () => {
@@ -1097,7 +1123,7 @@ describe('Insert › Image', () => {
       },
       pickImage: picker.pickImage,
     });
-    await user.click(screen.getByRole('button', { name: 'Picture, cat.png' }));
+    await user.click(screen.getByRole('button', { name: 'cat.png, picture' }));
     await screen.findByRole('toolbar', { name: 'Picture' });
 
     await user.click(await openImage(user));
