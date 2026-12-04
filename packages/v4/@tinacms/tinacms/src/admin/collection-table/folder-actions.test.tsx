@@ -30,12 +30,12 @@ import { queryDocuments } from '../../core/content/list-query';
 import { nameOf } from '../../core/content/names';
 import type { TinaStoreState } from '../../core/plugin';
 import type { AllowedActions, CollectionSchema } from '../../core/schema/types';
+import type { FieldRegistry } from '../../core/field/registry';
 import { type TinaRuntime, TinaRuntimeContext } from '../../editor/context';
 import { readDraft, writeDraft } from '../../form/drafts';
 import { toFormId, useFormStore } from '../../form/form-store';
 import { guardConsole } from '../../test/console-guard';
 import { CollectionTable } from './collection-table';
-import { NEW_DOCUMENT_PBI } from './table-model';
 
 const ROOT = 'content/posts';
 
@@ -48,6 +48,10 @@ interface World {
   renameFails: ContentError | null;
   /** How many times the server was asked to rename a document or folder. */
   renameCalls: number;
+  /** Thrown by every document lookup. */
+  getFails: ContentError | null;
+  /** Holds every document lookup until it resolves. */
+  getGate: Promise<void> | null;
 }
 
 let world: World;
@@ -67,7 +71,13 @@ const provider = (): ContentProvider => ({
       emptyFolders: world.emptyFolders,
       query,
     }),
-  get: async () => null,
+  get: async (_collection, path) => {
+    if (world.getGate) await world.getGate;
+    if (world.getFails) throw world.getFails;
+    return world.summaries.some((entry) => entry.path === path)
+      ? { path, document: {} }
+      : null;
+  },
   update: async (_collection, path, document) => ({ path, document }),
   create: async (_collection, path, document) => ({ path, document }),
   rename: async (_collection, from, to) => {
@@ -179,6 +189,7 @@ const renderTable = ({
   const runtime = {
     store,
     schema: { collections: [collection] },
+    registry: { get: () => undefined } as unknown as FieldRegistry,
     serverHooks: new Set<string>(),
     rpcUrl: '/api/tina',
   } as unknown as TinaRuntime;
@@ -210,10 +221,14 @@ const openMenu = async (user: User, name: string) => {
 };
 
 const pick = async (user: User, item: string) =>
-  user.click(await screen.findByRole('menuitem', { name: item }));
+  user.click(
+    await screen.findByRole('menuitem', { name: new RegExp(`^${item}`) })
+  );
 
 const menuItems = () =>
-  screen.getAllByRole('menuitem').map((item) => item.textContent);
+  screen
+    .getAllByRole('menuitem')
+    .map((item) => item.querySelector('span')?.textContent);
 
 const openNewMenu = async (user: User) => {
   await screen.findByRole('button', { name: 'Beta' });
@@ -259,6 +274,8 @@ beforeEach(() => {
     fails: null,
     renameFails: null,
     renameCalls: 0,
+    getFails: null,
+    getGate: null,
   };
 });
 
@@ -508,41 +525,200 @@ describe('the keyboard', () => {
     expect(await screen.findByRole('dialog', { name: /Rename/ })).toBeVisible();
   });
 
-  it('names the PBI in the New > Document tooltip and never activates the item', async () => {
+  it('opens the New document dialog from New > Document', async () => {
     const user = userEvent.setup();
     renderTable();
     await openNewMenu(user);
-    const item = screen.getByRole('menuitem', { name: 'Document' });
-    await user.hover(item);
-    await waitFor(() =>
-      expect(
-        screen
-          .getAllByText(
-            new RegExp(`New document is not available yet.*${NEW_DOCUMENT_PBI}`)
-          )
-          .some((note) => !note.hidden)
-      ).toBe(true)
-    );
-    await user.click(item);
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(screen.getByLabelText('location')).toHaveTextContent('/');
+    await user.click(screen.getByRole('menuitem', { name: /^Document/ }));
+    const dialog = await screen.findByRole('dialog', {
+      name: 'New document in Posts',
+    });
+    expect(
+      within(dialog).getByRole('textbox', { name: 'File name' })
+    ).toHaveValue('');
+    expect(within(dialog).getByText('.md')).toBeVisible();
+    expect(
+      within(dialog).queryByRole('combobox', { name: 'Template' })
+    ).toBeNull();
   });
 
-  it('lets a keyboard user reach the disabled New > Document item, hear why and not activate it', async () => {
+  const fillAndCreate = async (
+    user: User,
+    dialog: HTMLElement,
+    name: string
+  ) => {
+    const box = within(dialog).getByRole('textbox', { name: 'File name' });
+    await user.clear(box);
+    if (name !== '') await user.type(box, name);
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Create document' })
+    );
+  };
+
+  it('stores a draft in the open folder and opens the document', async () => {
+    const user = userEvent.setup();
+    renderTable({ folder: 'guides' });
+    await screen.findByRole('button', { name: 'Intro' });
+    await user.click(screen.getByRole('button', { name: 'New' }));
+    await user.click(
+      await screen.findByRole('menuitem', { name: /^Document/ })
+    );
+    const dialog = await screen.findByRole('dialog', {
+      name: 'New document in guides',
+    });
+    await fillAndCreate(user, dialog, 'fresh');
+    const path = `${ROOT}/guides/fresh.md`;
+    await waitFor(() =>
+      expect(screen.getByLabelText('location')).toHaveTextContent(
+        `/collections/post/${encodeURIComponent(path)}`
+      )
+    );
+    expect(readDraft(toFormId(path))?.new).toBe(true);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it.each(['a/b', '.hidden', 'con', 'ends '])(
+    'refuses the invalid name %j and stores nothing',
+    async (name) => {
+      const user = userEvent.setup();
+      renderTable();
+      await openNewMenu(user);
+      await user.click(screen.getByRole('menuitem', { name: /^Document/ }));
+      const dialog = await screen.findByRole('dialog');
+      await fillAndCreate(user, dialog, name);
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+        'That name is not allowed.'
+      );
+      expect(
+        within(dialog).getByRole('textbox', { name: 'File name' })
+      ).toHaveValue(name);
+      expect(readDraft(toFormId(`${ROOT}/${name}.md`))).toBeUndefined();
+    }
+  );
+
+  it('refuses a name a saved file or an unsaved copy holds, and accepts it in another folder', async () => {
+    const user = userEvent.setup();
+    useFormStore
+      .getState()
+      .storeNewDocumentDraft(toFormId(`${ROOT}/held.md`), {});
+    renderTable();
+    await openNewMenu(user);
+    await user.click(screen.getByRole('menuitem', { name: /^Document/ }));
+    const dialog = await screen.findByRole('dialog');
+    for (const taken of ['alpha', 'held']) {
+      await fillAndCreate(user, dialog, taken);
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+        /already exists/
+      );
+    }
+    await fillAndCreate(user, dialog, 'intro');
+    await waitFor(() =>
+      expect(screen.getByLabelText('location')).toHaveTextContent(
+        encodeURIComponent(`${ROOT}/intro.md`)
+      )
+    );
+  });
+
+  it('shows a failed name check under the box, stores nothing and lets the editor retry', async () => {
+    const user = userEvent.setup();
+    world.getFails = new ContentError('network');
+    renderTable();
+    await openNewMenu(user);
+    await user.click(screen.getByRole('menuitem', { name: /^Document/ }));
+    const dialog = await screen.findByRole('dialog');
+    await fillAndCreate(user, dialog, 'fresh');
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      /Can't reach the content server/
+    );
+    expect(readDraft(toFormId(`${ROOT}/fresh.md`))).toBeUndefined();
+    expect(
+      within(dialog).getByRole('button', { name: 'Create document' })
+    ).toBeEnabled();
+  });
+
+  it('drops a late name-taken answer once the name has been edited', async () => {
+    const user = userEvent.setup();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    renderTable();
+    await openNewMenu(user);
+    await user.click(screen.getByRole('menuitem', { name: /^Document/ }));
+    const dialog = await screen.findByRole('dialog');
+    const box = within(dialog).getByRole('textbox', { name: 'File name' });
+    await user.type(box, 'alpha');
+    world.getGate = gate;
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Create document' })
+    );
+    await user.type(box, '2');
+    release();
+    await waitFor(() =>
+      expect(
+        within(dialog).getByRole('button', { name: 'Create document' })
+      ).toBeEnabled()
+    );
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+  });
+
+  it('returns focus to the New button on Cancel and Escape', async () => {
     const user = userEvent.setup();
     renderTable();
     await openNewMenu(user);
-    const item = screen.getByRole('menuitem', { name: 'Document' });
-    for (let presses = 0; presses < 4; presses += 1) {
-      if (document.activeElement === item) break;
-      await user.keyboard('{ArrowDown}');
-    }
-    expect(item).toHaveFocus();
-    expect(item).toHaveAccessibleDescription(
-      new RegExp(`New document is not available yet.*${NEW_DOCUMENT_PBI}`)
+    await user.click(screen.getByRole('menuitem', { name: /^Document/ }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'New' })).toHaveFocus()
     );
-    await user.keyboard('{Enter}');
-    expect(screen.queryByRole('dialog')).toBeNull();
+    await openNewMenu(user);
+    await user.click(screen.getByRole('menuitem', { name: /^Document/ }));
+    await screen.findByRole('dialog');
+    await user.keyboard('{Escape}');
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'New' })).toHaveFocus()
+    );
+  });
+
+  describe('the empty table', () => {
+    it('offers New document for an empty folder and returns focus to it on Cancel', async () => {
+      const user = userEvent.setup();
+      world.summaries = [];
+      world.emptyFolders = ['drafts'];
+      renderTable({ folder: 'drafts' });
+      const action = await screen.findByRole('button', {
+        name: 'New document',
+      });
+      await user.click(action);
+      const dialog = await screen.findByRole('dialog', {
+        name: 'New document in drafts',
+      });
+      await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      await waitFor(() =>
+        expect(
+          screen.getByRole('button', { name: 'New document' })
+        ).toHaveFocus()
+      );
+    });
+
+    it('offers no action for a level with only a sub-folder, or a filter with no match', async () => {
+      const user = userEvent.setup();
+      world.summaries = [doc('guides/intro.md', 'Intro')];
+      renderTable();
+      await screen.findByRole('button', { name: 'guides/' });
+      expect(screen.queryByRole('button', { name: 'New document' })).toBeNull();
+      await user.type(screen.getByRole('searchbox'), 'zzz');
+      await screen.findByText(/No documents match/);
+      expect(screen.queryByRole('button', { name: 'New document' })).toBeNull();
+    });
+
+    it('offers no action without permission to create', async () => {
+      world.summaries = [];
+      renderTable({ allowedActions: { canCreate: false } });
+      await screen.findByText(/No documents in Posts yet/);
+      expect(screen.queryByRole('button', { name: 'New document' })).toBeNull();
+    });
   });
 });
 
@@ -596,7 +772,7 @@ describe('allowedActions in the menus', () => {
     });
     await screen.findByRole('button', { name: 'Intro' });
     await user.click(screen.getByRole('button', { name: 'New' }));
-    await screen.findByRole('menuitem', { name: 'Document' });
+    await screen.findByRole('menuitem', { name: /^Document/ });
     expect(menuItems()).toEqual(['Document']);
   });
 });
@@ -661,6 +837,47 @@ describe('a failed permissions answer', () => {
     await screen.findByRole('button', { name: 'Beta' });
     expect(screen.queryByText("Couldn't check your permissions.")).toBeNull();
     expect(screen.queryByRole('button', { name: /^Actions for/ })).toBeNull();
+  });
+});
+
+describe('New document while permissions load, fail and recover', () => {
+  beforeEach(() => {
+    world.summaries = [];
+  });
+
+  it('hides both entry points while the answer is pending', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise<Response>(() => {}))
+    );
+    renderTable({ auth: signedIn(['editor']) });
+    await screen.findByText(/No documents in Posts yet/);
+    expect(screen.queryByRole('button', { name: 'New document' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'New' })).toBeNull();
+    expect(screen.queryByText("Couldn't check your permissions.")).toBeNull();
+  });
+
+  it('hides both when the answer fails and shows them after a Retry that works', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json(
+          { error: { code: 'boom', message: 'Server error' } },
+          { status: 500 }
+        )
+      )
+    );
+    renderTable({ auth: signedIn(['editor']) });
+    await screen.findByText("Couldn't check your permissions.");
+    expect(screen.queryByRole('button', { name: 'New document' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'New' })).toBeNull();
+    answerPermissions(EDITOR_PERMISSIONS);
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(
+      await screen.findByRole('button', { name: 'New document' })
+    ).toBeVisible();
+    expect(screen.getByRole('button', { name: 'New' })).toBeVisible();
   });
 });
 
@@ -746,7 +963,7 @@ describe('rename refusals from unsaved edits', () => {
       'Save or discard your unsaved edits to these documents first:'
     );
     expect(
-      within(alert).getByRole('link', { name: 'Edited one' })
+      within(dialog).getByRole('link', { name: 'Edited one' })
     ).toHaveAttribute(
       'href',
       `#/collections/post/${encodeURIComponent(`${ROOT}/other/one.md`)}`
@@ -773,8 +990,8 @@ describe('rename refusals from unsaved edits', () => {
     const dialog = await renameDialogFor(user, 'Alpha');
     await submitRename(user, dialog, 'File name', 'alpha-2');
     const alert = await within(dialog).findByRole('alert');
-    expect(within(alert).getAllByRole('link')).toHaveLength(10);
-    expect(alert).toHaveTextContent('and 2 more');
+    expect(within(dialog).getAllByRole('link')).toHaveLength(10);
+    expect(dialog).toHaveTextContent('and 2 more');
   });
 
   it('shows a forbidden refusal in the Rename dialog', async () => {

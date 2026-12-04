@@ -35,6 +35,7 @@ const PROVIDER_REFUSAL_STATUS: Record<ProviderRefusalCode, number> = {
   network: 502,
   'name-taken': 422,
   'invalid-path': 422,
+  'invalid-template': 422,
   'folder-not-owned': 422,
 };
 

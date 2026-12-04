@@ -30,6 +30,7 @@ import { HashRouter } from 'react-router-dom';
 import type { ResolvedConfig } from '../config';
 import type { AdminRoute } from './routing';
 import { FormScopeContext, type FormScope } from '../editor/context';
+import { fieldsetsOf } from '../core/schema/children';
 import type { CollectionSchema } from '../core/schema/types';
 import type { AdminScreen } from '../core/screen/contract';
 import { folderOfDocument } from '../editor/collection-documents';
@@ -299,8 +300,8 @@ function FormHead({
   const fromValues = useFormStore((state) =>
     step ? state.forms[toFormId(step.from.path)]?.values : undefined
   );
-  const expandable = collection.fields.some(
-    (field) => field.type === 'object' || field.type === 'array'
+  const expandable = fieldsetsOf(collection).some((fields) =>
+    fields.some((field) => field.type === 'object' || field.type === 'array')
   );
   const trailCollection =
     (step && collections.find((c) => c.name === step.from.collection)) ||
@@ -338,6 +339,7 @@ function FormHead({
     />
   ) : (
     <PanelHeader
+      data-form-part='head'
       trail={base}
       heading={openPath ? documentTitle(openPath, undefined) : 'Document'}
     />
@@ -637,7 +639,12 @@ function MissingPanel({
     <SidebarInset
       className={hideBelowLg ? 'min-w-0 below-desktop:hidden' : 'min-w-0'}
     >
-      <PanelHeader heading={title} closeLabel='Close' onClose={onClose} />
+      <PanelHeader
+        data-missing-panel=''
+        heading={title}
+        closeLabel='Close'
+        onClose={onClose}
+      />
       <div className='min-h-0 flex-1 overflow-y-auto'>
         <Placeholder>{children}</Placeholder>
       </div>

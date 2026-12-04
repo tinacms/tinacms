@@ -89,7 +89,15 @@ const toV3Collection = (collection: CollectionSchema) => ({
   label: collection.label,
   path: collection.path,
   format: collectionFormats(collection.format)[0],
-  fields: collection.fields.map(toV3Field),
+  ...(collection.templates
+    ? {
+        templates: collection.templates.map((template) => ({
+          name: template.name,
+          label: template.label,
+          fields: template.fields.map(toV3Field),
+        })),
+      }
+    : { fields: collection.fields.map(toV3Field) }),
 });
 
 const warnUnindexedFormats = (collections: CollectionSchema[]) => {

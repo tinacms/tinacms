@@ -112,6 +112,8 @@ type DataTableProps = Omit<ComponentProps<'div'>, 'children'> & {
   /** The words of the one way out with no rows. Shows only with `onEmptyAction`. */
   emptyActionLabel?: string;
   onEmptyAction?: () => void;
+  /** Keeps the column headers above the empty state. Defaults to true. */
+  headerWhenEmpty?: boolean;
   /** The filter above the table, such as a SearchBox. */
   filter?: ReactNode;
   /** Pages under the table. Leave it out when everything fits on one page. */
@@ -218,6 +220,7 @@ function DataTable({
   emptyText = 'Nothing to show.',
   emptyActionLabel,
   onEmptyAction,
+  headerWhenEmpty = true,
   filter,
   pagination,
   className,
@@ -235,50 +238,52 @@ function DataTable({
       <div className='@container overflow-hidden rounded-md border border-border bg-card font-sans text-base leading-control text-foreground'>
         <Table>
           <TableCaption className='sr-only'>{caption}</TableCaption>
-          <TableHeader>
-            <TableRow className='border-border'>
-              {columns.map((column) => {
-                const sort = column.sort ?? 'none';
-                return (
-                  <TableHead
-                    key={column.key}
-                    scope='col'
-                    aria-sort={
-                      column.sort === undefined ? undefined : ARIA_SORT[sort]
-                    }
-                    className={cn(
-                      'h-9 touch:h-touch bg-background px-4 text-xs font-medium text-muted-foreground-strong',
-                      column.align === 'right' && 'text-right',
-                      column.hideNarrow && '@max-2xl:hidden',
-                      column.className
-                    )}
-                  >
-                    {column.sort === undefined ? (
-                      column.label
-                    ) : (
-                      <button
-                        type='button'
-                        onClick={column.onSort}
-                        className='-mx-1.5 inline-flex h-7 touch:h-touch cursor-pointer items-center gap-1 rounded-sm border-0 bg-transparent px-1.5 font-sans text-xs font-medium text-inherit outline-none hover:bg-muted hover:text-foreground focus-visible:shadow-focus-ring'
-                      >
-                        {column.label}
-                        <span
-                          aria-hidden='true'
-                          className={
-                            sort === 'none'
-                              ? 'text-slate-300'
-                              : 'text-foreground'
-                          }
+          {rows.length === 0 && !headerWhenEmpty ? null : (
+            <TableHeader>
+              <TableRow className='border-border'>
+                {columns.map((column) => {
+                  const sort = column.sort ?? 'none';
+                  return (
+                    <TableHead
+                      key={column.key}
+                      scope='col'
+                      aria-sort={
+                        column.sort === undefined ? undefined : ARIA_SORT[sort]
+                      }
+                      className={cn(
+                        'h-9 touch:h-touch bg-background px-4 text-xs font-medium text-muted-foreground-strong',
+                        column.align === 'right' && 'text-right',
+                        column.hideNarrow && '@max-2xl:hidden',
+                        column.className
+                      )}
+                    >
+                      {column.sort === undefined ? (
+                        column.label
+                      ) : (
+                        <button
+                          type='button'
+                          onClick={column.onSort}
+                          className='-mx-1.5 inline-flex h-7 touch:h-touch cursor-pointer items-center gap-1 rounded-sm border-0 bg-transparent px-1.5 font-sans text-xs font-medium text-inherit outline-none hover:bg-muted hover:text-foreground focus-visible:shadow-focus-ring'
                         >
-                          {ARROW[sort]}
-                        </span>
-                      </button>
-                    )}
-                  </TableHead>
-                );
-              })}
-            </TableRow>
-          </TableHeader>
+                          {column.label}
+                          <span
+                            aria-hidden='true'
+                            className={
+                              sort === 'none'
+                                ? 'text-slate-300'
+                                : 'text-foreground'
+                            }
+                          >
+                            {ARROW[sort]}
+                          </span>
+                        </button>
+                      )}
+                    </TableHead>
+                  );
+                })}
+              </TableRow>
+            </TableHeader>
+          )}
           <TableBody>
             {rows.map((row, index) => (
               <TableRow

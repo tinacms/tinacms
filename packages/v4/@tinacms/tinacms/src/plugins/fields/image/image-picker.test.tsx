@@ -12,7 +12,7 @@ import type {
   MediaUrlOptions,
 } from '../../../core/media/contract';
 import { type PluginManifest, definePlugin } from '../../../core/plugin';
-import type { CollectionSchema } from '../../../core/schema/types';
+import type { DocumentShape } from '../../../core/schema/types';
 import {
   FormProvider,
   TinaProvider,
@@ -88,7 +88,7 @@ const contentStub: ContentProvider = {
   })),
 };
 
-const schema: CollectionSchema = {
+const schema: DocumentShape = {
   name: 'post',
   label: 'Posts',
   format: 'mdx',
@@ -121,7 +121,7 @@ function Probes() {
 const renderField = (
   document?: Record<string, unknown>,
   extra: PluginManifest[] = [],
-  collection: CollectionSchema = schema,
+  collection: DocumentShape = schema,
   beside?: ReactNode
 ) =>
   render(
@@ -316,7 +316,7 @@ describe('choosing an image with the picker', () => {
   });
 
   it('says what a nested field is for', async () => {
-    const nested: CollectionSchema = {
+    const nested: DocumentShape = {
       name: 'post',
       format: 'mdx',
       fields: [
@@ -555,7 +555,7 @@ describe('the picker for a missing image', () => {
 });
 
 describe('the picker for an image inside a list item', () => {
-  const authors: CollectionSchema = {
+  const authors: DocumentShape = {
     name: 'post',
     format: 'mdx',
     fields: [
@@ -761,7 +761,7 @@ describe('round 2 behaviours', () => {
 });
 
 describe('a gallery inside a list item', () => {
-  const nested: CollectionSchema = {
+  const nested: DocumentShape = {
     name: 'post',
     format: 'mdx',
     fields: [
@@ -859,7 +859,7 @@ describe('focus and the active mark when the form closes the picker', () => {
   const setActive = (name: string) =>
     act(() => useFormStore.getState().setActive(FORM, toFieldAddress(name)));
 
-  const plain: CollectionSchema = {
+  const plain: DocumentShape = {
     name: 'post',
     format: 'mdx',
     fields: [
@@ -931,7 +931,7 @@ describe('focus and the active mark when the form closes the picker', () => {
   });
 
   it('leaves focus and the mark on a form input behind the popover when an outside change closes the picker (b)', async () => {
-    const withTitle: CollectionSchema = {
+    const withTitle: DocumentShape = {
       name: 'post',
       format: 'mdx',
       fields: [
@@ -977,7 +977,7 @@ describe('focus and the active mark when the form closes the picker', () => {
   });
 
   describe('a list item holding the opener', () => {
-    const authors: CollectionSchema = {
+    const authors: DocumentShape = {
       name: 'post',
       format: 'mdx',
       fields: [
@@ -1062,7 +1062,7 @@ describe('focus and the active mark when the form closes the picker', () => {
 });
 
 describe('a picker whose requester a reseed unmounted', () => {
-  const nested: CollectionSchema = {
+  const nested: DocumentShape = {
     name: 'post',
     format: 'mdx',
     fields: [

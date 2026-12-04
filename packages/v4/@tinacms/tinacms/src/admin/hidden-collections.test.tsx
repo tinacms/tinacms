@@ -6,7 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { asResolvedConfig } from '../config';
 import type { DocumentEntry } from '../core/content/contract';
 import { definePlugin } from '../core/plugin';
-import type { CollectionSchema, TinaDocument } from '../core/schema/types';
+import type {
+  CollectionBase,
+  CollectionSchema,
+  TinaDocument,
+} from '../core/schema/types';
 import { useFormStore } from '../form/form-store';
 import { t } from '../index';
 import referenceFieldPlugin from '../plugins/fields/reference/reference-field.plugin';
@@ -63,7 +67,7 @@ const contentPlugin = definePlugin({
   }),
 });
 
-const post = (extra: Partial<CollectionSchema> = {}): CollectionSchema => ({
+const post = (extra: Partial<CollectionBase> = {}): CollectionSchema => ({
   name: 'post',
   label: 'Posts',
   path: 'content/posts',
@@ -75,7 +79,7 @@ const post = (extra: Partial<CollectionSchema> = {}): CollectionSchema => ({
   ...extra,
 });
 
-const seo = (extra: Partial<CollectionSchema> = {}): CollectionSchema => ({
+const seo = (extra: Partial<CollectionBase> = {}): CollectionSchema => ({
   name: 'seo',
   label: 'SEO defaults',
   path: 'content/seos',

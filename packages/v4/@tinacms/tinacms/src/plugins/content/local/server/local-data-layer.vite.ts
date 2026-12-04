@@ -23,6 +23,8 @@ import { coreStoredHelpers } from '../../../fields/core-stored-helpers';
 import { storedHelpersOf } from '../../../../core/form/server-validation';
 import { createServerValidatorRegistry } from '../../../../core/validator/server-registry';
 import { invariant } from '../../../../core/invariant';
+import { TEMPLATE_KEY } from '../../../../core/schema/children';
+import type { TinaDocument } from '../../../../core/schema/types';
 import { capabilityProvider } from '../../../../core/mount';
 import {
   DEFAULT_MEDIA_ROOT,
@@ -474,6 +476,13 @@ export const tinaLocalDataLayerVitePlugin = (
     'tinaLocalDataLayerVitePlugin needs `config` (the loaded tina/config.ts) or `collections`.'
   );
   const dataLayer = createLocalDataLayer({ ...options, collections });
+  const templateOf = (collection: string, value: TinaDocument) => {
+    const named = value[TEMPLATE_KEY];
+    const templated = collections.find(
+      ({ name }) => name === collection
+    )?.templates;
+    return templated && typeof named === 'string' ? named : undefined;
+  };
   // With no config, the core validators and `coreStoredHelpers` keep a collection's built-in rules running.
   const plugins = options.config?.plugins ?? [coreValidatorsPlugin];
   const contentGate = createSessionGate(plugins, 'content');
@@ -490,7 +499,12 @@ export const tinaLocalDataLayerVitePlugin = (
           collections,
           write: ({ collection, path: documentPath, value }) =>
             kind === 'create'
-              ? dataLayer.create(collection, documentPath, value)
+              ? dataLayer.create(
+                  collection,
+                  documentPath,
+                  value,
+                  templateOf(collection, value)
+                )
               : dataLayer.update(collection, documentPath, value, {
                   mayCreate: mayCreateStorage.getStore() === true,
                 }),

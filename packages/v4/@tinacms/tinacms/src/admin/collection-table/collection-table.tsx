@@ -34,12 +34,14 @@ import {
 } from '@tinacms/ui/components/tooltip';
 import { useTier } from '@tinacms/ui/hooks/use-tier';
 import { cn } from '@tinacms/ui/lib/utils';
-import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { ContentError, type ListQuery } from '../../core/content/contract';
 import { parentOf } from '../../core/content/names';
 import { HELP_URL_PATTERN } from '../../core/schema/types';
 import { isRecord } from '../../utils/is-record';
 import {
+  directoryOf,
+  extensionOfNewDocument,
   useCollectionActions,
   useCollectionCapabilities,
   useDocumentsPage,
@@ -47,10 +49,15 @@ import {
   useNewDocumentDrafts,
   usePermissionsState,
 } from '../../editor/collection-documents';
-import { useUnsavedFormIds } from '../../form/form-store';
+import {
+  readFormStore,
+  toFormId,
+  useUnsavedFormIds,
+} from '../../form/form-store';
 import { exactTimeOf, relativeTimeOf } from '../../plugins/home/recent-rows';
 import { useTinaSchema } from '../hooks';
 import { formatAdminRoute } from '../routing';
+import { markJustCreated } from '../created-document';
 import { useAdminRoute } from '../use-admin-route';
 import {
   DeleteDocumentDialog,
@@ -64,7 +71,6 @@ import {
   type DocumentRow,
   FILTER_DELAY_MS,
   type FolderRow,
-  NEW_DOCUMENT_PBI,
   PAGE_SIZE,
   type SortKey,
   type SortState,
@@ -88,6 +94,7 @@ type Pending =
   | { kind: 'duplicate'; row: DocumentRow }
   | { kind: 'delete'; row: DocumentRow }
   | { kind: 'new-folder' }
+  | { kind: 'new-document'; from: 'menu' | 'empty' }
   | { kind: 'rename-folder'; row: FolderRow }
   | { kind: 'delete-folder'; row: FolderRow };
 
@@ -95,9 +102,6 @@ const GENERIC_FAILURE = 'Something went wrong. Please try again.';
 const SKELETON_ROWS = 6;
 // `max-w-0` keeps one long unbroken title from stretching the table; the other columns have fixed widths.
 const TITLE_COLUMN = 'max-w-0 [overflow-wrap:anywhere]';
-// The item is not `disabled`: a disabled menu item leaves the arrow-key order, and the keyboard
-// would never reach the reason. It has no handler, so activating it does nothing.
-const newDocumentNote = `New document is not available yet. It arrives with ${NEW_DOCUMENT_PBI}.`;
 // A second click of a double-click on the pager lands on whatever the first click moved into its place.
 const PAGER_HOLD_MS = 400;
 
@@ -320,7 +324,6 @@ function CollectionTableBody({
   const actions = useCollectionActions(collection);
   const drafts = useDraftCounts(collection);
   const copies = useNewDocumentDrafts(collection, folder);
-  const newDocumentNoteId = useId();
   const unsavedIds = new Set<string>(useUnsavedFormIds());
 
   const [filterText, setFilterText] = useState('');
@@ -424,6 +427,7 @@ function CollectionTableBody({
   const [dialog, setDialog] = useState<{
     pending: Pending;
     open: boolean;
+    id: number;
   } | null>(null);
   const afterDelete = useRef<string | null>(null);
   const renamed = useRef<RenameFocus | null>(null);
@@ -447,6 +451,9 @@ function CollectionTableBody({
   });
 
   const deleted = useRef(false);
+  const created = useRef(false);
+  const opening = useRef(0);
+  const dismissedOpenings = useRef(new Set<number>());
   const headerRef = useRef<HTMLDivElement>(null);
   const newButton = useRef<HTMLButtonElement>(null);
 
@@ -475,10 +482,15 @@ function CollectionTableBody({
 
   const open = (pending: Pending) => {
     renamed.current = null;
-    setDialog({ pending, open: true });
+    created.current = false;
+    opening.current += 1;
+    setDialog({ pending, open: true, id: opening.current });
   };
-  const close = () =>
+  const close = (id: number) => {
+    if (id !== opening.current) return;
+    dismissedOpenings.current.add(id);
     setDialog((current) => (current ? { ...current, open: false } : null));
+  };
 
   const headingTarget = (): HTMLElement | null => {
     const heading =
@@ -787,13 +799,28 @@ function CollectionTableBody({
   }
 
   const viewCount = counts[view];
+  const where = folder === '' ? label : (folder.split('/').at(-1) ?? folder);
   const emptyText = (() => {
     if (error instanceof ContentError) return error.message;
     if (error) return GENERIC_FAILURE;
     if (filterText !== '') return `No documents match “${filterText}”.`;
     if (view !== 'all') return `No ${view} documents on this page.`;
-    const where = folder === '' ? label : (folder.split('/').at(-1) ?? folder);
     return `No documents in ${where} yet.`;
+  })();
+
+  const emptyAction = (() => {
+    if (error) return { label: 'Retry', run: () => void page.refetch() };
+    const levelIsEmpty =
+      !isLoading &&
+      filterText === '' &&
+      view === 'all' &&
+      rows.length === 0 &&
+      caps.canCreateDocument;
+    if (!levelIsEmpty) return undefined;
+    return {
+      label: 'New document',
+      run: () => open({ kind: 'new-document', from: 'empty' }),
+    };
   })();
 
   const openCollection = () =>
@@ -860,37 +887,35 @@ function CollectionTableBody({
               ref={newButton}
               variant='primary'
               icon='plus'
+              iconEnd='chevron-down'
               full={tier === 'phone'}
             />
           }
         >
           New
         </DropdownMenuTrigger>
-        <DropdownMenuContent align='end' aria-label='New'>
+        <DropdownMenuContent
+          align={tier === 'phone' ? 'start' : 'end'}
+          aria-label='New'
+          className={
+            tier === 'phone' ? 'w-(--anchor-width) min-w-0' : undefined
+          }
+        >
           {caps.canCreateDocument ? (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <DropdownMenuItem
-                    icon='doc-new'
-                    data-disabled=''
-                    aria-describedby={newDocumentNoteId}
-                    closeOnClick={false}
-                    className='cursor-not-allowed opacity-60'
-                  />
-                }
-              >
-                Document
-              </TooltipTrigger>
-              <TooltipContent side='right'>{newDocumentNote}</TooltipContent>
-              <span id={newDocumentNoteId} hidden>
-                {newDocumentNote}
-              </span>
-            </Tooltip>
+            <DropdownMenuItem
+              icon='doc-new'
+              className='min-h-8'
+              hint={`in ${where}`}
+              onClick={() => open({ kind: 'new-document', from: 'menu' })}
+            >
+              Document
+            </DropdownMenuItem>
           ) : null}
           {caps.canCreateFolder ? (
             <DropdownMenuItem
               icon='folder'
+              className='min-h-8'
+              hint={`in ${where}`}
               onClick={() => open({ kind: 'new-folder' })}
             >
               Folder
@@ -969,7 +994,11 @@ function CollectionTableBody({
 
   const dialogs = dialog ? renderDialog(dialog) : null;
 
-  function renderDialog({ pending, open: isOpen }: NonNullable<typeof dialog>) {
+  function renderDialog({
+    pending,
+    open: isOpen,
+    id,
+  }: NonNullable<typeof dialog>) {
     if (pending.kind === 'new-folder') {
       return (
         <NameDialog
@@ -981,8 +1010,67 @@ function CollectionTableBody({
           onSubmit={async (name) => {
             await actions.createFolder(joinFolder(folder, name));
           }}
-          onClose={close}
+          onClose={() => close(id)}
           focusAfter={() => newButton.current ?? headingTarget()}
+        />
+      );
+    }
+    if (pending.kind === 'new-document') {
+      const extension = collectionSchema
+        ? extensionOfNewDocument(collectionSchema)
+        : '';
+      const directory = collectionSchema
+        ? directoryOf(collectionSchema, folder)
+        : folder;
+      const templateList = collectionSchema?.templates;
+      const onlyTemplate =
+        templateList?.length === 1 ? templateList[0]?.name : undefined;
+      const choices =
+        templateList && templateList.length > 1
+          ? templateList.map((template) => ({
+              name: template.name,
+              label: template.label ?? template.name,
+            }))
+          : undefined;
+      return (
+        <NameDialog
+          open={isOpen}
+          title={`New document in ${where}`}
+          description='The file name is part of the page’s address.'
+          label='File name'
+          labelHidden={choices === undefined}
+          emptyMessage='Enter a file name.'
+          confirmLabel='Create document'
+          initialName=''
+          extension={extension}
+          templates={choices}
+          onSubmit={async (name, template) => {
+            const path = [directory, `${name}${extension}`]
+              .filter((part) => part !== '')
+              .join('/');
+            await actions.createDocument(path, template ?? onlyTemplate);
+            if (dismissedOpenings.current.has(id)) {
+              readFormStore().discardStoredDraft(toFormId(path));
+              return;
+            }
+            created.current = true;
+            markJustCreated(toFormId(path));
+            openDocument(path);
+          }}
+          onClose={() => close(id)}
+          focusAfter={() => {
+            if (created.current) return false;
+            if (pending.from === 'menu') {
+              return newButton.current ?? headingTarget();
+            }
+            return (
+              tableBox.current?.querySelector<HTMLElement>(
+                '[role="status"] button'
+              ) ??
+              newButton.current ??
+              headingTarget()
+            );
+          }}
         />
       );
     }
@@ -1013,9 +1101,13 @@ function CollectionTableBody({
               return;
             }
             await actions.duplicateDocument(row.path, to);
+            if (dismissedOpenings.current.has(id)) {
+              readFormStore().discardStoredDraft(toFormId(to));
+              return;
+            }
             openDocument(to);
           }}
-          onClose={close}
+          onClose={() => close(id)}
           focusAfter={
             isRename ? afterRenameTarget(row.key) : afterRowAction(row.key)
           }
@@ -1035,7 +1127,7 @@ function CollectionTableBody({
           onDeleted={() => {
             deleted.current = true;
           }}
-          onClose={close}
+          onClose={() => close(id)}
           focusAfter={afterDeleteTarget(row.key)}
         />
       );
@@ -1056,7 +1148,7 @@ function CollectionTableBody({
             await actions.renameFolder(row.folder.path, to);
             renamed.current = { key: `folder:${to}`, since, done: false };
           }}
-          onClose={close}
+          onClose={() => close(id)}
           focusAfter={afterRenameTarget(row.key)}
         />
       );
@@ -1073,7 +1165,7 @@ function CollectionTableBody({
         onDeleted={() => {
           deleted.current = true;
         }}
-        onClose={close}
+        onClose={() => close(id)}
         focusAfter={afterDeleteTarget(row.key)}
       />
     );
@@ -1150,8 +1242,9 @@ function CollectionTableBody({
                         : rows.map(wide ? wideRow : listRow)
                   }
                   emptyText={emptyText}
-                  emptyActionLabel={error ? 'Retry' : undefined}
-                  onEmptyAction={error ? () => void page.refetch() : undefined}
+                  headerWhenEmpty={wide}
+                  emptyActionLabel={emptyAction?.label}
+                  onEmptyAction={emptyAction?.run}
                   filter={filterControls}
                 />
               </div>

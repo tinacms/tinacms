@@ -8,7 +8,7 @@ import { definePlugin } from '../core/plugin';
 import { digestDocument, ingestDocument } from '../core/form/ingest';
 import { seedItem } from '../plugins/fields/array/seed-item';
 import { resolveFieldPlugins } from '../core/field/registry';
-import type { CollectionSchema, TinaDocument } from '../core/schema/types';
+import type { DocumentShape, TinaDocument } from '../core/schema/types';
 import { FormProvider, type SaveHandler, TinaProvider } from '../editor';
 import { corePlugins, required, t } from '../plugins/fields';
 import { DocumentForm } from './document-form';
@@ -29,7 +29,7 @@ const mediaPlugin = definePlugin({
 });
 
 const renderForm = (
-  collection: CollectionSchema,
+  collection: DocumentShape,
   document: TinaDocument = {},
   onSave: SaveHandler = vi.fn()
 ) =>
@@ -51,8 +51,8 @@ const renderForm = (
     </TinaProvider>
   );
 
-const collectionOf = (...fields: CollectionSchema['fields']) =>
-  ({ name: 'post', format: 'json', fields }) satisfies CollectionSchema;
+const collectionOf = (...fields: DocumentShape['fields']) =>
+  ({ name: 'post', format: 'json', fields }) satisfies DocumentShape;
 
 describe('field description', () => {
   it('shows under the label and describes the input', async () => {

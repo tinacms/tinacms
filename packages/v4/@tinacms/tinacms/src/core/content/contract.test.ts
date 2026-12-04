@@ -13,7 +13,9 @@ const CODES: ContentErrorCode[] = [
   'backend-failure',
   'name-taken',
   'invalid-path',
+  'invalid-template',
   'folder-not-owned',
+  'draft-not-stored',
 ];
 
 describe('ContentError', () => {

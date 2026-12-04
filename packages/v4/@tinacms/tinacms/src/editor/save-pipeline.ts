@@ -4,9 +4,18 @@ import type { ValidatorRegistry } from '../core/field/contract';
 import type { FieldRegistry } from '../core/field/registry';
 import { runAfterSave, runBeforeSave } from '../core/form/hooks';
 import type { FormHooks } from '../core/form/hooks';
-import { digestDocument, ingestDocument } from '../core/form/ingest';
+import { digestShape, ingestShape } from '../core/form/ingest';
 import { ContentError } from '../core/content/contract';
-import type { CollectionSchema, TinaDocument } from '../core/schema/types';
+import {
+  documentShapeOf,
+  omitTemplate,
+  TEMPLATE_KEY,
+} from '../core/schema/children';
+import type {
+  CollectionSchema,
+  DocumentShape,
+  TinaDocument,
+} from '../core/schema/types';
 import {
   type FieldErrors,
   type FormId,
@@ -124,6 +133,31 @@ export async function checkForm(
   return valid;
 }
 
+// A hook cannot change or drop the document's template.
+const pinTemplate = (document: TinaDocument, shape: DocumentShape) => {
+  if (shape.template === undefined) {
+    return shape.fields.some((field) => field.name === TEMPLATE_KEY)
+      ? document
+      : omitTemplate(document);
+  }
+  return { [TEMPLATE_KEY]: shape.template, ...omitTemplate(document) };
+};
+
+/** The shape the document's own `_template` names. A vanished template refuses the save. */
+const shapeOfValues = (
+  collection: CollectionSchema,
+  values: TinaDocument
+): DocumentShape => {
+  const shape = documentShapeOf(collection, values[TEMPLATE_KEY]);
+  if (!shape) {
+    throw new ContentError(
+      'invalid-template',
+      `This document uses a template that ${collection.label ?? collection.name} no longer has.`
+    );
+  }
+  return shape;
+};
+
 export type SaveStage = 'validate' | 'beforeSave' | 'write' | 'afterSave';
 
 export interface SaveTarget {
@@ -159,7 +193,7 @@ const validateWithoutForm = (target: SaveTarget): void => {
   const open = store.forms[target.formId];
   if (!open) throw new Error('The document is no longer open.');
   const flat = validateDocument(
-    target.collection,
+    shapeOfValues(target.collection, toDocument(open.values)),
     target.registry,
     target.validators,
     toDocument(open.values)
@@ -241,13 +275,15 @@ export function saveDocument(
     const submitted = structuredClone(toFormValues(values));
     const sent = structuredClone(values);
     const context = { documentPath: path, registry };
-    const hookScope = { formId, path, collection };
+    const shape = shapeOfValues(collection, values);
+    const hookScope = { formId, path, collection: shape };
     stage('beforeSave');
-    const digested = await runBeforeSave(
+    const hooked = await runBeforeSave(
       hooks,
-      digestDocument(values, collection.fields, context),
+      digestShape(values, shape, context),
       hookScope
     );
+    const digested = pinTemplate(hooked, shape);
     stage('write');
     let saved: void | SavedDocument;
     try {
@@ -260,7 +296,7 @@ export function saveDocument(
     const written = adoptSavedValues(
       formId,
       submitted,
-      toFormValues(ingestDocument(savedDocument, collection.fields, context)),
+      toFormValues(ingestShape(savedDocument, shape, context)),
       (address, value) => bindings()?.setValue(address, value)
     );
     if (!written) useFormStore.getState().markSaved(formId, submitted);

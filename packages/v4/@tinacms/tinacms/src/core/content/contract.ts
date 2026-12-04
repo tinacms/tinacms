@@ -29,12 +29,14 @@ export const CONTENT_ERROR_MESSAGES = {
   validation: 'Some fields are not valid. Fix them and try again.',
   network: "Can't reach the content server. Check your connection.",
   'backend-failure': 'Something went wrong. Please try again.',
+  'draft-not-stored': 'This browser cannot keep the new document.',
   'hook-rejected': 'A save hook rejected this save.',
   'server-route-missing':
     "This collection runs checks on the site's server, so it needs the site's server route.",
   'write-refused': 'The content server refused this save.',
   'name-taken': 'A document or folder with that name already exists.',
   'invalid-path': 'That name is not allowed.',
+  'invalid-template': 'Choose a template of this collection.',
   'folder-not-owned':
     'This folder holds files that this collection does not manage, so it cannot be renamed or deleted here.',
 } satisfies Record<string, string>;
@@ -43,6 +45,7 @@ export const CONTENT_ERROR_MESSAGES = {
 export const CONTENT_REFUSALS = {
   hookRejected: 'hook-rejected',
   writeRefused: 'write-refused',
+  invalidTemplate: 'invalid-template',
 } as const;
 
 export type ContentRefusalCode =
@@ -208,6 +211,8 @@ export interface ContentProvider {
   branches?: BranchSource;
   /** True when the provider reads files on this computer. */
   local?: true;
+  /** True when the provider writes `_template` for a document of a `templates` collection. */
+  templateSaves?: true;
 }
 
 export type ContentSlice = ContentProvider;
@@ -298,6 +303,7 @@ const PROVIDER_REFUSAL_CODES = [
   'network',
   'name-taken',
   'invalid-path',
+  'invalid-template',
   'folder-not-owned',
 ] as const satisfies readonly ContentErrorCode[];
 
