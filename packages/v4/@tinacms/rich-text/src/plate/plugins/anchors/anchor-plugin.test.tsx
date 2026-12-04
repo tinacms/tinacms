@@ -10,6 +10,7 @@ import type { Descendant } from '@udecode/plate';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   anchorNodesOf,
+  bannerTemplate,
   blockEmbed,
   inlineEmbed,
   blockValue,
@@ -28,6 +29,7 @@ import {
   type RichTextValue,
   anchorKeyOf,
 } from '../../../value';
+import { insertMDX } from '../create-mdx-plugins';
 
 stubEditorDom();
 
@@ -1045,6 +1047,20 @@ describe('Insert › Image', () => {
       editor().tf.insertText('XX');
     });
     picker.choose();
+    await waitFor(() => expect(keysOf(latest())).toHaveLength(1));
+
+    act(() => editor().undo());
+    await waitFor(() => expect(keysOf(latest())).toHaveLength(0));
+    expect(editor().api.string([])).toBe('XXhello world');
+  });
+
+  it('removes only the embed with one Undo, keeping text typed just before it', async () => {
+    const { latest, editor } = renderAnchorEditor({ value: lineValue });
+    act(() => {
+      editor().tf.select({ path: [0, 0], offset: 0 });
+      editor().tf.insertText('XX');
+      insertMDX(editor(), bannerTemplate);
+    });
     await waitFor(() => expect(keysOf(latest())).toHaveLength(1));
 
     act(() => editor().undo());
