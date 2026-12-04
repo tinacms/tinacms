@@ -58,7 +58,11 @@ export const toDocument = (values: FormValues): TinaDocument => ({ ...values });
 export type FormStatus = 'pristine' | 'dirty' | 'clean';
 
 /** One form's last save, written by `useFormSave` and read by the shell. */
-export type SaveFailureReason = 'conflict' | 'branch-gone' | 'after-save';
+export type SaveFailureReason =
+  | 'conflict'
+  | 'branch-gone'
+  | 'after-save'
+  | 'refused';
 
 export type SavePhase =
   | { readonly phase: 'saving'; readonly toNewBranch?: true }
