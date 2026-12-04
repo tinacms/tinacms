@@ -540,23 +540,24 @@ function* mdxElementsIn(node: MdxNode): Generator<MdxElement> {
   }
 }
 
-const isBlankText = (child: { type: string; value?: unknown }) =>
-  child.type === 'JSXText' &&
-  typeof child.value === 'string' &&
-  !child.value.trim();
-
-// The fragment a `{…}` value holds, when that is all it holds.
+// Where the fragment a `{…}` value holds starts and ends, when that is all it
+// holds.
 const fragmentOf = (
   estree: NonNullable<MdxJsxAttributeValueExpression['data']>['estree']
 ) => {
   const [statement] = estree?.body ?? [];
   if (estree?.body.length !== 1 || estree.comments?.length) return undefined;
   if (statement?.type !== 'ExpressionStatement') return undefined;
-  const expression: { type: string; children?: unknown } = statement.expression;
-  if (expression.type !== 'JSXFragment') return undefined;
-  return Array.isArray(expression.children)
-    ? (expression.children as { type: string; value?: unknown }[])
-    : [];
+  const expression: { type: string; start?: number; end?: number } =
+    statement.expression;
+  if (
+    expression.type !== 'JSXFragment' ||
+    expression.start === undefined ||
+    expression.end === undefined
+  ) {
+    return undefined;
+  }
+  return { start: expression.start, end: expression.end };
 };
 
 // The writer's shape: `<>` ends its line and `</>` starts its own. Returns the
@@ -603,7 +604,8 @@ const shortcodesOf = (
 };
 
 // The source with each shortcode tag blanked, offsets kept, so the MDX parser
-// reads what is between the tags and never the tags themselves.
+// reads what is between the tags and never the tags themselves. Like the
+// codec, a tag opens and closes on one line.
 const withoutShortcodeTags = (
   source: string,
   shortcodes: readonly Shortcode[]
@@ -611,6 +613,7 @@ const withoutShortcodeTags = (
   let text = source;
   for (const { start, end, name } of shortcodes) {
     let close = -1;
+    let lineEnd = -1;
     for (
       let at = text.indexOf(start);
       at !== -1;
@@ -619,6 +622,8 @@ const withoutShortcodeTags = (
       if (close < at + start.length)
         close = text.indexOf(end, at + start.length);
       if (close === -1) break;
+      if (lineEnd < at) lineEnd = text.indexOf('\n', at);
+      if (lineEnd !== -1 && close > lineEnd) continue;
       const tag = text
         .slice(at + start.length, close)
         .trim()
@@ -665,13 +670,17 @@ const lostPropIn = (
       read.add(attribute.name);
       const { value } = attribute;
       if (typeof value !== 'object' || value === null) return lost;
-      const children = fragmentOf(value.data?.estree);
-      if (!children) return lost;
-      if (children.every(isBlankText)) continue;
+      const fragment = fragmentOf(value.data?.estree);
+      const text = value.value.trim();
+      if (!fragment || !text.startsWith('<>') || !text.endsWith('</>')) {
+        return lost;
+      }
+      const written = source.slice(fragment.start, fragment.end);
+      if (!written.slice(2, -3).trim()) continue;
       if (inline) return lost;
-      const body = writerFragmentBody(value.value);
+      const body = writerFragmentBody(written);
       if (body === undefined || depth >= NESTING_LIMIT) return lost;
-      const nested = lostPropIn(body, names, shortcodes, depth + 1);
+      const nested = lostPropIn(body, names, [], depth + 1);
       if (nested) return nested;
     }
   }

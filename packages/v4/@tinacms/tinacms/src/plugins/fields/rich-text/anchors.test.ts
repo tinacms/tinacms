@@ -1433,6 +1433,21 @@ describe('the MDX parse that checks rich-text props', () => {
     );
   });
 
+  it.each([
+    [
+      'a tag start and end on other lines',
+      'use `{{< Note` then\n\n<Holder content={<p>hi</p>} />\n\nand `>}}` end\n',
+    ],
+    [
+      'a shortcode inside a fragment',
+      '<Holder content={<>\n  {{< Note kind="a" >}}\n  x\n  {{< /Note >}}\n</>} />\n',
+    ],
+  ])('keeps the body raw for %s', (_case, source) => {
+    const value = mdxCodec.parse(source, field);
+    expect(value.children[0]?.type).toBe('invalid_markdown');
+    expect(mdxCodec.serialize(value, field)).toBe(source);
+  });
+
   it('keeps the body raw when a rich-text prop is given twice', () => {
     const source = '<Holder content={<>\n  a\n</>} content={<>\n  b\n</>} />\n';
     const value = mdxCodec.parse(source, field);
