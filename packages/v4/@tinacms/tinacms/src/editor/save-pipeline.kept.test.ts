@@ -258,6 +258,30 @@ describe('the save phase a failed step Retry leaves', () => {
     });
   });
 
+  it('reads Unsaved after a step Retry that follows a server field refusal', async () => {
+    const hooks = [counting('A')];
+    fails = new Set(['A']);
+    await expect(save(hooks)).rejects.toThrow();
+    useFormStore.getState().setFieldValue(formId, title, 'Edited again');
+    await expect(
+      save(hooks, {
+        write: async () => {
+          throw new ContentError('validation', 'Refused', {
+            [title]: ['Taken'],
+          });
+        },
+      })
+    ).rejects.toThrow();
+    expect(useFormStore.getState().saves[formId]).toMatchObject({
+      phase: 'failed',
+      reason: 'refused',
+    });
+    fails = new Set();
+    await retryHere();
+    expect(useFormStore.getState().saves[formId]).toBeUndefined();
+    expect(hasKeptAfterSave(formId)).toBe(false);
+  });
+
   it('records no after-save failure once the step was dropped while it ran', async () => {
     const gate = held();
     const hooks: FormHooks[] = [

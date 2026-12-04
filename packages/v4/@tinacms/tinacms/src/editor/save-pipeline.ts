@@ -223,11 +223,11 @@ export function retryAfterSave(
 }
 
 // What the form's save phase reads once a step Retry succeeded. A newer save
-// that failed before its write keeps its words; edits the kept save does not
-// hold read Unsaved, not Saved.
+// that failed before its write keeps its words, except a refusal the form's
+// errors already show; edits the kept save does not hold read Unsaved, not Saved.
 const settleRetry = (formId: FormId, found: SavePhase | undefined): Settled => {
   if (found?.phase !== 'failed') return undefined;
-  if (found.reason !== 'after-save') return found;
+  if (found.reason !== 'after-save' && found.reason !== 'refused') return found;
   const open = useFormStore.getState().forms[formId];
   if (!found.newer && open && formStatus(open) === 'dirty') return 'clear';
   return undefined;
@@ -292,6 +292,8 @@ async function recordSavePhase(
       setSavePhase(formId, { phase: 'failed', message, reason: 'branch-gone' });
     } else if (cause instanceof ContentError && cause.code === 'conflict') {
       setSavePhase(formId, { phase: 'failed', message, reason: 'conflict' });
+    } else if (isServerFieldRefusal(cause)) {
+      setSavePhase(formId, { phase: 'failed', message, reason: 'refused' });
     } else if (cause instanceof AfterSaveHookWarning) {
       // The write landed and the provider's hook warned: the form is saved.
       setSavePhase(
