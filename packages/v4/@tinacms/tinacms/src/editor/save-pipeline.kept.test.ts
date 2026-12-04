@@ -277,6 +277,28 @@ describe('a user change while a save or a step Retry runs', () => {
     expect(hasKeptAfterSave(formId)).toBe(false);
   });
 
+  it("runs every hook once for the new user's own save, and never the earlier user's kept step", async () => {
+    openFor(u1);
+    const documents: unknown[] = [];
+    const recording: FormHooks = {
+      afterSave: (document) => {
+        documents.push(document);
+        calls.A = (calls.A ?? 0) + 1;
+        if (fails.has('A')) throw new Error('A down');
+      },
+    };
+    fails = new Set(['A']);
+    await expect(save([recording, counting('B')])).rejects.toThrow();
+    expect(calls).toEqual({ A: 1, B: 1 });
+
+    openFor(u2, 'Mine');
+    fails = new Set();
+    await save([recording, counting('B')]);
+    expect(calls).toEqual({ A: 2, B: 2 });
+    expect(documents[1]).toMatchObject({ title: 'Mine' });
+    expect(hasKeptAfterSave(formId)).toBe(false);
+  });
+
   it('ends a save held inside afterSave without keeping a step or a phase, and starts no later hook', async () => {
     openFor(u1);
     const gate = held();
