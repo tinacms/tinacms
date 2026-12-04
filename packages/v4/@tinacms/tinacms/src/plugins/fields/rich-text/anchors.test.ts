@@ -1336,6 +1336,141 @@ describe('a rich-text prop that is not a fragment', () => {
   });
 });
 
+describe('content between an embed’s tags', () => {
+  const plain = {
+    name: 'Plain',
+    label: 'Plain',
+    key: 'plain',
+    fields: [t.string({ name: 'title', label: 'Title' })],
+  };
+  const kid = {
+    name: 'Kid',
+    label: 'Kid',
+    key: 'kid',
+    fields: [t.richText({ name: 'children', label: 'Children' })],
+  };
+  const holder = t.richText({
+    name: 'body',
+    templates: [
+      {
+        name: 'Holder',
+        label: 'Holder',
+        key: 'holder',
+        fields: [
+          t.string({ name: 'title', label: 'Title' }),
+          t.richText({ name: 'content', label: 'Content' }),
+        ],
+      },
+      plain,
+      kid,
+    ],
+  });
+  const typesOf = (source: string) =>
+    mdxCodec.parse(source, holder).children.map((child) => child.type);
+
+  it.each([
+    [
+      'Holder',
+      'a block embed',
+      '<Holder content={<>\n  a\n</>}>\n  kids\n</Holder>\n',
+    ],
+    [
+      'Plain',
+      'an embed with no rich text',
+      '<Plain title="x">\n  kids\n</Plain>\n',
+    ],
+    ['Holder', 'an inline embed', 'Hi <Holder title="x">kids</Holder> there\n'],
+    [
+      'Plain',
+      'a fragment',
+      '<Holder content={<>\n  <Plain>x</Plain>\n</>} />\n',
+    ],
+    [
+      'Plain',
+      "a children field's content",
+      '<Kid>\n  <Plain>x</Plain>\n</Kid>\n',
+    ],
+  ])(
+    'keeps the body raw, naming <%s>, when %s holds it, and writes it back unchanged',
+    (embed, _case, source) => {
+      const value = mdxCodec.parse(source, holder);
+      expect(value.children).toEqual([
+        expect.objectContaining({
+          type: 'invalid_markdown',
+          message: `<${embed}> holds content between its tags, which can't be edited here.`,
+        }),
+      ]);
+      expect(mdxCodec.serialize(value, holder)).toBe(source);
+    }
+  );
+
+  it.each([
+    ['empty', '<Holder content={<>\n  a\n</>}></Holder>\n'],
+    ['blank lines', '<Holder content={<>\n  a\n</>}>\n\n</Holder>\n'],
+    ['self-closing', '<Holder content={<>\n  a\n</>} />\n'],
+    ['a space, inline', 'Hi <Holder title="x"> </Holder> there\n'],
+    ['a children field', '<Kid>\n  kids\n</Kid>\n'],
+  ])('opens a card when the embed is %s', (_case, source) => {
+    expect(typesOf(source)).not.toContain('invalid_markdown');
+  });
+});
+
+describe('a block embed in a list item', () => {
+  const holder = t.richText({
+    name: 'body',
+    templates: [
+      {
+        name: 'Holder',
+        label: 'Holder',
+        key: 'holder',
+        fields: [
+          t.string({ name: 'title', label: 'Title' }),
+          t.richText({ name: 'content', label: 'Content' }),
+        ],
+      },
+    ],
+  });
+  const typesOf = (source: string) =>
+    mdxCodec.parse(source, holder).children.map((child) => child.type);
+
+  it.each([
+    ['a bullet', '* <Holder content={<>\n    a\n  </>} />\n'],
+    ['a numbered item', '1. <Holder content={<>\n     a\n   </>} />\n'],
+    ['a second paragraph', '* x\n\n  <Holder content={<>\n    a\n  </>} />\n'],
+    [
+      "a fragment's list",
+      '<Holder content={<>\n  * <Holder content={<>\n      a\n    </>} />\n</>} />\n',
+    ],
+  ])(
+    'keeps filled rich text raw in %s, as for a chip, on the first open and the reopen',
+    (_case, source) => {
+      const value = mdxCodec.parse(source, holder);
+      expect(value.children).toEqual([
+        expect.objectContaining({
+          type: 'invalid_markdown',
+          message:
+            'The "content" value of <Holder> can\'t be read. Rich text can\'t be edited in an inline embed.',
+        }),
+      ]);
+      const saved = mdxCodec.serialize(value, holder);
+      expect(saved).toBe(source);
+      expect(typesOf(saved)).toEqual(['invalid_markdown']);
+    }
+  );
+
+  it.each([
+    ['an emptied prop', '* <Holder content={<>\n\n  </>} />\n'],
+    ['no rich text', '* <Holder title="x" />\n'],
+  ])(
+    'opens a chip with %s, and the saved body opens the same',
+    (_case, source) => {
+      const value = mdxCodec.parse(source, holder);
+      expect(typesOf(source)).toEqual(['ul']);
+      expect(typesOf(mdxCodec.serialize(value, holder))).toEqual(['ul']);
+    }
+  );
+});
+
 describe('a rich-text field name another element also uses', () => {
   const field = t.richText({
     name: 'body',

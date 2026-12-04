@@ -428,6 +428,9 @@ const rawBody = (source: string, message: string): RichTextValue => ({
 
 type LostRichText = { embed: string; field: string };
 type RichTextProp = LostRichText & { value: unknown };
+type LostContent =
+  | (LostRichText & { inline: boolean })
+  | { embed: string; children: true };
 
 const lostRichTextMessage = ({
   embed,
@@ -435,6 +438,11 @@ const lostRichTextMessage = ({
   inline,
 }: LostRichText & { inline?: boolean }) =>
   `The "${field}" value of <${embed}> can't be read. ${inline ? `${INLINE_RICH_TEXT_NOTE}.` : 'To edit it here, write it as a fragment with <> and </> on their own lines.'}`;
+
+const lostContentMessage = (lost: LostContent) =>
+  'children' in lost
+    ? `<${lost.embed}> holds content between its tags, which can't be edited here.`
+    : lostRichTextMessage(lost);
 
 // The rich-text props of each embed, at any depth, with the field they fill.
 const richTextPropsIn = (
@@ -466,39 +474,58 @@ const richTextPropsIn = (
   return found;
 };
 
-const holdsRichTextEmbed = (nodes: readonly unknown[], node: FieldSchema) =>
+const holdsEmbed = (
+  nodes: readonly unknown[],
+  node: FieldSchema,
+  matches: (template: TemplateSchema) => boolean
+): boolean =>
   nodes.some((child) => {
     if (!isRecord(child)) return false;
     const kind = anchorKindOf(child as RichTextNode);
     const template =
       kind?.kind === 'embed' ? templateNamed(node, kind.template) : undefined;
     return (
-      template?.fields.some((field) => field.type === RICH_TEXT_FIELD_TYPE) ||
+      (template !== undefined && matches(template)) ||
       (Array.isArray(child.children) &&
-        holdsRichTextEmbed(child.children, node))
+        holdsEmbed(child.children, node, matches))
     );
   });
+
+const hasRichText = (template: TemplateSchema) =>
+  template.fields.some((field) => field.type === RICH_TEXT_FIELD_TYPE);
 
 const isEmptied = (value: unknown) =>
   isRecord(value) && Object.keys(value).length === 0;
 
-// Each template's rich-text field names, at any depth, by template name.
-const richTextNamesOf = (
+// What the codec reads of an embed: its rich-text props, and whether a
+// rich-text `children` field takes the content between its tags.
+type EmbedShape = { richText: Set<string>; keepsChildren: boolean };
+
+// Each template's shape, at any depth, by template name. A name used twice
+// keeps its children only when every template with it does.
+const embedShapesOf = (
   node: FieldSchema,
-  names = new Map<string, Set<string>>(),
+  shapes = new Map<string, EmbedShape>(),
   seen = new Set<TemplateSchema>()
-): Map<string, Set<string>> => {
+): Map<string, EmbedShape> => {
   for (const template of templatesOf(node)) {
     if (seen.has(template)) continue;
     seen.add(template);
-    for (const field of template.fields) {
-      if (field.type !== RICH_TEXT_FIELD_TYPE) continue;
-      const own = names.get(template.name) ?? new Set<string>();
-      names.set(template.name, own.add(field.name));
-      richTextNamesOf(field, names, seen);
-    }
+    const richText = template.fields.filter(
+      (field) => field.type === RICH_TEXT_FIELD_TYPE
+    );
+    const keepsChildren = richText.some((field) => field.name === 'children');
+    const shape = shapes.get(template.name);
+    shapes.set(template.name, {
+      richText: new Set([
+        ...(shape?.richText ?? []),
+        ...richText.map((field) => field.name),
+      ]),
+      keepsChildren: (shape?.keepsChildren ?? true) && keepsChildren,
+    });
+    for (const field of richText) embedShapesOf(field, shapes, seen);
   }
-  return names;
+  return shapes;
 };
 
 type MdxTree = ReturnType<typeof fromMarkdown>;
@@ -531,14 +558,28 @@ const mdxTreeOf = (source: string): MdxTree | Error => {
 
 type MdxNode = MdxTree | MdxTree['children'][number];
 
-function* mdxElementsIn(node: MdxNode): Generator<MdxElement> {
+// Each element, and whether the codec reads it as inline: a text element, or
+// any element in a list item, which the writer puts on one line.
+function* mdxElementsIn(
+  node: MdxNode,
+  inList = false
+): Generator<{ element: MdxElement; inline: boolean }> {
   if (node.type === 'mdxJsxFlowElement' || node.type === 'mdxJsxTextElement') {
-    yield node;
+    yield {
+      element: node,
+      inline: inList || node.type === 'mdxJsxTextElement',
+    };
   }
   if ('children' in node) {
-    for (const child of node.children) yield* mdxElementsIn(child);
+    const nested = inList || node.type === 'listItem';
+    for (const child of node.children) yield* mdxElementsIn(child, nested);
   }
 }
+
+const holdsContent = (element: MdxElement) =>
+  element.children.some(
+    (child) => child.type !== 'text' || child.value.trim() !== ''
+  );
 
 // Where the fragment a `{…}` value holds starts and ends, when that is all it
 // holds.
@@ -642,27 +683,33 @@ const blank = (text: string) => text.replace(/[^\r\n]/g, ' ');
 
 const NESTING_LIMIT = 8;
 
-// The first rich-text prop, on an element of a template that declares it as
-// rich text, that the codec can't read back: in a block embed, any shape but
-// the writer's; in an inline embed, any filled value; a prop given twice; or
-// fragments nested deeper than any real body. Any other element, attribute or
-// text is left alone. An `Error` when the body doesn't parse.
+// The first part of a known embed that the codec can't read back: content
+// between its tags with no rich-text `children` field to take it; or a
+// rich-text prop that, in a block embed, has any shape but the writer's, in an
+// inline embed is filled at all, is given twice, or nests fragments deeper
+// than any real body. Any other element, attribute or text is left alone. An
+// `Error` when the body doesn't parse.
 const lostPropIn = (
   source: string,
-  names: Map<string, Set<string>>,
+  shapes: Map<string, EmbedShape>,
   shortcodes: readonly Shortcode[],
   depth = 0
-): (LostRichText & { inline: boolean }) | Error | undefined => {
+): LostContent | Error | undefined => {
   const tree = mdxTreeOf(withoutShortcodeTags(source, shortcodes));
   if (tree instanceof Error) return tree;
-  for (const element of mdxElementsIn(tree)) {
+  for (const { element, inline } of mdxElementsIn(tree)) {
     const embed = element.name ?? '';
-    const fields = names.get(embed);
-    if (!fields) continue;
-    const inline = element.type === 'mdxJsxTextElement';
+    const shape = shapes.get(embed);
+    if (!shape) continue;
+    if (!shape.keepsChildren && holdsContent(element)) {
+      return { embed, children: true };
+    }
     const read = new Set<string>();
     for (const attribute of element.attributes) {
-      if (attribute.type !== 'mdxJsxAttribute' || !fields.has(attribute.name)) {
+      if (
+        attribute.type !== 'mdxJsxAttribute' ||
+        !shape.richText.has(attribute.name)
+      ) {
         continue;
       }
       const lost = { embed, field: attribute.name, inline };
@@ -680,7 +727,7 @@ const lostPropIn = (
       if (inline) return lost;
       const body = writerFragmentBody(written);
       if (body === undefined || depth >= NESTING_LIMIT) return lost;
-      const nested = lostPropIn(body, names, [], depth + 1);
+      const nested = lostPropIn(body, shapes, [], depth + 1);
       if (nested) return nested;
     }
   }
@@ -688,22 +735,25 @@ const lostPropIn = (
 };
 
 // The shared codec reads a rich-text prop only from a fragment whose `<>` and
-// `</>` are on their own lines, and loses any other shape. A body that holds an
-// embed with rich text stays raw source when a prop is written another way, or
-// when a prop read back is not a root or fails to read, so Save writes it back
-// unchanged.
+// `</>` are on their own lines, and loses any other shape, and it drops the
+// content between an embed's tags unless a rich-text `children` field takes
+// it. A body stays raw source when an embed holds such content, when a prop is
+// written another way, or when a prop read back is not a root or fails to
+// read, so Save writes it back unchanged.
 const lostRichTextIn = (
   value: RichTextValue,
   node: FieldSchema,
   mdxSource: string | undefined
 ): string | undefined => {
-  if (!holdsRichTextEmbed(value.children, node)) return undefined;
+  if (!holdsEmbed(value.children, node, () => true)) return undefined;
+  const richText = holdsEmbed(value.children, node, hasRichText);
   const lost =
     mdxSource === undefined
       ? undefined
-      : lostPropIn(mdxSource, richTextNamesOf(node), shortcodesOf(node));
-  if (lost instanceof Error) return lost.message;
-  if (lost) return lostRichTextMessage(lost);
+      : lostPropIn(mdxSource, embedShapesOf(node), shortcodesOf(node));
+  if (lost instanceof Error) return richText ? lost.message : undefined;
+  if (lost) return lostContentMessage(lost);
+  if (!richText) return undefined;
   const failed = richTextPropsIn(value.children, node).find(
     ({ value: prop }) =>
       isRichTextRoot(prop)
