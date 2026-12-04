@@ -1385,6 +1385,90 @@ describe('a rich-text field name another element also uses', () => {
   });
 });
 
+describe('the MDX parse that checks rich-text props', () => {
+  const note = {
+    name: 'Note',
+    label: 'Note',
+    key: 'note',
+    match: { start: '{{<', end: '>}}', name: 'Note' },
+    fields: [
+      t.string({ name: 'kind', label: 'Kind' }),
+      t.richText({ name: 'children', label: 'Children' }),
+    ],
+  };
+  const holder = {
+    name: 'Holder',
+    label: 'Holder',
+    key: 'holder',
+    fields: [t.richText({ name: 'content', label: 'Content' })],
+  };
+  const field = t.richText({ name: 'body', templates: [note, holder] });
+  const shortcode =
+    'Hello\n\n{{< Note kind="a" >}}\nbody *text*\n{{< /Note >}}\n';
+
+  it.each([
+    ['an .mdx body', mdxCodec, shortcode],
+    ['an .md body', markdownCodec, shortcode],
+    [
+      'an .md body with an HTML comment',
+      markdownCodec,
+      `<!-- c -->\n\n${shortcode}`,
+    ],
+    [
+      'an .md body with an HTML element',
+      markdownCodec,
+      `<div>x</div>\n\n${shortcode}`,
+    ],
+  ])('opens a shortcode embed in %s as a card', (_case, codec, source) => {
+    const types = codec
+      .parse(source, field)
+      .children.map((child) => child.type);
+    expect(types).not.toContain('invalid_markdown');
+  });
+
+  it('still checks the props beside a shortcode', () => {
+    const source = `${shortcode}\n<Holder content={<p>hi</p>} />\n`;
+    expect(mdxCodec.parse(source, field).children[0]?.type).toBe(
+      'invalid_markdown'
+    );
+  });
+
+  it('keeps the body raw when a rich-text prop is given twice', () => {
+    const source = '<Holder content={<>\n  a\n</>} content={<>\n  b\n</>} />\n';
+    const value = mdxCodec.parse(source, field);
+    expect(value.children[0]?.type).toBe('invalid_markdown');
+    expect(mdxCodec.serialize(value, field)).toBe(source);
+  });
+
+  const nested = (depth: number): string =>
+    depth === 0 ? 'hi' : `<Holder content={<>\n${nested(depth - 1)}\n</>} />`;
+  const nesting = t.richText({
+    name: 'body',
+    templates: [
+      {
+        ...holder,
+        fields: [
+          t.richText({ name: 'content', label: 'C', templates: [holder] }),
+        ],
+      },
+    ],
+  });
+
+  it('opens fragments nested a few deep as a card', () => {
+    const types = mdxCodec
+      .parse(`${nested(8)}\n`, nesting)
+      .children.map((child) => child.type);
+    expect(types).toEqual(['mdxJsxFlowElement']);
+  });
+
+  it('keeps a body nested past any real one raw, without a slow open', () => {
+    const started = performance.now();
+    const value = mdxCodec.parse(`${nested(60)}\n`, nesting);
+    expect(value.children[0]?.type).toBe('invalid_markdown');
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+});
+
 describe('a rich-text field inside an inline embed', () => {
   const NOTE = "Rich text can't be edited in an inline embed";
   const chip = (inline: boolean) =>

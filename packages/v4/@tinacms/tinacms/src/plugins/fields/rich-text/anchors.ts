@@ -375,7 +375,8 @@ export const holdsUnwritableList = (
 export const readKeepingBlocks = (
   source: string,
   read: (options: { forWrite: boolean }) => RichTextValue,
-  node: FieldSchema
+  node: FieldSchema,
+  syntax: 'mdx' | 'markdown'
 ): RichTextValue => {
   const value = readEitherShape(source, read, node);
   if (
@@ -384,7 +385,11 @@ export const readKeepingBlocks = (
   ) {
     return value;
   }
-  const lost = lostRichTextIn(value, node, source);
+  const lost = lostRichTextIn(
+    value,
+    node,
+    syntax === 'mdx' ? source : undefined
+  );
   return lost ? rawBody(source, lost) : value;
 };
 
@@ -571,26 +576,93 @@ const writerFragmentBody = (value: string): string | undefined => {
   return text.slice(opens + 1, closes);
 };
 
+type Shortcode = { start: string; end: string; name: string };
+
+// The `match` delimiters of every template at any depth, which the codec turns
+// into embeds before it parses the body.
+const shortcodesOf = (
+  node: FieldSchema,
+  found: Shortcode[] = [],
+  seen = new Set<TemplateSchema>()
+): Shortcode[] => {
+  for (const template of templatesOf(node)) {
+    if (seen.has(template)) continue;
+    seen.add(template);
+    const match = 'match' in template ? template.match : undefined;
+    if (
+      isRecord(match) &&
+      typeof match.start === 'string' &&
+      typeof match.end === 'string'
+    ) {
+      const name = typeof match.name === 'string' ? match.name : template.name;
+      found.push({ start: match.start, end: match.end, name });
+    }
+    for (const field of template.fields) shortcodesOf(field, found, seen);
+  }
+  return found;
+};
+
+// The source with each shortcode tag blanked, offsets kept, so the MDX parser
+// reads what is between the tags and never the tags themselves.
+const withoutShortcodeTags = (
+  source: string,
+  shortcodes: readonly Shortcode[]
+): string => {
+  let text = source;
+  for (const { start, end, name } of shortcodes) {
+    let close = -1;
+    for (
+      let at = text.indexOf(start);
+      at !== -1;
+      at = text.indexOf(start, at + 1)
+    ) {
+      if (close < at + start.length)
+        close = text.indexOf(end, at + start.length);
+      if (close === -1) break;
+      const tag = text
+        .slice(at + start.length, close)
+        .trim()
+        .replace(/^\//, '')
+        .trimStart();
+      if (!tag.startsWith(name) || /^[\w-]/.test(tag.slice(name.length)))
+        continue;
+      const stop = close + end.length;
+      text = text.slice(0, at) + blank(text.slice(at, stop)) + text.slice(stop);
+    }
+  }
+  return text;
+};
+
+const blank = (text: string) => text.replace(/[^\r\n]/g, ' ');
+
+const NESTING_LIMIT = 8;
+
 // The first rich-text prop, on an element of a template that declares it as
 // rich text, that the codec can't read back: in a block embed, any shape but
-// the writer's; in an inline embed, any filled value. Any other element,
-// attribute or text is left alone. An `Error` when the body doesn't parse.
+// the writer's; in an inline embed, any filled value; a prop given twice; or
+// fragments nested deeper than any real body. Any other element, attribute or
+// text is left alone. An `Error` when the body doesn't parse.
 const lostPropIn = (
   source: string,
-  names: Map<string, Set<string>>
+  names: Map<string, Set<string>>,
+  shortcodes: readonly Shortcode[],
+  depth = 0
 ): (LostRichText & { inline: boolean }) | Error | undefined => {
-  const tree = mdxTreeOf(source);
+  const tree = mdxTreeOf(withoutShortcodeTags(source, shortcodes));
   if (tree instanceof Error) return tree;
   for (const element of mdxElementsIn(tree)) {
     const embed = element.name ?? '';
     const fields = names.get(embed);
     if (!fields) continue;
     const inline = element.type === 'mdxJsxTextElement';
+    const read = new Set<string>();
     for (const attribute of element.attributes) {
       if (attribute.type !== 'mdxJsxAttribute' || !fields.has(attribute.name)) {
         continue;
       }
       const lost = { embed, field: attribute.name, inline };
+      if (read.has(attribute.name)) return lost;
+      read.add(attribute.name);
       const { value } = attribute;
       if (typeof value !== 'object' || value === null) return lost;
       const children = fragmentOf(value.data?.estree);
@@ -598,8 +670,8 @@ const lostPropIn = (
       if (children.every(isBlankText)) continue;
       if (inline) return lost;
       const body = writerFragmentBody(value.value);
-      if (body === undefined) return lost;
-      const nested = lostPropIn(body, names);
+      if (body === undefined || depth >= NESTING_LIMIT) return lost;
+      const nested = lostPropIn(body, names, shortcodes, depth + 1);
       if (nested) return nested;
     }
   }
@@ -614,10 +686,13 @@ const lostPropIn = (
 const lostRichTextIn = (
   value: RichTextValue,
   node: FieldSchema,
-  source: string
+  mdxSource: string | undefined
 ): string | undefined => {
   if (!holdsRichTextEmbed(value.children, node)) return undefined;
-  const lost = lostPropIn(source, richTextNamesOf(node));
+  const lost =
+    mdxSource === undefined
+      ? undefined
+      : lostPropIn(mdxSource, richTextNamesOf(node), shortcodesOf(node));
   if (lost instanceof Error) return lost.message;
   if (lost) return lostRichTextMessage(lost);
   const failed = richTextPropsIn(value.children, node).find(
