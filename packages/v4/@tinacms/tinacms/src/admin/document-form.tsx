@@ -54,6 +54,8 @@ import {
   markKeptAfterSaveOffered,
   retryAfterSave,
   StaleSaveError,
+  type ToastScope,
+  currentToastScope,
   unofferKeptAfterSave,
   useDiscardEdits,
   useFieldRegistry,
@@ -93,7 +95,7 @@ import { OneViewContext } from './one-view';
 const toastOwners = new Map<string, number>();
 const liveRetries = new Map<
   string,
-  (cause: unknown, shownUnder: ScopeTicket) => void
+  (cause: unknown, shownOn: ToastScope) => void
 >();
 // The Save gate of each mounted Save button, newest last. Cmd/Ctrl+S presses the newest.
 // `again` resolves whether a save started.
@@ -361,7 +363,7 @@ function SaveButton() {
   // A failed client `afterSave` retries that step alone; any other failure
   // goes through the Save gate again. A step left on another branch has
   // nothing to retry here, so its toast goes.
-  const retry = useEffectEvent((cause: unknown, shownUnder: ScopeTicket) => {
+  const retry = useEffectEvent((cause: unknown, shownOn: ToastScope) => {
     if (!(cause instanceof AfterSaveHookError)) return run();
     const live = useFormStore.getState();
     if (
@@ -373,7 +375,7 @@ function SaveButton() {
     ) {
       return;
     }
-    const step = retryAfterSave(formId, shownUnder);
+    const step = retryAfterSave(formId, shownOn);
     if (!step) {
       toast.dismiss(failedToastId);
       unofferKeptAfterSave(formId);
@@ -386,8 +388,7 @@ function SaveButton() {
       .finally(release);
   });
   useEffect(() => {
-    const live = (cause: unknown, shownUnder: ScopeTicket) =>
-      retry(cause, shownUnder);
+    const live = (cause: unknown, shownOn: ToastScope) => retry(cause, shownOn);
     liveRetries.set(failedToastId, live);
     return () => {
       if (liveRetries.get(failedToastId) === live) {
@@ -505,6 +506,8 @@ function SaveButton() {
       }
       if (retryableHookFailure(cause)) markKeptAfterSaveOffered(formId);
     }
+    // A Retry runs only the step kept for the branch and user this toast is shown to.
+    const shownOn = currentToastScope();
     if (isBranchGoneError(cause)) goneToasts.add(failedToastId);
     else goneToasts.delete(failedToastId);
     const { title, text, disk, action } = saveFailureWords(
@@ -531,7 +534,7 @@ function SaveButton() {
                 !isBranchGone(useFormStore.getState().saves[formId])
               ) {
                 closeFailureToast();
-              } else if (live) live(cause, shownUnder);
+              } else if (live) live(cause, shownOn);
               else closeFailureToast();
             },
           },

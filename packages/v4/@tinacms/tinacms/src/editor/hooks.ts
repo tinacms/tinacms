@@ -68,7 +68,9 @@ import {
   FormValidationError,
   type SaveSteps,
   StaleSaveError,
+  type ToastScope,
   checkForm,
+  currentToastScope,
   forgetKeptAfterSave,
   hasKeptAfterSave,
   isServerFieldRefusal,
@@ -92,6 +94,8 @@ export {
   retryAfterSave,
   type SaveSteps,
   StaleSaveError,
+  type ToastScope,
+  currentToastScope,
   unofferKeptAfterSave,
 };
 

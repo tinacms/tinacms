@@ -1109,6 +1109,16 @@ describe('save state', () => {
     await screen.findByText(
       'The document was saved. An afterSave hook failed.'
     );
+    const calls = afterSaveCalls;
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() =>
+      expect(
+        screen.queryByText('The document was saved. An afterSave hook failed.')
+      ).toBeNull()
+    );
+    expect(afterSaveCalls).toBe(calls + 1);
+    expect(updates).toHaveLength(1);
+    expect(hasKeptAfterSave(toFormId('content/posts/hello.mdx'))).toBe(false);
     errors.mockRestore();
   });
 
