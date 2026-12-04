@@ -197,28 +197,94 @@ test.describe('with the keyboard up at 390px', () => {
   test('AC21: typing after / lists rows above the keyboard', async ({
     page,
   }) => {
-    await body(page).getByText('Body paragraph 1 keeps').first().click();
-    await page.keyboard.press('End');
-    await page.keyboard.press('Enter');
-    await setKeyboardHeight(page, KEYBOARD_TOP);
-    const slashInput = page.getByRole('combobox', { expanded: true });
-    await page.keyboard.type('/');
-    await expect(slashInput).toBeFocused();
-    await page.keyboard.type('head');
-    const rows = page.getByRole('option');
-    await expect(rows.first()).toBeVisible();
-    await slashInput.evaluate((input) => {
-      input.scrollIntoView({ block: 'center' });
+    const trace: string[] = [];
+    page.on('console', (m) =>
+      trace.push(`console.${m.type()} ${m.text().slice(0, 200)}`)
+    );
+    page.on('pageerror', (e) =>
+      trace.push(`pageerror ${e.message.slice(0, 200)}`)
+    );
+    page.on('framenavigated', (f) => trace.push(`navigated ${f.url()}`));
+    await page.evaluate(() => {
+      const w = window as unknown as { __t: string[] };
+      w.__t = [];
+      const d = (n: EventTarget | null) =>
+        n instanceof Element
+          ? `${n.tagName}${n.getAttribute('role') ? `[${n.getAttribute('role')}]` : ''}${n.closest('[data-slate-editor]') ? '(slate)' : ''}`
+          : String(n);
+      for (const type of [
+        'focusin',
+        'focusout',
+        'keydown',
+        'beforeinput',
+        'input',
+        'selectionchange',
+      ]) {
+        document.addEventListener(
+          type,
+          (e) => {
+            const ev = e as KeyboardEvent & InputEvent;
+            w.__t.push(
+              `${Math.round(performance.now())} ${type} ${d(e.target)} ${ev.key ?? ev.data ?? ''}`
+            );
+          },
+          true
+        );
+      }
+      new MutationObserver(() => {
+        w.__t.push(`${Math.round(performance.now())} editor-mutation`);
+      }).observe(
+        document.querySelector('[data-slate-editor]') ?? document.body,
+        { childList: true, subtree: true, characterData: true }
+      );
     });
-    const lastRow = rows.last();
-    await expect
-      .poll(async () => {
-        const box = await lastRow.boundingBox();
-        return box ? Math.round(box.y + box.height) : Number.NaN;
-      })
-      .toBeLessThanOrEqual(KEYBOARD_TOP);
-    const first = await rows.first().boundingBox();
-    expect(first?.y ?? -1).toBeGreaterThanOrEqual(0);
+    try {
+      await body(page).getByText('Body paragraph 1 keeps').first().click();
+      await page.keyboard.press('End');
+      await page.keyboard.press('Enter');
+      await setKeyboardHeight(page, KEYBOARD_TOP);
+      const slashInput = page.getByRole('combobox', { expanded: true });
+      await page.keyboard.type('/');
+      await expect(slashInput).toBeFocused();
+      await page.keyboard.type('head');
+      const rows = page.getByRole('option');
+      await expect(rows.first()).toBeVisible();
+      await slashInput.evaluate((input) => {
+        input.scrollIntoView({ block: 'center' });
+      });
+      const lastRow = rows.last();
+      await expect
+        .poll(async () => {
+          const box = await lastRow.boundingBox();
+          return box ? Math.round(box.y + box.height) : Number.NaN;
+        })
+        .toBeLessThanOrEqual(KEYBOARD_TOP);
+      const first = await rows.first().boundingBox();
+      expect(first?.y ?? -1).toBeGreaterThanOrEqual(0);
+    } catch (cause) {
+      const events = await page.evaluate(() =>
+        (window as unknown as { __t: string[] }).__t.join('\n')
+      );
+      const state = await page.evaluate(() => {
+        const ed = document.querySelector('[data-slate-editor]');
+        return JSON.stringify({
+          active: document.activeElement?.outerHTML.slice(0, 300),
+          paragraphs: ed
+            ? [...ed.querySelectorAll('[data-slate-node="element"]')]
+                .slice(0, 6)
+                .map((n) => (n.textContent ?? '').slice(0, 60))
+            : null,
+          slashInEditor: ed?.textContent?.includes('/') ?? null,
+          combos: [...document.querySelectorAll('[role=combobox]')].map((c) =>
+            c.getAttribute('aria-expanded')
+          ),
+        });
+      });
+      console.log(
+        `[AC21-trace] state ${state}\n[AC21-trace] page ${trace.join(' | ')}\n[AC21-trace] events\n${events}`
+      );
+      throw cause;
+    }
   });
 
   test('AC21: the code language search lists rows above the keyboard', async ({
