@@ -517,10 +517,11 @@ const outsideCode = (source: string): string => {
 // The one shape the codec reads a rich-text prop from: `<>` ends its line, and
 // `</>` starts its own, then `}`. `<></>` is empty. The writer uses it for a
 // block embed outside a list; in a list item it writes one line, which reopens
-// raw.
-const holdsFragmentAt = (source: string, start: number): boolean => {
-  if (/^<>[ \t]*<\/>[ \t]*\}/.test(source.slice(start))) return true;
-  if (!/^<>[ \t]*\r?\n/.test(source.slice(start))) return false;
+// raw. Returns where the value ends, past its `}`, or `undefined` for another shape.
+const fragmentEndAt = (source: string, start: number): number | undefined => {
+  const empty = /^<>[ \t]*<\/>[ \t]*\}/.exec(source.slice(start));
+  if (empty) return start + empty[0].length;
+  if (!/^<>[ \t]*\r?\n/.test(source.slice(start))) return undefined;
   const tags = /<\/?>/g;
   tags.lastIndex = start + 2;
   let depth = 1;
@@ -531,17 +532,25 @@ const holdsFragmentAt = (source: string, start: number): boolean => {
       source.lastIndexOf('\n', tag.index) + 1,
       tag.index
     );
-    return !line.trim() && /^[ \t]*\}/.test(source.slice(tag.index + 3));
+    const close = /^[ \t]*\}/.exec(source.slice(tag.index + 3));
+    return !line.trim() && close ? tag.index + 3 + close[0].length : undefined;
   }
-  return false;
+  return undefined;
 };
 
 // Where the `{…}` value that opens at `start` ends, past its closing brace.
+// Braces inside a string don't count.
 const braceEnd = (code: string, start: number): number => {
   let depth = 0;
+  let quote: string | undefined;
   for (let at = start; at < code.length; at++) {
-    if (code[at] === '{') depth++;
-    else if (code[at] === '}' && --depth === 0) return at + 1;
+    const char = code[at];
+    if (quote) {
+      if (char === '\\') at++;
+      else if (char === quote) quote = undefined;
+    } else if (char === '"' || char === "'" || char === '`') quote = char;
+    else if (char === '{') depth++;
+    else if (char === '}' && --depth === 0) return at + 1;
   }
   return code.length;
 };
@@ -571,15 +580,13 @@ const misshapenPropIn = (
     ) {
       const [, field, value, spread] = attribute;
       if (!value && !spread) continue;
-      const brace = code.indexOf('{', attribute.index);
-      if (
-        field &&
-        fields.has(field) &&
-        !holdsFragmentAt(code, ATTRIBUTE.lastIndex)
-      ) {
-        return { embed, field };
+      if (field && fields.has(field)) {
+        const end = fragmentEndAt(code, ATTRIBUTE.lastIndex);
+        if (end === undefined) return { embed, field };
+        ATTRIBUTE.lastIndex = end;
+        continue;
       }
-      ATTRIBUTE.lastIndex = braceEnd(code, brace);
+      ATTRIBUTE.lastIndex = braceEnd(code, code.indexOf('{', attribute.index));
     }
   }
   return undefined;

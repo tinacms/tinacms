@@ -1137,6 +1137,14 @@ describe('a rich-text prop that is not a fragment', () => {
       '<Holder title="x"content={<p>hi</p>} />\n',
     ],
     [
+      'a closing brace in a string comes before it',
+      '<Holder title={"}"} content={<>hi</>} />\n',
+    ],
+    [
+      'an opening brace in a string comes before it',
+      "<Holder title={'{'} content={<>hi</>} />\n",
+    ],
+    [
       'stray quotes in its text surround a lost prop',
       '<Holder title="a" content={<>\n  a = "b\n  <Holder content={<p>x</p>} />\n  c = "d\n</>} />\n',
     ],
@@ -1179,6 +1187,10 @@ describe('a rich-text prop that is not a fragment', () => {
     [
       'a CRLF code block mentions the prop',
       '```\r\n<Holder content={x} />\r\n```\r\n\r\n<Holder content={<>\r\n  y\r\n</>} />\r\n',
+    ],
+    [
+      'its text holds an apostrophe',
+      "<Holder content={<>\n  it's here\n</>} title={'a'} />\n",
     ],
     [
       'inline code mentions the prop',
