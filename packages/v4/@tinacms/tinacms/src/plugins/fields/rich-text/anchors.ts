@@ -14,6 +14,7 @@ import {
   withoutCarriedData,
 } from '@tinacms/rich-text';
 import type { FieldTransformContext } from '../../../core/field/contract';
+import type { FieldRegistry } from '../../../core/field/registry';
 import {
   fieldsOf,
   fieldsetOf,
@@ -35,11 +36,24 @@ const isRichTextRoot = (value: unknown): value is RichTextValue =>
 
 const PICTURE_LABEL = 'Picture';
 
-export const PICTURE_FIELDS: FieldSchema[] = [
-  { type: IMAGE_FIELD_TYPE, name: 'url', label: 'Image' },
+const PICTURE_TEXT_FIELDS: FieldSchema[] = [
   { type: STRING_FIELD_TYPE, name: 'caption', label: 'Caption' },
   { type: STRING_FIELD_TYPE, name: 'alt', label: 'Alt' },
 ];
+
+export const PICTURE_FIELDS: FieldSchema[] = [
+  { type: IMAGE_FIELD_TYPE, name: 'url', label: 'Image' },
+  ...PICTURE_TEXT_FIELDS,
+];
+
+// A config with no Media plugin has no image field, so the file is plain text.
+const PLAIN_PICTURE_FIELDS: FieldSchema[] = [
+  { type: STRING_FIELD_TYPE, name: 'url', label: 'Image' },
+  ...PICTURE_TEXT_FIELDS,
+];
+
+export const isPictureFields = (fields: readonly FieldSchema[]): boolean =>
+  fields === PICTURE_FIELDS || fields === PLAIN_PICTURE_FIELDS;
 
 const templatesOf = (node: FieldSchema): TemplateSchema[] =>
   node.templates ?? [];
@@ -129,12 +143,18 @@ const withDisabledLists = (fields: readonly FieldSchema[]): FieldSchema[] =>
 
 const fieldsOfAnchor = (
   node: FieldSchema,
-  anchor: RichTextNode
+  anchor: RichTextNode,
+  registry?: Pick<FieldRegistry, 'get'>
 ): { label: string; fields: FieldSchema[] } | undefined => {
   const kind = anchorKindOf(anchor);
   if (!kind) return undefined;
   if (kind.kind === 'picture') {
-    return { label: PICTURE_LABEL, fields: PICTURE_FIELDS };
+    const hasImageField =
+      registry === undefined || registry.get(IMAGE_FIELD_TYPE) !== undefined;
+    return {
+      label: PICTURE_LABEL,
+      fields: hasImageField ? PICTURE_FIELDS : PLAIN_PICTURE_FIELDS,
+    };
   }
   if (unknownEmbedSourceOf(anchor) !== undefined) return undefined;
   const template = templateNamed(node, kind.template);
@@ -553,11 +573,12 @@ const anchorWithKey = (
 export const resolveAnchor = (
   value: unknown,
   node: FieldSchema,
-  key: string
+  key: string,
+  registry?: Pick<FieldRegistry, 'get'>
 ): { label: string; fields: FieldSchema[]; order: number } | undefined => {
   if (!isRichTextRoot(value)) return undefined;
   const found = anchorWithKey(value, key);
   if (!found) return undefined;
-  const level = fieldsOfAnchor(node, found.anchor);
+  const level = fieldsOfAnchor(node, found.anchor, registry);
   return level ? { ...level, order: found.order } : undefined;
 };

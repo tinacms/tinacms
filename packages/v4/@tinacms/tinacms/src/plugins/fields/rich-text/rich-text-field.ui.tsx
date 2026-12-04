@@ -16,6 +16,7 @@ import {
   useInvalidFieldCounts,
 } from '../../../editor';
 import { FormScopeContext } from '../../../editor/context';
+import { useOptionalMediaSlice } from '../../../editor/hooks';
 import { useMediaPicker, useOwnedPicker } from '../../../editor/media-picker';
 import { useParentLabel } from '../image/image-picker';
 import { liveAnchorKeys, resolveAnchor } from './anchors';
@@ -127,6 +128,7 @@ export function RichTextField() {
     containerRef.current?.querySelector<HTMLElement>('[role="textbox"]');
 
   const picker = useMediaPicker();
+  const media = useOptionalMediaSlice();
   const { owner } = useOwnedPicker();
   const parentLabel = useParentLabel(address);
   const requestImage = useCallback(
@@ -182,7 +184,9 @@ export function RichTextField() {
           reservedKeys,
           openAnchor,
           requestImage:
-            frame.readOnly || frame.disabled ? undefined : requestImage,
+            frame.readOnly || frame.disabled || !media
+              ? undefined
+              : requestImage,
           returnTo,
           PicturePreview,
         }}

@@ -334,21 +334,34 @@ const renderRefetching = (rewrite?: (value: TinaDocument) => TinaDocument) => {
   return writes;
 };
 
-const renderForm = (document: TinaDocument = DOCUMENT) => {
+// What a config without a Media plugin composes to: no image field, no media manager.
+const WITHOUT_MEDIA = [
+  objectFieldPlugin,
+  arrayFieldPlugin,
+  stringFieldPlugin,
+  richTextFieldPlugin,
+  coreValidatorsPlugin,
+  observer,
+];
+
+const renderForm = (
+  document: TinaDocument = DOCUMENT,
+  plugins = [
+    objectFieldPlugin,
+    arrayFieldPlugin,
+    stringFieldPlugin,
+    imageFieldPlugin,
+    richTextFieldPlugin,
+    coreValidatorsPlugin,
+    observer,
+    media,
+  ]
+) => {
   const writes: TinaDocument[] = [];
   render(
     <TinaProvider
       config={asResolvedConfig({
-        plugins: [
-          objectFieldPlugin,
-          arrayFieldPlugin,
-          stringFieldPlugin,
-          imageFieldPlugin,
-          richTextFieldPlugin,
-          coreValidatorsPlugin,
-          observer,
-          media,
-        ],
+        plugins,
         schema: { collections: [collection] },
       })}
     >
@@ -756,6 +769,26 @@ describe('an embed level with compound fields', () => {
     await user.click(within(trail()).getByRole('button', { name: 'Feature' }));
     await user.click(await screen.findByRole('button', { name: 'Open Links' }));
     expect(await heading('Links')).toBeVisible();
+  });
+});
+
+describe('a document with no Media plugin', () => {
+  it('opens a picture with its fields, and Insert › Image is disabled', async () => {
+    const user = userEvent.setup();
+    renderForm(DOCUMENT, WITHOUT_MEDIA);
+    await user.click(
+      await screen.findByRole('button', { name: 'Open body.anchor-1' })
+    );
+    expect(await heading('Picture')).toBeVisible();
+    expect(await screen.findByLabelText(/^Image\b/)).toHaveValue('cat.png');
+    expect(screen.getByLabelText(/^Caption\b/)).toHaveValue('The cat');
+
+    await user.click(within(trail()).getByRole('button', { name: 'Body' }));
+    const inserts = await screen.findAllByRole('button', { name: 'Insert' });
+    await user.click(inserts[inserts.length - 1]);
+    expect(
+      await screen.findByRole('menuitem', { name: 'Image' })
+    ).toHaveAttribute('aria-disabled', 'true');
   });
 });
 

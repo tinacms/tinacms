@@ -154,7 +154,8 @@ export interface FieldDescriptor<TValue = unknown, TStored = unknown> {
   resolveChild?: (
     value: TValue,
     node: FieldSchema,
-    segment: string
+    segment: string,
+    registry?: Pick<FieldRegistry, 'get'>
   ) => ResolvedChild | undefined;
   /** The value the preview reads, when the form value holds more than the document does. */
   toDocumentValue?: (

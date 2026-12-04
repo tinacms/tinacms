@@ -561,7 +561,7 @@ export const fieldsAlong = (
         node && parentPath
           ? registry
               ?.get(node.type)
-              ?.resolveChild?.(valueAt(parentPath), node, segment)
+              ?.resolveChild?.(valueAt(parentPath), node, segment, registry)
           : undefined;
       if (!resolved) break;
       along.push(itemLevel(path, resolved.label, resolved.fields));
@@ -617,7 +617,7 @@ const resolvedKeysOf = (
   const resolveChild = registry.get(owner.type)?.resolveChild;
   if (!resolveChild || typeof value !== 'object' || value === null) return [];
   return Object.keys(value).flatMap((key) => {
-    const child = resolveChild(value, owner, key);
+    const child = resolveChild(value, owner, key, registry);
     return child ? [{ key, order: child.order }] : [];
   });
 };

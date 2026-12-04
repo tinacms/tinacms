@@ -3,7 +3,7 @@ import { EMPTY_RICH_TEXT, type RichTextValue } from './rich-text-codec';
 import { joinAddress, validateFieldTree } from '../../../core/validation';
 import { isRecord } from '../../../utils/is-record';
 import {
-  PICTURE_FIELDS,
+  isPictureFields,
   foldAnchors,
   liveAnchorKeys,
   resolveAnchor,
@@ -55,9 +55,9 @@ export default defineClientPlugin({
       if (!isRichTextValue(value)) return {};
       const errors: Record<string, string[]> = {};
       for (const key of liveAnchorKeys(value)) {
-        const level = resolveAnchor(value, node, key);
+        const level = resolveAnchor(value, node, key, registry);
         const entry = value[key];
-        if (!level || level.fields === PICTURE_FIELDS || !isRecord(entry)) {
+        if (!level || isPictureFields(level.fields) || !isRecord(entry)) {
           continue;
         }
         for (const field of level.fields) {

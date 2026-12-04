@@ -109,7 +109,7 @@ const orderKey = (
       index < 0 && node && parentPath
         ? registry
             ?.get(node.type)
-            ?.resolveChild?.(valueAt(parentPath), node, segment)
+            ?.resolveChild?.(valueAt(parentPath), node, segment, registry)
         : undefined;
     if (resolved) {
       key.push(resolved.order);

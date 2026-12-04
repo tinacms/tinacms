@@ -180,7 +180,7 @@ export const addressesWithValidators = (
     const resolved =
       resolveChild && isRecord(value)
         ? Object.keys(value).flatMap((key) => {
-            const child = resolveChild(value, node, key);
+            const child = resolveChild(value, node, key, registry);
             return child
               ? addressesWithValidators(
                   child.fields,
