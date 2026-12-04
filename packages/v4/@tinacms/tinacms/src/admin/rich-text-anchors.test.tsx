@@ -34,6 +34,7 @@ import { DocumentForm } from './document-form';
 import { FormScopeContext, type FormScope } from '../editor/context';
 import { MISSING_IMAGE_WARNING } from '../plugins/fields/image/image-field.view';
 import { DocumentErrorPane } from './error-summary';
+import { listStoredDraftIds } from '../form/drafts';
 
 const cta = {
   name: 'Cta',
@@ -769,6 +770,148 @@ describe('an embed level with compound fields', () => {
     await user.click(within(trail()).getByRole('button', { name: 'Feature' }));
     await user.click(await screen.findByRole('button', { name: 'Open Links' }));
     expect(await heading('Links')).toBeVisible();
+  });
+});
+
+describe('an embed object level opened and left untouched', () => {
+  const boxed = {
+    name: 'Boxed',
+    label: 'Boxed',
+    key: 'boxed',
+    fields: [
+      t.string({ name: 'title', label: 'Title' }),
+      t.object({
+        name: 'box',
+        label: 'Box',
+        fields: [
+          t.string({ name: 's', label: 'S' }),
+          t.object({
+            name: 'inner',
+            label: 'Inner',
+            fields: [t.string({ name: 'k', label: 'K' })],
+          }),
+          t.array({
+            name: 'notes',
+            label: 'Notes',
+            of: { type: 'rich-text', name: 'note', label: 'Note' },
+          }),
+        ],
+      }),
+    ],
+  };
+  const withBox: CollectionSchema = {
+    name: 'post',
+    label: 'Posts',
+    format: 'mdx',
+    fields: [
+      t.string({ name: 'title', label: 'Title' }),
+      t.richText({
+        name: 'body',
+        label: 'Body',
+        isBody: true,
+        templates: [boxed],
+      }),
+    ],
+  };
+
+  // The content query hands back the saved document, as the admin does.
+  function Saving({
+    writes,
+    children,
+  }: {
+    writes: TinaDocument[];
+    children: ReactNode;
+  }) {
+    const [document, setDocument] = useState<TinaDocument>({
+      title: 'Hi',
+      body: 'First.\n\n<Boxed title="F" />\n',
+    });
+    return (
+      <FormProvider
+        collection={withBox}
+        path={PATH}
+        document={document}
+        onSave={(value) => {
+          writes.push(value);
+          setTimeout(() => setDocument({ ...value }), 0);
+          return { path: PATH, document: value };
+        }}
+      >
+        {children}
+      </FormProvider>
+    );
+  }
+
+  const renderSaving = () => {
+    const writes: TinaDocument[] = [];
+    render(
+      <TinaProvider
+        config={asResolvedConfig({
+          plugins: [
+            objectFieldPlugin,
+            arrayFieldPlugin,
+            stringFieldPlugin,
+            imageFieldPlugin,
+            richTextFieldPlugin,
+            coreValidatorsPlugin,
+            media,
+          ],
+          schema: { collections: [withBox] },
+        })}
+      >
+        <Saving writes={writes}>
+          <LevelHead />
+          <DocumentForm />
+          <Activate address='body.anchor-0' />
+          <Status />
+        </Saving>
+      </TinaProvider>
+    );
+    return writes;
+  };
+
+  const saveFromBody = async (user: ReturnType<typeof userEvent.setup>) => {
+    for (const parent of ['Boxed', 'Body']) {
+      const step = within(trail()).queryByRole('button', { name: parent });
+      if (step) await user.click(step);
+    }
+    expect(await heading('Hi')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: /^Save/ }));
+    await waitFor(() =>
+      expect(screen.getByLabelText('status')).not.toHaveTextContent('dirty')
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getByLabelText('status')).not.toHaveTextContent('dirty');
+    expect(listStoredDraftIds()).toEqual([]);
+  };
+
+  it('writes no empty object, and leaves the form clean with no stored draft after Save', async () => {
+    const user = userEvent.setup();
+    const writes = renderSaving();
+    await user.click(
+      await screen.findByRole('button', { name: 'Open body.anchor-0' })
+    );
+    await user.type(await screen.findByLabelText(/^Title\b/), '!');
+    await user.click(await screen.findByRole('button', { name: 'Open Box' }));
+    expect(await heading('Box')).toBeVisible();
+    await saveFromBody(user);
+    expect(writes.at(-1)?.body).toBe('First.\n\n<Boxed title="F!" />\n');
+  });
+
+  it('writes no empty object for a group opened inside a group that has a typed value', async () => {
+    const user = userEvent.setup();
+    const writes = renderSaving();
+    await user.click(
+      await screen.findByRole('button', { name: 'Open body.anchor-0' })
+    );
+    await user.click(await screen.findByRole('button', { name: 'Open Box' }));
+    await user.type(await screen.findByLabelText(/^S\b/), 'q');
+    await user.click(await screen.findByRole('button', { name: 'Open Inner' }));
+    expect(await heading('Inner')).toBeVisible();
+    await saveFromBody(user);
+    expect(writes.at(-1)?.body).toBe(
+      'First.\n\n<Boxed title="F" box={{ s: "q" }} />\n'
+    );
   });
 });
 

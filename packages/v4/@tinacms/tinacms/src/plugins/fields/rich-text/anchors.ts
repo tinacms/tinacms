@@ -451,13 +451,26 @@ const isUnsetList = (field: FieldSchema, value: unknown): boolean =>
     value === null ||
     (isRichTextList(field) && Array.isArray(value) && value.length === 0));
 
+// Opening a group's level registers its fields, which creates the group with
+// every key `undefined`. A group read from the file never holds `undefined`,
+// so a stored `{}` still writes.
+const isUntouchedGroup = (value: unknown): boolean =>
+  isRecord(value) &&
+  Object.keys(value).length > 0 &&
+  Object.values(value).every(
+    (entry) => entry === undefined || isUntouchedGroup(entry)
+  );
+
 const withoutClearedItemsIn = (node: FieldSchema, item: unknown): unknown => {
   const fields = fieldsetOf(node, item);
   if (!fields || !isRecord(item)) return item;
   const next: Record<string, unknown> = { ...item };
   for (const field of fields) {
     if (!(field.name in item)) continue;
-    if (isUnsetList(field, item[field.name])) {
+    if (
+      isUnsetList(field, item[field.name]) ||
+      isUntouchedGroup(item[field.name])
+    ) {
       delete next[field.name];
     } else {
       next[field.name] = withoutClearedItems(field, item[field.name]);
@@ -483,6 +496,10 @@ const convertLevel = (
     const value =
       direction === 'serialize' ? withoutClearedItems(field, raw) : raw;
     if (value === undefined) continue;
+    if (direction === 'serialize' && isUntouchedGroup(value)) {
+      delete next[field.name];
+      continue;
+    }
     if (value === null && direction === 'serialize') {
       delete next[field.name];
       continue;
