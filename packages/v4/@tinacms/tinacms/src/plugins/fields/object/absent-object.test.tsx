@@ -2,6 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { DocumentForm } from '../../../admin/document-form';
+import { DocumentErrorPane } from '../../../admin/error-summary';
 import { asResolvedConfig } from '../../../config';
 import type { ContentProvider } from '../../../core/content/contract';
 import { toFieldAddress } from '../../../core/field/address';
@@ -12,6 +13,8 @@ import {
   normalizeSubmittedForAdoption,
   reconcileSavedAbsentSentinels,
   reconcileSavedAbsentValues,
+  reconcileSavedDocumentValues,
+  writesForReconciled,
 } from '../../../core/form/absent';
 import { digestDocument, ingestDocument } from '../../../core/form/ingest';
 import type { MediaProvider } from '../../../core/media/contract';
@@ -165,7 +168,10 @@ const renderForm = (
         onSave={options?.onSave}
       >
         {options?.useDocumentForm ? (
-          <DocumentForm />
+          <>
+            <DocumentForm />
+            <DocumentErrorPane />
+          </>
         ) : options?.useSeededFields ? (
           <SeededFields />
         ) : (
@@ -1360,7 +1366,7 @@ describe('AC16: post-save drill-in stability and in-flight edit dirty tracking',
     expect(statusOf('content/pages/ac16-server-mod.mdx')).toBe('clean');
   });
 
-  it('reconciles default-bearing siblings in useFormStore when the form unmounts while save is in flight', async () => {
+  it('reconciles the saved object in useFormStore when the form unmounts while save is in flight', async () => {
     const collection: CollectionSchema = {
       name: 'page',
       label: 'Pages',
@@ -1405,10 +1411,12 @@ describe('AC16: post-save drill-in stability and in-flight edit dirty tracking',
 
     await waitFor(() => {
       const form = useFormStore.getState().forms[toFormId(path)];
+      // The file stated only `title`, so the unstated subfields hold `null`
+      // (AC3: the save adds no keys the file never stated).
       expect(form?.values[toFieldAddress('seo')]).toEqual({
         title: 'Hello',
-        description: '',
-        noIndex: false,
+        description: null,
+        noIndex: null,
       });
       expect(statusOf(path)).toBe('clean');
     });
@@ -2141,5 +2149,352 @@ describe('AC6 (rich text): an adopted server value reaches the Plate editor on t
     expect(
       (screen.getByLabelText(/^Description\b/) as HTMLInputElement).value
     ).toBe('Inflight');
+  });
+});
+
+describe('Round 3: render, stated objects, required recovery, and reorder safety', () => {
+  const itemsCollection = (): CollectionSchema => ({
+    name: 'page',
+    label: 'Pages',
+    format: 'mdx',
+    fields: [
+      t.string({ name: 'title', label: 'Title' }),
+      t.array({
+        name: 'items',
+        label: 'Items',
+        fields: [
+          t.string({ name: 'heading', label: 'Heading' }),
+          t.object({
+            name: 'seo',
+            label: 'SEO',
+            fields: [
+              t.string({ name: 'title', label: 'SEO title' }),
+              t.string({ name: 'description', label: 'SEO description' }),
+              t.boolean({ name: 'featured', label: 'Featured' }),
+            ],
+          }),
+        ],
+      }),
+    ],
+  });
+
+  const twoItems: TinaDocument = {
+    title: 'Two items',
+    items: [
+      { heading: 'First', seo: { title: 'Populated SEO' } },
+      { heading: 'Second' },
+    ],
+  };
+
+  const editedSkeleton = {
+    heading: 'A',
+    seo: {
+      [ABSENT_OBJECT_KEY]: true,
+      title: 'A edit',
+      description: null,
+      featured: null,
+    },
+  };
+  const untouchedSkeleton = {
+    heading: 'B',
+    seo: {
+      [ABSENT_OBJECT_KEY]: true,
+      title: null,
+      description: null,
+      featured: null,
+    },
+  };
+
+  const seoTitleAt = (index: number) =>
+    screen.getAllByLabelText(/^SEO title\b/)[index] as HTMLInputElement;
+
+  it('renders an adopted non-default server value in the list without collapsing the cards (AC6)', async () => {
+    const written: { current: SavedDocument | undefined } = {
+      current: undefined,
+    };
+    const path = 'content/pages/r3-ac6-render.mdx';
+    let finishSave!: () => void;
+    const savedDocs: TinaDocument[] = [];
+    renderForm(itemsCollection(), twoItems, {
+      path,
+      useDocumentForm: true,
+      onSave: async (doc) => {
+        savedDocs.push(doc);
+        await new Promise<void>((resolve) => {
+          finishSave = resolve;
+        });
+        return written.current;
+      },
+    });
+    await openItems();
+
+    await userEvent.type(seoTitleAt(1), 'My edit');
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(finishSave).toBeDefined());
+
+    const description = screen.getAllByLabelText(
+      /^SEO description\b/
+    )[1] as HTMLInputElement;
+    await userEvent.type(description, 'In flight');
+
+    // The save response carries the document as written, with the server's
+    // `featured: true` added to the edited object.
+    const response = structuredClone(savedDocs[0]);
+    const responseItems = response.items ?? [];
+    if (Array.isArray(responseItems) && responseItems[1]) {
+      const seo = responseItems[1].seo ?? (responseItems[1].seo = {});
+      seo.featured = true;
+    }
+    written.current = { document: response };
+    finishSave();
+
+    // The cards stay open and the adopted value renders where the editor is
+    // looking; a whole-list write would re-key the items and close them.
+    await waitFor(() => {
+      const featured = screen.getAllByRole('checkbox', {
+        name: /^Featured\b/,
+      })[1];
+      expect(featured).toHaveAttribute('aria-checked', 'true');
+    });
+    expect(
+      (screen.getAllByLabelText(/^SEO description\b/)[1] as HTMLInputElement)
+        .value
+    ).toBe('In flight');
+    expect(seoTitleAt(1).value).toBe('My edit');
+    expect(statusOf(path)).toBe('dirty');
+  });
+
+  it('keeps a stated {} and a stated default-only object unchanged on a mounted save (AC3)', async () => {
+    const path = 'content/pages/r3-ac3-stated.mdx';
+    const savedDocs: TinaDocument[] = [];
+    renderForm(
+      itemsCollection(),
+      {
+        title: 'Explicit objects',
+        items: [
+          { heading: 'Explicit empty', seo: {} },
+          { heading: 'Default only', seo: { title: '', featured: false } },
+          { heading: 'Absent' },
+        ],
+      },
+      {
+        path,
+        onSave: async (doc) => {
+          savedDocs.push(doc);
+        },
+      }
+    );
+
+    const title = (await screen.findByLabelText(
+      /^Title\b/
+    )) as HTMLInputElement;
+    await userEvent.type(title, '!');
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(savedDocs).toHaveLength(1));
+    expect(savedDocs[0]).toEqual({
+      title: 'Explicit objects!',
+      items: [
+        { heading: 'Explicit empty', seo: {} },
+        { heading: 'Default only', seo: { title: '', featured: false } },
+        { heading: 'Absent' },
+      ],
+    });
+    expect(statusOf(path)).toBe('clean');
+  });
+
+  it('digests a stated {} over default-bearing subfields back to {} (AC3, pure ingest/digest)', async () => {
+    const registry = await resolveFieldPlugins(corePlugins);
+    const fields = [
+      t.object({
+        name: 'seo',
+        label: 'SEO',
+        fields: [
+          t.string({ name: 'title', label: 'Title' }),
+          t.boolean({ name: 'featured', label: 'Featured' }),
+        ],
+      }),
+    ];
+    const ingested = ingestDocument({ seo: {} }, fields, { registry });
+    expect(ingested.seo).toEqual({ title: null, featured: null });
+    expect(digestDocument(ingested, fields, { registry })).toEqual({
+      seo: {},
+    });
+  });
+
+  it('unblocks the Save button once a refused required object is filled (AC4 recovery)', async () => {
+    const collection: CollectionSchema = {
+      name: 'page',
+      label: 'Pages',
+      format: 'mdx',
+      fields: [
+        t.string({ name: 'title', label: 'Title' }),
+        t.array({
+          name: 'items',
+          label: 'Items',
+          fields: [
+            t.string({ name: 'heading', label: 'Heading' }),
+            t.object({
+              name: 'seo',
+              label: 'SEO',
+              validators: [required()],
+              fields: [
+                t.string({
+                  name: 'title',
+                  label: 'SEO title',
+                  validators: [required()],
+                }),
+              ],
+            }),
+          ],
+        }),
+      ],
+    };
+    const savedDocs: TinaDocument[] = [];
+    renderForm(
+      collection,
+      {
+        title: 'Required objects',
+        items: [
+          { heading: 'Filled', seo: { title: 'Present' } },
+          { heading: 'Missing' },
+        ],
+      },
+      {
+        path: 'content/pages/r3-ac4-recovery.mdx',
+        useDocumentForm: true,
+        onSave: async (doc) => {
+          savedDocs.push(doc);
+        },
+      }
+    );
+    await openItems();
+    await chooseAction(1, 'Remove');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByRole('button', { name: 'Resolve 1 error' });
+
+    // Typing the missing subfield clears the object-level error with it:
+    // react-hook-form revalidates the edited field only, so the field's
+    // ancestors join the refresh.
+    await userEvent.type(seoTitleAt(0), 'Now present');
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Save' })).toBeVisible()
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(savedDocs).toHaveLength(1));
+    expect(savedDocs[0]).toEqual({
+      title: 'Required objects',
+      items: [{ heading: 'Missing', seo: { title: 'Now present' } }],
+    });
+  });
+
+  it('returns to clean after a save whose response arrives for a moved-on list (race pin)', async () => {
+    const path = 'content/pages/r3-race-moved-on.mdx';
+    const savedDocs: TinaDocument[] = [];
+    let finishSave!: () => void;
+    renderForm(itemsCollection(), twoItems, {
+      path,
+      useDocumentForm: true,
+      onSave: (doc) => {
+        savedDocs.push(doc);
+        return new Promise<void>((resolve) => {
+          finishSave = resolve;
+        });
+      },
+    });
+    await openItems();
+    await userEvent.type(seoTitleAt(1), 'Shift');
+
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(finishSave).toBeDefined());
+    await chooseAction(1, 'Remove');
+    finishSave();
+
+    await waitFor(() => expect(statusOf(path)).toBe('dirty'));
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(savedDocs).toHaveLength(2));
+    finishSave();
+    await waitFor(() => expect(statusOf(path)).toBe('clean'));
+    expect(savedDocs[1]).toEqual({
+      title: 'Two items',
+      items: [{ heading: 'Second', seo: { title: 'Shift' } }],
+    });
+  });
+
+  it('does not strip sentinels or adopt server values when the list was reordered mid-save', async () => {
+    const registry = await resolveFieldPlugins(corePlugins);
+    // The save persisted A's edited object.
+    const saved = {
+      items: [
+        {
+          heading: 'A',
+          seo: { title: 'A edit', description: null, featured: null },
+        },
+        untouchedSkeleton,
+      ],
+    };
+    // The editor reordered to [B, A] while the save was in flight.
+    const current = { items: [untouchedSkeleton, editedSkeleton] };
+    const submitted = { items: [editedSkeleton, untouchedSkeleton] };
+    expect(
+      reconcileSavedDocumentValues(
+        current,
+        saved,
+        submitted,
+        itemsCollection().fields,
+        registry
+      )
+    ).toEqual(current);
+  });
+
+  it('still strips and adopts when the list kept its order', async () => {
+    const registry = await resolveFieldPlugins(corePlugins);
+    const current = { items: [editedSkeleton, untouchedSkeleton] };
+    const saved = {
+      items: [
+        {
+          heading: 'A',
+          seo: { title: 'A edit', description: null, featured: null },
+        },
+        {
+          heading: 'B',
+          seo: { title: null, description: null, featured: true },
+        },
+      ],
+    };
+    expect(
+      reconcileSavedDocumentValues(
+        current,
+        saved,
+        current,
+        itemsCollection().fields,
+        registry
+      )
+    ).toEqual({
+      items: [
+        {
+          heading: 'A',
+          seo: { title: 'A edit', description: null, featured: null },
+        },
+        {
+          heading: 'B',
+          seo: { title: null, description: null, featured: true },
+        },
+      ],
+    });
+  });
+
+  it('writes a reconcile result at the changed paths only, never at a list address', () => {
+    const current = [untouchedSkeleton];
+    const reconciled = [
+      {
+        heading: 'B',
+        seo: { title: null, description: 'Kept', featured: true },
+      },
+    ];
+    expect(writesForReconciled('items', current, reconciled)).toEqual([
+      { address: 'items.0.seo', value: reconciled[0].seo },
+    ]);
   });
 });

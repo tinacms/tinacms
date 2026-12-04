@@ -28,12 +28,14 @@ import {
   type TinaStoreState,
 } from '../core/plugin';
 import { initializePlugins, validateCapabilityGraph } from '../core/resolve';
-import { customValidatorNamesOf } from '../core/validator/registry';
 import type { CollectionSchema, TinaDocument } from '../core/schema/types';
 import { createScreenRegistry } from '../core/screen/registry';
 import { createGlobalNav } from '../core/slot/global-nav';
 import { addressesWithValidators } from '../core/validation';
-import { createValidatorRegistry } from '../core/validator/registry';
+import {
+  createValidatorRegistry,
+  customValidatorNamesOf,
+} from '../core/validator/registry';
 import type { DraftUserScope, StoredDraft } from '../form/drafts';
 import {
   type FieldErrors,
@@ -50,25 +52,16 @@ import {
   valuesEqual,
 } from '../form/form-store';
 import { MediaPickerHost } from '../plugins/media-manager/media-picker-host';
-import { blockOnFormErrors } from './block-errors';
-import {
-  endServerErrorsIfChanged,
-  forgetServerErrors,
-  heldServerErrors,
-} from './server-errors';
-import { registerFormBindings } from './form-bindings';
-import { checkForm } from './save-pipeline';
-import { UploadFormContext } from './uploads/upload-context';
-import { uploadListOf } from './uploads/upload-list';
 import { SELF_CONTAINED_VALIDATORS } from '../plugins/validators/core-validators.schema';
 import { DEFAULT_RPC_URL } from '../rpc/proxy';
 import { createTinaStore } from '../store/create-store';
+import { blockOnFormErrors } from './block-errors';
 import {
   FormScopeContext,
   type SaveHandler,
+  type StaleDraftActions,
   type TinaRuntime,
   TinaRuntimeContext,
-  type StaleDraftActions,
   type WaitingCause,
 } from './context';
 import {
@@ -76,8 +69,17 @@ import {
   nestFieldErrors,
   toFieldErrorEntry,
 } from './field-errors';
+import { registerFormBindings } from './form-bindings';
 import { useFormViewStore } from './form-view-state';
 import { buildFormResolver } from './resolver';
+import { checkForm } from './save-pipeline';
+import {
+  endServerErrorsIfChanged,
+  forgetServerErrors,
+  heldServerErrors,
+} from './server-errors';
+import { UploadFormContext } from './uploads/upload-context';
+import { uploadListOf } from './uploads/upload-list';
 
 export interface TinaProviderProps {
   config: ResolvedConfig;
@@ -390,11 +392,23 @@ const notifyWatchedFieldChange = (
     { address: toFieldAddress(name), value: get(values, name) },
     { formId, path, collection }
   );
-  const dependents = addressesWithValidators(
+  // react-hook-form refreshes the edited field only, so a rule on one of its
+  // ancestors (a `required` object above the typed subfield) keeps a stale
+  // error until the whole form is checked. The ancestors that carry any
+  // validator join the fields whose rules read a sibling. A list's own
+  // address never joins: react-hook-form coerces a list-address error into
+  // its items, so re-triggering it drops the list's own message.
+  const edited = addressesWithValidators(
     collection.fields,
     values,
     SELF_CONTAINED_VALIDATORS
   );
+  const ancestors = addressesWithValidators(collection.fields, values).filter(
+    (address) =>
+      name.startsWith(`${address}.`) &&
+      !/^\d/.test(name.slice(address.length + 1))
+  );
+  const dependents = [...new Set([...edited, ...ancestors])];
   if (dependents.length > 0) void trigger(dependents);
 };
 

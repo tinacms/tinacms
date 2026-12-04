@@ -1,7 +1,9 @@
 import type { Brand } from './core/brand';
+import { ABSENT_OBJECT_KEY } from './core/form/absent';
 import { invariant } from './core/invariant';
 import type { Capability, PluginManifest } from './core/plugin';
 import { validateCapabilityGraph } from './core/resolve';
+import { TEMPLATE_KEY } from './core/schema/children';
 import type { CollectionSchema } from './core/schema/types';
 import { corePlugins } from './plugins/fields';
 
@@ -86,6 +88,7 @@ const composePlugins = (
 
 interface FieldTree {
   type?: string;
+  name?: string;
   fields?: FieldTree[];
   templates?: { fields?: FieldTree[] }[];
 }
@@ -96,6 +99,33 @@ const fieldTypesIn = (fields: FieldTree[]): string[] =>
     ...fieldTypesIn(field.fields ?? []),
     ...(field.templates ?? []).flatMap((template) =>
       fieldTypesIn(template.fields ?? [])
+    ),
+  ]);
+
+// Internal keys the form machinery owns (ADR-012); a field named like one
+// would be stripped from the form values on save.
+const RESERVED_FIELD_NAMES = [ABSENT_OBJECT_KEY, TEMPLATE_KEY];
+
+const assertReservedNamesUnused = (schema: TinaSchema): void => {
+  for (const collection of schema.collections) {
+    for (const name of reservedNamesIn(collection.fields)) {
+      invariant(
+        false,
+        'field-name-reserved',
+        `The field "${name}" in "${collection.name}" uses a reserved name. Rename the field.`
+      );
+    }
+  }
+};
+
+const reservedNamesIn = (fields: FieldTree[]): string[] =>
+  fields.flatMap((field) => [
+    ...(field.name && RESERVED_FIELD_NAMES.includes(field.name)
+      ? [field.name]
+      : []),
+    ...reservedNamesIn(field.fields ?? []),
+    ...(field.templates ?? []).flatMap((template) =>
+      reservedNamesIn(template.fields ?? [])
     ),
   ]);
 
@@ -143,6 +173,7 @@ export const composeConfig = (
       'provider to `plugins` — `localContentPlugin()` for local development.'
   );
   assertOmittedFieldTypesUnused(config.schema, plugins, omitted);
+  assertReservedNamesUnused(config.schema);
   validateCapabilityGraph(plugins);
   return asResolvedConfig({
     plugins,

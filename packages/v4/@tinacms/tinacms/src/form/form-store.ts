@@ -813,6 +813,9 @@ export const useFormStore = create<FormStore>()(
             return { hovered: address == null ? null : { formId, address } };
           }, DEVTOOLS_ACTION.setHovered),
 
+        // Without `reconcile`, the saved values only strip absent sentinels:
+        // the default has no submitted snapshot, so it adopts nothing (the
+        // save pipeline passes the adopting reconcile).
         markSaved: (formId, savedValues, reconcile) =>
           apply((state) => {
             const scope = state.forms[formId];

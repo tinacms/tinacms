@@ -32,13 +32,21 @@ export default defineClientPlugin({
       return Object.keys(value).length === 0;
     },
     schema: objectSchema,
-    // A stored value that is not an object stays as it is, so a save writes it
-    // back unchanged (ADR-012: never throw on open).
     parse: (stored: unknown, node, context) => {
       const value = stored ?? {};
       if (!isPlainObject(value)) return value;
-      return ingestDocument(value, asObjectFieldSchema(node).fields, context);
+      // Outside a new item's seed (ADR-029), unstated subfields hold `null`,
+      // so the digest writes back only the keys the file stated.
+      return ingestDocument(
+        value,
+        asObjectFieldSchema(node).fields,
+        context,
+        true
+      );
     },
+    // serialize keeps a wrong-shape stored value as it is; the pre-save
+    // schema check then blocks the save until the editor clears the value
+    // (ADR-012: never throw on open).
     serialize: (value: unknown, node, context) => {
       if (!isPlainObject(value)) return value;
       if (isAbsentObject(value)) return undefined;

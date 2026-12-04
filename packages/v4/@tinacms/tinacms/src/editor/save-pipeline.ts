@@ -7,6 +7,7 @@ import {
   normalizeSubmittedForAdoption,
   reconcileSavedAbsentValues,
   reconcileSavedDocumentValues,
+  writesForReconciled,
 } from '../core/form/absent';
 import type { FormHooks } from '../core/form/hooks';
 import { runAfterSave, runBeforeSave } from '../core/form/hooks';
@@ -81,7 +82,9 @@ const adoptSavedValues = (
   }
   // Reconcile absent sentinels and untouched default-bearing siblings in RHF
   // against what `saved` persisted (while `markSaved` reconciles `useFormStore`
-  // directly) without calling `reseedFields()`.
+  // directly) without calling `reseedFields()`. The writes stay at the changed
+  // paths: writing a whole list re-keys its items in react-hook-form, which
+  // collapses every open card.
   for (const address of addresses) {
     if (writtenSet.has(address)) continue;
     const current = open.values[address];
@@ -92,7 +95,11 @@ const adoptSavedValues = (
       fieldByName.get(address),
       registry
     );
-    if (reconciled !== current) setValue(address, reconciled);
+    if (reconciled !== current) {
+      for (const write of writesForReconciled(address, current, reconciled)) {
+        setValue(toFieldAddress(write.address), write.value);
+      }
+    }
   }
   store.markSaved(formId, saved, (current, nextSaved) =>
     reconcileSavedDocumentValues(

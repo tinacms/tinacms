@@ -39,4 +39,7 @@ export const seedItem = (
   fields: FieldSchema[],
   context: FieldTransformContext
 ): TinaDocument =>
-  ingestDocument(storedSeed(defaultItem, fields), fields, context);
+  ingestDocument(storedSeed(defaultItem, fields), fields, {
+    ...context,
+    seeding: true,
+  });

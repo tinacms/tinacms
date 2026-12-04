@@ -2,6 +2,7 @@ import { type FieldAddress, toFieldAddress } from '../field/address';
 import type { FieldTransformContext } from '../field/contract';
 import type { FieldSchema } from '../schema/types';
 import { ABSENT_OBJECT_KEY, isAbsentObject } from './absent';
+import { jsonEqual } from './deep-equal';
 
 // Ignore the absent sentinel on edited (non-absent) objects so first-save
 // adoption does not treat sentinel removal as a server-side change, while
@@ -17,15 +18,8 @@ const stripEditedSentinels = function (
   return value;
 };
 
-export const sameValue = (a: unknown, b: unknown): boolean => {
-  if (Object.is(a, b)) return true;
-  if (typeof a !== 'object' || typeof b !== 'object') return false;
-  if (a === null || b === null) return false;
-  return (
-    JSON.stringify(a, stripEditedSentinels) ===
-    JSON.stringify(b, stripEditedSentinels)
-  );
-};
+export const sameValue = (a: unknown, b: unknown): boolean =>
+  jsonEqual(a, b, stripEditedSentinels);
 
 export type FieldEquality = (
   address: FieldAddress,

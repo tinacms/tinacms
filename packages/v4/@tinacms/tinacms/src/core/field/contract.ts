@@ -29,6 +29,12 @@ export interface FieldMetadata {
 
 export interface FieldTransformContext {
   documentPath?: string;
+  /**
+   * This ingestion seeds a new item (ADR-029): a descriptor `defaultValue`
+   * fills a field the seed does not state, including inside objects. A
+   * loaded document never sets it, so its unstated subfields hold `null`.
+   */
+  seeding?: true;
   // A compound field reads this to parse, serialize, and validate its item
   // fields.
   registry: FieldRegistry;
@@ -118,7 +124,10 @@ export interface FieldDescriptor<TValue = unknown, TStored = unknown> {
   /**
    * Form value for an absent stored field (`stored === undefined`). Takes
    * precedence over `defaultValue` and `null` during ingestion so a compound
-   * field can populate nested paths without seeding defaults on save.
+   * field can populate nested paths without seeding defaults on save. A
+   * compound skeleton must carry `__tina_absent__: true` (`core/form/absent.ts`):
+   * the digest, the live preview and the post-save reconcile all recognize the
+   * skeleton by that key.
    */
   absentValue?: (node: FieldSchema, context: FieldTransformContext) => TValue;
   metadata?: FieldMetadata;

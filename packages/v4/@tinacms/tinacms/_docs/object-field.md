@@ -89,7 +89,9 @@ defineClientPlugin({
 ## Validation
 
 `objectSchema(node)` checks the value's own shape only — it must be an object.
-`required` adds a floor: the object must hold at least one key.
+`required` adds a floor: the object must hold at least one key. A value that
+is not an object satisfies `required`, whatever it holds, because the object's
+`isEmpty` answers `false` for any non-object value.
 
 | Config | Rule | Message |
 |---|---|---|

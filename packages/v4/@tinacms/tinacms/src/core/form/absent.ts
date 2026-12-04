@@ -2,6 +2,7 @@ import { isRecord } from '../../utils/is-record';
 import type { FieldRegistry } from '../field/registry';
 import { fieldsetOf, scalarItemOf, TEMPLATE_KEY } from '../schema/children';
 import type { FieldSchema, TinaDocument } from '../schema/types';
+import { jsonEqual } from './deep-equal';
 
 /**
  * Reserved internal key (alongside `_template`) marking a form-state skeleton
@@ -43,12 +44,7 @@ interface ReconcileOptions {
   adoptUntouchedSiblings?: boolean;
 }
 
-const sameDefaultValue = (a: unknown, b: unknown): boolean => {
-  if (Object.is(a, b)) return true;
-  if (typeof a !== 'object' || typeof b !== 'object') return false;
-  if (a === null || b === null) return false;
-  return JSON.stringify(a) === JSON.stringify(b);
-};
+const sameDefaultValue = (a: unknown, b: unknown): boolean => jsonEqual(a, b);
 
 const hasTemplateMismatch = (
   current: Record<string, unknown>,
@@ -56,6 +52,26 @@ const hasTemplateMismatch = (
 ): boolean =>
   (TEMPLATE_KEY in current || TEMPLATE_KEY in saved) &&
   current[TEMPLATE_KEY] !== saved[TEMPLATE_KEY];
+
+const sameItem = (a: unknown, b: unknown): boolean => jsonEqual(a, b);
+
+// The editor can reorder a list while a save is in flight. Positions then pair
+// nothing: `current[i]` is a different item than `submitted[i]`, and pairing
+// it with `saved[i]` would strip another item's sentinel or adopt another
+// item's server value. A pure reorder keeps every item's content, so when the
+// same items sit in a different order the reconcile leaves the list to the
+// next save.
+const reorderedSinceSubmit = (
+  current: unknown[],
+  submitted: unknown[]
+): boolean => {
+  if (current.every((item, index) => sameItem(item, submitted[index]))) {
+    return false;
+  }
+  return current.every((item) =>
+    submitted.some((entry) => sameItem(item, entry))
+  );
+};
 
 const reconcileRecord = (
   current: unknown,
@@ -82,9 +98,14 @@ const reconcileRecord = (
     submitted[ABSENT_OBJECT_KEY] === true &&
     (!options.onlyEditedAbsent || !isAbsentObject(submitted));
 
-  const fieldByName = fields
-    ? new Map(fields.map((field) => [field.name, field]))
-    : undefined;
+  let byName: Map<string, FieldSchema> | undefined;
+  const fieldByName = (name: string): FieldSchema | undefined => {
+    if (!fields) return undefined;
+    if (byName === undefined) {
+      byName = new Map(fields.map((field) => [field.name, field]));
+    }
+    return byName.get(name);
+  };
 
   let changed = false;
   const out: Record<string, unknown> = {};
@@ -93,7 +114,7 @@ const reconcileRecord = (
       changed = true;
       continue;
     }
-    const subfield = fieldByName?.get(key);
+    const subfield = fieldByName(key);
     if (
       wasAbsentInSubmitted &&
       entry === null &&
@@ -145,6 +166,9 @@ const reconcileNode = (
       Array.isArray(submitted) && submitted.length === saved.length
         ? submitted
         : undefined;
+    if (submittedArr && reorderedSinceSubmit(current, submittedArr)) {
+      return current;
+    }
     let changed = false;
     const next = current.map((entry, index) => {
       const savedEntry = saved[index];
@@ -238,3 +262,58 @@ export const reconcileSavedDocumentValues = <T extends Record<string, unknown>>(
   reconcileRecord(current, saved, submitted, fields, registry, {
     adoptUntouchedSiblings: true,
   }) as T;
+
+export interface ReconciledWrite {
+  readonly address: string;
+  readonly value: unknown;
+}
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  isRecord(value) && !(value instanceof Date);
+
+/**
+ * The smallest writes that turn `current` into `next` after a reconcile. A
+ * list's items re-key in react-hook-form when its whole value is written
+ * (`useFieldArray`), which collapses every open card, so records and
+ * same-length lists are walked to the paths that changed; only a list whose
+ * length changed is written whole.
+ */
+export const writesForReconciled = (
+  address: string,
+  current: unknown,
+  next: unknown
+): ReconciledWrite[] => {
+  const writes: ReconciledWrite[] = [];
+  collectWrites(current, next, address, writes);
+  return writes;
+};
+
+const collectWrites = (
+  current: unknown,
+  next: unknown,
+  address: string,
+  writes: ReconciledWrite[]
+): void => {
+  if (Object.is(current, next)) return;
+  if (isPlainRecord(current) && isPlainRecord(next)) {
+    if (Object.keys(current).some((key) => !(key in next))) {
+      writes.push({ address, value: next });
+      return;
+    }
+    for (const key of Object.keys(next)) {
+      collectWrites(current[key], next[key], `${address}.${key}`, writes);
+    }
+    return;
+  }
+  if (Array.isArray(current) && Array.isArray(next)) {
+    if (current.length !== next.length) {
+      writes.push({ address, value: next });
+      return;
+    }
+    next.forEach((entry, index) =>
+      collectWrites(current[index], entry, `${address}.${index}`, writes)
+    );
+    return;
+  }
+  writes.push({ address, value: next });
+};

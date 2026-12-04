@@ -1,10 +1,32 @@
-import type { FieldTransformContext } from '../field/contract';
+import type { FieldDescriptor, FieldTransformContext } from '../field/contract';
 import type { FieldSchema, TinaDocument } from '../schema/types';
+
+/**
+ * The value a field holds when the file does not state it. `absentValue` wins
+ * when the descriptor declares one — including when it returns `null`. Outside
+ * a new item's seed (ADR-029), an unstated field holds `null`, never the
+ * descriptor default, so a save writes back only the keys the file stated.
+ */
+const absentFieldValue = (
+  node: FieldSchema,
+  descriptor: FieldDescriptor | undefined,
+  context: FieldTransformContext,
+  holdAbsentAsNull: boolean
+): unknown => {
+  if (descriptor?.absentValue !== undefined) {
+    const absent = descriptor.absentValue(node, context);
+    if (absent !== undefined) return absent;
+  }
+  return holdAbsentAsNull && context.seeding !== true
+    ? null
+    : (descriptor?.defaultValue ?? null);
+};
 
 export const ingestDocument = (
   storedDocument: TinaDocument | undefined,
   fields: FieldSchema[],
-  context: FieldTransformContext
+  context: FieldTransformContext,
+  holdAbsentAsNull = false
 ): TinaDocument => {
   const { registry } = context;
   const values: TinaDocument = {};
@@ -12,10 +34,12 @@ export const ingestDocument = (
     const descriptor = registry.get(node.type);
     const stored = storedDocument?.[node.name];
     if (stored === undefined) {
-      values[node.name] =
-        descriptor?.absentValue?.(node, context) ??
-        descriptor?.defaultValue ??
-        null;
+      values[node.name] = absentFieldValue(
+        node,
+        descriptor,
+        context,
+        holdAbsentAsNull
+      );
       continue;
     }
     const parsed = descriptor?.parse
