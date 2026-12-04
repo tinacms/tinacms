@@ -49,6 +49,7 @@ import {
 import { exactTimeOf, relativeTimeOf } from '../../plugins/home/recent-rows';
 import { useTinaSchema } from '../hooks';
 import { formatAdminRoute } from '../routing';
+import { markJustCreated } from '../created-document';
 import { useAdminRoute } from '../use-admin-route';
 import {
   DeleteDocumentDialog,
@@ -758,12 +759,12 @@ function CollectionTableBody({
   }
 
   const viewCount = counts[view];
+  const where = folder === '' ? label : (folder.split('/').at(-1) ?? folder);
   const emptyText = (() => {
     if (error instanceof ContentError) return error.message;
     if (error) return GENERIC_FAILURE;
     if (filterText !== '') return `No documents match “${filterText}”.`;
     if (view !== 'all') return `No ${view} documents on this page.`;
-    const where = folder === '' ? label : (folder.split('/').at(-1) ?? folder);
     return `No documents in ${where} yet.`;
   })();
 
@@ -844,16 +845,25 @@ function CollectionTableBody({
               ref={newButton}
               variant='primary'
               icon='plus'
+              iconEnd='chevron-down'
               full={tier === 'phone'}
             />
           }
         >
           New
         </DropdownMenuTrigger>
-        <DropdownMenuContent align='end' aria-label='New'>
+        <DropdownMenuContent
+          align={tier === 'phone' ? 'start' : 'end'}
+          aria-label='New'
+          className={
+            tier === 'phone' ? 'w-(--anchor-width) min-w-0' : undefined
+          }
+        >
           {caps.canCreateDocument ? (
             <DropdownMenuItem
               icon='doc-new'
+              className='min-h-8'
+              hint={`in ${where}`}
               onClick={() => open({ kind: 'new-document', from: 'menu' })}
             >
               Document
@@ -862,6 +872,8 @@ function CollectionTableBody({
           {caps.canCreateFolder ? (
             <DropdownMenuItem
               icon='folder'
+              className='min-h-8'
+              hint={`in ${where}`}
               onClick={() => open({ kind: 'new-folder' })}
             >
               Folder
@@ -962,37 +974,45 @@ function CollectionTableBody({
       );
     }
     if (pending.kind === 'new-document') {
-      const where =
-        folder === '' ? label : (folder.split('/').at(-1) ?? folder);
       const extension = collectionSchema
         ? extensionOfNewDocument(collectionSchema)
         : '';
       const directory = collectionSchema
         ? directoryOf(collectionSchema, folder)
         : folder;
+      const templateList = collectionSchema?.templates;
+      const onlyTemplate =
+        templateList?.length === 1 ? templateList[0]?.name : undefined;
+      const choices =
+        templateList && templateList.length > 1
+          ? templateList.map((template) => ({
+              name: template.name,
+              label: template.label ?? template.name,
+            }))
+          : undefined;
       return (
         <NameDialog
           open={isOpen}
           title={`New document in ${where}`}
-          description="The file name is part of the document's address."
+          description='The file name is part of the page’s address.'
           label='File name'
+          labelHidden={choices === undefined}
+          emptyMessage='Enter a file name.'
           confirmLabel='Create document'
           initialName=''
           extension={extension}
-          templates={collectionSchema?.templates?.map((template) => ({
-            name: template.name,
-            label: template.label ?? template.name,
-          }))}
+          templates={choices}
           onSubmit={async (name, template) => {
             const path = [directory, `${name}${extension}`]
               .filter((part) => part !== '')
               .join('/');
-            await actions.createDocument(path, template);
+            await actions.createDocument(path, template ?? onlyTemplate);
             if (dismissedOpenings.current.has(id)) {
               readFormStore().discardStoredDraft(toFormId(path));
               return;
             }
             created.current = true;
+            markJustCreated(toFormId(path));
             openDocument(path);
           }}
           onClose={() => close(id)}
@@ -1180,6 +1200,7 @@ function CollectionTableBody({
                         : rows.map(wide ? wideRow : listRow)
                   }
                   emptyText={emptyText}
+                  headerWhenEmpty={wide}
                   emptyActionLabel={emptyAction?.label}
                   onEmptyAction={emptyAction?.run}
                   filter={filterControls}

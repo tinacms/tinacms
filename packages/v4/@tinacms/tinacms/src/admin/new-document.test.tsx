@@ -43,7 +43,8 @@ const documentStatus = (): HTMLElement => {
     .find(
       (element) =>
         !element.hasAttribute('data-upload-status') &&
-        !element.hasAttribute('data-save-all-status')
+        !element.hasAttribute('data-save-all-status') &&
+        !element.hasAttribute('data-created-status')
     );
   if (!status) throw new Error('The document status is not on screen.');
   return status;

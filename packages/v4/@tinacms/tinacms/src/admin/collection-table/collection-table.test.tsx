@@ -956,9 +956,9 @@ describe('row actions', () => {
     await rowNamed('Beta');
     await user.click(screen.getByRole('button', { name: 'New' }));
     expect(
-      await screen.findByRole('menuitem', { name: 'Document' })
+      await screen.findByRole('menuitem', { name: /^Document/ })
     ).not.toHaveAttribute('aria-describedby');
-    await user.click(screen.getByRole('menuitem', { name: 'Folder' }));
+    await user.click(screen.getByRole('menuitem', { name: /^Folder/ }));
     const dialog = await screen.findByRole('dialog', { name: 'New folder' });
     await user.type(
       within(dialog).getByRole('textbox', { name: 'Folder name' }),
@@ -979,6 +979,48 @@ describe('row actions', () => {
       screen.queryByRole('button', { name: 'Actions for Beta' })
     ).toBeNull();
     expect(screen.queryByRole('button', { name: 'New' })).toBeNull();
+  });
+});
+
+describe('the empty level', () => {
+  it('keeps the column headers on desktop and drops them on a tablet and a phone', async () => {
+    world.summaries = [];
+    setWidth(1440);
+    const { unmount } = renderTable();
+    await screen.findByText('No documents in Posts yet.');
+    expect(screen.getAllByRole('columnheader').length).toBeGreaterThan(0);
+    unmount();
+
+    for (const width of [768, 390]) {
+      setWidth(width);
+      const view = renderTable();
+      await screen.findByText('No documents in Posts yet.');
+      expect(screen.queryByRole('columnheader')).toBeNull();
+      view.unmount();
+    }
+  });
+
+  it('keeps the header row on a narrow table that has rows', async () => {
+    setWidth(768);
+    renderTable();
+    await rowNamed('Beta');
+    expect(screen.getByRole('columnheader', { name: /Title/ })).toBeVisible();
+  });
+});
+
+describe('the New menu', () => {
+  it('shows a chevron on the button and "in <where>" after each item', async () => {
+    const user = userEvent.setup();
+    renderTable('guides');
+    await screen.findByRole('button', { name: 'Intro' });
+    const newButton = screen.getByRole('button', { name: 'New' });
+    expect(newButton.querySelectorAll('svg')).toHaveLength(2);
+    await user.click(newButton);
+    const items = await screen.findAllByRole('menuitem');
+    expect(items.map((item) => item.textContent)).toEqual([
+      'Documentin guides',
+      'Folderin guides',
+    ]);
   });
 });
 

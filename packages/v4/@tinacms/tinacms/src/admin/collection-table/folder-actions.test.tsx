@@ -221,10 +221,14 @@ const openMenu = async (user: User, name: string) => {
 };
 
 const pick = async (user: User, item: string) =>
-  user.click(await screen.findByRole('menuitem', { name: item }));
+  user.click(
+    await screen.findByRole('menuitem', { name: new RegExp(`^${item}`) })
+  );
 
 const menuItems = () =>
-  screen.getAllByRole('menuitem').map((item) => item.textContent);
+  screen
+    .getAllByRole('menuitem')
+    .map((item) => item.querySelector('span')?.textContent);
 
 const openNewMenu = async (user: User) => {
   await screen.findByRole('button', { name: 'Beta' });
@@ -525,7 +529,7 @@ describe('the keyboard', () => {
     const user = userEvent.setup();
     renderTable();
     await openNewMenu(user);
-    await user.click(screen.getByRole('menuitem', { name: 'Document' }));
+    await user.click(screen.getByRole('menuitem', { name: /^Document/ }));
     const dialog = await screen.findByRole('dialog', {
       name: 'New document in Posts',
     });
@@ -556,7 +560,9 @@ describe('the keyboard', () => {
     renderTable({ folder: 'guides' });
     await screen.findByRole('button', { name: 'Intro' });
     await user.click(screen.getByRole('button', { name: 'New' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Document' }));
+    await user.click(
+      await screen.findByRole('menuitem', { name: /^Document/ })
+    );
     const dialog = await screen.findByRole('dialog', {
       name: 'New document in guides',
     });
@@ -577,7 +583,7 @@ describe('the keyboard', () => {
       const user = userEvent.setup();
       renderTable();
       await openNewMenu(user);
-      await user.click(screen.getByRole('menuitem', { name: 'Document' }));
+      await user.click(screen.getByRole('menuitem', { name: /^Document/ }));
       const dialog = await screen.findByRole('dialog');
       await fillAndCreate(user, dialog, name);
       expect(await within(dialog).findByRole('alert')).toHaveTextContent(
@@ -597,7 +603,7 @@ describe('the keyboard', () => {
       .storeNewDocumentDraft(toFormId(`${ROOT}/held.md`), {});
     renderTable();
     await openNewMenu(user);
-    await user.click(screen.getByRole('menuitem', { name: 'Document' }));
+    await user.click(screen.getByRole('menuitem', { name: /^Document/ }));
     const dialog = await screen.findByRole('dialog');
     for (const taken of ['alpha', 'held']) {
       await fillAndCreate(user, dialog, taken);
@@ -618,7 +624,7 @@ describe('the keyboard', () => {
     world.getFails = new ContentError('network');
     renderTable();
     await openNewMenu(user);
-    await user.click(screen.getByRole('menuitem', { name: 'Document' }));
+    await user.click(screen.getByRole('menuitem', { name: /^Document/ }));
     const dialog = await screen.findByRole('dialog');
     await fillAndCreate(user, dialog, 'fresh');
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(
@@ -638,7 +644,7 @@ describe('the keyboard', () => {
     });
     renderTable();
     await openNewMenu(user);
-    await user.click(screen.getByRole('menuitem', { name: 'Document' }));
+    await user.click(screen.getByRole('menuitem', { name: /^Document/ }));
     const dialog = await screen.findByRole('dialog');
     const box = within(dialog).getByRole('textbox', { name: 'File name' });
     await user.type(box, 'alpha');
@@ -660,14 +666,14 @@ describe('the keyboard', () => {
     const user = userEvent.setup();
     renderTable();
     await openNewMenu(user);
-    await user.click(screen.getByRole('menuitem', { name: 'Document' }));
+    await user.click(screen.getByRole('menuitem', { name: /^Document/ }));
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'New' })).toHaveFocus()
     );
     await openNewMenu(user);
-    await user.click(screen.getByRole('menuitem', { name: 'Document' }));
+    await user.click(screen.getByRole('menuitem', { name: /^Document/ }));
     await screen.findByRole('dialog');
     await user.keyboard('{Escape}');
     await waitFor(() =>
@@ -766,7 +772,7 @@ describe('allowedActions in the menus', () => {
     });
     await screen.findByRole('button', { name: 'Intro' });
     await user.click(screen.getByRole('button', { name: 'New' }));
-    await screen.findByRole('menuitem', { name: 'Document' });
+    await screen.findByRole('menuitem', { name: /^Document/ });
     expect(menuItems()).toEqual(['Document']);
   });
 });
@@ -957,7 +963,7 @@ describe('rename refusals from unsaved edits', () => {
       'Save or discard your unsaved edits to these documents first:'
     );
     expect(
-      within(alert).getByRole('link', { name: 'Edited one' })
+      within(dialog).getByRole('link', { name: 'Edited one' })
     ).toHaveAttribute(
       'href',
       `#/collections/post/${encodeURIComponent(`${ROOT}/other/one.md`)}`
@@ -984,8 +990,8 @@ describe('rename refusals from unsaved edits', () => {
     const dialog = await renameDialogFor(user, 'Alpha');
     await submitRename(user, dialog, 'File name', 'alpha-2');
     const alert = await within(dialog).findByRole('alert');
-    expect(within(alert).getAllByRole('link')).toHaveLength(10);
-    expect(alert).toHaveTextContent('and 2 more');
+    expect(within(dialog).getAllByRole('link')).toHaveLength(10);
+    expect(dialog).toHaveTextContent('and 2 more');
   });
 
   it('shows a forbidden refusal in the Rename dialog', async () => {

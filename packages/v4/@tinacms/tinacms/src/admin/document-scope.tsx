@@ -9,6 +9,8 @@ import {
 } from 'react';
 import type { DocumentEntry } from '../core/content/contract';
 import { fieldEqualityFor } from '../core/form/compare';
+import { toFieldAddress } from '../core/field/address';
+import { nameOf } from '../core/content/names';
 import { documentShapeOf, TEMPLATE_KEY } from '../core/schema/children';
 import type { CollectionSchema, TinaDocument } from '../core/schema/types';
 import { useDocument, useSaveDocument } from '../editor/content-queries';
@@ -16,6 +18,7 @@ import { TinaRuntimeContext } from '../editor/context';
 import { useContentSlice } from '../editor/hooks';
 import { FormProvider } from '../editor/provider';
 import { readDraft } from '../form/drafts';
+import { isJustCreated, takeJustCreated } from './created-document';
 import {
   formStatus,
   readFormStore,
@@ -186,6 +189,33 @@ export function DocumentScope({
     return latestSave({ ...target, value });
   }).current;
 
+  const opensNewDocument = holdsNewDocument && seededPath === path;
+  const hasNotice = notice !== null;
+  const formShows = Boolean(shape) && !hasNotice && opensNewDocument;
+  const [announcement, setAnnouncement] = useState('');
+  useEffect(() => {
+    if (!(collection && path) || isLoading) return;
+    const formId = toFormId(path);
+    if (!isJustCreated(formId)) return;
+    const waitingForSeed = isNew && !hasNotice && !formShows;
+    if (waitingForSeed) return;
+    takeJustCreated(formId);
+    const first = formShows ? shape?.fields[0] : undefined;
+    if (first && shape) {
+      useFormStore.getState().setActive(formId, toFieldAddress(first.name));
+      setAnnouncement(`Created “${nameOf(path)}”.`);
+    }
+    requestAnimationFrame(() => {
+      const root = document.querySelector(`[data-form-id="${formId}"]`);
+      if (first && root?.contains(document.activeElement)) return;
+      const heading = document.querySelector<HTMLElement>(
+        '[data-form-part="head"] h2'
+      );
+      heading?.setAttribute('tabindex', '-1');
+      heading?.focus();
+    });
+  }, [collection, path, isLoading, isNew, hasNotice, formShows, shape]);
+
   if (!(collection && path)) return children;
 
   if (notice) {
@@ -194,7 +224,6 @@ export function DocumentScope({
     );
   }
 
-  const opensNewDocument = holdsNewDocument && seededPath === path;
   if (!shape || (!entry && !opensNewDocument)) return children;
 
   return (
@@ -205,6 +234,9 @@ export function DocumentScope({
       onSave={save}
       onDiscardNew={isNew ? onDiscardNew : undefined}
     >
+      <p role='status' data-created-status='' className='sr-only'>
+        {announcement}
+      </p>
       {children}
     </FormProvider>
   );

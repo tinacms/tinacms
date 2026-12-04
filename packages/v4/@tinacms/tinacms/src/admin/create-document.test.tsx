@@ -21,6 +21,7 @@ import type { ContentProvider, DocumentEntry } from '../core/content/contract';
 import { definePlugin } from '../core/plugin';
 import { readDraft } from '../form/drafts';
 import { toFormId, useFormStore } from '../form/form-store';
+import { markJustCreated } from './created-document';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import coreValidatorsPlugin from '../plugins/validators/core-validators.plugin';
 import { connectionOf } from '../test/connection';
@@ -83,6 +84,19 @@ const config = asResolvedConfig({
         ],
       },
       {
+        name: 'note',
+        label: 'Notes',
+        path: 'content/notes',
+        format: 'mdx',
+        templates: [
+          {
+            name: 'only',
+            label: 'Only',
+            fields: [{ name: 'summary', label: 'Summary', type: 'string' }],
+          },
+        ],
+      },
+      {
         name: 'page',
         label: 'Pages',
         path: 'content/pages',
@@ -122,7 +136,8 @@ const documentStatus = (): HTMLElement => {
     .find(
       (element) =>
         !element.hasAttribute('data-upload-status') &&
-        !element.hasAttribute('data-save-all-status')
+        !element.hasAttribute('data-save-all-status') &&
+        !element.hasAttribute('data-created-status')
     );
   if (!status) throw new Error('The document status is not on screen.');
   return status;
@@ -165,7 +180,7 @@ const spyOnDiscard = () =>
 
 const startDialog = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.click(await screen.findByRole('button', { name: 'New' }));
-  await user.click(await screen.findByRole('menuitem', { name: 'Document' }));
+  await user.click(await screen.findByRole('menuitem', { name: /^Document/ }));
   return screen.findByRole('dialog', { name: /^New document in/ });
 };
 
@@ -209,7 +224,7 @@ describe('New document in a collection with fields', () => {
       within(dialog).getByRole('button', { name: 'Create document' })
     );
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(
-      'Enter a name.'
+      'Enter a file name.'
     );
     const box = within(dialog).getByRole('textbox', { name: 'File name' });
     await user.type(box, 'taken');
@@ -520,7 +535,7 @@ describe('New document in a collection with templates', () => {
     const alerts = await within(dialog).findAllByRole('alert');
     expect(alerts.map((alert) => alert.textContent)).toEqual([
       'Choose a template.',
-      'Enter a name.',
+      'Enter a file name.',
     ]);
     expect(select).toHaveAttribute('aria-invalid', 'true');
     await pickTemplate(user, dialog, 'Article');
@@ -731,5 +746,160 @@ describe('a document of a collection with templates', () => {
     );
     await waitFor(() => expect(readDraft(id)).toBeUndefined());
     expect(files.size).toBe(0);
+  });
+});
+
+describe('the New document dialog, as the prototype draws it', () => {
+  it('names the box without a visible label, keeps the description under the title and closes with the ×', async () => {
+    const user = userEvent.setup();
+    renderAdmin('#/collections/post?max');
+    const dialog = await startDialog(user);
+    expect(
+      within(dialog).getByText('The file name is part of the page’s address.')
+    ).toHaveAttribute('data-slot', 'dialog-description');
+    expect(within(dialog).queryByText('File name')).toBeNull();
+    await user.click(within(dialog).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByRole('button', { name: 'New' })).toHaveFocus();
+  });
+
+  it('returns focus to the empty-level action when the × closes the dialog opened from it', async () => {
+    const user = userEvent.setup();
+    renderAdmin('#/collections/post?max');
+    await screen.findByText(/No documents in Posts yet\./);
+    await user.click(screen.getByRole('button', { name: 'New document' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByRole('button', { name: 'New document' })).toHaveFocus();
+  });
+
+  it('puts the description under "File name" as help when a Template select shows', async () => {
+    const user = userEvent.setup();
+    renderAdmin('#/collections/page?max');
+    const dialog = await startDialog(user);
+    expect(
+      within(dialog).getByRole('textbox', { name: 'File name' })
+    ).toBeVisible();
+    expect(within(dialog).getByText('File name')).toBeVisible();
+    expect(
+      within(dialog).getByText('The file name is part of the page’s address.')
+    ).toHaveAttribute('data-slot', 'field-help');
+  });
+
+  it('announces a refusal again on every failed press, as a message the box points at', async () => {
+    const user = userEvent.setup();
+    renderAdmin('#/collections/post?max');
+    const dialog = await startDialog(user);
+    const press = () =>
+      user.click(
+        within(dialog).getByRole('button', { name: 'Create document' })
+      );
+    await press();
+    const first = await within(dialog).findByRole('alert');
+    expect(first).toHaveTextContent('Enter a file name.');
+    expect(first).toHaveAttribute('data-slot', 'field-message');
+    expect(
+      within(dialog).getByRole('textbox', { name: 'File name' })
+    ).toHaveAttribute('aria-describedby', first.id);
+    await press();
+    await waitFor(() =>
+      expect(within(dialog).getByRole('alert')).not.toBe(first)
+    );
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(
+      'Enter a file name.'
+    );
+  });
+
+  it('shows no select for a collection with one template and creates the document from it', async () => {
+    const user = userEvent.setup();
+    renderAdmin('#/collections/note?max');
+    const dialog = await startDialog(user);
+    expect(within(dialog).queryByRole('combobox')).toBeNull();
+    await user.type(
+      within(dialog).getByRole('textbox', { name: 'File name' }),
+      'first'
+    );
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Create document' })
+    );
+    expect(await screen.findByLabelText(/^Summary\b/)).toBeInTheDocument();
+    expect(readDraft(toFormId('content/notes/first.mdx'))?.values).toEqual({
+      _template: 'only',
+      summary: '',
+    });
+  });
+});
+
+describe('after Create document', () => {
+  it('focuses the first field of the new document and announces it once', async () => {
+    const user = userEvent.setup();
+    renderAdmin('#/collections/post?max');
+    const dialog = await startDialog(user);
+    await user.type(
+      within(dialog).getByRole('textbox', { name: 'File name' }),
+      'hello'
+    );
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Create document' })
+    );
+    const title = await screen.findByLabelText(/^Title\b/);
+    await waitFor(() => expect(title).toHaveFocus());
+    const status = document.querySelectorAll('[data-created-status]');
+    expect(status).toHaveLength(1);
+    expect(status[0]).toHaveTextContent('Created “hello.mdx”.');
+  });
+
+  it('focuses the first field of the chosen template', async () => {
+    const user = userEvent.setup();
+    renderAdmin('#/collections/page?max');
+    const dialog = await startDialog(user);
+    await user.click(
+      within(dialog).getByRole('combobox', { name: 'Template' })
+    );
+    await user.click(await screen.findByRole('option', { name: 'Article' }));
+    await user.type(
+      within(dialog).getByRole('textbox', { name: 'File name' }),
+      'news'
+    );
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Create document' })
+    );
+    const headline = await screen.findByLabelText(/^Headline\b/);
+    await waitFor(() => expect(headline).toHaveFocus());
+  });
+
+  it('opens an existing document without moving focus or announcing anything', async () => {
+    files.set('content/posts/old.mdx', {
+      path: 'content/posts/old.mdx',
+      document: { title: 'Old' },
+    });
+    renderAdmin(
+      `#/collections/post/${encodeURIComponent('content/posts/old.mdx')}`
+    );
+    const title = await screen.findByLabelText(/^Title\b/);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(title).not.toHaveFocus();
+    expect(document.querySelector('[data-created-status]')).toHaveTextContent(
+      ''
+    );
+  });
+
+  it('focuses the heading and announces nothing when the document shows a notice', async () => {
+    const id = toFormId('content/pages/old.mdx');
+    useFormStore
+      .getState()
+      .storeNewDocumentDraft(id, { _template: 'retired', headline: 'x' });
+    markJustCreated(id);
+    renderAdmin(
+      `#/collections/page/${encodeURIComponent('content/pages/old.mdx')}`
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'which Pages no longer has.'
+    );
+    await waitFor(() =>
+      expect(document.querySelector('[data-form-part="head"] h2')).toHaveFocus()
+    );
+    expect(document.querySelector('[data-created-status]')).toBeNull();
   });
 });

@@ -339,6 +339,7 @@ function FormHead({
     />
   ) : (
     <PanelHeader
+      data-form-part='head'
       trail={base}
       heading={openPath ? documentTitle(openPath, undefined) : 'Document'}
     />
