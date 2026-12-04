@@ -30,7 +30,6 @@ describe('picture cards', () => {
 
     const card = screen.getByRole('button', {
       name: 'Our team, photo.png, picture',
-      exact: true,
     });
     expect(card).toHaveTextContent('Our team');
     expect(card).toHaveTextContent('photo.png');
@@ -38,6 +37,16 @@ describe('picture cards', () => {
       'src',
       '/uploads/team/photo.png?w=800'
     );
+  });
+
+  it('treats a caption of only spaces as no caption', () => {
+    renderAnchorEditor({
+      value: withPicture({ url: '/uploads/photo.png', caption: '   ' }),
+    });
+
+    expect(
+      screen.getByRole('button', { name: 'photo.png, picture' })
+    ).toBeInTheDocument();
   });
 
   it('shows only the file name without a caption, and truncates it', () => {
