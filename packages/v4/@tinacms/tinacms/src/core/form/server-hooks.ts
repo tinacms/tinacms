@@ -12,7 +12,11 @@ import {
 import { invariant } from '../invariant';
 import type { ServerValidatorRegistry } from '../validator/server-registry';
 import type { PluginManifest, ResolvedServerSegment } from '../plugin';
-import { documentShapeOf, TEMPLATE_KEY } from '../schema/children';
+import {
+  documentShapeOf,
+  omitTemplate,
+  TEMPLATE_KEY,
+} from '../schema/children';
 import type { CollectionSchema, HookRef, TinaDocument } from '../schema/types';
 import {
   type StoredValidationConfig,
@@ -132,11 +136,6 @@ const parseSave = (
     throw new InvalidSaveInputError(`Unknown collection "${save.collection}".`);
   }
   return { save, collection };
-};
-
-const omitTemplate = (value: TinaDocument): TinaDocument => {
-  const { [TEMPLATE_KEY]: _dropped, ...rest } = value;
-  return rest;
 };
 
 export const createServerSave =

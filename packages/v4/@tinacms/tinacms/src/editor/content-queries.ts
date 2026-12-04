@@ -226,10 +226,10 @@ export const useSaveDocument = (): DocumentSave => {
   const content = useContentSlice();
   const server = useRpcClient<ContentSaveSegments>({ url: runtime.rpcUrl });
   const queryClient = useQueryClient();
+  const schemaOf = (collection: string) =>
+    runtime.schema.collections.find(({ name }) => name === collection);
   const savesThroughServer = (collection: string): boolean => {
-    const schema = runtime.schema.collections.find(
-      ({ name }) => name === collection
-    );
+    const schema = schemaOf(collection);
     if (!schema) return false;
     return (
       schema.hooks?.some(({ name }) => runtime.serverHooks.has(name)) ===
@@ -265,10 +265,8 @@ export const useSaveDocument = (): DocumentSave => {
           'This content provider cannot create documents'
         );
         const template = input.value[TEMPLATE_KEY];
-        const hasTemplates = runtime.schema.collections.some(
-          ({ name, templates }) =>
-            name === input.collection && templates !== undefined
-        );
+        const hasTemplates =
+          schemaOf(input.collection)?.templates !== undefined;
         return hasTemplates && typeof template === 'string'
           ? content.create(input.collection, input.path, input.value, template)
           : content.create(input.collection, input.path, input.value);

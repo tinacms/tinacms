@@ -507,6 +507,27 @@ describe('useCollectionActions', () => {
     expect(draftOf(from)).toBeDefined();
   });
 
+  it('refuses a rename onto a name that holds a leftover edit draft and keeps both drafts', async () => {
+    const content = provider();
+    const { wrapper } = setup(content);
+    const from = 'content/posts/hello.mdx';
+    const to = 'content/posts/ghost.mdx';
+    keepEditsTo(from, 'Edited');
+    writeDraft(toFormId(to), {
+      values: { title: 'Left over' },
+      baseline: { title: 'Gone' },
+    });
+    const { result } = renderHook(() => useCollectionActions('post'), {
+      wrapper,
+    });
+    await expect(
+      act(() => result.current.renameDocument(from, to))
+    ).rejects.toMatchObject({ code: 'name-taken' });
+    expect(content.rename).not.toHaveBeenCalled();
+    expect(draftOf(from)).toBeDefined();
+    expect(draftOf(to)).toMatchObject({ values: { title: 'Left over' } });
+  });
+
   it('discards every draft of a deleted document', async () => {
     const { wrapper } = setup(provider());
     const path = 'content/posts/hello.mdx';

@@ -6,7 +6,11 @@ import { runAfterSave, runBeforeSave } from '../core/form/hooks';
 import type { FormHooks } from '../core/form/hooks';
 import { digestShape, ingestShape } from '../core/form/ingest';
 import { ContentError } from '../core/content/contract';
-import { documentShapeOf, TEMPLATE_KEY } from '../core/schema/children';
+import {
+  documentShapeOf,
+  omitTemplate,
+  TEMPLATE_KEY,
+} from '../core/schema/children';
 import type {
   CollectionSchema,
   DocumentShape,
@@ -129,20 +133,14 @@ export async function checkForm(
   return valid;
 }
 
-const omitTemplateKey = (document: TinaDocument) => {
-  const { [TEMPLATE_KEY]: _dropped, ...rest } = document;
-  return rest;
-};
-
 // A hook cannot change or drop the document's template.
 const pinTemplate = (document: TinaDocument, shape: DocumentShape) => {
   if (shape.template === undefined) {
     return shape.fields.some((field) => field.name === TEMPLATE_KEY)
       ? document
-      : omitTemplateKey(document);
+      : omitTemplate(document);
   }
-  const { [TEMPLATE_KEY]: _dropped, ...rest } = document;
-  return { [TEMPLATE_KEY]: shape.template, ...rest };
+  return { [TEMPLATE_KEY]: shape.template, ...omitTemplate(document) };
 };
 
 /** The shape the document's own `_template` names. A vanished template refuses the save. */

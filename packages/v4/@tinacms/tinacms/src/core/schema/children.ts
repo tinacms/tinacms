@@ -10,6 +10,12 @@ import type {
 // ADR-017 §3: an item of a `templates` position names its template here.
 export const TEMPLATE_KEY = '_template';
 
+/** The document without its `_template` key. */
+export const omitTemplate = (document: TinaDocument): TinaDocument => {
+  const { [TEMPLATE_KEY]: _dropped, ...rest } = document;
+  return rest;
+};
+
 export const templateFor = <T extends TemplateSchema>(
   templates: T[],
   item: Record<string, unknown>
@@ -119,7 +125,7 @@ export const fieldsetsOf = (collection: CollectionSchema): FieldSchema[][] =>
 
 const shapesByCollection = new WeakMap<
   CollectionSchema,
-  Map<string, DocumentShape | undefined>
+  Map<string, DocumentShape>
 >();
 
 const hasFields = (
@@ -145,14 +151,14 @@ export const documentShapeOf = (
     byName = new Map();
     shapesByCollection.set(collection, byName);
   }
-  if (byName.has(templateName)) return byName.get(templateName);
+  const cached = byName.get(templateName);
+  if (cached) return cached;
   const template = templates.find(
     (candidate) => candidate.name === templateName
   );
+  if (!template) return undefined;
   const { templates: _templates, fields: _fields, ...base } = collection;
-  const shape = template
-    ? { ...base, fields: template.fields, template: template.name }
-    : undefined;
+  const shape = { ...base, fields: template.fields, template: template.name };
   byName.set(templateName, shape);
   return shape;
 };
