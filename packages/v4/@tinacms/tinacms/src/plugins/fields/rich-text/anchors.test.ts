@@ -1056,14 +1056,54 @@ describe('a rich-text prop that is not a fragment', () => {
   });
 
   it.each([
-    ['closes on a text line', '<Holder content={<>\n  x</>} />\n'],
+    ['a fragment closes on a text line', '<Holder content={<>\n  x</>} />\n'],
     [
-      'sits beside an empty fragment',
+      'a fragment closes after two lines',
+      '<Holder content={<>\n  hi\n  more</>} />\n',
+    ],
+    [
+      'a bare element sits beside an empty fragment',
       '<Holder content={<>\n\n  </>} />\n\n<Holder content={<p>x</p>} />\n',
     ],
-  ])('keeps the body raw when a fragment %s', (_case, source) => {
-    expect(mdxCodec.parse(source, holder).children[0]?.type).toBe(
-      'invalid_markdown'
+    [
+      'a bare element spans several lines',
+      'First.\n\n<Holder content={<p>\n    Hi\n  </p>} />\n',
+    ],
+    [
+      'a split element spans several lines',
+      '<Holder\n  content={<Inner content={<>\n    Hi\n  </>}>\n    Body\n  </Inner>}\n/>\n',
+    ],
+    [
+      'a bare embed repeats one named elsewhere',
+      '<Holder content={<Holder />} />\n\n<Holder />\n',
+    ],
+    [
+      'a code block holds an empty fragment',
+      '```\n<Holder content={<></>} />\n```\n\n<Holder content={<p>x</p>} />\n',
+    ],
+  ])(
+    'keeps the body raw when %s, and writes it back unchanged',
+    (_case, source) => {
+      const value = mdxCodec.parse(source, holder);
+      expect(value.children.map((child) => child.type)).toEqual([
+        'invalid_markdown',
+      ]);
+      expect(mdxCodec.serialize(value, holder)).toBe(source);
+    }
+  );
+
+  it.each([
+    [
+      'a code block mentions the prop',
+      '```\n<Holder content={<p>x</p>} />\n```\n\n<Holder content={<>\n\n  </>} />\n',
+    ],
+    [
+      'a code block holds an empty fragment',
+      '```\n<Holder content={<></>} />\n```\n\n<Holder content={<>\n  x\n</>} />\n',
+    ],
+  ])('opens the embed as a card when %s', (_case, source) => {
+    expect(mdxCodec.parse(source, holder).children[1]?.type).toBe(
+      'mdxJsxFlowElement'
     );
   });
 

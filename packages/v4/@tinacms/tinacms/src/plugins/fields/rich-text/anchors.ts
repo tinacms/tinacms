@@ -332,18 +332,31 @@ export const holdsUnwritableList = (
  * blocks list opens as a card. A source that already holds a filled blocks
  * list, or any attribute for a list of rich text, reads again with the write
  * shape, which the codec cannot read: the body stays raw source and Save writes
- * it back unchanged, as before embeds opened.
+ * it back unchanged, as before embeds opened. A read that lost part of an
+ * embed's rich text stays raw source the same way.
  */
 export const readKeepingBlocks = (
   source: string,
   read: (options: { forWrite: boolean }) => RichTextValue,
   node: FieldSchema
 ): RichTextValue => {
+  const value = readEitherShape(source, read, node);
+  if (
+    !isRichTextRoot(value) ||
+    value.children[0]?.type === INVALID_MARKDOWN_TYPE
+  ) {
+    return value;
+  }
+  const lost = lostRichTextIn(value, node, source);
+  return lost ? rawBody(source, lost) : value;
+};
+
+const readEitherShape = (
+  source: string,
+  read: (options: { forWrite: boolean }) => RichTextValue,
+  node: FieldSchema
+): RichTextValue => {
   const value = read({ forWrite: false });
-  const lost = isRichTextRoot(value)
-    ? lostRichTextIn(value.children, node, source)
-    : undefined;
-  if (lost) return rawBody(source, lostRichTextMessage(lost));
   if (!holdsUnwritableList(value, node)) return value;
   const written = read({ forWrite: true });
   if (!isRichTextRoot(written)) return written;
@@ -372,23 +385,20 @@ const rawBody = (source: string, message: string): RichTextValue => ({
 });
 
 type LostRichText = { embed: string; field: string };
+type RichTextProp = LostRichText & { value: unknown };
 
 const lostRichTextMessage = ({ embed, field }: LostRichText) =>
   `The "${field}" value of <${embed}> can't be read. To edit it here, write it as a fragment with <> and </> on their own lines.`;
 
-const escapeRegExp = (text: string) =>
-  text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const lostWordMessage = (word: string) =>
+  `Part of this body can't be read, so "${word}" would be lost on save. To edit an embed's rich text here, write it as a fragment with <> and </> on their own lines.`;
 
-const emptyFragmentsIn = (source: string, field: string): number =>
-  source.match(
-    new RegExp(`\\b${escapeRegExp(field)}=\\{\\s*<>\\s*</>\\s*\\}`, 'g')
-  )?.length ?? 0;
-
-const emptiedPropsIn = (
+// The rich-text props of each embed, at any depth, with the field they fill.
+const richTextPropsIn = (
   nodes: readonly unknown[],
   node: FieldSchema,
-  found: LostRichText[] = []
-): LostRichText[] => {
+  found: RichTextProp[] = []
+): RichTextProp[] => {
   for (const child of nodes) {
     if (!isRecord(child)) continue;
     const kind = anchorKindOf(child as RichTextNode);
@@ -401,34 +411,101 @@ const emptiedPropsIn = (
           continue;
         }
         const value = props[field.name];
-        if (isRichTextRoot(value)) emptiedPropsIn(value.children, field, found);
-        else found.push({ embed: template.name, field: field.name });
+        found.push({ embed: template.name, field: field.name, value });
+        if (isRichTextRoot(value))
+          richTextPropsIn(value.children, field, found);
       }
     }
     if (Array.isArray(child.children)) {
-      emptiedPropsIn(child.children, node, found);
+      richTextPropsIn(child.children, node, found);
     }
   }
   return found;
 };
 
+const holdsRichTextEmbed = (nodes: readonly unknown[], node: FieldSchema) =>
+  nodes.some((child) => {
+    if (!isRecord(child)) return false;
+    const kind = anchorKindOf(child as RichTextNode);
+    const template =
+      kind?.kind === 'embed' ? templateNamed(node, kind.template) : undefined;
+    return (
+      template?.fields.some((field) => field.type === RICH_TEXT_FIELD_TYPE) ||
+      (Array.isArray(child.children) &&
+        holdsRichTextEmbed(child.children, node))
+    );
+  });
+
+const isEmptied = (value: unknown) =>
+  isRecord(value) && Object.keys(value).length === 0;
+
+const wordsOf = (text: string): string[] =>
+  text.replace(/&#?\w+;/g, ' ').match(/[\p{L}\p{N}]+/gu) ?? [];
+
+type WordCounts = Map<string, number>;
+
+const countWords = (text: string, counts: WordCounts): WordCounts => {
+  for (const word of wordsOf(text)) {
+    counts.set(word, (counts.get(word) ?? 0) + 1);
+  }
+  return counts;
+};
+
+const wordsIn = (value: unknown, counts: WordCounts): WordCounts => {
+  if (
+    typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'boolean'
+  ) {
+    countWords(String(value), counts);
+  } else if (Array.isArray(value)) {
+    for (const item of value) wordsIn(item, counts);
+  } else if (isRecord(value)) {
+    for (const [key, item] of Object.entries(value)) {
+      countWords(key, counts);
+      wordsIn(item, counts);
+    }
+  }
+  return counts;
+};
+
+// The first word that the source holds more often than the read does. Closing
+// tags, entities and list markers are left out; a tag or prop name counts,
+// because the read keeps it as the embed's name or its prop's key.
+const missingWordIn = (source: string, value: RichTextValue) => {
+  const read = wordsIn(value, new Map());
+  const written = countWords(
+    source.replace(/<\/[^>]*>/g, ' ').replace(/^[ \t]*\d+[.)][ \t]/gm, ' '),
+    new Map()
+  );
+  return [...written].find(
+    ([word, count]) => count > (read.get(word) ?? 0)
+  )?.[0];
+};
+
 // The shared codec reads a rich-text prop only from a fragment whose `<>` and
-// `</>` are on their own lines. It reads any other value (`content={<Boxed />}`,
-// `content={<>x</>}`, `content={3}`) as `{}`, and the content is lost. An empty
-// fragment also reads as `{}`, so a field's `{}` props are lost when the source
-// holds fewer empty fragments for it. A body that holds a lost prop stays raw
-// source, so Save writes it back unchanged.
+// `</>` are on their own lines. Any other value is lost: it reads as `{}`, as
+// a root holding an `invalid_markdown` node, or as a root missing its last
+// lines. So when a body holds an embed with rich text, a prop that is not a
+// root or that fails to read, or a word of the source that the read lost,
+// keeps the body raw source, and Save writes it back unchanged.
 const lostRichTextIn = (
-  nodes: readonly unknown[],
+  value: RichTextValue,
   node: FieldSchema,
   source: string
-): LostRichText | undefined => {
-  const emptied = emptiedPropsIn(nodes, node);
-  return emptied.find(
-    ({ field }) =>
-      emptied.filter((prop) => prop.field === field).length >
-      emptyFragmentsIn(source, field)
+): string | undefined => {
+  if (!holdsRichTextEmbed(value.children, node)) return undefined;
+  const props = richTextPropsIn(value.children, node);
+  const failed = props.find(({ value: prop }) =>
+    isRichTextRoot(prop)
+      ? unreadableIn(prop.children) !== undefined
+      : !isEmptied(prop)
   );
+  if (failed) return lostRichTextMessage(failed);
+  const word = missingWordIn(source, value);
+  if (word === undefined) return undefined;
+  const emptied = props.find(({ value: prop }) => isEmptied(prop));
+  return emptied ? lostRichTextMessage(emptied) : lostWordMessage(word);
 };
 
 // A level the write shape cannot read fails inside the embed that holds it, at

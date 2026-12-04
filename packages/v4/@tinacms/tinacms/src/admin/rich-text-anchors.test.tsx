@@ -1000,6 +1000,8 @@ describe('an embed whose rich-text prop is not a fragment', () => {
     ['a bare element', '<Cta title="In" />'],
     ['a number', '3'],
     ['an expression', 'a + b'],
+    ['a bare element over several lines', '<p>\n    Hi\n  </p>'],
+    ['a fragment that closes on a text line', '<>\n    Hi</>'],
   ])(
     'opens a body with %s in a rich-text prop as raw source, and Save writes nothing until the file is fixed',
     async (_shape, prop) => {
