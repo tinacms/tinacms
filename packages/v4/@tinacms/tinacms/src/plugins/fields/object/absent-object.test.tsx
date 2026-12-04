@@ -2451,7 +2451,7 @@ describe('Round 3: render, stated objects, required recovery, and reorder safety
   it('still strips and adopts when the list kept its order', async () => {
     const registry = await resolveFieldPlugins(corePlugins);
     const current = { items: [editedSkeleton, untouchedSkeleton] };
-    const saved = {
+    const saved: TinaDocument = {
       items: [
         {
           heading: 'A',
