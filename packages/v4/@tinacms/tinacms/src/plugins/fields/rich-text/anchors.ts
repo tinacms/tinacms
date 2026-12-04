@@ -459,14 +459,17 @@ const richTextNamesOf = (
 
 const FENCE_LINE = /^[ \t]*(`{3,}|~{3,})(.*)$/;
 
-// The source with fenced and inline code blanked out, so a prop written as an
-// example in code is never read as one. Offsets stay the same.
+const blank = (text: string) => text.replace(/[^\r\n]/g, ' ');
+
+// The source with fenced code, inline code and quoted attribute values blanked
+// out, so a prop written as an example or inside a string is never read as one.
+// Offsets stay the same.
 const outsideCode = (source: string): string => {
   let open: string | undefined;
   return source
     .split('\n')
     .map((line) => {
-      const fence = FENCE_LINE.exec(line);
+      const fence = FENCE_LINE.exec(line.replace(/\r$/, ''));
       const inCode = open !== undefined || fence !== null;
       if (open === undefined && fence?.[1]) open = fence[1];
       else if (
@@ -477,12 +480,11 @@ const outsideCode = (source: string): string => {
       ) {
         open = undefined;
       }
-      const blank = (text: string) => text.replace(/[^\r]/g, ' ');
-      return inCode
-        ? blank(line)
-        : line.replace(/(`+)[^`]*?\1/g, (code) => blank(code));
+      return inCode ? blank(line) : line;
     })
-    .join('\n');
+    .join('\n')
+    .replace(/(`+)(?:(?!\n[ \t]*\r?\n)[^`])*?\1/g, blank)
+    .replace(/=\s*("[^"]*"|'[^']*')/g, (value) => blank(value));
 };
 
 const escapeRegExp = (text: string) =>
@@ -518,7 +520,7 @@ const misshapenPropIn = (
   if (names.size === 0) return undefined;
   const code = outsideCode(source);
   const props = new RegExp(
-    `(?<=\\s)(${[...names.keys()].map(escapeRegExp).join('|')})=\\{[ \\t]*`,
+    `(?<![\\w.:-])(${[...names.keys()].map(escapeRegExp).join('|')})\\s*=\\s*\\{[ \\t]*`,
     'g'
   );
   for (const prop of code.matchAll(props)) {

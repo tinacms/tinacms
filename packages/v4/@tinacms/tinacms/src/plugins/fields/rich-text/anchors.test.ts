@@ -1129,6 +1129,13 @@ describe('a rich-text prop that is not a fragment', () => {
       '<Holder\n  title="x"\n  content={\n    <Callout type="info">\n      Hi\n    </Callout>\n  }\n/>\n',
     ],
     ['a bare element is on one line', '<Holder content={<p>hi</p>} />\n'],
+    ['spaces sit around the equals', '<Holder content = {<p>hi</p>} />\n'],
+    ['a space sits before the brace', '<Holder content ={<>\n  🚀</>} />\n'],
+    ['the equals ends its line', '<Holder content=\n  {<>\n  a\n  b</>} />\n'],
+    [
+      'no space comes before the prop',
+      '<Holder title="x"content={<p>hi</p>} />\n',
+    ],
     [
       'a lost word names a node key',
       '<Holder content={<>\n  hello\n  **text**</>} />\n',
@@ -1153,10 +1160,22 @@ describe('a rich-text prop that is not a fragment', () => {
       'a code block holds an empty fragment',
       '```\n<Holder content={<></>} />\n```\n\n<Holder content={<>\n  x\n</>} />\n',
     ],
+    [
+      'a string prop mentions the prop',
+      '<Holder title="see content={x} here" content={<>\n  y\n</>} />\n',
+    ],
+    [
+      'a CRLF code block mentions the prop',
+      '```\r\n<Holder content={x} />\r\n```\r\n\r\n<Holder content={<>\r\n  y\r\n</>} />\r\n',
+    ],
+    [
+      'inline code across a line break mentions the prop',
+      'See `a\ncontent={x}` here.\n\n<Holder content={<>\n  y\n</>} />\n',
+    ],
   ])('opens the embed as a card when %s', (_case, source) => {
-    expect(mdxCodec.parse(source, holder).children[1]?.type).toBe(
-      'mdxJsxFlowElement'
-    );
+    const types = mdxCodec.parse(source, holder).children.map((c) => c.type);
+    expect(types).toContain('mdxJsxFlowElement');
+    expect(types).not.toContain('invalid_markdown');
   });
 
   it.each([
