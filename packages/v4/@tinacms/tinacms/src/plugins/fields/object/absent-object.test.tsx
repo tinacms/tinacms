@@ -2772,6 +2772,61 @@ describe('the per-list structural gate: a stable list reconciles per index, an u
     ).resolves.toEqual(current.items);
   });
 
+  it('writes exactly the items the user sees when beforeSave changed the count while an item was removed', async () => {
+    const path = 'content/pages/r5-before-save-count.mdx';
+    const savedDocs: TinaDocument[] = [];
+    let finishSave!: () => void;
+    const written: { current: SavedDocument | undefined } = {
+      current: undefined,
+    };
+    renderForm(
+      itemsCollection(),
+      {
+        title: 'Three items',
+        items: [
+          { heading: 'First', seo: { title: 'First seo' } },
+          { heading: 'Second' },
+          { heading: 'Third', seo: { title: 'Third seo' } },
+        ],
+      },
+      {
+        path,
+        useDocumentForm: true,
+        onSave: async (doc) => {
+          savedDocs.push(doc);
+          await new Promise<void>((resolve) => {
+            finishSave = resolve;
+          });
+          return written.current;
+        },
+      }
+    );
+
+    await openItems();
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(finishSave).toBeDefined());
+    // The editor removes the third item while the save is in flight.
+    await chooseAction(3, 'Remove');
+    // The response reads as a `beforeSave` that dropped the second item, so
+    // the saved list lines up with the editor's two items by count alone.
+    const response = structuredClone(savedDocs[0]);
+    const responseItems = (response.items ?? []) as TinaDocument[];
+    responseItems.splice(1, 1);
+    written.current = { document: response };
+    finishSave();
+
+    await waitFor(() => expect(statusOf(path)).toBe('dirty'));
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(savedDocs).toHaveLength(2));
+    expect(savedDocs[1]).toEqual({
+      title: 'Three items',
+      items: [
+        { heading: 'First', seo: { title: 'First seo' } },
+        { heading: 'Second' },
+      ],
+    });
+  });
+
   it('keeps every item exactly as the editor sees it when the list was reordered mid-save (react-hook-form path)', async () => {
     // The save persisted A's edited object; the editor moved B above A.
     const saved = {
