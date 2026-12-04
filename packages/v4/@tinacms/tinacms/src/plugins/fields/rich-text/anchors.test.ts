@@ -1055,6 +1055,29 @@ describe('a rich-text prop that is not a fragment', () => {
     expect(value.children[0]?.type).toBe('mdxJsxFlowElement');
   });
 
+  it.each([
+    ['closes on a text line', '<Holder content={<>\n  x</>} />\n'],
+    [
+      'sits beside an empty fragment',
+      '<Holder content={<>\n\n  </>} />\n\n<Holder content={<p>x</p>} />\n',
+    ],
+  ])('keeps the body raw when a fragment %s', (_case, source) => {
+    expect(mdxCodec.parse(source, holder).children[0]?.type).toBe(
+      'invalid_markdown'
+    );
+  });
+
+  it('reads an empty fragment beside a filled one as two embeds', () => {
+    const value = mdxCodec.parse(
+      '<Holder content={<>\n\n  </>} />\n\n<Holder content={<>\n  x\n</>} />\n',
+      holder
+    );
+    expect(value.children.map((child) => child.type)).toEqual([
+      'mdxJsxFlowElement',
+      'mdxJsxFlowElement',
+    ]);
+  });
+
   it('keeps a one-line fragment raw, and asks for its own lines', () => {
     const value = mdxCodec.parse('<Holder content={<>x</>} />\n', holder);
     expect(value.children[0]).toMatchObject({

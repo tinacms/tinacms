@@ -379,21 +379,16 @@ const lostRichTextMessage = ({ embed, field }: LostRichText) =>
 const escapeRegExp = (text: string) =>
   text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-// The shared codec reads a rich-text prop only from a fragment whose `<>` and
-// `</>` are on their own lines. It reads any other value (`content={<Boxed />}`,
-// `content={<>x</>}`, `content={3}`) as `{}`, and the content is lost. It also
-// reads an empty fragment as `{}`, so the source tells the two apart. A body
-// that holds a lost prop stays raw source, so Save writes it back unchanged.
-const holdsUnreadableProp = (source: string, field: string): boolean =>
-  new RegExp(`\\b${escapeRegExp(field)}=\\{(?!\\s*<>[ \\t]*\\r?\\n)`).test(
-    source
-  );
+const emptyFragmentsIn = (source: string, field: string): number =>
+  source.match(
+    new RegExp(`\\b${escapeRegExp(field)}=\\{\\s*<>\\s*</>\\s*\\}`, 'g')
+  )?.length ?? 0;
 
-const lostRichTextIn = (
+const emptiedPropsIn = (
   nodes: readonly unknown[],
   node: FieldSchema,
-  source: string
-): LostRichText | undefined => {
+  found: LostRichText[] = []
+): LostRichText[] => {
   for (const child of nodes) {
     if (!isRecord(child)) continue;
     const kind = anchorKindOf(child as RichTextNode);
@@ -406,20 +401,34 @@ const lostRichTextIn = (
           continue;
         }
         const value = props[field.name];
-        if (!isRichTextRoot(value)) {
-          if (!holdsUnreadableProp(source, field.name)) continue;
-          return { embed: template.name, field: field.name };
-        }
-        const inner = lostRichTextIn(value.children, field, source);
-        if (inner) return inner;
+        if (isRichTextRoot(value)) emptiedPropsIn(value.children, field, found);
+        else found.push({ embed: template.name, field: field.name });
       }
     }
     if (Array.isArray(child.children)) {
-      const inner = lostRichTextIn(child.children, node, source);
-      if (inner) return inner;
+      emptiedPropsIn(child.children, node, found);
     }
   }
-  return undefined;
+  return found;
+};
+
+// The shared codec reads a rich-text prop only from a fragment whose `<>` and
+// `</>` are on their own lines. It reads any other value (`content={<Boxed />}`,
+// `content={<>x</>}`, `content={3}`) as `{}`, and the content is lost. An empty
+// fragment also reads as `{}`, so a field's `{}` props are lost when the source
+// holds fewer empty fragments for it. A body that holds a lost prop stays raw
+// source, so Save writes it back unchanged.
+const lostRichTextIn = (
+  nodes: readonly unknown[],
+  node: FieldSchema,
+  source: string
+): LostRichText | undefined => {
+  const emptied = emptiedPropsIn(nodes, node);
+  return emptied.find(
+    ({ field }) =>
+      emptied.filter((prop) => prop.field === field).length >
+      emptyFragmentsIn(source, field)
+  );
 };
 
 // A level the write shape cannot read fails inside the embed that holds it, at
