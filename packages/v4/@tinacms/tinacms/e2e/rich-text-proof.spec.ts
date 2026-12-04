@@ -208,6 +208,14 @@ test.describe('with the keyboard up at 390px', () => {
     await page.evaluate(() => {
       const w = window as unknown as { __t: string[] };
       w.__t = [];
+      const sel = () => {
+        const s = window.getSelection();
+        const t = s?.anchorNode?.textContent ?? '';
+        return `sel=${JSON.stringify(t.slice(0, 14))}@${s?.anchorOffset ?? -1}`;
+      };
+      window.visualViewport?.addEventListener('resize', () => {
+        w.__t.push(`${Math.round(performance.now())} vv-resize ${sel()}`);
+      });
       const d = (n: EventTarget | null) =>
         n instanceof Element
           ? `${n.tagName}${n.getAttribute('role') ? `[${n.getAttribute('role')}]` : ''}${n.closest('[data-slate-editor]') ? '(slate)' : ''}`
@@ -225,14 +233,14 @@ test.describe('with the keyboard up at 390px', () => {
           (e) => {
             const ev = e as KeyboardEvent & InputEvent;
             w.__t.push(
-              `${Math.round(performance.now())} ${type} ${d(e.target)} ${ev.key ?? ev.data ?? ''}`
+              `${Math.round(performance.now())} ${type} ${d(e.target)} ${ev.key ?? ev.data ?? ''} ${sel()}`
             );
           },
           true
         );
       }
       new MutationObserver(() => {
-        w.__t.push(`${Math.round(performance.now())} editor-mutation`);
+        w.__t.push(`${Math.round(performance.now())} editor-mutation ${sel()}`);
       }).observe(
         document.querySelector('[data-slate-editor]') ?? document.body,
         { childList: true, subtree: true, characterData: true }
@@ -821,7 +829,7 @@ test.describe('typing after a picture', () => {
   });
 
   const picture = (page: Page, file: string) =>
-    body(page).getByRole('button', { name: `Picture, ${file}` });
+    body(page).getByRole('button', { name: `${file}, picture` });
   const saved = async (page: Page) => {
     await save(page).click();
     await expect(status(page)).toHaveText('Saved');
@@ -938,7 +946,7 @@ test.describe('a pasted web page with a card selected', () => {
   }) => {
     await page.goto(POST('embeds.mdx'));
     await body(page)
-      .getByRole('button', { name: 'Picture, sample-01.svg' })
+      .getByRole('button', { name: 'sample-01.svg, picture' })
       .click();
     await expect(page.getByRole('toolbar', { name: 'Picture' })).toBeVisible();
     await pasteHtml(page, '<p>one</p><p>two</p>');
