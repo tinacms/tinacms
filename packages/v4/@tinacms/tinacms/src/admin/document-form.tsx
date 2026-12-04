@@ -467,9 +467,11 @@ function SaveButton() {
   // shown, so a branch round trip shows it again.
   const closeFailureToast = () => {
     toast.dismiss(failedToastId);
-    closedAt.set(failedToastId, Date.now());
     unofferKeptAfterSave(formId);
   };
+
+  // The editor closed the toast: Sonner marks it closing a moment later.
+  const closedByEditor = () => closedAt.set(failedToastId, Date.now());
 
   // Sets the pending flag for one operation. Its release clears the flag only
   // while the user and branch it started under still hold, so a stale
@@ -539,9 +541,15 @@ function SaveButton() {
             },
           },
       secondaryAction: disk
-        ? { label: 'Dismiss', onClick: () => closeFailureToast() }
+        ? {
+            label: 'Dismiss',
+            onClick: () => {
+              closedByEditor();
+              closeFailureToast();
+            },
+          }
         : undefined,
-      onEnd: () => closedAt.set(failedToastId, Date.now()),
+      onEnd: closedByEditor,
     });
     dismissIfUnowned(failedToastId);
   };
