@@ -13,8 +13,14 @@ import {
   withCarriedData,
   withoutCarriedData,
 } from '@tinacms/rich-text';
-import { Parser } from 'acorn';
-import jsx from 'acorn-jsx';
+import { fromMarkdown } from 'mdast-util-from-markdown';
+import {
+  type MdxJsxAttributeValueExpression,
+  type MdxJsxFlowElement,
+  type MdxJsxTextElement,
+  mdxFromMarkdown,
+} from 'mdast-util-mdx';
+import { mdxjs } from 'micromark-extension-mdxjs';
 import type { FieldTransformContext } from '../../../core/field/contract';
 import type { FieldRegistry } from '../../../core/field/registry';
 import {
@@ -418,8 +424,12 @@ const rawBody = (source: string, message: string): RichTextValue => ({
 type LostRichText = { embed: string; field: string };
 type RichTextProp = LostRichText & { value: unknown };
 
-const lostRichTextMessage = ({ embed, field }: LostRichText) =>
-  `The "${field}" value of <${embed}> can't be read. To edit it here, write it as a fragment with <> and </> on their own lines.`;
+const lostRichTextMessage = ({
+  embed,
+  field,
+  inline,
+}: LostRichText & { inline?: boolean }) =>
+  `The "${field}" value of <${embed}> can't be read. ${inline ? `${INLINE_RICH_TEXT_NOTE}.` : 'To edit it here, write it as a fragment with <> and </> on their own lines.'}`;
 
 // The rich-text props of each embed, at any depth, with the field they fill.
 const richTextPropsIn = (
@@ -486,135 +496,111 @@ const richTextNamesOf = (
   return names;
 };
 
-const FENCE_LINE = /^[ \t]*(`{3,}|~{3,})(.*)$/;
+type MdxTree = ReturnType<typeof fromMarkdown>;
+type MdxElement = MdxJsxFlowElement | MdxJsxTextElement;
 
-const blank = (text: string) => text.replace(/[^\r\n]/g, ' ');
+const MDX_TREES_KEPT = 20;
+const mdxTrees = new Map<string, MdxTree | Error>();
 
-// The source with fenced code, and inline code and quoted attribute values on
-// one line, blanked out, so a prop written as an example or inside a string is
-// never read as one. Offsets stay the same.
-const outsideCode = (source: string): string => {
-  let open: string | undefined;
-  return source
-    .split('\n')
-    .map((line) => {
-      const fence = FENCE_LINE.exec(line.replace(/\r$/, ''));
-      const inCode = open !== undefined || fence !== null;
-      if (open === undefined && fence?.[1]) open = fence[1];
-      else if (
-        open !== undefined &&
-        fence?.[1]?.[0] === open[0] &&
-        fence[1].length >= open.length &&
-        !fence[2]?.trim()
-      ) {
-        open = undefined;
-      }
-      return inCode ? blank(line) : line;
-    })
-    .join('\n')
-    .replace(/(`+)[^`\n]*?\1/g, blank)
-    .replace(/=[ \t]*("[^"\n]*"|'[^'\n]*')/g, blank);
-};
-
-// The one shape the codec reads a rich-text prop from: `<>` ends its line, and
-// `</>` starts its own, then `}`. `<></>` is empty. The writer uses it for a
-// block embed outside a list; in a list item it writes one line, which reopens
-// raw. Returns where the value ends, past its `}`, or `undefined` for another shape.
-const fragmentEndAt = (source: string, start: number): number | undefined => {
-  const empty = /^<>[ \t]*<\/>[ \t]*\}/.exec(source.slice(start));
-  if (empty) return start + empty[0].length;
-  if (!/^<>[ \t]*\r?\n/.test(source.slice(start))) return undefined;
-  const tags = /<\/?>/g;
-  tags.lastIndex = start + 2;
-  let depth = 1;
-  for (let tag = tags.exec(source); tag; tag = tags.exec(source)) {
-    depth += tag[0] === '<>' ? 1 : -1;
-    if (depth > 0) continue;
-    const line = source.slice(
-      source.lastIndexOf('\n', tag.index) + 1,
-      tag.index
-    );
-    const close = /^[ \t]*\}/.exec(source.slice(tag.index + 3));
-    return !line.trim() && close ? tag.index + 3 + close[0].length : undefined;
-  }
-  return undefined;
-};
-
-const JsxParser = Parser.extend(jsx());
-
-// Past the `}` at or after `at`, over whitespace and comments only.
-export const closingBraceEnd = (
-  source: string,
-  at: number
-): number | undefined => {
-  let next = at;
-  while (next < source.length) {
-    if (source[next] === '}') return next + 1;
-    if (/\s/.test(source[next] ?? '')) next++;
-    else if (source.startsWith('/*', next)) {
-      const end = source.indexOf('*/', next + 2);
-      if (end === -1) return undefined;
-      next = end + 2;
-    } else if (source.startsWith('//', next)) {
-      const end = source.indexOf('\n', next + 2);
-      if (end === -1) return undefined;
-      next = end + 1;
-    } else return undefined;
-  }
-  return undefined;
-};
-
-// Where the `{…}` value or `{...spread}` that opens at `brace` ends, past its
-// `}`, read as JavaScript with JSX. `undefined` when it does not parse.
-const expressionEnd = (source: string, brace: number): number | undefined => {
-  const spread = /^\{\s*\.\.\./.test(source.slice(brace));
+// Parses a body once, and keeps the last few, so a reopen reads no source twice.
+const mdxTreeOf = (source: string): MdxTree | Error => {
+  const kept = mdxTrees.get(source);
+  if (kept) return kept;
+  let tree: MdxTree | Error;
   try {
-    const { end } = JsxParser.parseExpressionAt(
-      source,
-      spread ? brace : brace + 1,
-      { ecmaVersion: 'latest' }
-    );
-    if (spread) return end;
-    return closingBraceEnd(source, end);
-  } catch {
+    tree = fromMarkdown(source, {
+      extensions: [mdxjs()],
+      mdastExtensions: [mdxFromMarkdown()],
+    });
+  } catch (error) {
+    if (error instanceof Error) tree = error;
+    else tree = new Error(String(error));
+  }
+  if (mdxTrees.size >= MDX_TREES_KEPT) {
+    const oldest = mdxTrees.keys().next().value;
+    if (oldest !== undefined) mdxTrees.delete(oldest);
+  }
+  mdxTrees.set(source, tree);
+  return tree;
+};
+
+type MdxNode = MdxTree | MdxTree['children'][number];
+
+function* mdxElementsIn(node: MdxNode): Generator<MdxElement> {
+  if (node.type === 'mdxJsxFlowElement' || node.type === 'mdxJsxTextElement') {
+    yield node;
+  }
+  if ('children' in node) {
+    for (const child of node.children) yield* mdxElementsIn(child);
+  }
+}
+
+const isBlankText = (child: { type: string; value?: unknown }) =>
+  child.type === 'JSXText' &&
+  typeof child.value === 'string' &&
+  !child.value.trim();
+
+// The fragment a `{…}` value holds, when that is all it holds.
+const fragmentOf = (
+  estree: NonNullable<MdxJsxAttributeValueExpression['data']>['estree']
+) => {
+  const [statement] = estree?.body ?? [];
+  if (estree?.body.length !== 1 || estree.comments?.length) return undefined;
+  if (statement?.type !== 'ExpressionStatement') return undefined;
+  const expression: { type: string; children?: unknown } = statement.expression;
+  if (expression.type !== 'JSXFragment') return undefined;
+  return Array.isArray(expression.children)
+    ? (expression.children as { type: string; value?: unknown }[])
+    : [];
+};
+
+// The writer's shape: `<>` ends its line and `</>` starts its own. Returns the
+// lines between them, which the codec reads as a body of their own.
+const writerFragmentBody = (value: string): string | undefined => {
+  const text = value.trim();
+  const opens = text.indexOf('\n');
+  const closes = text.lastIndexOf('\n');
+  if (
+    !text.startsWith('<>') ||
+    opens === -1 ||
+    text.slice(2, opens).trim() ||
+    text.slice(closes + 1).trim() !== '</>'
+  ) {
     return undefined;
   }
+  return text.slice(opens + 1, closes);
 };
 
-// One attribute of an opening tag: a name, maybe `=` and a `{`, or a `{…}` spread.
-const ATTRIBUTE = /\s*(?:([\p{L}_$][\w$.:-]*)(\s*=\s*\{[ \t]*)?|(\{))/uy;
-
-// The first rich-text prop, on the opening tag of a template that declares it
-// as rich text, that is not written as a fragment. Any other element,
-// attribute or text is left alone.
-const misshapenPropIn = (
+// The first rich-text prop, on an element of a template that declares it as
+// rich text, that the codec can't read back: in a block embed, any shape but
+// the writer's; in an inline embed, any filled value. Any other element,
+// attribute or text is left alone. An `Error` when the body doesn't parse.
+const lostPropIn = (
   source: string,
-  node: FieldSchema
-): LostRichText | undefined => {
-  const names = richTextNamesOf(node);
-  if (names.size === 0) return undefined;
-  const code = outsideCode(source);
-  for (const opener of code.matchAll(/<([\p{L}_][\w.]*)/gu)) {
-    const embed = opener[1] ?? '';
+  names: Map<string, Set<string>>
+): (LostRichText & { inline: boolean }) | Error | undefined => {
+  const tree = mdxTreeOf(source);
+  if (tree instanceof Error) return tree;
+  for (const element of mdxElementsIn(tree)) {
+    const embed = element.name ?? '';
     const fields = names.get(embed);
     if (!fields) continue;
-    ATTRIBUTE.lastIndex = opener.index + opener[0].length;
-    for (
-      let attribute = ATTRIBUTE.exec(code);
-      attribute;
-      attribute = ATTRIBUTE.exec(code)
-    ) {
-      const [, field, value, spread] = attribute;
-      if (!value && !spread) continue;
-      if (field && fields.has(field)) {
-        const end = fragmentEndAt(code, ATTRIBUTE.lastIndex);
-        if (end === undefined) return { embed, field };
-        ATTRIBUTE.lastIndex = end;
+    const inline = element.type === 'mdxJsxTextElement';
+    for (const attribute of element.attributes) {
+      if (attribute.type !== 'mdxJsxAttribute' || !fields.has(attribute.name)) {
         continue;
       }
-      const end = expressionEnd(source, code.indexOf('{', attribute.index));
-      if (end === undefined) break;
-      ATTRIBUTE.lastIndex = end;
+      const lost = { embed, field: attribute.name, inline };
+      const { value } = attribute;
+      if (typeof value !== 'object' || value === null) return lost;
+      const children = fragmentOf(value.data?.estree);
+      if (!children) return lost;
+      if (children.every(isBlankText)) continue;
+      if (inline) return lost;
+      const body = writerFragmentBody(value.value);
+      if (body === undefined) return lost;
+      const nested = lostPropIn(body, names);
+      if (nested) return nested;
     }
   }
   return undefined;
@@ -631,8 +617,9 @@ const lostRichTextIn = (
   source: string
 ): string | undefined => {
   if (!holdsRichTextEmbed(value.children, node)) return undefined;
-  const misshapen = misshapenPropIn(source, node);
-  if (misshapen) return lostRichTextMessage(misshapen);
+  const lost = lostPropIn(source, richTextNamesOf(node));
+  if (lost instanceof Error) return lost.message;
+  if (lost) return lostRichTextMessage(lost);
   const failed = richTextPropsIn(value.children, node).find(
     ({ value: prop }) =>
       isRichTextRoot(prop)

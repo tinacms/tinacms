@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { required, t } from '../../../index';
 import type { FieldSchema } from '../../../core/schema/types';
 import {
-  closingBraceEnd,
   foldAnchors,
   liveAnchorKeys,
   resolveAnchor,
@@ -1181,6 +1180,26 @@ describe('a rich-text prop that is not a fragment', () => {
       'a lost word names a node key',
       '<Holder content={<>\n  hello\n  **text**</>} />\n',
     ],
+    [
+      'a double-quoted value over two lines comes before it',
+      '<Holder title="a\nb" content={<p>hi</p>} />\n',
+    ],
+    [
+      'a single-quoted value over two lines comes before it',
+      "<Holder title='a\nb' content={<p>hi</p>} />\n",
+    ],
+    [
+      'a multi-line string comes before a one-line fragment',
+      '<Holder title="line one\n  line two" content={<>hi</>} />\n',
+    ],
+    [
+      'a list item holds it after a multi-line string',
+      '* <Holder title="line one\n  line two" content={<>hi</>} />\n',
+    ],
+    [
+      'a backtick pair spans its attributes',
+      '<Holder title="`" content={<p>hi</p>} n={1} message="`" />\n',
+    ],
   ])(
     'keeps the body raw when %s, and writes it back unchanged',
     (_case, source) => {
@@ -1436,25 +1455,103 @@ describe('a rich-text field inside an inline embed', () => {
     expect(written['anchor-0']).toEqual({ title: 'New' });
   });
 
-  it('still opens a file that holds filled inline rich text as raw source', () => {
-    const filled = 'A <Chip title="c" note={<>in</>} /> b.\n';
-    const value = mdxCodec.parse(filled, inlineChip);
-    expect(value.children[0]?.type).toBe('invalid_markdown');
-    expect(mdxCodec.serialize(value, inlineChip)).toBe(filled);
-  });
-});
+  it.each([
+    ['on one line', 'A <Chip title="c" note={<>in</>} /> b.\n'],
+    ['over several lines', 'a <Chip title="c" note={<>\n  x\n</>} /> b\n'],
+    ['as an element', 'a <Chip title="c" note={<p>x</p>} /> b\n'],
+    [
+      'after a title over two lines',
+      'a <Chip title="c\nd" note={<p>x</p>} /> b\n',
+    ],
+  ])(
+    'still opens a file that holds filled inline rich text %s as raw source',
+    (_case, filled) => {
+      const value = mdxCodec.parse(filled, inlineChip);
+      expect(value.children[0]).toMatchObject({
+        type: 'invalid_markdown',
+        message: expect.stringContaining(NOTE),
+      });
+      expect(mdxCodec.serialize(value, inlineChip)).toBe(filled);
+    }
+  );
 
-describe('closingBraceEnd', () => {
-  it('steps over whitespace and comments to the brace', () => {
-    expect(closingBraceEnd('x /* } */ // a\n }', 1)).toBe(17);
-    expect(closingBraceEnd('x /* open', 1)).toBeUndefined();
-    expect(closingBraceEnd('x y }', 1)).toBeUndefined();
+  it('opens a chip with empty rich text as a card', () => {
+    const value = mdxCodec.parse('a <Chip note={<></>} /> b\n', inlineChip);
+    expect(value.children[0]?.children).toContainEqual(
+      expect.objectContaining({ type: 'mdxJsxTextElement', name: 'Chip' })
+    );
   });
 
-  it('finishes fast on many comments with no brace after them', () => {
-    const source = `${'/**/ '.repeat(50_000)}x`;
-    const started = performance.now();
-    expect(closingBraceEnd(source, 0)).toBeUndefined();
-    expect(performance.now() - started).toBeLessThan(500);
+  it('saves a block embed with rich text and a chip so they reopen as cards, unchanged', () => {
+    const field = t.richText({
+      name: 'body',
+      templates: [
+        {
+          name: 'Holder',
+          label: 'Holder',
+          key: 'holder',
+          fields: [
+            t.string({ name: 'title', label: 'Title' }),
+            t.richText({ name: 'content', label: 'Content' }),
+          ],
+        },
+        {
+          name: 'Chip',
+          label: 'Chip',
+          key: 'chip',
+          inline: true,
+          fields: [
+            t.string({ name: 'title', label: 'Title' }),
+            t.richText({ name: 'note', label: 'Note' }),
+          ],
+        },
+      ],
+    });
+    const edited = {
+      type: 'root' as const,
+      children: [
+        {
+          type: 'mdxJsxFlowElement',
+          name: 'Holder',
+          props: {
+            title: 'line one\nline two',
+            content: {
+              type: 'root',
+              children: [
+                { type: 'p', children: [{ type: 'text', text: 'hi' }] },
+              ],
+            },
+          },
+          children: [{ type: 'text', text: '' }],
+        },
+        {
+          type: 'p',
+          children: [
+            { type: 'text', text: 'a ' },
+            {
+              type: 'mdxJsxTextElement',
+              name: 'Chip',
+              props: { title: 'c' },
+              children: [{ type: 'text', text: '' }],
+            },
+            { type: 'text', text: ' b' },
+          ],
+        },
+      ],
+    };
+    const written = mdxCodec.serialize(edited, field);
+    const reopened = splitAnchors(
+      mdxCodec.parse(written, field),
+      field,
+      context
+    );
+    expect(reopened.children.map((child) => child.type)).toEqual([
+      'mdxJsxFlowElement',
+      'p',
+    ]);
+    expect(reopened.children[1]?.children).toContainEqual(
+      expect.objectContaining({ type: 'mdxJsxTextElement', name: 'Chip' })
+    );
+    expect(serializeRichText(reopened, mdxCodec, field, context)).toBe(written);
   });
 });

@@ -453,6 +453,9 @@ catalogs:
     mdast-util-gfm:
       specifier: 2.0.2
       version: 2.0.2
+    mdast-util-mdx:
+      specifier: 2.0.1
+      version: 2.0.1
     mdast-util-mdx-jsx:
       specifier: 2.1.2
       version: 2.1.2
@@ -468,6 +471,9 @@ catalogs:
     micromark-extension-gfm:
       specifier: 2.0.3
       version: 2.0.3
+    micromark-extension-mdxjs:
+      specifier: 1.0.1
+      version: 1.0.1
     micromark-factory-mdx-expression:
       specifier: 1.0.7
       version: 1.0.7
@@ -2875,18 +2881,21 @@ importers:
       '@tinacms/ui':
         specifier: workspace:*
         version: link:../ui
-      acorn:
-        specifier: 'catalog:'
-        version: 8.16.0
-      acorn-jsx:
-        specifier: ^5.3.2
-        version: 5.3.2(acorn@8.16.0)
       gray-matter:
         specifier: 'catalog:'
         version: 4.0.3
       lucide-react:
         specifier: 'catalog:'
         version: 0.424.0(react@19.2.7)
+      mdast-util-from-markdown:
+        specifier: 'catalog:'
+        version: 1.3.0
+      mdast-util-mdx:
+        specifier: 'catalog:'
+        version: 2.0.1
+      micromark-extension-mdxjs:
+        specifier: 'catalog:'
+        version: 1.0.1
       react-hook-form:
         specifier: ^7.80.0
         version: 7.80.0(react@19.2.7)
