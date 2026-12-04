@@ -668,3 +668,35 @@ export const followAddress = (
     ? newPath
     : undefined;
 };
+
+/**
+ * The levels to show after a save rewrote the form's values: the deepest open
+ * level that still exists, and the levels above it. Each open level is
+ * followed from `before` to `after`, deepest first, so a level whose node is
+ * gone falls back to the nearest ancestor that survives. `followed` is where
+ * that level now sits; `levels` is empty when none survives.
+ */
+export const levelsAfterRewrite = (
+  open: readonly OpenLevel[],
+  fields: readonly FieldSchema[],
+  before: (address: string) => unknown,
+  after: (address: string) => unknown,
+  drillsIn: (step: OpenLevel) => boolean,
+  registry: Pick<FieldRegistry, 'get'>
+): { levels: OpenLevel[]; followed: string | undefined } => {
+  for (const level of [...open].reverse()) {
+    const followed = followAddress(
+      level.address,
+      fields,
+      before,
+      after,
+      registry
+    );
+    if (followed === undefined) continue;
+    return {
+      levels: fieldsAlong(followed, fields, after, registry).filter(drillsIn),
+      followed,
+    };
+  }
+  return { levels: [], followed: undefined };
+};

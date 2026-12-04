@@ -12,6 +12,7 @@ import {
   fieldsAlong,
   itemOpensNextLevel,
   levelDrillsIn,
+  levelsAfterRewrite,
   levelsFor,
   lockAbove,
   useFormViewStore,
@@ -249,6 +250,80 @@ describe('fieldsAlong and levelsFor', () => {
         (step) => step.address
       )
     ).toEqual(['one.two']);
+  });
+});
+
+describe('levelsAfterRewrite', () => {
+  const registry = { get: () => undefined };
+  const drillsIn = () => true;
+  const levelAt = (address: string, valueAt: (address: string) => unknown) =>
+    fieldsAlong(address, fields, valueAt, registry).at(-1);
+
+  it('keeps the open level itself with the levels above it', () => {
+    const values = () => undefined;
+    const open = [levelAt('one.two', values)].flatMap((level) => level ?? []);
+    const { levels, followed } = levelsAfterRewrite(
+      open,
+      fields,
+      values,
+      values,
+      drillsIn,
+      registry
+    );
+    expect(followed).toBe('one.two');
+    expect(levels.map((step) => step.address)).toEqual(['one', 'one.two']);
+  });
+
+  describe('with an embed level inside an object level', () => {
+    const embedFields = [
+      t.object({
+        name: 'section',
+        label: 'Section',
+        fields: [t.string({ name: 'notes', label: 'Notes' })],
+      }),
+    ];
+    const richText: FieldDescriptor = {
+      Component: () => null,
+      resolveChild: (value, _node, segment) =>
+        typeof value === 'object' && value !== null && segment in value
+          ? { label: 'Embed', fields: [], order: 0 }
+          : undefined,
+    };
+    const embedRegistry = {
+      get: (type: string) => (type === 'string' ? richText : undefined),
+    };
+    const before = (address: string) =>
+      address === 'section.notes' ? { 'anchor-0': {} } : undefined;
+    const open = ['section', 'section.notes.anchor-0'].flatMap(
+      (address) =>
+        fieldsAlong(address, embedFields, before, embedRegistry).at(-1) ?? []
+    );
+
+    it('falls back to the nearest open level that survives when the embed is gone', () => {
+      const { levels, followed } = levelsAfterRewrite(
+        open,
+        embedFields,
+        before,
+        () => undefined,
+        drillsIn,
+        embedRegistry
+      );
+      expect(followed).toBe('section');
+      expect(levels.map((step) => step.address)).toEqual(['section']);
+    });
+
+    it('shows no level when none survives', () => {
+      expect(
+        levelsAfterRewrite(
+          open.slice(1),
+          embedFields,
+          before,
+          () => undefined,
+          drillsIn,
+          embedRegistry
+        )
+      ).toEqual({ levels: [], followed: undefined });
+    });
   });
 });
 

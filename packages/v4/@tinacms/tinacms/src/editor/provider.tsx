@@ -78,9 +78,8 @@ import {
   toFieldErrorEntry,
 } from './field-errors';
 import {
-  followAddress,
+  levelsAfterRewrite,
   levelDrillsIn,
-  levelsFor,
   useFormViewStore,
 } from './form-view-state';
 import { buildFormResolver } from './resolver';
@@ -745,30 +744,18 @@ export function FormProvider({
     savedOver.current = null;
     const { openLevels, showLevels } = view.getState();
     const top = openLevels.at(-1)?.address;
-    const followed =
-      before && top
-        ? followAddress(
-            top,
-            collection.fields,
-            (address) => get(before, address),
-            (address) => methods.getValues(address),
-            registry
-          )
-        : undefined;
-    if (followed === undefined) {
-      showLevels([]);
-      return;
-    }
-    showLevels(
-      levelsFor(
-        followed,
-        collection.fields,
-        (address) => methods.getValues(address),
-        (step) => levelDrillsIn(registry.get(step.node.type), step),
-        registry
-      )
-    );
-    if (followed !== top) {
+    const { levels, followed } = before
+      ? levelsAfterRewrite(
+          openLevels,
+          collection.fields,
+          (address) => get(before, address),
+          (address) => methods.getValues(address),
+          (step) => levelDrillsIn(registry.get(step.node.type), step),
+          registry
+        )
+      : { levels: [], followed: undefined };
+    showLevels(levels);
+    if (followed !== undefined && followed !== top) {
       useFormStore.getState().setActive(formId, toFieldAddress(followed));
     }
   });

@@ -1,11 +1,16 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { asResolvedConfig } from '../config';
 import type { CollectionSchema } from '../core/schema/types';
 import { toFieldAddress } from '../core/field/address';
-import { FormProvider, TinaProvider, useActiveField } from '../editor';
+import {
+  FormProvider,
+  type SaveHandler,
+  TinaProvider,
+  useActiveField,
+} from '../editor';
 import { t } from '../index';
 import { required } from '../plugins/fields';
 import arrayFieldPlugin from '../plugins/fields/array/array-field.plugin';
@@ -107,7 +112,7 @@ const renderGroups = () =>
     </TinaProvider>
   );
 
-const renderForm = (extra?: ReactNode) =>
+const renderForm = (extra?: ReactNode, onSave?: SaveHandler) =>
   render(
     <TinaProvider
       config={asResolvedConfig({
@@ -124,6 +129,7 @@ const renderForm = (extra?: ReactNode) =>
         collection={collection}
         path='content/pages/home.mdx'
         document={{ title: 'Home', one: { two: { three: { handle: 'hi' } } } }}
+        onSave={onSave}
       >
         <LevelHead />
         <DocumentForm />
@@ -169,6 +175,26 @@ describe('nested form levels', () => {
     expect(
       await screen.findByRole('button', { name: 'Open Three' })
     ).toBeVisible();
+  });
+
+  it('keeps a named object level open after a save rewrites a value in it', async () => {
+    const user = userEvent.setup();
+    const saved = vi.fn(() => ({
+      path: 'content/pages/home.mdx',
+      document: {
+        title: 'Home',
+        one: { two: { three: { handle: 'HI!' } } },
+      },
+    }));
+    renderForm(undefined, saved);
+    await user.click(await screen.findByRole('button', { name: 'Open Three' }));
+    await user.type(await screen.findByLabelText(/^Handle\b/), '!');
+    await user.click(screen.getByRole('button', { name: /^Save/ }));
+    await waitFor(() => expect(saved).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(heading('Three')).toBeVisible();
+    expect(screen.getByLabelText(/^Handle\b/)).toBeVisible();
   });
 
   it('shows every field on the way in the trail, and goes back to one of them', async () => {
