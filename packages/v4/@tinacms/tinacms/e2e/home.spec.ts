@@ -459,7 +459,7 @@ for (const size of SIZES) {
       localStorage.setItem(
         'tina-drafts:content/posts/post-03.mdx',
         JSON.stringify({
-          version: 2,
+          version: 3,
           values: { title: 'Edited' },
           baseline: { title: 'Before' },
         })

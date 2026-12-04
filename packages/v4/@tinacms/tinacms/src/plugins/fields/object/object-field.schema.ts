@@ -1,10 +1,13 @@
 import { type ZodType, z } from 'zod';
+import type { FieldTransformContext } from '../../../core/field/contract';
+import { ABSENT_OBJECT_KEY } from '../../../core/form/absent';
 import { invariant } from '../../../core/invariant';
 import type {
   BaseFieldSchema,
   FieldSchema,
   TinaDocument,
 } from '../../../core/schema/types';
+import { isPlainObject } from '../../../utils/is-record';
 
 export const OBJECT_FIELD_TYPE = 'object';
 
@@ -46,8 +49,26 @@ export const asObjectFieldSchema = (node: FieldSchema): ObjectFieldSchema => {
 
 // The shape of the value only. `required` is a validator the collection
 // attaches, and an object with no keys is empty.
-export const isPlainObject = (value: unknown): value is TinaDocument =>
-  value != null && typeof value === 'object' && !Array.isArray(value);
+export { isPlainObject };
+
+/**
+ * Form-state skeleton for an absent object: carries the absent sentinel and
+ * populates every subfield with its own `absentValue` (recursing into nested
+ * objects) or `null` (never seeding descriptor defaults).
+ */
+export const absentObjectValue = (
+  node: FieldSchema,
+  context: FieldTransformContext
+): TinaDocument => {
+  const { fields } = asObjectFieldSchema(node);
+  const skeleton: TinaDocument = { [ABSENT_OBJECT_KEY]: true };
+  for (const subfield of fields) {
+    const descriptor = context.registry.get(subfield.type);
+    skeleton[subfield.name] =
+      descriptor?.absentValue?.(subfield, context) ?? null;
+  }
+  return skeleton;
+};
 
 export const objectSchema = (node: FieldSchema): ZodType =>
   z.preprocess(

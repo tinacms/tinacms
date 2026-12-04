@@ -2355,7 +2355,7 @@ describe('branch switcher rows and creating a branch', () => {
     localStorage.setItem(
       draftKey(toFormId('content/posts/hello.mdx'), undefined, 'other'),
       JSON.stringify({
-        version: 2,
+        version: 3,
         values: { title: 'Kept' },
         baseline: { title: 'Hello' },
       })
@@ -2363,7 +2363,7 @@ describe('branch switcher rows and creating a branch', () => {
     localStorage.setItem(
       draftKey(toFormId('content/posts/breaking.mdx'), undefined, 'other'),
       JSON.stringify({
-        version: 2,
+        version: 3,
         values: { title: 'Kept' },
         baseline: { title: 'Breaking' },
       })
@@ -2567,7 +2567,7 @@ describe('branch switcher rows and creating a branch', () => {
     localStorage.setItem(
       draftKey(toFormId('content/posts/hello.mdx'), undefined, 'other'),
       JSON.stringify({
-        version: 2,
+        version: 3,
         values: { title: 'Kept' },
         baseline: { title: 'Hello' },
       })

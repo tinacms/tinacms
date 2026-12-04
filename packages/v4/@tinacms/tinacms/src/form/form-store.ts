@@ -4,6 +4,7 @@ import { devtools } from 'zustand/middleware';
 import { useShallow } from 'zustand/react/shallow';
 import type { Brand } from '../core/brand';
 import { type FieldAddress, toFieldAddress } from '../core/field/address';
+import { reconcileSavedAbsentSentinels } from '../core/form/absent';
 import {
   type FieldEquality,
   STRUCTURAL_EQUALITY,
@@ -19,9 +20,9 @@ import {
   readWaitingDrafts,
   removeAllDrafts,
   removeDraft,
-  setDraftAside,
   type StoredDraft,
   type StoreResult,
+  setDraftAside,
   writeDraft,
   writeWaitingDrafts,
 } from './drafts';
@@ -202,7 +203,11 @@ export interface FormStore {
     options?: { source: 'page' }
   ) => void;
   setHovered: (formId: FormId, address: FieldAddress | null) => void;
-  markSaved: (formId: FormId, savedValues?: FormValues) => void;
+  markSaved: (
+    formId: FormId,
+    savedValues?: FormValues,
+    reconcile?: (current: FormValues, saved: FormValues) => FormValues
+  ) => void;
   discardEdits: (formId: FormId) => void;
   /** Puts the waiting copies in the form. Returns the form's new values. */
   resumeWaiting: (formId: FormId) => FormValues | undefined;
@@ -808,17 +813,29 @@ export const useFormStore = create<FormStore>()(
             return { hovered: address == null ? null : { formId, address } };
           }, DEVTOOLS_ACTION.setHovered),
 
-        markSaved: (formId, savedValues) =>
+        // Without `reconcile`, the saved values only strip absent sentinels:
+        // the default has no submitted snapshot, so it adopts nothing (the
+        // save pipeline passes the adopting reconcile).
+        markSaved: (formId, savedValues, reconcile) =>
           apply((state) => {
             const scope = state.forms[formId];
             if (!scope) return state;
             const saved = isEdited(scope) ? withoutNew(scope) : scope;
+            const values = savedValues
+              ? reconcile
+                ? reconcile(scope.values, savedValues)
+                : (reconcileSavedAbsentSentinels(
+                    scope.values,
+                    savedValues
+                  ) as FormValues)
+              : scope.values;
             return {
               forms: {
                 ...state.forms,
                 [formId]: {
                   ...saved,
                   status: 'edited',
+                  values,
                   // A caller passes the form library's own value tree, which it
                   // keeps mutating in place. The baseline must be a private
                   // snapshot or a later edit mutates it too and never reads as

@@ -1,12 +1,22 @@
+import { ContentError } from '../core/content/contract';
 import type { FieldAddress } from '../core/field/address';
 import { toFieldAddress } from '../core/field/address';
 import type { ValidatorRegistry } from '../core/field/contract';
 import type { FieldRegistry } from '../core/field/registry';
-import { runAfterSave, runBeforeSave } from '../core/form/hooks';
+import {
+  normalizeSubmittedForAdoption,
+  reconcileSavedAbsentValues,
+  reconcileSavedDocumentValues,
+  writesForReconciled,
+} from '../core/form/absent';
 import type { FormHooks } from '../core/form/hooks';
+import { runAfterSave, runBeforeSave } from '../core/form/hooks';
 import { digestDocument, ingestDocument } from '../core/form/ingest';
-import { ContentError } from '../core/content/contract';
-import type { CollectionSchema, TinaDocument } from '../core/schema/types';
+import type {
+  CollectionSchema,
+  FieldSchema,
+  TinaDocument,
+} from '../core/schema/types';
 import {
   type FieldErrors,
   type FormId,
@@ -15,11 +25,11 @@ import {
   toFormValues,
   useFormStore,
 } from '../form/form-store';
-import type { SaveHandler, SavedDocument } from './context';
-import type { FormViewStore } from './form-view-state';
+import type { SavedDocument, SaveHandler } from './context';
 import { type FormBindings } from './form-bindings';
-import { forgetServerErrors, holdServerErrors } from './server-errors';
+import type { FormViewStore } from './form-view-state';
 import { validateDocument } from './resolver';
+import { forgetServerErrors, holdServerErrors } from './server-errors';
 
 // Save refused because the document has validation errors. The form stays
 // dirty and every field keeps its messages (ADR-018 §2).
@@ -44,26 +54,63 @@ const adoptSavedValues = (
   formId: FormId,
   submitted: FormValues,
   saved: FormValues,
+  fields: FieldSchema[],
+  registry: FieldRegistry,
   setValue: (address: FieldAddress, value: unknown) => void
 ): FieldAddress[] | null => {
   const store = useFormStore.getState();
   const open = store.forms[formId];
   if (!open) return null;
-  const changed = Object.keys(saved)
-    .map(toFieldAddress)
-    .filter(
-      (address) => !open.equal(address, submitted[address], saved[address])
+  const fieldByName = new Map(fields.map((field) => [field.name, field]));
+  const addresses = Object.keys(saved).map(toFieldAddress);
+  const changed = addresses.filter((address) => {
+    const normalizedSubmitted = normalizeSubmittedForAdoption(
+      submitted[address],
+      saved[address],
+      fieldByName.get(address),
+      registry
     );
-  if (changed.length === 0) return null;
+    return !open.equal(address, normalizedSubmitted, saved[address]);
+  });
   const written = changed.filter((address) =>
     open.equal(address, open.values[address], submitted[address])
   );
+  const writtenSet = new Set(written);
   for (const address of written) {
     store.setFieldValue(formId, address, saved[address]);
     setValue(address, saved[address]);
   }
-  store.markSaved(formId, saved);
-  return written;
+  // Reconcile absent sentinels and untouched default-bearing siblings in RHF
+  // against what `saved` persisted (while `markSaved` reconciles `useFormStore`
+  // directly) without calling `reseedFields()`. The writes stay at the changed
+  // paths: writing a whole list re-keys its items in react-hook-form, which
+  // collapses every open card.
+  for (const address of addresses) {
+    if (writtenSet.has(address)) continue;
+    const current = open.values[address];
+    const reconciled = reconcileSavedAbsentValues(
+      current,
+      saved[address],
+      submitted[address],
+      fieldByName.get(address),
+      registry
+    );
+    if (reconciled !== current) {
+      for (const write of writesForReconciled(address, current, reconciled)) {
+        setValue(toFieldAddress(write.address), write.value);
+      }
+    }
+  }
+  store.markSaved(formId, saved, (current, nextSaved) =>
+    reconcileSavedDocumentValues(
+      current,
+      nextSaved,
+      submitted,
+      fields,
+      registry
+    )
+  );
+  return changed.length === 0 ? null : written;
 };
 
 async function recordSavePhase(
@@ -257,13 +304,17 @@ export function saveDocument(
       throw cause;
     }
     const savedDocument = saved ? saved.document : digested;
+    const savedValues = toFormValues(
+      ingestDocument(savedDocument, collection.fields, context)
+    );
     const written = adoptSavedValues(
       formId,
       submitted,
-      toFormValues(ingestDocument(savedDocument, collection.fields, context)),
+      savedValues,
+      collection.fields,
+      registry,
       (address, value) => bindings()?.setValue(address, value)
     );
-    if (!written) useFormStore.getState().markSaved(formId, submitted);
     if (written && written.length > 0) bindings()?.reseedFields();
     useFormStore.getState().clearFailedResult(formId);
     afterWrite?.();
