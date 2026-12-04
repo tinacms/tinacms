@@ -1925,3 +1925,278 @@ describe('a rich-text field inside an inline embed', () => {
     expect(serializeRichText(reopened, mdxCodec, field, context)).toBe(written);
   });
 });
+
+describe('content between a shortcode’s tags', () => {
+  const holder = {
+    name: 'Holder',
+    label: 'Holder',
+    key: 'holder',
+    fields: [t.richText({ name: 'content', label: 'Content' })],
+  };
+  const x = (field: FieldSchema) => ({
+    name: 'X',
+    label: 'X',
+    key: 'x',
+    fields: [field],
+  });
+  const sc = (templates: RichTextTemplate[]) => ({
+    name: 'sc',
+    label: 'Shortcode',
+    key: 'sc',
+    match: { start: '{{<', end: '>}}' },
+    fields: [t.richText({ name: 'children', label: 'Children', templates })],
+  });
+  const fieldWith = (top: FieldSchema, inner: FieldSchema) =>
+    t.richText({
+      name: 'body',
+      templates: [x(top), sc([x(inner)]), holder] as RichTextTemplate[],
+    });
+  const opened = (source: string, field: FieldSchema) =>
+    mdxCodec.parse(source, field).children.map((child) => child.type);
+
+  const richBody = () =>
+    fieldWith(
+      t.string({ name: 'body', label: 'Body' }),
+      t.richText({ name: 'body', label: 'Body' })
+    );
+
+  it("keeps the body raw when a prop is misshapen for the shortcode's own template", () => {
+    const field = richBody();
+    const source =
+      '<Holder />\n\n{{< sc >}}\n<X body={<>hi</>} />\n{{< /sc >}}\n';
+    const value = mdxCodec.parse(source, field);
+    expect(value.children).toEqual([
+      expect.objectContaining({ type: 'invalid_markdown' }),
+    ]);
+    expect(mdxCodec.serialize(value, field)).toBe(source);
+  });
+
+  it("reads a writer-shaped prop with the shortcode's own template", () => {
+    const field = richBody();
+    const source =
+      '<Holder />\n\n{{< sc >}}\n<X body={<>\n  hi\n</>} />\n{{< /sc >}}\n';
+    expect(opened(source, field)).not.toContain('invalid_markdown');
+    const value = splitAnchors(mdxCodec.parse(source, field), field, context);
+    expect(serializeRichText(value, mdxCodec, field, context)).toContain('hi');
+  });
+
+  it("keeps the body raw when the shortcode's own template drops the content", () => {
+    const field = fieldWith(
+      t.richText({ name: 'children', label: 'Children' }),
+      t.string({ name: 'a', label: 'A' })
+    );
+    const source = '<Holder />\n\n{{< sc >}}\n<X a="1">kept</X>\n{{< /sc >}}\n';
+    const value = mdxCodec.parse(source, field);
+    expect(value.children).toEqual([
+      expect.objectContaining({ type: 'invalid_markdown' }),
+    ]);
+    expect(mdxCodec.serialize(value, field)).toBe(source);
+  });
+
+  it('reopens a shortcode the writer put in a rich-text prop as cards', () => {
+    const note = {
+      name: 'note',
+      label: 'Note',
+      key: 'note',
+      match: { start: '{{<', end: '>}}' },
+      fields: [
+        t.string({ name: 'kind', label: 'Kind' }),
+        t.richText({ name: 'children', label: 'Children' }),
+      ],
+    };
+    const field = t.richText({
+      name: 'body',
+      templates: [
+        note,
+        {
+          ...holder,
+          fields: [
+            t.richText({
+              name: 'content',
+              label: 'Content',
+              templates: [note],
+            }),
+          ],
+        },
+      ] as RichTextTemplate[],
+    });
+    const source =
+      '<Holder\n  content={<>\n    {{< note kind="a" >}}\n    inside\n    {{< /note >}}\n  </>}\n/>\n';
+    expect(opened(source, field)).toEqual(['mdxJsxFlowElement']);
+  });
+});
+
+describe('what the writer writes, the reader opens the same', () => {
+  const badge = {
+    name: 'Badge',
+    label: 'Badge',
+    key: 'badge',
+    inline: true,
+    fields: [t.string({ name: 'text', label: 'Text' })],
+  };
+  const chip = {
+    name: 'Chip',
+    label: 'Chip',
+    key: 'chip',
+    inline: true,
+    fields: [
+      t.string({ name: 'title', label: 'Title' }),
+      t.richText({ name: 'note', label: 'Note' }),
+    ],
+  };
+  const pin = {
+    name: 'pin',
+    label: 'Pin',
+    key: 'pin',
+    match: { start: '{{<', end: '>}}' },
+    fields: [t.string({ name: 'kind', label: 'Kind' })],
+  };
+  const note = {
+    name: 'note',
+    label: 'Note',
+    key: 'note',
+    match: { start: '{{<', end: '>}}' },
+    fields: [
+      t.string({ name: 'kind', label: 'Kind' }),
+      t.richText({ name: 'children', label: 'Children', templates: [badge] }),
+    ],
+  };
+  const cta = {
+    name: 'Cta',
+    label: 'Cta',
+    key: 'cta',
+    fields: [t.string({ name: 'title', label: 'Title' })],
+  };
+  const holder = {
+    name: 'Holder',
+    label: 'Holder',
+    key: 'holder',
+    fields: [
+      t.string({ name: 'title', label: 'Title' }),
+      t.richText({
+        name: 'content',
+        label: 'Content',
+        templates: [cta, badge, note, pin],
+      }),
+    ],
+  };
+  const field = t.richText({
+    name: 'body',
+    templates: [holder, cta, badge, chip, note, pin] as RichTextTemplate[],
+  });
+
+  const text = (value: string) => ({ type: 'text', text: value });
+  const p = (...children: object[]) => ({ type: 'p', children });
+  const root = (...children: object[]) => ({ type: 'root', children });
+  const block = (name: string, props: object) => ({
+    type: 'mdxJsxFlowElement',
+    name,
+    props,
+    children: [text('')],
+  });
+  const inline = (name: string, props: object) => ({
+    type: 'mdxJsxTextElement',
+    name,
+    props,
+    children: [text('')],
+  });
+  const listItem = (child: object) => ({
+    type: 'ul',
+    children: [{ type: 'li', children: [{ type: 'lic', children: [child] }] }],
+  });
+
+  const strings = ['plain', 'two\nlines', 'say "hi"', ''];
+  const richTexts = [
+    root(p(text('one'))),
+    root(p(text('bold'), { ...text(' **x**') }), p(text('second'))),
+    root(p(text('a '), inline('Badge', { text: 'b' }), text(' c'))),
+  ];
+
+  const cards: [string, object][] = [
+    ...strings.flatMap((s): [string, object][] => [
+      [`a JSX block, title ${JSON.stringify(s)}`, block('Cta', { title: s })],
+      [
+        `a JSX inline, text ${JSON.stringify(s)}`,
+        p(text('a '), inline('Badge', { text: s }), text(' b')),
+      ],
+      [
+        `a chip, title ${JSON.stringify(s)}`,
+        p(text('a '), inline('Chip', { title: s }), text(' b')),
+      ],
+      [`a shortcode, kind ${JSON.stringify(s)}`, block('pin', { kind: s })],
+      [
+        `a block in a list item, title ${JSON.stringify(s)}`,
+        listItem(inline('Holder', { title: s })),
+      ],
+    ]),
+    ...richTexts.flatMap((rich, index): [string, object][] => [
+      [
+        `a shortcode with children #${index}`,
+        block('note', { kind: 'a', children: rich }),
+      ],
+      [
+        `a rich-text prop #${index}`,
+        block('Holder', { title: 't', content: rich }),
+      ],
+      [
+        `a JSX block in a rich-text prop #${index}`,
+        block('Holder', {
+          content: root(block('Cta', { title: 'in' }), ...rich.children),
+        }),
+      ],
+      [
+        `a shortcode in a rich-text prop #${index}`,
+        block('Holder', {
+          content: root(block('note', { kind: 'a', children: rich })),
+        }),
+      ],
+      [
+        `a shortcode without children in a rich-text prop #${index}`,
+        block('Holder', {
+          content: root(block('pin', { kind: 'a' }), ...rich.children),
+        }),
+      ],
+    ]),
+  ];
+
+  const typesIn = (value: { children: readonly { type: string }[] }) =>
+    value.children.map((child) => child.type);
+
+  it.each(cards)(
+    'saves %s so it reopens as a card and saves the same',
+    (_case, node) => {
+      const written = mdxCodec.serialize(root(node) as never, field);
+      const reopened = splitAnchors(
+        mdxCodec.parse(written, field),
+        field,
+        context
+      );
+      expect(typesIn(reopened)).not.toContain('invalid_markdown');
+      expect(liveAnchorKeys(reopened).length).toBeGreaterThan(0);
+      expect(serializeRichText(reopened, mdxCodec, field, context)).toBe(
+        written
+      );
+    }
+  );
+
+  it.each([
+    [
+      'a chip with filled rich text',
+      p(inline('Chip', { title: 'c', note: richTexts[0] })),
+    ],
+    [
+      'a block with filled rich text in a list item',
+      listItem(inline('Holder', { content: richTexts[0] })),
+    ],
+  ])(
+    'saves %s so it reopens raw, as specified, and saves the same',
+    (_case, node) => {
+      const written = mdxCodec.serialize(root(node) as never, field);
+      const reopened = mdxCodec.parse(written, field);
+      expect(typesIn(reopened)).toEqual(['invalid_markdown']);
+      expect(serializeRichText(reopened, mdxCodec, field, context)).toBe(
+        written
+      );
+    }
+  );
+});

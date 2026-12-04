@@ -570,9 +570,9 @@ const mdxTreeOf = (source: string): MdxTree | Error => {
       extensions: [mdxjs()],
       mdastExtensions: [mdxFromMarkdown()],
     });
-  } catch (error) {
-    if (error instanceof Error) tree = error;
-    else tree = new Error(String(error));
+  } catch (cause) {
+    if (cause instanceof Error) tree = cause;
+    else tree = new Error(String(cause));
   }
   if (mdxTrees.size >= MDX_TREES_KEPT) {
     const oldest = mdxTrees.keys().next().value;
@@ -651,41 +651,39 @@ const writerFragmentBody = (value: string): string | undefined => {
   return text.slice(opens + 1, closes);
 };
 
-type Shortcode = { start: string; end: string; name: string };
-
-// The `match` delimiters of every template at any depth, which the codec turns
-// into embeds before it parses the body.
-const shortcodesOf = (
-  node: FieldSchema,
-  found: Shortcode[] = [],
-  seen = new Set<TemplateSchema>()
-): Shortcode[] => {
-  for (const template of templatesOf(node)) {
-    if (seen.has(template)) continue;
-    seen.add(template);
-    const match = 'match' in template ? template.match : undefined;
-    if (
-      isRecord(match) &&
-      typeof match.start === 'string' &&
-      typeof match.end === 'string'
-    ) {
-      const name = typeof match.name === 'string' ? match.name : template.name;
-      found.push({ start: match.start, end: match.end, name });
-    }
-    for (const field of template.fields) shortcodesOf(field, found, seen);
-  }
-  return found;
+type Shortcode = {
+  start: string;
+  end: string;
+  name: string;
+  template: TemplateSchema;
 };
 
-// The source with each shortcode tag blanked, offsets kept, so the MDX parser
-// reads what is between the tags and never the tags themselves. Like the
-// codec, a tag opens and closes on one line.
-const withoutShortcodeTags = (
+// The `match` delimiters of a field's own templates, which the codec turns
+// into elements of that template before it parses the body.
+const shortcodesOf = (node: FieldSchema): Shortcode[] =>
+  templatesOf(node).flatMap((template) => {
+    const match = 'match' in template ? template.match : undefined;
+    if (
+      !isRecord(match) ||
+      typeof match.start !== 'string' ||
+      typeof match.end !== 'string'
+    ) {
+      return [];
+    }
+    const name = typeof match.name === 'string' ? match.name : template.name;
+    return [{ start: match.start, end: match.end, name, template }];
+  });
+
+// The source with each one-line shortcode tag written as its template's
+// element, as the codec does, padded so every offset is kept. Its arguments
+// are left out. A tag too short to hold the element stays, and fails the parse.
+const withShortcodeElements = (
   source: string,
   shortcodes: readonly Shortcode[]
 ): string => {
   let text = source;
-  for (const { start, end, name } of shortcodes) {
+  for (const { start, end, name, template } of shortcodes) {
+    const children = shapeOf(template).children !== undefined;
     let close = -1;
     let lineEnd = -1;
     for (
@@ -698,15 +696,21 @@ const withoutShortcodeTags = (
       if (close === -1) break;
       if (lineEnd < at) lineEnd = text.indexOf('\n', at);
       if (lineEnd !== -1 && close > lineEnd) continue;
-      const tag = text
-        .slice(at + start.length, close)
-        .trim()
-        .replace(/^\//, '')
-        .trimStart();
+      const inner = text.slice(at + start.length, close).trim();
+      const closing = inner.startsWith('/');
+      const tag = closing ? inner.slice(1).trimStart() : inner;
       if (!tag.startsWith(name) || /^[\w-]/.test(tag.slice(name.length)))
         continue;
       const stop = close + end.length;
-      text = text.slice(0, at) + blank(text.slice(at, stop)) + text.slice(stop);
+      const element = closing
+        ? children && `</${template.name}>`
+        : children
+          ? `<${template.name}>`
+          : `<${template.name} />`;
+      const written = element || blank(text.slice(at, stop));
+      if (written.length > stop - at) continue;
+      text =
+        text.slice(0, at) + written.padEnd(stop - at, ' ') + text.slice(stop);
     }
   }
   return text;
@@ -725,10 +729,11 @@ const NESTING_LIMIT = 8;
 const lostPropIn = (
   source: string,
   scope: EmbedScope,
-  shortcodes: readonly Shortcode[],
   depth = 0
 ): LostContent | Error | undefined => {
-  const tree = mdxTreeOf(withoutShortcodeTags(source, shortcodes));
+  const tree = mdxTreeOf(
+    withShortcodeElements(source, shortcodesOf(scope.field))
+  );
   if (tree instanceof Error) return tree;
   for (const { element, shape, inline } of mdxEmbedsIn(tree, scope)) {
     const embed = element.name ?? '';
@@ -755,7 +760,7 @@ const lostPropIn = (
       if (inline) return lost;
       const body = writerFragmentBody(written);
       if (body === undefined || depth >= NESTING_LIMIT) return lost;
-      const nested = lostPropIn(body, { ...scope, field }, [], depth + 1);
+      const nested = lostPropIn(body, { ...scope, field }, depth + 1);
       if (nested) return nested;
     }
   }
@@ -778,11 +783,7 @@ const lostRichTextIn = (
   const lost =
     mdxSource === undefined
       ? undefined
-      : lostPropIn(
-          mdxSource,
-          { field: node, shapes: embedShapesOf(node) },
-          shortcodesOf(node)
-        );
+      : lostPropIn(mdxSource, { field: node, shapes: embedShapesOf(node) });
   if (lost instanceof Error) return richText ? lost.message : undefined;
   if (lost) return lostContentMessage(lost);
   if (!richText) return undefined;
