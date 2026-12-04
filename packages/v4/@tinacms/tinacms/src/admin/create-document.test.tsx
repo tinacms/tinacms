@@ -32,6 +32,8 @@ const update = vi.fn<ContentProvider['update']>();
 let templateSaves = true;
 let getGate: Promise<void> | null = null;
 let getsDone = 0;
+let getCalls = 0;
+let stalledCall: { nth: number; until: Promise<void> } | null = null;
 
 const contentPlugin = definePlugin({
   name: 'test:content',
@@ -49,6 +51,8 @@ const contentPlugin = definePlugin({
           const gate = getGate;
           getGate = null;
           await gate;
+          getCalls += 1;
+          if (stalledCall?.nth === getCalls) await stalledCall.until;
           getsDone += 1;
           return files.get(path) ?? null;
         },
@@ -129,6 +133,8 @@ beforeEach(() => {
   templateSaves = true;
   getGate = null;
   getsDone = 0;
+  getCalls = 0;
+  stalledCall = null;
   create.mockReset();
   update.mockReset();
   create.mockImplementation(async (_collection, path, value) => {
@@ -454,6 +460,29 @@ describe('a dismissed create never wipes a later opening at the same path', () =
         release = resolve;
       });
       await duplicateAs(user, await startDuplicate(user), 'copy');
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await duplicateAs(user, await startDuplicate(user), 'copy');
+      await user.type(await screen.findByLabelText(/^Title\b/), '!');
+      release();
+      await waitFor(() => expect(getsDone).toBe(4));
+      await settle();
+      expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Hello!');
+      expect(readDraft(toFormId('content/posts/copy.mdx'))?.new).toBe(true);
+    });
+
+    it('keeps the live copy when the stale Duplicate is stalled reading the original', async () => {
+      const user = userEvent.setup();
+      let release: () => void = () => {};
+      renderAdmin('#/collections/post?max');
+      stalledCall = {
+        nth: 2,
+        until: new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+      };
+      await duplicateAs(user, await startDuplicate(user), 'copy');
+      await waitFor(() => expect(getsDone).toBe(1));
       await user.keyboard('{Escape}');
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
       await duplicateAs(user, await startDuplicate(user), 'copy');
