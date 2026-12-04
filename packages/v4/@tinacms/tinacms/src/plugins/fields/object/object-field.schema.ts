@@ -7,6 +7,7 @@ import type {
   FieldSchema,
   TinaDocument,
 } from '../../../core/schema/types';
+import { isPlainObject } from '../../../utils/is-record';
 
 export const OBJECT_FIELD_TYPE = 'object';
 
@@ -48,8 +49,7 @@ export const asObjectFieldSchema = (node: FieldSchema): ObjectFieldSchema => {
 
 // The shape of the value only. `required` is a validator the collection
 // attaches, and an object with no keys is empty.
-export const isPlainObject = (value: unknown): value is TinaDocument =>
-  value != null && typeof value === 'object' && !Array.isArray(value);
+export { isPlainObject };
 
 /**
  * Form-state skeleton for an absent object: carries the absent sentinel and

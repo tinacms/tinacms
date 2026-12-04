@@ -1,9 +1,8 @@
 import type { Brand } from './core/brand';
-import { ABSENT_OBJECT_KEY } from './core/form/absent';
 import { invariant } from './core/invariant';
 import type { Capability, PluginManifest } from './core/plugin';
 import { validateCapabilityGraph } from './core/resolve';
-import { TEMPLATE_KEY } from './core/schema/children';
+import { ABSENT_OBJECT_KEY, TEMPLATE_KEY } from './core/schema/children';
 import type { CollectionSchema } from './core/schema/types';
 import { corePlugins } from './plugins/fields';
 

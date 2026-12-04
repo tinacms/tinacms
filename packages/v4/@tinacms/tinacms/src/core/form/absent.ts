@@ -1,15 +1,15 @@
-import { isRecord } from '../../utils/is-record';
+import { isPlainObject, isRecord } from '../../utils/is-record';
 import type { FieldRegistry } from '../field/registry';
-import { fieldsetOf, scalarItemOf, TEMPLATE_KEY } from '../schema/children';
+import {
+  ABSENT_OBJECT_KEY,
+  fieldsetOf,
+  scalarItemOf,
+  TEMPLATE_KEY,
+} from '../schema/children';
 import type { FieldSchema, TinaDocument } from '../schema/types';
 import { jsonEqual } from './deep-equal';
 
-/**
- * Reserved internal key (alongside `_template`) marking a form-state skeleton
- * for an absent object field so nested subfield paths hold `null` instead of
- * `undefined`. Schema fields must not declare this name.
- */
-export const ABSENT_OBJECT_KEY = '__tina_absent__';
+export { ABSENT_OBJECT_KEY };
 
 /**
  * True when `value` is an untouched absent-object skeleton: a plain object
@@ -42,6 +42,14 @@ interface ReconcileOptions {
    * server/`beforeSave` change still counts as a change.
    */
   adoptUntouchedSiblings?: boolean;
+  /**
+   * Reconcile a list per index only when the save proves it structurally
+   * stable (see `structurallyStable`); an unstable list is skipped whole.
+   * Set by the two post-save reconcile paths. The sentinel-strip path has no
+   * submitted snapshot to prove stability with, and first-save adoption
+   * compares a value against itself, so both keep the length-only guard.
+   */
+  structuralGate?: boolean;
 }
 
 const sameDefaultValue = (a: unknown, b: unknown): boolean => jsonEqual(a, b);
@@ -53,63 +61,49 @@ const hasTemplateMismatch = (
   (TEMPLATE_KEY in current || TEMPLATE_KEY in saved) &&
   current[TEMPLATE_KEY] !== saved[TEMPLATE_KEY];
 
-const sameItem = (a: unknown, b: unknown): boolean => jsonEqual(a, b);
+const absentSkeleton = (value: unknown): boolean =>
+  isRecord(value) && value[ABSENT_OBJECT_KEY] === true;
 
 /**
- * The editor can reorder a list while a save is in flight, and positions then
- * pair nothing: `current[i]` can be another item than `submitted[i]`, and
- * pairing it with `saved[i]` would strip another item's sentinel or adopt
- * another item's server value. Items pair by content: an item that still
- * matches its submitted content anchors where it sits, and the one item that
- * matches nothing is the item the editor typed into, when it still shares a
- * content value with its submitted twin. The reconcile may run only while
- * that pairing keeps every item at its own index; a moved pairing (a reorder,
- * with or without an edit) or an ambiguous one (two or more unmatched items)
- * leaves the list to the next save.
+ * True when `current` reads as `submitted` edited in place: the template is
+ * unchanged, and an object absent at submit is still absent. An untouched
+ * skeleton where the twin held content cannot come from an edit — the editor
+ * cannot state an object — so the item is a different one and the list skips.
  */
-const keepsOrder = (current: unknown[], submitted: unknown[]): boolean => {
-  const pairs = new Map<number, number>();
-  const paired = new Set<number>();
-  const pair = (index: number, at: number) => {
-    pairs.set(index, at);
-    paired.add(at);
-  };
-  for (let index = 0; index < current.length; index += 1) {
-    if (sameItem(current[index], submitted[index])) pair(index, index);
+const looksLikeEdit = (current: unknown, submitted: unknown): boolean => {
+  if (!isRecord(current) || !isRecord(submitted)) return false;
+  if (current[TEMPLATE_KEY] !== submitted[TEMPLATE_KEY]) return false;
+  for (const key of Object.keys(submitted)) {
+    if (key === TEMPLATE_KEY) continue;
+    if (absentSkeleton(submitted[key]) !== absentSkeleton(current[key])) {
+      return false;
+    }
   }
-  for (let index = 0; index < current.length; index += 1) {
-    if (pairs.has(index)) continue;
-    const at = submitted.findIndex(
-      (entry, other) => !paired.has(other) && sameItem(current[index], entry)
-    );
-    if (at >= 0) pair(index, at);
-  }
-  const unmatched = current
-    .map((_, index) => index)
-    .filter((index) => !pairs.has(index));
-  if (unmatched.length > 1) return false;
-  if (unmatched.length === 1) {
-    const left = submitted.findIndex((_, index) => !paired.has(index));
-    if (left === -1) return false;
-    // A removed item leaves one unmatched slot, and a fresh item matches
-    // nothing: without shared content the two are not the same item, so the
-    // fallback would pair a fresh item with the removed one's saved entry.
-    if (!sharesContent(current[unmatched[0]], submitted[left])) return false;
-    pair(unmatched[0], left);
-  }
-  return current.every((_, index) => pairs.get(index) === index);
+  return true;
 };
 
-const sharesContent = (a: unknown, b: unknown): boolean => {
-  if (!isRecord(a) || !isRecord(b)) return false;
-  for (const [key, entry] of Object.entries(a)) {
-    if (key === ABSENT_OBJECT_KEY || key === TEMPLATE_KEY) continue;
-    const other = b[key];
-    if (entry == null || other == null) continue;
-    if (isAbsentObject(entry) || isAbsentObject(other)) continue;
-    if (jsonEqual(entry, other)) return true;
+/**
+ * A list is structurally stable when `submitted` and `saved` agree in length
+ * and at most one index differs between `current` and `submitted` — a
+ * difference that must look like an edit of that index's submitted twin.
+ * Anything else — a reorder, a delete plus an add, a `beforeSave` count
+ * change — leaves the list exactly as the user sees it, and the next save
+ * writes it. Items never pair across indices by content.
+ */
+const structurallyStable = (
+  current: unknown[],
+  submitted: unknown[],
+  saved: unknown[]
+): boolean => {
+  if (submitted.length !== saved.length) return false;
+  const edited = current
+    .map((_, index) => index)
+    .filter((index) => !jsonEqual(current[index], submitted[index]));
+  if (edited.length > 1) return false;
+  if (edited.length === 1) {
+    return looksLikeEdit(current[edited[0]], submitted[edited[0]]);
   }
-  return false;
+  return true;
 };
 
 const reconcileRecord = (
@@ -190,6 +184,42 @@ const reconcileRecord = (
   return changed ? out : current;
 };
 
+const reconcileList = (
+  current: unknown[],
+  saved: unknown[],
+  submitted: unknown,
+  node: FieldSchema | undefined,
+  registry: FieldRegistry | undefined,
+  options: ReconcileOptions
+): unknown => {
+  if (current.length !== saved.length) return current;
+  if (node && scalarItemOf(node)) return current;
+  const submittedArr = Array.isArray(submitted) ? submitted : undefined;
+  if (
+    options.structuralGate &&
+    (submittedArr === undefined ||
+      !structurallyStable(current, submittedArr, saved))
+  ) {
+    return current;
+  }
+  let changed = false;
+  const next = current.map((entry, index) => {
+    const savedEntry = saved[index];
+    const itemFields = node ? fieldsetOf(node, savedEntry) : undefined;
+    const reconciled = reconcileRecord(
+      entry,
+      savedEntry,
+      submittedArr?.[index],
+      itemFields,
+      registry,
+      options
+    );
+    if (reconciled !== entry) changed = true;
+    return reconciled;
+  });
+  return changed ? next : current;
+};
+
 const reconcileNode = (
   current: unknown,
   saved: unknown,
@@ -199,28 +229,7 @@ const reconcileNode = (
   options: ReconcileOptions
 ): unknown => {
   if (Array.isArray(current) && Array.isArray(saved)) {
-    if (current.length !== saved.length) return current;
-    if (node && scalarItemOf(node)) return current;
-    if (Array.isArray(submitted) && !keepsOrder(current, submitted)) {
-      return current;
-    }
-    const submittedArr = Array.isArray(submitted) ? submitted : undefined;
-    let changed = false;
-    const next = current.map((entry, index) => {
-      const savedEntry = saved[index];
-      const itemFields = node ? fieldsetOf(node, savedEntry) : undefined;
-      const reconciled = reconcileRecord(
-        entry,
-        savedEntry,
-        submittedArr?.[index],
-        itemFields,
-        registry,
-        options
-      );
-      if (reconciled !== entry) changed = true;
-      return reconciled;
-    });
-    return changed ? next : current;
+    return reconcileList(current, saved, submitted, node, registry, options);
   }
   const childFields = node ? fieldsetOf(node, saved) : undefined;
   return reconcileRecord(
@@ -271,7 +280,8 @@ export const normalizeSubmittedForAdoption = (
  * after a save completes: strips `ABSENT_OBJECT_KEY` on objects persisted in
  * `saved` and adopts server-written values on untouched (`null` at submit and
  * still `null`) siblings without overwriting in-flight edits or in-flight
- * clears.
+ * clears. A list reconciles per index only when the save proves it
+ * structurally stable; an unstable list is skipped whole.
  */
 export const reconcileSavedAbsentValues = (
   current: unknown,
@@ -282,11 +292,14 @@ export const reconcileSavedAbsentValues = (
 ): unknown =>
   reconcileNode(current, saved, submitted, node, registry, {
     adoptUntouchedSiblings: true,
+    structuralGate: true,
   });
 
 /**
  * Document-root form of `reconcileSavedAbsentValues` for reconciling a full
- * `FormValues` record in `useFormStore.markSaved`.
+ * `FormValues` record in `useFormStore.markSaved`. A list reconciles per
+ * index only when the save proves it structurally stable; an unstable list
+ * is skipped whole.
  */
 export const reconcileSavedDocumentValues = <T extends Record<string, unknown>>(
   current: T,
@@ -297,15 +310,13 @@ export const reconcileSavedDocumentValues = <T extends Record<string, unknown>>(
 ): T =>
   reconcileRecord(current, saved, submitted, fields, registry, {
     adoptUntouchedSiblings: true,
+    structuralGate: true,
   }) as T;
 
 export interface ReconciledWrite {
   readonly address: string;
   readonly value: unknown;
 }
-
-const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
-  isRecord(value) && !(value instanceof Date);
 
 /**
  * The smallest writes that turn `current` into `next` after a reconcile. A
@@ -331,7 +342,7 @@ const collectWrites = (
   writes: ReconciledWrite[]
 ): void => {
   if (Object.is(current, next)) return;
-  if (isPlainRecord(current) && isPlainRecord(next)) {
+  if (isPlainObject(current) && isPlainObject(next)) {
     const removed = Object.keys(current).filter((key) => !(key in next));
     if (removed.some((key) => key !== ABSENT_OBJECT_KEY)) {
       writes.push({ address, value: next });

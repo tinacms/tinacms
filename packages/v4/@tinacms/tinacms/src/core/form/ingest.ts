@@ -3,9 +3,11 @@ import type { FieldSchema, TinaDocument } from '../schema/types';
 
 /**
  * The value a field holds when the file does not state it. `absentValue` wins
- * when the descriptor declares one — including when it returns `null`. Outside
- * a new item's seed (ADR-029), an unstated field holds `null`, never the
- * descriptor default, so a save writes back only the keys the file stated.
+ * when the descriptor declares one — including when it returns `null`. An
+ * unstated object subfield holds `null`, never the descriptor default, so a
+ * save writes back only the keys the file stated. Top-level and array-item
+ * fields keep the descriptor default, and a new item's seed fills it
+ * (ADR-029).
  */
 const absentFieldValue = (
   node: FieldSchema,

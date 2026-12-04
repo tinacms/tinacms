@@ -4,6 +4,10 @@ import type { FieldSchema, TemplateSchema, TinaDocument } from './types';
 // ADR-017 §3: an item of a `templates` position names its template here.
 export const TEMPLATE_KEY = '_template';
 
+// Reserved internal key (alongside `_template`) marking a form-state skeleton
+// for an absent object field. Schema fields must not declare this name.
+export const ABSENT_OBJECT_KEY = '__tina_absent__';
+
 export const templateFor = <T extends TemplateSchema>(
   templates: T[],
   item: Record<string, unknown>
