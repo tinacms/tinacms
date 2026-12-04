@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { required, t } from '../../../index';
-import type { FieldSchema } from '../../../core/schema/types';
+import type { FieldSchema, TemplateSchema } from '../../../core/schema/types';
 import {
   foldAnchors,
   liveAnchorKeys,
@@ -12,6 +12,7 @@ import { digestDocument } from '../../../core/form/ingest';
 import { corePlugins } from '../index';
 import { markdownCodec } from './markdown.codec';
 import { mdxCodec } from './mdx.codec';
+import type { RichTextTemplate } from './rich-text-field.schema';
 import { writeRoot } from './root-writer';
 import {
   serializeRichText,
@@ -1468,6 +1469,85 @@ describe('templates that share a name at different depths', () => {
       }),
     ]);
     expect(mdxCodec.serialize(value, body)).toBe(source);
+  });
+});
+
+describe("a nested embed's prop holds a template named like a top-level one", () => {
+  const wrap = (inner: RichTextTemplate) => ({
+    name: 'Wrap',
+    label: 'Wrap',
+    key: 'wrap',
+    fields: [
+      t.richText({ name: 'content', label: 'Content', templates: [inner] }),
+    ],
+  });
+  const schema = (top: 'children' | 'title') =>
+    t.richText({
+      name: 'body',
+      templates: [
+        {
+          name: 'Dup',
+          label: 'Dup',
+          key: 'dup',
+          fields: [
+            top === 'children'
+              ? t.richText({ name: 'children', label: 'Children' })
+              : t.string({ name: 'title', label: 'Title' }),
+          ],
+        },
+        {
+          name: 'Box',
+          label: 'Box',
+          key: 'box',
+          fields: [
+            t.richText({
+              name: 'children',
+              label: 'Children',
+              templates: [
+                wrap(
+                  top === 'children'
+                    ? {
+                        name: 'Dup',
+                        label: 'Inner dup',
+                        key: 'inner-dup',
+                        fields: [t.string({ name: 'title', label: 'Title' })],
+                      }
+                    : {
+                        name: 'Dup',
+                        label: 'Inner dup',
+                        key: 'inner-dup',
+                        fields: [
+                          t.richText({ name: 'children', label: 'Children' }),
+                        ],
+                      }
+                ),
+              ],
+            }),
+          ],
+        },
+      ],
+    });
+  const source =
+    '<Box>\n  <Wrap\n    content={<>\n      <Dup>\n        hi\n      </Dup>\n    </>}\n  />\n</Box>\n';
+
+  it("keeps the body raw when the prop's own template has no children field", () => {
+    const body = schema('children');
+    const value = mdxCodec.parse(source, body);
+    expect(value.children).toEqual([
+      expect.objectContaining({
+        type: 'invalid_markdown',
+        message:
+          "<Dup> holds content between its tags, which can't be edited here.",
+      }),
+    ]);
+    expect(mdxCodec.serialize(value, body)).toBe(source);
+  });
+
+  it("opens a card when the prop's own template keeps its children", () => {
+    const value = mdxCodec.parse(source, schema('title'));
+    expect(value.children.map((child) => child.type)).toEqual([
+      'mdxJsxFlowElement',
+    ]);
   });
 });
 

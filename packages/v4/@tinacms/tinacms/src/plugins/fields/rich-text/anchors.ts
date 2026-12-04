@@ -497,16 +497,19 @@ const hasRichText = (template: TemplateSchema) =>
 const isEmptied = (value: unknown) =>
   isRecord(value) && Object.keys(value).length === 0;
 
-// What the codec reads of an embed: its rich-text props, and the rich-text
-// `children` field, if any, that takes the content between its tags.
-type EmbedShape = { richText: Set<string>; children?: FieldSchema };
+// What the codec reads of an embed: its rich-text props by name, and the
+// rich-text `children` field, if any, that takes the content between its tags.
+type EmbedShape = {
+  richText: Map<string, FieldSchema>;
+  children?: FieldSchema;
+};
 
 const shapeOf = (template: TemplateSchema): EmbedShape => {
   const richText = template.fields.filter(
     (field) => field.type === RICH_TEXT_FIELD_TYPE
   );
   return {
-    richText: new Set(richText.map((field) => field.name)),
+    richText: new Map(richText.map((field) => [field.name, field])),
     children: richText.find((field) => field.name === 'children'),
   };
 };
@@ -528,7 +531,7 @@ const embedShapesOf = (
       template.name,
       shape
         ? {
-            richText: new Set([...shape.richText, ...own.richText]),
+            richText: new Map([...own.richText, ...shape.richText]),
             children: shape.children && own.children,
           }
         : own
@@ -734,12 +737,9 @@ const lostPropIn = (
     }
     const read = new Set<string>();
     for (const attribute of element.attributes) {
-      if (
-        attribute.type !== 'mdxJsxAttribute' ||
-        !shape.richText.has(attribute.name)
-      ) {
-        continue;
-      }
+      if (attribute.type !== 'mdxJsxAttribute') continue;
+      const field = shape.richText.get(attribute.name);
+      if (!field) continue;
       const lost = { embed, field: attribute.name, inline };
       if (read.has(attribute.name)) return lost;
       read.add(attribute.name);
@@ -755,16 +755,7 @@ const lostPropIn = (
       if (inline) return lost;
       const body = writerFragmentBody(written);
       if (body === undefined || depth >= NESTING_LIMIT) return lost;
-      const template = templateNamed(scope.field, embed);
-      const field = template?.fields.find(
-        (candidate) => candidate.name === attribute.name
-      );
-      const nested = lostPropIn(
-        body,
-        { ...scope, field: field ?? scope.field },
-        [],
-        depth + 1
-      );
+      const nested = lostPropIn(body, { ...scope, field }, [], depth + 1);
       if (nested) return nested;
     }
   }
