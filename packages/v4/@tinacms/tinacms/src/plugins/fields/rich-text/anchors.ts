@@ -545,11 +545,24 @@ const embedShapesOf = (
   return shapes;
 };
 
-type EmbedScope = { field: FieldSchema; shapes: Map<string, EmbedShape> };
+type EmbedScope = {
+  field: FieldSchema;
+  shapes: Map<string, EmbedShape>;
+  shortcodeAt?: ReadonlyMap<number, TemplateSchema>;
+};
 
-// The shape the codec reads an element with: its field's own template of that
-// name, or else any template of that name.
-const shapeIn = (scope: EmbedScope, name: string): EmbedShape | undefined => {
+// The shape the codec reads an element with: the shortcode written at its
+// offset, its field's own template of that name, or else any template of that
+// name.
+const shapeIn = (
+  scope: EmbedScope,
+  element: MdxElement
+): EmbedShape | undefined => {
+  const offset = element.position?.start.offset;
+  const shortcode =
+    offset === undefined ? undefined : scope.shortcodeAt?.get(offset);
+  if (shortcode) return shapeOf(shortcode);
+  const name = element.name ?? '';
   const template = templateNamed(scope.field, name);
   return template ? shapeOf(template) : scope.shapes.get(name);
 };
@@ -594,7 +607,7 @@ function* mdxEmbedsIn(
 ): Generator<{ element: MdxElement; shape: EmbedShape; inline: boolean }> {
   let inner = scope;
   if (node.type === 'mdxJsxFlowElement' || node.type === 'mdxJsxTextElement') {
-    const shape = shapeIn(scope, node.name ?? '');
+    const shape = shapeIn(scope, node);
     if (shape) {
       const inline = inList || node.type === 'mdxJsxTextElement';
       yield { element: node, shape, inline };
@@ -674,14 +687,17 @@ const shortcodesOf = (node: FieldSchema): Shortcode[] =>
     return [{ start: match.start, end: match.end, name, template }];
   });
 
-// The source with each one-line shortcode tag written as its template's
-// element, as the codec does, padded so every offset is kept. Its arguments
-// are left out. A tag too short to hold the element stays, and fails the parse.
+const SHORTCODE_ELEMENT = '_';
+
+// The source with each one-line shortcode tag blanked, offsets kept, as the
+// codec reads it: the tags of a template with a `children` field become a
+// placeholder element around the content between them, found by its offset.
 const withShortcodeElements = (
   source: string,
   shortcodes: readonly Shortcode[]
-): string => {
+): { text: string; shortcodeAt: Map<number, TemplateSchema> } => {
   let text = source;
+  const shortcodeAt = new Map<number, TemplateSchema>();
   for (const { start, end, name, template } of shortcodes) {
     const children = shapeOf(template).children !== undefined;
     let close = -1;
@@ -703,17 +719,18 @@ const withShortcodeElements = (
         continue;
       const stop = close + end.length;
       const element = closing
-        ? children && `</${template.name}>`
-        : children
-          ? `<${template.name}>`
-          : `<${template.name} />`;
-      const written = element || blank(text.slice(at, stop));
-      if (written.length > stop - at) continue;
+        ? `</${SHORTCODE_ELEMENT}>`
+        : `<${SHORTCODE_ELEMENT}>`;
+      const written =
+        children && element.length <= stop - at
+          ? element
+          : blank(text.slice(at, stop));
+      if (written === element && !closing) shortcodeAt.set(at, template);
       text =
         text.slice(0, at) + written.padEnd(stop - at, ' ') + text.slice(stop);
     }
   }
-  return text;
+  return { text, shortcodeAt };
 };
 
 const blank = (text: string) => text.replace(/[^\r\n]/g, ' ');
@@ -731,12 +748,20 @@ const lostPropIn = (
   scope: EmbedScope,
   depth = 0
 ): LostContent | Error | undefined => {
-  const tree = mdxTreeOf(
-    withShortcodeElements(source, shortcodesOf(scope.field))
+  const { text, shortcodeAt } = withShortcodeElements(
+    source,
+    shortcodesOf(scope.field)
   );
+  const tree = mdxTreeOf(text);
   if (tree instanceof Error) return tree;
-  for (const { element, shape, inline } of mdxEmbedsIn(tree, scope)) {
-    const embed = element.name ?? '';
+  for (const { element, shape, inline } of mdxEmbedsIn(tree, {
+    ...scope,
+    shortcodeAt,
+  })) {
+    const embed =
+      shortcodeAt.get(element.position?.start.offset ?? -1)?.name ??
+      element.name ??
+      '';
     if (!shape.children && holdsContent(element)) {
       return { embed, children: true };
     }

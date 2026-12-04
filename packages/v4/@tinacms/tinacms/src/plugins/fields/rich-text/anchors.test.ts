@@ -2200,3 +2200,102 @@ describe('what the writer writes, the reader opens the same', () => {
     }
   );
 });
+
+describe('shortcodes the writer writes with other names and delimiters', () => {
+  const shortcode = (
+    name: string,
+    match: { start: string; end: string; name?: string },
+    children: boolean
+  ) => ({
+    name,
+    label: name,
+    key: name,
+    match,
+    fields: [
+      t.string({ name: 'kind', label: 'Kind' }),
+      ...(children ? [t.richText({ name: 'children', label: 'C' })] : []),
+    ],
+  });
+  const cases: [string, ReturnType<typeof shortcode>, object, boolean][] = [
+    [
+      'a match name shorter than its template name, with children',
+      shortcode('longname', { start: '{{<', end: '>}}', name: 'n' }, true),
+      {
+        kind: 'a',
+        children: {
+          type: 'root',
+          children: [{ type: 'p', children: [{ type: 'text', text: 'one' }] }],
+        },
+      },
+      true,
+    ],
+    [
+      'a match name shorter than its template name, with no arguments',
+      shortcode('longname', { start: '{{<', end: '>}}', name: 'n' }, false),
+      {},
+      true,
+    ],
+    [
+      'square-bracket delimiters, no children',
+      shortcode('otherlong', { start: '[', end: ']' }, false),
+      { kind: 'a' },
+      false,
+    ],
+  ];
+
+  it.each(cases)(
+    'reopens %s as cards, also in a rich-text prop where the codec reads one',
+    (_case, template, props, inProp) => {
+      const holder = {
+        name: 'Holder',
+        label: 'Holder',
+        key: 'holder',
+        fields: [
+          t.richText({
+            name: 'content',
+            label: 'Content',
+            templates: [template],
+          }),
+        ],
+      };
+      const field = t.richText({
+        name: 'body',
+        templates: [template, holder] as RichTextTemplate[],
+      });
+      const element = {
+        type: 'mdxJsxFlowElement',
+        name: template.name,
+        props,
+        children: [{ type: 'text', text: '' }],
+      };
+      const paragraph = {
+        type: 'p',
+        children: [{ type: 'text', text: 'after' }],
+      };
+      const inHolder = {
+        type: 'mdxJsxFlowElement',
+        name: 'Holder',
+        props: { content: { type: 'root', children: [element, paragraph] } },
+        children: [{ type: 'text', text: '' }],
+      };
+      const bodies = [[element, paragraph], ...(inProp ? [[inHolder]] : [])];
+      for (const children of bodies) {
+        const written = mdxCodec.serialize(
+          { type: 'root', children } as never,
+          field
+        );
+        const reopened = splitAnchors(
+          mdxCodec.parse(written, field),
+          field,
+          context
+        );
+        expect(reopened.children.map((child) => child.type)).not.toContain(
+          'invalid_markdown'
+        );
+        expect(serializeRichText(reopened, mdxCodec, field, context)).toBe(
+          written
+        );
+      }
+    }
+  );
+});
