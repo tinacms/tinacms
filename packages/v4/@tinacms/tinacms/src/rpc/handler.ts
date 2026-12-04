@@ -4,6 +4,7 @@
 // A codec for richer JSON is still an open question (ADR-007).
 
 import type { TinaSchema } from '../config';
+import { bearerTokenOf } from '../core/auth/bearer';
 import { CONTENT_SAVE_PERMISSION } from '../core/content/contract';
 import {
   type ServerHookRegistry,
@@ -24,7 +25,16 @@ import {
   type RegistryConflict,
   composeOverridableRegistry,
 } from '../core/overridable-registry';
-import { AUTH_CAPABILITY, type PluginManifest } from '../core/plugin';
+import {
+  AUTH_CAPABILITY,
+  type PluginManifest,
+  isSingletonSliceCapability,
+} from '../core/plugin';
+import {
+  RESERVED_ROUTE_NAMES,
+  type RouteContext,
+  type RouteHandler,
+} from '../core/route/contract';
 import {
   SEARCH_INDEX_MEMBERS,
   type SearchIndexProvider,
@@ -43,13 +53,14 @@ import {
   type Session,
   requestContext,
 } from '../server';
-import { opMeta, requiringPermissions } from '../server/op-meta';
+import { isPublicRoute, opMeta, requiringPermissions } from '../server/op-meta';
 import {
   type ServerRuntime,
   requestContextStorage,
   serverRuntimeStorage,
 } from '../server/runtime-storage';
 import { errorResponse, toErrorResponse } from './error-response';
+import { DEFAULT_RPC_URL, createRpcClient } from './proxy';
 import {
   SESSION_NAMESPACE,
   SESSION_PERMISSIONS_OP,
@@ -72,6 +83,13 @@ export interface RpcHandlerConfig {
   schema?: TinaSchema;
 }
 
+type RouteHandlers = ReadonlyMap<string, RouteHandler>;
+
+interface ComposedServer {
+  runtime: ServerRuntime;
+  routes: RouteHandlers;
+}
+
 // The composition runs once, at the first request. A failed composition leaves the
 // cache, so the next request tries again.
 export const createRpcHandler = ({
@@ -79,7 +97,9 @@ export const createRpcHandler = ({
   rpcUrl,
   schema,
 }: RpcHandlerConfig): RpcHandler => {
-  let runtimePromise: Promise<ServerRuntime> | null = null;
+  let runtimePromise: Promise<ComposedServer> | null = null;
+  const mount = mountSegmentsOf(rpcUrl ?? DEFAULT_RPC_URL);
+  const routeNames = routeNamesOf(plugins);
   // The composition and the teardown of this handler run in one sequence. destroy()
   // clears the cache before its onDestroy hooks finish, so a request arriving during a
   // teardown composes again — and without this it would run onInit while onDestroy was
@@ -88,7 +108,7 @@ export const createRpcHandler = ({
 
   // Compose after the current turn, and become the next one, so a destroy that arrives
   // mid-composition tears down what this composition initialized.
-  const composeAfterCurrentTurn = (): Promise<ServerRuntime> => {
+  const composeAfterCurrentTurn = (): Promise<ComposedServer> => {
     const composing = lifecycleTurn.then(() =>
       composeServerRuntime(plugins, schema)
     );
@@ -96,14 +116,57 @@ export const createRpcHandler = ({
       () => undefined,
       () => undefined
     );
-    const composed: Promise<ServerRuntime> = composing.catch((cause) => {
+    const composed: Promise<ComposedServer> = composing.catch((cause) => {
       if (runtimePromise === composed) runtimePromise = null;
       throw cause;
     });
     return composed;
   };
 
+  const composedServer = async (): Promise<ComposedServer | Response> => {
+    runtimePromise ??= composeAfterCurrentTurn();
+    try {
+      return await runtimePromise;
+    } catch (cause) {
+      console.error('[tinacms] RPC server runtime failed to compose:', cause);
+      return errorResponse(
+        500,
+        'runtime-compose-failed',
+        'Server runtime failed to compose.'
+      );
+    }
+  };
+
   const handler = async (request: Request): Promise<Response> => {
+    // A server segment route matches on the manifests alone (ADR-007), so a
+    // request to an unknown path still composes nothing.
+    const routeName = routeNameOf(request, mount, routeNames);
+    if (routeName) {
+      const composed = await composedServer();
+      if (composed instanceof Response) return composed;
+      const routeHandler = composed.routes.get(routeName);
+      if (!routeHandler) {
+        return errorResponse(404, 'not-found', `No route "${routeName}".`);
+      }
+      return serveRoute(routeName, routeHandler, request, composed.runtime, {
+        mountUrl: `${new URL(request.url).origin}${mountPathOf(mount)}`,
+        authorizationServer: authorizationServerOf(plugins),
+        contentProvider: capabilityProvider(plugins, 'content')?.name,
+        auth: composed.runtime.authHooks ? 'session' : 'none',
+        schema,
+        // Op calls carry only the bearer token, so a session read from
+        // anything else would refuse every op.
+        as: async (routeRequest) => {
+          const token = bearerTokenOf(routeRequest);
+          if (!token) return null;
+          const session =
+            await composed.runtime.authHooks?.getSession(routeRequest);
+          return session ? { session, token } : null;
+        },
+        dispatch: (opRequest) => handler(opRequest),
+      });
+    }
+
     // The route is settled before the runtime composes. Composing imports every
     // plugin's server segment and runs its onInit, and a failed compose is not cached
     // — so an unauthenticated GET would start that work again on every request.
@@ -114,19 +177,9 @@ export const createRpcHandler = ({
       return errorResponse(404, 'not-found', 'Expected …/<capability>/<op>.');
     }
 
-    runtimePromise ??= composeAfterCurrentTurn();
-    let runtime: ServerRuntime;
-    try {
-      runtime = await runtimePromise;
-    } catch (cause) {
-      console.error('[tinacms] RPC server runtime failed to compose:', cause);
-      return errorResponse(
-        500,
-        'runtime-compose-failed',
-        'Server runtime failed to compose.'
-      );
-    }
-    return dispatch(runtime, request, route);
+    const composed = await composedServer();
+    if (composed instanceof Response) return composed;
+    return dispatch(composed.runtime, request, route);
   };
 
   handler.destroy = async () => {
@@ -139,8 +192,8 @@ export const createRpcHandler = ({
     // here, as initializePlugins logs the teardown that rolls back a failed init.
     lifecycleTurn = (async () => {
       await currentTurn;
-      const runtime = await composed?.catch(() => null);
-      await runtime?.destroy();
+      const server = await composed?.catch(() => null);
+      await server?.runtime.destroy();
     })().catch((cause) => {
       console.error('[tinacms] RPC plugin teardown failed:', cause);
     });
@@ -157,10 +210,12 @@ const composeServerSegments = async (
     hooks: ServerHookRegistry;
     validators: ServerValidatorRegistry;
     stored: ReturnType<typeof storedHelpersOf>;
+    routes: RouteHandlers;
   }
 > => {
   validateCapabilityGraph(plugins);
   const resolved = await resolveServerSegments(plugins);
+  const routes = claimRoutes(plugins, resolved);
   const hooks = createServerHookRegistry(plugins, resolved);
   const validators = createServerValidatorRegistry(plugins, resolved);
   const segmentsByNamespace = composeOverridableRegistry(
@@ -174,7 +229,11 @@ const composeServerSegments = async (
     serverConflictError
   );
   claimServerHookFactories(segmentsByNamespace);
+  checkRouteNames(routes, segmentsByNamespace);
   return {
+    routes: new Map(
+      [...routes].map(([name, { handler }]) => [name, handler] as const)
+    ),
     hooks,
     validators,
     stored: storedHelpersOf(plugins),
@@ -198,8 +257,8 @@ const composeServerSegments = async (
 const composeServerRuntime = async (
   plugins: PluginManifest[],
   schema: TinaSchema | undefined
-): Promise<ServerRuntime> => {
-  const { hooks, validators, stored, ...composed } =
+): Promise<ComposedServer> => {
+  const { hooks, validators, stored, routes, ...composed } =
     await composeServerSegments(plugins);
   const { resolveBranch } = composed;
   invariant(
@@ -207,6 +266,12 @@ const composeServerRuntime = async (
     'rpc-server-hooks-no-schema',
     'A plugin registers a server hook or a custom validator, but the RPC handler has no `schema`. ' +
       'Pass the config schema to mountHandler so a save runs the validators and the hooks its collection lists.'
+  );
+  invariant(
+    routes.size === 0 || schema,
+    'route-needs-schema',
+    `A plugin mounts the route ${[...routes.keys()].map((name) => `"${name}"`).join(', ')}, but the RPC handler has no \`schema\`. ` +
+      'Pass the config schema to mountHandler.'
   );
   wrapContentSave(
     composed.segmentsByNamespace,
@@ -224,18 +289,20 @@ const composeServerRuntime = async (
   // replaced rather than ending with the process — a dev server re-evaluating its
   // route module — would otherwise run every onInit again with no matching onDestroy.
   const destroy = await initializePlugins(plugins);
-  return { ...composed, collections: schema?.collections ?? [], destroy };
+  return {
+    runtime: { ...composed, collections: schema?.collections ?? [], destroy },
+    routes,
+  };
 };
 
 // Runs no onInit, so a getSession must not depend on state that onInit sets.
-const lazyRuntimeOf = (plugins: PluginManifest[]) => {
-  let composing: Promise<ServerRuntime> | null = null;
-  return (): Promise<ServerRuntime> => {
+const lazyComposedOf = (plugins: PluginManifest[]) => {
+  let composing: Promise<ComposedServer> | null = null;
+  return (): Promise<ComposedServer> => {
     composing ??= composeServerSegments(plugins).then(
-      ({ hooks, validators, stored, ...composed }) => ({
-        ...composed,
-        collections: [],
-        destroy: async () => {},
+      ({ hooks, validators, stored, routes, ...composed }) => ({
+        runtime: { ...composed, collections: [], destroy: async () => {} },
+        routes,
       }),
       (cause) => {
         composing = null;
@@ -246,6 +313,11 @@ const lazyRuntimeOf = (plugins: PluginManifest[]) => {
   };
 };
 
+const lazyRuntimeOf = (plugins: PluginManifest[]) => {
+  const composedOf = lazyComposedOf(plugins);
+  return async (): Promise<ServerRuntime> => (await composedOf()).runtime;
+};
+
 // Runs `run` inside a composed runtime with every `onInit` done, then tears it down.
 // The CLI uses it, so a provider that calls `use()` works there too.
 export const runInServerRuntime = async <T>(
@@ -253,7 +325,7 @@ export const runInServerRuntime = async <T>(
   schema: TinaSchema | undefined,
   run: (runtime: ServerRuntime) => Promise<T>
 ): Promise<T> => {
-  const runtime = await composeServerRuntime(plugins, schema);
+  const { runtime } = await composeServerRuntime(plugins, schema);
   try {
     return await serverRuntimeStorage.run(runtime, () => run(runtime));
   } finally {
@@ -309,13 +381,106 @@ export const createOpContextRunner = (plugins: PluginManifest[]) => {
   };
 };
 
-// The reserved `hooks` and `validators` keys hold factories, not ops, so they never route.
+// The reserved `hooks`, `validators` and `routes` keys hold factories and route
+// handlers, not ops, so they never route. A plugin whose segment holds only
+// routes mounts no op namespace.
 const claimServerHookFactories = (
   segmentsByNamespace: Map<string, ResolvedServerSegment>
 ): void => {
   for (const [namespace, segment] of segmentsByNamespace) {
-    const { hooks, validators, ...routableOps } = segment.ops;
+    const { hooks, validators, routes, ...routableOps } = segment.ops;
+    if (
+      segment.manifest.routes?.length &&
+      Object.keys(routableOps).length === 0 &&
+      !isSingletonSliceCapability(namespace)
+    ) {
+      segmentsByNamespace.delete(namespace);
+      continue;
+    }
     segmentsByNamespace.set(namespace, { ...segment, ops: routableOps });
+  }
+};
+
+// The unreserved characters of a URL path segment (RFC 3986 §2.3).
+const ROUTE_NAME = /^[A-Za-z0-9._~-]+$/;
+
+interface ClaimedRoute {
+  plugin: string;
+  handler: RouteHandler;
+}
+
+// ADR-007, Server segment routes: the manifest lists the names, and the server
+// segment holds one `publicRoute()` handler for each.
+const claimRoutes = (
+  plugins: PluginManifest[],
+  resolved: ResolvedServerSegment[]
+): Map<string, ClaimedRoute> => {
+  const claimed = new Map<string, ClaimedRoute>();
+  for (const manifest of plugins) {
+    invariant(
+      !manifest.routes?.length || manifest.server,
+      'route-no-server',
+      `Plugin "${manifest.name}" lists routes but has no server segment.`
+    );
+  }
+  for (const { manifest, ops } of resolved) {
+    const listed = manifest.routes ?? [];
+    const handlers: Record<string, unknown> = ops.routes ?? {};
+    for (const name of Object.keys(handlers)) {
+      invariant(
+        listed.includes(name),
+        'route-not-listed',
+        `Plugin "${manifest.name}" has a handler for the route "${name}", but its manifest does not list it in \`routes\`.`
+      );
+    }
+    for (const name of listed) {
+      invariant(
+        ROUTE_NAME.test(name) && name !== '.' && name !== '..',
+        'route-name-invalid',
+        `Plugin "${manifest.name}" lists the route ${JSON.stringify(name)}. A route name is one path segment of letters, digits, "-", ".", "_" or "~".`
+      );
+      const handler = Object.hasOwn(handlers, name)
+        ? handlers[name]
+        : undefined;
+      invariant(
+        handler !== undefined,
+        'route-no-handler',
+        `Plugin "${manifest.name}" lists the route "${name}", but its server segment has no handler for it.`
+      );
+      invariant(
+        isPublicRoute(handler),
+        'route-not-public',
+        `Plugin "${manifest.name}" has a handler for the route "${name}" that is not wrapped in \`publicRoute()\`.`
+      );
+      const owner = claimed.get(name);
+      invariant(
+        !owner,
+        'route-conflict',
+        `Plugins "${owner?.plugin}" and "${manifest.name}" both list the route "${name}".`
+      );
+      claimed.set(name, { plugin: manifest.name, handler });
+    }
+  }
+  return claimed;
+};
+
+const checkRouteNames = (
+  routes: ReadonlyMap<string, ClaimedRoute>,
+  segmentsByNamespace: ReadonlyMap<string, ResolvedServerSegment>
+): void => {
+  for (const [name, { plugin }] of routes) {
+    const owner = isSingletonSliceCapability(name)
+      ? `the "${name}" capability`
+      : RESERVED_ROUTE_NAMES.includes(name)
+        ? 'the core session ops'
+        : segmentsByNamespace.has(name)
+          ? `plugin "${segmentsByNamespace.get(name)?.manifest.name}"`
+          : undefined;
+    invariant(
+      owner === undefined,
+      'route-name-taken',
+      `Plugin "${plugin}" lists the route "${name}", but "${name}" is already the namespace of ${owner}.`
+    );
   }
 };
 
@@ -368,17 +533,26 @@ const claimSearchIndexProvider = (
 
 // The hooks live in the content provider's own `update` op, so every namespace that
 // mounts it runs them: a plugin that provides several singletons mounts at each. A
-// plugin that provides content but lost it to an override keeps no `update`.
+// plugin that provides content but lost it to an override keeps no `update`, `get`
+// or `list`.
 const wrapContentSave = (
   segmentsByNamespace: Map<string, ResolvedServerSegment>,
   contentProvider: PluginManifest | undefined,
   saveConfig: Omit<ServerSaveConfig, 'write'>
 ): void => {
   for (const [namespace, segment] of segmentsByNamespace) {
-    const { update, ...otherOps } = segment.ops;
-    if (!segment.manifest.provides.includes('content') || !update) continue;
-    if (segment.manifest !== contentProvider || typeof update !== 'function') {
-      segmentsByNamespace.set(namespace, { ...segment, ops: otherOps });
+    if (!segment.manifest.provides.includes('content')) continue;
+    const { update, get, list, ...otherOps } = segment.ops;
+    if (segment.manifest !== contentProvider) {
+      if (update || get || list) {
+        segmentsByNamespace.set(namespace, { ...segment, ops: otherOps });
+      }
+      continue;
+    }
+    if (!update) continue;
+    if (typeof update !== 'function') {
+      const { update: _notAnOp, ...routableOps } = segment.ops;
+      segmentsByNamespace.set(namespace, { ...segment, ops: routableOps });
       continue;
     }
     const save = createServerSave({
@@ -671,3 +845,139 @@ const serverConflictError = (
       : `Two plugins mount server ops at "${namespace}". Declare \`overrides\` ` +
           'on the intended replacement.'
   );
+
+const mountSegmentsOf = (mountPath: string): string[] =>
+  mountPath.split('/').filter(Boolean);
+
+const mountPathOf = (mount: readonly string[]): string =>
+  mount.map((segment) => `/${segment}`).join('');
+
+const routeNamesOf = (plugins: PluginManifest[]): ReadonlySet<string> =>
+  new Set(plugins.flatMap((plugin) => plugin.routes ?? []));
+
+// Whole path segments only: `<mount>/mcp`, `<mount>/mcp/` and `<mount>/mcp/x`
+// match `mcp`, and `<mount>/mcpx` does not.
+const routeNameOf = (
+  request: Request,
+  mount: readonly string[],
+  routeNames: ReadonlySet<string>
+): string | undefined => {
+  if (routeNames.size === 0) return undefined;
+  const segments = new URL(request.url).pathname.split('/').filter(Boolean);
+  if (segments.length <= mount.length) return undefined;
+  if (mount.some((segment, index) => segments[index] !== segment)) {
+    return undefined;
+  }
+  const name = segments[mount.length];
+  return routeNames.has(name) ? name : undefined;
+};
+
+const authorizationServerOf = (plugins: PluginManifest[]): string | undefined =>
+  capabilityProvider(plugins, AUTH_CAPABILITY)?.auth?.authorizationServer;
+
+interface VerifiedRouteRequest {
+  session: Session | null;
+  token: string | undefined;
+}
+
+interface RouteHost {
+  /** The origin plus the mount path, with no trailing slash. */
+  mountUrl: string;
+  authorizationServer: string | undefined;
+  contentProvider: string | undefined;
+  auth: RouteContext['auth'];
+  schema: TinaSchema | undefined;
+  /** The verified session of the request, or null for a refusal. */
+  as: (request: Request) => Promise<VerifiedRouteRequest | null>;
+  /** Runs one op request in-process through the host's own dispatch. */
+  dispatch: (opRequest: Request) => Promise<Response>;
+}
+
+// A throw from a route answers a generic 500, as a throw from an op does.
+const serveRoute = async (
+  name: string,
+  handler: RouteHandler,
+  request: Request,
+  runtime: ServerRuntime,
+  host: RouteHost
+): Promise<Response> => {
+  const context: RouteContext = {
+    url: new URL(`${host.mountUrl}/${name}`),
+    authorizationServer: host.authorizationServer,
+    contentProvider: host.contentProvider,
+    auth: host.auth,
+    schema: host.schema ?? { collections: [...runtime.collections] },
+    as: async (routeRequest) => {
+      const verified = await host.as(routeRequest);
+      if (!verified) return null;
+      return {
+        session: verified.session,
+        // Only the bearer token crosses to the op request: no `Origin` and no
+        // `sec-fetch-site` of the route request reaches the RPC refusals.
+        server: createRpcClient({
+          url: host.mountUrl,
+          getToken: () => verified.token,
+          fetch: (input, init) => host.dispatch(new Request(input, init)),
+        }),
+      };
+    },
+  };
+  try {
+    return await serverRuntimeStorage.run(runtime, () =>
+      handler(request, context)
+    );
+  } catch (cause) {
+    console.error(`[tinacms] Route "${name}" failed:`, cause);
+    return errorResponse(500, 'op-failed', 'Operation failed.');
+  }
+};
+
+/**
+ * The route host of the local Data Layer (ADR-007). It composes every server
+ * segment with no `onInit`, on the first route request, as the other local
+ * runners do. `null` when no plugin lists a route.
+ */
+export const createLocalRouteServer = (
+  plugins: PluginManifest[],
+  mountPath: string,
+  schema: TinaSchema
+) => {
+  const routeNames = routeNamesOf(plugins);
+  if (routeNames.size === 0) return null;
+  const mount = mountSegmentsOf(mountPath);
+  const composedOf = lazyComposedOf(plugins);
+  return {
+    routeNameOf: (request: Request) => routeNameOf(request, mount, routeNames),
+    serve: async (
+      request: Request,
+      name: string,
+      host: Pick<RouteHost, 'auth' | 'as' | 'dispatch'>
+    ): Promise<Response> => {
+      let composed: ComposedServer;
+      try {
+        composed = await composedOf();
+      } catch (cause) {
+        console.error('[tinacms] Route server failed to compose:', cause);
+        return errorResponse(
+          500,
+          'runtime-compose-failed',
+          'Server runtime failed to compose.'
+        );
+      }
+      const handler = composed.routes.get(name);
+      if (!handler) {
+        return errorResponse(404, 'not-found', `No route "${name}".`);
+      }
+      return serveRoute(name, handler, request, composed.runtime, {
+        ...host,
+        mountUrl: `${new URL(request.url).origin}${mountPathOf(mount)}`,
+        authorizationServer:
+          host.auth === 'open-local'
+            ? undefined
+            : authorizationServerOf(plugins),
+        contentProvider: capabilityProvider(plugins, 'content')?.name,
+        schema,
+      });
+    },
+  };
+};

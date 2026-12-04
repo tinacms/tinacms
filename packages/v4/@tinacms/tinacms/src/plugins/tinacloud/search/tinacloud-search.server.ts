@@ -3,7 +3,7 @@ import { SearchError, type SearchHit } from '../../../core/search/contract';
 import type { SearchIndexProvider } from '../../../core/search/index-contract';
 import { requestContext } from '../../../server/request-context';
 import { currentServerRuntime } from '../../../server/runtime-access';
-import { bearerTokenOf } from '../auth/tinacloud-auth.server';
+import { bearerTokenOf } from '../../../core/auth/bearer';
 import {
   TINACLOUD_CONTENT_URL,
   TINACLOUD_IDENTITY_URL,

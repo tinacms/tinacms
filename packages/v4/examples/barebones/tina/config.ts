@@ -8,6 +8,7 @@ import {
   defineConfig,
   localContentPlugin,
   localMediaPlugin,
+  mcpPlugin,
   mediaManagerPlugin,
   required,
   t,
@@ -165,6 +166,7 @@ export default defineConfig({
       ? [localContentPlugin(), localMediaPlugin()]
       : [tinaCloud({ clientId: tinaCloudClientId })]),
     mediaManagerPlugin(),
+    mcpPlugin(),
     ratingFieldPlugin,
     validatorsPlugin,
     hooksPlugin,

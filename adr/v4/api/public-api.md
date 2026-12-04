@@ -16,10 +16,10 @@ Single package per [ADR-001](../001-single-package-architecture.md). Per-framewo
 
 | Import path | Where it runs | Contains |
 |---|---|---|
-| `tinacms` | universal (config + types) | `defineConfig`, `defineCollection`, `definePlugin`, `t` schema helpers, `Permission` type |
+| `tinacms` | universal (config + types) | `defineConfig`, `defineCollection`, `definePlugin`, `t` schema helpers, `Permission` type, `mcpPlugin` |
 | `tinacms/react` | browser | `TinaProvider`, `useTinaStore`, address-keyed hooks (`useFieldValue`, `useFieldAddress`, `useFieldActivation`, `useFieldErrors`, `useFieldFrame`, `useChildKeys`, `useSiblingValue`, `useFormActions`, `useHasPermission`) |
 | `tinacms/client` | browser | client-segment authoring (`defineClientPlugin`), the `server` RPC proxy |
-| `tinacms/server` | server only | `defineServerPlugin`, `protectedOp`, `publicOp`, `use(...)`, `requestContext()`, `mountHandler`, `defineServerHook`, `reject`, `HookRejectedError`, `ServerHookScope`, `ServerFormHooks`, `ServerHookFactory` |
+| `tinacms/server` | server only | `defineServerPlugin`, `protectedOp`, `publicOp`, `publicRoute`, `RouteHandler`, `RouteContext`, `RouteCaller`, `RouteAuth`, `use(...)`, `requestContext()`, `mountHandler`, `defineServerHook`, `reject`, `HookRejectedError`, `ServerHookScope`, `ServerFormHooks`, `ServerHookFactory` |
 | `tinacms/next`, `tinacms/express`, … | server only | per-framework adapters that mount the RPC handler |
 
 The client entry never imports backend code; the `server`/adapter entries never end up in the browser bundle. Type-only crossings between segments use `import type`.
@@ -89,10 +89,28 @@ definePlugin({
   server: () => import('./server'),
   permissions: [{ name: 'my:thing', description: '…' }],
   requires: { permission: 'content:publish' },   // optional plugin-level gate
+  routes: ['my-route'],                          // optional server segment routes (ADR-007)
+  auth: { authorizationServer: 'https://…' },    // optional, auth providers only (ADR-023 §8)
 })
 ```
 
+- `routes?: string[]` lists the plugin's server segment routes. Each name mounts at `<rpcUrl>/<name>`, and the server segment holds one `publicRoute()` handler for it under the reserved `routes` key ([ADR-007](../007-full-stack-plugins-client-backend-segments.md), Server segment routes).
+- `auth?: { authorizationServer?: string }` names the OAuth authorization server where a third-party client (for example an MCP client) gets its token. Only an `auth` provider sets it. The value is a public URL, not a secret.
+
 There is **no** `defineFieldPlugin` / `defineMediaPlugin` / `defineAuthPlugin` / `defineFeaturePlugin`. A plugin's kind is expressed by `provides`.
+
+## `mcpPlugin`
+
+```ts
+import { defineConfig, mcpPlugin } from 'tinacms'
+
+export default defineConfig({
+  plugins: [tinaCloud(), mcpPlugin()],
+  // …
+})
+```
+
+`mcpPlugin()` takes no options. Its manifest name is `tina-mcp`. It lists the route `mcp`, so the site answers MCP at `<rpcUrl>/mcp` (`/api/tina/mcp` by default). It depends on `content` and has no client segment.
 
 ## `defineCollection` and `t.*`
 
@@ -174,6 +192,11 @@ import { defineServerPlugin, protectedOp, publicOp, use } from 'tinacms/server'
 | `defineServerPlugin` | Declare a plugin's server segment |
 | `protectedOp({ permission })` | Wrap an op to require a permission |
 | `publicOp()` | Greppable opt-out for unauthenticated endpoints |
+| `publicRoute(handler)` | Wrap a server segment route handler. Every route must use it, so `grep publicRoute` lists every route ([ADR-008](../008-authorization-permissions-roles.md) §1) |
+| `RouteHandler` | A route's type: `(request: Request, route: RouteContext) => Promise<Response>` |
+| `RouteContext` | What a route receives: `url` (its public mount URL), `authorizationServer`, `auth`, `as(request)` and `schema` |
+| `RouteAuth` | The value of `RouteContext.auth`: `'session'`, `'open-local'` or `'none'` |
+| `RouteCaller` | What `route.as(request)` returns for a valid session: `session`, and `server`, an in-process RPC proxy that runs the same checks as an RPC request |
 | `use('cap')` | In-process accessor for another capability's server segment |
 | `requestContext()` | The request, session and auth provider of the op that is running ([ADR-028](../028-server-save-hooks.md)) |
 | `mountHandler` | Internal — used by per-framework adapters |

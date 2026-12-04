@@ -1,14 +1,10 @@
+import { bearerTokenOf } from '../../../core/auth/bearer';
 import { AuthError, type Session } from '../../../core/auth/contract';
 import type { ServerSegment } from '../../../core/plugin';
 import type { TinaCloudOptions } from '../client';
 import { fetchProjectIdentity } from './identity';
 
 const VERIFY_TIMEOUT_MS = 10_000;
-
-const BEARER = /^Bearer (\S+)$/i;
-
-export const bearerTokenOf = (request: Request): string | undefined =>
-  BEARER.exec(request.headers.get('authorization') ?? '')?.[1];
 
 export const createTinaCloudAuthServer = ({ clientId }: TinaCloudOptions) =>
   ({

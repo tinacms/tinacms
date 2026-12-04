@@ -52,6 +52,33 @@ The client→server `server.x.y(...)` proxy is typed end-to-end by **type-only i
 ### Framework neutrality
 A server segment knows nothing about its host. The runtime composes all server segments into one Web-standard `Request → Response` handler; thin per-framework adapters mount it (`tinacms/next`, `tinacms/express`, …). The same handler runs under Next/Remix/Express on the user's **Backend**.
 
+### Server segment routes
+Capability RPC carries JSON ops only. Some protocols need their own HTTP surface: their own methods, paths, status codes and headers. A plugin can declare **routes** for them.
+
+```ts
+definePlugin({
+  name: 'tina-mcp',
+  routes: ['mcp'],
+  server: () => import('./server'),
+})
+
+// server.ts
+defineServerPlugin({
+  routes: {
+    mcp: publicRoute((request, route) => handleMcp(request, route)),
+  },
+})
+```
+
+- The manifest lists the route names. The server segment holds one handler for each name under the reserved `routes` key. The key is never routed as an op. A listed name with no handler, a handler with no listed name, or a handler not wrapped in `publicRoute()`, fails when the handler composes.
+- A route mounts at `<rpcUrl>/<name>` (`rpcUrl` defaults to `/api/tina`). It receives every request whose path is that path or below it, with any method. The host matches the path from the manifests, before it composes the runtime, and does not refuse the request before the route sees it.
+- A route name must not equal a namespace that ops route under: a provided capability, a plugin name that mounts ops, or `session`. Two plugins that list the same route name conflict, as two providers of a capability do (ADR-006). Each case fails when the handler composes. A plugin that lists routes and has no other ops mounts no op namespace.
+- A route has no transport authentication, because its protocol defines its own `401`. So every route handler is wrapped in `publicRoute()`. `grep publicRoute` lists every route, as `grep publicOp` lists every public op (ADR-008 §1).
+- A route authenticates through its second argument. `route.as(request)` runs the `auth` capability's `getSession` on `request`. It returns `null`, or a **route caller** for that session. The caller's `server` calls Capability RPC ops in-process, through the host's own op dispatch, with the request's bearer token. So each call checks the session, the plugin-level `requires` permission and the op permissions, and a `content/update` runs the validators and server save hooks (ADR-028), exactly as an RPC request from the admin does. A route never checks permissions by hand.
+- A route reads the raw request, so it can read the editor's bearer token, as any server segment can read `requestContext().request`. Install a route plugin only if you trust it with editor sessions.
+- Two hosts mount routes: the RPC handler (`createRpcHandler`), and the Local Data Layer's Vite plugin when `localContentPlugin()` provides `content`. On the Vite plugin the caller dispatches to the local content routes (`content/update`, `content/create`, and the reads of `/api/tina/content`) with the same session gate. With another content provider, the Vite plugin answers a route request with `503`, because that provider's server ops run only on the RPC handler. The Vite plugin sends a route only requests whose `Host` is a loopback address. With no auth plugin there, `route.as()` returns a caller with a `null` session and no permission checks, as the local save routes do today (ADR-028 §7).
+- Routes do not change Capability RPC. RPC stays JSON-only and POST-only.
+
 ### Where server segments run (and where they don't)
 Terminology (corrected — see CONTEXT.md): the **Backend** is the *user's app server* (the Next server), where server segments execute as routes. The **Data Layer** (GraphQL content API) is a separate thing; **TinaCloud** is the hosted Data Layer (+ image CDN) and runs *no* plugin code.
 
