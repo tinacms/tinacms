@@ -155,9 +155,17 @@ The properties of the descriptor:
   structural equality when it decides whether a field's value changed
   (`core/form/compare.ts`). The `rich-text` field uses it to treat two AST
   values as equal when they serialize to the same markdown source. The form
-  applies `isEqual` to a top-level field only. A field nested in a compound
-  field falls back to structural equality, because the form compares a
-  compound field's value as one unit.
+  applies `isEqual` to a top-level field. A top-level field with no `isEqual`
+  and a `serialize` compares what it serializes, so a field nested in it with
+  its own `isEqual` (rich text in an object) counts as unchanged the same way.
+- `resolveChild(value, node, segment)` — Optional. It resolves an address
+  segment below the field that its `fields` cannot name into a form level:
+  `{ label, fields, order }`, or `undefined`. The address walk (`fieldsAlong`)
+  and the error order call it, so core never names a field type. The
+  `rich-text` field resolves an anchor key (`body.anchor-0`).
+- `toDocumentValue(value, node, context)` — Optional. The value the preview
+  reads, when the form value holds more than the document does. The `rich-text`
+  field folds its anchor entries back into their nodes.
 - `validateChildren(value, node, address, registry, scope)` — An optional
   function for a compound field. It returns a flat map of nested address to messages.
   `address` is this field's own current address — not always `node.name`, since

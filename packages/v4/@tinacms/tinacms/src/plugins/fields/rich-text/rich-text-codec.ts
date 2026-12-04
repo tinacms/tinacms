@@ -12,6 +12,17 @@ export interface RichTextCodec {
   serialize(value: RichTextValue, node: FieldSchema): string;
 }
 
+/** A list the codec cannot write reached Save; names where, for the toast. */
+export class UnwritableListError extends Error {
+  constructor(
+    readonly embed: string,
+    readonly field: string
+  ) {
+    super(`${embed} › ${field} can't be saved.`);
+    this.name = 'UnwritableListError';
+  }
+}
+
 export class RichTextSerializeError extends Error {
   constructor(cause: unknown) {
     super('The codec cannot write this rich-text value.', { cause });

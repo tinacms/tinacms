@@ -89,4 +89,35 @@ describe('RichTextField rendering', () => {
     const editable = await screen.findByLabelText(/^Body\b/);
     expect(editable).toHaveTextContent('Callout');
   });
+
+  it('shows a disabled field with its note and is described by it', async () => {
+    const note = "Rich text can't be edited in an inline embed";
+    render(
+      <TinaProvider
+        config={asResolvedConfig({
+          plugins: [richTextFieldPlugin, coreValidatorsPlugin],
+          schema: NO_COLLECTIONS,
+        })}
+      >
+        <FormProvider
+          collection={{
+            ...collection,
+            fields: [
+              {
+                ...t.richText({ name: 'note', label: 'Note' }),
+                disabled: true,
+                disabledNote: note,
+              },
+            ],
+          }}
+          path='content/posts/note.mdx'
+        >
+          <LabelledFields />
+        </FormProvider>
+      </TinaProvider>
+    );
+    const editable = await screen.findByLabelText(/^Note\b/);
+    expect(editable).toHaveAccessibleDescription(note);
+    expect(screen.getByText(note)).toBeVisible();
+  });
 });

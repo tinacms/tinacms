@@ -381,11 +381,27 @@ describe('ImageField removing', () => {
 describe('ImageField missing images', () => {
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
   });
+
+  const mediaAnswers = (answer: number | 'offline') => {
+    const probe = vi.fn(async () => {
+      if (answer === 'offline') throw new TypeError('Failed to fetch');
+      return new Response(null, { status: answer });
+    });
+    vi.stubGlobal('fetch', probe);
+    return probe;
+  };
 
   const failToLoad = async (group: HTMLElement, name: string) => {
     fireEvent.error(within(group).getByAltText(name));
     await act(() => vi.runOnlyPendingTimersAsync());
+  };
+
+  const neverLoads = async (group: HTMLElement, name: string) => {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      await failToLoad(group, name);
+    }
   };
 
   it('retries an image that fails to load with a new URL', async () => {
@@ -406,10 +422,7 @@ describe('ImageField missing images', () => {
     renderField({ hero: 'posts/deleted.jpg' });
     const group = await fieldGroup('Hero');
     vi.useFakeTimers();
-    for (let attempt = 0; attempt < 3; attempt++) {
-      await failToLoad(group, 'deleted.jpg');
-    }
-    fireEvent.error(within(group).getByAltText('deleted.jpg'));
+    await neverLoads(group, 'deleted.jpg');
     expect(within(group).getByText('File not found')).toBeVisible();
   });
 
@@ -421,7 +434,7 @@ describe('ImageField missing images', () => {
       await failToLoad(group, 'deleted.jpg');
       expect(rowOf(group).queryByRole('status')).not.toBeInTheDocument();
     }
-    fireEvent.error(within(group).getByAltText('deleted.jpg'));
+    await failToLoad(group, 'deleted.jpg');
     expect(rowOf(group).getByRole('status')).toHaveTextContent(
       'This image is no longer in Media'
     );
@@ -443,14 +456,48 @@ describe('ImageField missing images', () => {
     expect(valueOf('hero')).toBe('photo.jpg');
   });
 
+  it.each([
+    ['refuses the check (a cross-origin store)', 'offline' as const],
+    ['fails the check', 500],
+  ])(
+    'marks an image that never loads missing when Media %s',
+    async (_, answer) => {
+      mediaAnswers(answer);
+      renderField({ hero: 'posts/gone.jpg' });
+      const group = await fieldGroup('Hero');
+      vi.useFakeTimers();
+      await neverLoads(group, 'gone.jpg');
+      expect(within(group).getByText('File not found')).toBeVisible();
+      expect(rowOf(group).getByRole('status')).toHaveTextContent(
+        'This image is no longer in Media'
+      );
+    }
+  );
+
+  it.each(['/uploads/posts/a.jpg', 'https://cdn.example.com/a.png'])(
+    'draws %s as written and never marks it missing',
+    async (url) => {
+      const media = createMedia();
+      renderField({ hero: url }, media);
+      const group = await fieldGroup('Hero');
+      const image = within(group).getByRole('img');
+      expect(image).toHaveAttribute('src', url);
+      expect(media.resolveUrl).not.toHaveBeenCalledWith(url, expect.anything());
+      vi.useFakeTimers();
+      fireEvent.error(image);
+      await act(() => vi.advanceTimersByTimeAsync(5000));
+      expect(
+        within(group).queryByText('File not found')
+      ).not.toBeInTheDocument();
+      expect(group.querySelector('[data-slot="image-unknown"]')).not.toBeNull();
+    }
+  );
+
   it('previews an image again once the same path is picked again', async () => {
     renderField({ hero: 'photo.jpg' });
     const group = await fieldGroup('Hero');
     vi.useFakeTimers();
-    for (let attempt = 0; attempt < 3; attempt++) {
-      await failToLoad(group, 'photo.jpg');
-    }
-    fireEvent.error(within(group).getByAltText('photo.jpg'));
+    await neverLoads(group, 'photo.jpg');
     expect(rowOf(group).getByRole('status')).toHaveTextContent(
       'This image is no longer in Media'
     );

@@ -374,6 +374,21 @@ describe('Insert menu', () => {
       within(menu).getByRole('menuitem', { name: 'Mermaid' })
     ).toBeInTheDocument();
   });
+
+  it('says no templates match a filter that hides them all, and keeps the inserts', async () => {
+    const user = userEvent.setup();
+    const many = Array.from({ length: 11 }, (_, i) => template(`T${i}`));
+    render(<Harness templates={many} />);
+
+    await user.click(screen.getByRole('button', { name: 'Insert' }));
+    await user.type(await screen.findByRole('searchbox'), 'zzz');
+
+    const menu = screen.getByRole('menu', { name: 'Insert' });
+    expect(within(menu).getByText('No templates match')).toBeInTheDocument();
+    expect(
+      within(menu).getByRole('menuitem', { name: 'Table' })
+    ).toBeInTheDocument();
+  });
 });
 
 describe('blocked tools', () => {

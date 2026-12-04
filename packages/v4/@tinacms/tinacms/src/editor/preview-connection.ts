@@ -8,6 +8,8 @@ import {
   collectReferences,
   resolveReferences,
 } from '../core/form/references';
+import type { FieldRegistry } from '../core/field/registry';
+import { documentValuesOf } from '../core/form/document-values';
 import { invariant } from '../core/invariant';
 import type { CollectionSchema, TinaDocument } from '../core/schema/types';
 import {
@@ -39,7 +41,11 @@ import {
   listOf,
 } from './outline-markup';
 import { fieldsAlong } from './form-view-state';
-import { useOptionalContentSlice, useSchemaCollections } from './hooks';
+import {
+  useFieldRegistry,
+  useOptionalContentSlice,
+  useSchemaCollections,
+} from './hooks';
 import {
   type DocumentRef,
   type ReferenceStep,
@@ -94,14 +100,13 @@ type Deps = {
   iframeRef: RefObject<HTMLIFrameElement | null>;
   targetOrigin: string;
   collections: CollectionSchema[];
+  registry: FieldRegistry;
   content: ReturnType<typeof useOptionalContentSlice>;
   queryClient: QueryClient;
   branch: string | undefined;
   options: PreviewConnectionOptions;
   persistent: Persistent;
 };
-
-const documentOf = (values: FormValues): TinaDocument => toDocument(values);
 
 function originOf(url: string): string | undefined {
   try {
@@ -116,6 +121,7 @@ function createHandlers(deps: Deps) {
     iframeRef,
     targetOrigin,
     collections,
+    registry,
     content,
     queryClient,
     branch,
@@ -151,6 +157,19 @@ function createHandlers(deps: Deps) {
     console.warn(message);
   };
 
+  // The form holds rich-text anchor data beside the tree; the page reads the document.
+  const documentOf = (
+    values: FormValues,
+    collection: CollectionSchema | undefined,
+    path: string
+  ): TinaDocument =>
+    collection
+      ? documentValuesOf(toDocument(values), collection.fields, {
+          registry,
+          documentPath: path,
+        })
+      : toDocument(values);
+
   const cachedDocument = ({ collection, path }: ReferenceTarget) =>
     queryClient.getQueryData<DocumentEntry | null>(
       contentKeys.document(collection, path, branch)
@@ -159,24 +178,35 @@ function createHandlers(deps: Deps) {
   // A referenced document's live form wins over its saved copy.
   const resolveReference = (reference: ReferenceTarget) => {
     const live = forms()[toFormId(reference.path)];
-    return live ? documentOf(live.values) : cachedDocument(reference);
+    return live
+      ? documentOf(
+          live.values,
+          collections.find((each) => each.name === reference.collection),
+          reference.path
+        )
+      : cachedDocument(reference);
   };
 
   const resolved = (
     collection: CollectionSchema,
-    values: FormValues
+    values: FormValues,
+    path: string
   ): TinaDocument =>
     resolveReferences(
-      documentOf(values),
+      documentOf(values, collection, path),
       collection.fields,
       collections,
       resolveReference
     );
 
-  const warmReferences = (collection: CollectionSchema, values: FormValues) => {
+  const warmReferences = (
+    collection: CollectionSchema,
+    values: FormValues,
+    path: string
+  ) => {
     if (!content) return;
     for (const reference of collectReferences(
-      documentOf(values),
+      documentOf(values, collection, path),
       collection.fields,
       collections
     )) {
@@ -213,8 +243,8 @@ function createHandlers(deps: Deps) {
     const collection = collectionFor(path);
     const scope = forms()[toFormId(path)];
     if (!(collection && scope)) return;
-    post(valuesMessage(resolved(collection, scope.values), documentName));
-    warmReferences(collection, scope.values);
+    post(valuesMessage(resolved(collection, scope.values, path), documentName));
+    warmReferences(collection, scope.values, path);
   };
 
   // The document an older page, which declares nothing, is fed.
@@ -236,7 +266,7 @@ function createHandlers(deps: Deps) {
       const values = forms()[toFormId(path)]?.values;
       if (!(collection && values)) continue;
       for (const reference of collectReferences(
-        documentOf(values),
+        documentOf(values, collection, path),
         collection.fields,
         collections
       )) {
@@ -299,8 +329,11 @@ function createHandlers(deps: Deps) {
     const values = forms()[toFormId(path)]?.values;
     const label =
       collection && values
-        ? fieldsAlong(entry.address, collection.fields, (address) =>
-            get(values, address)
+        ? fieldsAlong(
+            entry.address,
+            collection.fields,
+            (address) => get(values, address),
+            registry
           ).at(-1)?.label
         : undefined;
     return {
@@ -618,6 +651,7 @@ export function usePreviewConnection(
     "targetOrigin must name the preview's origin — never '*'."
   );
   const collections = useSchemaCollections();
+  const registry = useFieldRegistry();
   const content = useOptionalContentSlice();
   const queryClient = useQueryClient();
   const branch = useCurrentBranch();
@@ -645,6 +679,7 @@ export function usePreviewConnection(
     iframeRef,
     targetOrigin,
     collections,
+    registry,
     content,
     queryClient,
     branch,

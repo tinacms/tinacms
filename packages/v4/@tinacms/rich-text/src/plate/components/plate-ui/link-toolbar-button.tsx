@@ -1,6 +1,6 @@
 import * as React from 'react';
 
-import type { TRange } from '@udecode/plate';
+import type { RangeRef } from '@udecode/plate';
 import { CodeBlockPlugin } from '@udecode/plate-code-block/react';
 import { type TLinkElement } from '@udecode/plate-link';
 import { LinkPlugin } from '@udecode/plate-link/react';
@@ -24,7 +24,8 @@ import { LinkShortcutContext } from './link-shortcut';
 import { ToolRowContext } from './tool-row-context';
 import { ToolbarButton } from './toolbar';
 
-type OpenBox = { draft: LinkDraft; selection: TRange | null };
+/** `selection` follows the body's edits while the box is open. */
+type OpenBox = { draft: LinkDraft; selection: RangeRef | null };
 
 export function LinkToolbarButton({
   disabled = false,
@@ -50,8 +51,23 @@ export function LinkToolbarButton({
           url: '',
           text: editor.selection ? editor.api.string(editor.selection) : '',
         };
-    setBox({ draft, selection: editor.selection });
+    box?.selection?.unref();
+    setBox({
+      draft,
+      selection: editor.selection
+        ? editor.api.rangeRef(editor.selection)
+        : null,
+    });
   };
+
+  const boxRef = React.useRef(box);
+  boxRef.current = box;
+  React.useEffect(
+    () => () => {
+      boxRef.current?.selection?.unref();
+    },
+    []
+  );
 
   const shortcut = React.useContext(LinkShortcutContext);
   const openRef = React.useRef(openBox);
@@ -70,7 +86,8 @@ export function LinkToolbarButton({
   }, [shortcut]);
 
   const close = (refocus: boolean) => {
-    const selection = box?.selection;
+    const selection = box?.selection?.current ?? null;
+    box?.selection?.unref();
     setBox(null);
     row?.onRun();
     if (!refocus) return;
@@ -79,8 +96,14 @@ export function LinkToolbarButton({
   };
 
   const submit = (draft: LinkDraft) => {
-    if (box?.selection) editor.tf.select(box.selection);
-    if (!applyLink(editor, draft)) return false;
+    const selection = box?.selection?.current;
+    let applied = false;
+    editor.tf.withNewBatch(() => {
+      if (selection) editor.tf.select(selection);
+      applied = applyLink(editor, draft);
+    });
+    if (!applied) return false;
+    box?.selection?.unref();
     setBox(null);
     row?.onRun();
     editor.tf.focus();

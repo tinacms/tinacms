@@ -25,11 +25,13 @@ export type ToolbarLayout = {
 /**
  * Places each allowed tool in its slot. `allow` is an allow-list: its order is
  * ignored. A slot with no tools stays empty, and Insert draws only when it
- * holds something other than a disabled Image.
+ * holds something other than a disabled Image. Image is enabled when the
+ * host can pick one (`imageAvailable`).
  */
 export function resolveToolbarLayout(
   allow: readonly ToolbarOverrideType[] | undefined,
-  templateCount: number
+  templateCount: number,
+  imageAvailable = false
 ): ToolbarLayout {
   const allowed = (key: ToolbarOverrideType) => !allow || allow.includes(key);
   const inserts = INSERT.filter(allowed);
@@ -40,7 +42,8 @@ export function resolveToolbarLayout(
     moreFormatting: MORE_FORMATTING.filter(allowed),
     templates,
     inserts,
-    showInsert: templates || inserts.some((key) => key !== 'image'),
+    showInsert:
+      templates || inserts.some((key) => key !== 'image' || imageAvailable),
   };
 }
 

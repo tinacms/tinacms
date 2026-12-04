@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { isImage } from './media';
 
 /**
- * `isImage` decides whether an upload becomes an inline image or a download
- * link. A wrong answer either hides a picture behind a filename or points an
- * `img` tag at a file the browser cannot draw.
+ * `isImage` decides whether a picture card draws the image or a file icon. A
+ * wrong answer either hides a picture behind an icon or points an `img` tag
+ * at a file the browser cannot draw.
  */
 describe('isImage', () => {
   it.each(['gif', 'jpg', 'jpeg', 'tiff', 'png', 'svg', 'webp', 'avif'])(
@@ -20,7 +20,7 @@ describe('isImage', () => {
 
   /**
    * An image CDN appends a query string. Matching only at the end of the
-   * string would send every resized image down the download-link path.
+   * string would send every resized image down the file-icon path.
    */
   it('accepts an image that carries a query string', () => {
     expect(isImage('https://cdn.test/photo.png?w=800&h=600')).toBe(true);

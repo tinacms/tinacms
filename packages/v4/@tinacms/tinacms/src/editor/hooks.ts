@@ -139,6 +139,11 @@ export function useMediaSlice(): MediaSlice {
   return slice;
 }
 
+export function useOptionalMediaSlice(): MediaSlice | null {
+  const slice = useTinaStore((state) => state.media);
+  return slice && isMediaSlice(slice) ? slice : null;
+}
+
 export function useOptionalAuthSlice(): AuthSlice | null {
   const runtime = use(TinaRuntimeContext);
   invariant(
@@ -379,7 +384,15 @@ export function useFieldFrame({
   warnings,
 }: FieldFrameOptions = {}): Pick<
   FieldWrapperProps,
-  'label' | 'htmlFor' | 'labelId' | 'required' | 'errors' | 'help' | 'helpId'
+  | 'label'
+  | 'htmlFor'
+  | 'labelId'
+  | 'required'
+  | 'errors'
+  | 'help'
+  | 'helpId'
+  | 'note'
+  | 'noteId'
 > & {
   warnings: string[];
   disabled: boolean;
@@ -415,6 +428,8 @@ export function useFieldFrame({
     required: hasValidator(node, 'required'),
     errors: [...shown],
     warnings: [...(warnings ?? [])],
+    note: node.disabledNote,
+    noteId: node.disabledNote ? `${address}-note` : undefined,
     help: node.description,
     helpId: node.description ? `${address}-help` : undefined,
     disabled: lock.disabled,

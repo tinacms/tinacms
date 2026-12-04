@@ -56,9 +56,9 @@ export interface OwnedPicker {
 
 /**
  * Ties the open picker to one field. The picker closes, writing nothing, when the field
- * unmounts, for any reason.
+ * unmounts, for any reason, or when `resetKey` changes, as when the field's editor remounts.
  */
-export function useOwnedPicker(): OwnedPicker {
+export function useOwnedPicker(resetKey?: string): OwnedPicker {
   const scope = use(FormScopeContext);
   if (!scope) {
     throw new Error('useOwnedPicker must be used within a FormProvider');
@@ -77,7 +77,7 @@ export function useOwnedPicker(): OwnedPicker {
       const { picker, closePicker } = view.getState();
       if (picker !== null && owns(picker.target)) closePicker();
     },
-    [view, owner]
+    [view, owner, resetKey]
   );
   return { owner, target };
 }
