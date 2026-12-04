@@ -436,21 +436,19 @@ const holdsRichTextEmbed = (nodes: readonly unknown[], node: FieldSchema) =>
 const isEmptied = (value: unknown) =>
   isRecord(value) && Object.keys(value).length === 0;
 
-// A word is a run of letters and digits, or one mark that markdown never
-// consumes. A number counts by its value and a `\u` escape by its character,
-// as the read holds them.
-// Every rich-text field name of a template, at any depth.
+// Each template's rich-text field names, at any depth, by template name.
 const richTextNamesOf = (
   node: FieldSchema,
-  names = new Map<string, string>(),
+  names = new Map<string, Set<string>>(),
   seen = new Set<TemplateSchema>()
-): Map<string, string> => {
+): Map<string, Set<string>> => {
   for (const template of templatesOf(node)) {
     if (seen.has(template)) continue;
     seen.add(template);
     for (const field of template.fields) {
       if (field.type !== RICH_TEXT_FIELD_TYPE) continue;
-      if (!names.has(field.name)) names.set(field.name, template.name);
+      const own = names.get(template.name) ?? new Set<string>();
+      names.set(template.name, own.add(field.name));
       richTextNamesOf(field, names, seen);
     }
   }
@@ -487,12 +485,10 @@ const outsideCode = (source: string): string => {
     .replace(/=[ \t]*("[^"\n]*"|'[^'\n]*')/g, blank);
 };
 
-const escapeRegExp = (text: string) =>
-  text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
 // The one shape the codec reads a rich-text prop from: `<>` ends its line, and
-// `</>` starts its own, then `}`. The writer always writes it, and `<></>` is
-// empty.
+// `</>` starts its own, then `}`. `<></>` is empty. The writer uses it for a
+// block embed outside a list; in a list item it writes one line, which reopens
+// raw.
 const holdsFragmentAt = (source: string, start: number): boolean => {
   if (/^<>[ \t]*<\/>[ \t]*\}/.test(source.slice(start))) return true;
   if (!/^<>[ \t]*\r?\n/.test(source.slice(start))) return false;
@@ -511,7 +507,22 @@ const holdsFragmentAt = (source: string, start: number): boolean => {
   return false;
 };
 
-// The first rich-text prop in the source that is not written as a fragment.
+// Where the `{…}` value that opens at `start` ends, past its closing brace.
+const braceEnd = (code: string, start: number): number => {
+  let depth = 0;
+  for (let at = start; at < code.length; at++) {
+    if (code[at] === '{') depth++;
+    else if (code[at] === '}' && --depth === 0) return at + 1;
+  }
+  return code.length;
+};
+
+// One attribute of an opening tag: a name, maybe `=` and a `{`, or a `{…}` spread.
+const ATTRIBUTE = /\s*(?:([\p{L}_$][\w$.:-]*)(\s*=\s*\{[ \t]*)?|(\{))/uy;
+
+// The first rich-text prop, on the opening tag of a template that declares it
+// as rich text, that is not written as a fragment. Any other element,
+// attribute or text is left alone.
 const misshapenPropIn = (
   source: string,
   node: FieldSchema
@@ -519,15 +530,28 @@ const misshapenPropIn = (
   const names = richTextNamesOf(node);
   if (names.size === 0) return undefined;
   const code = outsideCode(source);
-  const props = new RegExp(
-    `(?<![\\w.:-])(${[...names.keys()].map(escapeRegExp).join('|')})\\s*=\\s*\\{[ \\t]*`,
-    'g'
-  );
-  for (const prop of code.matchAll(props)) {
-    const field = prop[1] ?? '';
-    if (holdsFragmentAt(code, prop.index + prop[0].length)) continue;
-    const opener = code.slice(0, prop.index).match(/.*<([\p{L}_][\w.]*)/su);
-    return { embed: opener?.[1] ?? names.get(field) ?? '', field };
+  for (const opener of code.matchAll(/<([\p{L}_][\w.]*)/gu)) {
+    const embed = opener[1] ?? '';
+    const fields = names.get(embed);
+    if (!fields) continue;
+    ATTRIBUTE.lastIndex = opener.index + opener[0].length;
+    for (
+      let attribute = ATTRIBUTE.exec(code);
+      attribute;
+      attribute = ATTRIBUTE.exec(code)
+    ) {
+      const [, field, value, spread] = attribute;
+      if (!value && !spread) continue;
+      const brace = code.indexOf('{', attribute.index);
+      if (
+        field &&
+        fields.has(field) &&
+        !holdsFragmentAt(code, ATTRIBUTE.lastIndex)
+      ) {
+        return { embed, field };
+      }
+      ATTRIBUTE.lastIndex = braceEnd(code, brace);
+    }
   }
   return undefined;
 };

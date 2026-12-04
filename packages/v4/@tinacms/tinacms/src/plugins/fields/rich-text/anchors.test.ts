@@ -1283,3 +1283,52 @@ describe('a rich-text prop that is not a fragment', () => {
     expect(value.children[0]?.type).toBe('mdxJsxFlowElement');
   });
 });
+
+describe('a rich-text field name another element also uses', () => {
+  const field = t.richText({
+    name: 'body',
+    templates: [
+      {
+        name: 'Holder',
+        label: 'Holder',
+        key: 'holder',
+        fields: [t.richText({ name: 'content', label: 'Content' })],
+      },
+      {
+        name: 'Stat',
+        label: 'Stat',
+        key: 'stat',
+        fields: [t.number({ name: 'content', label: 'Content' })],
+      },
+    ],
+  });
+  const holder = '<Holder\n  content={<>\n    Kept\n  </>}\n/>\n';
+
+  it.each([
+    ['a number field of another template', '<Stat content={3} />\n'],
+    ['an HTML element', '<meta content={x} />\n'],
+    ['an unknown embed', '<Chart content={data} />\n'],
+    ['a link', '[a](https://x.io?content={x})\n'],
+  ])(
+    'opens the embeds as cards beside %s, and saves it unchanged',
+    (_case, other) => {
+      const source = `${holder}\n${other}`;
+      const value = splitAnchors(mdxCodec.parse(source, field), field, context);
+      expect(value.children.map((child) => child.type)).not.toContain(
+        'invalid_markdown'
+      );
+      expect(value.children[0]?.type).toBe('mdxJsxFlowElement');
+      expect(serializeRichText(value, mdxCodec, field, context)).toBe(source);
+    }
+  );
+
+  it('keeps the body raw for a misshapen prop on the template that declares it', () => {
+    const source = `<Stat content={3} />\n\n<Holder content={<p>hi</p>} />\n`;
+    const value = mdxCodec.parse(source, field);
+    expect(value.children[0]).toMatchObject({
+      type: 'invalid_markdown',
+      message: expect.stringContaining('<Holder>'),
+    });
+    expect(mdxCodec.serialize(value, field)).toBe(source);
+  });
+});
