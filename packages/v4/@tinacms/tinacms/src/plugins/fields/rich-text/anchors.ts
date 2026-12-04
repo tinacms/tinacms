@@ -13,6 +13,8 @@ import {
   withCarriedData,
   withoutCarriedData,
 } from '@tinacms/rich-text';
+import { Parser } from 'acorn';
+import jsx from 'acorn-jsx';
 import type { FieldTransformContext } from '../../../core/field/contract';
 import type { FieldRegistry } from '../../../core/field/registry';
 import {
@@ -538,21 +540,26 @@ const fragmentEndAt = (source: string, start: number): number | undefined => {
   return undefined;
 };
 
-// Where the `{…}` value that opens at `start` ends, past its closing brace.
-// Braces inside a string don't count.
-const braceEnd = (code: string, start: number): number => {
-  let depth = 0;
-  let quote: string | undefined;
-  for (let at = start; at < code.length; at++) {
-    const char = code[at];
-    if (quote) {
-      if (char === '\\') at++;
-      else if (char === quote) quote = undefined;
-    } else if (char === '"' || char === "'" || char === '`') quote = char;
-    else if (char === '{') depth++;
-    else if (char === '}' && --depth === 0) return at + 1;
+const JsxParser = Parser.extend(jsx());
+
+const CLOSING_BRACE = /^(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*\}/;
+
+// Where the `{…}` value or `{...spread}` that opens at `brace` ends, past its
+// `}`, read as JavaScript with JSX. `undefined` when it does not parse.
+const expressionEnd = (source: string, brace: number): number | undefined => {
+  const spread = /^\{\s*\.\.\./.test(source.slice(brace));
+  try {
+    const { end } = JsxParser.parseExpressionAt(
+      source,
+      spread ? brace : brace + 1,
+      { ecmaVersion: 'latest' }
+    );
+    if (spread) return end;
+    const close = CLOSING_BRACE.exec(source.slice(end));
+    return close ? end + close[0].length : undefined;
+  } catch {
+    return undefined;
   }
-  return code.length;
 };
 
 // One attribute of an opening tag: a name, maybe `=` and a `{`, or a `{…}` spread.
@@ -586,7 +593,9 @@ const misshapenPropIn = (
         ATTRIBUTE.lastIndex = end;
         continue;
       }
-      ATTRIBUTE.lastIndex = braceEnd(code, code.indexOf('{', attribute.index));
+      const end = expressionEnd(source, code.indexOf('{', attribute.index));
+      if (end === undefined) break;
+      ATTRIBUTE.lastIndex = end;
     }
   }
   return undefined;

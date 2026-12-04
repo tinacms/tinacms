@@ -2875,6 +2875,12 @@ importers:
       '@tinacms/ui':
         specifier: workspace:*
         version: link:../ui
+      acorn:
+        specifier: 'catalog:'
+        version: 8.16.0
+      acorn-jsx:
+        specifier: ^5.3.2
+        version: 5.3.2(acorn@8.16.0)
       gray-matter:
         specifier: 'catalog:'
         version: 4.0.3

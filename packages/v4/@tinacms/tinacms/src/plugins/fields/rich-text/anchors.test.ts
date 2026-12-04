@@ -1145,6 +1145,26 @@ describe('a rich-text prop that is not a fragment', () => {
       "<Holder title={'{'} content={<>hi</>} />\n",
     ],
     [
+      'a comment with a brace comes before it',
+      '<Holder n={1 /* } */} content={<>hi</>} />\n',
+    ],
+    [
+      'a line comment with an apostrophe comes before it',
+      "<Holder n={1 // don't\n} content={<>hi</>} />\n",
+    ],
+    [
+      'a regex with a brace comes before it',
+      '<Holder n={/}/} content={<>hi</>} />\n',
+    ],
+    [
+      'a nested template literal comes before it',
+      '<Holder n={`${`}`}`} content={<>hi</>} />\n',
+    ],
+    [
+      'JSX text with an apostrophe comes before it',
+      "<Holder x={<b>don't</b>} content={<>hi</>} />\n",
+    ],
+    [
       'stray quotes in its text surround a lost prop',
       '<Holder title="a" content={<>\n  a = "b\n  <Holder content={<p>x</p>} />\n  c = "d\n</>} />\n',
     ],

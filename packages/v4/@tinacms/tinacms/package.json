@@ -85,6 +85,8 @@
     "@tinacms/mdx": "workspace:*",
     "@tinacms/rich-text": "workspace:*",
     "@tinacms/ui": "workspace:*",
+    "acorn": "catalog:",
+    "acorn-jsx": "^5.3.2",
     "gray-matter": "catalog:",
     "lucide-react": "catalog:",
     "react-hook-form": "^7.80.0",
