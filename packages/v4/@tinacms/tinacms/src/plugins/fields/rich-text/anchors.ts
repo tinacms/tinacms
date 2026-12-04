@@ -180,17 +180,17 @@ const asRawSource = (anchor: RichTextNode): RichTextNode | undefined => {
 };
 
 const mapChildren = (
-  nodes: readonly RichTextNode[],
+  nodes: unknown,
   visit: (node: RichTextNode) => RichTextNode
 ): RichTextNode[] =>
-  nodes.map((node) => {
+  (Array.isArray(nodes) ? (nodes as RichTextNode[]) : []).map((node) => {
     const visited = visit(node);
     if (!Array.isArray(visited.children) || anchorKindOf(visited)) {
       return visited;
     }
     return {
       ...visited,
-      children: mapChildren(visited.children as RichTextNode[], visit),
+      children: mapChildren(visited.children, visit),
     };
   });
 
@@ -206,7 +206,7 @@ export const anchorsIn = (value: RichTextValue): RichTextNode[] => {
       if (Array.isArray(node.children)) walk(node.children);
     }
   };
-  walk(value.children);
+  if (isRichTextRoot(value)) walk(value.children);
   return found;
 };
 
@@ -340,8 +340,13 @@ export const readKeepingBlocks = (
   node: FieldSchema
 ): RichTextValue => {
   const value = read({ forWrite: false });
+  const lost = isRichTextRoot(value)
+    ? lostRichTextIn(value.children, node)
+    : undefined;
+  if (lost) return rawBody(source, lostRichTextMessage(lost));
   if (!holdsUnwritableList(value, node)) return value;
   const written = read({ forWrite: true });
+  if (!isRichTextRoot(written)) return written;
   const failed = unreadableIn(written.children);
   if (!failed || written.children[0]?.type === INVALID_MARKDOWN_TYPE) {
     return written;
@@ -352,6 +357,57 @@ export const readKeepingBlocks = (
       { ...failed, value: source, children: [{ type: 'text', text: '' }] },
     ],
   };
+};
+
+const rawBody = (source: string, message: string): RichTextValue => ({
+  type: 'root',
+  children: [
+    {
+      type: INVALID_MARKDOWN_TYPE,
+      value: source,
+      message,
+      children: [{ type: 'text', text: '' }],
+    },
+  ],
+});
+
+type LostRichText = { embed: string; field: string };
+
+const lostRichTextMessage = ({ embed, field }: LostRichText) =>
+  `The "${field}" value of <${embed}> is not a fragment. Put it between <> and </> to edit it here.`;
+
+// The shared codec reads a rich-text prop only from a fragment. It reads any
+// other value (`content={<Boxed />}`, `content={3}`) as `{}`, and the content
+// is lost. Such a body stays raw source, so Save writes it back unchanged.
+const lostRichTextIn = (
+  nodes: readonly unknown[],
+  node: FieldSchema
+): LostRichText | undefined => {
+  for (const child of nodes) {
+    if (!isRecord(child)) continue;
+    const kind = anchorKindOf(child as RichTextNode);
+    const template =
+      kind?.kind === 'embed' ? templateNamed(node, kind.template) : undefined;
+    const props = child.props;
+    if (template && isRecord(props)) {
+      for (const field of template.fields) {
+        if (field.type !== RICH_TEXT_FIELD_TYPE || !(field.name in props)) {
+          continue;
+        }
+        const value = props[field.name];
+        if (!isRichTextRoot(value)) {
+          return { embed: template.name, field: field.name };
+        }
+        const inner = lostRichTextIn(value.children, field);
+        if (inner) return inner;
+      }
+    }
+    if (Array.isArray(child.children)) {
+      const inner = lostRichTextIn(child.children, node);
+      if (inner) return inner;
+    }
+  }
+  return undefined;
 };
 
 // A level the write shape cannot read fails inside the embed that holds it, at
@@ -453,7 +509,7 @@ const isUnsetList = (field: FieldSchema, value: unknown): boolean =>
 
 // Opening a group's level registers its fields, which creates the group with
 // every key `undefined`. A group read from the file never holds `undefined`,
-// so a stored `{}` still writes.
+// so a stored `{}` that nobody opens still writes. Once opened, it writes nothing.
 const isUntouchedGroup = (value: unknown): boolean =>
   isRecord(value) &&
   Object.keys(value).length > 0 &&

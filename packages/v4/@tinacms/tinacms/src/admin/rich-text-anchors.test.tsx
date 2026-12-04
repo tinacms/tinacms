@@ -247,6 +247,40 @@ const DOCUMENT: TinaDocument = {
   section: { notes: '<Cta title="Inner" />\n' },
 };
 
+// Stands in for Insert › Boxed: jsdom gives Slate no selection to insert at.
+// The node takes an editor-minted key, and its entry holds what `writeRoot`
+// seeds from a template with no defaults.
+function InsertBoxed() {
+  const { getValues, setValue } = useFormContext();
+  return (
+    <button
+      type='button'
+      onClick={() => {
+        const body = getValues('body');
+        setValue(
+          'body',
+          {
+            ...body,
+            children: [
+              ...body.children,
+              {
+                type: 'mdxJsxFlowElement',
+                name: 'Boxed',
+                anchor: 'anchor-k9',
+                children: [{ type: 'text', text: '' }],
+              },
+            ],
+            'anchor-k9': {},
+          },
+          { shouldDirty: true, shouldValidate: true }
+        );
+      }}
+    >
+      Insert Boxed
+    </button>
+  );
+}
+
 // Stands in for the editor inserting an embed: it takes a key the parser
 // never gives.
 function MintFirstKey() {
@@ -817,14 +851,16 @@ describe('an embed object level opened and left untouched', () => {
   // The content query hands back the saved document, as the admin does.
   function Saving({
     writes,
+    body,
     children,
   }: {
     writes: TinaDocument[];
+    body: string;
     children: ReactNode;
   }) {
     const [document, setDocument] = useState<TinaDocument>({
       title: 'Hi',
-      body: 'First.\n\n<Boxed title="F" />\n',
+      body,
     });
     return (
       <FormProvider
@@ -842,7 +878,10 @@ describe('an embed object level opened and left untouched', () => {
     );
   }
 
-  const renderSaving = () => {
+  const renderSaving = (
+    body = 'First.\n\n<Boxed title="F" />\n',
+    tool: ReactNode = null
+  ) => {
     const writes: TinaDocument[] = [];
     render(
       <TinaProvider
@@ -859,10 +898,12 @@ describe('an embed object level opened and left untouched', () => {
           schema: { collections: [withBox] },
         })}
       >
-        <Saving writes={writes}>
+        <Saving writes={writes} body={body}>
           <LevelHead />
           <DocumentForm />
           <Activate address='body.anchor-0' />
+          <Activate address='body.anchor-k9' />
+          {tool}
           <Status />
         </Saving>
       </TinaProvider>
@@ -913,6 +954,98 @@ describe('an embed object level opened and left untouched', () => {
       'First.\n\n<Boxed title="F" box={{ s: "q" }} />\n'
     );
   });
+  it('writes no empty object for a Box opened and closed in an embed just inserted', async () => {
+    const user = userEvent.setup();
+    const writes = renderSaving('First.\n', <InsertBoxed />);
+    await user.click(
+      await screen.findByRole('button', { name: 'Insert Boxed' })
+    );
+    await user.click(
+      screen.getByRole('button', { name: 'Open body.anchor-k9' })
+    );
+    expect(await heading('Boxed')).toBeVisible();
+    await user.click(await screen.findByRole('button', { name: 'Open Box' }));
+    expect(await heading('Box')).toBeVisible();
+    await saveFromBody(user);
+    expect(writes.at(-1)?.body).toBe('First.\n\n<Boxed />\n');
+  });
+});
+
+describe('an embed whose rich-text prop is not a fragment', () => {
+  const holder = {
+    name: 'Holder',
+    label: 'Holder',
+    key: 'holder',
+    fields: [
+      t.string({ name: 'title', label: 'Title' }),
+      t.richText({ name: 'content', label: 'Content', templates: [cta] }),
+    ],
+  };
+  const withHolder: CollectionSchema = {
+    name: 'post',
+    label: 'Posts',
+    format: 'mdx',
+    fields: [
+      t.string({ name: 'title', label: 'Title' }),
+      t.richText({
+        name: 'body',
+        label: 'Body',
+        isBody: true,
+        templates: [holder],
+      }),
+    ],
+  };
+
+  it.each([
+    ['a bare element', '<Cta title="In" />'],
+    ['a number', '3'],
+    ['an expression', 'a + b'],
+  ])(
+    'opens a body with %s in a rich-text prop as raw source, and Save writes nothing until the file is fixed',
+    async (_shape, prop) => {
+      const user = userEvent.setup();
+      const writes: TinaDocument[] = [];
+      const body = `First.\n\n<Holder title="h" content={${prop}} />\n`;
+      render(
+        <TinaProvider
+          config={asResolvedConfig({
+            plugins: [
+              objectFieldPlugin,
+              arrayFieldPlugin,
+              stringFieldPlugin,
+              imageFieldPlugin,
+              richTextFieldPlugin,
+              coreValidatorsPlugin,
+              media,
+            ],
+            schema: { collections: [withHolder] },
+          })}
+        >
+          <FormProvider
+            collection={withHolder}
+            path={PATH}
+            document={{ title: 'Hi', body }}
+            onSave={(value) => {
+              writes.push(value);
+              return { path: PATH, document: value };
+            }}
+          >
+            <DocumentForm />
+          </FormProvider>
+        </TinaProvider>
+      );
+      expect(await screen.findByText(/Error parsing markdown/)).toBeVisible();
+      expect(
+        screen.getByText(/"content" value of <Holder> is not a fragment/)
+      ).toBeVisible();
+      await user.type(screen.getByLabelText(/^Title\b/), '!');
+      await user.click(screen.getByRole('button', { name: /^Save/ }));
+      expect(
+        await screen.findByText('Unable to parse rich-text')
+      ).toBeVisible();
+      expect(writes).toHaveLength(0);
+    }
+  );
 });
 
 describe('a document with no Media plugin', () => {

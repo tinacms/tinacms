@@ -977,3 +977,78 @@ describe('templates offered to Insert', () => {
     ).not.toContain('Cta');
   });
 });
+
+describe('a rich-text value with no children list', () => {
+  it.each([
+    ['an empty object', {}],
+    ['a root with no children', { type: 'root' }],
+    ['a root whose children is not a list', { type: 'root', children: 'x' }],
+  ])('reads %s as a body with no embeds, and never throws', (_shape, raw) => {
+    const value = raw as never;
+    expect(liveAnchorKeys(value)).toEqual([]);
+    expect(resolveAnchor(value, body, 'anchor-0')).toBeUndefined();
+    expect(splitAnchors(value, body, context).children).toEqual([]);
+    expect(foldAnchors(value, body, context).children).toEqual([]);
+  });
+
+  it('opens an embed whose nested rich text holds no children list', () => {
+    const value = splitAnchors(
+      mdxCodec.parse('<Cta title="A" />\n', body),
+      body,
+      context
+    );
+    const folded = foldAnchors(
+      { ...value, 'anchor-0': { title: 'A', children: {} } },
+      body,
+      context
+    );
+    expect(mdxCodec.serialize(folded, body)).toBe('<Cta title="A" />\n');
+  });
+});
+
+describe('a rich-text prop that is not a fragment', () => {
+  const inner = {
+    name: 'Inner',
+    label: 'Inner',
+    key: 'inner',
+    fields: [t.richText({ name: 'content', label: 'Content' })],
+  };
+  const holder = t.richText({
+    name: 'body',
+    templates: [
+      {
+        name: 'Holder',
+        label: 'Holder',
+        key: 'holder',
+        fields: [
+          t.richText({ name: 'content', label: 'Content', templates: [inner] }),
+        ],
+      },
+    ],
+  });
+
+  it.each([
+    ['at the top level', 'First.\n\n<Holder content={<p>hi</p>} />\n'],
+    [
+      'inside a fragment',
+      'First.\n\n<Holder content={<>\n  <Inner content={<p>hi</p>} />\n</>} />\n',
+    ],
+  ])(
+    'keeps the body raw %s, and writes it back unchanged',
+    (_where, source) => {
+      const value = mdxCodec.parse(source, holder);
+      expect(value.children.map((child) => child.type)).toEqual([
+        'invalid_markdown',
+      ]);
+      expect(mdxCodec.serialize(value, holder)).toBe(source);
+    }
+  );
+
+  it('still reads a fragment', () => {
+    const value = mdxCodec.parse(
+      '<Holder content={<>\n  <Inner content={<>\n    hi\n  </>} />\n</>} />\n',
+      holder
+    );
+    expect(value.children[0]?.type).toBe('mdxJsxFlowElement');
+  });
+});
