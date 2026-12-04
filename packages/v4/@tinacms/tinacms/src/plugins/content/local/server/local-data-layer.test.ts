@@ -219,7 +219,7 @@ describe('get', () => {
 });
 
 describe('update', () => {
-  it('writes the save, preserves unknown fields and the body, and returns the persisted entry', async () => {
+  it('writes the save, preserves unknown fields and the body, and returns the persisted entry with its title', async () => {
     const saved = await dataLayer.update('post', 'content/posts/hello.mdx', {
       title: 'Renamed',
       featured: true,
@@ -232,6 +232,7 @@ describe('update', () => {
     expect(raw).toContain('Body prose.');
     expect(saved).toEqual({
       path: 'content/posts/hello.mdx',
+      title: 'Renamed',
       updatedAt: await modifiedTimeOf('content/posts/hello.mdx'),
       document: {
         title: 'Renamed',
