@@ -7,7 +7,7 @@ import type { CollectionSchema } from '../core/schema/types';
 import { createValidatorRegistry } from '../core/validator/registry';
 import { toFieldAddress } from '../core/field/address';
 import { toUserId } from '../core/auth/contract';
-import { takeScopeTicket, toFormId, useFormStore } from '../form/form-store';
+import { toFormId, useFormStore } from '../form/form-store';
 import { t } from '../index';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import coreValidatorsPlugin from '../plugins/validators/core-validators.plugin';
@@ -15,6 +15,7 @@ import { createFormViewStore } from './form-view-state';
 import {
   StaleSaveError,
   checkForm,
+  currentToastScope,
   forgetKeptAfterSave,
   forgetKeptAfterSaves,
   hasKeptAfterSave,
@@ -67,7 +68,7 @@ const held = () => {
   return { promise, release, refuse };
 };
 
-const retryHere = () => retryAfterSave(formId, takeScopeTicket());
+const retryHere = () => retryAfterSave(formId, currentToastScope());
 
 let calls: Record<string, number>;
 let fails: Set<string>;
@@ -196,17 +197,40 @@ describe('kept steps by document and branch', () => {
       })
     ).rejects.toThrow();
     expect(hasKeptAfterSave(formId)).toBe(true);
-    const shownOnY = takeScopeTicket();
+    const shownOnY = currentToastScope();
     useFormStore.getState().setBranch('X');
     expect(retryAfterSave(formId, shownOnY)).toBeUndefined();
-    useFormStore.getState().setBranch('Y');
-    expect(retryAfterSave(formId, shownOnY)).toBeUndefined();
     expect(calls).toEqual({ A: 1 });
+    useFormStore.getState().setBranch('Y');
     fails = new Set();
-    await retryHere();
+    await retryAfterSave(formId, shownOnY);
     expect(calls).toEqual({ A: 2 });
     useFormStore.getState().setBranch('X');
     expect(hasKeptAfterSave(formId)).toBe(false);
+  });
+});
+
+describe('the toast a Retry comes from', () => {
+  it("never runs another branch's step or a later user's step", async () => {
+    fails = new Set(['A']);
+    await expect(save([counting('A')])).rejects.toThrow();
+    const shownOnX = currentToastScope();
+    useFormStore.getState().setBranch('Y');
+    useFormStore.getState().registerForm(formId, { [title]: 'Hello' });
+    useFormStore.getState().setFieldValue(formId, title, 'On Y');
+    fails = new Set(['B']);
+    await expect(save([counting('B')])).rejects.toThrow();
+    expect(retryAfterSave(formId, shownOnX)).toBeUndefined();
+    expect(calls).toEqual({ A: 1, B: 1 });
+
+    const shownOnY = currentToastScope();
+    useFormStore.getState().setUserId(toUserId('u2'));
+    useFormStore.getState().registerForm(formId, { [title]: 'Hello' });
+    useFormStore.getState().setFieldValue(formId, title, 'Mine');
+    fails = new Set(['C']);
+    await expect(save([counting('C')])).rejects.toThrow();
+    expect(retryAfterSave(formId, shownOnY)).toBeUndefined();
+    expect(calls).toEqual({ A: 1, B: 1, C: 1 });
   });
 });
 
@@ -267,7 +291,7 @@ describe('a user change while a save or a step Retry runs', () => {
     openFor(u1);
     fails = new Set(['A']);
     await expect(save([counting('A')])).rejects.toThrow();
-    const shownToU1 = takeScopeTicket();
+    const shownToU1 = currentToastScope();
     expect(hasKeptAfterSave(formId)).toBe(true);
 
     openFor(u2);
@@ -446,6 +470,34 @@ describe('a step Retry that ends after its step was dropped or went stale', () =
     expect(useFormStore.getState().saves[formId]).toMatchObject({
       phase: 'saved',
     });
+  });
+
+  it('leaves the step and the phase of a newer save whose afterSave failed while the Retry ran, when the Retry then succeeds', async () => {
+    const gate = held();
+    const hooks: FormHooks[] = [
+      {
+        afterSave: async () => {
+          calls.A = (calls.A ?? 0) + 1;
+          if (calls.A === 2) {
+            await gate.promise;
+            return;
+          }
+          throw new Error('A down');
+        },
+      },
+    ];
+    await expect(save(hooks)).rejects.toThrow();
+    const retry = retryHere();
+    useFormStore.getState().setFieldValue(formId, title, 'Edited again');
+    await expect(save(hooks)).rejects.toThrow();
+    const newer = useFormStore.getState().saves[formId];
+    expect(newer).toMatchObject({ phase: 'failed', reason: 'after-save' });
+    gate.release();
+    await expect(retry).rejects.toBeInstanceOf(StaleSaveError);
+    expect(useFormStore.getState().saves[formId]).toBe(newer);
+    expect(hasKeptAfterSave(formId)).toBe(true);
+    await expect(retryHere()).rejects.toThrow();
+    expect(calls.A).toBe(4);
   });
 
   it('runs again only the hooks that did not succeed once a stale Retry ended', async () => {

@@ -10,7 +10,6 @@ import type { CollectionSchema, TinaDocument } from '../core/schema/types';
 import {
   type FieldErrors,
   type FormId,
-  type FormStore,
   type FormValues,
   type SavePhase,
   type ScopeTicket,
@@ -45,8 +44,9 @@ export class AfterSaveHookError extends Error {
 }
 
 /**
- * The signed-in user or the branch changed while a save or a step Retry ran.
- * The operation stopped and changed nothing of the current user's state.
+ * The signed-in user or the branch changed while a save or a step Retry ran,
+ * or a newer save or Discard replaced the step a Retry ran. The operation
+ * stopped and changed nothing that a newer operation owns.
  */
 export class StaleSaveError extends Error {
   constructor() {
@@ -165,48 +165,59 @@ export const unofferKeptAfterSave = (formId: FormId) => {
   }
 };
 
+/** The signed-in user, as a change count, and the branch a failure toast was shown on. */
+export interface ToastScope {
+  user: number;
+  branch: string | undefined;
+}
+
+export const currentToastScope = (): ToastScope => {
+  const { userEpoch, branch } = useFormStore.getState();
+  return { user: userEpoch, branch };
+};
+
 /**
  * Runs the kept `afterSave` step of a document again, and nothing else.
- * `shownUnder` is the scope the step's toast was shown under. Returns nothing
- * when no step is kept here, or the user or branch changed since.
+ * Returns nothing when no step is kept here, when the editor is on another
+ * branch than the toast was shown on, or when the user changed since.
  */
 export function retryAfterSave(
   formId: FormId,
-  shownUnder: ScopeTicket
+  shownUnder: ToastScope
 ): Promise<void> | undefined {
-  if (isStaleTicket(shownUnder)) return undefined;
+  const now = currentToastScope();
+  if (now.user !== shownUnder.user || now.branch !== shownUnder.branch) {
+    return undefined;
+  }
   const key = keptHere(formId);
   const kept = keptAfterSave.get(key);
   if (!kept) return undefined;
   const ticket = takeScopeTicket();
   const found = useFormStore.getState().saves[formId];
-  let own: FormStore['saves'][FormId];
+  // A Discard or a newer write that replaced the step while it ran owns the outcome.
+  const superseded = () => keptAfterSave.get(key) !== kept;
   return recordSavePhase(
     formId,
     ticket,
     async (report) => {
-      own = useFormStore.getState().saves[formId];
       if (kept.adopted) report(kept.adopted);
-      await kept.run(ticket);
+      try {
+        await kept.run(ticket);
+      } catch (cause) {
+        if (superseded()) throw new StaleSaveError();
+        throw cause;
+      }
+      if (superseded()) throw new StaleSaveError();
       keptAfterSave.delete(key);
     },
     false,
     {
       saved: () => settleRetry(formId, found),
-      // A step dropped while it ran (Discard, or a newer write) leaves nothing
-      // to retry, and a newer save keeps its phase. A newer save that failed
-      // before its write keeps its words.
-      failed: () => {
-        if (keptAfterSave.get(key) !== kept) {
-          return useFormStore.getState().saves[formId] === own
-            ? 'clear'
-            : 'keep';
-        }
-        if (found?.phase === 'failed' && found.reason !== 'after-save') {
-          return found;
-        }
-        return undefined;
-      },
+      // A newer save that failed before its write keeps its words.
+      failed: () =>
+        found?.phase === 'failed' && found.reason !== 'after-save'
+          ? found
+          : undefined,
     }
   );
 }
@@ -222,8 +233,8 @@ const settleRetry = (formId: FormId, found: SavePhase | undefined): Settled => {
   return undefined;
 };
 
-// A phase to set instead of the default one, or to clear or keep the current one.
-type Settled = SavePhase | 'clear' | 'keep' | undefined;
+// A phase to set instead of the default one, or to clear the current one.
+type Settled = SavePhase | 'clear' | undefined;
 
 interface Settle {
   saved?: () => Settled;
@@ -236,7 +247,6 @@ const applySettled = (
   fallback: SavePhase
 ) => {
   const store = useFormStore.getState();
-  if (settled === 'keep') return;
   if (settled === 'clear') store.clearSavePhase(formId);
   else store.setSavePhase(formId, settled ?? fallback);
 };
@@ -255,6 +265,7 @@ async function recordSavePhase(
     formId,
     toNewBranch ? { phase: 'saving', toNewBranch } : { phase: 'saving' }
   );
+  const own = useFormStore.getState().saves[formId];
   beginSave();
   let adopted: Adopted | undefined;
   try {
@@ -263,8 +274,14 @@ async function recordSavePhase(
     });
   } catch (cause) {
     endSave();
-    if (cause instanceof StaleSaveError) throw cause;
-    if (isStaleTicket(ticket)) throw new StaleSaveError();
+    if (cause instanceof StaleSaveError || isStaleTicket(ticket)) {
+      // Only the operation's own phase goes; a newer operation's stays.
+      if (useFormStore.getState().saves[formId] === own) {
+        useFormStore.getState().clearSavePhase(formId);
+      }
+      if (cause instanceof StaleSaveError) throw cause;
+      throw new StaleSaveError();
+    }
     if (cause instanceof FormValidationError) {
       restoreSavePhase(formId, previous);
       throw cause;
