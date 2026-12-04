@@ -265,7 +265,11 @@ export const useSaveDocument = (): DocumentSave => {
           'This content provider cannot create documents'
         );
         const template = input.value[TEMPLATE_KEY];
-        return typeof template === 'string'
+        const hasTemplates = runtime.schema.collections.some(
+          ({ name, templates }) =>
+            name === input.collection && templates !== undefined
+        );
+        return hasTemplates && typeof template === 'string'
           ? content.create(input.collection, input.path, input.value, template)
           : content.create(input.collection, input.path, input.value);
       }

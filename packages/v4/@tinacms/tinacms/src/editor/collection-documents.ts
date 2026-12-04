@@ -536,6 +536,7 @@ export const useCollectionActions = (collection: string): CollectionActions => {
           documentPath: to,
           registry: runtime.registry,
         });
+        if (holdsNewDraft(to)) throw new ContentError('name-taken');
         const stored = readFormStore().storeNewDocumentDraft(
           toFormId(to),
           values
@@ -574,6 +575,7 @@ export const useCollectionActions = (collection: string): CollectionActions => {
           shape.template === undefined
             ? seeded
             : { [TEMPLATE_KEY]: shape.template, ...seeded };
+        if (holdsAnyDraft(path)) throw new ContentError('name-taken');
         const stored = readFormStore().storeNewDocumentDraft(
           toFormId(path),
           values

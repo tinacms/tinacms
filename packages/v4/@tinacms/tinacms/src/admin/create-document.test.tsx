@@ -31,6 +31,7 @@ const create = vi.fn<NonNullable<ContentProvider['create']>>();
 const update = vi.fn<ContentProvider['update']>();
 let templateSaves = true;
 let getGate: Promise<void> | null = null;
+let getsDone = 0;
 
 const contentPlugin = definePlugin({
   name: 'test:content',
@@ -45,7 +46,10 @@ const contentPlugin = definePlugin({
             )
           ),
         get: async (_collection: string, path: string) => {
-          await getGate;
+          const gate = getGate;
+          getGate = null;
+          await gate;
+          getsDone += 1;
           return files.get(path) ?? null;
         },
         update,
@@ -124,6 +128,7 @@ beforeEach(() => {
   files.clear();
   templateSaves = true;
   getGate = null;
+  getsDone = 0;
   create.mockReset();
   update.mockReset();
   create.mockImplementation(async (_collection, path, value) => {
@@ -139,6 +144,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   cleanup();
   useFormStore.setState({ forms: {} });
   window.localStorage.clear();
@@ -147,6 +153,9 @@ afterEach(() => {
 afterAll(() => {
   window.location.hash = '';
 });
+
+const spyOnDiscard = () =>
+  vi.spyOn(useFormStore.getState(), 'discardStoredDraft');
 
 const startDialog = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.click(await screen.findByRole('button', { name: 'New' }));
@@ -235,10 +244,12 @@ describe('closing the New document dialog while it creates', () => {
     ).toBeDisabled();
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const discarded = spyOnDiscard();
     release();
     await waitFor(() =>
-      expect(readDraft(toFormId('content/posts/late.mdx'))).toBeUndefined()
+      expect(discarded).toHaveBeenCalledWith(toFormId('content/posts/late.mdx'))
     );
+    expect(readDraft(toFormId('content/posts/late.mdx'))).toBeUndefined();
     expect(window.location.hash).toBe('#/collections/post?max');
   });
 
@@ -267,8 +278,13 @@ describe('closing the New document dialog while it creates', () => {
     dialog = await screen.findByRole('dialog', {
       name: 'New document in Posts',
     });
+    const discarded = spyOnDiscard();
     release();
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await waitFor(() =>
+      expect(discarded).toHaveBeenCalledWith(
+        toFormId('content/posts/first.mdx')
+      )
+    );
     expect(readDraft(toFormId('content/posts/first.mdx'))).toBeUndefined();
     expect(window.location.hash).toBe('#/collections/post?max');
     expect(screen.getByRole('dialog')).toBe(dialog);
@@ -301,10 +317,153 @@ describe('closing the New document dialog while it creates', () => {
     });
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const discarded = spyOnDiscard();
     release();
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await waitFor(() =>
+      expect(discarded).toHaveBeenCalledWith(
+        toFormId('content/posts/first.mdx')
+      )
+    );
     expect(readDraft(toFormId('content/posts/first.mdx'))).toBeUndefined();
     expect(window.location.hash).toBe('#/collections/post?max');
+  });
+});
+
+describe('a dismissed create never wipes a later opening at the same path', () => {
+  const openDialog = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByRole('button', { name: 'New document' }));
+    return screen.findByRole('dialog', { name: 'New document in Posts' });
+  };
+  const submit = async (
+    user: ReturnType<typeof userEvent.setup>,
+    dialog: HTMLElement,
+    name: string
+  ) => {
+    await user.type(
+      within(dialog).getByRole('textbox', { name: 'File name' }),
+      name
+    );
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Create document' })
+    );
+  };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it('keeps the live draft and its typing when the stale New document create resolves last', async () => {
+    const user = userEvent.setup();
+    let release: () => void = () => {};
+    renderAdmin('#/collections/post?max');
+    await screen.findByText(/No documents in Posts yet\./);
+    getGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await submit(user, await openDialog(user), 'first');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await submit(user, await openDialog(user), 'first');
+    const title = await screen.findByLabelText(/^Title\b/);
+    await user.type(title, '!');
+    const opened = window.location.hash;
+    release();
+    await waitFor(() => expect(getsDone).toBe(2));
+    await settle();
+    expect(window.location.hash).toBe(opened);
+    expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Untitled!');
+    expect(readDraft(toFormId('content/posts/first.mdx'))?.new).toBe(true);
+  });
+
+  it('keeps the live draft after a reload when the stale create resolves last', async () => {
+    const user = userEvent.setup();
+    let release: () => void = () => {};
+    renderAdmin('#/collections/post?max');
+    await screen.findByText(/No documents in Posts yet\./);
+    getGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await submit(user, await openDialog(user), 'first');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await submit(user, await openDialog(user), 'first');
+    await user.type(await screen.findByLabelText(/^Title\b/), '!');
+    release();
+    await waitFor(() => expect(getsDone).toBe(2));
+    await settle();
+    cleanup();
+    useFormStore.setState({ forms: {} });
+    renderAdmin(window.location.hash);
+    expect(await screen.findByLabelText(/^Title\b/)).toHaveValue('Untitled!');
+  });
+
+  describe('Duplicate', () => {
+    const startDuplicate = async (user: ReturnType<typeof userEvent.setup>) => {
+      await user.click(
+        await screen.findByRole('button', { name: 'Actions for hello.mdx' })
+      );
+      await user.click(
+        await screen.findByRole('menuitem', { name: 'Duplicate' })
+      );
+      return screen.findByRole('dialog', { name: /Duplicate/ });
+    };
+    const duplicateAs = async (
+      user: ReturnType<typeof userEvent.setup>,
+      dialog: HTMLElement,
+      name: string
+    ) => {
+      const box = within(dialog).getByRole('textbox', {
+        name: 'File name for the copy',
+      });
+      await user.clear(box);
+      await user.type(box, name);
+      await user.click(
+        within(dialog).getByRole('button', { name: 'Duplicate' })
+      );
+    };
+    beforeEach(() => {
+      files.set('content/posts/hello.mdx', {
+        path: 'content/posts/hello.mdx',
+        document: { title: 'Hello' },
+      });
+    });
+
+    it('opens no copy and keeps no draft when the dialog is dismissed first', async () => {
+      const user = userEvent.setup();
+      let release: () => void = () => {};
+      renderAdmin('#/collections/post?max');
+      getGate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await duplicateAs(user, await startDuplicate(user), 'copy');
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      const discarded = spyOnDiscard();
+      release();
+      await waitFor(() =>
+        expect(discarded).toHaveBeenCalledWith(
+          toFormId('content/posts/copy.mdx')
+        )
+      );
+      expect(readDraft(toFormId('content/posts/copy.mdx'))).toBeUndefined();
+      expect(window.location.hash).toBe('#/collections/post?max');
+    });
+
+    it('keeps the live copy when the stale dismissed Duplicate resolves last', async () => {
+      const user = userEvent.setup();
+      let release: () => void = () => {};
+      renderAdmin('#/collections/post?max');
+      getGate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await duplicateAs(user, await startDuplicate(user), 'copy');
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await duplicateAs(user, await startDuplicate(user), 'copy');
+      await user.type(await screen.findByLabelText(/^Title\b/), '!');
+      release();
+      await waitFor(() => expect(getsDone).toBe(4));
+      await settle();
+      expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Hello!');
+      expect(readDraft(toFormId('content/posts/copy.mdx'))?.new).toBe(true);
+    });
   });
 });
 
@@ -420,6 +579,24 @@ describe('a document of a collection with templates', () => {
     );
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
   });
+
+  it.each([
+    ['an empty string', ''],
+    ['a number', 3],
+    ['yaml null', null],
+  ])(
+    'says the document names no template when _template is %s',
+    async (_label, named) => {
+      files.set('content/pages/odd.mdx', {
+        path: 'content/pages/odd.mdx',
+        document: { _template: named, venue: 'x' },
+      });
+      renderAdmin(open('content/pages/odd.mdx'));
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'This document does not name a template of Pages. Set _template to one of: article (Article), event.'
+      );
+    }
+  );
 
   it('names a template the collection does not have', async () => {
     files.set('content/pages/old.mdx', {

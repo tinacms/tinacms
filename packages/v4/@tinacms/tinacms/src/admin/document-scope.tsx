@@ -122,7 +122,7 @@ export function DocumentScope({
       return {
         kind: 'unknown-template',
         collection,
-        template: typeof named === 'string' ? named : undefined,
+        template: typeof named === 'string' && named !== '' ? named : undefined,
       };
     }
     return {
