@@ -1415,6 +1415,62 @@ describe('content between an embed’s tags', () => {
   });
 });
 
+describe('templates that share a name at different depths', () => {
+  const body = t.richText({
+    name: 'body',
+    templates: [
+      {
+        name: 'Dup',
+        label: 'Dup',
+        key: 'dup',
+        fields: [t.richText({ name: 'children', label: 'Children' })],
+      },
+      {
+        name: 'Wrap',
+        label: 'Wrap',
+        key: 'wrap',
+        fields: [
+          t.richText({
+            name: 'content',
+            label: 'Content',
+            templates: [
+              {
+                name: 'Dup',
+                label: 'Inner dup',
+                key: 'inner-dup',
+                fields: [t.string({ name: 'title', label: 'Title' })],
+              },
+            ],
+          }),
+        ],
+      },
+    ],
+  });
+
+  it('opens the one that keeps its children as a card, and writes it back unchanged', () => {
+    const source = '<Dup>\n  hi\n</Dup>\n';
+    const value = mdxCodec.parse(source, body);
+    expect(value.children.map((child) => child.type)).toEqual([
+      'mdxJsxFlowElement',
+    ]);
+    expect(mdxCodec.serialize(value, body)).toBe(source);
+  });
+
+  it('keeps the body raw when the one with no children field holds content', () => {
+    const source =
+      '<Wrap content={<>\n  <Dup title="a">\n    k\n  </Dup>\n</>} />\n';
+    const value = mdxCodec.parse(source, body);
+    expect(value.children).toEqual([
+      expect.objectContaining({
+        type: 'invalid_markdown',
+        message:
+          "<Dup> holds content between its tags, which can't be edited here.",
+      }),
+    ]);
+    expect(mdxCodec.serialize(value, body)).toBe(source);
+  });
+});
+
 describe('a block embed in a list item', () => {
   const holder = t.richText({
     name: 'body',

@@ -497,12 +497,23 @@ const hasRichText = (template: TemplateSchema) =>
 const isEmptied = (value: unknown) =>
   isRecord(value) && Object.keys(value).length === 0;
 
-// What the codec reads of an embed: its rich-text props, and whether a
-// rich-text `children` field takes the content between its tags.
-type EmbedShape = { richText: Set<string>; keepsChildren: boolean };
+// What the codec reads of an embed: its rich-text props, and the rich-text
+// `children` field, if any, that takes the content between its tags.
+type EmbedShape = { richText: Set<string>; children?: FieldSchema };
 
-// Each template's shape, at any depth, by template name. A name used twice
-// keeps its children only when every template with it does.
+const shapeOf = (template: TemplateSchema): EmbedShape => {
+  const richText = template.fields.filter(
+    (field) => field.type === RICH_TEXT_FIELD_TYPE
+  );
+  return {
+    richText: new Set(richText.map((field) => field.name)),
+    children: richText.find((field) => field.name === 'children'),
+  };
+};
+
+// Each template's shape, at any depth, by template name, for an element its
+// own field does not declare. A name used twice keeps its children only when
+// every template with it does.
 const embedShapesOf = (
   node: FieldSchema,
   shapes = new Map<string, EmbedShape>(),
@@ -511,21 +522,33 @@ const embedShapesOf = (
   for (const template of templatesOf(node)) {
     if (seen.has(template)) continue;
     seen.add(template);
-    const richText = template.fields.filter(
-      (field) => field.type === RICH_TEXT_FIELD_TYPE
-    );
-    const keepsChildren = richText.some((field) => field.name === 'children');
+    const own = shapeOf(template);
     const shape = shapes.get(template.name);
-    shapes.set(template.name, {
-      richText: new Set([
-        ...(shape?.richText ?? []),
-        ...richText.map((field) => field.name),
-      ]),
-      keepsChildren: (shape?.keepsChildren ?? true) && keepsChildren,
-    });
-    for (const field of richText) embedShapesOf(field, shapes, seen);
+    shapes.set(
+      template.name,
+      shape
+        ? {
+            richText: new Set([...shape.richText, ...own.richText]),
+            children: shape.children && own.children,
+          }
+        : own
+    );
+    for (const field of template.fields) {
+      if (field.type === RICH_TEXT_FIELD_TYPE) {
+        embedShapesOf(field, shapes, seen);
+      }
+    }
   }
   return shapes;
+};
+
+type EmbedScope = { field: FieldSchema; shapes: Map<string, EmbedShape> };
+
+// The shape the codec reads an element with: its field's own template of that
+// name, or else any template of that name.
+const shapeIn = (scope: EmbedScope, name: string): EmbedShape | undefined => {
+  const template = templateNamed(scope.field, name);
+  return template ? shapeOf(template) : scope.shapes.get(name);
 };
 
 type MdxTree = ReturnType<typeof fromMarkdown>;
@@ -558,21 +581,28 @@ const mdxTreeOf = (source: string): MdxTree | Error => {
 
 type MdxNode = MdxTree | MdxTree['children'][number];
 
-// Each element, and whether the codec reads it as inline: a text element, or
-// any element in a list item, which the writer puts on one line.
-function* mdxElementsIn(
+// Each known embed with its shape, and whether the codec reads it as inline:
+// a text element, or any element in a list item, which the writer puts on one
+// line. Content between an embed's tags is read with its `children` field.
+function* mdxEmbedsIn(
   node: MdxNode,
+  scope: EmbedScope,
   inList = false
-): Generator<{ element: MdxElement; inline: boolean }> {
+): Generator<{ element: MdxElement; shape: EmbedShape; inline: boolean }> {
+  let inner = scope;
   if (node.type === 'mdxJsxFlowElement' || node.type === 'mdxJsxTextElement') {
-    yield {
-      element: node,
-      inline: inList || node.type === 'mdxJsxTextElement',
-    };
+    const shape = shapeIn(scope, node.name ?? '');
+    if (shape) {
+      const inline = inList || node.type === 'mdxJsxTextElement';
+      yield { element: node, shape, inline };
+      if (shape.children) inner = { ...scope, field: shape.children };
+    }
   }
   if ('children' in node) {
     const nested = inList || node.type === 'listItem';
-    for (const child of node.children) yield* mdxElementsIn(child, nested);
+    for (const child of node.children) {
+      yield* mdxEmbedsIn(child, inner, nested);
+    }
   }
 }
 
@@ -691,17 +721,15 @@ const NESTING_LIMIT = 8;
 // `Error` when the body doesn't parse.
 const lostPropIn = (
   source: string,
-  shapes: Map<string, EmbedShape>,
+  scope: EmbedScope,
   shortcodes: readonly Shortcode[],
   depth = 0
 ): LostContent | Error | undefined => {
   const tree = mdxTreeOf(withoutShortcodeTags(source, shortcodes));
   if (tree instanceof Error) return tree;
-  for (const { element, inline } of mdxElementsIn(tree)) {
+  for (const { element, shape, inline } of mdxEmbedsIn(tree, scope)) {
     const embed = element.name ?? '';
-    const shape = shapes.get(embed);
-    if (!shape) continue;
-    if (!shape.keepsChildren && holdsContent(element)) {
+    if (!shape.children && holdsContent(element)) {
       return { embed, children: true };
     }
     const read = new Set<string>();
@@ -727,7 +755,16 @@ const lostPropIn = (
       if (inline) return lost;
       const body = writerFragmentBody(written);
       if (body === undefined || depth >= NESTING_LIMIT) return lost;
-      const nested = lostPropIn(body, shapes, [], depth + 1);
+      const template = templateNamed(scope.field, embed);
+      const field = template?.fields.find(
+        (candidate) => candidate.name === attribute.name
+      );
+      const nested = lostPropIn(
+        body,
+        { ...scope, field: field ?? scope.field },
+        [],
+        depth + 1
+      );
       if (nested) return nested;
     }
   }
@@ -750,7 +787,11 @@ const lostRichTextIn = (
   const lost =
     mdxSource === undefined
       ? undefined
-      : lostPropIn(mdxSource, embedShapesOf(node), shortcodesOf(node));
+      : lostPropIn(
+          mdxSource,
+          { field: node, shapes: embedShapesOf(node) },
+          shortcodesOf(node)
+        );
   if (lost instanceof Error) return richText ? lost.message : undefined;
   if (lost) return lostContentMessage(lost);
   if (!richText) return undefined;
