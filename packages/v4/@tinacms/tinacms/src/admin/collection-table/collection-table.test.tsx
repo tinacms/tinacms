@@ -1043,7 +1043,7 @@ describe('collection help', () => {
     expect(help).toHaveFocus();
     // jsdom does not turn Enter into a click on a link, so a direct click
     // asserts activation; Enter works through the native anchor in a real
-    // browser (the PR's keyboard capture shows it).
+    // browser (PR #8130's keyboard capture shows it).
     await user.click(help);
     expect(activations).toBe(1);
   });
@@ -1091,7 +1091,7 @@ describe('collection help', () => {
 
   it('wraps an unbreakable label inside the tooltip bubble', async () => {
     const user = userEvent.setup();
-    // jsdom cannot measure layout: the live check in the PR evidence shows
+    // jsdom cannot measure layout: PR #8130's evidence shows
     // this label wrapping inside the bubble instead of escaping it.
     const label = 'Howtowriteposts'.repeat(20);
     const unbreakable = {
@@ -1119,6 +1119,48 @@ describe('collection help', () => {
       await user.hover(help);
       await act(() => new Promise((resolve) => setTimeout(resolve, 600)));
       expect(screen.queryByText('Open help')).toBeNull();
+      unmount();
+    }
+  });
+
+  it('renders no link when help is not an object or its url fails the scheme rule', async () => {
+    const rawHelp = (help: unknown) =>
+      ({ ...POST, help }) as unknown as CollectionSchema;
+    for (const help of [
+      null,
+      42,
+      'https://wiki.example.com',
+      {},
+      { url: 42 },
+      { url: null },
+      { url: 'wiki.example.com/docs' },
+      { url: 'javascript:alert(1)' },
+      { url: 'https://' },
+    ]) {
+      const { unmount } = renderTable('', rawHelp(help));
+      await rowNamed('Beta');
+      const header = document.querySelector('[data-slot="panel-header"]');
+      expect(header?.querySelector('a')).toBeNull();
+      unmount();
+    }
+  });
+
+  it('treats a non-string label as unset: fallback name, no tooltip, no crash', async () => {
+    const user = userEvent.setup();
+    for (const label of [5, { name: 'Docs' }, null] as unknown[]) {
+      const raw = {
+        ...POST,
+        help: { url: 'https://wiki.example.com/posts', label },
+      } as unknown as CollectionSchema;
+      const { unmount } = renderTable('', raw);
+      await rowNamed('Beta');
+      const help = screen.getByRole('link', { name: 'Open help' });
+      expect(help).toHaveAttribute('href', 'https://wiki.example.com/posts');
+      await user.hover(help);
+      await act(() => new Promise((resolve) => setTimeout(resolve, 600)));
+      expect(
+        document.querySelector('[data-slot="tooltip-content"]')
+      ).toBeNull();
       unmount();
     }
   });

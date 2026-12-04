@@ -12,6 +12,7 @@ import {
 } from '../plugins/search/search.plugin';
 import type { SearchFields } from '../core/search/index-contract';
 import type { CollectionSchema, FieldSchema } from '../core/schema/types';
+import { HELP_URL_PATTERN } from '../core/schema/types';
 import { tinaCloud } from '../plugins/tinacloud/tinacloud.plugin';
 import { LOCK_VERSION, checkLock, compileSchema } from './compile-schema';
 
@@ -649,6 +650,31 @@ describe('compileSchema collection help', () => {
     }
   });
 
+  it('accepts exactly the urls the shared HELP_URL_PATTERN accepts', () => {
+    const urls: unknown[] = [
+      'https://wiki.example.com',
+      'http://wiki.example.com',
+      'HTTPS://wiki.example.com',
+      'wiki.example.com',
+      'javascript:alert(1)',
+      'https://',
+      '',
+      '   ',
+      42,
+      null,
+    ];
+    for (const url of urls) {
+      const config = configFor({ help: { url, label: 'Docs' } });
+      if (typeof url === 'string' && HELP_URL_PATTERN.test(url)) {
+        expect(() => compileSchema(config)).not.toThrow();
+      } else {
+        expect(() => compileSchema(config)).toThrow(
+          'schema-collection-help-url'
+        );
+      }
+    }
+  });
+
   it('refuses a ui key on the collection, pointing at the top level', () => {
     expect(() =>
       compileSchema(
@@ -661,6 +687,13 @@ describe('compileSchema collection help', () => {
 
   it('treats a ui key set to undefined as unset, like help and hidden', () => {
     expect(() => compileSchema(configFor({ ui: undefined }))).not.toThrow();
+  });
+
+  it('checks a lock compiled without ui against a config carrying ui: undefined as current', () => {
+    expect(
+      checkLock(compileSchema(configFor({})), configFor({ ui: undefined }))
+        .status
+    ).toBe('current');
   });
 
   it('reports a lock that lacks help as stale once a collection gains help', () => {

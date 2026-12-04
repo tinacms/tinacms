@@ -114,6 +114,9 @@ export const HELP_KEY_NAMES = [
   'label',
 ] as const satisfies readonly (keyof CollectionHelp)[];
 
+/** The one scheme rule a help url must match, shared by the codegen assertion and the Admin UI's runtime guard. */
+export const HELP_URL_PATTERN = /^https?:\/\/\S/i;
+
 export interface CollectionSchema {
   name: string;
   label?: string;

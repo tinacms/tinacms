@@ -11,6 +11,7 @@ import type { FieldProvision, PluginManifest } from '../core/plugin';
 import {
   ALLOWED_ACTION_NAMES,
   HELP_KEY_NAMES,
+  HELP_URL_PATTERN,
   type CollectionSchema,
   type FieldSchema,
   type TemplateSchema,
@@ -215,7 +216,7 @@ const assertHelpIsALink = (collections: CollectionSchema[]): void => {
     }
     const url: unknown = help.url;
     invariant(
-      typeof url === 'string' && /^https?:\/\/\S/i.test(url),
+      typeof url === 'string' && HELP_URL_PATTERN.test(url),
       'schema-collection-help-url',
       `Collection "${collection.name}" sets "url" to ${JSON.stringify(url)} inside "help". A url is a non-empty string that starts with "https://" or "http://".`
     );

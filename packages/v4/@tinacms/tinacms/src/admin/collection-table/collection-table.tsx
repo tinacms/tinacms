@@ -37,7 +37,8 @@ import { cn } from '@tinacms/ui/lib/utils';
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { ContentError, type ListQuery } from '../../core/content/contract';
 import { parentOf } from '../../core/content/names';
-import type { CollectionHelp } from '../../core/schema/types';
+import { HELP_URL_PATTERN } from '../../core/schema/types';
+import { isRecord } from '../../utils/is-record';
 import {
   useCollectionActions,
   useCollectionCapabilities,
@@ -269,11 +270,16 @@ interface TableBodyProps {
   onRestore?: (folder: string) => void;
 }
 
-function CollectionHelpLink({ help }: { help: CollectionHelp }) {
-  const label = (help.label ?? '').trim();
+// The admin renders `config.schema` as-is and a plain `vite build` never runs
+// codegen, so the link guards its own config (ADR-032 §4).
+function CollectionHelpLink({ help }: { help: unknown }) {
+  if (!isRecord(help)) return null;
+  const url: unknown = help.url;
+  if (typeof url !== 'string' || !HELP_URL_PATTERN.test(url)) return null;
+  const label = typeof help.label === 'string' ? help.label.trim() : '';
   const anchor = (
     <a
-      href={help.url}
+      href={url}
       target='_blank'
       rel='noopener noreferrer'
       aria-label={label === '' ? 'Open help' : label}
