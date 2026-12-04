@@ -2148,6 +2148,29 @@ describe('Save to new branch', () => {
     ).toBeVisible();
   });
 
+  it('opens no dialog and shows no failure when the signed-in user changes while Save on a protected branch validates', async () => {
+    withAction();
+    const { input } = await openHello();
+    const { user } = { user: userEvent.setup() };
+    await user.type(input, '!');
+    const save = within(
+      document.querySelector('[data-slot=form-bar]') as HTMLElement
+    ).getByRole('button', { name: /^Sav(e|ing)/ });
+    act(() => {
+      save.click();
+      useFormStore.getState().setUserId(toUserId('someone-else'));
+    });
+    await act(async () => new Promise((r) => setTimeout(r, 300)));
+    expect(
+      screen.queryByRole('dialog', { name: 'Save to a new branch' })
+    ).toBeNull();
+    expect(toastShown()).toBeNull();
+    expect(within(statusBar()).queryByText(/Save failed/)).toBeNull();
+    expect(
+      useFormStore.getState().saves[toFormId('content/posts/hello.mdx')]
+    ).toBeUndefined();
+  });
+
   it('clears Save’s busy state on the new branch when the held afterSave of its own save then fails, and offers the step Retry', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     withAction();

@@ -210,18 +210,20 @@ export const runBeforeSave = async <Scope>(
 /**
  * Runs every `afterSave` hook and reports the ones that threw, with their
  * causes in the same order. A hook that threw does not stop the next one.
- * A hook starts only while `proceed` returns true.
+ * A hook starts only while `proceed` returns true; the rest are `unstarted`.
  */
 export const runAfterSaveHooks = async <Scope, Hooks extends SaveHooks<Scope>>(
   hooks: readonly Hooks[],
   document: TinaDocument,
   scope: Scope,
   proceed: () => boolean = () => true
-): Promise<{ failed: Hooks[]; causes: unknown[] }> => {
+): Promise<{ failed: Hooks[]; causes: unknown[]; unstarted: Hooks[] }> => {
   const failed: Hooks[] = [];
   const causes: unknown[] = [];
-  for (const hook of hooks) {
-    if (!proceed()) break;
+  for (const [index, hook] of hooks.entries()) {
+    if (!proceed()) {
+      return { failed, causes, unstarted: hooks.slice(index) };
+    }
     try {
       await hook.afterSave?.(document, scope);
     } catch (cause) {
@@ -229,7 +231,7 @@ export const runAfterSaveHooks = async <Scope, Hooks extends SaveHooks<Scope>>(
       causes.push(cause);
     }
   }
-  return { failed, causes };
+  return { failed, causes, unstarted: [] };
 };
 
 export const runOnChange = (

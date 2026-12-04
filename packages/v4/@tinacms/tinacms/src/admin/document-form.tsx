@@ -621,6 +621,7 @@ function SaveButton() {
       const previous = useFormStore.getState().saves[formId];
       check()
         .then((valid) => {
+          if (isStaleTicket(ticket)) return;
           if (valid) {
             closeFailureToast();
             openDialog('protected', branchName);

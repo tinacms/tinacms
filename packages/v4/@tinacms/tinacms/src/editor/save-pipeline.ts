@@ -10,6 +10,7 @@ import type { CollectionSchema, TinaDocument } from '../core/schema/types';
 import {
   type FieldErrors,
   type FormId,
+  type FormStore,
   type FormValues,
   type SavePhase,
   type ScopeTicket,
@@ -179,10 +180,12 @@ export function retryAfterSave(
   if (!kept) return undefined;
   const ticket = takeScopeTicket();
   const found = useFormStore.getState().saves[formId];
+  let own: FormStore['saves'][FormId];
   return recordSavePhase(
     formId,
     ticket,
     async (report) => {
+      own = useFormStore.getState().saves[formId];
       if (kept.adopted) report(kept.adopted);
       await kept.run(ticket);
       keptAfterSave.delete(key);
@@ -190,10 +193,15 @@ export function retryAfterSave(
     false,
     {
       saved: () => settleRetry(formId, found),
-      // A step dropped while it ran (Discard) leaves nothing to retry. A newer
-      // save that failed before its write keeps its words.
+      // A step dropped while it ran (Discard, or a newer write) leaves nothing
+      // to retry, and a newer save keeps its phase. A newer save that failed
+      // before its write keeps its words.
       failed: () => {
-        if (keptAfterSave.get(key) !== kept) return null;
+        if (keptAfterSave.get(key) !== kept) {
+          return useFormStore.getState().saves[formId] === own
+            ? 'clear'
+            : 'keep';
+        }
         if (found?.phase === 'failed' && found.reason !== 'after-save') {
           return found;
         }
@@ -206,30 +214,30 @@ export function retryAfterSave(
 // What the form's save phase reads once a step Retry succeeded. A newer save
 // that failed before its write keeps its words; edits the kept save does not
 // hold read Unsaved, not Saved.
-const settleRetry = (
-  formId: FormId,
-  found: SavePhase | undefined
-): SavePhase | null | undefined => {
+const settleRetry = (formId: FormId, found: SavePhase | undefined): Settled => {
   if (found?.phase !== 'failed') return undefined;
   if (found.reason !== 'after-save') return found;
   const open = useFormStore.getState().forms[formId];
-  if (!found.newer && open && formStatus(open) === 'dirty') return null;
+  if (!found.newer && open && formStatus(open) === 'dirty') return 'clear';
   return undefined;
 };
 
-// Each returns a phase to set instead of the default one, `null` to clear it.
+// A phase to set instead of the default one, or to clear or keep the current one.
+type Settled = SavePhase | 'clear' | 'keep' | undefined;
+
 interface Settle {
-  saved?: () => SavePhase | null | undefined;
-  failed?: () => SavePhase | null | undefined;
+  saved?: () => Settled;
+  failed?: () => Settled;
 }
 
 const applySettled = (
   formId: FormId,
-  settled: SavePhase | null | undefined,
+  settled: Settled,
   fallback: SavePhase
 ) => {
   const store = useFormStore.getState();
-  if (settled === null) store.clearSavePhase(formId);
+  if (settled === 'keep') return;
+  if (settled === 'clear') store.clearSavePhase(formId);
   else store.setSavePhase(formId, settled ?? fallback);
 };
 
@@ -300,17 +308,20 @@ async function recordSavePhase(
 
 // Checks every field, not only the edited ones, so a required field the editor
 // never touched surfaces its message at submit. Resolves false, and records the
-// save as failed, when the form is invalid.
+// save as failed, when the form is invalid. A check that ends after the user or
+// the branch changed records nothing.
 export async function checkForm(
   formId: FormId,
   view: FormViewStore,
   trigger: () => Promise<boolean>
 ): Promise<boolean> {
+  const ticket = takeScopeTicket();
   forgetServerErrors(formId);
   view.getState().attemptSave();
   // The save starts here: a picker left open would write into a form that is saving.
   view.getState().closePicker();
   const valid = await trigger();
+  if (isStaleTicket(ticket)) return false;
   const store = useFormStore.getState();
   if (!valid) {
     store.setSavePhase(formId, {
@@ -506,14 +517,14 @@ export function saveDocument(
       // Hooks that threw are the only ones a Retry runs again.
       let pending = hooks;
       const finishAfterSave = async (run: ScopeTicket) => {
-        const { failed, causes } = await runAfterSaveHooks(
+        const { failed, causes, unstarted } = await runAfterSaveHooks(
           pending,
           savedDocument,
           hookScope,
           () => !isStaleTicket(run)
         );
+        pending = [...failed, ...unstarted];
         if (isStaleTicket(run)) throw new StaleSaveError();
-        pending = failed;
         if (causes.length > 0) {
           for (const cause of causes.slice(1)) {
             console.error('[tinacms] afterSave hook failed:', cause);
