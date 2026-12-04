@@ -701,6 +701,11 @@ describe('Save All guards', () => {
       new Error('boom'),
       "Couldn't save. Something went wrong.",
     ],
+    [
+      "a hook's reject message",
+      new ContentError('hook-rejected', 'Pick another slug.'),
+      "Couldn't save. Pick another slug.",
+    ],
   ])(
     "shows Save Document's words when the write fails with %s",
     async (_name, error, words) => {

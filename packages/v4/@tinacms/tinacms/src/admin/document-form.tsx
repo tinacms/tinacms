@@ -295,20 +295,23 @@ function SaveButton() {
       text,
       dismissible: !disk,
       actionsInline: !narrow && !disk,
-      action: {
-        label: action,
-        onClick: () => {
-          leaveToaster();
-          const live = liveRetries.get(failedToastId);
-          if (
-            goneToasts.has(failedToastId) &&
-            !isBranchGone(useFormStore.getState().saves[formId])
-          ) {
-            toast.dismiss(failedToastId);
-          } else if (live) live();
-          else toast.dismiss(failedToastId);
-        },
-      },
+      action:
+        action === undefined
+          ? undefined
+          : {
+              label: action,
+              onClick: () => {
+                leaveToaster();
+                const live = liveRetries.get(failedToastId);
+                if (
+                  goneToasts.has(failedToastId) &&
+                  !isBranchGone(useFormStore.getState().saves[formId])
+                ) {
+                  toast.dismiss(failedToastId);
+                } else if (live) live();
+                else toast.dismiss(failedToastId);
+              },
+            },
       secondaryAction: disk
         ? { label: 'Dismiss', onClick: () => toast.dismiss(failedToastId) }
         : undefined,
