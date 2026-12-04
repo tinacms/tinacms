@@ -55,22 +55,44 @@ const hasTemplateMismatch = (
 
 const sameItem = (a: unknown, b: unknown): boolean => jsonEqual(a, b);
 
-// The editor can reorder a list while a save is in flight. Positions then pair
-// nothing: `current[i]` is a different item than `submitted[i]`, and pairing
-// it with `saved[i]` would strip another item's sentinel or adopt another
-// item's server value. A pure reorder keeps every item's content, so when the
-// same items sit in a different order the reconcile leaves the list to the
-// next save.
-const reorderedSinceSubmit = (
-  current: unknown[],
-  submitted: unknown[]
-): boolean => {
-  if (current.every((item, index) => sameItem(item, submitted[index]))) {
-    return false;
+/**
+ * The editor can reorder a list while a save is in flight, and positions then
+ * pair nothing: `current[i]` can be another item than `submitted[i]`, and
+ * pairing it with `saved[i]` would strip another item's sentinel or adopt
+ * another item's server value. Items pair by content: an item that still
+ * matches its submitted content anchors where it sits, and the one item that
+ * matches nothing is the item the editor typed into. The reconcile may run
+ * only while that pairing keeps every item at its own index; a moved pairing
+ * (a reorder, with or without an edit) or an ambiguous one (two or more
+ * unmatched items) leaves the list to the next save.
+ */
+const keepsOrder = (current: unknown[], submitted: unknown[]): boolean => {
+  const pairs = new Map<number, number>();
+  const paired = new Set<number>();
+  const pair = (index: number, at: number) => {
+    pairs.set(index, at);
+    paired.add(at);
+  };
+  for (let index = 0; index < current.length; index += 1) {
+    if (sameItem(current[index], submitted[index])) pair(index, index);
   }
-  return current.every((item) =>
-    submitted.some((entry) => sameItem(item, entry))
-  );
+  for (let index = 0; index < current.length; index += 1) {
+    if (pairs.has(index)) continue;
+    const at = submitted.findIndex(
+      (entry, other) => !paired.has(other) && sameItem(current[index], entry)
+    );
+    if (at >= 0) pair(index, at);
+  }
+  const unmatched = current
+    .map((_, index) => index)
+    .filter((index) => !pairs.has(index));
+  if (unmatched.length > 1) return false;
+  if (unmatched.length === 1) {
+    const left = submitted.findIndex((_, index) => !paired.has(index));
+    if (left === -1) return false;
+    pair(unmatched[0], left);
+  }
+  return current.every((_, index) => pairs.get(index) === index);
 };
 
 const reconcileRecord = (
@@ -166,7 +188,7 @@ const reconcileNode = (
       Array.isArray(submitted) && submitted.length === saved.length
         ? submitted
         : undefined;
-    if (submittedArr && reorderedSinceSubmit(current, submittedArr)) {
+    if (submittedArr && !keepsOrder(current, submittedArr)) {
       return current;
     }
     let changed = false;
@@ -275,8 +297,8 @@ const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
  * The smallest writes that turn `current` into `next` after a reconcile. A
  * list's items re-key in react-hook-form when its whole value is written
  * (`useFieldArray`), which collapses every open card, so records and
- * same-length lists are walked to the paths that changed; only a list whose
- * length changed is written whole.
+ * same-length lists are walked to the paths that changed. Only a record that
+ * lost a content key, or a list whose length changed, is written whole.
  */
 export const writesForReconciled = (
   address: string,
@@ -296,9 +318,18 @@ const collectWrites = (
 ): void => {
   if (Object.is(current, next)) return;
   if (isPlainRecord(current) && isPlainRecord(next)) {
-    if (Object.keys(current).some((key) => !(key in next))) {
+    const removed = Object.keys(current).filter((key) => !(key in next));
+    if (removed.some((key) => key !== ABSENT_OBJECT_KEY)) {
       writes.push({ address, value: next });
       return;
+    }
+    if (removed.length > 0) {
+      // The sentinel is bookkeeping, not content: `undefined` retires it
+      // without writing the whole record (JSON ignores the key from then on).
+      writes.push({
+        address: `${address}.${ABSENT_OBJECT_KEY}`,
+        value: undefined,
+      });
     }
     for (const key of Object.keys(next)) {
       collectWrites(current[key], next[key], `${address}.${key}`, writes);

@@ -2494,7 +2494,69 @@ describe('Round 3: render, stated objects, required recovery, and reorder safety
       },
     ];
     expect(writesForReconciled('items', current, reconciled)).toEqual([
-      { address: 'items.0.seo', value: reconciled[0].seo },
+      {
+        address: 'items.0.seo.__tina_absent__',
+        value: undefined,
+      },
+      { address: 'items.0.seo.description', value: 'Kept' },
+      { address: 'items.0.seo.featured', value: true },
     ]);
+  });
+
+  it('retiring the sentinel alone writes no record path, so a nested list keeps its cards', () => {
+    const current = {
+      [ABSENT_OBJECT_KEY]: true,
+      title: 'x',
+      tags: [{ label: 'a' }, { label: 'b' }],
+    };
+    const reconciled = { title: 'x', tags: [{ label: 'a' }, { label: 'b' }] };
+    expect(writesForReconciled('seo', current, reconciled)).toEqual([
+      { address: 'seo.__tina_absent__', value: undefined },
+    ]);
+  });
+
+  it('does not reconcile when the list was reordered while an item was edited mid-save', async () => {
+    const registry = await resolveFieldPlugins(corePlugins);
+    // The editor typed into A's object, saved, then moved B above it and
+    // typed into the description while the save was held. The content pairing
+    // detects the move even with the in-flight edit.
+    const edited = {
+      heading: 'A',
+      seo: {
+        [ABSENT_OBJECT_KEY]: true,
+        title: 'A edit',
+        description: 'in flight',
+        featured: null,
+      },
+    };
+    const submittedEdit = {
+      heading: 'A',
+      seo: {
+        [ABSENT_OBJECT_KEY]: true,
+        title: 'A edit',
+        description: null,
+        featured: null,
+      },
+    };
+    const saved = {
+      items: [
+        {
+          heading: 'A',
+          seo: { title: 'A edit', description: null, featured: null },
+        },
+        untouchedSkeleton,
+      ],
+    };
+    const current = { items: [untouchedSkeleton, edited] };
+    const submitted = { items: [submittedEdit, untouchedSkeleton] };
+    expect(
+      reconcileSavedDocumentValues(
+        current,
+        saved,
+        submitted,
+        itemsCollection().fields,
+        registry
+      )
+    ).toEqual(current);
   });
 });
