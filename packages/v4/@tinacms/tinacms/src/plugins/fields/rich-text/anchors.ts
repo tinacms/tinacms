@@ -78,44 +78,66 @@ const unwritableListNoun = (field: FieldSchema): string | undefined => {
   return undefined;
 };
 
-/** Drops the key of every list the codec cannot write, at any depth, from data seeded by defaults. */
+// The writer puts an inline embed on one line, and the codec reads rich text
+// written on one line as empty.
+const INLINE_RICH_TEXT_NOTE = "Rich text can't be edited in an inline embed";
+
+// Why a field the codec can't write in this embed is disabled, if it is.
+const unwritableNoteOf = (
+  field: FieldSchema,
+  inline: boolean
+): string | undefined => {
+  if (inline && field.type === RICH_TEXT_FIELD_TYPE) {
+    return INLINE_RICH_TEXT_NOTE;
+  }
+  const noun = unwritableListNoun(field);
+  return noun && `Can't be edited in an embed: ${noun} can't be saved here`;
+};
+
+/** Drops the key of every field the codec cannot write, at any depth, from data seeded by defaults. */
 export const withoutUnwritableLists = (
   fields: readonly FieldSchema[],
-  data: AnchorData
+  data: AnchorData,
+  inline = false
 ): AnchorData => {
   const next: AnchorData = { ...data };
   for (const field of fields) {
     if (!(field.name in next)) continue;
-    if (unwritableListNoun(field)) {
+    if (unwritableNoteOf(field, inline)) {
       delete next[field.name];
       continue;
     }
-    next[field.name] = mapNestedFields(field, next[field.name]);
+    next[field.name] = mapNestedFields(field, next[field.name], inline);
   }
   return next;
 };
 
-const mapNestedFields = (field: FieldSchema, value: unknown): unknown => {
+const mapNestedFields = (
+  field: FieldSchema,
+  value: unknown,
+  inline: boolean
+): unknown => {
   const nested = fieldsOf(field);
   if (!nested) return value;
   if (Array.isArray(value)) {
     return value.map((item) =>
-      isRecord(item) ? withoutUnwritableLists(nested, item) : item
+      isRecord(item) ? withoutUnwritableLists(nested, item, inline) : item
     );
   }
-  return isRecord(value) ? withoutUnwritableLists(nested, value) : value;
+  return isRecord(value)
+    ? withoutUnwritableLists(nested, value, inline)
+    : value;
 };
 
-const disabledListNote = (noun: string) =>
-  `Can't be edited in an embed: ${noun} can't be saved here`;
-
-// An embed's level shows each list the codec can't write disabled with a note,
-// at any depth of its objects and object lists.
-const withDisabledLists = (fields: readonly FieldSchema[]): FieldSchema[] =>
+// An embed's level shows each field the codec can't write disabled with a
+// note, at any depth of its objects and object lists.
+const withDisabledLists = (
+  fields: readonly FieldSchema[],
+  inline: boolean
+): FieldSchema[] =>
   fields.map((field) => {
-    const noun = unwritableListNoun(field);
-    if (noun) {
-      const note = disabledListNote(noun);
+    const note = unwritableNoteOf(field, inline);
+    if (note) {
       return {
         ...field,
         validators: undefined,
@@ -129,15 +151,19 @@ const withDisabledLists = (fields: readonly FieldSchema[]): FieldSchema[] =>
     if (!nested) return field;
     const defaults: Record<string, unknown> = {};
     if ('defaultItem' in field && field.defaultItem !== undefined) {
-      defaults.defaultItem = mapNestedFields(field, field.defaultItem);
+      defaults.defaultItem = mapNestedFields(field, field.defaultItem, inline);
     }
     if ('defaultValue' in field && field.defaultValue !== undefined) {
-      defaults.defaultValue = mapNestedFields(field, field.defaultValue);
+      defaults.defaultValue = mapNestedFields(
+        field,
+        field.defaultValue,
+        inline
+      );
     }
     return {
       ...field,
       ...defaults,
-      fields: withDisabledLists(nested),
+      fields: withDisabledLists(nested, inline),
     } as FieldSchema;
   });
 
@@ -161,7 +187,10 @@ const fieldsOfAnchor = (
   if (!template) return undefined;
   return {
     label: template.label ?? template.name,
-    fields: withDisabledLists(template.fields),
+    fields: withDisabledLists(
+      template.fields,
+      anchor.type === EMBED_INLINE_TYPE
+    ),
   };
 };
 

@@ -20,6 +20,8 @@ export type RichTextFieldViewProps = Pick<
   | 'errors'
   | 'help'
   | 'helpId'
+  | 'note'
+  | 'noteId'
   | 'warnings'
 > & {
   id: string;
@@ -96,7 +98,14 @@ export function RichTextFieldView({
             field={field}
             ariaLabelledBy={labelId}
             ariaInvalid={invalid}
-            ariaDescribedBy={frame.help ? frame.helpId : undefined}
+            ariaDescribedBy={
+              [
+                frame.help ? frame.helpId : undefined,
+                frame.note ? frame.noteId : undefined,
+              ]
+                .filter(Boolean)
+                .join(' ') || undefined
+            }
             placeholder={placeholder}
             readOnly={readOnly}
             disabled={disabled}

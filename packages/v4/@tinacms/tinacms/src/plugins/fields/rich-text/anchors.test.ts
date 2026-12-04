@@ -1332,3 +1332,82 @@ describe('a rich-text field name another element also uses', () => {
     expect(mdxCodec.serialize(value, field)).toBe(source);
   });
 });
+
+describe('a rich-text field inside an inline embed', () => {
+  const NOTE = "Rich text can't be edited in an inline embed";
+  const chip = (inline: boolean) =>
+    t.richText({
+      name: 'body',
+      templates: [
+        {
+          name: 'Chip',
+          label: 'Chip',
+          key: 'chip',
+          inline,
+          defaultItem: {
+            title: 'New',
+            note: { type: 'root', children: [{ type: 'p', children: [] }] },
+          },
+          fields: [
+            t.string({ name: 'title', label: 'Title' }),
+            t.richText({ name: 'note', label: 'Note' }),
+            t.object({
+              name: 'box',
+              label: 'Box',
+              fields: [t.richText({ name: 'deep', label: 'Deep' })],
+            }),
+          ],
+        },
+      ],
+    });
+  const inlineChip = chip(true);
+  const source = 'A <Chip title="c" /> b.\n';
+  const open = (text: string, field = inlineChip) =>
+    splitAnchors(mdxCodec.parse(text, field), field, context);
+
+  it('shows the rich text of a chip disabled with a note, at any depth', () => {
+    const [, note, box] =
+      resolveAnchor(open(source), inlineChip, 'anchor-0')?.fields ?? [];
+    expect(note).toMatchObject({ disabled: true, disabledNote: NOTE });
+    expect((box as { fields: FieldSchema[] }).fields[0]).toMatchObject({
+      disabled: true,
+      disabledNote: NOTE,
+    });
+  });
+
+  it('leaves the same field editable in a block embed', () => {
+    const field = chip(false);
+    const [, note] =
+      resolveAnchor(open('<Chip title="c" />\n', field), field, 'anchor-0')
+        ?.fields ?? [];
+    expect(note).not.toHaveProperty('disabled');
+  });
+
+  it('saves an edit to another field and reopens as a card, unchanged otherwise', () => {
+    const value = open(source);
+    const edited = { ...value, 'anchor-0': { title: 'd' } };
+    const written = serializeRichText(edited, mdxCodec, inlineChip, context);
+    expect(written).toBe('A <Chip title="d" /> b.\n');
+    const reopened = mdxCodec.parse(written, inlineChip);
+    expect(reopened.children[0]?.children).toContainEqual(
+      expect.objectContaining({ type: 'mdxJsxTextElement', name: 'Chip' })
+    );
+  });
+
+  it('seeds a new chip without the rich text in its defaults', () => {
+    const value = open(source);
+    const written = writeRoot(
+      { type: 'root', children: value.children },
+      { type: 'root', children: [] },
+      inlineChip
+    );
+    expect(written['anchor-0']).toEqual({ title: 'New' });
+  });
+
+  it('still opens a file that holds filled inline rich text as raw source', () => {
+    const filled = 'A <Chip title="c" note={<>in</>} /> b.\n';
+    const value = mdxCodec.parse(filled, inlineChip);
+    expect(value.children[0]?.type).toBe('invalid_markdown');
+    expect(mdxCodec.serialize(value, inlineChip)).toBe(filled);
+  });
+});

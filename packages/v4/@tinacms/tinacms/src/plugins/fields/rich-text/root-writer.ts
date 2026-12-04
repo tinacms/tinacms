@@ -1,5 +1,6 @@
 import {
   type AnchorData,
+  EMBED_INLINE_TYPE,
   anchorKeyOf,
   anchorKindOf,
   type RichTextValue,
@@ -18,7 +19,11 @@ import {
 const unfrozen = (data: AnchorData): AnchorData => structuredClone(data);
 
 // `defaultItem` wins: a field `defaultValue` fills only fields still empty.
-const defaultsFor = (node: FieldSchema, templateName: string): AnchorData => {
+const defaultsFor = (
+  node: FieldSchema,
+  templateName: string,
+  inline: boolean
+): AnchorData => {
   const template = templateNamed(node, templateName);
   if (!template) return {};
   const data: AnchorData = template.defaultItem
@@ -29,7 +34,7 @@ const defaultsFor = (node: FieldSchema, templateName: string): AnchorData => {
       data[field.name] = structuredClone(field.defaultValue);
     }
   }
-  return withoutUnwritableLists(template.fields, data);
+  return withoutUnwritableLists(template.fields, data, inline);
 };
 
 /**
@@ -53,7 +58,7 @@ export const writeRoot = (
     root[key] = isRecord(carried)
       ? unfrozen(carried)
       : kind?.kind === 'embed'
-        ? defaultsFor(node, kind.template)
+        ? defaultsFor(node, kind.template, anchor.type === EMBED_INLINE_TYPE)
         : { url: '' };
   }
   return root;
