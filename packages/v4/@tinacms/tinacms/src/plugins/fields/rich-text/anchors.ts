@@ -542,7 +542,27 @@ const fragmentEndAt = (source: string, start: number): number | undefined => {
 
 const JsxParser = Parser.extend(jsx());
 
-const CLOSING_BRACE = /^(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*\}/;
+// Past the `}` at or after `at`, over whitespace and comments only.
+export const closingBraceEnd = (
+  source: string,
+  at: number
+): number | undefined => {
+  let next = at;
+  while (next < source.length) {
+    if (source[next] === '}') return next + 1;
+    if (/\s/.test(source[next] ?? '')) next++;
+    else if (source.startsWith('/*', next)) {
+      const end = source.indexOf('*/', next + 2);
+      if (end === -1) return undefined;
+      next = end + 2;
+    } else if (source.startsWith('//', next)) {
+      const end = source.indexOf('\n', next + 2);
+      if (end === -1) return undefined;
+      next = end + 1;
+    } else return undefined;
+  }
+  return undefined;
+};
 
 // Where the `{…}` value or `{...spread}` that opens at `brace` ends, past its
 // `}`, read as JavaScript with JSX. `undefined` when it does not parse.
@@ -555,8 +575,7 @@ const expressionEnd = (source: string, brace: number): number | undefined => {
       { ecmaVersion: 'latest' }
     );
     if (spread) return end;
-    const close = CLOSING_BRACE.exec(source.slice(end));
-    return close ? end + close[0].length : undefined;
+    return closingBraceEnd(source, end);
   } catch {
     return undefined;
   }

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { required, t } from '../../../index';
 import type { FieldSchema } from '../../../core/schema/types';
 import {
+  closingBraceEnd,
   foldAnchors,
   liveAnchorKeys,
   resolveAnchor,
@@ -1440,5 +1441,20 @@ describe('a rich-text field inside an inline embed', () => {
     const value = mdxCodec.parse(filled, inlineChip);
     expect(value.children[0]?.type).toBe('invalid_markdown');
     expect(mdxCodec.serialize(value, inlineChip)).toBe(filled);
+  });
+});
+
+describe('closingBraceEnd', () => {
+  it('steps over whitespace and comments to the brace', () => {
+    expect(closingBraceEnd('x /* } */ // a\n }', 1)).toBe(17);
+    expect(closingBraceEnd('x /* open', 1)).toBeUndefined();
+    expect(closingBraceEnd('x y }', 1)).toBeUndefined();
+  });
+
+  it('finishes fast on many comments with no brace after them', () => {
+    const source = `${'/**/ '.repeat(50_000)}x`;
+    const started = performance.now();
+    expect(closingBraceEnd(source, 0)).toBeUndefined();
+    expect(performance.now() - started).toBeLessThan(500);
   });
 });
