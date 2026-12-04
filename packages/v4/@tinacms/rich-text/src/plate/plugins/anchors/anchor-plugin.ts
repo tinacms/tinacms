@@ -350,7 +350,39 @@ const caretBesideCard = (
   );
 };
 
+const CARET_KEYS = new Set([
+  'ArrowLeft',
+  'ArrowRight',
+  'ArrowUp',
+  'ArrowDown',
+  'Home',
+  'End',
+  'PageUp',
+  'PageDown',
+]);
+const beforeCaretKey = new WeakMap<PlateEditor, PlateEditor['selection']>();
+
+// The browser moves the caret for a caret key, and Chrome can run the next
+// key before it tells Slate. Slate then splits or types at the old caret, and
+// restores the old caret after the edit. A selection that changed since the
+// caret key came from Slate or from code, so it wins over the DOM.
+const catchUpCaret = (editor: PlateEditor, event: React.KeyboardEvent) => {
+  if (beforeCaretKey.has(editor)) {
+    const before = beforeCaretKey.get(editor);
+    beforeCaretKey.delete(editor);
+    const unchanged =
+      before && editor.selection
+        ? RangeApi.equals(before, editor.selection)
+        : before === editor.selection;
+    if (unchanged) adoptDomCaret(editor);
+  }
+  if (CARET_KEYS.has(event.key) && !event.nativeEvent.isComposing) {
+    beforeCaretKey.set(editor, editor.selection);
+  }
+};
+
 const onAnchorKeyDown = (editor: PlateEditor, event: React.KeyboardEvent) => {
+  catchUpCaret(editor, event);
   if (selectedAnchor(editor)) adoptDomCaret(editor);
   const selected = selectedAnchor(editor);
   if (!selected) return keyOntoAnchor(editor, event);

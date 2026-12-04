@@ -1054,6 +1054,31 @@ describe('Insert › Image', () => {
     expect(editor().api.string([])).toBe('XXhello world');
   });
 
+  it('breaks the line where End put the caret, before Slate reads the move', () => {
+    const { editor } = renderAnchorEditor({ value: lineValue });
+    const body = screen.getByRole('textbox', { name: 'Body' });
+    act(() => {
+      editor().tf.focus();
+      editor().tf.select({ path: [0, 0], offset: 5 });
+    });
+    const unread = (event: Event) => event.stopImmediatePropagation();
+    window.addEventListener('selectionchange', unread, true);
+    try {
+      fireEvent.keyDown(body, { key: 'End' });
+      const [node, offset] = editor().api.toDOMPoint(editor().api.end([0]));
+      act(() => {
+        document.getSelection()?.collapse(node, offset);
+      });
+      fireEvent.keyDown(body, { key: 'Enter' });
+      act(() => editor().tf.insertBreak());
+    } finally {
+      window.removeEventListener('selectionchange', unread, true);
+    }
+
+    expect(editor().api.string([0])).toBe('hello world');
+    expect(editor().selection?.anchor.path).toEqual([1, 0]);
+  });
+
   it('removes only the embed with one Undo, keeping text typed just before it', async () => {
     const { latest, editor } = renderAnchorEditor({ value: lineValue });
     act(() => {
