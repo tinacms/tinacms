@@ -62,11 +62,13 @@ export function InsertMenu({
   const { requestImage } = useEditorContext();
   const editor = useEditorRef();
   const { open, onOpenChange } = useOpenState();
-  // A RangeRef follows the body's edits while the picker is open.
-  const savedSelection = React.useRef<RangeRef | null>(null);
+  const savedSelection = React.useRef<TRange | null>(null);
+  // The pending Image pick owns this RangeRef, so it follows the body's edits
+  // while the picker is open. Reopening the menu does not touch it.
+  const pendingPick = React.useRef<RangeRef | null>(null);
   React.useEffect(
     () => () => {
-      savedSelection.current?.unref();
+      pendingPick.current?.unref();
     },
     []
   );
@@ -90,12 +92,8 @@ export function InsertMenu({
       modal={false}
       open={open}
       onOpenChange={(next) => {
-        if (next) {
-          savedSelection.current?.unref();
-          savedSelection.current = editor.selection
-            ? editor.api.rangeRef(editor.selection)
-            : null;
-        } else setFilterText('');
+        if (next) savedSelection.current = editor.selection;
+        else setFilterText('');
         onOpenChange(next);
       }}
     >
@@ -144,14 +142,17 @@ export function InsertMenu({
                   key={key}
                   disabled={!requestImage || isBlocked(key)}
                   onSelect={() => {
-                    const held = savedSelection.current;
+                    const at = savedSelection.current;
+                    pendingPick.current?.unref();
+                    const pick = at ? editor.api.rangeRef(at) : null;
+                    pendingPick.current = pick;
                     pickerOpened.current = true;
-                    keepSelectionOnReturn(editor, held?.current ?? null);
+                    keepSelectionOnReturn(editor, at);
                     requestImage?.((url) => {
-                      insertPicture(editor, url, held?.current ?? null);
-                      if (held && savedSelection.current === held) {
-                        held.unref();
-                        savedSelection.current = null;
+                      insertPicture(editor, url, pick?.current ?? null);
+                      pick?.unref();
+                      if (pendingPick.current === pick) {
+                        pendingPick.current = null;
                       }
                     });
                   }}
