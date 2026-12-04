@@ -796,8 +796,10 @@ const levelContext = (
     registry.set(RICH_TEXT_FIELD_TYPE, {
       ...richText,
       defaultValue: undefined,
-      parse: (value, node) =>
-        isRichTextRoot(value) ? splitAnchors(value, node, level) : value,
+      parse: (value, node) => {
+        if (isRichTextRoot(value)) return splitAnchors(value, node, level);
+        return isEmptied(value) ? { type: 'root', children: [] } : value;
+      },
       serialize: (value, node) =>
         isRichTextRoot(value) ? foldAnchors(value, node, level) : value,
     });

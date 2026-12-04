@@ -1050,6 +1050,106 @@ describe('an embed whose rich-text prop is not a fragment', () => {
   );
 });
 
+describe('an embed whose rich-text prop is an empty fragment', () => {
+  const holder = {
+    name: 'Holder',
+    label: 'Holder',
+    key: 'holder',
+    fields: [
+      t.string({ name: 'title', label: 'Title' }),
+      t.richText({ name: 'content', label: 'Content' }),
+    ],
+  };
+  const withHolder: CollectionSchema = {
+    name: 'post',
+    label: 'Posts',
+    format: 'mdx',
+    fields: [
+      t.string({ name: 'title', label: 'Title' }),
+      t.richText({
+        name: 'body',
+        label: 'Body',
+        isBody: true,
+        templates: [holder],
+      }),
+    ],
+  };
+  const SHAPES = [
+    ['on one line', '<Holder title="h" content={<></>} />'],
+    ['over two lines', '<Holder title="h" content={<>\n</>} />'],
+    [
+      'as the writer writes it',
+      '<Holder\n  title="h"\n  content={<>\n\n  </>}\n/>',
+    ],
+  ];
+  const renderHolder = (embed: string) => {
+    const writes: TinaDocument[] = [];
+    const body = `First.\n\n${embed}\n\nClosing line.\n`;
+    render(
+      <TinaProvider
+        config={asResolvedConfig({
+          plugins: [
+            objectFieldPlugin,
+            arrayFieldPlugin,
+            stringFieldPlugin,
+            imageFieldPlugin,
+            richTextFieldPlugin,
+            coreValidatorsPlugin,
+            media,
+          ],
+          schema: { collections: [withHolder] },
+        })}
+      >
+        <FormProvider
+          collection={withHolder}
+          path={PATH}
+          document={{ title: 'Hi', body }}
+          onSave={(value) => {
+            writes.push(value);
+            return { path: PATH, document: value };
+          }}
+        >
+          <LevelHead />
+          <DocumentForm />
+          <Activate address='body.anchor-0' />
+          <Status />
+        </FormProvider>
+      </TinaProvider>
+    );
+    return writes;
+  };
+
+  it.each(SHAPES)(
+    'saves a Title edit with the prop %s, and writes it in the empty shape the writer reads back',
+    async (_shape, embed) => {
+      const user = userEvent.setup();
+      const writes = renderHolder(embed);
+      await user.type(await screen.findByLabelText(/^Title\b/), '!');
+      await user.click(screen.getByRole('button', { name: /^Save/ }));
+      await waitFor(() => expect(writes).toHaveLength(1));
+      expect(writes[0]?.title).toBe('Hi!');
+      expect(writes[0]?.body).toBe(
+        'First.\n\n<Holder\n  title="h"\n  content={<>\n\n  </>}\n/>\n\nClosing line.\n'
+      );
+    }
+  );
+
+  it.each(SHAPES)(
+    'leaves the form clean after a look-only open with the prop %s',
+    async (_shape, embed) => {
+      const user = userEvent.setup();
+      renderHolder(embed);
+      await user.click(
+        await screen.findByRole('button', { name: 'Open body.anchor-0' })
+      );
+      expect(await heading('Holder')).toBeVisible();
+      await user.click(within(trail()).getByRole('button', { name: 'Body' }));
+      expect(await heading('Hi')).toBeVisible();
+      expect(screen.getByLabelText('status')).not.toHaveTextContent('dirty');
+    }
+  );
+});
+
 describe('a document with no Media plugin', () => {
   it('opens a picture with its fields, and Insert › Image is disabled', async () => {
     const user = userEvent.setup();
