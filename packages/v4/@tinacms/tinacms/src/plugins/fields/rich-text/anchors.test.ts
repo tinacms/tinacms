@@ -1369,9 +1369,8 @@ describe('a rich-text field inside an inline embed', () => {
     const [, note, box] =
       resolveAnchor(open(source), inlineChip, 'anchor-0')?.fields ?? [];
     expect(note).toMatchObject({ disabled: true, disabledNote: NOTE });
-    expect((box as { fields: FieldSchema[] }).fields[0]).toMatchObject({
-      disabled: true,
-      disabledNote: NOTE,
+    expect(box).toMatchObject({
+      fields: [{ disabled: true, disabledNote: NOTE }],
     });
   });
 
