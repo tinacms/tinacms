@@ -156,3 +156,39 @@ test('on a phone a list of twelve templates scrolls inside the screen and reache
     dialog.getByRole('combobox', { name: 'Template' })
   ).toContainText('Variant 12');
 });
+
+test('inside a folder with a long name the New menu keeps "Document" and "Folder" whole and truncates the hint', async ({
+  page,
+}) => {
+  const name = 'engineering-onboarding-guides-for-new-starters';
+  const folder = path.join(POSTS, name);
+  await fs.mkdir(folder, { recursive: true });
+  await fs.writeFile(
+    path.join(folder, 'welcome.mdx'),
+    '---\ntitle: Welcome\n---\n\nBody.\n'
+  );
+  try {
+    for (const width of [1280, 375]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto(`/#/collections/post/folder/${name}?max`);
+      await page.getByRole('button', { name: 'New', exact: true }).click();
+      for (const label of ['Document', 'Folder']) {
+        const item = page.getByRole('menuitem', { name: new RegExp(label) });
+        await expect(item).toBeVisible();
+        const text = item.getByText(label, { exact: true });
+        const { clipped, hintClipped } = await text.evaluate((node) => {
+          const hint = node.nextElementSibling;
+          return {
+            clipped: node.scrollWidth > node.clientWidth,
+            hintClipped: hint ? hint.scrollWidth > hint.clientWidth : false,
+          };
+        });
+        expect(clipped, `${label} at ${width}px`).toBe(false);
+        expect(hintClipped, `hint of ${label} at ${width}px`).toBe(true);
+      }
+      await page.keyboard.press('Escape');
+    }
+  } finally {
+    await fs.rm(folder, { recursive: true, force: true });
+  }
+});
