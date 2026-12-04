@@ -2419,6 +2419,16 @@ describe('shortcodes the codec reads only in the top-level body', () => {
       fieldOf([richNote, holder([leafNote])]),
       '<Holder\n  content={<>\n    <note kind="b" />\n  </>}\n/>\n',
     ],
+    [
+      'a top-level shortcode inside an element no template declares',
+      fieldOf([pin(), badge]),
+      '<Foo>\n  {{< pin kind="x" >}}\n</Foo>\n',
+    ],
+    [
+      'a shortcode in an embed inside an element no template declares',
+      fieldOf([pin(), box([pin(), badge])]),
+      '<Foo>\n  <Box>\n    {{< pin kind="x" >}}\n  </Box>\n</Foo>\n',
+    ],
   ];
 
   it.each(raw)(

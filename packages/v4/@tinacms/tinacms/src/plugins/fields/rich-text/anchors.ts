@@ -818,30 +818,50 @@ const blank = (text: string) => text.replace(/[^\r\n]/g, ' ');
 
 const NESTING_LIMIT = 8;
 
-const elementNameIn = (scope: EmbedScope, element: MdxElement) =>
+const elementNameIn = (
+  scope: Pick<EmbedScope, 'shortcodeAt'>,
+  element: MdxElement
+) =>
   scope.shortcodeAt?.get(element.position?.start.offset ?? -1)?.name ??
   element.name ??
   '';
 
-// The first shortcode tag of any depth's templates that sits in a known
-// embed's content or props, where the codec doesn't read it.
+function* mdxElementsIn(node: MdxNode): Generator<MdxElement> {
+  if (node.type === 'mdxJsxFlowElement' || node.type === 'mdxJsxTextElement') {
+    yield node;
+  }
+  if ('children' in node) {
+    for (const child of node.children) yield* mdxElementsIn(child);
+  }
+}
+
+// The first shortcode tag of any depth's templates that sits between the tags
+// or in the props of any element, where the codec doesn't read it back.
 const nestedShortcodeIn = (
   source: string,
-  embeds: readonly MdxEmbed[],
-  scope: EmbedScope
+  node: FieldSchema
 ): LostContent | undefined => {
-  for (const shortcode of shortcodesIn(scope.field)) {
+  const shortcodes = shortcodesIn(node);
+  if (shortcodes.length === 0) return undefined;
+  const { text, shortcodeAt } = withShortcodeElements(
+    source,
+    shortcodesOf(node)
+  );
+  const tree = mdxTreeOf(text);
+  if (tree instanceof Error) return undefined;
+  const elements = [...mdxElementsIn(tree)];
+  for (const shortcode of shortcodes) {
     for (const { at, stop } of shortcodeTagsIn(source, shortcode)) {
-      const holders = embeds.filter(({ element }) => {
+      const holders = elements.filter((element) => {
         const from = element.position?.start.offset;
         const to = element.position?.end.offset;
         return from !== undefined && to !== undefined && from < at && stop < to;
       });
-      const within = holders.at(-1)?.element;
+      const within = holders.at(-1);
       if (within) {
         return {
           shortcode: shortcode.name,
-          within: elementNameIn(scope, within),
+          within: elementNameIn({ shortcodeAt }, within),
         };
       }
     }
@@ -867,12 +887,7 @@ const lostPropIn = (
   const tree = mdxTreeOf(text);
   if (tree instanceof Error) return tree;
   const read = { ...scope, shortcodeAt };
-  const embeds = [...mdxEmbedsIn(tree, read)];
-  if (depth === 0) {
-    const nested = nestedShortcodeIn(source, embeds, read);
-    if (nested) return nested;
-  }
-  for (const { element, shape, inline, holder } of embeds) {
+  for (const { element, shape, inline, holder } of mdxEmbedsIn(tree, read)) {
     const embed = elementNameIn(read, element);
     const within = holder ? elementNameIn(read, holder) : scope.within;
     if (within !== undefined && scope.shortcodeNames.has(embed)) {
@@ -923,6 +938,9 @@ const lostRichTextIn = (
   node: FieldSchema,
   mdxSource: string | undefined
 ): string | undefined => {
+  const nested =
+    mdxSource === undefined ? undefined : nestedShortcodeIn(mdxSource, node);
+  if (nested) return lostContentMessage(nested);
   if (!holdsEmbed(value.children, node, () => true)) return undefined;
   const richText = holdsEmbed(value.children, node, hasRichText);
   const lost =
