@@ -129,7 +129,7 @@ export function RichTextField() {
 
   const picker = useMediaPicker();
   const media = useOptionalMediaSlice();
-  const { owner } = useOwnedPicker();
+  const { owner } = useOwnedPicker(seedKey);
   const parentLabel = useParentLabel(address);
   const requestImage = useCallback(
     (choose: (url: string) => void) =>
