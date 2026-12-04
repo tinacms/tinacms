@@ -67,6 +67,7 @@ import {
   AfterSaveHookWarning,
   FormValidationError,
   type SaveSteps,
+  StaleSaveError,
   checkForm,
   forgetKeptAfterSave,
   hasKeptAfterSave,
@@ -90,6 +91,7 @@ export {
   markKeptAfterSaveOffered,
   retryAfterSave,
   type SaveSteps,
+  StaleSaveError,
   unofferKeptAfterSave,
 };
 

@@ -6,11 +6,14 @@ import type { FormHooks } from '../core/form/hooks';
 import type { CollectionSchema } from '../core/schema/types';
 import { createValidatorRegistry } from '../core/validator/registry';
 import { toFieldAddress } from '../core/field/address';
-import { toFormId, useFormStore } from '../form/form-store';
+import { toUserId } from '../core/auth/contract';
+import { takeScopeTicket, toFormId, useFormStore } from '../form/form-store';
 import { t } from '../index';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import coreValidatorsPlugin from '../plugins/validators/core-validators.plugin';
 import {
+  StaleSaveError,
+  forgetKeptAfterSave,
   forgetKeptAfterSaves,
   hasKeptAfterSave,
   retryAfterSave,
@@ -52,6 +55,18 @@ const counting = (name: string): FormHooks => ({
   },
 });
 
+const held = () => {
+  let release: () => void = () => {};
+  let refuse: (cause: unknown) => void = () => {};
+  const promise = new Promise<void>((resolve, reject) => {
+    release = resolve;
+    refuse = reject;
+  });
+  return { promise, release, refuse };
+};
+
+const retryHere = () => retryAfterSave(formId, takeScopeTicket());
+
 let calls: Record<string, number>;
 let fails: Set<string>;
 
@@ -77,11 +92,11 @@ describe('Retry of a failed afterSave', () => {
     expect(calls).toEqual({ A: 1, B: 1, C: 1 });
 
     fails = new Set(['C']);
-    await expect(retryAfterSave(formId)).rejects.toThrow();
+    await expect(retryHere()).rejects.toThrow();
     expect(calls).toEqual({ A: 1, B: 2, C: 2 });
 
     fails = new Set();
-    await retryAfterSave(formId);
+    await retryHere();
     expect(calls).toEqual({ A: 1, B: 2, C: 3 });
     expect(hasKeptAfterSave(formId)).toBe(false);
   });
@@ -179,11 +194,203 @@ describe('kept steps by document and branch', () => {
       })
     ).rejects.toThrow();
     expect(hasKeptAfterSave(formId)).toBe(true);
-    expect(retryAfterSave(formId, 'X')).toBeUndefined();
+    const shownOnY = takeScopeTicket();
+    useFormStore.getState().setBranch('X');
+    expect(retryAfterSave(formId, shownOnY)).toBeUndefined();
+    useFormStore.getState().setBranch('Y');
+    expect(retryAfterSave(formId, shownOnY)).toBeUndefined();
+    expect(calls).toEqual({ A: 1 });
     fails = new Set();
-    await retryAfterSave(formId, 'Y');
+    await retryHere();
     expect(calls).toEqual({ A: 2 });
     useFormStore.getState().setBranch('X');
+    expect(hasKeptAfterSave(formId)).toBe(false);
+  });
+});
+
+describe('the save phase a failed step Retry leaves', () => {
+  it('keeps the words of a newer save that failed before its write', async () => {
+    const hooks = [counting('A')];
+    fails = new Set(['A']);
+    await expect(save(hooks)).rejects.toThrow();
+    useFormStore.getState().setFieldValue(formId, title, 'Edited again');
+    await expect(
+      save(hooks, {
+        write: async () => {
+          throw new ContentError('branch-not-found');
+        },
+      })
+    ).rejects.toThrow();
+    expect(useFormStore.getState().saves[formId]).toMatchObject({
+      reason: 'branch-gone',
+    });
+
+    await expect(retryHere()).rejects.toThrow();
+    expect(useFormStore.getState().saves[formId]).toMatchObject({
+      phase: 'failed',
+      reason: 'branch-gone',
+    });
+  });
+
+  it('records no after-save failure once the step was dropped while it ran', async () => {
+    const gate = held();
+    const hooks: FormHooks[] = [
+      {
+        afterSave: async () => {
+          calls.A = (calls.A ?? 0) + 1;
+          if (calls.A > 1) await gate.promise;
+          throw new Error('A down');
+        },
+      },
+    ];
+    await expect(save(hooks)).rejects.toThrow();
+    const retry = retryHere();
+    forgetKeptAfterSave(formId);
+    gate.release();
+    await expect(retry).rejects.toThrow();
+    expect(useFormStore.getState().saves[formId]).toBeUndefined();
+  });
+});
+
+describe('a user change while a save or a step Retry runs', () => {
+  const u1 = toUserId('u1');
+  const u2 = toUserId('u2');
+  const openFor = (user: typeof u1, value = 'Edited') => {
+    useFormStore.getState().setUserId(user);
+    useFormStore.getState().registerForm(formId, { [title]: 'Hello' });
+    useFormStore.getState().setFieldValue(formId, title, value);
+  };
+
+  it('forgets the kept step, also when the first user comes back', async () => {
+    openFor(u1);
+    fails = new Set(['A']);
+    await expect(save([counting('A')])).rejects.toThrow();
+    const shownToU1 = takeScopeTicket();
+    expect(hasKeptAfterSave(formId)).toBe(true);
+
+    openFor(u2);
+    expect(hasKeptAfterSave(formId)).toBe(false);
+    expect(retryAfterSave(formId, shownToU1)).toBeUndefined();
+    expect(calls).toEqual({ A: 1 });
+
+    useFormStore.getState().setUserId(u1);
+    expect(hasKeptAfterSave(formId)).toBe(false);
+  });
+
+  it('ends a save held inside afterSave without keeping a step or a phase, and starts no later hook', async () => {
+    openFor(u1);
+    const gate = held();
+    let entered = false;
+    const save1 = save([
+      {
+        afterSave: async () => {
+          entered = true;
+          await gate.promise;
+          throw new Error('A down');
+        },
+      },
+      counting('B'),
+    ]);
+    await vi.waitFor(() => expect(entered).toBe(true));
+    openFor(u2, 'Mine');
+    gate.release();
+    await expect(save1).rejects.toBeInstanceOf(StaleSaveError);
+    expect(calls).toEqual({});
+    expect(hasKeptAfterSave(formId)).toBe(false);
+    const state = useFormStore.getState();
+    expect(state.saves[formId]).toBeUndefined();
+    expect(state.savesRunning).toBe(0);
+    expect(state.forms[formId]?.values[title]).toBe('Mine');
+  });
+
+  it("adopts nothing from a write that lands after the change, and leaves the new user's kept step", async () => {
+    openFor(u1);
+    const write = held();
+    const afterWrite = vi.fn();
+    const save1 = save([counting('A')], {
+      write: () => write.promise,
+      afterWrite,
+    });
+    await vi.waitFor(() =>
+      expect(useFormStore.getState().savesRunning).toBe(1)
+    );
+    openFor(u2, 'Mine');
+    fails = new Set(['A']);
+    await expect(save([counting('A')])).rejects.toThrow();
+    expect(hasKeptAfterSave(formId)).toBe(true);
+    useFormStore.getState().setFieldValue(formId, title, 'Mine again');
+    const phase = useFormStore.getState().saves[formId];
+
+    write.release();
+    await expect(save1).rejects.toBeInstanceOf(StaleSaveError);
+    expect(afterWrite).not.toHaveBeenCalled();
+    expect(calls).toEqual({ A: 1 });
+    const state = useFormStore.getState();
+    expect(state.forms[formId]?.values[title]).toBe('Mine again');
+    expect(state.forms[formId]?.status).toBe('edited');
+    expect(state.saves[formId]).toBe(phase);
+    expect(hasKeptAfterSave(formId)).toBe(true);
+
+    fails = new Set();
+    await retryHere();
+    expect(calls).toEqual({ A: 2 });
+  });
+
+  it('records no failure for a beforeSave hook that throws after the change', async () => {
+    openFor(u1);
+    const gate = held();
+    const save1 = save([
+      {
+        beforeSave: async () => {
+          await gate.promise;
+          throw new Error('refused');
+        },
+      },
+    ]);
+    await vi.waitFor(() =>
+      expect(useFormStore.getState().savesRunning).toBe(1)
+    );
+    openFor(u2);
+    gate.release();
+    await expect(save1).rejects.toBeInstanceOf(StaleSaveError);
+    expect(useFormStore.getState().saves[formId]).toBeUndefined();
+  });
+
+  it('shows no field errors from a refusal that lands after the change', async () => {
+    openFor(u1);
+    const write = held();
+    const save1 = save([], { write: () => write.promise });
+    await vi.waitFor(() =>
+      expect(useFormStore.getState().savesRunning).toBe(1)
+    );
+    openFor(u2);
+    write.refuse(
+      new ContentError('validation', 'Refused', { [title]: ['Taken'] })
+    );
+    await expect(save1).rejects.toBeInstanceOf(StaleSaveError);
+    const state = useFormStore.getState();
+    expect(state.revealOnOpen[formId]).toBeUndefined();
+    expect(state.saves[formId]).toBeUndefined();
+  });
+
+  it('ends a step Retry held when the user changes without a phase or a kept step', async () => {
+    openFor(u1);
+    const gate = held();
+    const hooks: FormHooks[] = [
+      {
+        afterSave: async () => {
+          calls.A = (calls.A ?? 0) + 1;
+          if (calls.A > 1) await gate.promise;
+          throw new Error('A down');
+        },
+      },
+    ];
+    await expect(save(hooks)).rejects.toThrow();
+    const retry = retryHere();
+    openFor(u2, 'Mine');
+    gate.release();
+    await expect(retry).rejects.toBeInstanceOf(StaleSaveError);
+    expect(useFormStore.getState().saves[formId]).toBeUndefined();
     expect(hasKeptAfterSave(formId)).toBe(false);
   });
 });

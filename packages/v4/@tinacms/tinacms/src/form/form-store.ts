@@ -134,6 +134,10 @@ export interface FormStore {
   /** Saves still running, afterSave included. A branch switch does not reset it, as a save can move branch itself. */
   savesRunning: number;
   branch: string | undefined;
+  /** Counts user changes, so an operation can tell the user changed while it ran (`takeScopeTicket`). */
+  userEpoch: number;
+  /** Counts branch changes, the same way. */
+  branchEpoch: number;
   /** Counts changes to stored drafts, so lists of them refresh. */
   draftsVersion: number;
   /** The copies that wait for Resume or Discard, oldest first, per open form. */
@@ -517,6 +521,8 @@ export const useFormStore = create<FormStore>()(
         saves: {},
         savesRunning: 0,
         branch: undefined,
+        userEpoch: 0,
+        branchEpoch: 0,
         draftsVersion: 0,
         waiting: {},
         held: {},
@@ -728,6 +734,7 @@ export const useFormStore = create<FormStore>()(
             return {
               ...kept,
               branch,
+              branchEpoch: state.branchEpoch + 1,
               // A copy that stayed under the old branch is not on this one.
               waiting: joined.reduce(
                 (waiting, [formId, copies]) =>
@@ -847,6 +854,7 @@ export const useFormStore = create<FormStore>()(
             if (state.userId === userId) return state;
             return {
               userId,
+              userEpoch: state.userEpoch + 1,
               forms: {},
               saves: {},
               waiting: {},
@@ -1209,6 +1217,26 @@ export const useFormStore = create<FormStore>()(
 );
 
 export const readFormStore = (): FormStore => useFormStore.getState();
+
+/**
+ * The user and branch an operation started under, as change counts. A change
+ * and back still counts, so an operation never acts on a later user's state.
+ */
+export interface ScopeTicket {
+  user: number;
+  branch: number;
+}
+
+export const takeScopeTicket = (): ScopeTicket => {
+  const { userEpoch, branchEpoch } = readFormStore();
+  return { user: userEpoch, branch: branchEpoch };
+};
+
+/** The user or the branch changed since the ticket was taken. */
+export const isStaleTicket = (ticket: ScopeTicket): boolean => {
+  const { userEpoch, branchEpoch } = readFormStore();
+  return ticket.user !== userEpoch || ticket.branch !== branchEpoch;
+};
 
 export const readOpeningScope = (
   formId: FormId,

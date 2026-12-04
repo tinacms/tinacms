@@ -53,12 +53,12 @@ import {
   keptAfterSaveOffered,
   markKeptAfterSaveOffered,
   retryAfterSave,
+  StaleSaveError,
   unofferKeptAfterSave,
   useDiscardEdits,
   useFieldRegistry,
   useFormCheck,
   useFormId,
-  useFormSave,
   useFormSaveWith,
   useOptionalContentSlice,
   useStaleDraft,
@@ -73,6 +73,9 @@ import {
   useHasNewDocument,
   useIsFormDirty,
   type FormStore,
+  type ScopeTicket,
+  isStaleTicket,
+  takeScopeTicket,
 } from '../form/form-store';
 import { isConflictError, useTakeSavedVersion } from '../editor/save-conflict';
 import type { TinaDocument } from '../core/schema/types';
@@ -90,7 +93,7 @@ import { OneViewContext } from './one-view';
 const toastOwners = new Map<string, number>();
 const liveRetries = new Map<
   string,
-  (cause: unknown, branch: string | undefined) => void
+  (cause: unknown, shownUnder: ScopeTicket) => void
 >();
 // The Save gate of each mounted Save button, newest last. Cmd/Ctrl+S presses the newest.
 // `again` resolves whether a save started.
@@ -106,10 +109,10 @@ const TOAST_REMOUNT_GRACE_MS = 400;
 // The grace, then Sonner's exit: after this a toast under the same id can show again.
 const TOAST_CLOSED_BY_MS = TOAST_REMOUNT_GRACE_MS + 300;
 const ownerLeftAt = new Map<string, number>();
-// When a toast was last closed for want of an owner. Sonner needs a moment before it shows that id again.
 const SONNER_SETTLE_MS = 100;
 const TOAST_HOLD_STEP_MS = 50;
 const TOAST_HOLD_MAX_MS = 3000;
+// When a toast was last closed. Sonner needs a moment before it shows that id again.
 const closedAt = new Map<string, number>();
 
 // A toast under this id was just closed, or Sonner still draws one leaving.
@@ -299,7 +302,6 @@ function SaveButton() {
   const formId = useFormId();
   const dirty = useIsFormDirty(formId);
   const values = useFormValues(formId);
-  const save = useFormSave();
   const saveWith = useFormSaveWith();
   const check = useFormCheck();
   const content = useOptionalContentSlice();
@@ -359,35 +361,33 @@ function SaveButton() {
   // A failed client `afterSave` retries that step alone; any other failure
   // goes through the Save gate again. A step left on another branch has
   // nothing to retry here, so its toast goes.
-  const retry = useEffectEvent(
-    (cause: unknown, shownOn: string | undefined) => {
-      if (!(cause instanceof AfterSaveHookError)) return run();
-      const live = useFormStore.getState();
-      if (
-        dialog ||
-        live.savePending[formId] === true ||
-        live.saves[formId]?.phase === 'saving' ||
-        live.saveAll.running ||
-        newBranchElsewhere
-      ) {
-        return;
-      }
-      const step = retryAfterSave(formId, shownOn);
-      if (!step) {
-        toast.dismiss(failedToastId);
-        unofferKeptAfterSave(formId);
-        return;
-      }
-      setPending(true);
-      step
-        .then(() => closeFailureToast())
-        .catch(showFailure)
-        .finally(() => setPending(false));
+  const retry = useEffectEvent((cause: unknown, shownUnder: ScopeTicket) => {
+    if (!(cause instanceof AfterSaveHookError)) return run();
+    const live = useFormStore.getState();
+    if (
+      dialog ||
+      live.savePending[formId] === true ||
+      live.saves[formId]?.phase === 'saving' ||
+      live.saveAll.running ||
+      newBranchElsewhere
+    ) {
+      return;
     }
-  );
+    const step = retryAfterSave(formId, shownUnder);
+    if (!step) {
+      toast.dismiss(failedToastId);
+      unofferKeptAfterSave(formId);
+      return;
+    }
+    const release = holdPending();
+    step
+      .then(() => closeFailureToast())
+      .catch(showFailure)
+      .finally(release);
+  });
   useEffect(() => {
-    const live = (cause: unknown, shownOn: string | undefined) =>
-      retry(cause, shownOn);
+    const live = (cause: unknown, shownUnder: ScopeTicket) =>
+      retry(cause, shownUnder);
     liveRetries.set(failedToastId, live);
     return () => {
       if (liveRetries.get(failedToastId) === live) {
@@ -462,14 +462,31 @@ function SaveButton() {
     }
   }, [savePhase, formId, failedToastId]);
 
-  // Closing the failure toast ends every kept step of this document that it
-  // spoke for, so a branch round trip shows the step again.
+  // Closing the failure toast marks every kept step of this document as not
+  // shown, so a branch round trip shows it again.
   const closeFailureToast = () => {
     toast.dismiss(failedToastId);
+    closedAt.set(failedToastId, Date.now());
     unofferKeptAfterSave(formId);
   };
 
-  const showFailure = (cause: unknown, log = true, waited = 0) => {
+  // Sets the pending flag for one operation. Its release clears the flag only
+  // while the user and branch it started under still hold, so a stale
+  // operation never clears a newer operation's flag.
+  const holdPending = (ticket: ScopeTicket = takeScopeTicket()) => {
+    setPending(true);
+    return () => {
+      if (!isStaleTicket(ticket)) setPending(false);
+    };
+  };
+
+  const showFailure = (
+    cause: unknown,
+    log = true,
+    waited = 0,
+    shownUnder: ScopeTicket = takeScopeTicket()
+  ) => {
+    if (cause instanceof StaleSaveError || isStaleTicket(shownUnder)) return;
     // The raw reason is for the console. The editor reads fixed words.
     if (log) console.error('[tinacms] Save failed:', cause);
     if (cause instanceof AfterSaveHookError) {
@@ -480,15 +497,14 @@ function SaveButton() {
       // Sonner drops a toast shown while an earlier one under its id still closes.
       if (toastsClosing(failedToastId) && waited < TOAST_HOLD_MAX_MS) {
         setTimeout(
-          () => showFailure(cause, false, waited + TOAST_HOLD_STEP_MS),
+          () =>
+            showFailure(cause, false, waited + TOAST_HOLD_STEP_MS, shownUnder),
           TOAST_HOLD_STEP_MS
         );
         return;
       }
       if (retryableHookFailure(cause)) markKeptAfterSaveOffered(formId);
     }
-    // A Retry runs only the step kept for the branch this toast is shown on.
-    const shownOn = useFormStore.getState().branch;
     if (isBranchGoneError(cause)) goneToasts.add(failedToastId);
     else goneToasts.delete(failedToastId);
     const { title, text, disk, action } = saveFailureWords(
@@ -515,13 +531,14 @@ function SaveButton() {
                 !isBranchGone(useFormStore.getState().saves[formId])
               ) {
                 closeFailureToast();
-              } else if (live) live(cause, shownOn);
+              } else if (live) live(cause, shownUnder);
               else closeFailureToast();
             },
           },
       secondaryAction: disk
         ? { label: 'Dismiss', onClick: () => closeFailureToast() }
         : undefined,
+      onEnd: () => closedAt.set(failedToastId, Date.now()),
     });
     dismissIfUnowned(failedToastId);
   };
@@ -582,17 +599,12 @@ function SaveButton() {
 
   // Someone else saved first: the form takes their version, and the editor's
   // edits wait for Resume. Save stays busy until this ends.
-  const saveStart = () => {
-    const { branch, userId } = useFormStore.getState();
-    return { branch, userId };
-  };
-
   const settleConflict = async (
     cause: unknown,
-    started: ReturnType<typeof saveStart>
+    ticket: ScopeTicket
   ): Promise<boolean> => {
     if (!isConflictError(cause) || !scope) return false;
-    const taken = await takeSavedVersion({ ...scope, ...started });
+    const taken = await takeSavedVersion({ ...scope, ticket });
     if (taken === true) closeFailureToast();
     return taken !== false;
   };
@@ -603,8 +615,8 @@ function SaveButton() {
   };
 
   const saveHere = () => {
-    setPending(true);
-    const started = saveStart();
+    const ticket = takeScopeTicket();
+    const release = holdPending(ticket);
     if (isProtected && branchName !== undefined) {
       const previous = useFormStore.getState().saves[formId];
       check()
@@ -617,30 +629,35 @@ function SaveButton() {
             closeFailureToast();
           } else showFailure(new FormValidationError());
         })
-        .finally(() => setPending(false));
+        .finally(release);
       return;
     }
-    save()
+    saveWith({ ticket })
       .then(() => closeFailureToast())
       .catch(async (cause) => {
+        if (cause instanceof StaleSaveError) return;
         if (isBlockingFailure(cause) && summary.block()) {
           closeFailureToast();
           return;
         }
-        if (await settleConflict(cause, started)) return;
-        showFailure(cause);
+        if (await settleConflict(cause, ticket)) return;
+        showFailure(cause, true, 0, ticket);
         if (isBranchGoneError(cause)) {
           openDialog('deleted', branchName ?? '');
         }
       })
-      .finally(() => setPending(false));
+      .finally(release);
   };
 
   // An `AfterSaveHookError` means the branch exists and the editor is on it.
-  const sendToNewBranch = async (request: NewBranchRequest) => {
+  const sendToNewBranch = async (
+    request: NewBranchRequest,
+    ticket: ScopeTicket = takeScopeTicket()
+  ) => {
     const action = view?.saveToNewBranch;
     if (!action || !scope) return;
     await saveWith({
+      ticket,
       toNewBranch: true,
       write: (value) =>
         action({
@@ -660,25 +677,26 @@ function SaveButton() {
   };
 
   const saveToProtected = (request: NewBranchRequest) => {
-    setPending(true);
-    const started = saveStart();
-    sendToNewBranch(request)
+    const ticket = takeScopeTicket();
+    const release = holdPending(ticket);
+    sendToNewBranch(request, ticket)
       .then(() => closeFailureToast())
       .catch(async (cause) => {
+        if (cause instanceof StaleSaveError) return;
         if (isBlockingFailure(cause) && summary.block()) {
           closeFailureToast();
           return;
         }
-        if (await settleConflict(cause, started)) return;
+        if (await settleConflict(cause, ticket)) return;
         if (!(cause instanceof AfterSaveHookError)) {
           remembered.current = {
             request,
             failure: useFormStore.getState().saves[formId],
           };
         }
-        showFailure(cause);
+        showFailure(cause, true, 0, ticket);
       })
-      .finally(() => setPending(false));
+      .finally(release);
   };
 
   const saveFromDeleted = (request: NewBranchRequest) => {
@@ -698,6 +716,7 @@ function SaveButton() {
       },
       (cause) => {
         done();
+        if (cause instanceof StaleSaveError) return;
         if (cause instanceof AfterSaveHookError) {
           setDialog(null);
           showFailure(cause);
@@ -726,16 +745,18 @@ function SaveButton() {
     if (remembered.current && view?.saveToNewBranch) {
       const { request, failure } = remembered.current;
       const startedOn = branchName;
-      setPending(true);
+      const ticket = takeScopeTicket();
+      const release = holdPending(ticket);
       readBranchNames().then((names) => {
         const stale =
+          isStaleTicket(ticket) ||
           remembered.current?.request !== request ||
           useFormStore.getState().saves[formId] !== failure ||
           currentBranch.current !== startedOn;
         if (stale) {
-          setPending(false);
+          release();
         } else if (names && takenBy(request.name, names) !== undefined) {
-          setPending(false);
+          release();
           setReread(names);
           closeFailureToast();
           openDialog('protected', startedOn ?? '', request.name);
@@ -745,20 +766,22 @@ function SaveButton() {
     }
     remembered.current = null;
     if (isBranchGone(useFormStore.getState().saves[formId])) {
-      setPending(true);
+      const ticket = takeScopeTicket();
+      const release = holdPending(ticket);
       const failure = useFormStore.getState().saves[formId];
       const startedOn = branchName;
       branchIsBack().then((back) => {
         const stale =
+          isStaleTicket(ticket) ||
           useFormStore.getState().saves[formId] !== failure ||
           currentBranch.current !== startedOn;
         if (stale) {
-          setPending(false);
+          release();
         } else if (back) {
           useFormStore.getState().clearSavePhase(formId);
           saveHere();
         } else {
-          setPending(false);
+          release();
           openDialog('deleted', branchName ?? '');
         }
       });
