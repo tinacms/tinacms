@@ -1023,6 +1023,8 @@ describe('a rich-text prop that is not a fragment', () => {
         fields: [
           t.string({ name: 'title', label: 'Title' }),
           t.number({ name: 'n', label: 'N' }),
+          t.string({ name: 'type', label: 'Type' }),
+          t.string({ name: 'message', label: 'Message' }),
           t.richText({ name: 'content', label: 'Content', templates: [inner] }),
         ],
       },
@@ -1087,6 +1089,18 @@ describe('a rich-text prop that is not a fragment', () => {
     ['a rule is lost', '<Holder content={<>\n  x\n\n  ---</>} />\n'],
     ['a code block is lost', '<Holder content={<>\n  x\n\n  ```</>} />\n'],
     [
+      'a rule under a heading is lost',
+      '<Holder content={<>\n  # H\n  ---</>} />\n',
+    ],
+    [
+      'a rule after a code block is lost',
+      '<Holder content={<>\n  ```\n  a\n  ```\n  ---</>} />\n',
+    ],
+    [
+      'a ticked empty item is lost',
+      '<Holder content={<>\n  x\n\n  - [x]</>} />\n',
+    ],
+    [
       'a lost word names a node key',
       '<Holder content={<>\n  hello\n  **text**</>} />\n',
     ],
@@ -1123,6 +1137,18 @@ describe('a rich-text prop that is not a fragment', () => {
     [
       'a rule and a code block',
       `Title\n---\n\n***\n\n\`\`\`\n---\n\`\`\`\n\nWhy? Yes!\n\n${filled}`,
+    ],
+    [
+      'fences that hold other fence lines',
+      `~~~\n\`\`\`\n~~~\n\n\`\`\`\`\n\`\`\`\nx\n\`\`\`\`\n\n${filled}`,
+    ],
+    [
+      'an embed with type and message props',
+      '<Holder title="warning" type="note" message="careful" content={<>\n  y\n</>} />\n',
+    ],
+    [
+      'a hex number and escaped strings',
+      '<Holder n={0xFF} title={"a\\nb\\t\\x41"} content={<>\n  y\n</>} />\n',
     ],
     [
       'a number and a string it writes another way',

@@ -442,15 +442,31 @@ const isEmptied = (value: unknown) =>
 // A word is a run of letters and digits, or one mark that markdown never
 // consumes. A number counts by its value and a `\u` escape by its character,
 // as the read holds them.
+const ESCAPES: Record<string, string> = {
+  n: '\n',
+  t: '\t',
+  r: '\r',
+  b: '\b',
+  f: '\f',
+  v: '\v',
+};
+
 const wordsOf = (text: string): string[] =>
   text
-    .replace(/\\u([\da-f]{4})/gi, (_, code: string) =>
-      String.fromCharCode(Number.parseInt(code, 16))
+    .replace(
+      /\\(?:u\{([\da-f]+)\}|u([\da-f]{4})|x([\da-f]{2})|([ntrbfv]))/gi,
+      (_, braced?: string, unicode?: string, hex?: string, letter?: string) =>
+        letter
+          ? (ESCAPES[letter] ?? letter)
+          : String.fromCodePoint(
+              Number.parseInt(braced ?? unicode ?? hex ?? '0', 16)
+            )
     )
     .replace(/&#?\w+;/g, ' ')
     .replace(/!\[/g, '[')
-    .replace(/\d+(?:\.\d+)?(?:e[+-]?\d+)?/gi, (number) =>
-      String(Number(number))
+    .replace(
+      /0x[\da-f]+|0o[0-7]+|0b[01]+|\d+(?:\.\d+)?(?:e[+-]?\d+)?/gi,
+      (number) => String(Number(number))
     )
     .match(/[\p{L}\p{N}]+|[!?]/gu) ?? [];
 
@@ -466,10 +482,11 @@ const countWords = (text: string, counts: WordCounts): WordCounts => {
 
 const RULE = '\0rule';
 const FENCE = '\0fence';
+const CHECKED = '\0checked';
 
 // The words a read holds: its text and values, and inside props their keys
-// and booleans too, since the source spells those out. A rule and a code
-// block count once each, as they hold no word.
+// and booleans too, since the source spells those out. A rule, a code block
+// and a ticked box count once each, as they hold no word.
 const wordsIn = (
   value: unknown,
   counts: WordCounts,
@@ -482,11 +499,14 @@ const wordsIn = (
   } else if (Array.isArray(value)) {
     for (const item of value) wordsIn(item, counts, inProps);
   } else if (isRecord(value)) {
-    if (value.type === 'hr') count(RULE, counts);
-    if (value.type === 'code_block') count(FENCE, counts);
+    if (!inProps) {
+      if (value.type === 'hr') count(RULE, counts);
+      if (value.type === 'code_block') count(FENCE, counts);
+      if (value.checked === true) count(CHECKED, counts);
+    }
     for (const [key, item] of Object.entries(value)) {
-      if (key === 'type' || key === 'message') continue;
       if (inProps) countWords(key, counts);
+      else if (key === 'type' || key === 'message') continue;
       wordsIn(
         item,
         counts,
@@ -497,30 +517,52 @@ const wordsIn = (
   return counts;
 };
 
-const LIST_MARKERS =
-  /^[ \t>]*(?:(?:[-*+]|\d+[.)])(?:[ \t]+|$))+(?:\[[ xX]\](?=[ \t]))?/gm;
+const LIST_MARKERS = /^[ \t>]*(?:(?:[-*+]|\d+[.)])(?:[ \t]+|$))+/gm;
+const TICKED_BOX =
+  /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)+\[[xX]\](?=[ \t]|<\/>|$)/;
+const BOX = /^([ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)+)\[[ xX]\](?=[ \t]|<\/>|$)/gm;
 const RULE_LINE = /^[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*(?:<\/>.*)?$/;
-const FENCE_LINE = /^[ \t]*(?:```|~~~)/;
+const FENCE_LINE = /^[ \t]*(`{3,}|~{3,})(.*)$/;
+const NOT_A_PARAGRAPH =
+  /^[ \t]*(?:$|#|`{3}|~{3}|[-*_](?:[ \t]*[-*_]){2,}[ \t]*$)/;
 
-// What the source spells out, as `wordsIn` counts it. Closing tags, entities
-// and list markers hold no word. A `---` under a paragraph line underlines a
-// heading, not a rule; one that ends a fragment is still a rule.
+// What the source spells out, as `wordsIn` counts it. Closing tags, entities,
+// list markers and task boxes hold no word. A `---` under a paragraph line
+// underlines a heading, not a rule; one that ends a fragment is still a rule.
+// A fence closes only on its own mark, at least as long, with nothing after.
 const wordsOfSource = (source: string): WordCounts => {
   const counts = countWords(
-    source.replace(/<\/[^>]*>/g, ' ').replace(LIST_MARKERS, ' '),
+    source
+      .replace(/<\/[^>]*>/g, ' ')
+      .replace(BOX, '$1 ')
+      .replace(LIST_MARKERS, ' '),
     new Map()
   );
-  let fences = 0;
+  let open: string | undefined;
   let previous = '';
   for (const line of source.split(/\r?\n/)) {
-    if (FENCE_LINE.test(line)) fences += 1;
-    else if (fences % 2 === 0 && RULE_LINE.test(line) && !previous.trim()) {
-      count(RULE, counts);
+    const fence = FENCE_LINE.exec(line);
+    if (open !== undefined) {
+      if (
+        fence?.[1]?.[0] === open[0] &&
+        fence[1].length >= open.length &&
+        !fence[2]?.trim()
+      ) {
+        open = undefined;
+      }
+    } else if (fence?.[1]) {
+      open = fence[1];
+      count(FENCE, counts);
+    } else {
+      if (TICKED_BOX.test(line)) count(CHECKED, counts);
+      if (
+        RULE_LINE.test(line) &&
+        (!line.trim().startsWith('-') || NOT_A_PARAGRAPH.test(previous))
+      ) {
+        count(RULE, counts);
+      }
     }
     previous = line;
-  }
-  for (let fence = 0; fence < Math.ceil(fences / 2); fence += 1) {
-    count(FENCE, counts);
   }
   return counts;
 };
