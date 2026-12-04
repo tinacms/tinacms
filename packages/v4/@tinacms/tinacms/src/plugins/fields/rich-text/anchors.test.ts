@@ -1021,6 +1021,8 @@ describe('a rich-text prop that is not a fragment', () => {
         label: 'Holder',
         key: 'holder',
         fields: [
+          t.string({ name: 'title', label: 'Title' }),
+          t.number({ name: 'n', label: 'N' }),
           t.richText({ name: 'content', label: 'Content', templates: [inner] }),
         ],
       },
@@ -1081,6 +1083,13 @@ describe('a rich-text prop that is not a fragment', () => {
       'a code block holds an empty fragment',
       '```\n<Holder content={<></>} />\n```\n\n<Holder content={<p>x</p>} />\n',
     ],
+    ['marks alone are lost', '<Holder content={<>\n  x\n  !!!</>} />\n'],
+    ['a rule is lost', '<Holder content={<>\n  x\n\n  ---</>} />\n'],
+    ['a code block is lost', '<Holder content={<>\n  x\n\n  ```</>} />\n'],
+    [
+      'a lost word names a node key',
+      '<Holder content={<>\n  hello\n  **text**</>} />\n',
+    ],
   ])(
     'keeps the body raw when %s, and writes it back unchanged',
     (_case, source) => {
@@ -1105,6 +1114,24 @@ describe('a rich-text prop that is not a fragment', () => {
     expect(mdxCodec.parse(source, holder).children[1]?.type).toBe(
       'mdxJsxFlowElement'
     );
+  });
+
+  const filled = '<Holder content={<>\n  y\n</>} />\n';
+  it.each([
+    ['a task list', `- [x] done\n- [X] also\n- [ ] todo\n\n${filled}`],
+    ['a nested ordered list', `- 1. one\n  - 2. two\n\n1.\n\n${filled}`],
+    [
+      'a rule and a code block',
+      `Title\n---\n\n***\n\n\`\`\`\n---\n\`\`\`\n\nWhy? Yes!\n\n${filled}`,
+    ],
+    [
+      'a number and a string it writes another way',
+      '<Holder n={9.50} title={"caf\\u00e9"} content={<>\n  y 1e3\n</>} />\n',
+    ],
+  ])('opens a body with %s beside an embed', (_case, source) => {
+    expect(
+      mdxCodec.parse(source, holder).children.map((c) => c.type)
+    ).not.toContain('invalid_markdown');
   });
 
   it('reads an empty fragment beside a filled one as two embeds', () => {

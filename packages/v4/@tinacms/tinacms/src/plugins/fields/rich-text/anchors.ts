@@ -391,7 +391,7 @@ const lostRichTextMessage = ({ embed, field }: LostRichText) =>
   `The "${field}" value of <${embed}> can't be read. To edit it here, write it as a fragment with <> and </> on their own lines.`;
 
 const lostWordMessage = (word: string) =>
-  `Part of this body can't be read, so "${word}" would be lost on save. To edit an embed's rich text here, write it as a fragment with <> and </> on their own lines.`;
+  `Part of this body can't be read, so ${word === RULE ? 'a rule' : word === FENCE ? 'a code block' : `"${word}"`} would be lost on save. To edit an embed's rich text here, write it as a fragment with <> and </> on their own lines.`;
 
 // The rich-text props of each embed, at any depth, with the field they fill.
 const richTextPropsIn = (
@@ -439,47 +439,97 @@ const holdsRichTextEmbed = (nodes: readonly unknown[], node: FieldSchema) =>
 const isEmptied = (value: unknown) =>
   isRecord(value) && Object.keys(value).length === 0;
 
+// A word is a run of letters and digits, or one mark that markdown never
+// consumes. A number counts by its value and a `\u` escape by its character,
+// as the read holds them.
 const wordsOf = (text: string): string[] =>
-  text.replace(/&#?\w+;/g, ' ').match(/[\p{L}\p{N}]+/gu) ?? [];
+  text
+    .replace(/\\u([\da-f]{4})/gi, (_, code: string) =>
+      String.fromCharCode(Number.parseInt(code, 16))
+    )
+    .replace(/&#?\w+;/g, ' ')
+    .replace(/!\[/g, '[')
+    .replace(/\d+(?:\.\d+)?(?:e[+-]?\d+)?/gi, (number) =>
+      String(Number(number))
+    )
+    .match(/[\p{L}\p{N}]+|[!?]/gu) ?? [];
 
 type WordCounts = Map<string, number>;
 
+const count = (word: string, counts: WordCounts) =>
+  counts.set(word, (counts.get(word) ?? 0) + 1);
+
 const countWords = (text: string, counts: WordCounts): WordCounts => {
-  for (const word of wordsOf(text)) {
-    counts.set(word, (counts.get(word) ?? 0) + 1);
-  }
+  for (const word of wordsOf(text)) count(word, counts);
   return counts;
 };
 
-const wordsIn = (value: unknown, counts: WordCounts): WordCounts => {
-  if (
-    typeof value === 'string' ||
-    typeof value === 'number' ||
-    typeof value === 'boolean'
-  ) {
+const RULE = '\0rule';
+const FENCE = '\0fence';
+
+// The words a read holds: its text and values, and inside props their keys
+// and booleans too, since the source spells those out. A rule and a code
+// block count once each, as they hold no word.
+const wordsIn = (
+  value: unknown,
+  counts: WordCounts,
+  inProps = false
+): WordCounts => {
+  if (typeof value === 'string' || typeof value === 'number') {
     countWords(String(value), counts);
+  } else if (typeof value === 'boolean') {
+    if (inProps) count(String(value), counts);
   } else if (Array.isArray(value)) {
-    for (const item of value) wordsIn(item, counts);
+    for (const item of value) wordsIn(item, counts, inProps);
   } else if (isRecord(value)) {
+    if (value.type === 'hr') count(RULE, counts);
+    if (value.type === 'code_block') count(FENCE, counts);
     for (const [key, item] of Object.entries(value)) {
-      countWords(key, counts);
-      wordsIn(item, counts);
+      if (key === 'type' || key === 'message') continue;
+      if (inProps) countWords(key, counts);
+      wordsIn(
+        item,
+        counts,
+        (inProps || key === 'props') && !isRichTextRoot(item)
+      );
     }
   }
   return counts;
 };
 
-// The first word that the source holds more often than the read does. Closing
-// tags, entities and list markers are left out; a tag or prop name counts,
-// because the read keeps it as the embed's name or its prop's key.
-const missingWordIn = (source: string, value: RichTextValue) => {
-  const read = wordsIn(value, new Map());
-  const written = countWords(
-    source.replace(/<\/[^>]*>/g, ' ').replace(/^[ \t]*\d+[.)][ \t]/gm, ' '),
+const LIST_MARKERS =
+  /^[ \t>]*(?:(?:[-*+]|\d+[.)])(?:[ \t]+|$))+(?:\[[ xX]\](?=[ \t]))?/gm;
+const RULE_LINE = /^[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*(?:<\/>.*)?$/;
+const FENCE_LINE = /^[ \t]*(?:```|~~~)/;
+
+// What the source spells out, as `wordsIn` counts it. Closing tags, entities
+// and list markers hold no word. A `---` under a paragraph line underlines a
+// heading, not a rule; one that ends a fragment is still a rule.
+const wordsOfSource = (source: string): WordCounts => {
+  const counts = countWords(
+    source.replace(/<\/[^>]*>/g, ' ').replace(LIST_MARKERS, ' '),
     new Map()
   );
-  return [...written].find(
-    ([word, count]) => count > (read.get(word) ?? 0)
+  let fences = 0;
+  let previous = '';
+  for (const line of source.split(/\r?\n/)) {
+    if (FENCE_LINE.test(line)) fences += 1;
+    else if (fences % 2 === 0 && RULE_LINE.test(line) && !previous.trim()) {
+      count(RULE, counts);
+    }
+    previous = line;
+  }
+  for (let fence = 0; fence < Math.ceil(fences / 2); fence += 1) {
+    count(FENCE, counts);
+  }
+  return counts;
+};
+
+// The first word that the source holds more often than the read does.
+const missingWordIn = (source: string, value: RichTextValue) => {
+  const read = wordsIn(value, new Map());
+  return [...wordsOfSource(source)].find(
+    ([word, times]) => times > (read.get(word) ?? 0)
   )?.[0];
 };
 
