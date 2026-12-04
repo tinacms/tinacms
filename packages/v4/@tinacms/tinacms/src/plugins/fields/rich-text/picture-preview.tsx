@@ -13,7 +13,7 @@ export function PicturePreview({ url }: { url: string }) {
   const media = useOptionalMediaSlice();
   if (url !== '' && !isMediaPath(url))
     return <PlainImage url={url} alt='' unknownSlot='picture-unknown' />;
-  if (!media) return null;
+  if (!media) return <UnknownImage slot='picture-unknown' />;
   return <ResolvedPicture url={url} resolveUrl={media.resolveUrl} />;
 }
 

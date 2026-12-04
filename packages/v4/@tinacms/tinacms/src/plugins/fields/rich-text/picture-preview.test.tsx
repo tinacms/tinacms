@@ -21,11 +21,11 @@ const mediaPlugin = definePlugin({
   client: async () => ({ default: { slice: () => ({ ...media }) } }),
 });
 
-const renderPicture = (url: string) =>
+const renderPicture = (url: string, plugins = [mediaPlugin]) =>
   render(
     <TinaProvider
       config={asResolvedConfig({
-        plugins: [mediaPlugin],
+        plugins,
         schema: { collections: [] },
       })}
     >
@@ -64,6 +64,12 @@ afterEach(() => {
 });
 
 describe('a picture in rich text', () => {
+  it('shows a media path as unknown when there is no Media', async () => {
+    renderPicture('posts/a.jpg', []);
+    await vi.waitFor(() => expect(slot('picture-unknown')).not.toBeNull());
+    expect(card().querySelector('img')).toBeNull();
+  });
+
   it.each(['/uploads/posts/a.jpg', 'https://cdn.example.com/a.png'])(
     'draws %s as written, without Media',
     async (url) => {
