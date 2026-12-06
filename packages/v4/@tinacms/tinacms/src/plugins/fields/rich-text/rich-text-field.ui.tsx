@@ -56,7 +56,9 @@ export function RichTextField() {
       const active = document.activeElement;
       if (
         containerRef.current?.contains(active) ||
-        active?.closest('[role="menu"], [role="dialog"]')
+        active?.closest(
+          '[role="menu"], [role="dialog"], [data-sonner-toaster], [data-resolve]:is([disabled], [aria-disabled=true])'
+        )
       ) {
         return;
       }
