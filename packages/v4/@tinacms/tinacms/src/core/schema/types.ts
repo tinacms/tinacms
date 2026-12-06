@@ -101,6 +101,24 @@ export const ALLOWED_ACTION_NAMES = [
   'canCreateNestedFolder',
 ] as const satisfies readonly (keyof AllowedActions)[];
 
+export interface CollectionHelp {
+  /** Must start with `https://` or `http://`. The build fails on anything else. */
+  url: string;
+  /**
+   * Names the link for its tooltip and its accessible name. The Admin UI
+   * shows "Open help" when `label` is unset or blank.
+   */
+  label?: string;
+}
+
+export const HELP_KEY_NAMES = [
+  'url',
+  'label',
+] as const satisfies readonly (keyof CollectionHelp)[];
+
+/** The one scheme rule a help url must match, shared by the codegen assertion and the Admin UI's runtime guard. */
+export const HELP_URL_PATTERN = /^https?:\/\/\S/i;
+
 export interface CollectionSchema {
   name: string;
   label?: string;
@@ -117,6 +135,12 @@ export interface CollectionSchema {
    * This is not access control.
    */
   hidden?: boolean;
+  /**
+   * A (?) link in the collection's header bar, to the team's own
+   * documentation (ADR-032). The build fails on a url that does not start
+   * with `https://` or `http://`, or on a key other than `url` and `label`.
+   */
+  help?: CollectionHelp;
 }
 
 /** True when the Admin UI lists the collection. */

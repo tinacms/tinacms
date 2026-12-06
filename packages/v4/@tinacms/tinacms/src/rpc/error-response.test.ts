@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { ContentError, ProviderRefusalError } from '../core/content/contract';
 import { toErrorResponse } from './error-response';
 
 const HOOK_REJECTED: unique symbol = Symbol.for('tinacms.error.hook-rejected');
@@ -40,4 +41,37 @@ describe('toErrorResponse', () => {
       });
     }
   );
+});
+
+describe('toErrorResponse of a conflict', () => {
+  class SecondCopyContentError extends Error {
+    readonly code = 'conflict';
+    constructor(message: string) {
+      super(message);
+      this.name = 'ContentError';
+    }
+  }
+
+  it.each([
+    ['a ContentError', new ContentError('conflict', 'db row 7 changed')],
+    [
+      'a ProviderRefusalError',
+      new ProviderRefusalError('conflict', 'db row 7 changed'),
+    ],
+    ['a ContentError of a second copy', new SecondCopyContentError('row 7')],
+  ])('answers 409 with the fixed message for %s', async (_name, cause) => {
+    const response = toErrorResponse(cause, 'test');
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      error: {
+        code: 'conflict',
+        message: 'Someone else saved this document first.',
+      },
+    });
+  });
+
+  it('keeps the response of another ContentError code', async () => {
+    const response = toErrorResponse(new ContentError('forbidden'), 'test');
+    expect(response.status).toBe(500);
+  });
 });

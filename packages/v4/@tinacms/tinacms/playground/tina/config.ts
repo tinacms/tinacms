@@ -122,6 +122,10 @@ export const postCollection = {
     }),
   ],
   allowedActions: { canCreateNestedFolder: true },
+  help: {
+    url: 'https://tina.io/docs',
+    label: 'How to write posts',
+  },
 } satisfies CollectionSchema;
 
 const longTemplates = Array.from({ length: 10 }, (_, index) => ({

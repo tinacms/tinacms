@@ -163,6 +163,10 @@
         ],
         "allowedActions": {
           "canCreateNestedFolder": true
+        },
+        "help": {
+          "url": "https://tina.io/docs",
+          "label": "How to write posts"
         }
       },
       {
