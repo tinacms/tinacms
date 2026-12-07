@@ -2,12 +2,16 @@
 
 */
 
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { validateSchema } from '.';
 import type { Schema } from '../types';
 
 let consoleErrMock: any;
 beforeEach(() => {
-  consoleErrMock = jest.spyOn(console, 'error').mockImplementation();
+  consoleErrMock = vi
+    .spyOn(console, 'error')
+    .mockImplementation(() => undefined);
 });
 afterEach(() => {
   consoleErrMock.mockRestore();
