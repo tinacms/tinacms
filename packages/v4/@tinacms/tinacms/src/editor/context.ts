@@ -59,8 +59,11 @@ export interface FormScope extends FormHookScope {
   moveListItem: (address: FieldAddress, from: number, to: number) => void;
 }
 
-/** Why a draft waits: kept since the last visit, the file changed since, or a leftover of an earlier Resume. */
-export type WaitingCause = 'kept' | 'changed' | 'leftover';
+/**
+ * Why a draft waits: kept since the last visit, the file changed since, a
+ * leftover of an earlier Resume, or someone else saved the document first.
+ */
+export type WaitingCause = 'kept' | 'changed' | 'leftover' | 'conflict';
 
 export interface StaleDraftActions {
   cause: WaitingCause;

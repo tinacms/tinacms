@@ -4,7 +4,7 @@ export const UPLOAD_SETTLE_MS = 5000;
 export const UPLOAD_NAME_TRIES = 20;
 export const UPLOADS_AT_ONCE = 3;
 
-export const SAVING_HOLD = 'Saving. You can upload once it finishes.';
+export const SAVING_HOLD = 'Saving. You can upload when it finishes.';
 export const NO_UPLOAD_PERMISSION = "You don't have permission to upload.";
 export const NO_ACCESS = "Your account doesn't have access to this project.";
 export const SESSION_EXPIRED = 'Your session has expired. Sign in again.';

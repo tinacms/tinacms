@@ -1,19 +1,45 @@
 import { ImageIcon } from 'lucide-react';
 import { use, useEffect } from 'react';
 import { QueryClient } from '@tanstack/react-query';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { returnToTree } from '../test/collection-tree';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest';
 import { asResolvedConfig } from '../config';
-import type { BranchInfo, BranchSlice } from '../core/branch/contract';
-import { currentBranchOf } from '../core/branch/contract';
+import type {
+  BranchInfo,
+  BranchSlice,
+  BranchSource,
+} from '../core/branch/contract';
+import { AuthError, toUserId } from '../core/auth/contract';
+import { BranchCreateError, currentBranchOf } from '../core/branch/contract';
 import { ContentError, type DocumentEntry } from '../core/content/contract';
 import { toFieldAddress } from '../core/field/address';
 import { definePlugin } from '../core/plugin';
 import { TinaRuntimeContext } from '../editor/context';
-import { draftKey } from '../form/drafts';
-import { toFormId, useFormStore } from '../form/form-store';
+import { draftKey, readDraft, readWaitingDrafts } from '../form/drafts';
+import { resetToastClocks } from './document-form';
+import { readAnyFormDirty, toFormId, useFormStore } from '../form/form-store';
+import {
+  forgetKeptAfterSave,
+  forgetKeptAfterSaves,
+  hasKeptAfterSave,
+} from '../editor/save-pipeline';
 import type { TinaDocument } from '../core/schema/types';
 import { required } from '../plugins/fields';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
@@ -45,10 +71,14 @@ let releaseUpdate: (() => void) | undefined;
 let holdUpdates: boolean;
 let searchEnabled: boolean;
 let failGet: boolean;
+let holdNextGet: Promise<void> | undefined;
+let getError: Error | undefined;
 let listError: boolean;
 let listCalls: number;
 let failAfterSave: boolean;
+let holdAfterSave: Promise<void> | undefined;
 let updateError: Error | undefined;
+let hookWarnings: string[] | undefined;
 let updateCalls = 0;
 let listOmits: string | undefined;
 let holdNextList: Promise<void> | undefined;
@@ -60,9 +90,19 @@ let saveToNewBranch:
 let created: Record<string, DocumentEntry[]>;
 let switchCalls: string[];
 let beforeSaveCalls: number;
+let afterSaveCalls: number;
 let failBeforeSave: boolean;
 let stampBeforeSave: boolean;
 let dropAction: () => void;
+let dropCreate: () => void;
+let createDirect: (name: string, from: string) => void;
+let pullRequestUrls: Record<string, string>;
+let createBranch:
+  | ((request: {
+      name: string;
+      from: string;
+    }) => ReturnType<NonNullable<NonNullable<BranchSource>['create']>>)
+  | undefined;
 
 const contentPlugin = () =>
   definePlugin({
@@ -86,8 +126,12 @@ const contentPlugin = () =>
                       if (listError) throw new Error('offline');
                       return BRANCHES.filter(
                         (entry) => entry.name !== listOmits
-                      );
+                      ).map((entry) => ({
+                        ...entry,
+                        pullRequestUrl: pullRequestUrls[entry.name],
+                      }));
                     },
+                    ...(createBranch ? { create: createBranch } : {}),
                     defaultBranch: async () => {
                       await heldDefault;
                       return 'main';
@@ -98,7 +142,10 @@ const contentPlugin = () =>
             list: async () =>
               connectionOf(entries().map(({ path }) => ({ path }))),
             get: async (_collection: string, path: string) => {
-              if (failGet) throw new Error('disk unreadable');
+              const held = holdNextGet;
+              holdNextGet = undefined;
+              await held;
+              if (failGet) throw getError ?? new Error('disk unreadable');
               return entries().find((entry) => entry.path === path) ?? null;
             },
             update: async (
@@ -114,7 +161,9 @@ const contentPlugin = () =>
                 });
               }
               updates.push({ branch: branch(), path, value });
-              return { path, document: value };
+              return hookWarnings
+                ? { path, document: value, hookWarnings }
+                : { path, document: value };
             },
           };
         },
@@ -153,7 +202,9 @@ const auditPlugin = definePlugin({
             if (failBeforeSave) throw new Error('audit refused');
             return stampBeforeSave ? { ...document, audited: 'yes' } : document;
           },
-          afterSave: () => {
+          afterSave: async () => {
+            afterSaveCalls += 1;
+            await holdAfterSave;
             if (failAfterSave) throw new Error('audit endpoint down');
           },
         }),
@@ -168,8 +219,17 @@ const NotesScreen = () => <p>notes screen</p>;
 function BranchActionScreen() {
   const runtime = use(TinaRuntimeContext);
   useEffect(() => {
+    if (!runtime) return;
+    createDirect = (name, from) => {
+      const create = runtime.store.getState().branch?.create;
+      if (typeof create === 'function') create(name, from);
+    };
+    dropCreate = () =>
+      runtime.store.setState((state) => ({
+        branch: { ...state.branch, create: undefined },
+      }));
     const action = saveToNewBranch;
-    if (!runtime || !action) return;
+    if (!action) return;
     dropAction = () =>
       runtime.store.setState((state) => ({
         branch: { ...state.branch, saveToNewBranch: undefined },
@@ -291,6 +351,15 @@ const sidebarState = () =>
 const toggles = () =>
   screen.queryAllByRole('button', { name: 'Toggle Sidebar' });
 
+/** Stubs `matchMedia` so `(min-width: 768px)` is false: the phone tier. */
+const phoneTier = () =>
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+
 const press = async (user: ReturnType<typeof userEvent.setup>, chord: string) =>
   user.keyboard(chord);
 
@@ -315,15 +384,24 @@ beforeEach(() => {
   releaseUpdate = undefined;
   searchEnabled = false;
   failGet = false;
+  holdNextGet = undefined;
+  getError = undefined;
   listError = false;
   listCalls = 0;
   failAfterSave = false;
+  holdAfterSave = undefined;
+  afterSaveCalls = 0;
   updateError = undefined;
+  hookWarnings = undefined;
+  forgetKeptAfterSaves();
+  resetToastClocks();
   listOmits = undefined;
   holdNextList = undefined;
   heldDefault = undefined;
   duplicateLabels = false;
   saveToNewBranch = undefined;
+  pullRequestUrls = {};
+  createBranch = undefined;
   created = {};
   switchCalls = [];
   beforeSaveCalls = 0;
@@ -375,6 +453,7 @@ describe('Branch list states', () => {
   });
 
   it('checks a new branch name against the list', async () => {
+    createBranch = async ({ name }) => ({ name });
     const user = userEvent.setup();
     renderAdmin();
     await user.click(await screen.findByRole('button', { name: /^Branch:/ }));
@@ -430,7 +509,7 @@ describe('Top bar', () => {
     renderAdmin();
     await screen.findByRole('banner', { name: 'Top bar' });
     await waitFor(() => expect(toggles()).toHaveLength(1));
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await act(async () => {});
     expect(toggles()).toHaveLength(1);
   });
 
@@ -678,12 +757,15 @@ describe('branches', () => {
         .getAllByRole('listitem')
         .map((line) => line.textContent)
     ).toEqual(['feature/news']);
-    await user.click(
-      within(dialog).getByRole('button', { name: 'Full screen' })
+    await user.click(within(dialog).getByRole('button', { name: 'Maximise' }));
+    expect(screen.queryByRole('dialog', { name: 'Branches' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Restore' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
     );
     expect(
-      within(dialog).getByRole('button', { name: 'Exit full screen' })
-    ).toBeVisible();
+      screen.getByRole('searchbox', { name: 'Search branches' })
+    ).toHaveValue('news');
   });
 
   it('shows "Local files" and no branch button in local mode', async () => {
@@ -692,6 +774,11 @@ describe('branches', () => {
     const bar = await screen.findByRole('contentinfo', { name: 'Status bar' });
     await within(bar).findByText('Local files');
     expect(screen.queryByRole('button', { name: /^Branch:/ })).toBeNull();
+    const top = screen.getByRole('banner');
+    expect(within(top).getByText('Local files')).toBeVisible();
+    expect(
+      within(top).queryByRole('button', { name: /Local files/ })
+    ).toBeNull();
   });
 
   it('shows no branch spot when the provider offers none', async () => {
@@ -740,6 +827,29 @@ describe('branches', () => {
     expect(
       screen.getByLabelText(/^Title\b/, { selector: 'input' })
     ).toHaveValue('Hello!');
+  });
+
+  it('waits for a running save before falling back from a gone branch', async () => {
+    localStorage.setItem(
+      'tina-store',
+      JSON.stringify({ state: { branch: { current: 'deleted' } }, version: 0 })
+    );
+    useFormStore.getState().beginSave();
+    renderAdmin();
+    await waitFor(() => expect(listCalls).toBe(1));
+    await act(async () => {});
+    expect(screen.queryByText('Branch "deleted" no longer exists')).toBeNull();
+    expect(
+      screen.getByRole('button', { name: /^Branch: deleted/ })
+    ).toBeVisible();
+
+    act(() => useFormStore.getState().endSave());
+    expect(
+      await screen.findByText('Branch "deleted" no longer exists')
+    ).toBeVisible();
+    expect(
+      await screen.findByRole('button', { name: /^Branch: main/ })
+    ).toBeVisible();
   });
 
   it('falls back to the default branch with a toast when the saved branch is gone', async () => {
@@ -847,7 +957,11 @@ describe('save state', () => {
     await user.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() =>
-      expect(within(statusBar()).getByText('Saving…')).toBeVisible()
+      expect(
+        within(statusBar()).getByText(
+          'Saving. You can switch branch and upload when it finishes.'
+        )
+      ).toBeVisible()
     );
     const branch = await screen.findByRole('button', { name: /^Branch:/ });
     expect(branch).toBeDisabled();
@@ -896,6 +1010,680 @@ describe('save state', () => {
     expect(updates).toHaveLength(1);
   });
 
+  it('retries only the afterSave hook, with no second beforeSave and no second write', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    failAfterSave = true;
+    const { user, input } = await openHello();
+    await user.type(input, '!');
+    await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+    const failed = await screen.findByText(
+      'The document was saved. An afterSave hook failed.'
+    );
+    expect(updates).toHaveLength(1);
+    expect(beforeSaveCalls).toBe(1);
+
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() =>
+      expect(
+        screen.getByText('The document was saved. An afterSave hook failed.')
+      ).toBeVisible()
+    );
+    expect(updates).toHaveLength(1);
+    expect(beforeSaveCalls).toBe(1);
+
+    failAfterSave = false;
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(failed).not.toBeVisible());
+    await waitFor(() =>
+      expect(within(statusBar()).getByText(/^Saved/)).toBeVisible()
+    );
+    expect(updates).toHaveLength(1);
+    expect(beforeSaveCalls).toBe(1);
+    errors.mockRestore();
+  });
+
+  it('keeps Save busy while the retried afterSave runs', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    failAfterSave = true;
+    const { user, input } = await openHello();
+    await user.type(input, '!');
+    await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+    await user.click(await screen.findByRole('button', { name: 'Retry' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible()
+    );
+    let endAfterSave: () => void = () => {};
+    holdAfterSave = new Promise<void>((resolve) => {
+      endAfterSave = resolve;
+    });
+    failAfterSave = false;
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('button', { name: 'Saving' })).toBeVisible();
+    await act(async () => endAfterSave());
+    await waitFor(() =>
+      expect(within(statusBar()).getByText(/^Saved/)).toBeVisible()
+    );
+    expect(updates).toHaveLength(1);
+    errors.mockRestore();
+  });
+
+  it('writes nothing when Retry of an afterSave failure is pressed on another branch, and the toast goes', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    failAfterSave = true;
+    const { user, input } = await openHello();
+    await user.type(input, '!');
+    await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+    await screen.findByText(
+      'The document was saved. An afterSave hook failed.'
+    );
+    await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+    await user.click(
+      await within(dialog).findByRole('button', { name: /^other/ })
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: /^Branch:/ })
+      ).toHaveTextContent('other')
+    );
+    failAfterSave = false;
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() =>
+      expect(
+        screen.queryByText('The document was saved. An afterSave hook failed.')
+      ).toBeNull()
+    );
+    expect(updates).toHaveLength(1);
+    expect(beforeSaveCalls).toBe(1);
+    await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+    const back = await screen.findByRole('dialog', { name: 'Branches' });
+    await user.click(
+      await within(back).findByRole('button', { name: /^feature\/news/ })
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: /^Branch:/ })
+      ).toHaveTextContent('feature/news')
+    );
+    expect(hasKeptAfterSave(toFormId('content/posts/hello.mdx'))).toBe(true);
+    await screen.findByText(
+      'The document was saved. An afterSave hook failed.'
+    );
+    const calls = afterSaveCalls;
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() =>
+      expect(
+        screen.queryByText('The document was saved. An afterSave hook failed.')
+      ).toBeNull()
+    );
+    expect(afterSaveCalls).toBe(calls + 1);
+    expect(updates).toHaveLength(1);
+    expect(hasKeptAfterSave(toFormId('content/posts/hello.mdx'))).toBe(false);
+    errors.mockRestore();
+  });
+
+  it('runs nothing from the failure toast’s Retry once the signed-in user changed, and offers the step to no later user', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const FAILED = 'The document was saved. An afterSave hook failed.';
+    failAfterSave = true;
+    const { user, input } = await openHello();
+    await user.type(input, '!');
+    await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+    await screen.findByText(FAILED);
+    expect(afterSaveCalls).toBe(1);
+
+    act(() => useFormStore.getState().setUserId(toUserId('someone-else')));
+    expect(hasKeptAfterSave(toFormId('content/posts/hello.mdx'))).toBe(false);
+    failAfterSave = false;
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(screen.queryByText(FAILED)).toBeNull());
+    expect(afterSaveCalls).toBe(1);
+    expect(beforeSaveCalls).toBe(1);
+    expect(updates).toHaveLength(1);
+    expect(within(statusBar()).queryByText(/Save failed/)).toBeNull();
+
+    act(() => {
+      window.location.hash =
+        '#/collections/post/content%2Fposts%2Fbreaking.mdx';
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await waitFor(() =>
+      expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Breaking')
+    );
+    act(() => {
+      window.location.hash = '#/collections/post/content%2Fposts%2Fhello.mdx';
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await waitFor(() =>
+      expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Hello!')
+    );
+    await act(async () => new Promise((r) => setTimeout(r, 900)));
+    expect(screen.queryByText(FAILED)).toBeNull();
+    expect(afterSaveCalls).toBe(1);
+    errors.mockRestore();
+  });
+
+  describe('an afterSave failure and leaving the document', () => {
+    const FAILED = 'The document was saved. An afterSave hook failed.';
+    const goTo = (file: string) =>
+      act(() => {
+        window.location.hash = `#/collections/post/content%2Fposts%2F${file}.mdx`;
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+    const leaveAndCome = async () => {
+      goTo('breaking');
+      await waitFor(() =>
+        expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Breaking')
+      );
+      await waitFor(() => expect(screen.queryByText(FAILED)).toBeNull(), {
+        timeout: 4000,
+      });
+      goTo('hello');
+      await screen.findByText(FAILED);
+    };
+
+    it('shows the failure toast with Retry when the document opens, and Retry runs only the step', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      failAfterSave = true;
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      await screen.findByText(FAILED);
+      await leaveAndCome();
+      failAfterSave = false;
+      await user.click(screen.getByRole('button', { name: 'Retry' }));
+      await waitFor(() => expect(screen.queryByText(FAILED)).toBeNull());
+      expect(updates).toHaveLength(1);
+      expect(beforeSaveCalls).toBe(1);
+      errors.mockRestore();
+    });
+
+    it('shows it when the document is reopened while the old toast is still closing', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      failAfterSave = true;
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      await screen.findByText(FAILED);
+      goTo('breaking');
+      await waitFor(() =>
+        expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Breaking')
+      );
+      await act(async () => new Promise((r) => setTimeout(r, 480)));
+      goTo('hello');
+      await waitFor(
+        () =>
+          expect(
+            document.querySelector('[data-sonner-toast][data-removed="true"]')
+          ).toBeNull(),
+        { timeout: 5000 }
+      );
+      expect(
+        await screen.findByRole('button', { name: 'Retry' }, { timeout: 5000 })
+      ).toBeInTheDocument();
+      await new Promise((r) => setTimeout(r, 800));
+      expect(screen.getByText(FAILED)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+      errors.mockRestore();
+    });
+
+    it('does not bring the toast back when a Retry, Discard or full Save ends the step while the reopen waits', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      failAfterSave = true;
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      await screen.findByText(FAILED);
+      goTo('breaking');
+      await waitFor(() =>
+        expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Breaking')
+      );
+      await act(async () => new Promise((r) => setTimeout(r, 480)));
+      goTo('hello');
+      failAfterSave = false;
+      await user.click(await screen.findByRole('button', { name: 'Retry' }));
+      await act(async () => new Promise((r) => setTimeout(r, 1500)));
+      expect(screen.queryByText(FAILED)).toBeNull();
+      expect(updates).toHaveLength(1);
+      errors.mockRestore();
+    });
+
+    it('does not show the toast on open while the Retry still runs', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      failAfterSave = true;
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      await screen.findByText(FAILED);
+      goTo('breaking');
+      await waitFor(() => expect(screen.queryByText(FAILED)).toBeNull(), {
+        timeout: 4000,
+      });
+      const helloId = toFormId('content/posts/hello.mdx');
+      act(() => useFormStore.getState().setSavePending(helloId, true));
+      goTo('hello');
+      await act(async () => new Promise((r) => setTimeout(r, 1200)));
+      expect(screen.queryByText(FAILED)).toBeNull();
+      act(() => useFormStore.getState().setSavePending(helloId, false));
+      errors.mockRestore();
+    });
+
+    it('keeps the step of one branch when the document is saved on another, and offers it back', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      failAfterSave = true;
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      await screen.findByText(FAILED);
+      const switchTo = async (name: RegExp, text: string) => {
+        await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+        const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+        await user.click(await within(dialog).findByRole('button', { name }));
+        await waitFor(() =>
+          expect(
+            screen.getByRole('button', { name: /^Branch:/ })
+          ).toHaveTextContent(text)
+        );
+      };
+      await switchTo(/^other/, 'other');
+      failAfterSave = false;
+      await user.type(await screen.findByLabelText(/^Title\b/), 'Z');
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      await waitFor(() => expect(updates).toHaveLength(2));
+      await waitFor(() =>
+        expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+      );
+      await switchTo(/^feature\/news/, 'feature/news');
+      expect(hasKeptAfterSave(toFormId('content/posts/hello.mdx'))).toBe(true);
+      expect(
+        await screen.findByRole('button', { name: 'Retry' }, { timeout: 3000 })
+      ).toBeInTheDocument();
+      errors.mockRestore();
+    });
+
+    it('keeps the toast of a new failure that lands while the old one is still closing', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      failAfterSave = true;
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      await screen.findByText(FAILED);
+      goTo('breaking');
+      await waitFor(() =>
+        expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Breaking')
+      );
+      await act(async () => new Promise((r) => setTimeout(r, 450)));
+      goTo('hello');
+      await user.type(await screen.findByLabelText(/^Title\b/), 'Z');
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      await waitFor(
+        () =>
+          expect(
+            document.querySelector('[data-sonner-toast][data-removed="true"]')
+          ).toBeNull(),
+        { timeout: 5000 }
+      );
+      expect(
+        await screen.findByRole('button', { name: 'Retry' }, { timeout: 5000 })
+      ).toBeInTheDocument();
+      await new Promise((r) => setTimeout(r, 800));
+      expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+      errors.mockRestore();
+    });
+
+    it('offers a failure that waited for a closing toast once the editor comes back from another branch', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      failAfterSave = true;
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      await screen.findByText(FAILED);
+      const closing = document.createElement('div');
+      closing.setAttribute('data-sonner-toast', '');
+      closing.setAttribute('data-removed', 'true');
+      document.body.append(closing);
+      await user.click(screen.getByRole('button', { name: 'Retry' }));
+      await waitFor(() => expect(afterSaveCalls).toBe(2));
+      const switchTo = async (name: RegExp, label: string) => {
+        await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+        const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+        await user.click(await within(dialog).findByRole('button', { name }));
+        await waitFor(() =>
+          expect(
+            screen.getByRole('button', { name: /^Branch:/ })
+          ).toHaveTextContent(label)
+        );
+      };
+      await switchTo(/^other/, 'other');
+      closing.remove();
+      await act(async () => new Promise((r) => setTimeout(r, 200)));
+      expect(screen.queryByText(FAILED)).toBeNull();
+      await switchTo(/^feature\/news/, 'feature/news');
+      expect(
+        await screen.findByText(FAILED, undefined, { timeout: 3000 })
+      ).toBeVisible();
+      failAfterSave = false;
+      await user.click(screen.getByRole('button', { name: 'Retry' }));
+      await waitFor(() => expect(screen.queryByText(FAILED)).toBeNull());
+      expect(afterSaveCalls).toBe(3);
+      expect(updates).toHaveLength(1);
+      errors.mockRestore();
+    });
+
+    it('drops a held failure toast once the signed-in user changed', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      hookWarnings = ['server hook says hi'];
+      const { user, input } = await openHello();
+      const closing = document.createElement('div');
+      closing.setAttribute('data-sonner-toast', '');
+      closing.setAttribute('data-removed', 'true');
+      document.body.append(closing);
+      await user.type(input, '!');
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      await waitFor(() => expect(updates).toHaveLength(1));
+      await act(async () => new Promise((r) => setTimeout(r, 100)));
+      act(() => useFormStore.getState().setUserId(toUserId('someone-else')));
+      closing.remove();
+      await act(async () => new Promise((r) => setTimeout(r, 300)));
+      expect(screen.queryByText(FAILED)).toBeNull();
+      errors.mockRestore();
+    });
+
+    it('shows a server hook warning that lands while the old failure toast is still closing', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      failAfterSave = true;
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      await screen.findByText(FAILED);
+      goTo('breaking');
+      await waitFor(() =>
+        expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Breaking')
+      );
+      await act(async () => new Promise((r) => setTimeout(r, 450)));
+      goTo('hello');
+      failAfterSave = false;
+      hookWarnings = ['server hook says hi'];
+      await user.type(await screen.findByLabelText(/^Title\b/), 'Z');
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      await waitFor(
+        () =>
+          expect(
+            document.querySelector('[data-sonner-toast][data-removed="true"]')
+          ).toBeNull(),
+        { timeout: 5000 }
+      );
+      expect(
+        await screen.findByText(FAILED, undefined, { timeout: 5000 })
+      ).toBeInTheDocument();
+      errors.mockRestore();
+    });
+
+    it('keeps the step through a later save that fails in beforeSave, and the step Retry leaves that failure on the Status bar', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      failAfterSave = true;
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      await screen.findByText(FAILED);
+      await user.type(await screen.findByLabelText(/^Title\b/), 'Q');
+      failBeforeSave = true;
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      await waitFor(() => expect(screen.queryByText(FAILED)).toBeNull());
+      expect(hasKeptAfterSave(toFormId('content/posts/hello.mdx'))).toBe(true);
+      expect(within(statusBar()).getByText(/Save failed/)).toBeVisible();
+
+      goTo('breaking');
+      await waitFor(() =>
+        expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Breaking')
+      );
+      await waitFor(
+        () =>
+          expect(document.querySelectorAll('[data-slot=toast]')).toHaveLength(
+            0
+          ),
+        { timeout: 5000 }
+      );
+      goTo('hello');
+      await screen.findByText(FAILED, undefined, { timeout: 5000 });
+      failAfterSave = false;
+      failBeforeSave = false;
+      await waitFor(() =>
+        expect(
+          document.querySelector('[data-sonner-toast][data-removed="true"]')
+        ).toBeNull()
+      );
+      await user.click(await screen.findByRole('button', { name: 'Retry' }));
+      await waitFor(() => expect(screen.queryByText(FAILED)).toBeNull());
+      expect(screen.queryByText(/Changes made while saving/)).toBeNull();
+      expect(within(statusBar()).queryByText(/^Saved/)).toBeNull();
+      expect(within(statusBar()).getByText(/Save failed/)).toBeVisible();
+      expect(updates).toHaveLength(1);
+      errors.mockRestore();
+    });
+
+    it('keeps the step through a save refused by validation, and the step Retry leaves the form Unsaved', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      failAfterSave = true;
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      await screen.findByText(FAILED);
+      await user.clear(await screen.findByLabelText(/^Title\b/));
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: /^Resolve/ })).toBeVisible()
+      );
+      expect(updates).toHaveLength(1);
+      expect(hasKeptAfterSave(toFormId('content/posts/hello.mdx'))).toBe(true);
+
+      goTo('breaking');
+      await waitFor(() =>
+        expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Breaking')
+      );
+      await waitFor(
+        () =>
+          expect(document.querySelectorAll('[data-slot=toast]')).toHaveLength(
+            0
+          ),
+        { timeout: 5000 }
+      );
+      goTo('hello');
+      await screen.findByText(FAILED, undefined, { timeout: 5000 });
+      failAfterSave = false;
+      await waitFor(() =>
+        expect(
+          document.querySelector('[data-sonner-toast][data-removed="true"]')
+        ).toBeNull()
+      );
+      await user.click(await screen.findByRole('button', { name: 'Retry' }));
+      await waitFor(() => expect(screen.queryByText(FAILED)).toBeNull());
+      expect(screen.queryByText(/Changes made while saving/)).toBeNull();
+      expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible();
+      expect(updates).toHaveLength(1);
+      errors.mockRestore();
+    });
+
+    it('shows no failure toast for a Retry that fails after its step was forgotten', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      failAfterSave = true;
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      await user.click(await screen.findByRole('button', { name: 'Retry' }));
+      await screen.findByText(FAILED);
+      let end: () => void = () => {};
+      holdAfterSave = new Promise<void>((resolve) => {
+        end = resolve;
+      });
+      await user.click(screen.getByRole('button', { name: 'Retry' }));
+      await screen.findByRole('button', { name: 'Saving' });
+      await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+      await waitFor(() =>
+        expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+      );
+      act(() => forgetKeptAfterSave(toFormId('content/posts/hello.mdx')));
+      await act(async () => end());
+      await new Promise((r) => setTimeout(r, 800));
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+      errors.mockRestore();
+    });
+
+    it('shows it too after a Retry that failed again, and the form still reads Save failed', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      failAfterSave = true;
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      await user.click(await screen.findByRole('button', { name: 'Retry' }));
+      await screen.findByText(FAILED);
+      await leaveAndCome();
+      expect(within(statusBar()).getByText('Save failed')).toBeVisible();
+      failAfterSave = false;
+      await user.click(screen.getByRole('button', { name: 'Retry' }));
+      await waitFor(() => expect(screen.queryByText(FAILED)).toBeNull());
+      expect(updates).toHaveLength(1);
+      expect(beforeSaveCalls).toBe(1);
+      errors.mockRestore();
+    });
+  });
+
+  it('forgets the kept afterSave step on Discard, and its toast goes', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    failAfterSave = true;
+    const { user, input } = await openHello();
+    await user.type(input, '!');
+    await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+    await screen.findByText(
+      'The document was saved. An afterSave hook failed.'
+    );
+    await user.type(await screen.findByLabelText(/^Title\b/), 'Q');
+    await user.click(screen.getByRole('button', { name: 'Document actions' }));
+    await user.click(
+      await screen.findByRole('menuitem', { name: /Discard unsaved edits/ })
+    );
+    await user.click(await screen.findByRole('button', { name: /^Discard/ }));
+    await waitFor(() =>
+      expect(
+        screen.queryByText('The document was saved. An afterSave hook failed.')
+      ).toBeNull()
+    );
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(hasKeptAfterSave(toFormId('content/posts/hello.mdx'))).toBe(false);
+    errors.mockRestore();
+  });
+
+  it('logs the write’s hookWarnings with a client afterSave failure, and shows no provider text', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    failAfterSave = true;
+    hookWarnings = ['webhook said: 500 secret detail'];
+    const { user, input } = await openHello();
+    await user.type(input, '!');
+    await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+    await screen.findByText(
+      'The document was saved. An afterSave hook failed.'
+    );
+    expect(errors).toHaveBeenCalledWith(
+      expect.stringContaining('afterSave warnings'),
+      ['webhook said: 500 secret detail']
+    );
+    expect(screen.queryByText(/secret detail/)).toBeNull();
+    errors.mockRestore();
+  });
+
+  it('reads Saved, not Save failed, when the only problem is a server afterSave warning', async () => {
+    hookWarnings = ['webhook said: 500'];
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { user, input } = await openHello();
+    await user.type(input, '!');
+    await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+    await screen.findByText(
+      'The document was saved. An afterSave hook failed.'
+    );
+    expect(within(statusBar()).queryByText(/Save failed/)).toBeNull();
+    expect(within(statusBar()).getByText(/^Saved/)).toBeVisible();
+    errors.mockRestore();
+  });
+
+  it('leaves Save All no way to save a document whose Retry is running', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    failAfterSave = true;
+    const { user, input } = await openHello();
+    await user.type(input, '!');
+    await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+    await user.click(await screen.findByRole('button', { name: 'Retry' }));
+    await screen.findByText(
+      'The document was saved. An afterSave hook failed.'
+    );
+    await user.type(await screen.findByLabelText(/^Title\b/), '?');
+    let end: () => void = () => {};
+    holdAfterSave = new Promise<void>((resolve) => {
+      end = resolve;
+    });
+    failAfterSave = false;
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await screen.findByRole('button', { name: 'Saving' });
+    await user.click(screen.getByRole('button', { name: /^Save all/ }));
+    await act(async () => end());
+    await waitFor(() =>
+      expect(within(statusBar()).queryByText(/Saving/)).toBeNull()
+    );
+    expect(updates).toHaveLength(1);
+    expect(beforeSaveCalls).toBe(1);
+    errors.mockRestore();
+  });
+
+  it('writes the typed value on Save again after an afterSave failure, and the toast’s Retry is gone', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    failAfterSave = true;
+    const { user, input } = await openHello();
+    let endAfterSave: () => void = () => {};
+    holdAfterSave = new Promise<void>((resolve) => {
+      endAfterSave = resolve;
+    });
+    await user.type(input, '!');
+    await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+    await waitFor(() => expect(updates).toHaveLength(1));
+    await user.type(await screen.findByLabelText(/^Title\b/), '?');
+    await act(async () => endAfterSave());
+    await screen.findByText('Saved. Changes made while saving aren’t in it.');
+    holdAfterSave = undefined;
+    failAfterSave = false;
+    await user.click(screen.getByRole('button', { name: 'Save again' }));
+    await waitFor(() => expect(updates).toHaveLength(2));
+    expect(updates[1]?.value.title).toBe('Hello!?');
+    expect(beforeSaveCalls).toBe(2);
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+    );
+    errors.mockRestore();
+  });
+
+  it('gives a server-side afterSave warning fixed words, no Retry, a close button and a clean form', async () => {
+    hookWarnings = ['webhook said: 500 secret detail'];
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { user, input } = await openHello();
+    await user.type(input, '!');
+    await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+    expect(
+      await screen.findByText(
+        'The document was saved. An afterSave hook failed.'
+      )
+    ).toBeVisible();
+    expect(
+      screen.getByText('Check the browser console for the reason.')
+    ).toBeVisible();
+    expect(screen.queryByText(/secret detail/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeVisible();
+    expect(await screen.findByLabelText(/^Title\b/)).toHaveValue('Hello!');
+    expect(
+      await screen.findByRole('button', { name: /^Save$/ })
+    ).toBeDisabled();
+    expect(updates).toHaveLength(1);
+    errors.mockRestore();
+  });
+
   it('says the branch no longer exists, keeps the edits and offers a new branch instead of Retry', async () => {
     updateError = new ContentError('branch-not-found');
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -941,7 +1729,7 @@ describe('save state', () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { user, input } = await openHello();
     await user.clear(input);
-    await user.click(screen.getByRole('button', { name: /^Save$/ }));
+    await user.click(await screen.findByRole('button', { name: /^Save$/ }));
     await screen.findByRole('button', { name: 'Resolve 1 error' });
     expect(
       log.mock.calls.some(([first]) => String(first).includes('Save failed'))
@@ -952,7 +1740,7 @@ describe('save state', () => {
   it('reads Save failed after a later network failure, once the blocked save is fixed', async () => {
     const { user, input } = await openHello();
     await user.clear(input);
-    await user.click(screen.getByRole('button', { name: /^Save$/ }));
+    await user.click(await screen.findByRole('button', { name: /^Save$/ }));
     await screen.findByRole('button', { name: 'Resolve 1 error' });
     await user.type(input, 'Hello!');
     updateError = new ContentError('network');
@@ -972,7 +1760,7 @@ describe('save state', () => {
       .getState()
       .setSavePhase(toFormId('content/posts/other.mdx'), { phase: 'saved' });
     await user.clear(input);
-    await user.click(screen.getByRole('button', { name: /^Save$/ }));
+    await user.click(await screen.findByRole('button', { name: /^Save$/ }));
     await screen.findByRole('button', { name: 'Resolve 1 error' });
     expect(within(statusBar()).queryByText('Save failed')).toBeNull();
     expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible();
@@ -984,7 +1772,7 @@ describe('save state', () => {
   it('does not call a blocked save a failed save in the Status bar', async () => {
     const { user, input } = await openHello();
     await user.clear(input);
-    await user.click(screen.getByRole('button', { name: /^Save$/ }));
+    await user.click(await screen.findByRole('button', { name: /^Save$/ }));
     expect(
       await screen.findByRole('button', { name: 'Resolve 1 error' })
     ).toBeVisible();
@@ -1004,7 +1792,7 @@ describe('toasts', () => {
     renderAdmin();
     const input = await screen.findByLabelText(/^Title\b/);
     await user.type(input, '!');
-    await user.click(screen.getByRole('button', { name: /^Save$/ }));
+    await user.click(await screen.findByRole('button', { name: /^Save$/ }));
 
     const toast = await waitFor(() => {
       const found = document.querySelector('[data-slot=toast]');
@@ -1044,7 +1832,7 @@ describe('server field errors in the document form', () => {
     renderAdmin();
     const input = await screen.findByLabelText(/^Title\b/);
     await user.type(input, '!');
-    await user.click(screen.getByRole('button', { name: /^Save$/ }));
+    await user.click(await screen.findByRole('button', { name: /^Save$/ }));
 
     expect(
       await screen.findByRole('button', { name: 'Resolve 1 error' })
@@ -1066,7 +1854,7 @@ describe('server field errors in the document form', () => {
     renderAdmin();
     const input = await screen.findByLabelText(/^Title\b/);
     await user.type(input, '!');
-    await user.click(screen.getByRole('button', { name: /^Save$/ }));
+    await user.click(await screen.findByRole('button', { name: /^Save$/ }));
     await user.click(
       await screen.findByRole('button', { name: 'Resolve 1 error' })
     );
@@ -1233,7 +2021,7 @@ describe('Save to new branch', () => {
     user.click(
       within(
         document.querySelector('[data-slot=form-bar]') as HTMLElement
-      ).getByRole('button', { name: /^Save/ })
+      ).getByRole('button', { name: /^Sav(e|ing)/ })
     );
   const nameField = (dialog: HTMLElement) =>
     within(dialog).getByRole('textbox', { name: /New branch name/ });
@@ -1321,6 +2109,133 @@ describe('Save to new branch', () => {
     ).toHaveFocus();
   });
 
+  it('keeps the branch button off on the new branch until its afterSave ends', async () => {
+    withAction();
+    let endAfterSave: () => void = () => {};
+    holdAfterSave = new Promise<void>((resolve) => {
+      endAfterSave = resolve;
+    });
+    const { user, dialog } = await openProtectedDialog();
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(switchCalls).toEqual(['docs/hello-edits']));
+    const branch = await screen.findByRole('button', {
+      name: /^Branch: docs\/hello-edits/,
+    });
+    expect(branch).toBeDisabled();
+
+    await act(async () => endAfterSave());
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: /^Branch: docs\/hello-edits/ })
+      ).toBeEnabled()
+    );
+  });
+
+  it('keeps Save and the branch button busy on the new branch until the save’s afterSave ends', async () => {
+    const action = withAction();
+    let endFirst: () => void = () => {};
+    holdAfterSave = new Promise<void>((resolve) => {
+      endFirst = resolve;
+    });
+    const { user, dialog } = await openProtectedDialog();
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(switchCalls).toEqual(['docs/hello-edits']));
+    await user.type(await screen.findByLabelText(/^Title\b/), '?');
+    await pressSave(user);
+    const branch = () =>
+      screen.getByRole('button', { name: /^Branch: docs\/hello-edits/ });
+    expect(branch()).toBeDisabled();
+    expect(
+      within(statusBar()).getByText('Saving to a new branch')
+    ).toBeVisible();
+
+    await act(async () => endFirst());
+    await waitFor(() => expect(branch()).toBeEnabled());
+    expect(action).toHaveBeenCalledOnce();
+    expect(updates).toHaveLength(0);
+    expect(
+      await screen.findByText('Saved. Changes made while saving aren’t in it.')
+    ).toBeVisible();
+  });
+
+  it('opens no dialog and shows no failure when the signed-in user changes while Save on a protected branch validates', async () => {
+    withAction();
+    const { input } = await openHello();
+    const { user } = { user: userEvent.setup() };
+    await user.type(input, '!');
+    const save = within(
+      document.querySelector('[data-slot=form-bar]') as HTMLElement
+    ).getByRole('button', { name: /^Sav(e|ing)/ });
+    act(() => {
+      save.click();
+      useFormStore.getState().setUserId(toUserId('someone-else'));
+    });
+    await act(async () => new Promise((r) => setTimeout(r, 300)));
+    expect(
+      screen.queryByRole('dialog', { name: 'Save to a new branch' })
+    ).toBeNull();
+    expect(toastShown()).toBeNull();
+    expect(within(statusBar()).queryByText(/Save failed/)).toBeNull();
+    expect(
+      useFormStore.getState().saves[toFormId('content/posts/hello.mdx')]
+    ).toBeUndefined();
+  });
+
+  it('clears Save’s busy state on the new branch when the held afterSave of its own save then fails, and offers the step Retry', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    withAction();
+    let endFirst: () => void = () => {};
+    holdAfterSave = new Promise<void>((resolve) => {
+      endFirst = resolve;
+    });
+    const { user, dialog } = await openProtectedDialog();
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(switchCalls).toEqual(['docs/hello-edits']));
+    const formId = toFormId('content/posts/hello.mdx');
+    await waitFor(() =>
+      expect(useFormStore.getState().savePending[formId]).toBe(true)
+    );
+    failAfterSave = true;
+    await act(async () => endFirst());
+    await waitFor(() =>
+      expect(useFormStore.getState().savePending[formId]).toBeUndefined()
+    );
+    expect(
+      await screen.findByText(
+        'The document was saved. An afterSave hook failed.'
+      )
+    ).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible();
+    errors.mockRestore();
+  });
+
+  it('frees the branch button when a save on the new branch is refused as invalid during the first afterSave', async () => {
+    withAction();
+    let endFirst: () => void = () => {};
+    holdAfterSave = new Promise<void>((resolve) => {
+      endFirst = resolve;
+    });
+    const { user, dialog } = await openProtectedDialog();
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(switchCalls).toEqual(['docs/hello-edits']));
+    await user.clear(await screen.findByLabelText(/^Title\b/));
+    await act(async () => {
+      fireEvent.click(
+        within(
+          document.querySelector('[data-slot=form-bar]') as HTMLElement
+        ).getByRole('button', { name: /^Sav(e|ing)/ })
+      );
+      endFirst();
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: /^Branch: docs\/hello-edits/ })
+      ).toBeEnabled()
+    );
+    expect(within(statusBar()).queryByText('Saving…')).toBeNull();
+  });
+
   it('saves to the new branch in one call with the beforeSave change, then switches to it', async () => {
     stampBeforeSave = true;
     let finish: () => void = () => {};
@@ -1338,9 +2253,7 @@ describe('Save to new branch', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await waitFor(() =>
-      expect(
-        screen.getByRole('button', { name: 'Save to new branch' })
-      ).toHaveFocus()
+      expect(screen.getByRole('button', { name: 'Saving' })).toHaveFocus()
     );
     expect(action).toHaveBeenCalledOnce();
     expect(action).toHaveBeenCalledWith({
@@ -1355,8 +2268,255 @@ describe('Save to new branch', () => {
     expect(
       await screen.findByRole('button', { name: /^Branch: docs\/hello-edits/ })
     ).toBeVisible();
-    expect(await screen.findByRole('button', { name: 'Save' })).toBeDisabled();
+    const save = await screen.findByRole('button', { name: 'Save' });
+    expect(save).toHaveAttribute('aria-disabled', 'true');
+    await waitFor(() => expect(save).toHaveFocus());
     expect(updates).toHaveLength(0);
+  });
+
+  it('retries only the afterSave hook on the new branch, with no second branch and no second action call', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    failAfterSave = true;
+    const action = withAction();
+    const { user, dialog } = await openProtectedDialog();
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await user.click(await screen.findByRole('button', { name: 'Retry' }));
+    await waitFor(() =>
+      expect(
+        screen.getByText('The document was saved. An afterSave hook failed.')
+      ).toBeVisible()
+    );
+    expect(action).toHaveBeenCalledOnce();
+    expect(switchCalls).toEqual(['docs/hello-edits']);
+    expect(beforeSaveCalls).toBe(1);
+
+    failAfterSave = false;
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() =>
+      expect(
+        screen.queryByText('The document was saved. An afterSave hook failed.')
+      ).toBeNull()
+    );
+    expect(action).toHaveBeenCalledOnce();
+    expect(switchCalls).toEqual(['docs/hello-edits']);
+    expect(beforeSaveCalls).toBe(1);
+    expect(updates).toHaveLength(0);
+    errors.mockRestore();
+  });
+
+  describe('changes typed while it saves', () => {
+    const helloId = toFormId('content/posts/hello.mdx');
+    const typeWhileSaving = async () => {
+      let finish: () => void = () => {};
+      const action = withAction();
+      const resolved = action.getMockImplementation();
+      action.mockImplementationOnce(async (request) => {
+        await new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        return (
+          resolved?.(request) ?? {
+            path: request.path,
+            document: request.value,
+          }
+        );
+      });
+      const { user, dialog } = await openProtectedDialog();
+      await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(action).toHaveBeenCalledOnce());
+      await user.type(screen.getByLabelText(/^Title\b/), '?');
+      return { user, action, finish: () => act(async () => finish()) };
+    };
+    const storedOn = (branch?: string) =>
+      readDraft(helloId, undefined, branch)?.values.title;
+    const storedAnywhereOnMain = () =>
+      [undefined, 'main'].some(
+        (branch) =>
+          readDraft(helloId, undefined, branch) !== undefined ||
+          readWaitingDrafts(helloId, undefined, branch).length > 0
+      );
+    // Saves on the new branch, then switches back to the protected one.
+    const saveThenReturn = async (user: ReturnType<typeof userEvent.setup>) => {
+      await pressSave(user);
+      await waitFor(() => expect(updates).toHaveLength(1));
+      await waitFor(() =>
+        expect(
+          screen.getByRole('button', { name: /^Branch: docs\/hello-edits/ })
+        ).toBeEnabled()
+      );
+      await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+      const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+      await user.click(within(dialog).getByRole('button', { name: /^main/ }));
+      expect(
+        await screen.findByRole('button', { name: /^Branch: main/ })
+      ).toBeVisible();
+      await screen.findByLabelText(/^Title\b/);
+    };
+    const discardKeptCopy = async (
+      user: ReturnType<typeof userEvent.setup>
+    ) => {
+      expect(
+        await screen.findByText('Resume your unsaved edits?')
+      ).toBeVisible();
+      expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Hello');
+      expect(within(statusBar()).queryByText(/^Saving/)).toBeNull();
+      const prompt = screen
+        .getByText('Resume your unsaved edits?')
+        .closest('[data-slot=toast]') as HTMLElement;
+      await user.click(within(prompt).getByRole('button', { name: 'Discard' }));
+      await user.click(
+        within(await screen.findByRole('alertdialog')).getByRole('button', {
+          name: 'Discard',
+        })
+      );
+      await waitFor(() => expect(storedAnywhereOnMain()).toBe(false));
+    };
+
+    it('brings them to the new branch, in the form and in storage, and saves them there', async () => {
+      const { user, finish } = await typeWhileSaving();
+      await finish();
+      expect(
+        await screen.findByRole('button', {
+          name: /^Branch: docs\/hello-edits/,
+        })
+      ).toBeVisible();
+      await waitFor(() =>
+        expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Hello!?')
+      );
+      expect(
+        await screen.findByText(
+          'Saved. Changes made while saving aren’t in it.'
+        )
+      ).toBeVisible();
+      await waitFor(() =>
+        expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible()
+      );
+      expect(storedOn('docs/hello-edits')).toBe('Hello!?');
+      expect(storedOn('main')).toBeUndefined();
+      expect(storedOn(undefined)).toBeUndefined();
+
+      await pressSave(user);
+      await waitFor(() => expect(updates).toHaveLength(1));
+      expect(updates[0]).toMatchObject({
+        branch: 'docs/hello-edits',
+        value: expect.objectContaining({ title: 'Hello!?' }),
+      });
+      await waitFor(() => expect(storedOn('docs/hello-edits')).toBeUndefined());
+
+      updates.length = 0;
+      await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+      const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+      await user.click(within(dialog).getByRole('button', { name: /^main/ }));
+      expect(
+        await screen.findByRole('button', { name: /^Branch: main/ })
+      ).toBeEnabled();
+      expect(await screen.findByLabelText(/^Title\b/)).toHaveValue('Hello');
+      expect(within(statusBar()).queryByText(/^Saving|Unsaved/)).toBeNull();
+      expect(screen.queryByText('Resume your unsaved edits?')).toBeNull();
+      expect(storedAnywhereOnMain()).toBe(false);
+    });
+
+    it('keeps the draft under the protected branch and warns when storage refuses the new key', async () => {
+      const real = localStorage.setItem.bind(localStorage);
+      const spy = vi
+        .spyOn(localStorage, 'setItem')
+        .mockImplementation((key, value) => {
+          if (key.includes('docs%2Fhello-edits')) {
+            throw new DOMException('full', 'QuotaExceededError');
+          }
+          real(key, value);
+        });
+      onTestFinished(() => spy.mockRestore());
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const { finish } = await typeWhileSaving();
+      await finish();
+      await waitFor(() =>
+        expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Hello!?')
+      );
+      expect(
+        await screen.findByText('Edits can’t be stored in this browser')
+      ).toBeVisible();
+      expect(storedOn('docs/hello-edits')).toBeUndefined();
+      expect(storedOn('main') ?? storedOn(undefined)).toBe('Hello!?');
+
+      spy.mockRestore();
+      const user = userEvent.setup();
+      await saveThenReturn(user);
+      await discardKeptCopy(user);
+    });
+
+    it('lands on the new branch with no failure toast when the old copy cannot be removed', async () => {
+      const real = localStorage.removeItem.bind(localStorage);
+      const spy = vi
+        .spyOn(localStorage, 'removeItem')
+        .mockImplementation((key) => {
+          if (
+            key.startsWith('tina-drafts:content/posts/hello.mdx') &&
+            !key.includes('docs%2Fhello-edits')
+          ) {
+            throw new DOMException('blocked', 'SecurityError');
+          }
+          real(key);
+        });
+      onTestFinished(() => spy.mockRestore());
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const { finish } = await typeWhileSaving();
+      await finish();
+      expect(
+        await screen.findByRole('button', {
+          name: /^Branch: docs\/hello-edits/,
+        })
+      ).toBeVisible();
+      await waitFor(() =>
+        expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Hello!?')
+      );
+      expect(screen.queryByText(/Couldn't save/)).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+      expect(storedOn('docs/hello-edits')).toBe('Hello!?');
+      expect(storedAnywhereOnMain()).toBe(true);
+
+      spy.mockRestore();
+      const user = userEvent.setup();
+      await saveThenReturn(user);
+      await discardKeptCopy(user);
+    });
+
+    it('shows the load error with Close only while the new branch is not ready, and the changes once it is', async () => {
+      const { finish } = await typeWhileSaving();
+      failGet = true;
+      getError = new ContentError('not-indexed');
+      await finish();
+      expect(
+        await screen.findByRole('heading', { name: 'Cannot open document' })
+      ).toBeVisible();
+      const alert = screen
+        .getAllByRole('alert')
+        .find((node) =>
+          /Cannot read “content\/posts\/hello\.mdx”/.test(
+            node.textContent ?? ''
+          )
+        );
+      expect(alert).toHaveTextContent("isn't ready yet");
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Close' })).toBeVisible();
+      expect(storedOn('docs/hello-edits')).toBe('Hello!?');
+
+      failGet = false;
+      act(() => {
+        window.location.hash = '#/collections/post';
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+      act(() => {
+        window.location.hash = helloHash;
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+      await waitFor(() =>
+        expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Hello!?')
+      );
+      await waitFor(() =>
+        expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible()
+      );
+    });
   });
 
   it('shows a validation refusal of the new-branch write on the field', async () => {
@@ -1510,7 +2670,7 @@ describe('Save to new branch', () => {
     errors.mockRestore();
   });
 
-  it('shows the after-save failure on the new branch, and its Retry saves there without the action', async () => {
+  it('shows the after-save failure on the new branch, and its Retry runs only afterSave there, and leaves the typed value unsaved', async () => {
     const action = withAction();
     failAfterSave = true;
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -1527,9 +2687,14 @@ describe('Save to new branch', () => {
     await user.click(
       within(toastShown() as HTMLElement).getByRole('button', { name: 'Retry' })
     );
-    await waitFor(() => expect(updates).toHaveLength(1));
-    expect(updates[0]?.branch).toBe('docs/hello-edits');
+    await waitFor(() =>
+      expect(
+        screen.queryByText('The document was saved. An afterSave hook failed.')
+      ).toBeNull()
+    );
+    expect(updates).toHaveLength(0);
     expect(action).toHaveBeenCalledOnce();
+    expect(await screen.findByLabelText(/^Title\b/)).toHaveValue('Hello!?');
     errors.mockRestore();
   });
 
@@ -1712,8 +2877,7 @@ describe('Save to new branch', () => {
       const branches = await screen.findByRole('dialog', { name: 'Branches' });
       await user.click(within(branches).getByText('main'));
       await waitFor(() => expect(toastShown()).toBeNull());
-      act(() => release());
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await act(async () => release());
       expect(updates).toHaveLength(0);
       expect(screen.queryByRole('dialog')).toBeNull();
     });
@@ -1824,5 +2988,2624 @@ describe('Save to new branch', () => {
       expect(updates).toHaveLength(0);
       expect(switchCalls).toHaveLength(0);
     });
+  });
+});
+
+describe('branch switcher rows and creating a branch', () => {
+  const openSwitcher = async () => {
+    const user = userEvent.setup();
+    renderAdmin();
+    await user.click(await screen.findByRole('button', { name: /^Branch:/ }));
+    return {
+      user,
+      dialog: await screen.findByRole('dialog', { name: 'Branches' }),
+    };
+  };
+
+  const startCreate = async (name = 'cms/x') => {
+    const opened = await openSwitcher();
+    await opened.user.click(
+      await within(opened.dialog).findByRole('button', { name: 'New branch' })
+    );
+    await opened.user.type(
+      within(opened.dialog).getByRole('searchbox', { name: 'New branch name' }),
+      name
+    );
+    return opened;
+  };
+
+  const press = (
+    dialog: HTMLElement,
+    user: ReturnType<typeof userEvent.setup>
+  ) =>
+    user.click(
+      within(dialog).getByRole('button', { name: /^(Create branch|Retry)$/ })
+    );
+
+  it('shows a pull request number on its row and finds the branch by it', async () => {
+    pullRequestUrls = {
+      'feature/news': 'https://github.com/acme/site/pull/482',
+      other: 'https://github.com/acme/site/compare/other',
+    };
+    const { user, dialog } = await openSwitcher();
+    await within(dialog).findByText('#482');
+    expect(
+      within(dialog).queryByText(/^#/, { selector: 'span' })
+    ).toHaveTextContent('#482');
+    await user.type(
+      within(dialog).getByRole('searchbox', { name: 'Search branches' }),
+      '#482'
+    );
+    expect(
+      within(dialog)
+        .getAllByRole('listitem')
+        .map((row) => row.textContent)
+    ).toEqual(['feature/news#482']);
+  });
+
+  it('makes a branch from the current one and lands on it when it is ready', async () => {
+    let ready: () => void = () => {};
+    const create = vi.fn(async ({ name }: { name: string; from: string }) => ({
+      name,
+      ready: new Promise<void>((resolve) => {
+        ready = resolve;
+      }),
+    }));
+    createBranch = create;
+    const { user, dialog } = await startCreate();
+    await press(dialog, user);
+    await user.click(within(dialog).getByRole('button', { name: 'Creating' }));
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create).toHaveBeenCalledWith({ name: 'cms/x', from: 'main' });
+    expect(
+      await within(dialog).findByRole('button', { name: 'Creating' })
+    ).toHaveAttribute('aria-disabled', 'true');
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+    act(() => ready());
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Branches' })).toBeNull()
+    );
+    expect(screen.getByRole('button', { name: 'Branch: cms/x' })).toBeVisible();
+  });
+
+  it('keeps the form with Retry when the branch could not be made, and retries with the same name', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const create = vi
+      .fn<NonNullable<BranchSource['create']>>()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ name: 'cms/x' });
+    createBranch = create;
+    const { user, dialog } = await startCreate();
+    await press(dialog, user);
+    expect(
+      await within(dialog).findByText("Couldn't create cms/x. Try again.")
+    ).toBeVisible();
+    expect(warn).toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: /^Branch: main/ })).toBeVisible();
+    await press(dialog, user);
+    expect(create).toHaveBeenLastCalledWith({ name: 'cms/x', from: 'main' });
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Branch: cms/x' })
+      ).toBeVisible()
+    );
+  });
+
+  it('warns and does not switch when the branch was made but is not ready', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const create = vi.fn(async ({ name }: { name: string; from: string }) => ({
+      name,
+      ready: Promise.reject(new Error('timed out')),
+    }));
+    createBranch = create;
+    const { user, dialog } = await startCreate();
+    await press(dialog, user);
+    expect(
+      await screen.findByText(
+        "cms/x isn't ready yet. It was made. You can switch to it after reloading the page."
+      )
+    ).toBeVisible();
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: /^Branch: main/ })).toBeVisible();
+    expect(await screen.findByRole('button', { name: /cms\/x/ })).toBeVisible();
+  });
+
+  it('keeps an unready branch unswitchable after creating clears and after a later create', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    createBranch = vi.fn(async ({ name }: { name: string; from: string }) =>
+      name === 'cms/x'
+        ? { name, ready: Promise.reject(new Error('timed out')) }
+        : { name }
+    );
+    const { user, dialog } = await startCreate();
+    await press(dialog, user);
+    await within(dialog).findByText(/isn't ready yet/);
+    const unswitchable = () => {
+      const row = within(dialog).getByRole('button', { name: /cms\/x/ });
+      expect(row).toHaveAttribute('aria-disabled', 'true');
+      expect(row).toHaveTextContent('Reload to switch');
+      expect(row).not.toHaveTextContent('Getting ready');
+    };
+    unswitchable();
+    await user.click(within(dialog).getByRole('button', { name: /cms\/x/ }));
+    expect(screen.getByRole('button', { name: /^Branch: main/ })).toBeVisible();
+    await user.click(
+      within(dialog).getByRole('button', { name: 'New branch' })
+    );
+    await user.type(
+      within(dialog).getByRole('searchbox', { name: 'New branch name' }),
+      'cms/y'
+    );
+    await press(dialog, user);
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Branch: cms/y' })
+      ).toBeVisible()
+    );
+    await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+    const reopened = await screen.findByRole('dialog', { name: 'Branches' });
+    const row = within(reopened).getByRole('button', { name: /cms\/x/ });
+    expect(row).toHaveAttribute('aria-disabled', 'true');
+    await user.click(row);
+    expect(screen.getByRole('button', { name: 'Branch: cms/y' })).toBeVisible();
+  });
+
+  it('refuses Switch to while an afterSave hook still runs, and switches once it ends', async () => {
+    useUnprotectedBranch();
+    window.location.hash = '#/collections/post/content%2Fposts%2Fhello.mdx';
+    let ready: () => void = () => {};
+    createBranch = async ({ name }) => ({
+      name,
+      ready: new Promise<void>((resolve) => {
+        ready = resolve;
+      }),
+    });
+    const { user, dialog } = await startCreate();
+    await press(dialog, user);
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Close branches' })
+    );
+    let endAfterSave: () => void = () => {};
+    holdAfterSave = new Promise<void>((resolve) => {
+      endAfterSave = resolve;
+    });
+    await user.type(await screen.findByLabelText(/^Title\b/), '!');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(readAnyFormDirty()).toBe(false);
+    const formId = toFormId('content/posts/hello.mdx');
+
+    act(() => ready());
+    await user.click(
+      await screen.findByRole('button', { name: 'Switch to cms/x' })
+    );
+    expect(
+      screen.getByRole('button', { name: /^Branch: feature\/news/ })
+    ).toBeVisible();
+    expect(
+      await screen.findByText('Wait for the save to finish.')
+    ).toBeVisible();
+    expect(useFormStore.getState().forms[formId]).toBeDefined();
+    expect(useFormStore.getState().saves[formId]?.phase).toBe('saving');
+
+    act(() => endAfterSave());
+    await waitFor(() =>
+      expect(useFormStore.getState().saves[formId]?.phase).toBe('saved')
+    );
+    await waitFor(() =>
+      expect(screen.queryByText('Wait for the save to finish.')).toBeNull()
+    );
+    await user.click(screen.getByRole('button', { name: 'Switch to cms/x' }));
+    expect(screen.getByRole('button', { name: 'Branch: cms/x' })).toBeVisible();
+  });
+
+  it('says to wait for the save, not to save, when Switch to is pressed while the write runs', async () => {
+    useUnprotectedBranch();
+    window.location.hash = '#/collections/post/content%2Fposts%2Fhello.mdx';
+    let ready: () => void = () => {};
+    createBranch = async ({ name }) => ({
+      name,
+      ready: new Promise<void>((resolve) => {
+        ready = resolve;
+      }),
+    });
+    const { user, dialog } = await startCreate();
+    await press(dialog, user);
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Close branches' })
+    );
+    holdUpdates = true;
+    await user.type(await screen.findByLabelText(/^Title\b/), '!');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(releaseUpdate).toBeDefined());
+    expect(readAnyFormDirty()).toBe(true);
+
+    act(() => ready());
+    await user.click(
+      await screen.findByRole('button', { name: 'Switch to cms/x' })
+    );
+    expect(
+      await screen.findByText('Wait for the save to finish.')
+    ).toBeVisible();
+    expect(screen.queryByText('Save or discard your changes first')).toBeNull();
+    act(() => releaseUpdate?.());
+  });
+
+  it("shows a blocked note's Switch to reason once", async () => {
+    useUnprotectedBranch();
+    window.location.hash = '#/collections/post/content%2Fposts%2Fhello.mdx';
+    let ready: () => void = () => {};
+    createBranch = async ({ name }) => ({
+      name,
+      ready: new Promise<void>((resolve) => {
+        ready = resolve;
+      }),
+    });
+    const { user, dialog } = await startCreate();
+    await press(dialog, user);
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Close branches' })
+    );
+    await user.type(await screen.findByLabelText(/^Title\b/), '!');
+    act(() => ready());
+    await screen.findByRole('button', { name: 'Switch to cms/x' });
+    await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+    const reopened = await screen.findByRole('dialog', { name: 'Branches' });
+    await user.click(
+      await within(reopened).findByRole('button', { name: 'Switch to cms/x' })
+    );
+
+    expect(
+      within(reopened).getAllByText('Save or discard your changes first')
+    ).toHaveLength(1);
+    expect(
+      screen.getByRole('button', { name: /^Branch: feature\/news/ })
+    ).toBeVisible();
+  });
+
+  it('holds the auto-switch to a ready branch until the running save ends', async () => {
+    let ready: () => void = () => {};
+    createBranch = async ({ name }) => ({
+      name,
+      ready: new Promise<void>((resolve) => {
+        ready = resolve;
+      }),
+    });
+    const { user, dialog } = await startCreate();
+    await press(dialog, user);
+    const formId = toFormId('content/posts/hello.mdx');
+    act(() =>
+      useFormStore.getState().setSavePhase(formId, { phase: 'saving' })
+    );
+    act(() => ready());
+    expect(await within(dialog).findByText(/cms\/x is ready/)).toBeVisible();
+    expect(screen.getByRole('button', { name: /^Branch: main/ })).toBeVisible();
+
+    act(() => useFormStore.getState().setSavePhase(formId, { phase: 'saved' }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Branch: cms/x' })
+      ).toBeVisible()
+    );
+    expect(screen.queryByRole('dialog', { name: 'Branches' })).toBeNull();
+  });
+
+  it('drops the held auto-switch when the pop-up closes, leaving Switch to in the toast', async () => {
+    let ready: () => void = () => {};
+    createBranch = async ({ name }) => ({
+      name,
+      ready: new Promise<void>((resolve) => {
+        ready = resolve;
+      }),
+    });
+    const { user, dialog } = await startCreate();
+    await press(dialog, user);
+    const formId = toFormId('content/posts/hello.mdx');
+    act(() =>
+      useFormStore.getState().setSavePhase(formId, { phase: 'saving' })
+    );
+    act(() => ready());
+    await within(dialog).findByText(/cms\/x is ready/);
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Close branches' })
+    );
+    act(() => useFormStore.getState().setSavePhase(formId, { phase: 'saved' }));
+
+    const switchTo = await screen.findByRole('button', {
+      name: 'Switch to cms/x',
+    });
+    expect(screen.getByRole('button', { name: /^Branch: main/ })).toBeVisible();
+    await user.click(switchTo);
+    expect(screen.getByRole('button', { name: 'Branch: cms/x' })).toBeVisible();
+  });
+
+  it('offers Switch in a toast when the pop-up was closed while the branch was made', async () => {
+    let ready: () => void = () => {};
+    createBranch = async ({ name }) => ({
+      name,
+      ready: new Promise<void>((resolve) => {
+        ready = resolve;
+      }),
+    });
+    const { user, dialog } = await startCreate();
+    await press(dialog, user);
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Close branches' })
+    );
+    act(() => ready());
+    expect(await screen.findByText('cms/x is ready')).toBeVisible();
+    expect(screen.getByRole('button', { name: /^Branch: main/ })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Switch to cms/x' }));
+    expect(screen.getByRole('button', { name: 'Branch: cms/x' })).toBeVisible();
+  });
+
+  it('shows an error toast with Retry when the branch could not be made while the pop-up is closed', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let fail: (cause: Error) => void = () => {};
+    const create = vi
+      .fn<NonNullable<BranchSource['create']>>()
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            fail = reject;
+          })
+      )
+      .mockResolvedValueOnce({ name: 'cms/x' });
+    createBranch = create;
+    const { user, dialog } = await startCreate();
+    await press(dialog, user);
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Close branches' })
+    );
+    act(() => fail(new Error('offline')));
+    expect(await screen.findByText("Couldn't create cms/x")).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(create).toHaveBeenLastCalledWith({ name: 'cms/x', from: 'main' });
+  });
+
+  it('shows each branch its own unsaved count, and none once the edits are discarded', async () => {
+    localStorage.setItem(
+      draftKey(toFormId('content/posts/hello.mdx'), undefined, 'other'),
+      JSON.stringify({
+        version: 2,
+        values: { title: 'Kept' },
+        baseline: { title: 'Hello' },
+      })
+    );
+    localStorage.setItem(
+      draftKey(toFormId('content/posts/breaking.mdx'), undefined, 'other'),
+      JSON.stringify({
+        version: 2,
+        values: { title: 'Kept' },
+        baseline: { title: 'Breaking' },
+      })
+    );
+    const { dialog } = await openSwitcher();
+    const other = await within(dialog).findByRole('button', { name: /^other/ });
+    expect(other).toHaveTextContent('2 unsaved');
+    expect(
+      within(dialog).getByRole('button', { name: /^main/ })
+    ).not.toHaveTextContent('unsaved');
+  });
+
+  it('stays on the branch it started on, and toasts, when the branch changed while it was made', async () => {
+    let ready: () => void = () => {};
+    createBranch = async ({ name }) => ({
+      name,
+      ready: new Promise<void>((resolve) => {
+        ready = resolve;
+      }),
+    });
+    const { user, dialog } = await startCreate();
+    await press(dialog, user);
+    await user.click(
+      await within(dialog).findByRole('button', { name: /^other/ })
+    );
+    await user.click(screen.getByRole('button', { name: /^Branch: other/ }));
+    act(() => ready());
+    expect(await screen.findByText('cms/x is ready')).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: /^Branch: other/ })
+    ).toBeVisible();
+  });
+
+  it('lands on the new branch when it started from the default branch while on another one', async () => {
+    const create = vi.fn(async ({ name }: { name: string; from: string }) => ({
+      name,
+    }));
+    createBranch = create;
+    const first = await openSwitcher();
+    await first.user.click(
+      await within(first.dialog).findByRole('button', { name: /^other/ })
+    );
+    await first.user.click(
+      screen.getByRole('button', { name: /^Branch: other/ })
+    );
+    const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+    await first.user.click(
+      within(dialog).getByRole('button', { name: 'New branch' })
+    );
+    await first.user.type(
+      within(dialog).getByRole('searchbox', { name: 'New branch name' }),
+      'cms/x'
+    );
+    await first.user.click(
+      within(
+        within(dialog).getByRole('radiogroup', { name: 'Start from' })
+      ).getByRole('radio', { name: /^main/ })
+    );
+    await press(dialog, first.user);
+    expect(create).toHaveBeenCalledWith({ name: 'cms/x', from: 'main' });
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Branch: cms/x' })
+      ).toBeVisible()
+    );
+  });
+
+  const openDocument = async (user: ReturnType<typeof userEvent.setup>) => {
+    window.location.hash = '#/collections/post';
+    renderAdmin();
+    await user.click(await screen.findByRole('button', { name: /hello\.mdx/ }));
+    return screen.findByLabelText(/^Title\b/);
+  };
+
+  it("counts the current branch's dirty form, and drops the badge once the edit is undone", async () => {
+    const user = userEvent.setup();
+    const title = await openDocument(user);
+    await user.type(title, '!');
+    await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+    expect(
+      await within(dialog).findByRole('button', { name: /^main/ })
+    ).toHaveTextContent('1 unsaved');
+    await user.keyboard('{Escape}');
+    await user.click(title);
+    await user.keyboard('{Backspace}');
+    await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+    const again = await screen.findByRole('dialog', { name: 'Branches' });
+    expect(
+      await within(again).findByRole('button', { name: /^main/ })
+    ).not.toHaveTextContent('unsaved');
+  });
+
+  it('keeps New branch off while the list loads, and Create branch off with unsaved changes', async () => {
+    const user = userEvent.setup();
+    let release: () => void = () => {};
+    heldDefault = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    createBranch = async ({ name }) => ({ name });
+    const title = await openDocument(user);
+    await user.click(screen.getByRole('button', { name: 'Branches' }));
+    const loading = await screen.findByRole('dialog', { name: 'Branches' });
+    expect(
+      within(loading).getByRole('button', { name: 'New branch' })
+    ).toBeDisabled();
+    release();
+    await within(loading).findByRole('button', { name: /^main/ });
+    await user.keyboard('{Escape}');
+    await user.type(title, '!');
+    await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+    expect(
+      within(dialog).getByText('Save or discard your changes first')
+    ).toBeVisible();
+    await user.click(
+      within(dialog).getByRole('button', { name: 'New branch' })
+    );
+    await user.type(
+      within(dialog).getByRole('searchbox', { name: 'New branch name' }),
+      'cms/x'
+    );
+    expect(
+      within(dialog).getByRole('button', { name: 'Create branch' })
+    ).toBeDisabled();
+  });
+
+  it('stays put and toasts when a form became dirty while the branch was made', async () => {
+    let ready: () => void = () => {};
+    createBranch = async ({ name }) => ({
+      name,
+      ready: new Promise<void>((resolve) => {
+        ready = resolve;
+      }),
+    });
+    const user = userEvent.setup();
+    const title = await openDocument(user);
+    await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+    await user.click(
+      await within(dialog).findByRole('button', { name: 'New branch' })
+    );
+    await user.type(
+      within(dialog).getByRole('searchbox', { name: 'New branch name' }),
+      'cms/x'
+    );
+    await press(dialog, user);
+    fireEvent.change(title, { target: { value: 'Hello!' } });
+    act(() => ready());
+    expect(await within(dialog).findByText('cms/x is ready')).toBeVisible();
+    expect(document.querySelectorAll('[data-sonner-toast]')).toHaveLength(0);
+    const switchButton = within(dialog).getByRole('button', {
+      name: 'Switch to cms/x',
+    });
+    await user.click(switchButton);
+    const note = dialog.querySelector(
+      '[data-slot="branch-outcome-note"]'
+    ) as HTMLElement;
+    expect(
+      within(dialog).getAllByText('Save or discard your changes first')
+    ).toHaveLength(1);
+    expect(within(note).getByText('cms/x is ready')).toBeVisible();
+    expect(screen.getByRole('button', { name: /^Branch: main/ })).toBeVisible();
+  });
+
+  it('refuses Switch in the ready toast, and a Retry, while a form is dirty', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let ready: () => void = () => {};
+    createBranch = async ({ name }) => ({
+      name,
+      ready: new Promise<void>((resolve) => {
+        ready = resolve;
+      }),
+    });
+    const user = userEvent.setup();
+    const title = await openDocument(user);
+    await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+    await user.click(
+      await within(dialog).findByRole('button', { name: 'New branch' })
+    );
+    await user.type(
+      within(dialog).getByRole('searchbox', { name: 'New branch name' }),
+      'cms/x'
+    );
+    await press(dialog, user);
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Close branches' })
+    );
+    act(() => ready());
+    await screen.findByText('cms/x is ready');
+    await user.type(title, '!');
+    await user.click(screen.getByRole('button', { name: 'Switch to cms/x' }));
+    expect(
+      await screen.findByText('Save or discard your changes first')
+    ).toBeVisible();
+    expect(screen.getByRole('button', { name: /^Branch: main/ })).toBeVisible();
+  });
+
+  it("reads no other branch's drafts while the switcher is closed", async () => {
+    localStorage.setItem(
+      draftKey(toFormId('content/posts/hello.mdx'), undefined, 'other'),
+      JSON.stringify({
+        version: 2,
+        values: { title: 'Kept' },
+        baseline: { title: 'Hello' },
+      })
+    );
+    const read = vi.spyOn(window.localStorage, 'getItem');
+    const user = userEvent.setup();
+    const title = await openDocument(user);
+    await user.type(title, '!');
+    const touched = () =>
+      read.mock.calls.some(([key]) => String(key).includes('@@other'));
+    expect(touched()).toBe(false);
+    await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+    await within(dialog).findByRole('button', { name: /^other/ });
+    await waitFor(() => expect(touched()).toBe(true));
+    read.mockRestore();
+  });
+
+  const failWhileClosed = async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const rejects: ((cause: Error) => void)[] = [];
+    createBranch = vi.fn<NonNullable<BranchSource['create']>>(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejects.push(reject);
+        })
+    );
+    const { user, dialog } = await startCreate();
+    await press(dialog, user);
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Close branches' })
+    );
+    act(() => rejects[0](new Error('offline')));
+    await screen.findByText("Couldn't create cms/x");
+    return { user, rejects };
+  };
+
+  const toasts = () => document.querySelectorAll('[data-sonner-toast]');
+
+  it('takes the failure toast back when the switcher reopens and shows the note instead', async () => {
+    const { user } = await failWhileClosed();
+    await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+    expect(
+      await within(dialog).findByText("Couldn't create cms/x. Try again.")
+    ).toBeVisible();
+    await waitFor(() => expect(toasts()).toHaveLength(0));
+  });
+
+  it('keeps the typed name and the form when the form create fails while the switcher is closed', async () => {
+    const { user } = await failWhileClosed();
+    await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+    expect(
+      await within(dialog).findByRole('searchbox', { name: 'New branch name' })
+    ).toHaveValue('cms/x');
+  });
+
+  it('takes the failure toast back after the failed form create is emptied and the switcher closed', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    createBranch = vi.fn<NonNullable<BranchSource['create']>>(() =>
+      Promise.reject(new Error('offline'))
+    );
+    const { user, dialog } = await startCreate();
+    await press(dialog, user);
+    await within(dialog).findByText(/Couldn't create cms\/x\. Try/);
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Clear name' })
+    );
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Close branches' })
+    );
+    await screen.findByText("Couldn't create cms/x");
+    await user.click(await screen.findByRole('button', { name: /^Branch:/ }));
+    const reopened = await screen.findByRole('dialog', { name: 'Branches' });
+    expect(
+      await within(reopened).findByText(/Couldn't create cms\/x\. Try/)
+    ).toBeVisible();
+    await waitFor(() => expect(toasts()).toHaveLength(0));
+  });
+
+  it('retries from the note, and focuses the search box only when the retry started', async () => {
+    const { user, rejects } = await failWhileClosed();
+    await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+    await user.click(
+      await within(dialog).findByRole('button', { name: 'Retry' })
+    );
+    await waitFor(() => expect(rejects).toHaveLength(2));
+    expect(createBranch).toHaveBeenLastCalledWith({
+      name: 'cms/x',
+      from: 'main',
+    });
+    expect(await within(dialog).findByText('Creating cms/x…')).toBeVisible();
+    act(() => rejects[1](new Error('offline')));
+    expect(
+      await within(dialog).findByText("Couldn't create cms/x. Try again.")
+    ).toBeVisible();
+    await waitFor(() => expect(toasts()).toHaveLength(0));
+  });
+
+  it('sends no toast for a ready note once you switched to its branch from the list', async () => {
+    let ready: () => void = () => {};
+    createBranch = async ({ name }) => ({
+      name,
+      ready: new Promise<void>((resolve) => {
+        ready = resolve;
+      }),
+    });
+    const { user, dialog } = await startCreate();
+    await press(dialog, user);
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Close branches' })
+    );
+    act(() => ready());
+    await screen.findByText('cms/x is ready');
+    await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+    const open = await screen.findByRole('dialog', { name: 'Branches' });
+    await waitFor(() => expect(toasts()).toHaveLength(0));
+    const row = (
+      await within(open).findAllByRole('button', { name: /cms\/x/ })
+    ).find((button) => !/Switch to/.test(button.textContent ?? ''));
+    if (!row) throw new Error('no cms/x row');
+    await user.click(row);
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Branch: cms/x' })
+      ).toBeVisible()
+    );
+    if (screen.queryByRole('dialog', { name: 'Branches' })) {
+      await user.keyboard('{Escape}');
+    }
+    await act(async () => {});
+    await waitFor(() => expect(toasts()).toHaveLength(0), { timeout: 3000 });
+  });
+
+  it('keeps a failure toast gone after its own Dismiss when the failure first showed in the form', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let fail: () => void = () => {};
+    createBranch = vi.fn<NonNullable<BranchSource['create']>>(
+      () =>
+        new Promise((_resolve, reject) => {
+          fail = () => reject(new Error('offline'));
+        })
+    );
+    const { user, dialog } = await startCreate();
+    await press(dialog, user);
+    act(() => fail());
+    expect(
+      await within(dialog).findByText("Couldn't create cms/x. Try again.")
+    ).toBeVisible();
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Close branches' })
+    );
+    const sent = (await screen.findByText("Couldn't create cms/x")).closest(
+      '[data-slot=toast]'
+    ) as HTMLElement;
+    await user.click(within(sent).getByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => expect(toasts()).toHaveLength(0));
+    await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+    const again = await screen.findByRole('dialog', { name: 'Branches' });
+    expect(within(again).queryByText(/Couldn't create cms\/x/)).toBeNull();
+    await user.click(
+      within(again).getByRole('button', { name: 'Close branches' })
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Branches' })).toBeNull()
+    );
+    expect(toasts()).toHaveLength(0);
+  });
+
+  it('keeps a ready outcome as the note after its toast closes by itself', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let finish: () => void = () => {};
+    createBranch = vi.fn<NonNullable<BranchSource['create']>>(
+      ({ name }) =>
+        new Promise((resolve) => {
+          finish = () => resolve({ name });
+        })
+    );
+    const { user, dialog } = await startCreate();
+    await press(dialog, user);
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Close branches' })
+    );
+    act(() => finish());
+    expect(await screen.findByText('cms/x is ready')).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    await waitFor(() => expect(toasts()).toHaveLength(0));
+    await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+    const again = await screen.findByRole('dialog', { name: 'Branches' });
+    expect(within(again).getByText('cms/x is ready')).toBeVisible();
+  });
+
+  it('keeps a failure toast gone after its own Dismiss, also once the switcher opens and closes', async () => {
+    const { user } = await failWhileClosed();
+    const toast = screen
+      .getByText("Couldn't create cms/x")
+      .closest('[data-slot=toast]') as HTMLElement;
+    await user.click(within(toast).getByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => expect(toasts()).toHaveLength(0));
+    await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+    expect(within(dialog).queryByText(/Couldn't create cms\/x/)).toBeNull();
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Close branches' })
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Branches' })).toBeNull()
+    );
+    expect(toasts()).toHaveLength(0);
+    expect(screen.queryByText("Couldn't create cms/x")).toBeNull();
+  });
+
+  it('sends one toast when the switcher closes with the note, and none after Dismiss', async () => {
+    const { user } = await failWhileClosed();
+    await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+    await user.click(
+      await within(dialog).findByRole('button', { name: 'Dismiss' })
+    );
+    expect(
+      within(dialog).getByRole('searchbox', { name: 'Search branches' })
+    ).toHaveFocus();
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Close branches' })
+    );
+    await waitFor(() => expect(toasts()).toHaveLength(0));
+    await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+    const again = await screen.findByRole('dialog', { name: 'Branches' });
+    expect(within(again).queryByText(/Couldn't create cms\/x/)).toBeNull();
+  });
+
+  it.each([
+    ['desktop', false],
+    ['phone sheet', true],
+  ] as const)(
+    'ArrowDown in the New branch name field stays in the field (%s)',
+    async (_tier, phone) => {
+      createBranch = async ({ name }) => ({ name });
+      if (phone) phoneTier();
+      const { user, dialog } = await startCreate('cms/a');
+      const name = within(dialog).getByRole('searchbox', {
+        name: 'New branch name',
+      });
+      await user.keyboard('{ArrowDown}');
+      expect(name).toHaveFocus();
+    }
+  );
+
+  describe.each([
+    ['desktop', false],
+    ['phone sheet', true],
+  ] as const)('a form create that failed while closed (%s)', (_tier, phone) => {
+    const failThenRetry = async (end: 'ready' | 'unready') => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      if (phone) phoneTier();
+      window.location.hash = '#/screens/branch-action';
+      let failFirst: () => void = () => {};
+      let finish: () => void = () => {};
+      createBranch = vi
+        .fn<NonNullable<BranchSource['create']>>()
+        .mockImplementationOnce(
+          () =>
+            new Promise((_resolve, reject) => {
+              failFirst = () => reject(new Error('offline'));
+            })
+        )
+        .mockImplementation(
+          ({ name }) =>
+            new Promise((resolve) => {
+              finish = () =>
+                resolve({
+                  name,
+                  ready:
+                    end === 'ready'
+                      ? Promise.resolve()
+                      : Promise.reject(new Error('late')),
+                });
+            })
+        );
+      const { user, dialog } = await startCreate('cms/a');
+      await press(dialog, user);
+      await user.keyboard('{Escape}');
+      act(() => failFirst());
+      await screen.findByText("Couldn't create cms/a");
+      return { user, finish: () => act(() => finish()) };
+    };
+
+    it.each(['ready', 'unready'] as const)(
+      'resets the form when the note Retry ends %s, and never shows "already exists"',
+      async (end) => {
+        const { user, finish } = await failThenRetry(end);
+        await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+        const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+        const name = await within(dialog).findByRole('searchbox', {
+          name: 'New branch name',
+        });
+        expect(name).toHaveValue('cms/a');
+        await user.click(
+          await within(dialog).findByRole('button', { name: 'Retry' })
+        );
+        finish();
+        if (end === 'ready') {
+          expect(
+            await screen.findByRole('button', { name: 'Branch: cms/a' })
+          ).toBeVisible();
+        } else {
+          expect(
+            await within(dialog).findByText(/cms\/a isn't ready yet/)
+          ).toBeVisible();
+          expect(
+            within(dialog).queryByRole('form', { name: 'New branch form' })
+          ).toBeNull();
+        }
+        expect(screen.queryByText(/already exists/)).toBeNull();
+      }
+    );
+
+    it('resets the hidden form when the toast Retry ends ready, so reopening shows the list', async () => {
+      const { user, finish } = await failThenRetry('ready');
+      await user.click(screen.getByRole('button', { name: 'Retry' }));
+      finish();
+      expect(await screen.findByText('cms/a is ready')).toBeVisible();
+      await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+      const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+      expect(
+        await within(dialog).findByRole('button', { name: 'New branch' })
+      ).toBeVisible();
+      expect(
+        within(dialog).queryByRole('form', { name: 'New branch form' })
+      ).toBeNull();
+    });
+
+    it('keeps a different typed name and shows the ready outcome beside it when the toast Retry ends', async () => {
+      const { user, finish } = await failThenRetry('ready');
+      await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+      const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+      const name = await within(dialog).findByRole('searchbox', {
+        name: 'New branch name',
+      });
+      await user.clear(name);
+      await user.type(name, 'cms/b');
+      await user.keyboard('{Escape}');
+      await user.click(await screen.findByRole('button', { name: 'Retry' }));
+      finish();
+      expect(await screen.findByText('cms/a is ready')).toBeVisible();
+      await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+      const reopened = await screen.findByRole('dialog', { name: 'Branches' });
+      expect(
+        await within(reopened).findByRole('searchbox', {
+          name: 'New branch name',
+        })
+      ).toHaveValue('cms/b');
+      expect(await within(reopened).findByText('cms/a is ready')).toBeVisible();
+    });
+  });
+
+  it.each([
+    [
+      'hit its deadline',
+      new BranchCreateError('no answer', 'timeout'),
+      "Couldn't create cms/x. Check your connection, then retry. It may still have been made, so reload to check.",
+      true,
+    ],
+    [
+      'was refused because the name is taken',
+      new BranchCreateError('conflict', 'exists'),
+      'A branch called cms/x already exists. Reload to see it.',
+      false,
+    ],
+    [
+      'failed with the server saying something long',
+      new Error('<html>502 Bad Gateway</html>'),
+      "Couldn't create cms/x. Try again.",
+      true,
+    ],
+    [
+      'needed a new sign-in',
+      new AuthError('expired'),
+      "Couldn't create cms/x. Sign in again to create a branch.",
+      false,
+    ],
+    [
+      'was refused for lack of access',
+      new BranchCreateError('403', 'forbidden'),
+      "Couldn't create cms/x. You don't have permission to create branches.",
+      false,
+    ],
+    [
+      'could not reach the sign-in service',
+      new AuthError('network'),
+      "Couldn't create cms/x. Can't reach the sign-in service. Try again.",
+      true,
+    ],
+    [
+      'was refused because of the branch name',
+      new BranchCreateError('422', 'refused'),
+      "Couldn't create cms/x. This branch name was refused.",
+      false,
+    ],
+    [
+      'failed for an unknown reason',
+      new Error('offline'),
+      "Couldn't create cms/x. Try again.",
+      true,
+    ],
+  ])(
+    'says the right thing and offers Retry only when it can help when the create %s',
+    async (_label, cause, words, retry) => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      createBranch = vi.fn<NonNullable<BranchSource['create']>>(() =>
+        Promise.reject(cause)
+      );
+      const { user, dialog } = await startCreate();
+      await press(dialog, user);
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent(words);
+      expect(
+        within(dialog).queryByRole('button', { name: 'Retry' }) !== null
+      ).toBe(retry);
+      await user.click(
+        within(dialog).getByRole('button', { name: 'Close branches' })
+      );
+      await screen.findByText("Couldn't create cms/x");
+      expect(screen.queryByRole('button', { name: 'Retry' }) !== null).toBe(
+        retry
+      );
+      await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+      const reopened = await screen.findByRole('dialog', { name: 'Branches' });
+      expect(await within(reopened).findByRole('alert')).toHaveTextContent(
+        words
+      );
+      expect(
+        within(reopened).queryByRole('button', { name: 'Retry' }) !== null
+      ).toBe(retry);
+    }
+  );
+
+  it('disables Create branch for a name the server said is taken until the name changes', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    createBranch = vi.fn<NonNullable<BranchSource['create']>>(() =>
+      Promise.reject(new BranchCreateError('conflict', 'exists'))
+    );
+    const { user, dialog } = await startCreate();
+    await press(dialog, user);
+    await within(dialog).findByText(/already exists/);
+    const create = within(dialog).getByRole('button', {
+      name: 'Create branch',
+    });
+    expect(create).toBeDisabled();
+    await user.type(
+      within(dialog).getByRole('searchbox', { name: 'New branch name' }),
+      '2'
+    );
+    expect(
+      within(dialog).getByRole('button', { name: 'Create branch' })
+    ).toBeEnabled();
+    expect(createBranch).toHaveBeenCalledTimes(1);
+  });
+
+  it('moves focus to the name field when a failure disables the focused Create branch', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    createBranch = vi.fn<NonNullable<BranchSource['create']>>(() =>
+      Promise.reject(new BranchCreateError('conflict', 'exists'))
+    );
+    const { user, dialog } = await startCreate();
+    await press(dialog, user);
+    await within(dialog).findByText(/already exists/);
+    expect(
+      within(dialog).getByRole('searchbox', { name: 'New branch name' })
+    ).toHaveFocus();
+  });
+
+  it.each([
+    ['exists', new BranchCreateError('conflict', 'exists')],
+    ['refused', new BranchCreateError('422', 'refused')],
+  ])(
+    'keeps Create branch off for the same name after a %s failure, even after closing and reopening',
+    async (_label, cause) => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      createBranch = vi.fn<NonNullable<BranchSource['create']>>(() =>
+        Promise.reject(cause)
+      );
+      const { user, dialog } = await startCreate();
+      await press(dialog, user);
+      await within(dialog).findByRole('alert');
+      expect(
+        within(dialog).getByRole('button', { name: 'Create branch' })
+      ).toBeDisabled();
+      await user.keyboard('{Escape}');
+      await user.click(await screen.findByRole('button', { name: /^Branch:/ }));
+      const reopened = await screen.findByRole('dialog', { name: 'Branches' });
+      const name = await within(reopened).findByRole('searchbox', {
+        name: 'New branch name',
+      });
+      expect(name).toHaveValue('cms/x');
+      expect(
+        within(reopened).getByRole('button', { name: 'Create branch' })
+      ).toBeDisabled();
+      await user.type(name, '2');
+      expect(
+        within(reopened).getByRole('button', { name: 'Create branch' })
+      ).toBeEnabled();
+    }
+  );
+
+  it('keeps Create branch off for a name refused while the switcher was closed', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const rejects: ((cause: Error) => void)[] = [];
+    createBranch = vi.fn<NonNullable<BranchSource['create']>>(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejects.push(reject);
+        })
+    );
+    const { user, dialog } = await startCreate();
+    await press(dialog, user);
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Close branches' })
+    );
+    act(() => rejects[0](new BranchCreateError('conflict', 'exists')));
+    await screen.findByText("Couldn't create cms/x");
+    await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+    const reopened = await screen.findByRole('dialog', { name: 'Branches' });
+    const name = await within(reopened).findByRole('searchbox', {
+      name: 'New branch name',
+    });
+    expect(name).toHaveValue('cms/x');
+    expect(
+      within(reopened).getByRole('button', { name: 'Create branch' })
+    ).toBeDisabled();
+    expect(within(reopened).getAllByRole('alert').pop()).toHaveTextContent(
+      'A branch called cms/x already exists. Reload to see it.'
+    );
+    await user.type(name, '{Enter}');
+    expect(createBranch).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets the same name be tried again after reopening once a sign-in failure is over', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    createBranch = vi.fn<NonNullable<BranchSource['create']>>(() =>
+      Promise.reject(new AuthError('expired'))
+    );
+    const { user, dialog } = await startCreate();
+    await press(dialog, user);
+    await within(dialog).findByRole('alert');
+    await user.keyboard('{Escape}');
+    await user.click(await screen.findByRole('button', { name: /^Branch:/ }));
+    const reopened = await screen.findByRole('dialog', { name: 'Branches' });
+    await within(reopened).findByRole('searchbox', { name: 'New branch name' });
+    expect(
+      within(reopened).getByRole('button', { name: 'Create branch' })
+    ).toBeEnabled();
+  });
+
+  it.each([
+    ['sign-in', new AuthError('expired')],
+    ['permission', new BranchCreateError('403', 'forbidden')],
+    ['sign-in service', new AuthError('network')],
+    ['timeout', new BranchCreateError('late', 'timeout')],
+  ])(
+    'leaves Create branch on for the same name after a %s failure',
+    async (_label, cause) => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      createBranch = vi.fn<NonNullable<BranchSource['create']>>(() =>
+        Promise.reject(cause)
+      );
+      const { user, dialog } = await startCreate();
+      await press(dialog, user);
+      await within(dialog).findByRole('alert');
+      expect(
+        within(dialog).getByRole('button', { name: /^(Create branch|Retry)$/ })
+      ).toBeEnabled();
+    }
+  );
+
+  it('keeps a taken name blocked after another create ended ready', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    createBranch = vi
+      .fn<NonNullable<BranchSource['create']>>()
+      .mockRejectedValueOnce(new BranchCreateError('conflict', 'exists'))
+      .mockImplementation(async ({ name }) => ({ name }));
+    window.location.hash = '#/screens/branch-action';
+    const { user, dialog } = await startCreate('cms/taken');
+    await press(dialog, user);
+    await within(dialog).findByText(/already exists/);
+    const name = within(dialog).getByRole('searchbox', {
+      name: 'New branch name',
+    });
+    await user.clear(name);
+    await user.type(name, 'cms/new');
+    await press(dialog, user);
+    await screen.findByRole('button', { name: 'Branch: cms/new' });
+    await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+    const reopened = await screen.findByRole('dialog', { name: 'Branches' });
+    await user.click(
+      await within(reopened).findByRole('button', { name: 'New branch' })
+    );
+    await user.type(
+      within(reopened).getByRole('searchbox', { name: 'New branch name' }),
+      'cms/taken'
+    );
+    expect(
+      within(reopened).getByRole('button', { name: 'Create branch' })
+    ).toBeDisabled();
+  });
+
+  it('keeps validating the name after a create ended ready', async () => {
+    createBranch = async ({ name }) => ({ name, ready: Promise.resolve() });
+    const { user, dialog } = await startCreate('cms/z');
+    await press(dialog, user);
+    await user.click(
+      await screen.findByRole('button', { name: 'Branch: cms/z' })
+    );
+    const reopened = await screen.findByRole('dialog', { name: 'Branches' });
+    await user.click(
+      await within(reopened).findByRole('button', { name: 'New branch' })
+    );
+    const name = within(reopened).getByRole('searchbox', {
+      name: 'New branch name',
+    });
+    await user.type(name, 'cms/z');
+    expect(await within(reopened).findByRole('alert')).toHaveTextContent(
+      /already exists/
+    );
+    expect(
+      within(reopened).getByRole('button', { name: 'Create branch' })
+    ).toBeDisabled();
+  });
+
+  it('does not pull focus from the top bar Search when a create ends in the maximised view', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let finish: () => void = () => {};
+    createBranch = vi.fn<NonNullable<BranchSource['create']>>(
+      ({ name }) =>
+        new Promise((resolve) => {
+          finish = () =>
+            resolve({ name, ready: Promise.reject(new Error('late')) });
+        })
+    );
+    const { user, dialog } = await startCreate();
+    await user.click(within(dialog).getByRole('button', { name: 'Maximise' }));
+    await screen.findByRole('button', { name: 'Restore' });
+    const frame = globalThis.document.querySelector<HTMLElement>(
+      '[data-slot="branch-maximised"]'
+    );
+    if (!frame) throw new Error('no maximised view');
+    await press(frame, user);
+    const search = await screen.findByRole('button', { name: /Search/ });
+    search.focus();
+    expect(search).toHaveFocus();
+    act(() => finish());
+    expect(
+      await within(frame).findByText(/cms\/x isn't ready yet/)
+    ).toBeVisible();
+    await act(async () => {});
+    expect(search).toHaveFocus();
+  });
+
+  it('never shows "already exists" while a form create ends ready', async () => {
+    createBranch = async ({ name }) => ({ name, ready: Promise.resolve() });
+    const { user, dialog } = await startCreate();
+    const seen: string[] = [];
+    const observer = new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          seen.push(node.textContent ?? '');
+        }
+      }
+    });
+    observer.observe(globalThis.document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+    await press(dialog, user);
+    await screen.findByRole('button', { name: 'Branch: cms/x' });
+    await act(async () => {});
+    observer.disconnect();
+    expect(seen.filter((text) => /already exists/.test(text))).toEqual([]);
+  });
+
+  it('keeps the toast when Retry is pressed after the provider lost its create', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    window.location.hash = '#/screens/branch-action';
+    createBranch = vi.fn<NonNullable<BranchSource['create']>>(() =>
+      Promise.reject(new Error('offline'))
+    );
+    const { user, dialog } = await startCreate();
+    await press(dialog, user);
+    await within(dialog).findByText(/Couldn't create cms\/x\. Try/);
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Close branches' })
+    );
+    await screen.findByText("Couldn't create cms/x");
+    act(() => dropCreate());
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(screen.getByText("Couldn't create cms/x")).toBeVisible();
+  });
+
+  it('leaves focus on the field you clicked when you dismiss the pop-up by clicking outside', async () => {
+    const { user } = await openSwitcher();
+    const outside = screen.getAllByRole('button', {
+      name: 'Toggle Sidebar',
+    })[0];
+    await user.click(outside);
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Branches' })).toBeNull()
+    );
+    expect(outside).toHaveFocus();
+  });
+
+  it('sends the toast again when the switcher closes with the note still held', async () => {
+    const { user } = await failWhileClosed();
+    await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+    await screen.findByRole('dialog', { name: 'Branches' });
+    await waitFor(() => expect(toasts()).toHaveLength(0));
+    await user.keyboard('{Escape}');
+    expect(await screen.findByText("Couldn't create cms/x")).toBeVisible();
+    expect(toasts()).toHaveLength(1);
+  });
+
+  it('keeps the failure toast when Retry is refused for unsaved edits, and retries once they are saved', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const create = vi
+      .fn<NonNullable<BranchSource['create']>>()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockImplementationOnce(() => new Promise(() => {}));
+    createBranch = create;
+    const user = userEvent.setup();
+    const title = await openDocument(user);
+    await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+    await user.click(
+      await within(dialog).findByRole('button', { name: 'New branch' })
+    );
+    await user.type(
+      within(dialog).getByRole('searchbox', { name: 'New branch name' }),
+      'cms/x'
+    );
+    await press(dialog, user);
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Close branches' })
+    );
+    await screen.findByText("Couldn't create cms/x");
+    await user.type(title, '!');
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(screen.getByText("Couldn't create cms/x")).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible();
+    expect(create).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+    const reopened = await screen.findByRole('dialog', { name: 'Branches' });
+    expect(
+      await within(reopened).findByText(/Couldn't create cms\/x/)
+    ).toBeVisible();
+    await user.click(
+      within(reopened).getByRole('button', { name: 'Close branches' })
+    );
+    await user.clear(title);
+    await user.type(title, 'Hello');
+    await waitFor(() => expect(readAnyFormDirty()).toBe(false));
+    await user.click(await screen.findByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(screen.queryByText("Couldn't create cms/x")).toBeNull()
+    );
+  });
+
+  it('shows one unsaved-changes warning however often a refused Retry or Switch to is pressed', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let ready: () => void = () => {};
+    createBranch = vi
+      .fn<NonNullable<BranchSource['create']>>()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockImplementationOnce(async ({ name }) => ({
+        name,
+        ready: new Promise<void>((resolve) => {
+          ready = resolve;
+        }),
+      }));
+    const user = userEvent.setup();
+    const title = await openDocument(user);
+    await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+    await user.click(
+      await within(dialog).findByRole('button', { name: 'New branch' })
+    );
+    await user.type(
+      within(dialog).getByRole('searchbox', { name: 'New branch name' }),
+      'cms/x'
+    );
+    await press(dialog, user);
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Close branches' })
+    );
+    await screen.findByText("Couldn't create cms/x");
+    await user.type(title, '!');
+    const retry = screen.getByRole('button', { name: 'Retry' });
+    await user.click(retry);
+    await user.click(retry);
+    await user.click(retry);
+    const warnings = () =>
+      screen.queryAllByText('Save or discard your changes first');
+    await waitFor(() => expect(warnings()).toHaveLength(1));
+    await user.clear(title);
+    await user.type(title, 'Hello');
+    await waitFor(() => expect(readAnyFormDirty()).toBe(false));
+    await user.click(await screen.findByRole('button', { name: 'Retry' }));
+    act(() => ready());
+    await screen.findByText('cms/x is ready');
+    await user.type(title, '!');
+    const switchTo = screen.getByRole('button', { name: 'Switch to cms/x' });
+    await user.click(switchTo);
+    await user.click(switchTo);
+    await user.click(switchTo);
+    await waitFor(() => expect(warnings()).toHaveLength(1));
+  });
+
+  it('shows one wait warning however often Retry is pressed while another create runs', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    createBranch = vi
+      .fn<NonNullable<BranchSource['create']>>()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockImplementationOnce(() => new Promise(() => {}));
+    window.location.hash = '#/screens/branch-action';
+    const { user, dialog } = await startCreate();
+    await press(dialog, user);
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Close branches' })
+    );
+    await screen.findByText("Couldn't create cms/x");
+    act(() => createDirect('cms/y', 'main'));
+    const retry = screen.getByRole('button', { name: 'Retry' });
+    await user.click(retry);
+    await user.click(retry);
+    await user.click(retry);
+    await waitFor(() =>
+      expect(
+        screen.getAllByText('Wait for cms/y to finish first')
+      ).toHaveLength(1)
+    );
+    expect(screen.getByText("Couldn't create cms/x")).toBeVisible();
+  });
+
+  describe('a create started from the note while the New branch form is open', () => {
+    type Outcome = 'ready' | 'unready' | 'failed';
+    const settle = (end: Outcome, name: string) =>
+      end === 'failed'
+        ? Promise.reject(new Error('again'))
+        : Promise.resolve({
+            name,
+            ready:
+              end === 'ready'
+                ? Promise.resolve()
+                : Promise.reject(new Error('late')),
+          });
+
+    const noteRetry = async (
+      end: Outcome,
+      options: { typed?: string; phone?: boolean; third?: Outcome } = {}
+    ) => {
+      const { typed = 'cms/b', phone = false, third = 'ready' } = options;
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      if (phone) phoneTier();
+      window.location.hash = '#/screens/branch-action';
+      let finish: () => void = () => {};
+      let failFirst: () => void = () => {};
+      createBranch = vi
+        .fn<NonNullable<BranchSource['create']>>()
+        .mockImplementationOnce(
+          () =>
+            new Promise((_resolve, reject) => {
+              failFirst = () => reject(new Error('offline'));
+            })
+        )
+        .mockImplementationOnce(
+          ({ name }) =>
+            new Promise((resolve, reject) => {
+              finish = () => {
+                void settle(end, name).then(resolve, reject);
+              };
+            })
+        )
+        .mockImplementation(({ name }) => settle(third, name));
+      const first = await startCreate('cms/a');
+      await press(first.dialog, first.user);
+      if (phone) await first.user.keyboard('{Escape}');
+      else {
+        await first.user.click(
+          within(first.dialog).getByRole('button', { name: 'Close branches' })
+        );
+      }
+      act(() => failFirst());
+      await screen.findByText("Couldn't create cms/a");
+      const { user } = first;
+      await user.click(await screen.findByRole('button', { name: /^Branch:/ }));
+      const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+      await within(dialog).findByText(/Couldn't create cms\/a\. Try/);
+      const open = within(dialog).queryByRole('button', {
+        name: 'New branch',
+      });
+      if (open) await user.click(open);
+      const name = within(dialog).getByRole('searchbox', {
+        name: 'New branch name',
+      });
+      await user.clear(name);
+      if (typed !== '') await user.type(name, typed);
+      await user.click(within(dialog).getByRole('button', { name: 'Retry' }));
+      // Ends the create, then waits for the wait line to go: a state change that follows the end.
+      const ended = async () => {
+        act(() => finish());
+        await waitFor(() =>
+          expect(
+            within(dialog).queryByText('Wait for cms/a to finish first')
+          ).toBeNull()
+        );
+        await act(async () => {});
+      };
+      return { user, dialog, name, ended };
+    };
+    const tiers = [
+      ['desktop', false],
+      ['phone sheet', true],
+    ] as const;
+
+    it.each(tiers)(
+      'does not make the form busy or touch what was typed, and shows the running create (%s)',
+      async (_tier, phone) => {
+        const { dialog, name } = await noteRetry('ready', { phone });
+        expect(name).not.toHaveAttribute('readonly');
+        expect(name).toHaveValue('cms/b');
+        expect(within(dialog).getByText('Creating cms/a…')).toBeVisible();
+        expect(
+          within(dialog).getByRole('button', { name: 'Create branch' })
+        ).toBeDisabled();
+        expect(
+          within(dialog).getByText('Wait for cms/a to finish first')
+        ).toBeVisible();
+      }
+    );
+
+    describe.each(tiers)('when the create ends (%s)', (_tier, phone) => {
+      it('puts focus in the search box when the outcome note closes the focused empty form', async () => {
+        const { dialog, name, ended } = await noteRetry('unready', {
+          typed: '',
+          phone,
+        });
+        name.focus();
+        await ended();
+        expect(
+          await within(dialog).findByText(/cms\/a isn't ready yet/)
+        ).toBeVisible();
+        await waitFor(() =>
+          expect(
+            within(dialog).getByRole('searchbox', { name: 'Search branches' })
+          ).toHaveFocus()
+        );
+      });
+
+      it.each([
+        ['ready', 'cms/a is ready'],
+        ['unready', /cms\/a isn't ready yet/],
+        ['failed', /Couldn't create cms\/a\. Try/],
+      ] as const)(
+        'keeps the typed name, the form and the branch when it ends %s, and shows the note once the form closes',
+        async (end, note) => {
+          const { user, dialog, name, ended } = await noteRetry(end, {
+            phone,
+          });
+          await ended();
+          expect(name).toHaveValue('cms/b');
+          expect(screen.getByRole('dialog', { name: 'Branches' })).toBe(dialog);
+          expect(
+            within(dialog).getByRole('form', { name: 'New branch form' })
+          ).toBeVisible();
+          expect(switchCalls).toEqual([]);
+          await user.click(
+            within(dialog).getByRole('button', { name: 'Back to branches' })
+          );
+          expect(await within(dialog).findByText(note)).toBeVisible();
+          expect(
+            screen.getByRole('button', { name: /^Branch: main/, hidden: true })
+          ).toBeInTheDocument();
+        }
+      );
+    });
+
+    it.each([
+      ['ready', 'cms/a is ready'],
+      ['unready', /cms\/a isn't ready yet/],
+    ] as const)(
+      'resets the form and shows the outcome when a typed name equals the create that ends %s',
+      async (end, note) => {
+        const { dialog, ended } = await noteRetry(end, { typed: 'cms/a' });
+        await ended();
+        expect(
+          within(dialog).queryByRole('form', { name: 'New branch form' })
+        ).toBeNull();
+        if (end === 'unready') {
+          expect(await within(dialog).findByText(note)).toBeVisible();
+        }
+      }
+    );
+
+    it('keeps a typed name equal to the create that ends failed', async () => {
+      const { dialog, name, ended } = await noteRetry('failed', {
+        typed: 'cms/a',
+      });
+      await ended();
+      expect(name).toHaveValue('cms/a');
+      expect(
+        within(dialog).getByRole('form', { name: 'New branch form' })
+      ).toBeVisible();
+      expect(
+        await within(dialog).findByText(/Couldn't create cms\/a\. Try/)
+      ).toBeVisible();
+    });
+
+    it('drops a held ready outcome when the form create switches the editor', async () => {
+      const { user, dialog, ended } = await noteRetry('ready', {
+        third: 'ready',
+      });
+      await ended();
+      await user.click(
+        within(dialog).getByRole('button', { name: 'Create branch' })
+      );
+      await screen.findByRole('button', { name: 'Branch: cms/b' });
+      await act(async () => {});
+      expect(screen.queryByText('cms/a is ready')).toBeNull();
+    });
+
+    it.each([
+      ['unready', /cms\/b isn't ready yet/],
+      ['failed', /Couldn't create cms\/b/],
+    ] as const)(
+      'shows the new create when it ends %s, not the older held outcome',
+      async (third, note) => {
+        const { user, dialog, ended } = await noteRetry('ready', { third });
+        await ended();
+        await user.click(
+          within(dialog).getByRole('button', { name: 'Create branch' })
+        );
+        expect(await within(dialog).findByText(note)).toBeVisible();
+        if (third === 'failed') {
+          await user.click(
+            within(dialog).getByRole('button', { name: 'Back to branches' })
+          );
+        }
+        await act(async () => {});
+        expect(screen.queryByText('cms/a is ready')).toBeNull();
+      }
+    );
+
+    it('shows the held outcome when the name is emptied, keeps the form open and focused, and lets a new name be typed', async () => {
+      const { user, dialog, name, ended } = await noteRetry('ready');
+      await ended();
+      await user.clear(name);
+      expect(await within(dialog).findByText('cms/a is ready')).toBeVisible();
+      expect(
+        within(dialog).getByRole('form', { name: 'New branch form' })
+      ).toBeVisible();
+      expect(name).toHaveFocus();
+      await user.type(name, 'cms/c');
+      expect(name).toHaveValue('cms/c');
+    });
+
+    it('shows the newest failure, not an older held outcome, when a later create fails', async () => {
+      const { user, dialog, ended } = await noteRetry('ready', {
+        third: 'failed',
+      });
+      await ended();
+      act(() => createDirect('cms/z', 'main'));
+      expect(
+        await within(dialog).findByText(/Couldn't create cms\/z/)
+      ).toBeVisible();
+      await user.click(
+        within(dialog).getByRole('button', { name: 'Back to branches' })
+      );
+      expect(within(dialog).getByText(/Couldn't create cms\/z/)).toBeVisible();
+      expect(screen.queryByText('cms/a is ready')).toBeNull();
+    });
+
+    it('opens the next time as the list after a note-started create switched with an empty form', async () => {
+      const { user, ended } = await noteRetry('ready', { typed: '' });
+      await ended();
+      await screen.findByRole('button', { name: 'Branch: cms/a' });
+      await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+      const reopened = await screen.findByRole('dialog', { name: 'Branches' });
+      expect(
+        within(reopened).queryByRole('form', { name: 'New branch form' })
+      ).toBeNull();
+      expect(
+        within(reopened).getByRole('button', { name: 'New branch' })
+      ).toBeVisible();
+    });
+  });
+
+  it('resets a form that started the create even when the provider renamed the branch', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    createBranch = async ({ name }) => ({
+      name: `${name}-1`,
+      ready: Promise.reject(new Error('late')),
+    });
+    const { user, dialog } = await startCreate('foo');
+    await press(dialog, user);
+    await within(dialog).findByText(/foo-1 isn't ready yet/);
+    await user.click(
+      within(dialog).getByRole('button', { name: 'New branch' })
+    );
+    expect(
+      within(dialog).getByRole('searchbox', { name: 'New branch name' })
+    ).toHaveValue('');
+  });
+
+  describe('refusals and outcomes clear once their cause is gone', () => {
+    const failedToast = async (withDocument = true) => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const calls: ((value: {
+        name: string;
+        ready?: Promise<void>;
+      }) => void)[] = [];
+      createBranch = vi
+        .fn<NonNullable<BranchSource['create']>>()
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockImplementation(
+          () =>
+            new Promise((resolve) => {
+              calls.push(resolve);
+            })
+        );
+      const user = userEvent.setup();
+      let title: HTMLElement | undefined;
+      if (withDocument) title = await openDocument(user);
+      else {
+        window.location.hash = '#/screens/branch-action';
+        renderAdmin();
+        await screen.findByText('branch action screen');
+      }
+      await user.click(await screen.findByRole('button', { name: /^Branch:/ }));
+      const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+      await user.click(
+        await within(dialog).findByRole('button', { name: 'New branch' })
+      );
+      await user.type(
+        within(dialog).getByRole('searchbox', { name: 'New branch name' }),
+        'cms/x'
+      );
+      await press(dialog, user);
+      await user.click(
+        within(dialog).getByRole('button', { name: 'Close branches' })
+      );
+      await screen.findByText("Couldn't create cms/x");
+      return { user, title: title as HTMLElement, calls };
+    };
+    const dirtyWarning = () =>
+      screen.queryAllByText('Save or discard your changes first');
+
+    it('drops the unsaved-changes warning when the edits are undone, and when the switcher opens', async () => {
+      const { user, title } = await failedToast();
+      await user.type(title, '!');
+      await user.click(screen.getByRole('button', { name: 'Retry' }));
+      expect(dirtyWarning()).toHaveLength(1);
+      await user.click(title);
+      await user.keyboard('{Backspace}');
+      await waitFor(() => expect(dirtyWarning()).toHaveLength(0));
+      await user.type(title, '!');
+      await user.click(screen.getByRole('button', { name: 'Retry' }));
+      expect(dirtyWarning()).toHaveLength(1);
+      await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+      const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+      await waitFor(() =>
+        expect(
+          dirtyWarning().filter((el) => !dialog.contains(el))
+        ).toHaveLength(0)
+      );
+    });
+
+    it('drops the in-switcher refusal when the switcher closes and reopens after the edits are saved', async () => {
+      const { user, title } = await failedToast();
+      await user.type(title, '!');
+      await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+      const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+      await user.click(within(dialog).getByRole('button', { name: 'Retry' }));
+      expect(
+        await within(dialog).findAllByText(/Save or discard/)
+      ).not.toHaveLength(0);
+      await user.click(
+        within(dialog).getByRole('button', { name: 'Close branches' })
+      );
+      await user.click(title);
+      await user.keyboard('{Backspace}');
+      await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+      const reopened = await screen.findByRole('dialog', { name: 'Branches' });
+      expect(
+        within(reopened).queryByText('Save or discard your changes first')
+      ).toBeNull();
+    });
+
+    it('keeps one wait warning when the running create is renamed between two presses', async () => {
+      const { user, calls } = await failedToast(false);
+      act(() => createDirect('cms/y', 'main'));
+      await user.click(screen.getByRole('button', { name: 'Retry' }));
+      expect(
+        await screen.findByText('Wait for cms/y to finish first')
+      ).toBeVisible();
+      act(() =>
+        calls[0]({ name: 'cms/y-1', ready: new Promise<void>(() => {}) })
+      );
+      await user.click(screen.getByRole('button', { name: 'Retry' }));
+      expect(
+        await screen.findByText('Wait for cms/y-1 to finish first')
+      ).toBeVisible();
+      await waitFor(() =>
+        expect(screen.queryAllByText(/^Wait for /)).toHaveLength(1)
+      );
+    });
+
+    it('drops the wait warning when the other create ends, and replaces a stale failure toast with the new outcome', async () => {
+      const { user, calls } = await failedToast(false);
+      act(() => createDirect('cms/y', 'main'));
+      await user.click(screen.getByRole('button', { name: 'Retry' }));
+      expect(
+        await screen.findByText('Wait for cms/y to finish first')
+      ).toBeVisible();
+      act(() => calls[0]({ name: 'cms/y' }));
+      await screen.findByText('cms/y is ready');
+      await waitFor(() => {
+        expect(screen.queryByText('Wait for cms/y to finish first')).toBeNull();
+        expect(screen.queryByText("Couldn't create cms/x")).toBeNull();
+      });
+    });
+  });
+
+  it('runs a toast action once however often it is pressed', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    window.location.hash = '#/screens/branch-action';
+    saveToNewBranch = vi.fn();
+    let finish: () => void = () => {};
+    const create = vi
+      .fn<NonNullable<BranchSource['create']>>()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockImplementationOnce(
+        ({ name }) =>
+          new Promise((resolve) => {
+            finish = () => resolve({ name });
+          })
+      );
+    createBranch = create;
+    const { user, dialog } = await startCreate();
+    await press(dialog, user);
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Close branches' })
+    );
+    await screen.findByText("Couldn't create cms/x");
+    await user.dblClick(screen.getByRole('button', { name: 'Retry' }));
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(/^Wait for/)).toBeNull();
+    act(() => finish());
+    await screen.findByText('cms/x is ready');
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(/^Wait for/)).toBeNull();
+    await user.dblClick(
+      screen.getByRole('button', { name: 'Switch to cms/x' })
+    );
+    await screen.findByRole('button', { name: 'Branch: cms/x' });
+    expect(switchCalls).toEqual(['cms/x']);
+    expect(screen.queryByText('Save or discard your changes first')).toBeNull();
+  });
+
+  it('shows no ready toast or note for a branch once it was switched to from the list', async () => {
+    let ready: () => void = () => {};
+    createBranch = async ({ name }) => ({
+      name,
+      ready: new Promise<void>((resolve) => {
+        ready = resolve;
+      }),
+    });
+    const { user, dialog } = await startCreate();
+    await press(dialog, user);
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Close branches' })
+    );
+    act(() => ready());
+    await screen.findByText('cms/x is ready');
+    await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+    const reopened = await screen.findByRole('dialog', { name: 'Branches' });
+    await user.click(within(reopened).getByRole('button', { name: /^cms\/x/ }));
+    await screen.findByRole('button', { name: 'Branch: cms/x' });
+    await waitFor(() =>
+      expect(screen.queryByText('cms/x is ready')).toBeNull()
+    );
+    expect(
+      screen.queryByRole('button', { name: 'Switch to cms/x' })
+    ).toBeNull();
+  });
+
+  it('dismisses the failure toast when its Retry is pressed', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let fail: (cause: Error) => void = () => {};
+    createBranch = vi
+      .fn<NonNullable<BranchSource['create']>>()
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            fail = reject;
+          })
+      )
+      .mockImplementationOnce(() => new Promise(() => {}));
+    const { user, dialog } = await startCreate();
+    await press(dialog, user);
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Close branches' })
+    );
+    act(() => fail(new Error('offline')));
+    await screen.findByText("Couldn't create cms/x");
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() =>
+      expect(screen.queryByText("Couldn't create cms/x")).toBeNull()
+    );
+  });
+
+  it('offers no New branch when the provider cannot create', async () => {
+    const { dialog } = await openSwitcher();
+    await within(dialog).findByRole('searchbox', { name: 'Search branches' });
+    expect(
+      within(dialog).queryByRole('button', { name: 'New branch' })
+    ).toBeNull();
+  });
+
+  it('refuses a name that is already listed and sends no request', async () => {
+    const create = vi.fn(async ({ name }: { name: string; from: string }) => ({
+      name,
+    }));
+    createBranch = create;
+    const { user, dialog } = await startCreate('other');
+    expect(
+      within(dialog).getByRole('button', { name: 'Create branch' })
+    ).toBeDisabled();
+    expect(create).not.toHaveBeenCalled();
+  });
+});
+
+describe('saving state transitions', () => {
+  const helloHash = '#/collections/post/content%2Fposts%2Fhello.mdx';
+  const breakingHash = '#/collections/post/content%2Fposts%2Fbreaking.mdx';
+  const go = (hash: string) =>
+    act(() => {
+      window.location.hash = hash;
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+  const openHello = async () => {
+    useUnprotectedBranch();
+    window.location.hash = helloHash;
+    const user = userEvent.setup();
+    renderAdmin();
+    const input = await screen.findByLabelText(/^Title\b/);
+    return { user, input };
+  };
+  const statusBar = () =>
+    screen.getByRole('contentinfo', { name: 'Status bar' });
+  const saveButton = () =>
+    within(
+      document.querySelector('[data-slot=form-bar]') as HTMLElement
+    ).getByRole('button', { name: /^(Save|Saving|Resolve)/ });
+  // Returns false when a handler called `preventDefault`.
+  const saveKey = (target: Element, init: KeyboardEventInit = {}) =>
+    fireEvent.keyDown(target, { key: 's', code: 'KeyS', ...init });
+  const newerToast = () =>
+    screen.queryByText('Saved. Changes made while saving aren’t in it.');
+
+  describe('Cmd/Ctrl+S', () => {
+    it('saves from a field with Ctrl or Cmd, Caps Lock on, and keeps the browser dialog shut', async () => {
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      expect(saveKey(input, { ctrlKey: true })).toBe(false);
+      await waitFor(() => expect(updates).toHaveLength(1));
+      expect(updates[0]?.value.title).toBe('Hello!');
+      const again = await screen.findByLabelText(/^Title\b/);
+      await user.type(again, '?');
+      expect(saveKey(again, { metaKey: true, key: 'S' })).toBe(false);
+      await waitFor(() => expect(updates).toHaveLength(2));
+    });
+
+    it('saves from Admin chrome with nothing focused', async () => {
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      act(() => input.blur());
+      expect(saveKey(document.body, { metaKey: true })).toBe(false);
+      await waitFor(() => expect(updates).toHaveLength(1));
+    });
+
+    it('starts no extra save for a held key or a second press while saving', async () => {
+      const { user, input } = await openHello();
+      holdUpdates = true;
+      await user.type(input, '!');
+      saveKey(input, { ctrlKey: true });
+      await waitFor(() => expect(updateCalls).toBe(1));
+      expect(saveKey(input, { ctrlKey: true, repeat: true })).toBe(false);
+      saveKey(input, { ctrlKey: true });
+      await user.click(saveButton());
+      act(() => releaseUpdate?.());
+      await waitFor(() => expect(saveButton()).toHaveAccessibleName('Save'));
+      expect(updateCalls).toBe(1);
+    });
+
+    it('leaves Shift and Alt chords, and IME composition, to the browser', async () => {
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      expect(saveKey(input, { metaKey: true, shiftKey: true })).toBe(true);
+      expect(saveKey(input, { metaKey: true, altKey: true })).toBe(true);
+      expect(saveKey(input, { ctrlKey: true, isComposing: true })).toBe(true);
+      await act(async () => {});
+      expect(updates).toHaveLength(0);
+    });
+
+    it('saves nothing behind a modal, with the browser dialog still shut', async () => {
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      await user.click(
+        screen.getByRole('button', { name: 'Document actions' })
+      );
+      await user.click(
+        await screen.findByRole('menuitem', { name: 'Discard unsaved edits' })
+      );
+      const confirm = await screen.findByRole('alertdialog');
+      expect(saveKey(confirm, { metaKey: true })).toBe(false);
+      await act(async () => {});
+      expect(updates).toHaveLength(0);
+    });
+
+    it('saves nothing with the search dialog open, and the dialog is modal', async () => {
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      await user.click(screen.getByRole('button', { name: 'Search' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Search' });
+      expect(dialog).toHaveAttribute('aria-modal', 'true');
+      saveKey(dialog, { metaKey: true });
+      await act(async () => {});
+      expect(updates).toHaveLength(0);
+    });
+
+    it('saves with the branch switcher open, which is not modal', async () => {
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+      const switcher = await screen.findByRole('dialog', { name: 'Branches' });
+      expect(switcher).not.toHaveAttribute('aria-modal', 'true');
+      saveKey(switcher, { metaKey: true });
+      await waitFor(() => expect(updates).toHaveLength(1));
+    });
+
+    it('does nothing with no document open, or on a clean document', async () => {
+      const user = userEvent.setup();
+      renderAdmin();
+      await screen.findByRole('button', { name: 'Collections' });
+      expect(saveKey(document.body, { metaKey: true })).toBe(false);
+      await act(async () => {});
+      expect(updates).toHaveLength(0);
+      void user;
+      go(helloHash);
+      await screen.findByLabelText(/^Title\b/);
+      saveKey(document.body, { metaKey: true });
+      await act(async () => {});
+      expect(updates).toHaveLength(0);
+    });
+
+    it('does what Save does on an invalid document: no save, the error pane opens', async () => {
+      const { user, input } = await openHello();
+      await user.clear(input);
+      saveKey(input, { ctrlKey: true });
+      expect(
+        await screen.findByRole('button', { name: 'Resolve 1 error' })
+      ).toBeVisible();
+      expect(updates).toHaveLength(0);
+    });
+
+    it('opens Save to new branch on a protected branch, and focus returns to Save on Cancel', async () => {
+      window.location.hash = helloHash;
+      const user = userEvent.setup();
+      renderAdmin();
+      const input = await screen.findByLabelText(/^Title\b/);
+      await user.type(input, '!');
+      saveKey(input, { metaKey: true });
+      const dialog = await screen.findByRole('dialog', {
+        name: 'Save to a new branch',
+      });
+      expect(dialog).toHaveAttribute('aria-modal', 'true');
+      await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(saveButton()).toHaveFocus());
+      saveKey(saveButton(), { metaKey: true });
+      await screen.findByRole('dialog', { name: 'Save to a new branch' });
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await waitFor(() => expect(saveButton()).toHaveFocus());
+    });
+
+    it('on a phone, saves nothing behind the Search panel and saves with the branch panel open', async () => {
+      phoneTier();
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      await user.click(screen.getByRole('button', { name: 'Search' }));
+      const search = await screen.findByRole('dialog', { name: 'Search' });
+      expect(search).toHaveAttribute('aria-modal', 'true');
+      saveKey(search, { ctrlKey: true });
+      await act(async () => {});
+      expect(updates).toHaveLength(0);
+      await user.click(
+        within(search).getByRole('button', { name: 'Close search' })
+      );
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+      const branches = await screen.findByRole('dialog', { name: 'Branches' });
+      expect(branches).not.toHaveAttribute('aria-modal', 'true');
+      saveKey(branches, { ctrlKey: true });
+      await waitFor(() => expect(updates).toHaveLength(1));
+    });
+
+    it('names its shortcut on Save', async () => {
+      await openHello();
+      expect(saveButton()).toHaveAttribute(
+        'aria-keyshortcuts',
+        'Meta+S Control+S'
+      );
+    });
+  });
+
+  describe('one save per document', () => {
+    it('reads Saving while it saves, says why controls wait, and disables Discard', async () => {
+      const { user, input } = await openHello();
+      holdUpdates = true;
+      await user.type(input, '!');
+      await user.click(saveButton());
+      await waitFor(() => expect(saveButton()).toHaveAccessibleName('Saving'));
+      expect(
+        within(statusBar()).getByText(
+          'Saving. You can switch branch and upload when it finishes.'
+        )
+      ).toBeVisible();
+      await user.click(
+        screen.getByRole('button', { name: 'Document actions' })
+      );
+      const discard = await screen.findByRole('menuitem', {
+        name: /Discard unsaved edits/,
+      });
+      expect(discard).toHaveAttribute('aria-disabled', 'true');
+      expect(discard).toHaveTextContent('Saving');
+      await user.keyboard('{Escape}');
+      await user.click(saveButton());
+      act(() => releaseUpdate?.());
+      await waitFor(() => expect(saveButton()).toHaveAccessibleName('Save'));
+      expect(updateCalls).toBe(1);
+    });
+
+    it('enables Discard again when a save fails', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { user, input } = await openHello();
+      updateError = new ContentError('network');
+      await user.type(input, '!');
+      await user.click(saveButton());
+      await screen.findByText("Couldn't save. Can't reach the content server.");
+      await user.click(
+        screen.getByRole('button', { name: 'Document actions' })
+      );
+      expect(
+        await screen.findByRole('menuitem', { name: 'Discard unsaved edits' })
+      ).not.toHaveAttribute('aria-disabled', 'true');
+      errors.mockRestore();
+    });
+
+    it('keeps Saving after leaving the document and coming back mid-save', async () => {
+      const { user, input } = await openHello();
+      holdUpdates = true;
+      await user.type(input, '!');
+      await user.click(saveButton());
+      await waitFor(() => expect(saveButton()).toHaveAccessibleName('Saving'));
+      go(breakingHash);
+      await screen.findByDisplayValue('Breaking');
+      go(helloHash);
+      await screen.findByDisplayValue('Hello!');
+      expect(saveButton()).toHaveAccessibleName('Saving');
+      await user.click(saveButton());
+      saveKey(document.body, { metaKey: true });
+      act(() => releaseUpdate?.());
+      await waitFor(() => expect(saveButton()).toHaveAccessibleName('Save'));
+      expect(updateCalls).toBe(1);
+    });
+  });
+
+  describe('changes made while saving', () => {
+    it('keeps the note open until it is closed, with no timeout', async () => {
+      const { user, input } = await openHello();
+      holdUpdates = true;
+      await user.type(input, '!');
+      await user.click(saveButton());
+      await user.type(input, '?');
+      act(() => releaseUpdate?.());
+      await screen.findByText('Saved. Changes made while saving aren’t in it.');
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        await act(async () => {
+          vi.advanceTimersByTime(30_000);
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(newerToast()).toBeVisible();
+    });
+
+    it('keeps the change, says the save left it out, and Save again saves it', async () => {
+      const { user, input } = await openHello();
+      holdUpdates = true;
+      await user.type(input, '!');
+      await user.click(saveButton());
+      await waitFor(() => expect(saveButton()).toHaveAccessibleName('Saving'));
+      await user.type(input, '?');
+      act(() => releaseUpdate?.());
+      expect(
+        await screen.findByText(
+          'Saved. Changes made while saving aren’t in it.'
+        )
+      ).toBeVisible();
+      expect(screen.getByText('Save again to include them.')).toBeVisible();
+      expect(input).toHaveValue('Hello!?');
+      expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible();
+      holdUpdates = false;
+      await user.click(screen.getByRole('button', { name: 'Save again' }));
+      await waitFor(() => expect(updates).toHaveLength(2));
+      expect(updates[1]?.value.title).toBe('Hello!?');
+      await waitFor(() => expect(newerToast()).toBeNull());
+      await act(() => new Promise((resolve) => setTimeout(resolve, 600)));
+      expect(saveButton()).toHaveFocus();
+      await waitFor(() => expect(newerToast()).toBeNull());
+    });
+
+    it('works from the keyboard alone: Save again by Enter saves and focus lands on Save', async () => {
+      const { user, input } = await openHello();
+      holdUpdates = true;
+      await user.type(input, '!');
+      await user.keyboard('{Control>}s{/Control}');
+      await waitFor(() => expect(saveButton()).toHaveAccessibleName('Saving'));
+      await user.type(input, '?');
+      act(() => releaseUpdate?.());
+      const again = await screen.findByRole('button', { name: 'Save again' });
+      holdUpdates = false;
+      act(() => again.focus());
+      await user.keyboard('{Enter}');
+      await waitFor(() => expect(updates).toHaveLength(2));
+      await waitFor(() => expect(newerToast()).toBeNull());
+      await act(() => new Promise((resolve) => setTimeout(resolve, 600)));
+      expect(saveButton()).toHaveAccessibleName('Save');
+      expect(saveButton()).toHaveFocus();
+    });
+
+    it('lets go of focus when the editor types after Save again', async () => {
+      const { user, input } = await openHello();
+      holdUpdates = true;
+      await user.type(input, '!');
+      await user.click(saveButton());
+      await user.type(input, '?');
+      act(() => releaseUpdate?.());
+      await user.click(
+        await screen.findByRole('button', { name: 'Save again' })
+      );
+      const field = screen.getByLabelText(/^Title\b/);
+      await user.click(field);
+      act(() => releaseUpdate?.());
+      await waitFor(() => expect(updates).toHaveLength(2));
+      await act(() => new Promise((resolve) => setTimeout(resolve, 600)));
+      expect(saveButton()).not.toHaveFocus();
+      await act(() => new Promise((resolve) => setTimeout(resolve, 1200)));
+      expect(saveButton()).toBeDisabled();
+      expect(saveButton()).not.toHaveAttribute('aria-disabled');
+    });
+
+    it('turns Save plain disabled when the hold ends with no key or click and focus elsewhere', async () => {
+      const { user, input } = await openHello();
+      holdUpdates = true;
+      await user.type(input, '!');
+      await user.click(saveButton());
+      await user.type(input, '?');
+      act(() => releaseUpdate?.());
+      holdUpdates = false;
+      await user.click(
+        await screen.findByRole('button', { name: 'Save again' })
+      );
+      await waitFor(() => expect(updates).toHaveLength(2));
+      await waitFor(() => expect(newerToast()).toBeNull());
+      await waitFor(() => expect(saveButton()).toHaveFocus());
+      act(() => screen.getByLabelText(/^Title\b/).focus());
+      await act(() => new Promise((resolve) => setTimeout(resolve, 1300)));
+      expect(saveButton()).not.toHaveFocus();
+      expect(saveButton()).toBeDisabled();
+      expect(saveButton()).not.toHaveAttribute('aria-disabled');
+    });
+
+    it('writes once when Save again is pressed a second time after the first save ended', async () => {
+      const { user, input } = await openHello();
+      holdUpdates = true;
+      await user.type(input, '!');
+      await user.click(saveButton());
+      await user.type(input, '?');
+      act(() => releaseUpdate?.());
+      const again = await screen.findByRole('button', { name: 'Save again' });
+      holdUpdates = false;
+      await user.click(again);
+      await waitFor(() => expect(updates).toHaveLength(2));
+      await waitFor(() =>
+        expect(within(statusBar()).getByText(/^Saved/)).toBeVisible()
+      );
+      fireEvent.click(again);
+      await act(async () => {});
+      expect(updates).toHaveLength(2);
+    });
+
+    it('keeps the note when Save again starts nothing', async () => {
+      const { user, input } = await openHello();
+      holdUpdates = true;
+      await user.type(input, '!');
+      await user.click(saveButton());
+      await user.type(input, '?');
+      act(() => releaseUpdate?.());
+      const again = await screen.findByRole('button', { name: 'Save again' });
+      act(() =>
+        useFormStore
+          .getState()
+          .setSavePending(toFormId('content/posts/hello.mdx'), true)
+      );
+      await user.click(again);
+      expect(newerToast()).toBeVisible();
+      expect(updates).toHaveLength(1);
+      act(() =>
+        useFormStore
+          .getState()
+          .setSavePending(toFormId('content/posts/hello.mdx'), false)
+      );
+    });
+
+    it('shows no note when the change is typed back to what the save sent', async () => {
+      const { user, input } = await openHello();
+      holdUpdates = true;
+      await user.type(input, '!');
+      await user.click(saveButton());
+      await user.type(input, '?{Backspace}');
+      act(() => releaseUpdate?.());
+      await waitFor(() =>
+        expect(within(statusBar()).getByText(/^Saved/)).toBeVisible()
+      );
+      expect(newerToast()).toBeNull();
+    });
+
+    it('shows the failure toast, not the note, when that save fails', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { user, input } = await openHello();
+      holdUpdates = true;
+      updateError = new ContentError('network');
+      await user.type(input, '!');
+      await user.click(saveButton());
+      await user.type(input, '?');
+      await screen.findByText("Couldn't save. Can't reach the content server.");
+      expect(newerToast()).toBeNull();
+      expect(input).toHaveValue('Hello!?');
+      errors.mockRestore();
+    });
+
+    it('shows the note when the document opens again, until it is closed', async () => {
+      const { user, input } = await openHello();
+      holdUpdates = true;
+      await user.type(input, '!');
+      await user.click(saveButton());
+      await user.type(input, '?');
+      go(breakingHash);
+      await screen.findByDisplayValue('Breaking');
+      act(() => releaseUpdate?.());
+      await waitFor(() =>
+        expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible()
+      );
+      expect(newerToast()).toBeNull();
+      go(helloHash);
+      expect(
+        await screen.findByText(
+          'Saved. Changes made while saving aren’t in it.'
+        )
+      ).toBeVisible();
+      go(breakingHash);
+      await screen.findByDisplayValue('Breaking');
+      await waitFor(() => expect(newerToast()).toBeNull());
+      go(helloHash);
+      const toast = await screen.findByText(
+        'Saved. Changes made while saving aren’t in it.'
+      );
+      await user.click(
+        within(toast.closest('[data-slot=toast]') as HTMLElement).getByRole(
+          'button',
+          { name: /close|dismiss/i }
+        )
+      );
+      await waitFor(() => expect(newerToast()).toBeNull());
+      go(breakingHash);
+      await screen.findByDisplayValue('Breaking');
+      go(helloHash);
+      await screen.findByDisplayValue('Hello!?');
+      await act(async () => {});
+      expect(newerToast()).toBeNull();
+    });
+  });
+
+  describe('failed saves', () => {
+    it.each([
+      ['network', "Couldn't save. Can't reach the content server."],
+      ['not-indexed', "Couldn't save. This branch isn't ready yet."],
+      ['forbidden', "Couldn't save. You don't have permission to save."],
+      ['unauthorized', "Couldn't save. Your session has ended."],
+      ['unknown', "Couldn't save. Something went wrong."],
+    ] as const)(
+      'keeps the edit after a %s failure, shows fixed words only, and Retry saves',
+      async (code, words) => {
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const { user, input } = await openHello();
+        updateError =
+          code === 'unknown'
+            ? new Error('provider wrote this')
+            : new ContentError(code, 'provider wrote this');
+        await user.type(input, '!');
+        await user.click(saveButton());
+        expect(await screen.findByText(words)).toBeVisible();
+        expect(
+          screen.getByText('Your edits are kept. Try again in a few seconds.')
+        ).toBeVisible();
+        expect(document.body).not.toHaveTextContent('provider wrote this');
+        expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Hello!');
+        updateError = undefined;
+        await user.click(screen.getByRole('button', { name: 'Retry' }));
+        await waitFor(() => expect(updates).toHaveLength(1));
+        expect(updates[0]?.value.title).toBe('Hello!');
+        await waitFor(() =>
+          expect(within(statusBar()).getByText(/^Saved/)).toBeVisible()
+        );
+        expect(within(statusBar()).queryByText(/failed/)).toBeNull();
+        errors.mockRestore();
+      }
+    );
+
+    it('saves and reports its own result when the branch list cannot be read', async () => {
+      listError = true;
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      await user.click(saveButton());
+      await waitFor(() => expect(updates).toHaveLength(1));
+      await waitFor(() =>
+        expect(within(statusBar()).getByText(/^Saved/)).toBeVisible()
+      );
+    });
+  });
+
+  describe('someone else saved first', () => {
+    const hello = () =>
+      DATA['feature/news']?.find((entry) => entry.path.endsWith('hello.mdx'));
+    // A new entry object, so the cached one stays as it was and only a re-read sees theirs.
+    const theirs = (title: string) => {
+      const entries = DATA['feature/news'];
+      const entry = hello();
+      if (!entries || !entry) throw new Error('fixture');
+      const at = entries.indexOf(entry);
+      entries[at] = { ...entry, document: { title } };
+      onTestFinished(() => {
+        entries[at] = entry;
+      });
+    };
+
+    it('shows their version, waits with Resume, and Resume puts the change on top', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      theirs('Their title');
+      updateError = new ContentError('conflict');
+      await user.click(saveButton());
+      await waitFor(() =>
+        expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Their title')
+      );
+      expect(
+        await screen.findByText(
+          'Someone else saved first. Resume puts your changes on top of theirs.'
+        )
+      ).toBeVisible();
+      expect(
+        within(statusBar()).getByText('Save failed: someone else saved first')
+      ).toBeVisible();
+      expect(screen.queryByText(/Couldn't save/)).toBeNull();
+      updateError = undefined;
+      act(() => screen.getByRole('button', { name: 'Resume' }).focus());
+      await user.keyboard('{Enter}');
+      await waitFor(() =>
+        expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Hello!')
+      );
+      expect(
+        await screen.findByText(
+          'Your changes are back on top of the saved version.'
+        )
+      ).toBeVisible();
+      expect(
+        within(statusBar()).queryByText('Save failed: someone else saved first')
+      ).toBeNull();
+      act(() => screen.getByRole('button', { name: 'Save again' }).focus());
+      await user.keyboard('{Enter}');
+      await waitFor(() => expect(updates).toHaveLength(1));
+      expect(updates[0]?.value.title).toBe('Hello!');
+      await waitFor(() => expect(saveButton()).toHaveFocus());
+      errors.mockRestore();
+    });
+
+    it('keeps the editor’s values and offers Retry when the saved version cannot be read', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      updateError = new ContentError('conflict');
+      failGet = true;
+      await user.click(saveButton());
+      expect(
+        await screen.findByText(
+          "Couldn't save. Someone else saved this document first."
+        )
+      ).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible();
+      expect(input).toHaveValue('Hello!');
+      expect(
+        screen.queryByRole('heading', { name: 'Cannot open document' })
+      ).toBeNull();
+      expect(input).toBeVisible();
+      errors.mockRestore();
+    });
+
+    it('shows the failure toast when setting the edits aside throws', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      updateError = new ContentError('conflict');
+      const aside = vi
+        .spyOn(useFormStore.getState(), 'setAsideForConflict')
+        .mockImplementation(() => {
+          throw new Error('storage exploded');
+        });
+      onTestFinished(() => aside.mockRestore());
+      await user.click(saveButton());
+      expect(
+        await screen.findByText(
+          "Couldn't save. Someone else saved this document first."
+        )
+      ).toBeVisible();
+      expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Hello!');
+      errors.mockRestore();
+    });
+
+    it('keeps Discard off while the saved version is read again', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      updateError = new ContentError('conflict');
+      let endRead: () => void = () => {};
+      holdNextGet = new Promise<void>((resolve) => {
+        endRead = resolve;
+      });
+      await user.click(saveButton());
+      await waitFor(() =>
+        expect(
+          within(statusBar()).getByText('Save failed: someone else saved first')
+        ).toBeVisible()
+      );
+      await user.click(
+        screen.getByRole('button', { name: 'Document actions' })
+      );
+      const discard = await screen.findByRole('menuitem', {
+        name: /Discard unsaved edits/,
+      });
+      expect(discard).toHaveAttribute('aria-disabled', 'true');
+      expect(discard).toHaveTextContent('Saving');
+      await user.keyboard('{Escape}');
+      await act(async () => endRead());
+      expect(
+        await screen.findByText(
+          'Someone else saved first. Resume puts your changes on top of theirs.'
+        )
+      ).toBeVisible();
+      errors.mockRestore();
+    });
+  });
+
+  describe('keyboard layouts', () => {
+    it('leaves Cmd/Ctrl+O to the browser on Dvorak, where the S key types o', async () => {
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      expect(saveKey(input, { metaKey: true, key: 'o', code: 'KeyS' })).toBe(
+        true
+      );
+      await act(async () => {});
+      expect(updates).toHaveLength(0);
+    });
+
+    it('saves from the S key on a layout that types no Latin letter there', async () => {
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      expect(saveKey(input, { ctrlKey: true, key: 'ы', code: 'KeyS' })).toBe(
+        false
+      );
+      await waitFor(() => expect(updates).toHaveLength(1));
+    });
+  });
+
+  it('notes changes typed while an afterSave hook ran and then failed', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { user, input } = await openHello();
+    failAfterSave = true;
+    let endAfterSave: () => void = () => {};
+    holdAfterSave = new Promise<void>((resolve) => {
+      endAfterSave = resolve;
+    });
+    await user.type(input, '!');
+    await user.click(saveButton());
+    await waitFor(() => expect(updates).toHaveLength(1));
+    await user.type(screen.getByLabelText(/^Title\b/), '?');
+    await act(async () => endAfterSave());
+    expect(
+      await screen.findByText('Saved. Changes made while saving aren’t in it.')
+    ).toBeVisible();
+    expect(
+      screen.getByText('The document was saved. An afterSave hook failed.')
+    ).toBeVisible();
+    errors.mockRestore();
   });
 });

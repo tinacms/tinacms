@@ -1382,7 +1382,7 @@ describe('a drop the image field turns away', () => {
     );
     drop(group);
     expect(within(group).getByRole('status')).toHaveTextContent(
-      'Saving. You can upload once it finishes.'
+      'Saving. You can upload when it finishes.'
     );
     expect(world.sent).toEqual([]);
     expect(entries()).toEqual([]);

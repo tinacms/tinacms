@@ -33,9 +33,27 @@ import { nameOf } from '../../core/content/names';
 import type { TinaStoreState } from '../../core/plugin';
 import type { CollectionSchema } from '../../core/schema/types';
 import { type TinaRuntime, TinaRuntimeContext } from '../../editor/context';
-import { useFormStore } from '../../form/form-store';
+import {
+  readFormStore,
+  toFormId,
+  toFormValues,
+  useFormStore,
+} from '../../form/form-store';
 import { guardConsole } from '../../test/console-guard';
 import { CollectionTable } from './collection-table';
+
+const unsavedScan = vi.hoisted(() => ({ fails: false }));
+
+vi.mock('../../form/form-store', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../form/form-store')>();
+  return {
+    ...actual,
+    readUnsavedDocuments: () => {
+      if (unsavedScan.fails) throw new Error('The drafts cannot be read.');
+      return actual.readUnsavedDocuments();
+    },
+  };
+});
 
 const ROOT = 'content/posts';
 const POST: CollectionSchema = {
@@ -43,7 +61,15 @@ const POST: CollectionSchema = {
   label: 'Posts',
   path: ROOT,
   format: 'md',
-  fields: [{ name: 'title', label: 'Title', type: 'string' }],
+  fields: [
+    { name: 'title', label: 'Title', type: 'string' },
+    {
+      name: 'related',
+      label: 'Related',
+      type: 'reference',
+      collections: ['post'],
+    },
+  ],
 };
 
 interface World {
@@ -148,13 +174,13 @@ function Where() {
   );
 }
 
-const renderTable = (folder = '', children?: ReactNode) => {
+const renderTable = (folder = '', collection = POST, children?: ReactNode) => {
   const store = createStore<TinaStoreState>()(() => ({
     content: provider() as unknown as Record<string, unknown>,
   }));
   const runtime = {
     store,
-    schema: { collections: [POST] },
+    schema: { collections: [collection] },
     serverHooks: new Set<string>(),
     rpcUrl: '/api/tina',
   } as unknown as TinaRuntime;
@@ -202,6 +228,7 @@ const openMenu = async (
 };
 
 beforeEach(() => {
+  unsavedScan.fails = false;
   setWidth(1400);
   world = {
     summaries: [
@@ -227,6 +254,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  cleanup();
   useFormStore.setState({ forms: {} });
 });
 
@@ -806,6 +834,103 @@ describe('row actions', () => {
     expect(await screen.findByText('Deleted p050.md')).toBeVisible();
   });
 
+  const editAlphaToLinkBeta = () => {
+    const id = toFormId(`${ROOT}/alpha.md`);
+    readFormStore().registerForm(id, toFormValues({ title: 'Alpha' }));
+    readFormStore().setFieldValue(id, 'title' as never, 'Alpha, edited');
+    readFormStore().setFieldValue(id, 'related' as never, `${ROOT}/beta.md`);
+  };
+
+  const openDeleteFor = async (
+    user: ReturnType<typeof userEvent.setup>,
+    name: string
+  ) => {
+    await openMenu(user, name);
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+    return screen.findByRole('alertdialog');
+  };
+
+  it('says no other document links to it when nothing saved or unsaved does', async () => {
+    renderTable();
+    const dialog = await openDeleteFor(userEvent.setup(), 'Beta');
+    expect(
+      await within(dialog).findByText('No other document links to it.')
+    ).toBeInTheDocument();
+  });
+
+  it('lists an unsaved document that links to the one being deleted', async () => {
+    editAlphaToLinkBeta();
+    renderTable();
+    const dialog = await openDeleteFor(userEvent.setup(), 'Beta');
+    expect(
+      await within(dialog).findByText('1 document links to it', {
+        exact: false,
+      })
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText('Alpha, edited')).toBeInTheDocument();
+  });
+
+  it('lists unsaved referrers under the could-not-check note and still allows Delete', async () => {
+    world.referrers = 'fail';
+    editAlphaToLinkBeta();
+    renderTable();
+    const dialog = await openDeleteFor(userEvent.setup(), 'Beta');
+    expect(
+      await within(dialog).findByText('Links to it could not be checked.')
+    ).toBeInTheDocument();
+    const caption = within(dialog).getByText('Unsaved edits that link to it:');
+    expect(caption.nextElementSibling).toBe(within(dialog).getByRole('list'));
+    expect(within(dialog).getByText('Alpha, edited')).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole('button', { name: 'Delete' })
+    ).toBeEnabled();
+  });
+
+  it.each([
+    [
+      'the saved referrers',
+      [{ collection: 'post', path: `${ROOT}/gamma.md`, title: 'Gamma' }],
+      ['1 document links to it', 'Unsaved edits could not be checked.'],
+    ],
+    [
+      'no saved referrer',
+      [],
+      ['No saved document links to it.', 'Unsaved edits could not be checked.'],
+    ],
+    [
+      'the could-not-check note',
+      'fail',
+      [
+        'Links to it could not be checked.',
+        'Unsaved edits could not be checked.',
+      ],
+    ],
+  ] as const)(
+    'shows %s when the unsaved scan throws',
+    async (_name, saved, notes) => {
+      world.referrers = saved === 'fail' ? 'fail' : [...saved];
+      unsavedScan.fails = true;
+      editAlphaToLinkBeta();
+      renderTable();
+      const dialog = await openDeleteFor(userEvent.setup(), 'Beta');
+      for (const note of notes) {
+        expect(
+          await within(dialog).findByText(note, { exact: false })
+        ).toBeInTheDocument();
+      }
+      expect(
+        within(dialog).queryByText('No other document links to it.')
+      ).toBeNull();
+      expect(
+        within(dialog).queryByText('Checking which documents link to it…')
+      ).toBeNull();
+      expect(within(dialog).queryByText('Alpha, edited')).toBeNull();
+      expect(
+        within(dialog).getByRole('button', { name: 'Delete' })
+      ).toBeEnabled();
+    }
+  );
+
   it('says links could not be checked and still allows Delete', async () => {
     const user = userEvent.setup();
     world.referrers = 'fail';
@@ -816,6 +941,10 @@ describe('row actions', () => {
     expect(
       await within(dialog).findByText('Links to it could not be checked.')
     ).toBeInTheDocument();
+    expect(within(dialog).queryByRole('list')).toBeNull();
+    expect(
+      within(dialog).queryByText('Unsaved edits that link to it:')
+    ).toBeNull();
     expect(
       within(dialog).getByRole('button', { name: 'Delete' })
     ).toBeEnabled();
@@ -867,6 +996,173 @@ describe('narrow screens', () => {
     expect(
       screen.getByRole('combobox', { name: 'Filter by status' })
     ).toBeInTheDocument();
+  });
+});
+
+describe('collection help', () => {
+  const withHelp = {
+    ...POST,
+    help: {
+      url: 'https://wiki.example.com/posts',
+      label: 'How to write posts',
+    },
+  } satisfies CollectionSchema;
+
+  const helpOf = () => screen.getByRole('link', { name: 'How to write posts' });
+
+  it('shows a (?) link beside the breadcrumb that opens the help url in a new tab', async () => {
+    renderTable('', withHelp);
+    await rowNamed('Beta');
+    const help = helpOf();
+    expect(help).toHaveAttribute('href', 'https://wiki.example.com/posts');
+    expect(help).toHaveAttribute('target', '_blank');
+    expect(help).toHaveAttribute('rel', 'noopener noreferrer');
+  });
+
+  it('shows the same (?) link inside a collection folder', async () => {
+    renderTable('guides', withHelp);
+    await rowNamed('Intro');
+    const help = helpOf();
+    expect(help).toHaveAttribute('href', 'https://wiki.example.com/posts');
+    expect(help).toHaveAttribute('target', '_blank');
+  });
+
+  it('puts the (?) link in the tab order, and it takes focus and activation', async () => {
+    const user = userEvent.setup();
+    renderTable('', withHelp);
+    await rowNamed('Beta');
+    const help = helpOf();
+    let activations = 0;
+    help.addEventListener('click', (event) => {
+      event.preventDefault();
+      activations += 1;
+    });
+    for (let tabs = 0; tabs < 20 && document.activeElement !== help; tabs++) {
+      await user.tab();
+    }
+    expect(help).toHaveFocus();
+    // jsdom does not turn Enter into a click on a link, so a direct click
+    // asserts activation; Enter works through the native anchor in a real
+    // browser (PR #8130's keyboard capture shows it).
+    await user.click(help);
+    expect(activations).toBe(1);
+  });
+
+  it('adds no link to the header when help is unset, at each width tier', async () => {
+    for (const width of [1400, 900, 390]) {
+      setWidth(width);
+      const { unmount } = renderTable();
+      await rowNamed('Beta');
+      const header = document.querySelector('[data-slot="panel-header"]');
+      expect(header?.querySelector('a')).toBeNull();
+      unmount();
+    }
+  });
+
+  it('keeps the (?) link and its name at the phone tier and at tablet width', async () => {
+    const user = userEvent.setup();
+    for (const width of [390, 600]) {
+      setWidth(width);
+      const { unmount } = renderTable('', withHelp);
+      await rowNamed('Beta');
+      const help = helpOf();
+      expect(help).toHaveAttribute('rel', 'noopener noreferrer');
+      for (let tabs = 0; tabs < 20 && document.activeElement !== help; tabs++) {
+        await user.tab();
+      }
+      expect(help).toHaveFocus();
+      unmount();
+    }
+  });
+
+  it('shows the label in a tooltip on hover, wrapped so a long label cannot escape it', async () => {
+    const user = userEvent.setup();
+    renderTable('', withHelp);
+    await rowNamed('Beta');
+    await user.hover(helpOf());
+    await waitFor(() =>
+      expect(screen.getByText('How to write posts')).toBeInTheDocument()
+    );
+    expect(screen.getByText('How to write posts')).toHaveClass(
+      'min-w-0',
+      'break-words'
+    );
+  });
+
+  it('wraps an unbreakable label inside the tooltip bubble', async () => {
+    const user = userEvent.setup();
+    // jsdom cannot measure layout: PR #8130's evidence shows
+    // this label wrapping inside the bubble instead of escaping it.
+    const label = 'Howtowriteposts'.repeat(20);
+    const unbreakable = {
+      ...POST,
+      help: { url: 'https://wiki.example.com/posts', label },
+    } satisfies CollectionSchema;
+    renderTable('', unbreakable);
+    await rowNamed('Beta');
+    await user.hover(screen.getByRole('link', { name: label }));
+    await waitFor(() => expect(screen.getByText(label)).toBeInTheDocument());
+    expect(screen.getByText(label)).toHaveClass('min-w-0', 'break-words');
+  });
+
+  it('falls back to the "Open help" name and no tooltip when the label is empty or blank', async () => {
+    const user = userEvent.setup();
+    for (const label of [undefined, '', '   ']) {
+      const blank = {
+        ...POST,
+        help: { url: 'https://wiki.example.com/posts', label },
+      } satisfies CollectionSchema;
+      const { unmount } = renderTable('', blank);
+      await rowNamed('Beta');
+      const help = screen.getByRole('link', { name: 'Open help' });
+      expect(help).toHaveAttribute('href', 'https://wiki.example.com/posts');
+      await user.hover(help);
+      await act(() => new Promise((resolve) => setTimeout(resolve, 600)));
+      expect(screen.queryByText('Open help')).toBeNull();
+      unmount();
+    }
+  });
+
+  it('renders no link when help is not an object or its url fails the scheme rule', async () => {
+    const rawHelp = (help: unknown) =>
+      ({ ...POST, help }) as unknown as CollectionSchema;
+    for (const help of [
+      null,
+      42,
+      'https://wiki.example.com',
+      {},
+      { url: 42 },
+      { url: null },
+      { url: 'wiki.example.com/docs' },
+      { url: 'javascript:alert(1)' },
+      { url: 'https://' },
+    ]) {
+      const { unmount } = renderTable('', rawHelp(help));
+      await rowNamed('Beta');
+      const header = document.querySelector('[data-slot="panel-header"]');
+      expect(header?.querySelector('a')).toBeNull();
+      unmount();
+    }
+  });
+
+  it('treats a non-string label as unset: fallback name, no tooltip, no crash', async () => {
+    const user = userEvent.setup();
+    for (const label of [5, { name: 'Docs' }, null] as unknown[]) {
+      const raw = {
+        ...POST,
+        help: { url: 'https://wiki.example.com/posts', label },
+      } as unknown as CollectionSchema;
+      const { unmount } = renderTable('', raw);
+      await rowNamed('Beta');
+      const help = screen.getByRole('link', { name: 'Open help' });
+      expect(help).toHaveAttribute('href', 'https://wiki.example.com/posts');
+      await user.hover(help);
+      await act(() => new Promise((resolve) => setTimeout(resolve, 600)));
+      expect(
+        document.querySelector('[data-slot="tooltip-content"]')
+      ).toBeNull();
+      unmount();
+    }
   });
 });
 

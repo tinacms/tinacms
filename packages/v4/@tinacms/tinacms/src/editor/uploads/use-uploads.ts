@@ -1,6 +1,6 @@
 import { use, useEffect, useMemo } from 'react';
 import { useStore } from 'zustand';
-import { useSaveSummary } from '../../form/form-store';
+import { useSaveRunning, useSaveSummary } from '../../form/form-store';
 import { useCurrentBranch } from '../content-queries';
 import { TinaRuntimeContext } from '../context';
 import { useFieldAddress, useOptionalAuthSlice, useTinaStore } from '../hooks';
@@ -67,7 +67,7 @@ export function useUploadHold(): string | null {
   const lock = useUploadState((state) => state.lock);
   const branch = useCurrentBranch() ?? '';
   const auth = useOptionalAuthSlice();
-  const saving = useSaving();
+  const saving = useSaveRunning();
   const protectedName = useTinaStore(protectedBranchOf);
   const who = `${auth?.status ?? 'none'}:${auth?.user?.id ?? ''}`;
   if (protectedName !== undefined) return protectedBranchWords(protectedName);
