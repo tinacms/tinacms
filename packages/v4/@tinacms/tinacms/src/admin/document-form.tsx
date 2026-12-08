@@ -84,6 +84,7 @@ import {
   startBranchSave,
   canStartBranchSave,
   cardShows,
+  closeDiscardedBranchSave,
   takeReopen,
   takeSaveAgain,
   useBranchSaveStore,
@@ -361,6 +362,7 @@ function SaveButton() {
       ? listed.filter((entry) => entry !== dialog.branch)
       : listed;
   const nameError = branchNameError(name.trim(), taken, revealed);
+  const [closingError, setClosingError] = useState<typeof nameError>();
   useToastOwner(failedToastId, true);
   const currentBranch = useRef(branchName);
   useEffect(() => {
@@ -665,6 +667,7 @@ function SaveButton() {
   ) => {
     if (!runtime || !scope || !view?.saveToNewBranch) return;
     if (!canStartBranchSave()) return;
+    setClosingError(undefined);
     setDialog(null);
     goneToasts.delete(failedToastId);
     closeFailureToast();
@@ -850,6 +853,7 @@ function SaveButton() {
         open={dialog !== null}
         onOpenChange={(open) => {
           if (open) return;
+          setClosingError(nameError);
           setDialog(null);
         }}
         reason={shownDialog?.reason}
@@ -860,7 +864,7 @@ function SaveButton() {
           setName(next);
           setRevealed(true);
         }}
-        error={dialog ? nameError : undefined}
+        error={dialog ? nameError : closingError}
         canSave={view?.saveToNewBranch !== undefined && !anySaveRunning}
         onSave={confirm}
         returnFocusTo={saveButton}
@@ -956,6 +960,7 @@ function FormBar() {
         onConfirm={() => {
           if (discardLockOf(useFormStore.getState(), formId)) return;
           dismissSaveFailedToast(formId);
+          closeDiscardedBranchSave(formId);
           discard();
         }}
         returnFocusTo={menuButton}

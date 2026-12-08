@@ -2441,6 +2441,68 @@ describe('Save to new branch', () => {
     act(() => useFormStore.getState().endSave());
   });
 
+  it('holds Save on another document while a conflict reads the saved version', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const action = withAction();
+    let conflict: () => void = () => {};
+    action.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => {
+        conflict = resolve;
+      });
+      throw new ContentError('conflict');
+    });
+    const { user, dialog } = await openProtectedDialog();
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(action).toHaveBeenCalledOnce());
+    let release: () => void = () => {};
+    holdNextGet = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await act(async () => conflict());
+    expect(
+      within(statusBar()).getByText(/Saving to docs\/hello-edits/)
+    ).toBeVisible();
+    expect(
+      useFormStore.getState().saves[toFormId('content/posts/hello.mdx')]
+    ).toMatchObject({ phase: 'saving', toNewBranch: true });
+    await act(async () => release());
+    expect(await screen.findByRole('button', { name: 'Resume' })).toBeVisible();
+    errors.mockRestore();
+  });
+
+  it('closes the failed afterSave card when its document is discarded', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    failAfterSave = true;
+    withAction();
+    const { user, dialog } = await openProtectedDialog();
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await within(await findCard()).findByRole('button', { name: 'Retry save' });
+    await user.type(await screen.findByLabelText(/^Title\b/), '?');
+    await discardEdits(user);
+    await waitFor(() => expect(progressCard()).toBeNull());
+    errors.mockRestore();
+  });
+
+  it('keeps the dialog’s name error while it closes', async () => {
+    const animations = Element.prototype.getAnimations;
+    Element.prototype.getAnimations = () => [
+      { finished: new Promise(() => {}) } as unknown as Animation,
+    ];
+    try {
+      withAction();
+      const { user, dialog } = await openProtectedDialog();
+      await user.clear(nameField(dialog));
+      await user.type(nameField(dialog), 'main');
+      const error = within(dialog).getByRole('alert').textContent;
+      await user.keyboard('{Escape}');
+      expect(
+        within(dialog).getByRole('alert', { hidden: true })
+      ).toHaveTextContent(error ?? '');
+    } finally {
+      Element.prototype.getAnimations = animations;
+    }
+  });
+
   it('keeps the dialog’s words while it closes', async () => {
     // Holds the exit animation open, so the closing dialog stays in the page.
     const animations = Element.prototype.getAnimations;
@@ -2896,6 +2958,7 @@ describe('Save to new branch', () => {
     expect(action).toHaveBeenCalledOnce();
     expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Hello!?');
     expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+    expect(within(card).getByText('Edited since this save')).toBeVisible();
     errors.mockRestore();
   });
 

@@ -232,13 +232,20 @@ const settleConflict = async (
   if (!isConflictError(cause) || !target) return false;
   const { formId } = record;
   const store = useFormStore.getState();
+  const failed = store.saves[formId];
   store.beginSave();
   store.setSavePending(formId, true);
+  // The save still runs while it reads: Save elsewhere and the Status bar say so.
+  store.setSavePhase(formId, { phase: 'saving', toNewBranch: true });
+  const reading = useFormStore.getState().saves[formId];
   let taken: boolean | 'dropped';
   try {
     taken = await takeSavedVersion({ ...target, ticket });
   } finally {
     useFormStore.getState().endSave();
+    if (useFormStore.getState().saves[formId] === reading) {
+      useFormStore.getState().restoreSavePhase(formId, failed);
+    }
     if (!isStaleTicket(ticket)) {
       useFormStore.getState().setSavePending(formId, false);
     }
@@ -310,13 +317,19 @@ export function closeBranchSave(): void {
   useBranchSaveStore.setState({ record: null, reopen: null, saveAgain: null });
 }
 
-/** Dismiss: closing a failed `afterSave` step also keeps its toast closed. */
+/** Dismiss: on a failed `afterSave` card it counts as the editor closing that failure's toast. */
 export function dismissBranchSave(): void {
   const { record } = useBranchSaveStore.getState();
   if (record?.failure?.retry.kind === 'hooks') {
     markKeptAfterSaveOffered(record.formId);
   }
   closeBranchSave();
+}
+
+/** Discarding the document drops what its failed card would retry. */
+export function closeDiscardedBranchSave(formId: FormId): void {
+  const { record } = useBranchSaveStore.getState();
+  if (record?.formId === formId && record.state === 'failed') closeBranchSave();
 }
 
 export function setBranchSaveCollapsed(collapsed: boolean): void {
@@ -460,6 +473,11 @@ async function retryHooks(
   }
   try {
     await step;
+    // The hooks wrote nothing, so edits typed since the save are still unsent.
+    const store = useFormStore.getState();
+    if (formStatus(store.forms[formId]) === 'dirty') {
+      store.setSavePhase(formId, { phase: 'saved', newer: true });
+    }
     patch(run, { state: 'done', heldOn: branchNow(runtime) });
   } catch (cause) {
     if (cause instanceof StaleSaveError) {
