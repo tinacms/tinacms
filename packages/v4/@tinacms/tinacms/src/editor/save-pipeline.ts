@@ -5,7 +5,7 @@ import type { FieldRegistry } from '../core/field/registry';
 import {
   normalizeSubmittedForAdoption,
   withoutStoredSentinels,
-  writesForReconciled,
+  writesBetween,
 } from '../core/form/absent';
 import { runAfterSaveHooks, runBeforeSave } from '../core/form/hooks';
 import type { FormHooks } from '../core/form/hooks';
@@ -105,10 +105,12 @@ const adoptSavedValues = (
   const stored: FormValues = {};
   // An object the save stored is no longer absent. Only the changed paths are
   // written: a whole-list write re-keys its items and closes every open card.
-  const align = (address: FieldAddress, current: unknown, next: unknown) => {
-    if (next === current) return;
-    stored[address] = next;
-    for (const write of writesForReconciled(address, current, next)) {
+  const writePaths = (
+    address: FieldAddress,
+    current: unknown,
+    next: unknown
+  ) => {
+    for (const write of writesBetween(address, current, next)) {
       setValue(write.address, write.value);
     }
   };
@@ -116,7 +118,11 @@ const adoptSavedValues = (
   for (const address of Object.keys(saved).map(toFieldAddress)) {
     if (typed.has(address)) {
       const current = open.values[address];
-      align(address, current, withoutStoredSentinels(current, saved[address]));
+      const kept = withoutStoredSentinels(current, saved[address]);
+      if (kept !== current) {
+        writePaths(address, current, kept);
+        stored[address] = kept;
+      }
       continue;
     }
     store.setFieldValue(formId, address, saved[address]);
@@ -132,7 +138,7 @@ const adoptSavedValues = (
       continue;
     }
     if (sent !== submitted[address]) {
-      align(address, submitted[address], sent);
+      writePaths(address, submitted[address], sent);
       stored[address] = saved[address];
     }
   }

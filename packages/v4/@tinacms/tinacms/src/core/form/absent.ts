@@ -135,7 +135,8 @@ export const withoutStoredSentinels = (
   if (
     !isPlainObject(current) ||
     !isPlainObject(saved) ||
-    isAbsentObject(saved)
+    isAbsentObject(saved) ||
+    hasTemplateMismatch(current, saved)
   ) {
     return current;
   }
@@ -153,7 +154,7 @@ export const withoutStoredSentinels = (
   return changed ? out : current;
 };
 
-export interface ReconciledWrite {
+interface PathWrite {
   readonly address: FieldAddress;
   readonly value: unknown;
 }
@@ -165,12 +166,12 @@ export interface ReconciledWrite {
  * same-length lists are walked to the paths that changed. Only a record that
  * lost a content key, or a list whose length changed, is written whole.
  */
-export const writesForReconciled = (
+export const writesBetween = (
   address: FieldAddress,
   current: unknown,
   next: unknown
-): ReconciledWrite[] => {
-  const writes: ReconciledWrite[] = [];
+): PathWrite[] => {
+  const writes: PathWrite[] = [];
   collectWrites(current, next, address, writes);
   return writes;
 };
@@ -179,7 +180,7 @@ const collectWrites = (
   current: unknown,
   next: unknown,
   address: FieldAddress,
-  writes: ReconciledWrite[]
+  writes: PathWrite[]
 ): void => {
   if (Object.is(current, next)) return;
   if (isPlainObject(current) && isPlainObject(next)) {

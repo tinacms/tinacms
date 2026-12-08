@@ -374,9 +374,7 @@ export function useFieldSchema<T extends FieldSchema = FieldSchema>(): T {
 export function useFieldValue<T = unknown>(
   address: FieldAddress
 ): [T, (value: T) => void] {
-  // `exact: false` so a write to an ancestor path (post-save reconcile sets a
-  // whole object) refreshes this field's value too.
-  const { field } = useController({ name: address, exact: false });
+  const { field } = useController({ name: address });
   return [field.value as T, field.onChange as (value: T) => void];
 }
 

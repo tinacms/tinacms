@@ -1,5 +1,5 @@
 import { EMPTY_RICH_TEXT, type RichTextValue } from '@tinacms/rich-text';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useRef } from 'react';
 import { toFieldAddress } from '../../../core/field/address';
 import {
   useActiveField,
@@ -22,7 +22,6 @@ export function RichTextField() {
   const [value, setValue] = useFieldValue<RichTextValue>(address);
   const frame = useFieldFrame();
   const containerRef = useRef<HTMLDivElement>(null);
-  const [contentSeed, setContentSeed] = useState(0);
 
   const { setActive } = useActiveField();
   const activateEmbed = useCallback(
@@ -34,18 +33,9 @@ export function RichTextField() {
 
   const lastValue = useRef<RichTextValue>(EMPTY_RICH_TEXT);
   const seededFor = useRef<string | null>(null);
-  const incoming = value ?? EMPTY_RICH_TEXT;
   if (seededFor.current !== seedKey) {
     seededFor.current = seedKey;
-    lastValue.current = incoming;
-  } else if (
-    !writesSameSource(incoming, lastValue.current, field, { documentPath })
-  ) {
-    // The value changed outside the editor (a post-save reconcile adopted a
-    // server value). The editor reads its content only at mount, so take the
-    // value and remount it.
-    lastValue.current = incoming;
-    setContentSeed((count) => count + 1);
+    lastValue.current = value ?? EMPTY_RICH_TEXT;
   }
   const setBody = useCallback(
     (next: RichTextValue) => {
@@ -80,7 +70,7 @@ export function RichTextField() {
     <div ref={containerRef} className='min-w-0'>
       <RichTextFieldView
         {...frame}
-        key={`${seedKey}#${contentSeed}`}
+        key={seedKey}
         id={address}
         value={value ?? EMPTY_RICH_TEXT}
         onChange={setBody}

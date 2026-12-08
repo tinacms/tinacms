@@ -11,7 +11,8 @@ import {
   ABSENT_OBJECT_KEY,
   isAbsentObject,
   normalizeSubmittedForAdoption,
-  writesForReconciled,
+  withoutStoredSentinels,
+  writesBetween,
 } from '../../../core/form/absent';
 import { digestDocument, ingestDocument } from '../../../core/form/ingest';
 import type { MediaProvider } from '../../../core/media/contract';
@@ -1410,7 +1411,7 @@ describe('AC16: post-save drill-in stability and in-flight edit dirty tracking',
     expect(statusOf('content/pages/ac16-server-mod.mdx')).toBe('clean');
   });
 
-  it('reconciles the saved object in useFormStore when the form unmounts while save is in flight', async () => {
+  it('gives the store the saved object when the form unmounts while the save runs', async () => {
     const collection: CollectionSchema = {
       name: 'page',
       label: 'Pages',
@@ -1721,7 +1722,7 @@ describe('Post-save clearing of nullable subfields', () => {
     expect(JSON.stringify(savedDocs[1])).not.toContain(ABSENT_OBJECT_KEY);
   });
 
-  it('reconciles store values across unmount/remount, sibling server changes, and in-flight edits/clears', async () => {
+  it('keeps a saved object present, and an unsaved one absent, across edits made while the save runs and a remount', async () => {
     const collection: CollectionSchema = {
       name: 'page',
       label: 'Pages',
@@ -1743,10 +1744,10 @@ describe('Post-save clearing of nullable subfields', () => {
 
     let finishSave!: () => void;
     const savedDocs: TinaDocument[] = [];
-    const path = 'content/pages/reconcile-sentinels.mdx';
+    const path = 'content/pages/edits-while-saving.mdx';
     const onSave: SaveHandler = (doc) => {
       savedDocs.push(doc);
-      // Simulate server normalizing sibling `title` (triggers changed.length > 0)
+      // The server changes the sibling `title`.
       return new Promise((resolve) => {
         finishSave = () =>
           resolve({
@@ -2065,7 +2066,7 @@ describe('Round 3: render, stated objects, required recovery, and reorder safety
     });
   });
 
-  it('writes a reconcile result at the changed paths only, never at a list address', () => {
+  it('writes the changed paths only, never at a list address', () => {
     const current = [untouchedSkeleton];
     const reconciled = [
       {
@@ -2073,16 +2074,16 @@ describe('Round 3: render, stated objects, required recovery, and reorder safety
         seo: { title: null, description: 'Kept', featured: true },
       },
     ];
-    expect(
-      writesForReconciled(toFieldAddress('items'), current, reconciled)
-    ).toEqual([
-      {
-        address: 'items.0.seo.__tina_absent__',
-        value: undefined,
-      },
-      { address: 'items.0.seo.description', value: 'Kept' },
-      { address: 'items.0.seo.featured', value: true },
-    ]);
+    expect(writesBetween(toFieldAddress('items'), current, reconciled)).toEqual(
+      [
+        {
+          address: 'items.0.seo.__tina_absent__',
+          value: undefined,
+        },
+        { address: 'items.0.seo.description', value: 'Kept' },
+        { address: 'items.0.seo.featured', value: true },
+      ]
+    );
   });
 
   it('retiring the sentinel alone writes no record path, so a nested list keeps its cards', () => {
@@ -2092,9 +2093,9 @@ describe('Round 3: render, stated objects, required recovery, and reorder safety
       tags: [{ label: 'a' }, { label: 'b' }],
     };
     const reconciled = { title: 'x', tags: [{ label: 'a' }, { label: 'b' }] };
-    expect(
-      writesForReconciled(toFieldAddress('seo'), current, reconciled)
-    ).toEqual([{ address: 'seo.__tina_absent__', value: undefined }]);
+    expect(writesBetween(toFieldAddress('seo'), current, reconciled)).toEqual([
+      { address: 'seo.__tina_absent__', value: undefined },
+    ]);
   });
 });
 
@@ -2278,7 +2279,7 @@ describe('a list changed while a save runs waits for the next save', () => {
     });
   });
 
-  it('normalizes first-save adoption inside a list exactly as before the gate', async () => {
+  it('reads a first save that changed nothing inside a list as no change', async () => {
     const registry = await resolveFieldPlugins(corePlugins);
     const items = itemsCollection().fields.find(
       (field) => field.name === 'items'
@@ -2318,20 +2319,43 @@ describe('a list changed while a save runs waits for the next save', () => {
   });
 });
 
-describe('writesForReconciled: the smallest diff that turns current into next', () => {
+describe('writesBetween: the smallest diff that turns current into next', () => {
   it('writes a whole list when the reconcile changed its length', () => {
     const current = [{ heading: 'A' }];
     const next = [{ heading: 'A' }, { heading: 'B' }];
-    expect(writesForReconciled(toFieldAddress('items'), current, next)).toEqual(
-      [{ address: 'items', value: next }]
-    );
+    expect(writesBetween(toFieldAddress('items'), current, next)).toEqual([
+      { address: 'items', value: next },
+    ]);
   });
 
   it('writes a whole record when the reconcile removed a content key', () => {
     const current = { title: 'Kept', gone: 'Removed' };
     const next = { title: 'Kept' };
-    expect(writesForReconciled(toFieldAddress('seo'), current, next)).toEqual([
+    expect(writesBetween(toFieldAddress('seo'), current, next)).toEqual([
       { address: 'seo', value: next },
     ]);
+  });
+});
+
+describe('withoutStoredSentinels: an object the save stored is no longer absent', () => {
+  it('clears the marker where the save stored the object, and leaves a list alone', () => {
+    const current = {
+      seo: { [ABSENT_OBJECT_KEY]: true, title: null },
+      items: [{ seo: { [ABSENT_OBJECT_KEY]: true, title: 'x' } }],
+    };
+    const saved = { seo: { title: 'Hi' }, items: [{ seo: { title: 'x' } }] };
+    expect(withoutStoredSentinels(current, saved)).toEqual({
+      seo: { title: null },
+      items: current.items,
+    });
+  });
+
+  it('leaves an object whose template changed while the save ran', () => {
+    const current = {
+      _template: 'cta',
+      seo: { [ABSENT_OBJECT_KEY]: true, title: null },
+    };
+    const saved = { _template: 'hero', seo: { title: 'Hi' } };
+    expect(withoutStoredSentinels(current, saved)).toBe(current);
   });
 });
