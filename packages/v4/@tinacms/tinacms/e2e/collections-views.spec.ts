@@ -130,3 +130,17 @@ test('Folder not found links back to the table, at 1440 and at 390', async ({
     }
   }
 });
+
+test('at 768px the table pane keeps its 16px side padding (AC51)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 768, height: 828 });
+  await page.goto('/#/collections/post?max');
+  const table = page
+    .getByRole('region', { name: 'Posts documents' })
+    .getByRole('table');
+  await expect(table).toBeVisible();
+  const box = await table.boundingBox();
+  expect(Math.abs((box?.x ?? 0) - 21)).toBeLessThanOrEqual(3);
+  expect(Math.abs((box?.width ?? 0) - 725)).toBeLessThanOrEqual(3);
+});
