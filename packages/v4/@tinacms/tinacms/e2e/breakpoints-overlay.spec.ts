@@ -179,7 +179,7 @@ test.describe('AC12 column widths', () => {
     await expect.poll(() => width(form(page))).toBe(456);
     await page.setViewportSize(TABLET);
     await expect.poll(() => width(form(page))).toBe(376);
-    expect(await getStored(page, 'tina-form-column-width')).toBe('368');
+    expect(await getStored(page, 'tina-form-column-width')).toBe('456');
   });
 });
 

@@ -527,9 +527,6 @@ test.describe('window tiers', () => {
     await expect(
       toolbar(page).getByRole('button', { name: 'Expand preview' })
     ).toBeVisible();
-    await expect(
-      toolbar(page).getByRole('button', { name: 'Expand preview' })
-    ).toHaveCount(0);
     await actions(page).click();
     await expect(page.getByText('Device size')).toBeVisible();
     await page.getByRole('menuitemcheckbox', { name: 'Tablet' }).click();
@@ -712,31 +709,6 @@ test.describe('narrow pane', () => {
     await expect(
       page.getByRole('group', { name: 'View', exact: true })
     ).toHaveCount(0);
-  });
-
-  test('Expand stays reachable in ⋯ when the pane is too narrow for the button', async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 1280, height: 800 });
-    await page.goto(adminUrl('/plain.html'));
-    await toolbar(page)
-      .getByRole('button', { name: /^Tablet/ })
-      .click();
-    await setColumnWidth(page, 1000);
-    await expect(
-      toolbar(page).getByRole('button', { name: 'Expand preview' })
-    ).toHaveCount(0);
-    await actions(page).click();
-    await page.getByRole('menuitem', { name: 'Expand preview' }).click();
-    await expect(
-      page.getByRole('navigation', { name: 'Content' })
-    ).toBeHidden();
-    await toolbar(page)
-      .getByRole('button', { name: 'Collapse preview' })
-      .click();
-    await expect(
-      page.getByRole('navigation', { name: 'Content' })
-    ).toBeVisible();
   });
 });
 

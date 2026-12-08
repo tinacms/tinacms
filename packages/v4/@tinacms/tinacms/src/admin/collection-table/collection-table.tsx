@@ -652,7 +652,7 @@ function CollectionTableBody({
       cells: {
         title: {
           type: 'link',
-          icon: 'doc',
+          icon: 'doc-new',
           text: row.name,
           onClick: () => openFromRow(row.path),
         },
@@ -700,7 +700,7 @@ function CollectionTableBody({
           node: (
             <div className='flex min-w-0 items-center gap-2.5'>
               <span className='inline-flex flex-none text-muted-foreground'>
-                <Icon glyph={folderRow ? 'folder' : 'doc'} size={16} />
+                <Icon glyph={folderRow ? 'folder' : 'doc-new'} size={16} />
               </span>
               <div className='flex min-w-0 flex-1 flex-col items-start gap-0.5'>
                 <button

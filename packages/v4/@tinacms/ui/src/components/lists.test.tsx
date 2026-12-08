@@ -309,6 +309,7 @@ describe('DataTable', () => {
     ).toHaveAttribute('aria-pressed', 'true');
     const title = strip.getByRole('button', { name: 'Title' });
     expect(title).toHaveAttribute('aria-pressed', 'false');
+    expect(title.querySelector('svg.lucide-arrow-up-down')).not.toBeNull();
     await user.click(title);
     expect(onSort).toHaveBeenCalledOnce();
     expect(

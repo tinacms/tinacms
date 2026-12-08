@@ -100,7 +100,11 @@ const SORT_BUTTON =
 
 const ACTIONS_KEY = 'actions';
 
-const ARROW: Record<DataTableSort, string> = { asc: '↑', desc: '↓', none: '↕' };
+const ARROW = {
+  asc: 'sort-asc',
+  desc: 'sort-desc',
+  none: 'sort',
+} as const satisfies Record<DataTableSort, Glyph>;
 const ARIA_SORT = {
   asc: 'ascending',
   desc: 'descending',
@@ -134,14 +138,7 @@ type DataTableProps = Omit<ComponentProps<'div'>, 'children'> & {
 };
 
 function SortArrow({ sort }: { sort: DataTableSort }) {
-  return (
-    <span
-      aria-hidden='true'
-      className={sort === 'none' ? 'text-slate-300' : 'text-foreground'}
-    >
-      {ARROW[sort]}
-    </span>
-  );
+  return <Icon glyph={ARROW[sort]} size={14} />;
 }
 
 function SortStrip({ columns }: { columns: DataTableColumn[] }) {
@@ -313,8 +310,8 @@ function DataTable({
         <Table>
           <TableCaption className='sr-only'>{caption}</TableCaption>
           {rows.length === 0 && !headerWhenEmpty ? null : list ? (
-            <TableHeader>
-              <TableRow className='border-0'>
+            <TableHeader className='[&_tr]:border-0'>
+              <TableRow>
                 {drawn.map((column) => (
                   <TableHead key={column.key} scope='col' className='sr-only'>
                     {column.label}

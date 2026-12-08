@@ -376,7 +376,7 @@ test.describe('AC20: tapping the preview on a phone', () => {
     await expect(footBar(page)).toBeVisible();
     await frame(page).getByText('Playground Blog').click();
     await expect(
-      page.getByRole('heading', { name: 'site.json' })
+      page.getByRole('heading', { name: 'site', exact: true })
     ).toBeVisible();
     await expect(
       viewSwitch(page).getByRole('button', { name: 'Form' })
@@ -948,6 +948,8 @@ for (const touch of [true, false]) {
     });
 
     for (const size of [P390, DESKTOP]) {
+      // The narrow list layout shows its row menu at rest for every pointer.
+      const rowMenuAtRest = touch || size === P390;
       test(`AC30: list card actions show at rest only with a finger at ${size.width}px`, async ({
         page,
       }) => {
@@ -963,7 +965,7 @@ for (const touch of [true, false]) {
         ).toBeVisible();
       });
 
-      test(`AC30: collection table row actions show at rest only with a finger at ${size.width}px`, async ({
+      test(`AC30: collection table row actions at rest at ${size.width}px`, async ({
         page,
       }) => {
         await gotoAt(page, size, '/#/collections/post/folder/guides');
@@ -972,7 +974,7 @@ for (const touch of [true, false]) {
         });
         await expect(actions).toBeAttached();
         await page.mouse.move(2, 2);
-        await expectShownAtRest(actions, touch);
+        await expectShownAtRest(actions, rowMenuAtRest);
       });
     }
 
@@ -1171,7 +1173,7 @@ test.describe('AC35: no phone screen scrolls sideways at 375px', () => {
       'a collection table',
       async (page) => {
         await gotoAt(page, P375, '/#/collections/post/folder/guides');
-        await expect(page.getByRole('row').first()).toBeVisible();
+        await expect(page.getByRole('row').last()).toBeVisible();
       },
     ],
     [

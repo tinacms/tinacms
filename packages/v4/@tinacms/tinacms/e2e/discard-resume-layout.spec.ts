@@ -325,7 +325,7 @@ test('AC6: the chip stays hidden while the keyboard hides the toast', async ({
   await expect(chip(page)).toHaveText('');
 });
 
-test('AC7: the status bar shows the dot and the same words while edits are kept', async ({
+test('AC7: the status bar shows the same words, with no dot, while edits are kept', async ({
   page,
 }) => {
   await showPrompt(page);
@@ -333,7 +333,7 @@ test('AC7: the status bar shows the dot and the same words while edits are kept'
   await expect(bar).toContainText('Unsaved edits kept in this browser');
   await expect(
     bar.locator('[data-slot=status-bar-state] span[aria-hidden=true]')
-  ).toHaveCount(1);
+  ).toHaveCount(0);
   expect(
     await bar
       .locator('[data-slot=status-bar-state]')

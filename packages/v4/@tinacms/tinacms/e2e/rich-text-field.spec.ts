@@ -95,6 +95,12 @@ test.describe('rich-text layout', () => {
 
     for (const columnWidth of [320, 440, 480, 560, 700, 800]) {
       await setColumnWidth(page, columnWidth);
+      // The toolbar folds from a ResizeObserver, a frame after the drag.
+      await expect
+        .poll(() =>
+          toolbar(page).evaluate((el) => el.scrollWidth - el.clientWidth)
+        )
+        .toBe(0);
 
       const row = await toolbar(page).evaluate((container) => {
         const box = container.getBoundingClientRect();
@@ -616,6 +622,7 @@ test.describe('Ctrl+K with Link folded into More tools', () => {
     }) => {
       await page.setViewportSize(viewport);
       await openDocument(page, LONG_POST);
+      if (viewport.width > 390) await setColumnWidth(page, 352);
       const body = page.getByRole('textbox', { name: /^Body/ });
       await expect(
         page.getByRole('toolbar', { name: 'Formatting' }).getByRole('button', {

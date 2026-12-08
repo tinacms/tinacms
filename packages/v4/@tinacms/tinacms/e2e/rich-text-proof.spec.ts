@@ -7,6 +7,7 @@ import {
   formColumn,
   setKeyboardHeight,
   toolbar,
+  setColumnWidth,
 } from './form-column';
 
 const PLAYGROUND = path.join(
@@ -339,6 +340,8 @@ test.describe('blocked tools in a real browser', () => {
     page,
   }) => {
     await page.goto(POST('long-post.mdx'));
+    await expect(body(page)).toBeVisible();
+    await setColumnWidth(page, 352);
     await body(page).getByText('Ada').first().scrollIntoViewIfNeeded();
     await body(page).getByText('Ada').first().click();
     const tb = toolbar(page);

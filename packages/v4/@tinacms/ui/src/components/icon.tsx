@@ -1,5 +1,8 @@
 import {
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
+  ArrowUpDown,
   Bookmark,
   ChartNoAxesColumn,
   Check,
@@ -83,6 +86,9 @@ const glyphs = {
   'chevron-down': { icon: ChevronDown, weight: 2.25 },
   'chevron-left': { icon: ChevronLeft, weight: 2 },
   'arrow-left': { icon: ArrowLeft, weight: 2 },
+  sort: { icon: ArrowUpDown, weight: 2 },
+  'sort-asc': { icon: ArrowUp, weight: 2 },
+  'sort-desc': { icon: ArrowDown, weight: 2 },
   plus: { icon: Plus, weight: 2 },
   more: { icon: Ellipsis, weight: 2.25 },
   'collapse-all': { icon: ChevronsDownUp, weight: 1.75 },

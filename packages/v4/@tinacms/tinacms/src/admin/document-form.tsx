@@ -892,7 +892,7 @@ function SaveButton() {
         variant='primary'
         type='button'
         size={phone ? undefined : 'sm'}
-        className={`phone:min-w-0 phone:flex-1 phone:truncate shrink-0${busy ? '' : ` ${HELD_DISABLED}`}`}
+        className={`phone:min-w-0 phone:flex-1 phone:truncate shrink-0${phone ? '' : ' px-3.75 text-base'}${busy ? '' : ` ${HELD_DISABLED}`}`}
         disabled={!enabled}
         focusableWhenDisabled={keepFocusable}
         onBlur={() => {
@@ -1443,7 +1443,7 @@ export function DocumentForm({ tool }: { tool?: DocumentTool | null }) {
       {tool ? (
         <div
           data-form-part='tool'
-          className='min-h-0 flex-1 overflow-y-auto p-4'
+          className='min-h-0 flex-1 overflow-y-auto bg-card p-4'
         >
           <EmptyState variant='block' text={DOCUMENT_TOOLS[tool].text} />
         </div>

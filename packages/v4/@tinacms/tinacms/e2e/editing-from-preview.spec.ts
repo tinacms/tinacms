@@ -143,7 +143,7 @@ test('a page that draws only the shared nav shows Nothing to edit, and the nav o
     page.getByRole('button', { name: 'Save', exact: true })
   ).toHaveCount(0);
   await frame(page).getByText('Playground Blog').click();
-  await expect(heading(page)).toHaveText('site.json');
+  await expect(heading(page)).toHaveText('site');
 });
 
 test('opening a document from Collections does not move the form to the page the preview shows', async ({

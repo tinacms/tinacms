@@ -190,7 +190,7 @@ export function ReferenceFieldView({
             </ComboboxList>
           </ComboboxContent>
         </Combobox>
-        {onOpen ? (
+        {onOpen && value !== null ? (
           <span className='size-8 flex-none'>
             {found && !missing && !disabled ? (
               <Button
