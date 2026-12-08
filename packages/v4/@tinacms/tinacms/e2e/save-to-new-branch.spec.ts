@@ -86,6 +86,26 @@ const makeBranchFirst = async (page: Page) => {
   await page.keyboard.press('Escape');
 };
 
+// Samples every frame, so a toast crossing the card while it enters is caught too.
+const watchToastOverlap = (page: Page) =>
+  page.evaluate(() => {
+    const seen = window as unknown as { worstOverlap: number };
+    seen.worstOverlap = Number.NEGATIVE_INFINITY;
+    const sample = () => {
+      const card = document.querySelector('[data-slot=save-progress]');
+      const toast = document.querySelector('[data-sonner-toast]');
+      if (card && toast) {
+        seen.worstOverlap = Math.max(
+          seen.worstOverlap,
+          toast.getBoundingClientRect().bottom -
+            card.getBoundingClientRect().top
+        );
+      }
+      requestAnimationFrame(sample);
+    };
+    sample();
+  });
+
 const rect = (locator: ReturnType<Page['locator']>) =>
   locator.evaluate((element) => {
     const { top, bottom, left, right } = element.getBoundingClientRect();
@@ -118,11 +138,18 @@ for (const viewport of [
     expect(box.bottom).toBeLessThanOrEqual(bar.top);
     expect(box.left).toBeGreaterThanOrEqual(16);
     expect(viewport.width - box.right).toBeGreaterThanOrEqual(16);
+    await watchToastOverlap(page);
     const toast = page.locator('[data-slot=toast]').first();
     await expect(toast).toContainText('cms/toast', { timeout: 6000 });
     await expect
       .poll(async () => (await rect(toast)).bottom - (await rect(card)).top)
       .toBeLessThanOrEqual(0);
+    await page.waitForTimeout(600);
+    expect(
+      await page.evaluate(
+        () => (window as unknown as { worstOverlap: number }).worstOverlap
+      )
+    ).toBeLessThanOrEqual(0);
     const scroll = await page.evaluate(
       () => document.documentElement.scrollWidth - window.innerWidth
     );
@@ -338,3 +365,51 @@ test('after a reload during the last step, lands on the new branch with the save
     page.getByRole('contentinfo', { name: 'Status bar' })
   ).toContainText('Unsaved');
 });
+
+for (const viewport of [
+  { width: 375, height: 812 },
+  { width: 768, height: 1024 },
+  { width: 1280, height: 800 },
+]) {
+  test(`scrolls the last field of a long form clear of the card at ${viewport.width}px, collapsed and expanded`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await page.goto(TWO('slow', 'post-01'));
+    const body = page.locator('[data-form-part=fields] [contenteditable=true]');
+    await body.last().click();
+    for (let line = 0; line < 45; line += 1) await page.keyboard.press('Enter');
+    await page.keyboard.type('The end');
+    const title = page.getByRole('textbox', { name: /^Title/ });
+    await title.fill('Saved title!');
+    await confirmBranch(page);
+    const card = page.getByRole('region', { name: 'Save progress' });
+    const toggle = card.getByRole('button', { name: 'Save progress details' });
+    const fields = page.locator('[data-form-part=fields]');
+    // How far the last field ends below the card's top, scrolled to the bottom.
+    const covered = () =>
+      fields.evaluate((element) => {
+        element.scrollTop = element.scrollHeight;
+        const editables = element.querySelectorAll('[contenteditable=true]');
+        const last = editables[editables.length - 1];
+        const shown = document.querySelector('[data-slot=save-progress]');
+        if (!last || !shown) return Number.POSITIVE_INFINITY;
+        return (
+          last.getBoundingClientRect().bottom -
+          shown.getBoundingClientRect().top
+        );
+      });
+    for (const _state of ['first', 'toggled']) {
+      await expect.poll(covered).toBeLessThanOrEqual(0);
+      expect(
+        await fields.evaluate((element) => element.scrollTop)
+      ).toBeGreaterThan(0);
+      await toggle.click();
+    }
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth
+      )
+    ).toBeLessThanOrEqual(0);
+  });
+}

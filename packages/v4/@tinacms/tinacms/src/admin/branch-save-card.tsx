@@ -8,11 +8,13 @@ import { useBranchView } from '../editor/branch';
 import { useSaveDocument } from '../editor/content-queries';
 import { TinaRuntimeContext } from '../editor/context';
 import { useOptionalContentSlice } from '../editor/hooks';
+import { useTakeSavedVersion } from '../editor/save-conflict';
 import { formStatus, useFormStore } from '../form/form-store';
 import {
   type BranchSave,
   type BranchSaveDeps,
   closeBranchSave,
+  dismissBranchSave,
   retryBranchSave,
   saveAgainFromCard,
   setBranchSaveCollapsed,
@@ -84,7 +86,7 @@ function useHeldCardLifecycle(record: BranchSave) {
     held &&
     (otherSave ||
       branch !== record.heldOn ||
-      (record.state === 'failed' && record.failure?.step !== 3 && editsGone));
+      (record.failure?.retry.kind === 'request' && editsGone));
   useEffect(() => {
     if (stale) closeBranchSave();
   }, [stale]);
@@ -99,6 +101,7 @@ function BranchSaveCard({ record }: { record: BranchSave }) {
   const overFormBar = useFormBarUnder(CARD_REACH_PX);
   const elapsed = useElapsed(record);
   useHeldCardLifecycle(record);
+  const takeSavedVersion = useTakeSavedVersion();
   const newer = useFormStore((state) => {
     const last = state.saves[record.formId];
     return (
@@ -118,9 +121,10 @@ function BranchSaveCard({ record }: { record: BranchSave }) {
     write: ({ collection, path, value }) => save({ collection, path, value }),
     openDocument: ({ collection, path }) =>
       navigate({ view: 'document', collection, path }),
+    takeSavedVersion,
   };
   const dismiss = () => {
-    closeBranchSave();
+    dismissBranchSave();
     focusAfterClose();
   };
   return (
@@ -136,7 +140,10 @@ function BranchSaveCard({ record }: { record: BranchSave }) {
         record.state === 'failed' && record.failure
           ? {
               text: record.failure.text,
-              onRetry: () => void retryBranchSave(deps),
+              onRetry:
+                record.failure.retry.kind === 'none'
+                  ? undefined
+                  : () => void retryBranchSave(deps),
               onDismiss: dismiss,
             }
           : undefined

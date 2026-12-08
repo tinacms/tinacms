@@ -436,6 +436,28 @@ describe('useSaveDocument on a collection with a server hook', () => {
     ).rejects.toMatchObject({ code: 'branch-not-found' });
   });
 
+  it('reads a 409 conflict of the server route into a ContentError with the fixed message', async () => {
+    stubRoute(() =>
+      Response.json(
+        {
+          error: {
+            code: 'conflict',
+            message: 'Someone else saved this document first.',
+          },
+        },
+        { status: 409 }
+      )
+    );
+    const { save } = renderServerHooked();
+    await expect(
+      save({ collection: 'post', path: 'content/posts/a.mdx', value: {} })
+    ).rejects.toMatchObject({
+      name: 'ContentError',
+      code: 'conflict',
+      message: 'Someone else saved this document first.',
+    });
+  });
+
   it("shows a hook's rejection message", async () => {
     stubRoute(() =>
       Response.json(
@@ -657,6 +679,49 @@ describe('useRereadDocument', () => {
     await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
     await act(async () => {
       endOld(ENTRIES[0] as DocumentEntry);
+      await reread;
+    });
+    expect(
+      queryClient.getQueryData(
+        contentKeys.document('post', 'content/posts/hello.mdx')
+      )
+    ).toEqual(theirs);
+  });
+
+  it('keeps the re-read when an older read lands before the re-read’s own read returns', async () => {
+    let endOld: (entry: DocumentEntry) => void = () => {};
+    let endNew: (entry: DocumentEntry) => void = () => {};
+    const theirs = {
+      path: 'content/posts/hello.mdx',
+      document: { title: 'Theirs' },
+    };
+    const get = vi
+      .fn<ContentProvider['get']>()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            endOld = resolve;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            endNew = resolve;
+          })
+      );
+    const { wrapper, queryClient } = renderWithContent(stubProvider({ get }));
+    renderHook(() => useDocument('post', 'content/posts/hello.mdx'), {
+      wrapper,
+    });
+    const { result } = renderHook(() => useRereadDocument(), { wrapper });
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+    const reread = result.current('post', 'content/posts/hello.mdx');
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      endOld(ENTRIES[0] as DocumentEntry);
+    });
+    await act(async () => {
+      endNew(theirs);
       await reread;
     });
     expect(

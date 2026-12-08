@@ -51,7 +51,7 @@ describe('startBranchSave', () => {
   ])('refuses to start while %s runs', async (_name, run) => {
     const action = vi.fn(() => new Promise<never>(() => {}));
     run();
-    await startBranchSave(runtimeWith(action), request);
+    await startBranchSave(runtimeWith(action), request, async () => false);
     expect(useBranchSaveStore.getState().record).toBeNull();
     expect(action).not.toHaveBeenCalled();
   });
@@ -92,7 +92,7 @@ describe('one-shot requests', () => {
         startedAt: 0,
         step: 3,
         state: 'failed',
-        failure: { step: 3, text: 'x' },
+        failure: { step: 3, text: 'x', retry: { kind: 'save' } },
       },
     });
     holdRequests();

@@ -81,7 +81,7 @@ type SaveProgressCardProps = Omit<
   failure?: {
     title?: string;
     text: string;
-    onRetry: () => void;
+    onRetry?: () => void;
     onDismiss?: () => void;
   };
   /** A finished save: where it landed and the pull request. */
@@ -157,11 +157,13 @@ function Steps({
               <span className='text-muted-foreground-strong'>
                 {failure.text}
               </span>
-              <span>
-                <Button size='sm' onClick={failure.onRetry}>
-                  Retry save
-                </Button>
-              </span>
+              {failure.onRetry ? (
+                <span>
+                  <Button size='sm' onClick={failure.onRetry}>
+                    Retry save
+                  </Button>
+                </span>
+              ) : null}
             </div>
           ) : (
             <span

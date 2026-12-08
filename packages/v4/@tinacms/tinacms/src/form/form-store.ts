@@ -58,7 +58,11 @@ export const toDocument = (values: FormValues): TinaDocument => ({ ...values });
 export type FormStatus = 'pristine' | 'dirty' | 'clean';
 
 /** One form's last save, written by `useFormSave` and read by the shell. */
-export type SaveFailureReason = 'conflict' | 'branch-gone';
+export type SaveFailureReason =
+  | 'conflict'
+  | 'branch-gone'
+  | 'after-save'
+  | 'refused';
 
 export type SavePhase =
   | { readonly phase: 'saving'; readonly toNewBranch?: true }
@@ -134,6 +138,10 @@ export interface FormStore {
   /** Saves still running, afterSave included. A branch switch does not reset it, as a save can move branch itself. */
   savesRunning: number;
   branch: string | undefined;
+  /** Counts user changes, so an operation can tell the user changed while it ran (`takeScopeTicket`). */
+  userEpoch: number;
+  /** Counts branch changes, the same way. */
+  branchEpoch: number;
   /** Counts changes to stored drafts, so lists of them refresh. */
   draftsVersion: number;
   /** The copies that wait for Resume or Discard, oldest first, per open form. */
@@ -517,6 +525,8 @@ export const useFormStore = create<FormStore>()(
         saves: {},
         savesRunning: 0,
         branch: undefined,
+        userEpoch: 0,
+        branchEpoch: 0,
         draftsVersion: 0,
         waiting: {},
         held: {},
@@ -691,14 +701,36 @@ export const useFormStore = create<FormStore>()(
           const before = readFormStore();
           if (before.branch === branch) return;
           const carried = carry.filter((formId) => before.forms[formId]);
-          const unmoved = carried.filter(
+          const moves = carried.map(
             (formId) =>
-              moveDraftsToBranch(
+              [
                 formId,
-                before.userId,
-                before.branch,
-                branch
-              ) === 'failed'
+                moveDraftsToBranch(
+                  formId,
+                  before.userId,
+                  before.branch,
+                  branch
+                ),
+              ] as const
+          );
+          const unmoved = moves.flatMap(([formId, result]) =>
+            result === 'failed' ? [formId] : []
+          );
+          // Waiting copies the new branch already held now wait for this form too.
+          const joined = moves.flatMap(([formId, result]) =>
+            result === 'ok'
+              ? [
+                  [
+                    formId,
+                    waitingOf(
+                      formId,
+                      before.userId,
+                      branch,
+                      before.held[formId] === true
+                    ),
+                  ] as const,
+                ]
+              : []
           );
           apply((state) => {
             if (state.branch === branch) return state;
@@ -706,8 +738,15 @@ export const useFormStore = create<FormStore>()(
             return {
               ...kept,
               branch,
+              branchEpoch: state.branchEpoch + 1,
               // A copy that stayed under the old branch is not on this one.
-              waiting: unmoved.reduce(withoutKey, kept.waiting),
+              waiting: joined.reduce(
+                (waiting, [formId, copies]) =>
+                  copies.length > 0
+                    ? { ...waiting, [formId]: copies }
+                    : waiting,
+                unmoved.reduce(withoutKey, kept.waiting)
+              ),
               unstored: unmoved.reduce(
                 (unstored, formId) => ({
                   ...unstored,
@@ -715,7 +754,14 @@ export const useFormStore = create<FormStore>()(
                 }),
                 kept.unstored
               ),
-              held: unmoved.reduce(withoutKey, kept.held),
+              // An older live copy left under the new key is not the form's own.
+              held: unmoved.reduce(
+                (held, formId) =>
+                  readDraft(formId, before.userId, branch)
+                    ? { ...held, [formId]: true as const }
+                    : withoutKey(held, formId),
+                kept.held
+              ),
               failures: unmoved.reduce(withFailure, kept.failures),
               active: null,
               hovered: null,
@@ -812,6 +858,7 @@ export const useFormStore = create<FormStore>()(
             if (state.userId === userId) return state;
             return {
               userId,
+              userEpoch: state.userEpoch + 1,
               forms: {},
               saves: {},
               waiting: {},
@@ -1175,6 +1222,26 @@ export const useFormStore = create<FormStore>()(
 
 export const readFormStore = (): FormStore => useFormStore.getState();
 
+/**
+ * The user and branch an operation started under, as change counts. A change
+ * and back still counts, so an operation never acts on a later user's state.
+ */
+export interface ScopeTicket {
+  user: number;
+  branch: number;
+}
+
+export const takeScopeTicket = (): ScopeTicket => {
+  const { userEpoch, branchEpoch } = readFormStore();
+  return { user: userEpoch, branch: branchEpoch };
+};
+
+/** The user or the branch changed since the ticket was taken. */
+export const isStaleTicket = (ticket: ScopeTicket): boolean => {
+  const { userEpoch, branchEpoch } = readFormStore();
+  return ticket.user !== userEpoch || ticket.branch !== branchEpoch;
+};
+
 export const readOpeningScope = (
   formId: FormId,
   incoming: FormValues
@@ -1383,6 +1450,17 @@ export const useSaveRunning = (): boolean => useFormStore(saveRunning);
 
 /** `useSaveRunning` for code that runs outside a render. */
 export const readSaveRunning = (): boolean => saveRunning(readFormStore());
+
+const saveOrSaveAllRunning = (state: FormStore): boolean =>
+  saveRunning(state) || state.saveAll.running !== null;
+
+/** Whether any save runs, Save All between two documents included. */
+export const useSaveOrSaveAllRunning = (): boolean =>
+  useFormStore(saveOrSaveAllRunning);
+
+/** `useSaveOrSaveAllRunning` for code that runs outside a render. */
+export const readSaveOrSaveAllRunning = (): boolean =>
+  saveOrSaveAllRunning(readFormStore());
 
 export interface FormSaveState {
   saving: boolean;

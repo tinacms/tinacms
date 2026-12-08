@@ -1,17 +1,9 @@
 import { useEffect } from 'react';
-import { useFormStore, useSaveRunning } from '../form/form-store';
-import { useBranchSaveStore } from './branch-save';
+import { useSaveOrSaveAllRunning } from '../form/form-store';
 
 // A reload mid-save abandons it, also once the write landed and `afterSave` still runs.
 export function useSaveRunningGuard(): void {
-  const saveRunning = useSaveRunning();
-  const saveAllRunning = useFormStore(
-    (state) => state.saveAll.running !== null
-  );
-  const branchSaveRunning = useBranchSaveStore(
-    (state) => state.record?.state === 'running'
-  );
-  const running = saveRunning || saveAllRunning || branchSaveRunning;
+  const running = useSaveOrSaveAllRunning();
   useEffect(() => {
     if (!running) return;
     const blockReload = (event: BeforeUnloadEvent) => event.preventDefault();

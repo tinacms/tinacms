@@ -35,6 +35,8 @@ beforeEach(() => {
   useFormStore.getState().setBranch(undefined);
   useFormStore.setState({
     userId: undefined,
+    userEpoch: 0,
+    branchEpoch: 0,
     forms: {},
     saves: {},
     savesRunning: 0,

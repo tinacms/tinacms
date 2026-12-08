@@ -11,6 +11,7 @@ import { ContentError } from '../core/content/contract';
 import type { DocumentEntry } from '../core/content/contract';
 import { definePlugin } from '../core/plugin';
 import type { FieldSchema, TinaDocument } from '../core/schema/types';
+import { toUserId } from '../core/auth/contract';
 import { toFieldAddress } from '../core/field/address';
 import { draftKey } from '../form/drafts';
 import { formStatus, toFormId, useFormStore } from '../form/form-store';
@@ -25,7 +26,9 @@ import { simulateReload } from '../test/simulate-reload';
 import { SidebarProvider } from '@tinacms/ui/components/sidebar';
 import { HashRouter } from 'react-router-dom';
 import { TinaProvider } from '../editor/provider';
+import { contentKeys } from '../editor/content-queries';
 import { TinaAdmin } from './admin';
+import { runOpenDocumentSave } from './document-form';
 import { ShellTopBar } from './shell-bars';
 
 // The toast's action button captures the pointer, which happy-dom does not implement.
@@ -65,6 +68,8 @@ let failBeforeSave: Set<string>;
 let failAfterSave: boolean;
 let gets: string[];
 let holdNextGet: Promise<void> | undefined;
+let failHeldGet: boolean;
+let attempts: string[];
 let holdList: Promise<void> | undefined;
 let listFails: boolean;
 
@@ -132,8 +137,11 @@ const contentPlugin = () =>
             gets.push(path);
             const held = holdNextGet;
             holdNextGet = undefined;
+            const fails = held !== undefined && failHeldGet;
+            const document = files[path];
             await held;
-            return files[path] ? { path, document: files[path] } : null;
+            if (fails) throw new Error('offline');
+            return document ? { path, document } : null;
           },
           create: async (
             _collection: string,
@@ -151,6 +159,7 @@ const contentPlugin = () =>
             value: TinaDocument
           ) => {
             void currentBranchOf(get());
+            attempts.push(path);
             inFlight += 1;
             maxInFlight = Math.max(maxInFlight, inFlight);
             try {
@@ -240,7 +249,11 @@ const linksField = {
   ],
 } as FieldSchema;
 
-const renderAdmin = () =>
+const renderAdmin = (
+  queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+) =>
   render(
     <TinaAdmin
       config={asResolvedConfig({
@@ -302,9 +315,7 @@ const renderAdmin = () =>
           ],
         },
       })}
-      queryClient={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
+      queryClient={queryClient}
     />
   );
 
@@ -360,6 +371,8 @@ beforeEach(() => {
   failAfterSave = false;
   gets = [];
   holdNextGet = undefined;
+  failHeldGet = false;
+  attempts = [];
   holdList = undefined;
   listFails = false;
   serverAudit = false;
@@ -694,6 +707,283 @@ describe('Save All guards', () => {
         'Someone else saved first. Resume puts your changes on top of theirs.'
       )
     ).toBeVisible();
+  });
+
+  it.each([
+    [
+      'branch',
+      async (client: QueryClient) => {
+        act(() => useFormStore.getState().setBranch('feature/news'));
+        await goTo('post', POST_B);
+        files[POST] = { title: 'Hello', slug: 'y-slug' };
+        client.removeQueries({ queryKey: contentKeys.all() });
+        await goTo('post', POST);
+        await waitFor(() =>
+          expect(screen.getByLabelText(/^Slug\b/)).toHaveValue('y-slug')
+        );
+      },
+    ],
+    [
+      'user',
+      async () => {
+        act(() => useFormStore.getState().setUserId(toUserId('someone-else')));
+      },
+    ],
+  ] as const)(
+    'drops a conflict re-read that lands after the %s changed',
+    async (_what, change) => {
+      failWrite.set(POST, new ContentError('conflict'));
+      const user = userEvent.setup();
+      window.location.hash = hashOf('post', POST);
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      renderAdmin(client);
+      const slug = await screen.findByLabelText(/^Slug\b/);
+      await user.type(slug, '-x');
+      files[POST] = { title: 'Hello', slug: 'their-slug' };
+      let endRead: () => void = () => {};
+      holdNextGet = new Promise<void>((resolve) => {
+        endRead = resolve;
+      });
+      await user.click(screen.getByRole('button', { name: /^Save$/ }));
+      await waitFor(() => expect(gets).toContain(POST));
+      await user.type(slug, '{Backspace}{Backspace}');
+      await change(client);
+      await waitFor(() =>
+        expect(useFormStore.getState().forms[toFormId(POST)]).toBeDefined()
+      );
+      const mine = (screen.getByLabelText(/^Slug\b/) as HTMLInputElement).value;
+      const stored = () => JSON.stringify({ ...localStorage });
+      const before = stored();
+      await act(async () => endRead());
+      expect(stored()).toBe(before);
+      expect(screen.getByLabelText(/^Slug\b/)).toHaveValue(mine);
+      expect(mine).not.toBe('their-slug');
+      if (_what === 'branch') expect(mine).toBe('y-slug');
+      expect(screen.queryByText(/Someone else saved first/)).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull();
+      expect(toastShown()).toBeNull();
+    }
+  );
+
+  it('records no Save All result for a document whose conflict re-read lands after the user changed', async () => {
+    failWrite.set(POST, new ContentError('conflict'));
+    const user = userEvent.setup();
+    await editSlugs(user, [POST]);
+    files[POST] = { title: 'Hello', slug: 'their-slug' };
+    let endRead: () => void = () => {};
+    holdNextGet = new Promise<void>((resolve) => {
+      endRead = resolve;
+    });
+    await user.click(saveAll());
+    await waitFor(() => expect(gets).toContain(POST));
+    act(() => useFormStore.getState().setUserId(toUserId('someone-else')));
+    act(() => useFormStore.getState().setSavePending(toFormId(POST), true));
+    await act(async () => endRead());
+    expect(useFormStore.getState().savePending[toFormId(POST)]).toBe(true);
+    expect(useFormStore.getState().saveAll.results[toFormId(POST)]).toBe(
+      undefined
+    );
+  });
+
+  describe('operations that end after a user or branch change', () => {
+    const newClient = () =>
+      new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const holdGet = () => {
+      let end: () => void = () => {};
+      holdNextGet = new Promise<void>((resolve) => {
+        end = resolve;
+      });
+      return () => act(async () => end());
+    };
+    const slug = () => screen.getByLabelText(/^Slug\b/);
+    const cachedSlugs = (client: QueryClient) =>
+      client
+        .getQueryCache()
+        .findAll({ queryKey: [...contentKeys.all(), 'document', 'post', POST] })
+        .map((query) => {
+          const entry = query.state.data as DocumentEntry | null | undefined;
+          return entry?.document.slug;
+        });
+    const discardLocked = async (user: ReturnType<typeof userEvent.setup>) => {
+      await user.click(
+        screen.getByRole('button', { name: 'Document actions' })
+      );
+      const item = await screen.findByRole('menuitem', {
+        name: /Discard unsaved edits/,
+      });
+      const locked = item.getAttribute('aria-disabled') === 'true';
+      await user.keyboard('{Escape}');
+      return locked;
+    };
+    const settled = async (client: QueryClient) => {
+      await waitFor(() => expect(client.isFetching()).toBe(0));
+      await screen.findByLabelText(/^Slug\b/);
+      await waitFor(() =>
+        expect(useFormStore.getState().forms[toFormId(POST)]).toBeDefined()
+      );
+    };
+    const CHANGES = {
+      user: async () => {
+        act(() => useFormStore.getState().setUserId(toUserId('u2')));
+      },
+      'user and back': async () => {
+        act(() => useFormStore.getState().setUserId(toUserId('u2')));
+        act(() => useFormStore.getState().setUserId(undefined));
+      },
+      branch: async () => {
+        act(() => useFormStore.getState().setBranch('feature/news'));
+        await goTo('post', POST_B);
+        await goTo('post', POST);
+      },
+    } as const;
+
+    it.each([
+      ['Save', 'user'],
+      ['Save', 'user and back'],
+      ['Save', 'branch'],
+      ['Save all', 'user'],
+    ] as const)(
+      'keeps a newer Save busy until its own re-read ends when a %s conflict re-read lands after a %s change',
+      async (starter, change) => {
+        failWrite.set(POST, new ContentError('conflict'));
+        const client = newClient();
+        const user = userEvent.setup();
+        window.location.hash = hashOf('post', POST);
+        renderAdmin(client);
+        await user.type(await screen.findByLabelText(/^Slug\b/), '-x');
+        files[POST] = { title: 'Hello', slug: 'their-slug' };
+        const endFirst = holdGet();
+        await user.click(
+          starter === 'Save'
+            ? screen.getByRole('button', { name: /^Save$/ })
+            : saveAll()
+        );
+        await waitFor(() => expect(gets).toContain(POST));
+        files[POST] = { title: 'Hello', slug: 'their-now' };
+        await user.type(slug(), '{Backspace}{Backspace}');
+        await CHANGES[change]();
+        await settled(client);
+
+        await user.type(slug(), '-y');
+        files[POST] = { title: 'Hello', slug: 'their-2' };
+        const readsBefore = gets.length;
+        const endSecond = holdGet();
+        await user.click(screen.getByRole('button', { name: /^Save$/ }));
+        await waitFor(() => expect(gets.length).toBe(readsBefore + 1));
+        const formId = toFormId(POST);
+        expect(useFormStore.getState().savePending[formId]).toBe(true);
+
+        await endFirst();
+        expect(useFormStore.getState().savePending[formId]).toBe(true);
+        expect(cachedSlugs(client)).not.toContain('their-slug');
+        expect(await discardLocked(user)).toBe(true);
+        const tries = attempts.length;
+        act(() => runOpenDocumentSave());
+        expect(attempts).toHaveLength(tries);
+
+        await endSecond();
+        expect(
+          await screen.findByText(
+            'Someone else saved first. Resume puts your changes on top of theirs.'
+          )
+        ).toBeVisible();
+        expect(slug()).toHaveValue('their-2');
+        expect(useFormStore.getState().savePending[formId]).toBeUndefined();
+      }
+    );
+
+    it.each(['branch', 'user'] as const)(
+      'shows no failure when a held conflict re-read fails after the %s changed',
+      async (change) => {
+        consoleGuard.expect(/Could not take the saved version/);
+        failWrite.set(POST, new ContentError('conflict'));
+        const client = newClient();
+        const user = userEvent.setup();
+        window.location.hash = hashOf('post', POST);
+        renderAdmin(client);
+        await user.type(await screen.findByLabelText(/^Slug\b/), '-x');
+        failHeldGet = true;
+        const endRead = holdGet();
+        await user.click(screen.getByRole('button', { name: /^Save$/ }));
+        await waitFor(() => expect(gets).toContain(POST));
+        await user.type(slug(), '{Backspace}{Backspace}');
+        await CHANGES[change]();
+        await settled(client);
+        await endRead();
+        expect(toastShown()).toBeNull();
+        expect(within(statusBar()).queryByText(/Save failed/)).toBeNull();
+      }
+    );
+
+    it('starts no re-read and shows nothing for a conflict whose write was held across a user change', async () => {
+      failWrite.set(POST, new ContentError('conflict'));
+      holdPaths.add(POST);
+      const client = newClient();
+      const user = userEvent.setup();
+      window.location.hash = hashOf('post', POST);
+      renderAdmin(client);
+      await user.type(await screen.findByLabelText(/^Slug\b/), '-x');
+      await user.click(screen.getByRole('button', { name: /^Save$/ }));
+      await waitFor(() => expect(held.has(POST)).toBe(true));
+      await CHANGES.user();
+      await settled(client);
+      const reads = gets.length;
+      await act(async () => held.get(POST)?.());
+      await waitFor(() => expect(useFormStore.getState().savesRunning).toBe(0));
+      expect(gets).toHaveLength(reads);
+      expect(toastShown()).toBeNull();
+      expect(screen.queryByText(/Someone else saved first/)).toBeNull();
+      expect(within(statusBar()).queryByText(/Save failed/)).toBeNull();
+    });
+
+    it("records nothing for a Save All write that lands after a user change, and leaves the new user's run running", async () => {
+      const client = newClient();
+      const user = userEvent.setup();
+      window.location.hash = hashOf('post', POST);
+      renderAdmin(client);
+      await user.type(await screen.findByLabelText(/^Slug\b/), '-x');
+      holdPaths.add(POST);
+      await user.click(saveAll());
+      await waitFor(() => expect(held.has(POST)).toBe(true));
+      await CHANGES.user();
+      act(() => useFormStore.getState().startSaveAll(1));
+
+      await act(async () => held.get(POST)?.());
+      await waitFor(() => expect(useFormStore.getState().savesRunning).toBe(0));
+      const { saveAll: run } = useFormStore.getState();
+      expect(run.running).not.toBeNull();
+      expect(run.results[toFormId(POST)]).toBeUndefined();
+      expect(within(statusBar()).queryByText(/^Saved/)).toBeNull();
+      expect(cachedSlugs(client)).not.toContain('hello-x');
+      expect(afterSaves).toEqual([]);
+    });
+  });
+
+  it("resets every Tina query read under the previous user, and leaves the host's own queries", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    client.setQueryData(['host', 'settings'], { theme: 'dark' });
+    window.location.hash = hashOf('post', POST);
+    renderAdmin(client);
+    await screen.findByLabelText(/^Slug\b/);
+    act(() => useFormStore.getState().setUserId(toUserId('u1')));
+    const unopened = contentKeys.document('post', POST_B);
+    client.setQueryData(unopened, { path: POST_B, document: files[POST_B] });
+    client.setQueryData(['tina', 'media', 'usage'], ['a.png']);
+    const reads = gets.filter((path) => path === POST).length;
+
+    act(() => useFormStore.getState().setUserId(toUserId('u2')));
+    expect(client.getQueryData(unopened)).toBeUndefined();
+    expect(client.getQueryData(['tina', 'media', 'usage'])).toBeUndefined();
+    expect(client.getQueryData(['host', 'settings'])).toEqual({
+      theme: 'dark',
+    });
+    await waitFor(() =>
+      expect(gets.filter((path) => path === POST).length).toBe(reads + 1)
+    );
   });
 
   it('writes a file deleted from the local disk, as Save Document does', async () => {

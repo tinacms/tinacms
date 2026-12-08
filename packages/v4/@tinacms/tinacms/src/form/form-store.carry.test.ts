@@ -1,6 +1,12 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { toFieldAddress } from '../core/field/address';
-import { draftKey, readDraft, readWaitingDrafts } from './drafts';
+import {
+  draftKey,
+  readDraft,
+  readWaitingDrafts,
+  writeDraft,
+  writeWaitingDrafts,
+} from './drafts';
 import { act, renderHook } from '@testing-library/react';
 import {
   formStatus,
@@ -110,6 +116,154 @@ describe('setBranch carry', () => {
       'Typed'
     );
     expect(readDraft(postA, undefined, 'main')?.values.title).toBe('Typed');
+  });
+
+  describe('when the new branch key already holds older copies', () => {
+    const NEW = 'docs/a-edits';
+    const olderLive = {
+      values: { title: 'Older live' },
+      baseline: { title: 'Hello' },
+    };
+    const olderWaiting = {
+      values: { title: 'Older waiting' },
+      baseline: { title: 'Hello' },
+    };
+    const seedOlder = () => {
+      writeDraft(postA, olderLive, undefined, NEW);
+      writeWaitingDrafts(postA, [olderWaiting], undefined, NEW);
+    };
+    const raw = () => [
+      localStorage.getItem(draftKey(postA, undefined, NEW)),
+      localStorage.getItem(`${draftKey(postA, undefined, NEW)}#waiting`),
+    ];
+
+    it('keeps them as waiting copies behind the carried live copy, and through typing again', () => {
+      seedOlder();
+      const stop = editOnMain();
+      store.getState().setBranch(NEW, [postA]);
+
+      expect(readDraft(postA, undefined, NEW)?.values.title).toBe('Typed');
+      const kept = readWaitingDrafts(postA, undefined, NEW);
+      expect(kept).toEqual([olderWaiting, olderLive]);
+      expect(store.getState().waiting[postA]).toEqual([
+        olderWaiting,
+        olderLive,
+      ]);
+
+      store.getState().setFieldValue(postA, title, 'Typed again');
+      stop();
+      expect(readDraft(postA, undefined, NEW)?.values.title).toBe(
+        'Typed again'
+      );
+      expect(readWaitingDrafts(postA, undefined, NEW)).toEqual([
+        olderWaiting,
+        olderLive,
+      ]);
+    });
+
+    it('sets an older live copy aside as a waiting copy when the carried form is clean', () => {
+      seedOlder();
+      const stop = syncDrafts();
+      store.getState().setBranch('main');
+      store.getState().registerForm(postA, { [title]: 'Hello' });
+      store
+        .getState()
+        .setSavePhase(postA, { phase: 'saving', toNewBranch: true });
+      store.getState().setBranch(NEW, [postA]);
+
+      expect(readDraft(postA, undefined, NEW)).toBeUndefined();
+      expect(readWaitingDrafts(postA, undefined, NEW)).toEqual([
+        olderWaiting,
+        olderLive,
+      ]);
+      expect(store.getState().waiting[postA]).toEqual([
+        olderWaiting,
+        olderLive,
+      ]);
+      store.getState().setFieldValue(postA, title, 'Typed');
+      stop();
+      expect(readWaitingDrafts(postA, undefined, NEW)).toEqual([
+        olderWaiting,
+        olderLive,
+      ]);
+    });
+
+    it('puts the older copies back byte for byte when the live write is refused', () => {
+      seedOlder();
+      const stop = editOnMain();
+      const before = raw();
+      failWrites((key) => key === draftKey(postA, undefined, NEW));
+      store.getState().setBranch(NEW, [postA]);
+      stop();
+
+      expect(raw()).toEqual(before);
+      expect(store.getState().unstored[postA]).toBe(true);
+      expect(readDraft(postA, undefined, 'main')?.values.title).toBe('Typed');
+    });
+
+    it('keeps an older live copy through typing when the move is refused', () => {
+      seedOlder();
+      const stop = syncDrafts();
+      store.getState().setBranch('main');
+      store.getState().registerForm(postA, { [title]: 'Hello' });
+      store
+        .getState()
+        .setSavePhase(postA, { phase: 'saving', toNewBranch: true });
+      failWrites((key) => key === `${draftKey(postA, undefined, NEW)}#waiting`);
+      store.getState().setBranch(NEW, [postA]);
+      store.getState().setFieldValue(postA, title, 'Typed');
+      stop();
+
+      expect(readDraft(postA, undefined, NEW)).toEqual(olderLive);
+    });
+
+    it('puts the older copies back byte for byte when the waiting write is refused', () => {
+      seedOlder();
+      const stop = editOnMain();
+      const before = raw();
+      failWrites((key) => key === `${draftKey(postA, undefined, NEW)}#waiting`);
+      store.getState().setBranch(NEW, [postA]);
+      stop();
+
+      expect(raw()).toEqual(before);
+      expect(store.getState().unstored[postA]).toBe(true);
+    });
+
+    it('still holds the older copies when putting them back also fails', () => {
+      seedOlder();
+      const stop = editOnMain();
+      const live = draftKey(postA, undefined, NEW);
+      const waitingKey = `${live}#waiting`;
+      const real = localStorage.setItem.bind(localStorage);
+      let waitingWrites = 0;
+      const spy = vi
+        .spyOn(localStorage, 'setItem')
+        .mockImplementation((key, value) => {
+          if (key === live) throw new Error('quota');
+          if (key === waitingKey && (waitingWrites += 1) > 1) {
+            throw new Error('quota');
+          }
+          real(key, value);
+        });
+      onTestFinished(() => spy.mockRestore());
+      quietly();
+      store.getState().setBranch(NEW, [postA]);
+      stop();
+
+      expect(readDraft(postA, undefined, NEW)).toEqual(olderLive);
+      expect(readWaitingDrafts(postA, undefined, NEW)).toContainEqual(
+        olderWaiting
+      );
+    });
+  });
+
+  it('offers a held live copy in the waiting list after the carry', () => {
+    const stop = editOnMain();
+    const live = readDraft(postA, undefined, 'main');
+    store.setState((state) => ({ held: { ...state.held, [postA]: true } }));
+    store.getState().setBranch('docs/a-edits', [postA]);
+    stop();
+    expect(store.getState().waiting[postA]).toContainEqual(live);
   });
 
   it('resets every form when nothing is carried', () => {

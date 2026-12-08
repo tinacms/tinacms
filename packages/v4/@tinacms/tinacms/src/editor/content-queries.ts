@@ -22,6 +22,7 @@ import {
 import { invariant } from '../core/invariant';
 import { fieldsOf, scalarItemOf } from '../core/schema/children';
 import type { FieldSchema, TinaDocument } from '../core/schema/types';
+import { takeScopeTicket, useFormStore } from '../form/form-store';
 import { RpcError } from '../rpc/proxy';
 import { type SavedDocument, TinaRuntimeContext } from './context';
 import { isMissingRouteError } from './rpc-errors';
@@ -266,12 +267,16 @@ export const useSaveDocument = (): DocumentSave => {
       }
       return content.update(input.collection, input.path, input.value);
     },
-    onMutate: () => currentBranchOf(runtime.store.getState()),
+    onMutate: () => ({
+      branch: currentBranchOf(runtime.store.getState()),
+      ticket: takeScopeTicket(),
+    }),
     onSuccess: (
       { document, hookWarnings, ...summary },
       { collection },
-      branch
+      { branch, ticket }
     ) => {
+      if (ticket.user !== useFormStore.getState().userEpoch) return;
       queryClient.setQueryData<DocumentSummary[]>(
         contentKeys.list(collection, branch),
         (cached) => (cached ? upsertByPath(cached, summary) : undefined)
@@ -300,15 +305,17 @@ export const useInvalidateContent = (): (() => Promise<void>) => {
  * Reads a document from the provider again, past the cache, on the current
  * branch. A fresh entry goes into the cache, so an open document shows it. A
  * failed read leaves the cache as it was, so the open document stays on screen.
+ * A read that `stale` says is no longer wanted writes nothing and resolves null.
  */
 export const useRereadDocument = (): ((
   collection: string,
-  path: string
+  path: string,
+  stale?: () => boolean
 ) => Promise<DocumentEntry | null>) => {
   const runtime = use(TinaRuntimeContext);
   const content = useOptionalContentSlice();
   const queryClient = useQueryClient();
-  return async (collection, path) => {
+  return async (collection, path, stale = () => false) => {
     invariant(
       runtime && content,
       'reread-document-outside-provider',
@@ -317,13 +324,20 @@ export const useRereadDocument = (): ((
     const branch = currentBranchOf(runtime.store.getState());
     const queryKey = contentKeys.document(collection, path, branch);
     // A read already running would land after this one. It is left to end, not
-    // cancelled, because other callers (the preview) wait on it too. A paused
-    // read waits for the network, and so is not waited for. Any other read that
-    // lands before this one ends is newer, and stays.
+    // cancelled, because other callers (the preview) wait on it too. It is
+    // waited for unless it has paused for the network by then. Any other read
+    // that lands before this one ends is newer, and stays.
     const cache = queryClient.getQueryCache();
     const running = cache.find({ queryKey, exact: true });
     const older =
-      running?.state.fetchStatus === 'fetching' ? running.promise : undefined;
+      running?.state.fetchStatus === 'fetching' ? running : undefined;
+    let olderLanded = false;
+    older?.promise.then(
+      () => {
+        olderLanded = true;
+      },
+      () => {}
+    );
     let landed = 0;
     const stop = cache.subscribe((event) => {
       if (
@@ -336,16 +350,12 @@ export const useRereadDocument = (): ((
     });
     try {
       const entry = await content.get(collection, path);
-      const olderLanded = older
-        ? await older.then(
-            () => true,
-            () => false
-          )
-        : false;
+      if (older && older.state.fetchStatus === 'fetching') {
+        await older.promise.catch(() => {});
+      }
+      if (stale()) return null;
       if (landed > (olderLanded ? 1 : 0)) {
-        return (
-          queryClient.getQueryData<DocumentEntry | null>(queryKey) ?? entry
-        );
+        return queryClient.getQueryData<DocumentEntry | null>(queryKey) ?? null;
       }
       queryClient.setQueryData(queryKey, entry);
       return entry;

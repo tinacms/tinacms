@@ -572,6 +572,12 @@ function ShellToaster() {
         : TOAST_OFFSET_LOW;
   return (
     <Toaster
+      // Over a card a new toast only fades: its slide up would cross the card.
+      toastOptions={
+        cardTop === null
+          ? undefined
+          : { className: 'data-[mounted=false]:[--y:translateY(0)]!' }
+      }
       offset={offset}
       mobileOffset={offset}
       style={keyboardOpen ? TOAST_HIDDEN : TOAST_LAYER}
