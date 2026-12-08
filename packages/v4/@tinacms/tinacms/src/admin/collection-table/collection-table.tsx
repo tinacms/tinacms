@@ -1164,7 +1164,7 @@ function CollectionTableBody({
   return (
     <section
       aria-label={`${label} documents`}
-      className='flex h-full min-h-0 flex-col border-r bg-card'
+      className='flex h-full min-h-0 flex-col bg-card md:border-r'
     >
       <PanelHeader
         ref={headerRef}
