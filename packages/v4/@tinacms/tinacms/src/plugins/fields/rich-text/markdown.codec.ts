@@ -21,8 +21,7 @@ export const markdownCodec: RichTextCodec = {
     readKeepingBlocks(
       source,
       (options) => parseWithMdx(source, markdownField(node, options)),
-      node,
-      'markdown'
+      node
     ),
   serialize: (value, node) =>
     serializeWithMdx(

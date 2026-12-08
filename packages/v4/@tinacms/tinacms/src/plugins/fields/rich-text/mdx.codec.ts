@@ -12,8 +12,7 @@ export const mdxCodec: RichTextCodec = {
           parseWithMdx(source, asMdxField(node, options)),
           node
         ),
-      node,
-      'mdx'
+      node
     ),
   serialize: (value, node) =>
     serializeWithMdx(

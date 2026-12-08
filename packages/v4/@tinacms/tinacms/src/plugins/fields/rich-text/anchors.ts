@@ -13,14 +13,6 @@ import {
   withCarriedData,
   withoutCarriedData,
 } from '@tinacms/rich-text';
-import { fromMarkdown } from 'mdast-util-from-markdown';
-import {
-  type MdxJsxAttributeValueExpression,
-  type MdxJsxFlowElement,
-  type MdxJsxTextElement,
-  mdxFromMarkdown,
-} from 'mdast-util-mdx';
-import { mdxjs } from 'micromark-extension-mdxjs';
 import type { FieldTransformContext } from '../../../core/field/contract';
 import type { FieldRegistry } from '../../../core/field/registry';
 import {
@@ -193,11 +185,10 @@ const fieldsOfAnchor = (
   if (unknownEmbedSourceOf(anchor) !== undefined) return undefined;
   const template = templateNamed(node, kind.template);
   if (!template) return undefined;
-  const names = shortcodeNamesIn(node);
   return {
     label: template.label ?? template.name,
     fields: withDisabledLists(
-      template.fields.map((field) => withoutShortcodes(field, names)),
+      template.fields,
       anchor.type === EMBED_INLINE_TYPE
     ),
   };
@@ -376,8 +367,7 @@ export const holdsUnwritableList = (
 export const readKeepingBlocks = (
   source: string,
   read: (options: { forWrite: boolean }) => RichTextValue,
-  node: FieldSchema,
-  syntax: 'mdx' | 'markdown'
+  node: FieldSchema
 ): RichTextValue => {
   const value = readEitherShape(source, read, node);
   if (
@@ -386,11 +376,7 @@ export const readKeepingBlocks = (
   ) {
     return value;
   }
-  const lost = lostRichTextIn(
-    value,
-    node,
-    syntax === 'mdx' ? source : undefined
-  );
+  const lost = lostRichTextIn(value, node);
   return lost ? rawBody(source, lost) : value;
 };
 
@@ -429,26 +415,9 @@ const rawBody = (source: string, message: string): RichTextValue => ({
 
 type LostRichText = { embed: string; field: string };
 type RichTextProp = LostRichText & { value: unknown };
-type LostContent =
-  | (LostRichText & { inline: boolean })
-  | { embed: string; children: true }
-  | { shortcode: string; within: string };
 
-const lostRichTextMessage = ({
-  embed,
-  field,
-  inline,
-}: LostRichText & { inline?: boolean }) =>
-  `The "${field}" value of <${embed}> can't be read. ${inline ? `${INLINE_RICH_TEXT_NOTE}.` : 'To edit it here, write it as a fragment with <> and </> on their own lines.'}`;
-
-const lostContentMessage = (lost: LostContent) => {
-  if ('shortcode' in lost) {
-    return `The "${lost.shortcode}" shortcode inside <${lost.within}> can't be edited here.`;
-  }
-  return 'children' in lost
-    ? `<${lost.embed}> holds content between its tags, which can't be edited here.`
-    : lostRichTextMessage(lost);
-};
+const lostRichTextMessage = ({ embed, field }: LostRichText) =>
+  `The "${field}" value of <${embed}> can't be read. To edit it here, write it as a fragment with <> and </> on their own lines.`;
 
 // The rich-text props of each embed, at any depth, with the field they fill.
 const richTextPropsIn = (
@@ -480,480 +449,16 @@ const richTextPropsIn = (
   return found;
 };
 
-const holdsEmbed = (
-  nodes: readonly unknown[],
-  node: FieldSchema,
-  matches: (template: TemplateSchema) => boolean
-): boolean =>
-  nodes.some((child) => {
-    if (!isRecord(child)) return false;
-    const kind = anchorKindOf(child as RichTextNode);
-    const template =
-      kind?.kind === 'embed' ? templateNamed(node, kind.template) : undefined;
-    return (
-      (template !== undefined && matches(template)) ||
-      (Array.isArray(child.children) &&
-        holdsEmbed(child.children, node, matches))
-    );
-  });
-
-const hasRichText = (template: TemplateSchema) =>
-  template.fields.some((field) => field.type === RICH_TEXT_FIELD_TYPE);
-
 const isEmptied = (value: unknown) =>
   isRecord(value) && Object.keys(value).length === 0;
 
-// What the codec reads of an embed: its rich-text props by name, and the
-// rich-text `children` field, if any, that takes the content between its tags.
-type EmbedShape = {
-  richText: Map<string, FieldSchema>;
-  children?: FieldSchema;
-};
-
-const shapeOf = (template: TemplateSchema): EmbedShape => {
-  const richText = template.fields.filter(
-    (field) => field.type === RICH_TEXT_FIELD_TYPE
-  );
-  return {
-    richText: new Map(richText.map((field) => [field.name, field])),
-    children: richText.find((field) => field.name === 'children'),
-  };
-};
-
-// Each template's shape, at any depth, by template name, for an element its
-// own field does not declare. A name used twice keeps its children only when
-// every template with it does.
-const embedShapesOf = (
-  node: FieldSchema,
-  shapes = new Map<string, EmbedShape>(),
-  seen = new Set<TemplateSchema>()
-): Map<string, EmbedShape> => {
-  for (const template of templatesOf(node)) {
-    if (seen.has(template)) continue;
-    seen.add(template);
-    const own = shapeOf(template);
-    const shape = shapes.get(template.name);
-    shapes.set(
-      template.name,
-      shape
-        ? {
-            richText: new Map([...own.richText, ...shape.richText]),
-            children: shape.children && own.children,
-          }
-        : own
-    );
-    for (const field of template.fields) {
-      if (field.type === RICH_TEXT_FIELD_TYPE) {
-        embedShapesOf(field, shapes, seen);
-      }
-    }
-  }
-  return shapes;
-};
-
-type EmbedScope = {
-  field: FieldSchema;
-  shapes: Map<string, EmbedShape>;
-  shortcodeNames: ReadonlySet<string>;
-  shortcodeAt?: ReadonlyMap<number, TemplateSchema>;
-  // The embed whose rich-text prop this scope reads.
-  within?: string;
-};
-
-// The shape the codec reads an element with: the shortcode written at its
-// offset, its field's own template of that name, or else any template of that
-// name.
-const shapeIn = (
-  scope: EmbedScope,
-  element: MdxElement
-): EmbedShape | undefined => {
-  const offset = element.position?.start.offset;
-  const shortcode =
-    offset === undefined ? undefined : scope.shortcodeAt?.get(offset);
-  if (shortcode) return shapeOf(shortcode);
-  const name = element.name ?? '';
-  const template = templateNamed(scope.field, name);
-  return template ? shapeOf(template) : scope.shapes.get(name);
-};
-
-type MdxTree = ReturnType<typeof fromMarkdown>;
-type MdxElement = MdxJsxFlowElement | MdxJsxTextElement;
-
-const MDX_TREES_KEPT = 20;
-const mdxTrees = new Map<string, MdxTree | Error>();
-
-// Parses a body once, and keeps the last few, so a reopen reads no source twice.
-const mdxTreeOf = (source: string): MdxTree | Error => {
-  const kept = mdxTrees.get(source);
-  if (kept) return kept;
-  let tree: MdxTree | Error;
-  try {
-    tree = fromMarkdown(source, {
-      extensions: [mdxjs()],
-      mdastExtensions: [mdxFromMarkdown()],
-    });
-  } catch (cause) {
-    if (cause instanceof Error) tree = cause;
-    else tree = new Error(String(cause));
-  }
-  if (mdxTrees.size >= MDX_TREES_KEPT) {
-    const oldest = mdxTrees.keys().next().value;
-    if (oldest !== undefined) mdxTrees.delete(oldest);
-  }
-  mdxTrees.set(source, tree);
-  return tree;
-};
-
-type MdxNode = MdxTree | MdxTree['children'][number];
-
-type MdxEmbed = {
-  element: MdxElement;
-  shape: EmbedShape;
-  inline: boolean;
-  holder?: MdxElement;
-};
-
-// Each known embed with its shape, the embed it sits in, and whether the codec
-// reads it as inline: a text element, or any element in a list item, which
-// the writer puts on one line. Content between an embed's tags is read with
-// its `children` field.
-function* mdxEmbedsIn(
-  node: MdxNode,
-  scope: EmbedScope,
-  inList = false,
-  holder?: MdxElement
-): Generator<MdxEmbed> {
-  let inner = scope;
-  let innerHolder = holder;
-  if (node.type === 'mdxJsxFlowElement' || node.type === 'mdxJsxTextElement') {
-    const shape = shapeIn(scope, node);
-    if (shape) {
-      const inline = inList || node.type === 'mdxJsxTextElement';
-      yield { element: node, shape, inline, holder };
-      innerHolder = node;
-      if (shape.children) inner = { ...scope, field: shape.children };
-    }
-  }
-  if ('children' in node) {
-    const nested = inList || node.type === 'listItem';
-    for (const child of node.children) {
-      yield* mdxEmbedsIn(child, inner, nested, innerHolder);
-    }
-  }
-}
-
-const holdsContent = (element: MdxElement) =>
-  element.children.some(
-    (child) => child.type !== 'text' || child.value.trim() !== ''
-  );
-
-// Where the fragment a `{…}` value holds starts and ends, when that is all it
-// holds.
-const fragmentOf = (
-  estree: NonNullable<MdxJsxAttributeValueExpression['data']>['estree']
-) => {
-  const [statement] = estree?.body ?? [];
-  if (estree?.body.length !== 1 || estree.comments?.length) return undefined;
-  if (statement?.type !== 'ExpressionStatement') return undefined;
-  const expression: { type: string; start?: number; end?: number } =
-    statement.expression;
-  if (
-    expression.type !== 'JSXFragment' ||
-    expression.start === undefined ||
-    expression.end === undefined
-  ) {
-    return undefined;
-  }
-  return { start: expression.start, end: expression.end };
-};
-
-// The writer's shape: `<>` ends its line and `</>` starts its own. Returns the
-// lines between them, which the codec reads as a body of their own.
-const writerFragmentBody = (value: string): string | undefined => {
-  const text = value.trim();
-  const opens = text.indexOf('\n');
-  const closes = text.lastIndexOf('\n');
-  if (
-    !text.startsWith('<>') ||
-    opens === -1 ||
-    text.slice(2, opens).trim() ||
-    text.slice(closes + 1).trim() !== '</>'
-  ) {
-    return undefined;
-  }
-  return text.slice(opens + 1, closes);
-};
-
-type Shortcode = {
-  start: string;
-  end: string;
-  name: string;
-  template: TemplateSchema;
-};
-
-const shortcodeOf = (template: TemplateSchema): Shortcode | undefined => {
-  const match = 'match' in template ? template.match : undefined;
-  if (
-    !isRecord(match) ||
-    typeof match.start !== 'string' ||
-    typeof match.end !== 'string'
-  ) {
-    return undefined;
-  }
-  const name = typeof match.name === 'string' ? match.name : template.name;
-  return { start: match.start, end: match.end, name, template };
-};
-
-// The `match` delimiters of a field's own templates, which the codec turns
-// into elements of that template before it parses the body.
-const shortcodesOf = (node: FieldSchema): Shortcode[] =>
-  templatesOf(node).flatMap((template) => shortcodeOf(template) ?? []);
-
-const templatesIn = (
-  node: FieldSchema,
-  seen = new Set<TemplateSchema>()
-): Set<TemplateSchema> => {
-  for (const template of templatesOf(node)) {
-    if (seen.has(template)) continue;
-    seen.add(template);
-    for (const field of template.fields) {
-      if (field.type === RICH_TEXT_FIELD_TYPE) templatesIn(field, seen);
-    }
-  }
-  return seen;
-};
-
-const shortcodesIn = (node: FieldSchema): Shortcode[] =>
-  [...templatesIn(node)].flatMap((template) => shortcodeOf(template) ?? []);
-
-// The codec reads and writes shortcodes only in the top-level body, by these
-// names, so below it a shortcode or an element of the same name is lost.
-const shortcodeNamesIn = (node: FieldSchema): Set<string> =>
-  new Set(
-    shortcodesIn(node).flatMap(({ name, template }) => [name, template.name])
-  );
-
-// A rich-text field below the top-level body, at any depth, offers no
-// template the codec loses there.
-const withoutShortcodes = (
-  field: FieldSchema,
-  names: ReadonlySet<string>
-): FieldSchema => {
-  const nested = fieldsOf(field);
-  if (nested) {
-    return {
-      ...field,
-      fields: nested.map((inner) => withoutShortcodes(inner, names)),
-    } as FieldSchema;
-  }
-  if (field.type !== RICH_TEXT_FIELD_TYPE || !field.templates) return field;
-  return {
-    ...field,
-    templates: field.templates
-      .filter((template) => !shortcodeOf(template) && !names.has(template.name))
-      .map((template) => ({
-        ...template,
-        fields: template.fields.map((inner) => withoutShortcodes(inner, names)),
-      })),
-  } as FieldSchema;
-};
-
-const SHORTCODE_ELEMENT = '_';
-
-// The source with each one-line shortcode tag blanked, offsets kept, as the
-// codec reads it: the tags of a template with a `children` field become a
-// placeholder element around the content between them, found by its offset.
-// Each one-line tag of a shortcode in a source, as the codec matches it.
-function* shortcodeTagsIn(
-  source: string,
-  { start, end, name }: Shortcode
-): Generator<{ at: number; stop: number; closing: boolean }> {
-  let close = -1;
-  let lineEnd = -1;
-  for (
-    let at = source.indexOf(start);
-    at !== -1;
-    at = source.indexOf(start, at + 1)
-  ) {
-    if (close < at + start.length)
-      close = source.indexOf(end, at + start.length);
-    if (close === -1) return;
-    if (lineEnd < at) lineEnd = source.indexOf('\n', at);
-    if (lineEnd !== -1 && close > lineEnd) continue;
-    const inner = source.slice(at + start.length, close).trim();
-    const closing = inner.startsWith('/');
-    const tag = closing ? inner.slice(1).trimStart() : inner;
-    if (!tag.startsWith(name) || /^[\w-]/.test(tag.slice(name.length)))
-      continue;
-    yield { at, stop: close + end.length, closing };
-  }
-}
-
-const withShortcodeElements = (
-  source: string,
-  shortcodes: readonly Shortcode[]
-): { text: string; shortcodeAt: Map<number, TemplateSchema> } => {
-  let text = source;
-  const shortcodeAt = new Map<number, TemplateSchema>();
-  for (const shortcode of shortcodes) {
-    const { template } = shortcode;
-    const children = template.fields.some((field) => field.name === 'children');
-    for (const { at, stop, closing } of shortcodeTagsIn(text, shortcode)) {
-      const element = closing
-        ? `</${SHORTCODE_ELEMENT}>`
-        : `<${SHORTCODE_ELEMENT}>`;
-      const written =
-        children && element.length <= stop - at
-          ? element
-          : blank(text.slice(at, stop));
-      if (written === element && !closing) shortcodeAt.set(at, template);
-      text =
-        text.slice(0, at) + written.padEnd(stop - at, ' ') + text.slice(stop);
-    }
-  }
-  return { text, shortcodeAt };
-};
-
-const blank = (text: string) => text.replace(/[^\r\n]/g, ' ');
-
-const NESTING_LIMIT = 8;
-
-const elementNameIn = (
-  scope: Pick<EmbedScope, 'shortcodeAt'>,
-  element: MdxElement
-) =>
-  scope.shortcodeAt?.get(element.position?.start.offset ?? -1)?.name ??
-  element.name ??
-  '';
-
-function* mdxElementsIn(node: MdxNode): Generator<MdxElement> {
-  if (node.type === 'mdxJsxFlowElement' || node.type === 'mdxJsxTextElement') {
-    yield node;
-  }
-  if ('children' in node) {
-    for (const child of node.children) yield* mdxElementsIn(child);
-  }
-}
-
-// The first shortcode tag of any depth's templates that sits between the tags
-// or in the props of any element, where the codec doesn't read it back.
-const nestedShortcodeIn = (
-  source: string,
-  node: FieldSchema
-): LostContent | undefined => {
-  const shortcodes = shortcodesIn(node);
-  if (shortcodes.length === 0) return undefined;
-  const { text, shortcodeAt } = withShortcodeElements(
-    source,
-    shortcodesOf(node)
-  );
-  const tree = mdxTreeOf(text);
-  if (tree instanceof Error) return undefined;
-  const elements = [...mdxElementsIn(tree)];
-  for (const shortcode of shortcodes) {
-    for (const { at, stop } of shortcodeTagsIn(source, shortcode)) {
-      const holders = elements.filter((element) => {
-        const from = element.position?.start.offset;
-        const to = element.position?.end.offset;
-        return from !== undefined && to !== undefined && from < at && stop < to;
-      });
-      const within = holders.at(-1);
-      if (within) {
-        return {
-          shortcode: shortcode.name,
-          within: elementNameIn({ shortcodeAt }, within),
-        };
-      }
-    }
-  }
-  return undefined;
-};
-
-// The first part of a known embed that the codec can't read back: content
-// between its tags with no rich-text `children` field to take it; or a
-// rich-text prop that, in a block embed, has any shape but the writer's, in an
-// inline embed is filled at all, is given twice, or nests fragments deeper
-// than any real body. Any other element, attribute or text is left alone. An
-// `Error` when the body doesn't parse.
-const lostPropIn = (
-  source: string,
-  scope: EmbedScope,
-  depth = 0
-): LostContent | Error | undefined => {
-  const { text, shortcodeAt } = withShortcodeElements(
-    source,
-    shortcodesOf(scope.field)
-  );
-  const tree = mdxTreeOf(text);
-  if (tree instanceof Error) return tree;
-  const read = { ...scope, shortcodeAt };
-  for (const { element, shape, inline, holder } of mdxEmbedsIn(tree, read)) {
-    const embed = elementNameIn(read, element);
-    const within = holder ? elementNameIn(read, holder) : scope.within;
-    if (within !== undefined && scope.shortcodeNames.has(embed)) {
-      return { shortcode: embed, within };
-    }
-    if (!shape.children && holdsContent(element)) {
-      return { embed, children: true };
-    }
-    const seen = new Set<string>();
-    for (const attribute of element.attributes) {
-      if (attribute.type !== 'mdxJsxAttribute') continue;
-      const field = shape.richText.get(attribute.name);
-      if (!field) continue;
-      const lost = { embed, field: attribute.name, inline };
-      if (seen.has(attribute.name)) return lost;
-      seen.add(attribute.name);
-      const { value } = attribute;
-      if (typeof value !== 'object' || value === null) return lost;
-      const fragment = fragmentOf(value.data?.estree);
-      const text = value.value.trim();
-      if (!fragment || !text.startsWith('<>') || !text.endsWith('</>')) {
-        return lost;
-      }
-      const written = source.slice(fragment.start, fragment.end);
-      if (!written.slice(2, -3).trim()) continue;
-      if (inline) return lost;
-      const body = writerFragmentBody(written);
-      if (body === undefined || depth >= NESTING_LIMIT) return lost;
-      const nested = lostPropIn(
-        body,
-        { ...scope, field, within: embed },
-        depth + 1
-      );
-      if (nested) return nested;
-    }
-  }
-  return undefined;
-};
-
 // The shared codec reads a rich-text prop only from a fragment whose `<>` and
-// `</>` are on their own lines, and loses any other shape, and it drops the
-// content between an embed's tags unless a rich-text `children` field takes
-// it. A body stays raw source when an embed holds such content, when a prop is
-// written another way, or when a prop read back is not a root or fails to
-// read, so Save writes it back unchanged.
+// `</>` are on their own lines. A body stays raw source when a prop read back
+// is not a root or fails to read, so Save writes it back unchanged.
 const lostRichTextIn = (
   value: RichTextValue,
-  node: FieldSchema,
-  mdxSource: string | undefined
+  node: FieldSchema
 ): string | undefined => {
-  const nested =
-    mdxSource === undefined ? undefined : nestedShortcodeIn(mdxSource, node);
-  if (nested) return lostContentMessage(nested);
-  if (!holdsEmbed(value.children, node, () => true)) return undefined;
-  const richText = holdsEmbed(value.children, node, hasRichText);
-  const lost =
-    mdxSource === undefined
-      ? undefined
-      : lostPropIn(mdxSource, {
-          field: node,
-          shapes: embedShapesOf(node),
-          shortcodeNames: shortcodeNamesIn(node),
-        });
-  if (lost instanceof Error) return richText ? lost.message : undefined;
-  if (lost) return lostContentMessage(lost);
-  if (!richText) return undefined;
   const failed = richTextPropsIn(value.children, node).find(
     ({ value: prop }) =>
       isRichTextRoot(prop)
@@ -1011,8 +516,11 @@ const levelContext = (
 // declares. A file that holds other keys keeps them, and one that never wrote
 // a declared field does not gain it. On `parse` the result has the source's
 // keys. On `serialize` a key the schema does not declare comes back from the
-// source, unless it was cleared (null).
+// source, unless it was cleared (null). A descriptor that returns keys of its
+// own, as a custom override can, owns the value's shape, so only a conversion
+// that kept the schema's keys is aligned.
 const alignToSource = (
+  field: FieldSchema,
   converted: unknown,
   source: unknown,
   direction: 'parse' | 'serialize'
@@ -1020,23 +528,33 @@ const alignToSource = (
   if (Array.isArray(converted) && Array.isArray(source)) {
     return converted.map((item, index) =>
       index < source.length
-        ? alignToSource(item, source[index], direction)
+        ? alignItem(field, item, source[index], direction)
         : item
     );
   }
-  if (
-    !isRecord(converted) ||
-    !isRecord(source) ||
-    isRichTextRoot(converted) ||
-    isRichTextRoot(source)
-  ) {
-    return converted;
-  }
+  return alignItem(field, converted, source, direction);
+};
+
+const alignItem = (
+  field: FieldSchema,
+  converted: unknown,
+  source: unknown,
+  direction: 'parse' | 'serialize'
+): unknown => {
+  const fields = fieldsetOf(field, source);
+  if (!fields || !isRecord(converted) || !isRecord(source)) return converted;
+  const declared = new Map(fields.map((child) => [child.name, child]));
+  const keptItsKeys = Object.keys(converted).every(
+    (key) => key in source || (direction === 'parse' && declared.has(key))
+  );
+  if (!keptItsKeys) return converted;
   const aligned: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(converted)) {
-    if (direction === 'parse' && !(key in source)) continue;
-    aligned[key] =
-      key in source ? alignToSource(value, source[key], direction) : value;
+    if (!(key in source)) continue;
+    const child = declared.get(key);
+    aligned[key] = child
+      ? alignToSource(child, value, source[key], direction)
+      : value;
   }
   for (const [key, value] of Object.entries(source)) {
     if (!(key in aligned) && (direction === 'parse' || value != null)) {
@@ -1122,7 +640,7 @@ const convertLevel = (
     if (converted === undefined) {
       delete next[field.name];
     } else {
-      next[field.name] = alignToSource(converted, value, direction);
+      next[field.name] = alignToSource(field, converted, value, direction);
     }
   }
   return next;

@@ -996,58 +996,48 @@ describe('an embed whose rich-text prop is not a fragment', () => {
     ],
   };
 
-  it.each([
-    ['a bare element', '<Cta title="In" />'],
-    ['a number', '3'],
-    ['an expression', 'a + b'],
-    ['a bare element over several lines', '<p>\n    Hi\n  </p>'],
-    ['a fragment that closes on a text line', '<>\n    Hi</>'],
-  ])(
-    'opens a body with %s in a rich-text prop as raw source, and Save writes nothing until the file is fixed',
-    async (_shape, prop) => {
-      const user = userEvent.setup();
-      const writes: TinaDocument[] = [];
-      const body = `First.\n\n<Holder title="h" content={${prop}} />\n`;
-      render(
-        <TinaProvider
-          config={asResolvedConfig({
-            plugins: [
-              objectFieldPlugin,
-              arrayFieldPlugin,
-              stringFieldPlugin,
-              imageFieldPlugin,
-              richTextFieldPlugin,
-              coreValidatorsPlugin,
-              media,
-            ],
-            schema: { collections: [withHolder] },
-          })}
+  it('opens a body with a bare element over several lines in a rich-text prop as raw source, and Save writes nothing until the file is fixed', async () => {
+    const prop = '<p>\n    Hi\n  </p>';
+    const user = userEvent.setup();
+    const writes: TinaDocument[] = [];
+    const body = `First.\n\n<Holder title="h" content={${prop}} />\n`;
+    render(
+      <TinaProvider
+        config={asResolvedConfig({
+          plugins: [
+            objectFieldPlugin,
+            arrayFieldPlugin,
+            stringFieldPlugin,
+            imageFieldPlugin,
+            richTextFieldPlugin,
+            coreValidatorsPlugin,
+            media,
+          ],
+          schema: { collections: [withHolder] },
+        })}
+      >
+        <FormProvider
+          collection={withHolder}
+          path={PATH}
+          document={{ title: 'Hi', body }}
+          onSave={(value) => {
+            writes.push(value);
+            return { path: PATH, document: value };
+          }}
         >
-          <FormProvider
-            collection={withHolder}
-            path={PATH}
-            document={{ title: 'Hi', body }}
-            onSave={(value) => {
-              writes.push(value);
-              return { path: PATH, document: value };
-            }}
-          >
-            <DocumentForm />
-          </FormProvider>
-        </TinaProvider>
-      );
-      expect(await screen.findByText(/Error parsing markdown/)).toBeVisible();
-      expect(
-        screen.getByText(/"content" value of <Holder> can't be read/)
-      ).toBeVisible();
-      await user.type(screen.getByLabelText(/^Title\b/), '!');
-      await user.click(screen.getByRole('button', { name: /^Save/ }));
-      expect(
-        await screen.findByText('Unable to parse rich-text')
-      ).toBeVisible();
-      expect(writes).toHaveLength(0);
-    }
-  );
+          <DocumentForm />
+        </FormProvider>
+      </TinaProvider>
+    );
+    expect(await screen.findByText(/Error parsing markdown/)).toBeVisible();
+    expect(
+      screen.getByText(/"content" value of <Holder> can't be read/)
+    ).toBeVisible();
+    await user.type(screen.getByLabelText(/^Title\b/), '!');
+    await user.click(screen.getByRole('button', { name: /^Save/ }));
+    expect(await screen.findByText('Unable to parse rich-text')).toBeVisible();
+    expect(writes).toHaveLength(0);
+  });
 });
 
 describe('an embed whose rich-text prop is an empty fragment', () => {
