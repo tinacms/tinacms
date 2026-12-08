@@ -1,4 +1,4 @@
-import { createContext } from 'react';
+import { createContext, useEffect, useRef } from 'react';
 
 export type DocumentView = 'form' | 'preview';
 
@@ -33,3 +33,22 @@ export const OneViewContext = createContext<OneView>({
   canMaximise: false,
   toggleMaximise: () => {},
 });
+
+const revealers = new Set<() => void>();
+
+/** Asks for the open form's fields back, for a link that points at the document already open. */
+export const revealForm = (): void => {
+  for (const reveal of revealers) reveal();
+};
+
+export const useOnRevealForm = (reveal: () => void): void => {
+  const latest = useRef(reveal);
+  latest.current = reveal;
+  useEffect(() => {
+    const run = () => latest.current();
+    revealers.add(run);
+    return () => {
+      revealers.delete(run);
+    };
+  }, []);
+};

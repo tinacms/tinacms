@@ -75,7 +75,7 @@ import {
   TABLET_FORM_COLUMN,
   useColumnWidth,
 } from './use-form-column-width';
-import { type DocumentView, OneViewContext } from './one-view';
+import { type DocumentView, OneViewContext, useOnRevealForm } from './one-view';
 import { Button } from '@tinacms/ui/components/button';
 import { NoPreview, PreviewSlot } from './preview-slot';
 import { useTier } from '@tinacms/ui/hooks/use-tier';
@@ -498,6 +498,7 @@ function FormColumn({
   useEffect(() => {
     setTool(null);
   }, [openPath]);
+  useOnRevealForm(() => setTool(null));
   return (
     <FormColumnFrame hidden={hidden}>
       {collection ? (
@@ -979,6 +980,18 @@ function AdminShell({
     setView('form');
     setFormHidden(false);
   }, [openPath]);
+
+  // A field made active (an error jump) or a link to this document needs the form back.
+  const activeField = useFormStore((state) => state.active);
+  useEffect(() => {
+    if (openPath && activeField?.formId === toFormId(openPath)) {
+      setFormHidden(false);
+    }
+  }, [activeField]);
+  useOnRevealForm(() => {
+    setFormHidden(false);
+    setView('form');
+  });
 
   const documentRoute = (): AdminRoute =>
     mainRoute.view === 'document'

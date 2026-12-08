@@ -5,13 +5,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { asResolvedConfig } from '../config';
 import type { ContentProvider, DocumentEntry } from '../core/content/contract';
 import { definePlugin } from '../core/plugin';
+import { toFieldAddress } from '../core/field/address';
 import { writeDraft } from '../form/drafts';
 import { toFormId, useFormStore } from '../form/form-store';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import coreValidatorsPlugin from '../plugins/validators/core-validators.plugin';
+import { required } from '../plugins/fields';
 import { connectionOf } from '../test/connection';
 import { TinaAdmin } from './admin';
 import { markJustOpened } from './created-document';
+import { revealForm } from './one-view';
 
 const PATH = 'content/posts/guides/hello.mdx';
 
@@ -44,7 +47,14 @@ const config = asResolvedConfig({
         label: 'Posts',
         path: 'content/posts',
         format: 'mdx',
-        fields: [{ name: 'title', label: 'Title', type: 'string' }],
+        fields: [
+          {
+            name: 'title',
+            label: 'Title',
+            type: 'string',
+            validators: [required()],
+          },
+        ],
       },
     ],
   },
@@ -268,5 +278,49 @@ describe('Hide form', () => {
     await user.click(button('Collapse preview'));
     expect(formColumn()).not.toHaveClass('hidden');
     expect(formFills()).toBe(false);
+  });
+});
+
+describe('reaching a field while the form is out of sight', () => {
+  const jumpToTitle = () =>
+    act(() =>
+      useFormStore.getState().setActive(toFormId(PATH), toFieldAddress('title'))
+    );
+
+  it('shows a hidden form again for an error jump and a Save results link', async () => {
+    const user = await openDocument();
+    const hide = async () => {
+      await user.click(button('Form actions'));
+      await user.click(screen.getByRole('menuitem', { name: 'Hide form' }));
+      expect(formColumn()).toHaveClass('hidden');
+    };
+    await hide();
+    jumpToTitle();
+    expect(formColumn()).not.toHaveClass('hidden');
+    await hide();
+    act(() => revealForm());
+    expect(formColumn()).not.toHaveClass('hidden');
+  });
+
+  it('brings the fields back from a document tool for a Save results link', async () => {
+    const user = await openDocument();
+    await user.click(button('History'));
+    act(() => revealForm());
+    expect(button('History')).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('gives Escape to the errors pane before the maximised form', async () => {
+    const user = await openDocument();
+    await user.click(button('Maximise'));
+    await user.clear(title());
+    await user.keyboard('{Control>}s{/Control}');
+    await waitFor(() =>
+      expect(document.getElementById('error-pane')).toBeVisible()
+    );
+    await user.click(screen.getByRole('textbox', { name: /^Title/ }));
+    await user.keyboard('{Escape}');
+    expect(button('Restore')).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(button('Maximise')).toBeInTheDocument();
   });
 });

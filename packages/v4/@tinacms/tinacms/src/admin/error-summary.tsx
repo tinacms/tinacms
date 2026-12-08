@@ -175,7 +175,10 @@ function useTuckOutside(active: boolean, tuck: () => void) {
   useEffect(() => {
     if (!active) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented) tuck();
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      // This Escape is the pane's, so a maximised form or preview stays as it is.
+      event.preventDefault();
+      tuck();
     };
     const inPreview = (target: EventTarget | null) =>
       target instanceof Element &&

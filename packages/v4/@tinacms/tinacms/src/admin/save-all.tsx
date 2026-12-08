@@ -49,6 +49,7 @@ import {
   useSaveAllState,
 } from '../form/form-store';
 import { formatAdminRoute } from './routing';
+import { revealForm } from './one-view';
 import { saveFailureWords } from './save-failure';
 import { dismissSaveFailedToast } from './document-form';
 import { statusWords } from './status-words';
@@ -313,7 +314,10 @@ function SaveResults() {
                 {result.status !== 'saved' && collection ? (
                   <a
                     className='text-primary underline'
-                    onClick={() => setOpen(false)}
+                    onClick={() => {
+                      setOpen(false);
+                      revealForm();
+                    }}
                     href={formatAdminRoute({
                       view: 'document',
                       collection,
