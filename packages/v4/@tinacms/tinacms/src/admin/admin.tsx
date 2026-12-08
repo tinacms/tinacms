@@ -75,7 +75,12 @@ import {
   TABLET_FORM_COLUMN,
   useColumnWidth,
 } from './use-form-column-width';
-import { type DocumentView, OneViewContext, useOnRevealForm } from './one-view';
+import {
+  type DocumentView,
+  OneViewContext,
+  useOnRevealForm,
+  revealForm,
+} from './one-view';
 import { Button } from '@tinacms/ui/components/button';
 import { NoPreview, PreviewSlot } from './preview-slot';
 import { useTier } from '@tinacms/ui/hooks/use-tier';
@@ -490,11 +495,6 @@ function FormColumn({
 
   const oneView = use(OneViewContext).active;
   const [tool, setTool] = useState<DocumentTool | null>(null);
-  // A field made active (a preview click, an error jump) needs the fields back.
-  const active = useFormStore((state) => state.active);
-  useEffect(() => {
-    if (active && active.formId === scope?.formId) setTool(null);
-  }, [active]);
   useEffect(() => {
     setTool(null);
   }, [openPath]);
@@ -981,15 +981,11 @@ function AdminShell({
     setFormHidden(false);
   }, [openPath]);
 
-  // A field made active (an error jump) or a link to this document needs the form back.
-  const activeField = useFormStore((state) => state.active);
-  useEffect(() => {
-    if (openPath && activeField?.formId === toFormId(openPath)) {
-      setFormHidden(false);
-    }
-  }, [activeField]);
   useOnRevealForm(() => {
     setFormHidden(false);
+    setPreviewExpanded(false, false);
+    // A tablet's maximised preview goes back to the split, not to a maximised form.
+    if (tier === 'tablet' && view === 'preview') setFormMaximised(false);
     setView('form');
   });
 
@@ -1202,11 +1198,7 @@ function AdminShell({
     onPage: mainRoute.view === 'page',
     onOpen: openDocument,
     onNothingToEdit: () => navigate({ view: 'page' }),
-    onActivate: () => {
-      setPreviewExpanded(false, false);
-      setFormHidden(false);
-      setView('form');
-    },
+    onActivate: revealForm,
   };
 
   const maximiseNavigator = () =>

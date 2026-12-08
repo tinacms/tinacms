@@ -1,4 +1,5 @@
 import { createContext, useEffect, useRef } from 'react';
+import { flushSync } from 'react-dom';
 
 export type DocumentView = 'form' | 'preview';
 
@@ -36,9 +37,14 @@ export const OneViewContext = createContext<OneView>({
 
 const revealers = new Set<() => void>();
 
-/** Asks for the open form's fields back, for a link that points at the document already open. */
+/**
+ * Puts the open form's fields on screen, whatever hides them. It commits before it returns, so
+ * a field made active next can scroll to itself and take focus.
+ */
 export const revealForm = (): void => {
-  for (const reveal of revealers) reveal();
+  flushSync(() => {
+    for (const reveal of revealers) reveal();
+  });
 };
 
 export const useOnRevealForm = (reveal: () => void): void => {

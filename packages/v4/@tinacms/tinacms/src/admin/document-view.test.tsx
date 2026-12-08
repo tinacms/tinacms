@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { asResolvedConfig } from '../config';
 import type { ContentProvider, DocumentEntry } from '../core/content/contract';
 import { definePlugin } from '../core/plugin';
-import { toFieldAddress } from '../core/field/address';
 import { writeDraft } from '../form/drafts';
 import { toFormId, useFormStore } from '../form/form-store';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
@@ -282,32 +281,58 @@ describe('Hide form', () => {
 });
 
 describe('reaching a field while the form is out of sight', () => {
-  const jumpToTitle = () =>
-    act(() =>
-      useFormStore.getState().setActive(toFormId(PATH), toFieldAddress('title'))
+  const hide = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(button('Form actions'));
+    await user.click(screen.getByRole('menuitem', { name: 'Hide form' }));
+    expect(formColumn()).toHaveClass('hidden');
+  };
+  const blockedSave = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.clear(title());
+    await user.keyboard('{Control>}s{/Control}');
+    await waitFor(() =>
+      expect(document.getElementById('error-pane')).toBeVisible()
+    );
+  };
+  const errorRow = () =>
+    within(document.getElementById('error-pane') as HTMLElement).getByRole(
+      'button',
+      { name: /Title is required/ }
     );
 
-  it('shows a hidden form again for an error jump and a Save results link', async () => {
-    const user = await openDocument();
-    const hide = async () => {
-      await user.click(button('Form actions'));
-      await user.click(screen.getByRole('menuitem', { name: 'Hide form' }));
-      expect(formColumn()).toHaveClass('hidden');
-    };
-    await hide();
-    jumpToTitle();
-    expect(formColumn()).not.toHaveClass('hidden');
-    await hide();
-    act(() => revealForm());
-    expect(formColumn()).not.toHaveClass('hidden');
-  });
+  it.each([
+    ['a hidden form', hide],
+    [
+      'a document tool',
+      (user: ReturnType<typeof userEvent.setup>) =>
+        user.click(button('History')),
+    ],
+  ])(
+    'puts focus in the field an error row names, past %s',
+    async (_, cover) => {
+      const user = await openDocument();
+      await blockedSave(user);
+      await cover(user);
+      await user.click(errorRow());
+      expect(formColumn()).not.toHaveClass('hidden');
+      expect(screen.getByRole('textbox', { name: /^Title/ })).toHaveFocus();
+    }
+  );
 
-  it('brings the fields back from a document tool for a Save results link', async () => {
-    const user = await openDocument();
-    await user.click(button('History'));
-    act(() => revealForm());
-    expect(button('History')).toHaveAttribute('aria-pressed', 'false');
-  });
+  it.each([
+    ['desktop', DESKTOP],
+    ['tablet', TABLET],
+  ])(
+    'leaves an expanded preview for the split on a Save results link (%s)',
+    async (_, width) => {
+      const user = await openDocument(width);
+      await user.click(button('Expand preview'));
+      act(() => revealForm());
+      expect(queryButton('Collapse preview')).toBeNull();
+      expect(formColumn()).not.toHaveClass('hidden');
+      expect(formFills()).toBe(false);
+      expect(queryButton('Restore')).toBeNull();
+    }
+  );
 
   it('gives Escape to the errors pane before the maximised form', async () => {
     const user = await openDocument();

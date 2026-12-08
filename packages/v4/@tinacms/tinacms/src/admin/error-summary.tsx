@@ -1,3 +1,4 @@
+import { revealForm } from './one-view';
 import {
   TinaErrorEdgeTab,
   TinaErrorSuccessBubble,
@@ -77,6 +78,7 @@ function useGoTo() {
       if (phone) resolveButton()?.focus();
       return;
     }
+    revealForm();
     useFormStore.getState().setActive(scope.formId, toFieldAddress(address));
     // Below lg the pane covers the form, so it clears the way for the field.
     if (narrow) scope.view.getState().tuckPane();
