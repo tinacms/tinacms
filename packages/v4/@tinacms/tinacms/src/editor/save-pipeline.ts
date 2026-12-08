@@ -2,7 +2,7 @@ import type { FieldAddress } from '../core/field/address';
 import { toFieldAddress } from '../core/field/address';
 import type { ValidatorRegistry } from '../core/field/contract';
 import type { FieldRegistry } from '../core/field/registry';
-import { runAfterSave, runBeforeSave } from '../core/form/hooks';
+import { runAfterSaveHooks, runBeforeSave } from '../core/form/hooks';
 import type { FormHooks } from '../core/form/hooks';
 import { digestShape, ingestShape } from '../core/form/ingest';
 import { ContentError } from '../core/content/contract';
@@ -20,9 +20,15 @@ import {
   type FieldErrors,
   type FormId,
   type FormValues,
+  type SavePhase,
+  type ScopeTicket,
+  isStaleTicket,
+  takeScopeTicket,
   toDocument,
+  formStatus,
   toFormValues,
   useFormStore,
+  valuesEqual,
 } from '../form/form-store';
 import type { SaveHandler, SavedDocument } from './context';
 import type { FormViewStore } from './form-view-state';
@@ -46,48 +52,245 @@ export class AfterSaveHookError extends Error {
   }
 }
 
-// The stored document becomes the baseline. A field the save changed takes the
-// stored value, unless the editor changed it again while the save ran. Returns
-// the fields it wrote, or null when the save changed nothing.
+/**
+ * The signed-in user or the branch changed while a save or a step Retry ran,
+ * or a newer save or Discard replaced the step a Retry ran. The operation
+ * stopped and changed nothing that a newer operation owns.
+ */
+export class StaleSaveError extends Error {
+  constructor() {
+    super('The user or the branch changed while the save ran.');
+    this.name = 'StaleSaveError';
+  }
+}
+
+/** A server-side `afterSave` hook failed. Only the provider can run it again, so the editor gets no Retry. */
+export class AfterSaveHookWarning extends AfterSaveHookError {
+  constructor(cause: unknown) {
+    super(cause);
+    this.name = 'AfterSaveHookWarning';
+  }
+}
+
+// What the write left in the form: whether the editor had changed a value the
+// save did not send, and the form's values once the saved ones were in.
+interface Adopted {
+  typed: boolean;
+  values: FormValues;
+}
+
+// The mirror is compared only with its own snapshot (`mirrored`): it keeps an
+// untouched object or list field in the file's shape, which `submitted` does not.
 const adoptSavedValues = (
   formId: FormId,
   submitted: FormValues,
+  mirrored: FormValues,
   saved: FormValues,
   setValue: (address: FieldAddress, value: unknown) => void
-): FieldAddress[] | null => {
+): (Adopted & { rewritten: boolean }) | null => {
   const store = useFormStore.getState();
   const open = store.forms[formId];
   if (!open) return null;
-  const changed = Object.keys(saved)
-    .map(toFieldAddress)
-    .filter(
-      (address) => !open.equal(address, submitted[address], saved[address])
-    );
-  if (changed.length === 0) return null;
-  const written = changed.filter((address) =>
-    open.equal(address, open.values[address], submitted[address])
+  const typed = new Set(
+    Object.keys({ ...mirrored, ...open.values })
+      .map(toFieldAddress)
+      .filter(
+        (address) =>
+          !open.equal(address, open.values[address], mirrored[address])
+      )
   );
-  for (const address of written) {
+  let rewritten = false;
+  for (const address of Object.keys(saved).map(toFieldAddress)) {
+    if (typed.has(address)) continue;
     store.setFieldValue(formId, address, saved[address]);
-    setValue(address, saved[address]);
+    if (!open.equal(address, submitted[address], saved[address])) {
+      setValue(address, saved[address]);
+      rewritten = true;
+    }
   }
   store.markSaved(formId, saved);
-  return written;
+  return {
+    typed: typed.size > 0,
+    values: useFormStore.getState().forms[formId]?.values ?? saved,
+    rewritten,
+  };
+};
+
+// The save left changes out: the editor changed a value while it was written,
+// or a value after it, while `afterSave` ran.
+const leftChangesOut = (formId: FormId, adopted: Adopted | undefined) => {
+  const open = useFormStore.getState().forms[formId];
+  if (!adopted || !open || formStatus(open) !== 'dirty') return false;
+  return adopted.typed || !valuesEqual(open.values, adopted.values, open.equal);
+};
+
+// The `afterSave` step of a save whose write landed and whose hook threw. The
+// toast's Retry runs it alone: no `beforeSave`, no second write. It belongs to
+// one document on one branch, for the signed-in user it was kept under: a save
+// or Discard of the document on another branch leaves it. A write of it that
+// lands on this branch drops it.
+interface KeptAfterSave {
+  adopted: Adopted | undefined;
+  run: (ticket: ScopeTicket) => Promise<void>;
+  /** The failure toast is on screen, or the editor closed it. A reopened document shows it only when this is false. */
+  offered: boolean;
+}
+const keptAfterSave = new Map<string, KeptAfterSave>();
+const keptHere = (formId: FormId) =>
+  `${useFormStore.getState().branch ?? ''}\u0000${formId}`;
+// A user change forgets every kept step in the same store change, before any render.
+useFormStore.subscribe((state, previous) => {
+  if (state.userEpoch !== previous.userEpoch) keptAfterSave.clear();
+});
+
+/** The id of the toast that reports a failed save of a document. */
+export const saveFailedToastId = (formId: FormId) => `save-failed:${formId}`;
+
+/** Forgets every kept `afterSave` step. For tests that share the module. */
+export const forgetKeptAfterSaves = () => keptAfterSave.clear();
+
+/** Whether a step is kept for the document on the branch the editor is on. */
+export const hasKeptAfterSave = (formId: FormId): boolean =>
+  keptAfterSave.has(keptHere(formId));
+
+/** Forgets the step kept for the document on this branch. Discard calls it. */
+export const forgetKeptAfterSave = (formId: FormId) => {
+  keptAfterSave.delete(keptHere(formId));
+};
+
+/** Whether the failure toast of the step kept here was shown and not yet lost to leaving the document. */
+export const keptAfterSaveOffered = (formId: FormId): boolean =>
+  keptAfterSave.get(keptHere(formId))?.offered === true;
+
+export const markKeptAfterSaveOffered = (formId: FormId) => {
+  const kept = keptAfterSave.get(keptHere(formId));
+  if (kept) kept.offered = true;
+};
+
+/** The editor left the document: its failure toast is gone, so a reopened document shows it again. */
+export const unofferKeptAfterSave = (formId: FormId) => {
+  for (const [key, kept] of keptAfterSave) {
+    if (key.endsWith(`\u0000${formId}`)) kept.offered = false;
+  }
+};
+
+/** The signed-in user, as a change count, and the branch a failure toast was shown on. */
+export interface ToastScope {
+  user: number;
+  branch: string | undefined;
+}
+
+export const currentToastScope = (): ToastScope => {
+  const { userEpoch, branch } = useFormStore.getState();
+  return { user: userEpoch, branch };
+};
+
+/**
+ * Runs the kept `afterSave` step of a document again, and nothing else.
+ * Returns nothing when no step is kept here, when the editor is on another
+ * branch than the toast was shown on, or when the user changed since.
+ */
+export function retryAfterSave(
+  formId: FormId,
+  shownUnder: ToastScope
+): Promise<void> | undefined {
+  const now = currentToastScope();
+  if (now.user !== shownUnder.user || now.branch !== shownUnder.branch) {
+    return undefined;
+  }
+  const key = keptHere(formId);
+  const kept = keptAfterSave.get(key);
+  if (!kept) return undefined;
+  const ticket = takeScopeTicket();
+  const found = useFormStore.getState().saves[formId];
+  // A Discard or a newer write that replaced the step while it ran owns the outcome.
+  const superseded = () => keptAfterSave.get(key) !== kept;
+  return recordSavePhase(
+    formId,
+    ticket,
+    async (report) => {
+      if (kept.adopted) report(kept.adopted);
+      try {
+        await kept.run(ticket);
+      } catch (cause) {
+        if (superseded()) throw new StaleSaveError();
+        throw cause;
+      }
+      if (superseded()) throw new StaleSaveError();
+      keptAfterSave.delete(key);
+    },
+    false,
+    {
+      saved: () => settleRetry(formId, found),
+      // A newer save that failed before its write keeps its words.
+      failed: () =>
+        found?.phase === 'failed' && found.reason !== 'after-save'
+          ? found
+          : undefined,
+    }
+  );
+}
+
+// What the form's save phase reads once a step Retry succeeded. A newer save
+// that failed before its write keeps its words, except a refusal the form's
+// errors already show; edits the kept save does not hold read Unsaved, not Saved.
+const settleRetry = (formId: FormId, found: SavePhase | undefined): Settled => {
+  if (found?.phase !== 'failed') return undefined;
+  if (found.reason !== 'after-save' && found.reason !== 'refused') return found;
+  const open = useFormStore.getState().forms[formId];
+  if (!found.newer && open && formStatus(open) === 'dirty') return 'clear';
+  return undefined;
+};
+
+// A phase to set instead of the default one, or to clear the current one.
+type Settled = SavePhase | 'clear' | undefined;
+
+interface Settle {
+  saved?: () => Settled;
+  failed?: () => Settled;
+}
+
+const applySettled = (
+  formId: FormId,
+  settled: Settled,
+  fallback: SavePhase
+) => {
+  const store = useFormStore.getState();
+  if (settled === 'clear') store.clearSavePhase(formId);
+  else store.setSavePhase(formId, settled ?? fallback);
 };
 
 async function recordSavePhase(
   formId: FormId,
-  run: () => Promise<void>
+  ticket: ScopeTicket,
+  run: (report: (adopted: Adopted) => void) => Promise<void>,
+  toNewBranch: boolean,
+  settle: Settle = {}
 ): Promise<void> {
   const { setSavePhase, restoreSavePhase, saves, beginSave, endSave } =
     useFormStore.getState();
   const previous = saves[formId];
-  setSavePhase(formId, { phase: 'saving' });
+  setSavePhase(
+    formId,
+    toNewBranch ? { phase: 'saving', toNewBranch } : { phase: 'saving' }
+  );
+  const own = useFormStore.getState().saves[formId];
   beginSave();
+  let adopted: Adopted | undefined;
   try {
-    await run();
+    await run((next) => {
+      adopted = next;
+    });
   } catch (cause) {
     endSave();
+    if (cause instanceof StaleSaveError || isStaleTicket(ticket)) {
+      // Only the operation's own phase goes; a newer operation's stays.
+      if (useFormStore.getState().saves[formId] === own) {
+        useFormStore.getState().clearSavePhase(formId);
+      }
+      if (cause instanceof StaleSaveError) throw cause;
+      throw new StaleSaveError();
+    }
     if (cause instanceof FormValidationError) {
       restoreSavePhase(formId, previous);
       throw cause;
@@ -96,28 +299,57 @@ async function recordSavePhase(
     if (cause instanceof Error && cause.message) message = cause.message;
     if (cause instanceof ContentError && cause.code === 'branch-not-found') {
       setSavePhase(formId, { phase: 'failed', message, reason: 'branch-gone' });
+    } else if (cause instanceof ContentError && cause.code === 'conflict') {
+      setSavePhase(formId, { phase: 'failed', message, reason: 'conflict' });
+    } else if (isServerFieldRefusal(cause)) {
+      setSavePhase(formId, { phase: 'failed', message, reason: 'refused' });
+    } else if (cause instanceof AfterSaveHookWarning) {
+      // The write landed and the provider's hook warned: the form is saved.
+      setSavePhase(
+        formId,
+        leftChangesOut(formId, adopted)
+          ? { phase: 'saved', newer: true }
+          : { phase: 'saved' }
+      );
+    } else if (cause instanceof AfterSaveHookError) {
+      applySettled(
+        formId,
+        settle.failed?.(),
+        leftChangesOut(formId, adopted)
+          ? { phase: 'failed', message, reason: 'after-save', newer: true }
+          : { phase: 'failed', message, reason: 'after-save' }
+      );
     } else {
       setSavePhase(formId, { phase: 'failed', message });
     }
     throw cause;
   }
   endSave();
-  setSavePhase(formId, { phase: 'saved' });
+  applySettled(
+    formId,
+    settle.saved?.(),
+    leftChangesOut(formId, adopted)
+      ? { phase: 'saved', newer: true }
+      : { phase: 'saved' }
+  );
 }
 
 // Checks every field, not only the edited ones, so a required field the editor
 // never touched surfaces its message at submit. Resolves false, and records the
-// save as failed, when the form is invalid.
+// save as failed, when the form is invalid. A check that ends after the user or
+// the branch changed records nothing.
 export async function checkForm(
   formId: FormId,
   view: FormViewStore,
   trigger: () => Promise<boolean>
 ): Promise<boolean> {
+  const ticket = takeScopeTicket();
   forgetServerErrors(formId);
   view.getState().attemptSave();
   // The save starts here: a picker left open would write into a form that is saving.
   view.getState().closePicker();
   const valid = await trigger();
+  if (isStaleTicket(ticket)) return false;
   const store = useFormStore.getState();
   if (!valid) {
     store.setSavePhase(formId, {
@@ -176,6 +408,13 @@ export interface SaveSteps {
   afterWrite?: () => void;
   /** Reports the step the save has reached, so a caller can say which one failed. */
   onStage?: (stage: SaveStage) => void;
+  toNewBranch?: boolean;
+  /**
+   * The scope the caller started under. The save renews it after its own
+   * branch switch (`afterWrite`), so the caller can still tell a change made
+   * by something else.
+   */
+  ticket?: ScopeTicket;
 }
 
 const mirrorErrors = (flat: Record<string, string[]>): FieldErrors => {
@@ -254,65 +493,124 @@ const showServerFieldErrors = (
 export function saveDocument(
   target: SaveTarget,
   bindings: () => FormBindings | undefined,
-  { write, afterWrite, onStage }: SaveSteps = {}
+  {
+    write,
+    afterWrite,
+    onStage,
+    toNewBranch = false,
+    ticket = takeScopeTicket(),
+  }: SaveSteps = {}
 ): Promise<void> {
   const { formId, path, collection, hooks, registry } = target;
   const stage = (next: SaveStage) => onStage?.(next);
-  return recordSavePhase(formId, async () => {
-    stage('validate');
-    forgetServerErrors(formId);
-    const mounted = bindings();
-    if (mounted) {
-      if (!(await mounted.validate())) throw new FormValidationError();
-    } else {
-      validateWithoutForm(target);
-    }
-    const open = useFormStore.getState().forms[formId];
-    const current = bindings();
-    const values = current
-      ? current.getValues()
-      : toDocument(open?.values ?? {});
-    const submitted = structuredClone(toFormValues(values));
-    const sent = structuredClone(values);
-    const context = { documentPath: path, registry };
-    const shape = shapeOfValues(collection, values);
-    const hookScope = { formId, path, collection: shape };
-    stage('beforeSave');
-    const hooked = await runBeforeSave(
-      hooks,
-      digestShape(values, shape, context),
-      hookScope
-    );
-    const digested = pinTemplate(hooked, shape);
-    stage('write');
-    let saved: void | SavedDocument;
-    try {
-      saved = await write?.(digested);
-    } catch (cause) {
-      showServerFieldErrors(target, bindings(), cause, sent);
-      throw cause;
-    }
-    const savedDocument = saved ? saved.document : digested;
-    const written = adoptSavedValues(
-      formId,
-      submitted,
-      toFormValues(ingestShape(savedDocument, shape, context)),
-      (address, value) => bindings()?.setValue(address, value)
-    );
-    if (!written) useFormStore.getState().markSaved(formId, submitted);
-    if (written && written.length > 0) bindings()?.reseedFields();
-    useFormStore.getState().clearFailedResult(formId);
-    afterWrite?.();
-    stage('afterSave');
-    try {
-      await runAfterSave(hooks, savedDocument, hookScope);
-    } catch (cause) {
-      throw new AfterSaveHookError(cause);
-    }
-    bindings()?.resetReveal();
-    const warnings = saved ? (saved.hookWarnings ?? []) : [];
-    if (warnings.length > 0) {
-      throw new AfterSaveHookError(new Error(warnings.join(' ')));
-    }
-  });
+  const stopIfStale = () => {
+    if (isStaleTicket(ticket)) throw new StaleSaveError();
+  };
+  return recordSavePhase(
+    formId,
+    ticket,
+    async (report) => {
+      stage('validate');
+      forgetServerErrors(formId);
+      const mounted = bindings();
+      if (mounted) {
+        if (!(await mounted.validate())) throw new FormValidationError();
+      } else {
+        validateWithoutForm(target);
+      }
+      stopIfStale();
+      const open = useFormStore.getState().forms[formId];
+      const current = bindings();
+      const values = current
+        ? current.getValues()
+        : toDocument(open?.values ?? {});
+      const submitted = structuredClone(toFormValues(values));
+      const mirrored = structuredClone(open?.values ?? submitted);
+      const sent = structuredClone(values);
+      const context = { documentPath: path, registry };
+      const shape = shapeOfValues(collection, values);
+      const hookScope = { formId, path, collection: shape };
+      stage('beforeSave');
+      const hooked = await runBeforeSave(
+        hooks,
+        digestShape(values, shape, context),
+        hookScope
+      );
+      const digested = pinTemplate(hooked, shape);
+      stopIfStale();
+      stage('write');
+      let saved: void | SavedDocument;
+      try {
+        saved = await write?.(digested);
+      } catch (cause) {
+        stopIfStale();
+        showServerFieldErrors(target, bindings(), cause, sent);
+        throw cause;
+      }
+      stopIfStale();
+      const savedDocument = saved ? saved.document : digested;
+      const adopted: (Adopted & { rewritten: boolean }) | null =
+        adoptSavedValues(
+          formId,
+          submitted,
+          mirrored,
+          toFormValues(
+            ingestShape(savedDocument, shape, context)
+          ),
+          (address, value) => bindings()?.setValue(address, value)
+        );
+      if (adopted) report(adopted);
+      if (adopted?.rewritten) bindings()?.reseedFields();
+      useFormStore.getState().clearFailedResult(formId);
+      afterWrite?.();
+      // The save's own branch switch does not make it stale.
+      ticket.branch = useFormStore.getState().branchEpoch;
+      // A write that landed replaces the step kept for this branch. A save that
+      // stopped before its write leaves it.
+      keptAfterSave.delete(keptHere(formId));
+      stage('afterSave');
+      // Hooks that threw are the only ones a Retry runs again.
+      let pending = hooks;
+      const finishAfterSave = async (run: ScopeTicket) => {
+        const { failed, causes, unstarted } = await runAfterSaveHooks(
+          pending,
+          savedDocument,
+          hookScope,
+          () => !isStaleTicket(run)
+        );
+        pending = [...failed, ...unstarted];
+        if (isStaleTicket(run)) throw new StaleSaveError();
+        if (causes.length > 0) {
+          for (const cause of causes.slice(1)) {
+            console.error('[tinacms] afterSave hook failed:', cause);
+          }
+          throw new AfterSaveHookError(causes[0]);
+        }
+        bindings()?.resetReveal();
+      };
+      try {
+        await finishAfterSave(ticket);
+      } catch (cause) {
+        if (cause instanceof StaleSaveError) throw cause;
+        keptAfterSave.set(keptHere(formId), {
+          adopted: adopted ?? undefined,
+          run: finishAfterSave,
+          offered: false,
+        });
+        const warned = saved ? (saved.hookWarnings ?? []) : [];
+        if (warned.length > 0) {
+          console.error(
+            '[tinacms] The write also reported afterSave warnings:',
+            warned
+          );
+        }
+        throw cause;
+      }
+      const warnings = saved ? (saved.hookWarnings ?? []) : [];
+      if (warnings.length > 0) {
+        throw new AfterSaveHookWarning(new Error(warnings.join(' ')));
+      }
+    },
+    toNewBranch
+  );
 }

@@ -1,5 +1,7 @@
 import {
   CONTENT_REFUSALS,
+  ContentError,
+  isConflictFailure,
   type ContentFieldErrors,
   isDocumentValidationError,
   type ProviderRefusalCode,
@@ -37,6 +39,7 @@ const PROVIDER_REFUSAL_STATUS: Record<ProviderRefusalCode, number> = {
   'invalid-path': 422,
   'invalid-template': 422,
   'folder-not-owned': 422,
+  conflict: 409,
 };
 
 const SEARCH_ERROR_STATUS: Record<SearchErrorCode, number> = {
@@ -57,6 +60,13 @@ export const toErrorResponse = (cause: unknown, label: string): Response => {
   }
   if (isInvalidSaveInputError(cause)) {
     return errorResponse(400, 'invalid-input', cause.message);
+  }
+  if (isConflictFailure(cause)) {
+    return errorResponse(
+      PROVIDER_REFUSAL_STATUS.conflict,
+      'conflict',
+      new ContentError('conflict').message
+    );
   }
   if (isProviderRefusalError(cause)) {
     return errorResponse(

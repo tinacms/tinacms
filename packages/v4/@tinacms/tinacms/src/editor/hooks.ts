@@ -65,19 +65,39 @@ import { uploadListOf } from './uploads/upload-list';
 import { readFormBindings } from './form-bindings';
 import {
   AfterSaveHookError,
+  AfterSaveHookWarning,
   FormValidationError,
   type SaveSteps,
+  StaleSaveError,
+  type ToastScope,
   checkForm,
+  currentToastScope,
+  forgetKeptAfterSave,
+  hasKeptAfterSave,
   isServerFieldRefusal,
+  keptAfterSaveOffered,
+  markKeptAfterSaveOffered,
+  retryAfterSave,
   saveDocument,
+  unofferKeptAfterSave,
 } from './save-pipeline';
 import { countRevealedErrors, isRevealed, itemLevel } from './form-view-state';
 
 export {
   AfterSaveHookError,
+  AfterSaveHookWarning,
   FormValidationError,
+  forgetKeptAfterSave,
+  hasKeptAfterSave,
   isServerFieldRefusal,
+  keptAfterSaveOffered,
+  markKeptAfterSaveOffered,
+  retryAfterSave,
   type SaveSteps,
+  StaleSaveError,
+  type ToastScope,
+  currentToastScope,
+  unofferKeptAfterSave,
 };
 
 export function useFieldRegistry(): FieldRegistry {
@@ -537,7 +557,14 @@ export function useFieldActivation(handler: () => void): void {
     if (
       address != null &&
       active?.formId === formId &&
-      active.address === address
+      active.address === address &&
+      // A form that remounts as a save lands must not take focus from a toast
+      // the editor has reached, such as "Save again" or Resume, or from the
+      // held Save that "Save again" returns it to. An enabled Resolve button
+      // does hand focus to the field.
+      !document.activeElement?.closest(
+        '[data-sonner-toaster], [data-resolve]:is([disabled], [aria-disabled=true])'
+      )
     ) {
       onActivate();
     }

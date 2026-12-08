@@ -204,7 +204,7 @@ describe('ImageField rendering', () => {
         .setSavePhase(toFormId(DOCUMENT_PATH), { phase: 'saving' })
     );
     expect(
-      within(group).getByText('Saving. You can upload once it finishes.')
+      within(group).getByText('Saving. You can upload when it finishes.')
     ).toBeVisible();
   });
 

@@ -19,7 +19,7 @@ export const statusBarStates: {
   {
     name: 'branch, saving',
     props: { branch: 'feature/news', state: 'saving' },
-    words: 'Saving…',
+    words: 'Saving. You can switch branch and upload when it finishes.',
   },
   {
     name: 'protected branch, saved',

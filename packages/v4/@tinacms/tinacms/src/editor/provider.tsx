@@ -57,7 +57,13 @@ import {
   heldServerErrors,
 } from './server-errors';
 import { registerFormBindings } from './form-bindings';
-import { checkForm } from './save-pipeline';
+import { toast } from '@tinacms/ui/components/toast';
+import {
+  checkForm,
+  forgetKeptAfterSave,
+  saveFailedToastId,
+  unofferKeptAfterSave,
+} from './save-pipeline';
 import { UploadFormContext } from './uploads/upload-context';
 import { uploadListOf } from './uploads/upload-list';
 import { SELF_CONTAINED_VALIDATORS } from '../plugins/validators/core-validators.schema';
@@ -84,6 +90,8 @@ export interface TinaProviderProps {
   queryClient?: QueryClient;
   children: ReactNode;
 }
+
+const TINA_QUERY_KEY = ['tina'];
 
 const createDefaultQueryClient = () =>
   new QueryClient({ defaultOptions: { queries: { retry: 1 } } });
@@ -189,6 +197,18 @@ export function TinaProvider({
 
   useEffect(() => syncDrafts(), []);
 
+  // Tina queries read under the signed-in user. The first user known at boot
+  // replaces no one, and a host's own queries stay.
+  useEffect(
+    () =>
+      useFormStore.subscribe((state, previous) => {
+        if (state.userEpoch === previous.userEpoch) return;
+        if (previous.userId === undefined) return;
+        void activeQueryClient.resetQueries({ queryKey: TINA_QUERY_KEY });
+      }),
+    [activeQueryClient]
+  );
+
   const runtime = useMemo(
     () =>
       booted
@@ -279,6 +299,10 @@ const discardFormEdits = (
   const store = readFormStore();
   const scope = store.forms[formId];
   if (!isEdited(scope)) return;
+  // The failed afterSave step belongs to the edits being discarded.
+  forgetKeptAfterSave(formId);
+  toast.dismiss(saveFailedToastId(formId));
+  unofferKeptAfterSave(formId);
   forgetServerErrors(formId);
   const baseline = toDocument(scope.baseline);
   store.discardEdits(formId);
@@ -293,6 +317,7 @@ const causeOf = (
   equal: ReturnType<typeof fieldEqualityFor>
 ): WaitingCause => {
   if (newest.leftover) return 'leftover';
+  if (newest.cause === 'conflict') return 'conflict';
   const same = Object.keys({ ...newest.baseline, ...ingested }).every((name) =>
     equal(toFieldAddress(name), newest.baseline[name], ingested[name])
   );
@@ -676,9 +701,22 @@ export function FormProvider({
         blockOnErrors: () =>
           blockOnFormErrors(formId, view, collection, methods.getValues),
         reseedFields,
+        reset: (values) => {
+          methods.reset(values);
+          advanceSeedKey(formId);
+          dropFieldTargets();
+        },
         resetReveal: () => view.getState().resetReveal(),
       }),
-    [formId, methods, reseedFields, view, collection]
+    [
+      formId,
+      methods,
+      reseedFields,
+      view,
+      collection,
+      advanceSeedKey,
+      dropFieldTargets,
+    ]
   );
   useEffect(() => {
     view.getState().resetReveal();
