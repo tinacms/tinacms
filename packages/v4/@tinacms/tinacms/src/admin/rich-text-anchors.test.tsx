@@ -997,10 +997,10 @@ describe('an embed whose rich-text prop is not a fragment', () => {
   };
 
   it('opens a body with a bare element over several lines in a rich-text prop as raw source, and Save writes nothing until the file is fixed', async () => {
-    const prop = '<p>\n    Hi\n  </p>';
     const user = userEvent.setup();
     const writes: TinaDocument[] = [];
-    const body = `First.\n\n<Holder title="h" content={${prop}} />\n`;
+    const body =
+      'First.\n\n<Holder title="h" content={<p>\n    Hi\n  </p>} />\n';
     render(
       <TinaProvider
         config={asResolvedConfig({

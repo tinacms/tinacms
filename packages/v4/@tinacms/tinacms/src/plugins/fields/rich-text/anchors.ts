@@ -413,11 +413,15 @@ const rawBody = (source: string, message: string): RichTextValue => ({
   ],
 });
 
-type LostRichText = { embed: string; field: string };
-type RichTextProp = LostRichText & { value: unknown };
+type RichTextProp = {
+  embed: string;
+  field: string;
+  inline: boolean;
+  value: unknown;
+};
 
-const lostRichTextMessage = ({ embed, field }: LostRichText) =>
-  `The "${field}" value of <${embed}> can't be read. To edit it here, write it as a fragment with <> and </> on their own lines.`;
+const lostRichTextMessage = ({ embed, field, inline }: RichTextProp) =>
+  `The "${field}" value of <${embed}> can't be read. ${inline ? `${INLINE_RICH_TEXT_NOTE}.` : 'To edit it here, write it as a fragment with <> and </> on their own lines.'}`;
 
 // The rich-text props of each embed, at any depth, with the field they fill.
 const richTextPropsIn = (
@@ -437,7 +441,12 @@ const richTextPropsIn = (
           continue;
         }
         const value = props[field.name];
-        found.push({ embed: template.name, field: field.name, value });
+        found.push({
+          embed: template.name,
+          field: field.name,
+          inline: child.type === EMBED_INLINE_TYPE,
+          value,
+        });
         if (isRichTextRoot(value))
           richTextPropsIn(value.children, field, found);
       }
@@ -454,7 +463,8 @@ const isEmptied = (value: unknown) =>
 
 // The shared codec reads a rich-text prop only from a fragment whose `<>` and
 // `</>` are on their own lines. A body stays raw source when a prop read back
-// is not a root or fails to read, so Save writes it back unchanged.
+// is neither rich text nor empty, or holds a node that failed to read, so Save
+// writes it back unchanged.
 const lostRichTextIn = (
   value: RichTextValue,
   node: FieldSchema
