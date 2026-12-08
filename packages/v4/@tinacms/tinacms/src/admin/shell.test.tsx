@@ -2342,7 +2342,7 @@ describe('Save to new branch', () => {
     errors.mockRestore();
   });
 
-  it('shows a server hook warning on the card with no Retry', async () => {
+  it('saves again on the new branch when Retry follows a server hook warning', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const action = withAction();
     const resolved = action.getMockImplementation();
@@ -2353,13 +2353,15 @@ describe('Save to new branch', () => {
     const { user, dialog } = await openProtectedDialog();
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
     const card = await findCard();
-    await waitFor(() =>
-      expect(stepStates(card)).toEqual(['done', 'done', 'failed'])
+    await user.click(
+      await within(card).findByRole('button', { name: 'Retry save' })
     );
-    expect(
-      within(card).queryByRole('button', { name: 'Retry save' })
-    ).toBeNull();
-    expect(within(card).getByRole('button', { name: 'Dismiss' })).toBeVisible();
+    await waitFor(() =>
+      expect(card).toHaveTextContent('Saved to a new branch')
+    );
+    expect(updates).toHaveLength(1);
+    expect(updates[0]?.branch).toBe('docs/hello-edits');
+    expect(action).toHaveBeenCalledOnce();
     errors.mockRestore();
   });
 

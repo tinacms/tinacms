@@ -195,7 +195,8 @@ const retryFor = (step: BranchSaveStep): BranchSaveRetry => ({
 
 // What Retry runs after a failure that followed the write.
 const retryAfterWrite = (formId: FormId, cause: unknown): BranchSaveRetry => {
-  if (cause instanceof AfterSaveHookWarning) return { kind: 'none' };
+  // A server warning keeps no step here: only another save runs its hooks again.
+  if (cause instanceof AfterSaveHookWarning) return { kind: 'save' };
   if (cause instanceof AfterSaveHookError && hasKeptAfterSave(formId)) {
     return { kind: 'hooks', scope: currentToastScope() };
   }
