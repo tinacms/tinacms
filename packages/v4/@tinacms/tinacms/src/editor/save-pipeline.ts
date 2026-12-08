@@ -554,9 +554,7 @@ export function saveDocument(
           formId,
           submitted,
           mirrored,
-          toFormValues(
-            ingestShape(savedDocument, shape, context)
-          ),
+          toFormValues(ingestShape(savedDocument, shape, context)),
           (address, value) => bindings()?.setValue(address, value)
         );
       if (adopted) report(adopted);

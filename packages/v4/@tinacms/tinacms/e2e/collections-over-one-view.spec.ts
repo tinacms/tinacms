@@ -39,7 +39,9 @@ const expectColumnBesidePreview = async (page: Page) => {
   await expect(
     page.getByRole('group', { name: 'View', exact: true })
   ).toHaveCount(0);
-  await expect(page.getByRole('button', { name: /^Restore/ })).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Restore', exact: true })
+  ).toHaveCount(0);
 };
 
 const expectSplitWithEdit = async (page: Page, edit: string) => {
@@ -51,8 +53,8 @@ const expectSplitWithEdit = async (page: Page, edit: string) => {
 };
 
 for (const [name, maximise] of [
-  ['Maximise form', 'Maximise form'],
-  ['Maximise preview', 'Maximise preview'],
+  ['Maximise form', 'Maximise'],
+  ['Expand preview', 'Expand preview'],
 ] as const) {
   test(`Collections after ${name} on a tablet leaves one view and shows the column beside the preview`, async ({
     page,
@@ -60,7 +62,7 @@ for (const [name, maximise] of [
     await open(page, 1024, 768);
     await page.locator('#title').fill(`Edited after ${name}`);
     const loads = await countLoads(page);
-    await page.getByRole('button', { name: maximise }).click();
+    await page.getByRole('button', { name: maximise, exact: true }).click();
     await openCollections(page);
     await expectColumnBesidePreview(page);
     await expect(
@@ -77,12 +79,12 @@ for (const [name, maximise] of [
   });
 }
 
-test('browser Back from Collections after Maximise form shows the split with the edit', async ({
+test('browser Back from Collections after Maximise shows the split with the edit', async ({
   page,
 }) => {
   await open(page, 1024, 768);
   await page.locator('#title').fill('Back keeps the edit');
-  await page.getByRole('button', { name: 'Maximise form' }).click();
+  await page.getByRole('button', { name: 'Maximise', exact: true }).click();
   await openCollections(page);
   await expectColumnBesidePreview(page);
   await page.goBack();

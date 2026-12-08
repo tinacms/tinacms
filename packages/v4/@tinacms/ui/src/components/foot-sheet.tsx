@@ -236,10 +236,10 @@ type DragState = {
 /** The × of a foot sheet: always shown on a phone, whatever `showCloseButton` says. */
 function FootSheetCloseButton({
   Close,
-  className,
+  label,
 }: {
   Close: typeof DialogPrimitive.Close;
-  className?: string;
+  label: string;
 }) {
   return (
     <Close
@@ -250,8 +250,8 @@ function FootSheetCloseButton({
           variant='icon'
           size='sm'
           icon='close'
-          aria-label='Close'
-          className={cn('absolute top-0.5 right-4', className)}
+          aria-label={label}
+          className='absolute top-0.5 right-4'
         />
       }
     />
@@ -299,6 +299,8 @@ type FootSheetPopupOptions = {
   style?: DialogPrimitive.Popup.Props['style'];
   /** False when the popup does not scroll and its chrome stays absolute (the error sheet). */
   bodyScrolls?: boolean;
+  /** Names the × for screen readers. */
+  closeLabel?: string;
 };
 
 type FootSheetPopup = {
@@ -316,7 +318,7 @@ type FootSheetPopup = {
 
 /**
  * Everything a popup needs to be a foot sheet: spread `popup` on its Popup and `scrim` on its
- * overlay, and render `chrome` last inside the popup. Off, `popup` and `scrim` carry the
+ * overlay, and render `chrome` first inside the popup, so the handle and × lead the Tab order. Off, `popup` and `scrim` carry the
  * caller's own props and `chrome` is null.
  */
 function useFootSheetPopup({
@@ -328,6 +330,7 @@ function useFootSheetPopup({
   initialFocus,
   style,
   bodyScrolls = true,
+  closeLabel = 'Close',
 }: FootSheetPopupOptions): FootSheetPopup {
   const ref = useRef<HTMLDivElement>(null);
   const ride = useFootSheetRide(on);
@@ -354,10 +357,10 @@ function useFootSheetPopup({
     : {};
   const buttons = (
     <>
-      <FootSheetCloseButton Close={Close} />
       <FootSheetHandle
         close={(handle) => <Close {...handle} data-slot='foot-sheet-handle' />}
       />
+      <FootSheetCloseButton Close={Close} label={closeLabel} />
     </>
   );
   const chrome = !on ? null : bodyScrolls ? (

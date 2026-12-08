@@ -32,7 +32,7 @@ export const statusBarStates: {
     words: 'Save failed',
   },
   {
-    name: 'local, edits kept in this browser, with dot',
+    name: 'local, edits kept in this browser',
     props: { local: true, state: 'unsaved' },
     words: 'Unsaved edits kept in this browser',
   },

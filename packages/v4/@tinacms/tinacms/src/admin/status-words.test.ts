@@ -35,7 +35,7 @@ const rows: Row[] = [
   },
   {
     summary: { state: 'unsaved' },
-    long: 'Unsaved changes',
+    long: 'Unsaved',
     short: 'Unsaved',
   },
   {

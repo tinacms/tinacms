@@ -500,7 +500,7 @@ describe('Save All results', () => {
     }
   );
 
-  it('says how many documents saved when none failed, and "Unsaved changes" once the editor types again', async () => {
+  it('says how many documents saved when none failed, and "Unsaved" once the editor types again', async () => {
     const user = userEvent.setup();
     await editSlugs(user, [POST, POST_B]);
     await user.click(saveAll());
@@ -511,7 +511,7 @@ describe('Save All results', () => {
     expect(saveAll()).toBeDisabled();
     await user.type(await screen.findByLabelText(/^Slug\b/), '!');
     await waitFor(() =>
-      expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible()
+      expect(within(statusBar()).getByText('Unsaved')).toBeVisible()
     );
   });
 
@@ -1172,7 +1172,7 @@ describe('While Save All runs', () => {
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(slug).toHaveValue('hello-x!');
     await waitFor(() =>
-      expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible()
+      expect(within(statusBar()).getByText('Unsaved')).toBeVisible()
     );
   });
 
@@ -1617,7 +1617,7 @@ describe('changes made during a single save', () => {
       seo: { heading: 'Hi' },
       links: [{ url: 'a' }, { url: 'b' }],
     });
-    expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible();
+    expect(within(statusBar()).getByText('Unsaved')).toBeVisible();
   });
 });
 

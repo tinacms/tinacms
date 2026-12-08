@@ -23,7 +23,7 @@ test('renaming a post rewrites the post that references it', async ({
     await page
       .getByRole('textbox', { name: 'File name' })
       .fill('started-guide');
-    await page.getByRole('button', { name: 'Rename' }).click();
+    await page.getByRole('button', { name: 'Rename document' }).click();
     await expect(page.getByRole('dialog')).toBeHidden();
 
     await page.reload();
@@ -112,9 +112,7 @@ test('deleting a document discards its stored unsaved edit although its editor i
     await page.getByRole('button', { name: 'Delete', exact: true }).click();
     await expect(page.getByRole('alertdialog')).toBeHidden();
     await expect(fs.access(LINKED)).rejects.toThrow();
-    await expect(page.getByRole('contentinfo')).not.toContainText(
-      'Unsaved changes'
-    );
+    await expect(page.getByRole('contentinfo')).not.toContainText('Unsaved');
 
     await fs.writeFile(LINKED, original);
     await page.reload();
@@ -271,7 +269,7 @@ test('a filter refetch keeps the old rows live, so a click on one opens it', asy
     const slow = await slowLists(page);
     await openBulk(page);
     slow.on = true;
-    await page.getByPlaceholder(/Filter by title/).fill('Bulk');
+    await page.getByPlaceholder('Search bulk').fill('Bulk');
     await expect(page.locator('[aria-busy="true"]')).toBeVisible();
     expect(await page.locator('[data-rows-locked]').count()).toBe(0);
     const box = await page

@@ -153,6 +153,21 @@ afterEach(() => {
   useFormStore.setState({ forms: {} });
 });
 
+describe('a document opened from Recent documents', () => {
+  it('opens beside the preview with its first field focused', async () => {
+    const user = userEvent.setup();
+    window.location.hash = '#/';
+    renderAdmin();
+    const recent = await homePanel('Recent documents');
+    await user.click(
+      await within(recent).findByRole('button', { name: /^Hello/ })
+    );
+    const title = await titleInput();
+    await waitFor(() => expect(title).toHaveFocus());
+    expect(window.location.hash).toBe(hashOf('post', POST));
+  });
+});
+
 describe('a hidden collection in the lists', () => {
   it('is left out of the tree, the Collections view and both home panels', async () => {
     window.location.hash = '#/';

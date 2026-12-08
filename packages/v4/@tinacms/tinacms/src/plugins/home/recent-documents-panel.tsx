@@ -5,13 +5,14 @@ import { HomePanelTray } from '@tinacms/ui/components/home-panel-tray';
 import { ListRow } from '@tinacms/ui/components/list-row';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { Tier } from '@tinacms/ui/hooks/use-tier';
+import { markJustOpened } from '../../admin/created-document';
 import { useTinaSchema } from '../../admin/hooks';
 import { useAdminRoute } from '../../admin/use-admin-route';
 import { isListedCollection } from '../../core/schema/types';
 import { useCollectionLists } from '../../editor/collection-lists';
 import { useCurrentBranch } from '../../editor/content-queries';
 import { useContentMode } from '../../editor/content-mode';
-import { useUnsavedFormIds } from '../../form/form-store';
+import { toFormId, useUnsavedFormIds } from '../../form/form-store';
 import {
   type RecentRow,
   exactTimeOf,
@@ -134,6 +135,7 @@ function Rows({
                 if (performance.now() - expandedAt.current < DOUBLE_CLICK_MS) {
                   return;
                 }
+                markJustOpened(toFormId(row.path));
                 navigate({
                   view: 'document',
                   collection: row.collection,

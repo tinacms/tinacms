@@ -84,6 +84,7 @@ function DialogContent({
   size,
   showCloseButton = true,
   keyboard = false,
+  closeLabel = 'Close',
   initialFocus,
   style,
   ...props
@@ -92,6 +93,8 @@ function DialogContent({
     showCloseButton?: boolean;
     /** Lays the sheet out from the top on a phone, with its actions right under the body. */
     keyboard?: boolean;
+    /** Names the × for screen readers. */
+    closeLabel?: string;
   }) {
   const phone = useTier() === 'phone';
   const { popup, scrim, chrome } = useFootSheetPopup({
@@ -102,6 +105,7 @@ function DialogContent({
     className,
     initialFocus,
     style,
+    closeLabel,
   });
   return (
     <DialogPortal>
@@ -113,6 +117,7 @@ function DialogContent({
         data-keyboard={keyboard ? '' : undefined}
         {...props}
       >
+        {chrome}
         {children}
         {showCloseButton && !phone ? (
           <DialogPrimitive.Close
@@ -122,13 +127,12 @@ function DialogContent({
                 variant='icon'
                 size='sm'
                 icon='close'
-                aria-label='Close'
+                aria-label={closeLabel}
                 className='absolute top-4 right-4'
               />
             }
           />
         ) : null}
-        {chrome}
       </DialogPrimitive.Popup>
     </DialogPortal>
   );

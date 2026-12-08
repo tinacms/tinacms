@@ -289,7 +289,7 @@ test('AC22: the storage warning sits 16px above the status bar', async ({
   await expect.poll(() => toastGap(page)).toBeCloseTo(16, 0);
 });
 
-test('AC6 and AC18: no chip under the prompt, Unsaved while typing, No changes after Resume or Discard', async ({
+test('AC6 and AC18: no chip under the prompt, Unsaved while typing, no chip after Discard', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -311,7 +311,7 @@ test('AC6 and AC18: no chip under the prompt, Unsaved while typing, No changes a
     .click();
   await dialog(page).getByRole('button', { name: 'Discard' }).click();
   await expect(prompt(page)).toHaveCount(0);
-  await expect(chip(page)).toContainText('No changes');
+  await expect(chip(page)).toHaveText('');
 });
 
 test('AC6: the chip stays hidden while the keyboard hides the toast', async ({

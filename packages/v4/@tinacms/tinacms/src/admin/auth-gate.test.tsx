@@ -264,7 +264,7 @@ describe('AuthGate', () => {
     await user.click(await screen.findByRole('button', { name: 'Sign in' }));
     const graceInput = await screen.findByRole('textbox', { name: /^Title/ });
     expect(graceInput).toHaveValue('Hello');
-    expect(documentStatus()).toHaveTextContent('No changes');
+    expect(documentStatus()).toBeEmptyDOMElement();
     await signOut(user);
 
     nextUser = ada;
@@ -286,7 +286,7 @@ describe('AuthGate', () => {
     expect(await screen.findByRole('textbox', { name: /^Title/ })).toHaveValue(
       'Hello'
     );
-    expect(documentStatus()).toHaveTextContent('No changes');
+    expect(documentStatus()).toBeEmptyDOMElement();
     graceReloaded.unmount();
     simulateReload();
 

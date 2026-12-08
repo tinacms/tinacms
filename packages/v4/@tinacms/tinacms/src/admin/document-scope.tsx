@@ -19,12 +19,13 @@ import { useContentSlice } from '../editor/hooks';
 import { FormProvider } from '../editor/provider';
 import { readDraft } from '../form/drafts';
 import {
-  dropJustCreated,
-  isJustCreated,
-  takeJustCreated,
+  dropFirstView,
+  awaitsFirstView,
+  takeFirstView,
 } from './created-document';
 import {
   formStatus,
+  offeredCopies,
   readFormStore,
   toFormId,
   toFormValues,
@@ -199,14 +200,15 @@ export function DocumentScope({
 
   const opensNewDocument = holdsNewDocument && seededPath === path;
   const hasNotice = notice !== null;
-  const formShows = Boolean(shape) && !hasNotice && opensNewDocument;
+  const formShows =
+    Boolean(shape) && !hasNotice && (entry !== undefined || opensNewDocument);
   const [announcement, setAnnouncement] = useState('');
   const shownPath = useRef(path);
   useEffect(() => {
     const left = shownPath.current;
     shownPath.current = path;
     if (left === undefined || left === path) return;
-    dropJustCreated(toFormId(left));
+    dropFirstView(toFormId(left));
     setAnnouncement('');
   }, [path]);
   const mounted = useRef(false);
@@ -217,7 +219,7 @@ export function DocumentScope({
       const left = shownPath.current;
       queueMicrotask(() => {
         if (left !== undefined && !mounted.current) {
-          dropJustCreated(toFormId(left));
+          dropFirstView(toFormId(left));
         }
       });
     };
@@ -226,21 +228,23 @@ export function DocumentScope({
   useEffect(() => {
     if (!(collection && path) || isLoading) return;
     const formId = toFormId(path);
-    if (!isJustCreated(formId)) return;
+    if (!awaitsFirstView(formId)) return;
     const waitingForSeed = isNew && !hasNotice && !formShows && !loadFailed;
     if (waitingForSeed) return;
-    takeJustCreated(formId);
+    const created = takeFirstView(formId)?.created;
+    // The Resume prompt keeps its own focus rules (ADR-026).
+    if (!created && offeredCopies(readFormStore(), formId)) return;
     const first = formShows && !loadFailed ? shape?.fields[0] : undefined;
-    if (first && shape) {
+    if (first) {
       useFormStore.getState().setActive(formId, toFieldAddress(first.name));
-      setAnnouncement(`Created “${nameOf(path)}”.`);
+      if (created) setAnnouncement(`Created “${nameOf(path)}”.`);
     }
     requestAnimationFrame(() => {
       const root = document.querySelector(`[data-form-id="${formId}"]`);
       if (first && root?.contains(document.activeElement)) return;
-      const heading = document.querySelector<HTMLElement>(
-        loadFailed ? '[data-missing-panel] h2' : '[data-form-part="head"] h2'
-      );
+      const heading =
+        document.querySelector<HTMLElement>('[data-missing-panel] h2') ??
+        document.querySelector<HTMLElement>('[data-form-part="head"] h2');
       heading?.setAttribute('tabindex', '-1');
       heading?.focus();
     });

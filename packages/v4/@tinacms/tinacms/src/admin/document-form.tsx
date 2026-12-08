@@ -1,4 +1,6 @@
 import { Button } from '@tinacms/ui/components/button';
+import { EmptyState } from '@tinacms/ui/components/empty-state';
+import { cn } from '@tinacms/ui/lib/utils';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -84,6 +86,7 @@ import { isConflictError, useTakeSavedVersion } from '../editor/save-conflict';
 import type { TinaDocument } from '../core/schema/types';
 import type { StoredDraft } from '../form/drafts';
 import { DiscardConfirm } from './discard-confirm';
+import { DOCUMENT_TOOLS, type DocumentTool } from './document-tools';
 import { type DocumentNotice, useDocumentNotice } from './document-scope';
 import { DocumentStatus } from './document-status';
 import { ContentError } from '../core/content/contract';
@@ -888,7 +891,8 @@ function SaveButton() {
         ref={saveButton}
         variant='primary'
         type='button'
-        className={`phone:min-w-0 phone:flex-1 phone:truncate min-w-41 shrink-0${busy ? '' : ` ${HELD_DISABLED}`}`}
+        size={phone ? undefined : 'sm'}
+        className={`phone:min-w-0 phone:flex-1 phone:truncate shrink-0${busy ? '' : ` ${HELD_DISABLED}`}`}
         disabled={!enabled}
         focusableWhenDisabled={keepFocusable}
         onBlur={() => {
@@ -1299,9 +1303,11 @@ function FormFields({ scope }: { scope: FormScope }) {
  */
 function FormScroller({
   formId,
+  hidden,
   children,
 }: {
   formId: FormId;
+  hidden: boolean;
   children: ReactNode;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
@@ -1330,7 +1336,11 @@ function FormScroller({
       ref={scroller}
       data-form-part='fields'
       tabIndex={-1}
-      className='min-h-0 flex-1 overflow-y-auto outline-none'
+      hidden={hidden}
+      className={cn(
+        'min-h-0 flex-1 overflow-y-auto outline-none',
+        hidden && 'hidden'
+      )}
       {...formRootProps(formId)}
     >
       {children}
@@ -1407,7 +1417,7 @@ function DocumentNoticeView({ notice }: { notice: DocumentNotice }) {
   );
 }
 
-export function DocumentForm() {
+export function DocumentForm({ tool }: { tool?: DocumentTool | null }) {
   const scope = use(FormScopeContext);
   const notice = useDocumentNotice();
   const view = scope?.view;
@@ -1427,9 +1437,17 @@ export function DocumentForm() {
       <ResumeDraftToast scope={scope} />
       <StorageWarning scope={scope} />
       <ActiveFieldLevels scope={scope} />
-      <FormScroller formId={scope.formId}>
+      <FormScroller formId={scope.formId} hidden={tool != null}>
         <FormFields scope={scope} />
       </FormScroller>
+      {tool ? (
+        <div
+          data-form-part='tool'
+          className='min-h-0 flex-1 overflow-y-auto p-4'
+        >
+          <EmptyState variant='block' text={DOCUMENT_TOOLS[tool].text} />
+        </div>
+      ) : null}
       <FormBar />
     </>
   );

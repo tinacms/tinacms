@@ -564,12 +564,10 @@ test.describe('AC22 to AC24: the phone status bar', () => {
   });
 
   for (const size of [TABLET, DESKTOP]) {
-    test(`AC22: at ${size.width}px it keeps the long words`, async ({
-      page,
-    }) => {
+    test(`AC22: at ${size.width}px it reads Unsaved`, async ({ page }) => {
       await openDeclared(page, size);
       await typeTitle(page);
-      await expect(statusState(page)).toHaveText('Unsaved changes');
+      await expect(statusState(page)).toHaveText('Unsaved');
     });
   }
 
@@ -612,7 +610,7 @@ test.describe('AC22 to AC24: the phone status bar', () => {
     expect(Math.abs(branch.y - state.y)).toBeLessThan(14);
   });
 
-  test('AC24: the live region holds one copy, in short words on a phone and long words elsewhere', async ({
+  test('AC24: the live region holds one copy at every width', async ({
     page,
   }) => {
     await openDeclared(page, P390);
@@ -622,9 +620,8 @@ test.describe('AC22 to AC24: the phone status bar', () => {
     await expect(live).toHaveText('Unsaved');
     const text = await statusBar(page).evaluate((node) => node.textContent);
     expect(text?.match(/Unsaved/g)).toHaveLength(1);
-    expect(text).not.toContain('Unsaved changes');
     await page.setViewportSize(DESKTOP);
-    await expect(live).toHaveText('Unsaved changes');
+    await expect(live).toHaveText('Unsaved');
     const wide = await statusBar(page).evaluate((node) => node.textContent);
     expect(wide?.match(/Unsaved/g)).toHaveLength(1);
   });

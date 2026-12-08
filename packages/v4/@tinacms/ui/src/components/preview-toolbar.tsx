@@ -1,5 +1,12 @@
 import { Monitor, RotateCw, Smartphone, Tablet } from 'lucide-react';
-import { type ComponentProps, useEffect, useId, useRef, useState } from 'react';
+import {
+  type ComponentProps,
+  type ReactNode,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 
 import { Button, buttonVariants } from '@tinacms/ui/components/button';
 import { Icon } from '@tinacms/ui/components/icon';
@@ -60,6 +67,8 @@ type PreviewToolbarProps = Omit<ComponentProps<'div'>, 'children'> & {
   onExpandedChange?: (expanded: boolean) => void;
   /** The layout to draw. Follows the window by default. */
   width?: Tier;
+  /** Content before the address, such as a button that brings a hidden panel back. */
+  start?: ReactNode;
 };
 
 const scaleWord = (scale: PreviewScale, fitScale = 100) =>
@@ -109,6 +118,7 @@ function PreviewToolbar({
   expanded = false,
   onExpandedChange,
   width,
+  start,
   className,
   ...props
 }: PreviewToolbarProps) {
@@ -126,14 +136,7 @@ function PreviewToolbar({
     seen.observe(element);
     return () => seen.disconnect();
   }, []);
-  const expandName =
-    shown === 'tablet'
-      ? expanded
-        ? 'Restore preview'
-        : 'Maximise preview'
-      : expanded
-        ? 'Collapse preview'
-        : 'Expand preview';
+  const expandName = expanded ? 'Collapse preview' : 'Expand preview';
   const tierLevel = shown === 'desktop' ? 0 : 1;
   const level = Math.max(tierLevel, overflowLevel(paneWidth, device === 'fit'));
 
@@ -300,6 +303,7 @@ function PreviewToolbar({
           level !== 0 && 'flex-1'
         )}
       >
+        {start}
         <InputGroup
           className={cn('min-w-0 flex-1', !phone && level < 3 && 'min-w-32')}
         >

@@ -10,6 +10,42 @@ const trail = [
   { label: 'Posts', onClick: () => {} },
 ];
 
+describe('PanelHeader tools', () => {
+  it('groups the toggles before Maximise, ⋯ and close in Tab order', async () => {
+    const user = userEvent.setup();
+    const onPress = vi.fn();
+    render(
+      <PanelHeader
+        heading='Hello'
+        toolsLabel='Document tools'
+        tools={[
+          { label: 'History', icon: 'history', pressed: true, onPress },
+          { label: 'References', icon: 'link', pressed: false, onPress },
+        ]}
+        onMaximise={() => {}}
+        menu={<DropdownMenuItem>Rename</DropdownMenuItem>}
+        menuLabel='Form actions'
+        closeLabel='Close'
+      />
+    );
+    const group = within(screen.getByRole('group', { name: 'Document tools' }));
+    expect(group.getByRole('button', { name: 'History' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    await user.click(group.getByRole('button', { name: 'References' }));
+    expect(onPress).toHaveBeenCalledOnce();
+    expect(
+      screen.getByRole('button', { name: 'Maximise' })
+    ).not.toHaveAttribute('aria-pressed');
+    group.getByRole('button', { name: 'History' }).focus();
+    for (const name of ['References', 'Maximise', 'Form actions', 'Close']) {
+      await user.tab();
+      expect(screen.getByRole('button', { name })).toHaveFocus();
+    }
+  });
+});
+
 describe('PanelHeader with a trail', () => {
   it('is the 64px head: a Location trail over the heading, no back button', () => {
     render(

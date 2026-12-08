@@ -57,7 +57,7 @@ import {
 import { exactTimeOf, relativeTimeOf } from '../../plugins/home/recent-rows';
 import { useTinaSchema } from '../hooks';
 import { formatAdminRoute } from '../routing';
-import { markJustCreated } from '../created-document';
+import { markJustCreated, markJustOpened } from '../created-document';
 import { useAdminRoute } from '../use-admin-route';
 import {
   DeleteDocumentDialog,
@@ -126,41 +126,15 @@ const rowTriggers = () => [
   ...document.querySelectorAll<HTMLElement>('[data-row-actions]'),
 ];
 
+/** Leaves focus on the page, for a control that goes away. */
+const blurActiveElement = () => {
+  if (document.activeElement instanceof HTMLElement) {
+    document.activeElement.blur();
+  }
+};
+
 const triggerOfRow = (key: string): HTMLElement | null =>
   rowTriggers().find((element) => element.dataset.rowActions === key) ?? null;
-
-const SORT_OPTIONS: { value: string; label: string; sort: SortState }[] = [
-  {
-    value: 'title:asc',
-    label: 'Title, A to Z',
-    sort: { key: 'title', direction: 'asc' },
-  },
-  {
-    value: 'title:desc',
-    label: 'Title, Z to A',
-    sort: { key: 'title', direction: 'desc' },
-  },
-  {
-    value: 'updated:desc',
-    label: 'Last edited, newest first',
-    sort: { key: 'updated', direction: 'desc' },
-  },
-  {
-    value: 'updated:asc',
-    label: 'Last edited, oldest first',
-    sort: { key: 'updated', direction: 'asc' },
-  },
-  {
-    value: 'status:asc',
-    label: 'Status, saved first (this page)',
-    sort: { key: 'status', direction: 'asc' },
-  },
-  {
-    value: 'status:desc',
-    label: 'Status, unsaved first (this page)',
-    sort: { key: 'status', direction: 'desc' },
-  },
-];
 
 const STATUS_OPTIONS: readonly { value: StatusView; label: string }[] = [
   { value: 'all', label: 'All' },
@@ -231,42 +205,6 @@ interface RenameFocus {
   done: boolean;
 }
 
-function SelectChoice<Value extends string>({
-  label,
-  value,
-  options,
-  onChange,
-  className,
-}: {
-  label: string;
-  value: Value;
-  options: readonly { value: Value; label: string }[];
-  onChange: (next: Value) => void;
-  className?: string;
-}) {
-  return (
-    <Select
-      items={[...options]}
-      value={value}
-      onValueChange={(next) => {
-        const chosen = options.find((option) => option.value === next);
-        if (chosen) onChange(chosen.value);
-      }}
-    >
-      <SelectTrigger aria-label={label} className={className}>
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        {options.map((option) => (
-          <SelectItem key={option.value} value={option.value}>
-            {option.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  );
-}
-
 interface TableBodyProps {
   collection: string;
   folder: string;
@@ -275,12 +213,16 @@ interface TableBodyProps {
 }
 
 // The admin renders `config.schema` as-is and a plain `vite build` never runs
-// codegen, so the link guards its own config (ADR-032 §4).
-function CollectionHelpLink({ help }: { help: unknown }) {
+// codegen, so both help links guard their own config (ADR-032 §4).
+const helpOf = (help: unknown): { url: string; label: string } | null => {
   if (!isRecord(help)) return null;
   const url: unknown = help.url;
   if (typeof url !== 'string' || !HELP_URL_PATTERN.test(url)) return null;
   const label = typeof help.label === 'string' ? help.label.trim() : '';
+  return { url, label };
+};
+
+function CollectionHelpLink({ url, label }: { url: string; label: string }) {
   const anchor = (
     <a
       href={url}
@@ -456,6 +398,13 @@ function CollectionTableBody({
   const dismissedOpenings = useRef(new Set<number>());
   const headerRef = useRef<HTMLDivElement>(null);
   const newButton = useRef<HTMLButtonElement>(null);
+  // A create or duplicate still in flight must not pull an editor who left the table back.
+  useEffect(
+    () => () => {
+      dismissedOpenings.current.add(opening.current);
+    },
+    []
+  );
 
   const rows = buildRows({
     connection,
@@ -499,10 +448,6 @@ function CollectionTableBody({
     heading?.setAttribute('tabindex', '-1');
     return heading;
   };
-  // Opening a table from the index or the tree leaves nothing focused, so the heading takes focus.
-  useEffect(() => {
-    headingTarget()?.focus();
-  }, []);
   const afterRowAction =
     (key: string): FocusTarget =>
     () =>
@@ -526,6 +471,11 @@ function CollectionTableBody({
 
   const openDocument = (path: string) =>
     navigate({ view: 'document', collection, path });
+  /** A row open takes the table's pane and puts the editor in the first field. */
+  const openFromRow = (path: string) => {
+    markJustOpened(toFormId(path));
+    navigate({ view: 'document', collection, path, maximised: true });
+  };
   const openFolder = (path: string) =>
     navigate({ view: 'folder', collection, folder: path });
 
@@ -623,11 +573,12 @@ function CollectionTableBody({
 
   const updatedColumn: DataTableColumn = {
     key: 'updated',
-    label: 'Last edited',
+    label: 'Saved',
     align: 'right',
     className: 'w-55',
-    sort: sortOf('updated'),
-    onSort: press('updated'),
+    ...(withoutEditTimes
+      ? {}
+      : { sort: sortOf('updated'), onSort: press('updated') }),
   };
   const actionsColumn: DataTableColumn = {
     key: 'actions',
@@ -635,30 +586,25 @@ function CollectionTableBody({
     className: 'w-12 text-transparent',
   };
   const showUpdated = !withoutEditTimes || rows.some(isFolderRow);
-  const columns: DataTableColumn[] = wide
-    ? [
-        {
-          key: 'title',
-          label: 'Title',
-          className: TITLE_COLUMN,
-          sort: sortOf('title'),
-          onSort: press('title'),
-        },
-        { key: 'file', label: 'File', className: 'w-56 max-w-56' },
-        {
-          key: 'status',
-          label: 'Status',
-          className: 'w-32',
-          sort: sortOf('status'),
-          onSort: press('status'),
-        },
-        ...(showUpdated ? [updatedColumn] : []),
-        actionsColumn,
-      ]
-    : [
-        { key: 'title', label: 'Title', className: TITLE_COLUMN },
-        actionsColumn,
-      ];
+  const columns: DataTableColumn[] = [
+    {
+      key: 'title',
+      label: 'Title',
+      className: TITLE_COLUMN,
+      sort: sortOf('title'),
+      onSort: press('title'),
+    },
+    { key: 'file', label: 'File', className: 'w-56 max-w-56' },
+    {
+      key: 'status',
+      label: 'Status',
+      className: 'w-32',
+      sort: sortOf('status'),
+      onSort: press('status'),
+    },
+    ...(showUpdated ? [updatedColumn] : []),
+    actionsColumn,
+  ];
 
   const menuCell = (row: TableRow): DataTableCell | undefined => {
     const menu = rowMenuOf(row);
@@ -708,10 +654,10 @@ function CollectionTableBody({
           type: 'link',
           icon: 'doc',
           text: row.name,
-          onClick: () => openDocument(row.path),
+          onClick: () => openFromRow(row.path),
         },
         file: fileCell(fileOf(collectionPath, row.path), () =>
-          openDocument(row.path)
+          openFromRow(row.path)
         ),
         status: row.unsaved
           ? { type: 'badge', kind: 'unsaved', text: 'Unsaved' }
@@ -724,7 +670,7 @@ function CollectionTableBody({
                   <LastEdited
                     row={row}
                     now={now}
-                    onOpen={() => openDocument(row.path)}
+                    onOpen={() => openFromRow(row.path)}
                   />
                 ),
               },
@@ -735,6 +681,7 @@ function CollectionTableBody({
     };
   };
 
+  // The `list` layout draws a row from its first cell, so that cell holds the whole row.
   const listRow = (row: TableRow): DataTableRow => {
     const folderRow = row.kind === 'folder';
     const name = folderRow ? `${row.folder.name}/` : row.name;
@@ -743,7 +690,7 @@ function CollectionTableBody({
         {plural(row.folder.documentCount, 'document', 'documents')}
       </span>
     ) : withoutEditTimes ? null : (
-      <LastEdited row={row} now={now} onOpen={() => openDocument(row.path)} />
+      <LastEdited row={row} now={now} onOpen={() => openFromRow(row.path)} />
     );
     return {
       id: row.key,
@@ -751,24 +698,27 @@ function CollectionTableBody({
         title: {
           type: 'node',
           node: (
-            <div className='flex min-w-0 flex-col gap-0.5'>
-              <span className='flex min-w-0 items-center gap-2'>
+            <div className='flex min-w-0 items-center gap-2.5'>
+              <span className='inline-flex flex-none text-muted-foreground'>
+                <Icon glyph={folderRow ? 'folder' : 'doc'} size={16} />
+              </span>
+              <div className='flex min-w-0 flex-1 flex-col items-start gap-0.5'>
                 <button
                   type='button'
                   onClick={() =>
                     folderRow
                       ? openFolder(row.folder.path)
-                      : openDocument(row.path)
+                      : openFromRow(row.path)
                   }
-                  className="min-w-0 cursor-pointer rounded-xs border-0 bg-transparent p-0 text-left font-sans text-base leading-control font-medium text-foreground outline-none after:absolute after:inset-0 after:content-[''] focus-visible:shadow-focus-ring"
+                  className="min-w-0 max-w-full cursor-pointer rounded-xs border-0 bg-transparent p-0 text-left font-sans text-base leading-control font-medium text-foreground outline-none after:absolute after:inset-0 after:content-[''] focus-visible:shadow-focus-ring"
                 >
                   {name}
                 </button>
-                {!folderRow && row.unsaved ? (
-                  <Badge kind='unsaved'>Unsaved</Badge>
-                ) : null}
-              </span>
-              {second}
+                {second}
+              </div>
+              {!folderRow && row.unsaved ? (
+                <Badge kind='unsaved'>Unsaved</Badge>
+              ) : null}
             </div>
           ),
         },
@@ -800,23 +750,26 @@ function CollectionTableBody({
 
   const viewCount = counts[view];
   const where = folder === '' ? label : (folder.split('/').at(-1) ?? folder);
+  // `filter` trails `filterText`, so a cleared box still shows filtered rows for a moment.
+  const filtered = filterText !== '' || filter !== '' || view !== 'all';
   const emptyText = (() => {
     if (error instanceof ContentError) return error.message;
     if (error) return GENERIC_FAILURE;
-    if (filterText !== '') return `No documents match “${filterText}”.`;
-    if (view !== 'all') return `No ${view} documents on this page.`;
+    if (filtered) return 'No documents match these filters.';
     return `No documents in ${where} yet.`;
   })();
 
+  const clearFilters = () => {
+    setFilterText('');
+    setView('all');
+    blurActiveElement();
+  };
+
   const emptyAction = (() => {
     if (error) return { label: 'Retry', run: () => void page.refetch() };
-    const levelIsEmpty =
-      !isLoading &&
-      filterText === '' &&
-      view === 'all' &&
-      rows.length === 0 &&
-      caps.canCreateDocument;
-    if (!levelIsEmpty) return undefined;
+    if (isLoading || rows.length > 0) return undefined;
+    if (filtered) return { label: 'Clear filters', run: clearFilters };
+    if (!caps.canCreateDocument) return undefined;
     return {
       label: 'New document',
       run: () => open({ kind: 'new-document', from: 'empty' }),
@@ -825,21 +778,27 @@ function CollectionTableBody({
 
   const openCollection = () =>
     navigate({ view: 'collection', collection, maximised: true });
+  const parent = parentOf(folder);
+  const backTo =
+    folder === ''
+      ? 'Collections'
+      : parent === ''
+        ? label
+        : (parent.split('/').at(-1) ?? parent);
   const goBack = () => {
     if (folder === '')
       return navigate({ view: 'collections', maximised: true });
-    const parent = parentOf(folder);
     if (parent === '') return openCollection();
     return navigate({ view: 'folder', collection, folder: parent });
   };
-  const help = collectionSchema?.help;
+  const help = helpOf(collectionSchema?.help);
   const headerAction = (
     <div className='flex min-w-0 items-center gap-1'>
       <Button
         variant='icon'
         size='sm'
         icon='chevron-left'
-        aria-label='Back'
+        aria-label={`Back to ${backTo}`}
         onClick={goBack}
       />
       <Breadcrumb
@@ -874,10 +833,12 @@ function CollectionTableBody({
           ),
         ]}
       />
-      {help === undefined ? null : <CollectionHelpLink help={help} />}
+      {help === null ? null : <CollectionHelpLink {...help} />}
     </div>
   );
 
+  // At the top level New sits in the description row, which a phone gives the full width.
+  const fullNew = tier === 'phone' && folder === '';
   const newMenu =
     caps.canCreateDocument || caps.canCreateFolder ? (
       <DropdownMenu>
@@ -888,7 +849,7 @@ function CollectionTableBody({
               variant='primary'
               icon='plus'
               iconEnd='chevron-down'
-              full={tier === 'phone'}
+              full={fullNew}
             />
           }
         >
@@ -897,9 +858,7 @@ function CollectionTableBody({
         <DropdownMenuContent
           align={tier === 'phone' ? 'start' : 'end'}
           aria-label='New'
-          className={
-            tier === 'phone' ? 'w-(--anchor-width) min-w-0' : undefined
-          }
+          className={fullNew ? 'w-(--anchor-width) min-w-0' : undefined}
         >
           {caps.canCreateDocument ? (
             <DropdownMenuItem
@@ -936,26 +895,33 @@ function CollectionTableBody({
   const filterControls = (
     <>
       <SearchBox
-        label='Filter by title or filename'
+        label={`Search ${where}`}
         value={filterText}
         onChange={(event) => setFilterText(event.target.value)}
-        onClear={() => setFilterText('')}
-        className={
-          tier === 'desktop'
-            ? 'w-70 max-w-full'
-            : tier === 'phone'
-              ? 'min-w-0 basis-full'
-              : 'min-w-40 flex-1'
-        }
+        className={tier === 'phone' ? 'min-w-0 flex-1' : 'w-70 max-w-full'}
       />
       {tier === 'phone' ? (
-        <SelectChoice<StatusView>
-          label='Filter by status'
+        <Select
+          items={[...STATUS_OPTIONS]}
           value={view}
-          options={STATUS_OPTIONS}
-          onChange={setView}
-          className='w-28'
-        />
+          onValueChange={(next) => {
+            const chosen = STATUS_OPTIONS.find(
+              (option) => option.value === next
+            );
+            if (chosen) setView(chosen.value);
+          }}
+        >
+          <SelectTrigger aria-label='Filter by status' className='w-32'>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {STATUS_OPTIONS.map((option) => (
+              <SelectItem key={option.value} value={option.value}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       ) : (
         <Segmented
           aria-label='Filter by status'
@@ -965,32 +931,58 @@ function CollectionTableBody({
           onValueChange={setView}
         />
       )}
-      {wide ? null : (
-        <SelectChoice
-          label='Sort by'
-          value={`${sort.key}:${sort.direction}`}
-          options={
-            withoutEditTimes
-              ? SORT_OPTIONS.filter((option) => option.sort.key !== 'updated')
-              : SORT_OPTIONS
-          }
-          onChange={(next) => {
-            const chosen = SORT_OPTIONS.find((option) => option.value === next);
-            if (chosen) applySort(chosen.sort);
-          }}
-        />
-      )}
       <span
         aria-live='polite'
-        className='ml-auto text-sm whitespace-nowrap text-muted-foreground tabular-nums'
+        className={cn(
+          'text-sm text-muted-foreground tabular-nums',
+          tier === 'phone' ? 'basis-full' : 'ml-auto whitespace-nowrap'
+        )}
       >
         {isLoading ? '' : countText}
       </span>
-      {tier === 'phone' ? null : newMenu}
+      {folder === '' || newMenu === null ? null : tier === 'phone' ? (
+        <div className='basis-full'>{newMenu}</div>
+      ) : (
+        newMenu
+      )}
     </>
   );
 
   const showPager = pageCount > 1 || after.length > 0;
+
+  const description = collectionSchema?.description;
+  const hasIntro = Boolean(description) || help !== null;
+  const descriptionRow =
+    folder !== '' || (!hasIntro && newMenu === null) ? null : (
+      <div
+        className={
+          tier === 'phone'
+            ? 'flex flex-col gap-3'
+            : 'flex flex-wrap items-center justify-end gap-x-4 gap-y-2'
+        }
+      >
+        {hasIntro ? (
+          <p className='m-0 min-w-0 text-md text-muted-foreground [overflow-wrap:anywhere] md:min-w-60 md:flex-1'>
+            {description}
+            {help === null ? null : (
+              <>
+                {description ? ' ' : null}
+                <a
+                  href={help.url}
+                  target='_blank'
+                  rel='noopener noreferrer'
+                  className='rounded-xs text-primary underline underline-offset-2 outline-none hover:text-primary-hover focus-visible:shadow-focus-ring'
+                >
+                  How this collection works
+                  <span className='sr-only'> (opens in a new tab)</span>
+                </a>
+              </>
+            )}
+          </p>
+        ) : null}
+        {newMenu}
+      </div>
+    );
 
   const dialogs = dialog ? renderDialog(dialog) : null;
 
@@ -1003,8 +995,10 @@ function CollectionTableBody({
       return (
         <NameDialog
           open={isOpen}
-          title='New folder'
+          title={`New folder in ${where}`}
           label='Folder name'
+          placeholder='Folder name'
+          emptyMessage='Enter a folder name.'
           confirmLabel='Create folder'
           initialName=''
           onSubmit={async (name) => {
@@ -1038,7 +1032,6 @@ function CollectionTableBody({
           title={`New document in ${where}`}
           description='The file name is part of the page’s address.'
           label='File name'
-          labelHidden={choices === undefined}
           emptyMessage='Enter a file name.'
           confirmLabel='Create document'
           initialName=''
@@ -1063,13 +1056,8 @@ function CollectionTableBody({
             if (pending.from === 'menu') {
               return newButton.current ?? headingTarget();
             }
-            return (
-              tableBox.current?.querySelector<HTMLElement>(
-                '[role="status"] button'
-              ) ??
-              newButton.current ??
-              headingTarget()
-            );
+            blurActiveElement();
+            return false;
           }}
         />
       );
@@ -1084,11 +1072,12 @@ function CollectionTableBody({
           title={`${isRename ? 'Rename' : 'Duplicate'} “${row.name}”`}
           description={
             isRename
-              ? "The file name is part of the document's address."
-              : 'The copy is a new document with everything the original has. Nothing is written until you save it.'
+              ? 'The file name is part of the page’s address.'
+              : `The copy is a new document in ${label} with everything the original has.`
           }
           label={isRename ? 'File name' : 'File name for the copy'}
-          confirmLabel={isRename ? 'Rename' : 'Duplicate'}
+          emptyMessage='Enter a file name.'
+          confirmLabel={isRename ? 'Rename document' : 'Duplicate document'}
           initialName={isRename ? parts.stem : `${parts.stem}-copy`}
           extension={parts.extension}
           onSubmit={async (name) => {
@@ -1139,7 +1128,8 @@ function CollectionTableBody({
           open={isOpen}
           title={`Rename “${row.folder.name}/”`}
           label='Folder name'
-          confirmLabel='Rename'
+          emptyMessage='Enter a folder name.'
+          confirmLabel='Rename folder'
           initialName={row.folder.name}
           onSubmit={async (name) => {
             const to = joinFolder(parentOf(row.folder.path), name);
@@ -1180,16 +1170,19 @@ function CollectionTableBody({
         ref={headerRef}
         action={headerAction}
         maximised
-        onMaximise={() => {
-          onRestore?.(folder);
-          navigate({ view: 'collection', collection });
-        }}
-        closeLabel='Close'
+        onMaximise={
+          tier === 'phone'
+            ? undefined
+            : () => {
+                onRestore?.(folder);
+                navigate({ view: 'collection', collection });
+              }
+        }
+        closeLabel='Close Collections'
         onClose={() => navigate({ view: 'home' })}
       />
-      <div className='min-h-0 flex-1 overflow-y-auto p-4 md:px-8 lg:px-20 lg:py-5'>
-        <div className='mx-auto flex w-full max-w-280 flex-col gap-3'>
-          {tier === 'phone' ? newMenu : null}
+      <div className='@container min-h-0 flex-1 overflow-y-auto'>
+        <div className='mx-auto flex w-full max-w-280 flex-col gap-4 px-4 pt-5 pb-4 @3xl:px-6 @5xl:px-10'>
           {permissions?.status === 'failed' ? (
             <div
               role='alert'
@@ -1222,6 +1215,7 @@ function CollectionTableBody({
             </div>
           ) : (
             <>
+              {descriptionRow}
               <div
                 ref={tableBox}
                 aria-busy={isLoading || isStale}
@@ -1232,6 +1226,9 @@ function CollectionTableBody({
                 )}
               >
                 <DataTable
+                  className='gap-4'
+                  layout={wide ? 'columns' : 'list'}
+                  loading={isLoading}
                   caption={`${label} documents`}
                   columns={columns}
                   rows={

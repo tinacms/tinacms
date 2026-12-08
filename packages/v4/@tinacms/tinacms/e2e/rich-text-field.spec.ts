@@ -31,7 +31,7 @@ const saveButton = (page: import('@playwright/test').Page) =>
 const status = (page: import('@playwright/test').Page) =>
   formColumn(page)
     .locator('[data-slot="form-bar"]')
-    .getByText(/^(No changes|Unsaved|Saved)$/);
+    .getByText(/^(Unsaved|Saved)$/);
 
 const openDocument = async (
   page: import('@playwright/test').Page,
@@ -93,7 +93,7 @@ test.describe('rich-text layout', () => {
     await page.setViewportSize({ width: 1800, height: 900 });
     await openDocument(page, 'second-post.mdx');
 
-    for (const columnWidth of [352, 420, 480, 560, 700, 900, 1200]) {
+    for (const columnWidth of [320, 440, 480, 560, 700, 800]) {
       await setColumnWidth(page, columnWidth);
 
       const row = await toolbar(page).evaluate((container) => {
@@ -146,10 +146,10 @@ test.describe('rich-text save lifecycle', () => {
   test('goes pristine -> dirty on a real edit -> clean once saved', async ({
     page,
   }) => {
-    await expect(status(page)).toHaveText('No changes');
+    await expect(status(page)).toHaveCount(0);
 
     await body(page).click();
-    await expect(status(page)).toHaveText('No changes');
+    await expect(status(page)).toHaveCount(0);
 
     await body(page).pressSequentially('Edited. ');
     await expect(status(page)).toHaveText('Unsaved');
@@ -161,7 +161,7 @@ test.describe('rich-text save lifecycle', () => {
   test('typing and then deleting it returns the document to clean', async ({
     page,
   }) => {
-    await expect(status(page)).toHaveText('No changes');
+    await expect(status(page)).toHaveCount(0);
 
     await body(page).click();
     await body(page).pressSequentially('Edited.');

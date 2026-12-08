@@ -1,6 +1,5 @@
 import type { ComponentProps, ReactNode } from 'react';
 
-import { Badge } from '@tinacms/ui/components/badge';
 import { type Glyph, Icon } from '@tinacms/ui/components/icon';
 import { cn } from '@tinacms/ui/lib/utils';
 
@@ -26,7 +25,7 @@ type StatusBarWhere =
 
 type StatusBarProps = Omit<ComponentProps<'footer'>, 'children'> &
   StatusBarWhere & {
-    /** Draws the icon, or the unsaved dot, before the words. `failed` turns them red. */
+    /** Draws the state's icon before the words; `unsaved` has none. `failed` turns them red. */
     state?: StatusBarState;
     /** The state in words. Screen readers hear each change. On a phone, pass the short words: the branch drops first when the line is full. */
     children?: ReactNode;
@@ -73,7 +72,6 @@ function StatusBar({
             )}
           />
         ) : null}
-        {state === 'unsaved' ? <Badge kind='dot' /> : null}
         <span
           aria-live='polite'
           className={cn(

@@ -108,9 +108,7 @@ for (const width of [1440, 1280]) {
       await expect(
         page.getByRole('button', { name: 'Collapse preview' })
       ).toBeVisible();
-      await expect(page.getByRole('contentinfo')).not.toContainText(
-        'Unsaved changes'
-      );
+      await expect(page.getByRole('contentinfo')).not.toContainText('Unsaved');
       expect(
         await page.evaluate(() => document.activeElement === document.body)
       ).toBe(false);
@@ -320,37 +318,37 @@ test.describe('tablet with a wide enough preview', () => {
     );
   });
 
-  test('Maximise preview by mouse closes the picker', async ({ page }) => {
+  test('Expand preview by mouse closes the picker', async ({ page }) => {
     await page.goto(HOME);
     const picker = await openPicker(page);
-    await page.getByRole('button', { name: 'Maximise preview' }).click();
+    await page.getByRole('button', { name: 'Expand preview' }).click();
     await expect(picker).toHaveCount(0);
     await expect(
-      page.getByRole('button', { name: 'Restore preview' })
+      page.getByRole('button', { name: 'Collapse preview' })
     ).toBeVisible();
   });
 
-  test('Maximise preview by keyboard closes the picker and focuses Restore preview', async ({
+  test('Expand preview by keyboard closes the picker and focuses Collapse preview', async ({
     page,
   }) => {
     await page.goto(HOME);
     const picker = await openPicker(page);
-    await page.getByRole('button', { name: 'Maximise preview' }).focus();
+    await page.getByRole('button', { name: 'Expand preview' }).focus();
     await page.keyboard.press('Enter');
     await expect(picker).toHaveCount(0);
     await expect(
-      page.getByRole('button', { name: 'Restore preview' })
+      page.getByRole('button', { name: 'Collapse preview' })
     ).toBeFocused();
   });
 
-  test('Maximise form by keyboard closes the picker', async ({ page }) => {
+  test('Maximise by keyboard closes the picker', async ({ page }) => {
     await page.goto(HOME);
     const picker = await openPicker(page);
-    await page.getByRole('button', { name: 'Maximise form' }).focus();
+    await page.getByRole('button', { name: 'Maximise', exact: true }).focus();
     await page.keyboard.press('Enter');
     await expect(picker).toHaveCount(0);
     await expect(
-      page.getByRole('button', { name: 'Restore form' })
+      page.getByRole('button', { name: 'Restore', exact: true })
     ).toBeVisible();
   });
 

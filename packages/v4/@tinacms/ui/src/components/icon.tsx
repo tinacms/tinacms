@@ -23,12 +23,15 @@ import {
   GitBranch,
   GitCompare,
   Globe,
+  History,
   House,
   Image,
   ImageOff,
   Info,
+  Languages,
   Layers2,
   LayoutGrid,
+  Link,
   LoaderCircle,
   Lock,
   type LucideIcon,
@@ -115,6 +118,9 @@ const glyphs = {
   circle: { icon: Circle, weight: 2 },
   'chevron-up': { icon: ChevronUp, weight: 2.25 },
   'image-missing': { icon: ImageOff, weight: 1.75 },
+  history: { icon: History, weight: 1.75 },
+  link: { icon: Link, weight: 1.75 },
+  languages: { icon: Languages, weight: 1.75 },
 } satisfies Record<string, GlyphEntry>;
 
 type Glyph = keyof typeof glyphs;

@@ -376,22 +376,28 @@ describe('the table after a save and after Duplicate', () => {
 
     await user.clear(box);
     await user.type(box, 'taken');
-    await user.click(within(dialog).getByRole('button', { name: 'Duplicate' }));
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Duplicate document' })
+    );
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(
       'A document or folder with that name already exists.'
     );
 
     await user.clear(box);
     await user.type(box, '.hidden');
-    await user.click(within(dialog).getByRole('button', { name: 'Duplicate' }));
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Duplicate document' })
+    );
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(
-      'That name is not allowed.'
+      'Use letters, numbers, dashes and dots.'
     );
     expect(window.location.hash).toBe('#/collections/post?max');
 
     await user.clear(box);
     await user.type(box, 'fresh');
-    await user.click(within(dialog).getByRole('button', { name: 'Duplicate' }));
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Duplicate document' })
+    );
     await waitFor(() =>
       expect(window.location.hash).toBe(
         `#/collections/post/${encodeURIComponent('content/posts/fresh.mdx')}`

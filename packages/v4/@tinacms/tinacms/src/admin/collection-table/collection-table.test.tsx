@@ -40,6 +40,7 @@ import {
   useFormStore,
 } from '../../form/form-store';
 import { guardConsole } from '../../test/console-guard';
+import { takeFirstView } from '../created-document';
 import { CollectionTable } from './collection-table';
 
 const unsavedScan = vi.hoisted(() => ({ fails: false }));
@@ -216,6 +217,8 @@ const pastPagerHold = () =>
 const rowNamed = (name: string | RegExp) =>
   screen.findByRole('button', { name });
 
+const sortStrip = () => within(screen.getByRole('group', { name: 'Sort by' }));
+
 const titles = () =>
   screen
     .getAllByRole('row')
@@ -282,13 +285,16 @@ describe('CollectionTable', () => {
     await rowNamed('Beta');
     expect(screen.getByText('posts/guides/')).toBeInTheDocument();
     const table = within(screen.getByRole('table'));
-    expect(table.queryByText('Saved')).toBeNull();
+    const body = within(
+      screen.getByRole('table').querySelector('tbody') as HTMLElement
+    );
+    expect(body.queryByText('Saved')).toBeNull();
     expect(table.queryByText('Unsaved')).toBeNull();
     expect(
       screen
         .getAllByRole('columnheader')
         .map((head) => head.textContent?.replace(/[↑↓↕]/g, '').trim())
-    ).toEqual(['Title', 'File', 'Status', 'Last edited', 'Actions']);
+    ).toEqual(['Title', 'File', 'Status', 'Saved', 'Actions']);
   });
 
   it('counts matches against the scope total with a filter, and the page rows in a status view', async () => {
@@ -296,19 +302,17 @@ describe('CollectionTable', () => {
     renderTable();
     await rowNamed('Beta');
     await user.type(
-      screen.getByRole('searchbox', { name: 'Filter by title or filename' }),
+      screen.getByRole('searchbox', { name: 'Search Posts' }),
       'alp'
     );
     expect(await screen.findByText('1 of 3 documents')).toBeInTheDocument();
-    await user.clear(
-      screen.getByRole('searchbox', { name: 'Filter by title or filename' })
-    );
+    await user.clear(screen.getByRole('searchbox', { name: 'Search Posts' }));
     await screen.findByText('1 folder, 3 documents · 5 in total');
     await user.click(screen.getByRole('button', { name: 'Unsaved' }));
     expect(screen.getByText('0 of 3 documents')).toBeInTheDocument();
   });
 
-  it('builds the header from Back, a breadcrumb, Restore and Close', async () => {
+  it('builds the header from Back, a breadcrumb, Restore and Close Collections', async () => {
     const user = userEvent.setup();
     renderTable();
     await rowNamed('Beta');
@@ -317,7 +321,9 @@ describe('CollectionTable', () => {
       'aria-current',
       'page'
     );
-    await user.click(screen.getByRole('button', { name: 'Back' }));
+    await user.click(
+      screen.getByRole('button', { name: 'Back to Collections' })
+    );
     expect(screen.getByLabelText('location')).toHaveTextContent(
       '/collections?max'
     );
@@ -326,7 +332,7 @@ describe('CollectionTable', () => {
       '/collections/post'
     );
     expect(screen.getByLabelText('location')).not.toHaveTextContent('?max');
-    await user.click(screen.getByRole('button', { name: 'Close' }));
+    await user.click(screen.getByRole('button', { name: 'Close Collections' }));
     expect(screen.getByLabelText('location')).toHaveTextContent('/');
   });
 
@@ -341,7 +347,7 @@ describe('CollectionTable', () => {
         .getAllByText(/^(Collections|Posts|a|b)$/)
         .map((part) => part.textContent)
     ).toEqual(['Collections', 'Posts', 'a', 'b']);
-    await user.click(screen.getByRole('button', { name: 'Back' }));
+    await user.click(screen.getByRole('button', { name: 'Back to a' }));
     expect(screen.getByLabelText('location')).toHaveTextContent(
       '/collections/post/folder/a'
     );
@@ -410,16 +416,14 @@ describe('CollectionTable', () => {
     const user = userEvent.setup();
     renderTable();
     await rowNamed('Beta');
-    const box = screen.getByRole('searchbox', {
-      name: 'Filter by title or filename',
-    });
+    const box = screen.getByRole('searchbox', { name: 'Search Posts' });
     await user.type(box, 'ab');
     await user.type(box, 'c');
     await waitFor(() => expect(screen.queryByText('Beta')).toBeNull());
     await user.clear(box);
     await user.type(box, 'zzz');
     expect(
-      await screen.findByText('No documents match “zzz”.')
+      await screen.findByText('No documents match these filters.')
     ).toBeInTheDocument();
   });
 
@@ -432,9 +436,12 @@ describe('CollectionTable', () => {
     await rowNamed('Beta');
     expect(titles()[0]).toBe('draft.md');
     expect(screen.getByText('Unsaved', { selector: 'span' })).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Saved' }));
+    const status = within(
+      screen.getByRole('group', { name: 'Filter by status' })
+    );
+    await user.click(status.getByRole('button', { name: 'Saved' }));
     expect(screen.queryByText('draft.md')).toBeNull();
-    await user.click(screen.getByRole('button', { name: 'Unsaved' }));
+    await user.click(status.getByRole('button', { name: 'Unsaved' }));
     expect(titles()).toEqual(['draft.md']);
   });
 
@@ -471,9 +478,7 @@ describe('CollectionTable', () => {
     renderTable();
     await user.click(await screen.findByRole('button', { name: 'Next' }));
     expect(await screen.findByText('Page 2 of 3')).toBeInTheDocument();
-    const box = screen.getByRole('searchbox', {
-      name: 'Filter by title or filename',
-    });
+    const box = screen.getByRole('searchbox', { name: 'Search Posts' });
     await user.type(box, 'p01');
     await waitFor(() => expect(screen.queryByText('Page 2 of 3')).toBeNull());
     await screen.findByRole('button', { name: 'p010.md' });
@@ -481,7 +486,7 @@ describe('CollectionTable', () => {
     expect(await screen.findByText('Page 1 of 3')).toBeInTheDocument();
   });
 
-  it('returns to page 1 when Sort by Status is chosen and says it sorts the loaded page', async () => {
+  it('returns to page 1 when the sort strip sorts by Status', async () => {
     const user = userEvent.setup();
     setWidth(600);
     world.summaries = Array.from({ length: 120 }, (_, index) =>
@@ -490,12 +495,7 @@ describe('CollectionTable', () => {
     renderTable();
     await user.click(await screen.findByRole('button', { name: 'Next' }));
     expect(await screen.findByText('Page 2 of 3')).toBeInTheDocument();
-    await user.click(screen.getByRole('combobox', { name: 'Sort by' }));
-    await user.click(
-      await screen.findByRole('option', {
-        name: /Status, unsaved first.*this page/,
-      })
-    );
+    await user.click(sortStrip().getByRole('button', { name: 'Status' }));
     expect(await screen.findByText('Page 1 of 3')).toBeInTheDocument();
   });
 
@@ -533,15 +533,13 @@ describe('CollectionTable', () => {
         </TinaRuntimeContext>
       </QueryClientProvider>
     );
-    await screen.findByRole('searchbox', {
-      name: 'Filter by title or filename',
-    });
+    await screen.findByRole('searchbox', { name: 'Search Posts' });
     expect(screen.queryByText('0 documents')).toBeNull();
     release();
     expect(await screen.findByText('1 document')).toBeInTheDocument();
   });
 
-  it('hides Last edited and sorts by title when no row has an edit time', async () => {
+  it('hides Saved and sorts by title when no row has an edit time', async () => {
     world.summaries = [
       doc('b.md', { title: 'Bee' }),
       doc('a.md', { title: 'Ant' }),
@@ -549,9 +547,7 @@ describe('CollectionTable', () => {
     renderTable();
     await rowNamed('Ant');
     expect(titles()).toEqual(['Ant', 'Bee']);
-    expect(
-      screen.queryByRole('columnheader', { name: /Last edited/ })
-    ).toBeNull();
+    expect(screen.queryByRole('columnheader', { name: /Saved/ })).toBeNull();
     expect(screen.getByRole('columnheader', { name: /Title/ })).toHaveAttribute(
       'aria-sort',
       'ascending'
@@ -651,7 +647,7 @@ describe('CollectionTable', () => {
       release = resolve;
     });
     await user.type(
-      screen.getByRole('searchbox', { name: 'Filter by title or filename' }),
+      screen.getByRole('searchbox', { name: 'Search Posts' }),
       'p01'
     );
     const row = await screen.findByRole('button', { name: 'p050.md' });
@@ -686,7 +682,7 @@ describe('CollectionTable', () => {
       await screen.findByText(new ContentError('network').message)
     ).toBeInTheDocument();
     expect(
-      screen.getByRole('searchbox', { name: 'Filter by title or filename' })
+      screen.getByRole('searchbox', { name: 'Search Posts' })
     ).toBeInTheDocument();
     world.failList = false;
     await user.click(screen.getByRole('button', { name: 'Retry' }));
@@ -731,7 +727,9 @@ describe('row actions', () => {
     world.renameFails = new ContentError('name-taken');
     await user.clear(box);
     await user.type(box, 'alpha');
-    await user.click(within(dialog).getByRole('button', { name: 'Rename' }));
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Rename document' })
+    );
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(
       'A document or folder with that name already exists.'
     );
@@ -739,7 +737,9 @@ describe('row actions', () => {
     world.renameFails = null;
     await user.clear(box);
     await user.type(box, 'omega');
-    await user.click(within(dialog).getByRole('button', { name: 'Rename' }));
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Rename document' })
+    );
     await waitFor(() =>
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     );
@@ -757,9 +757,11 @@ describe('row actions', () => {
     const box = within(dialog).getByRole('textbox', { name: 'File name' });
     await user.clear(box);
     await user.type(box, '.hidden');
-    await user.click(within(dialog).getByRole('button', { name: 'Rename' }));
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Rename document' })
+    );
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(
-      'That name is not allowed.'
+      'Use letters, numbers, dashes and dots.'
     );
   });
 
@@ -773,7 +775,9 @@ describe('row actions', () => {
     await user.clear(box);
     await user.click(box);
     await user.paste('a'.repeat(253));
-    await user.click(within(dialog).getByRole('button', { name: 'Rename' }));
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Rename document' })
+    );
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(
       'That name is not allowed.'
     );
@@ -963,7 +967,9 @@ describe('row actions', () => {
       await screen.findByRole('menuitem', { name: /^Document/ })
     ).not.toHaveAttribute('aria-describedby');
     await user.click(screen.getByRole('menuitem', { name: /^Folder/ }));
-    const dialog = await screen.findByRole('dialog', { name: 'New folder' });
+    const dialog = await screen.findByRole('dialog', {
+      name: 'New folder in Posts',
+    });
     await user.type(
       within(dialog).getByRole('textbox', { name: 'Folder name' }),
       'drafts'
@@ -1000,15 +1006,9 @@ describe('the empty level', () => {
       const view = renderTable();
       await screen.findByText('No documents in Posts yet.');
       expect(screen.queryByRole('columnheader')).toBeNull();
+      expect(screen.queryByRole('group', { name: 'Sort by' })).toBeNull();
       view.unmount();
     }
-  });
-
-  it('keeps the header row on a narrow table that has rows', async () => {
-    setWidth(768);
-    renderTable();
-    await rowNamed('Beta');
-    expect(screen.getByRole('columnheader', { name: /Title/ })).toBeVisible();
   });
 });
 
@@ -1029,19 +1029,183 @@ describe('the New menu', () => {
 });
 
 describe('narrow screens', () => {
-  it('swaps the heads for Sort by and the status switch for a select on a phone', async () => {
+  it.each([768, 390])(
+    'draws a sort strip in place of the heads at %ipx, with every row menu',
+    async (width) => {
+      const user = userEvent.setup();
+      setWidth(width);
+      renderTable();
+      await rowNamed('Beta');
+      expect(screen.queryByRole('combobox', { name: 'Sort by' })).toBeNull();
+      expect(
+        screen.getAllByRole('columnheader').map((head) => head.textContent)
+      ).toEqual(['Title', 'Actions']);
+      const strip = sortStrip();
+      expect(strip.getAllByRole('button')).toHaveLength(3);
+      expect(
+        strip.getByRole('button', { name: 'Saved, descending' })
+      ).toHaveAttribute('aria-pressed', 'true');
+      await user.click(strip.getByRole('button', { name: 'Title' }));
+      expect(
+        await strip.findByRole('button', { name: 'Title, ascending' })
+      ).toHaveAttribute('aria-pressed', 'true');
+      await waitFor(() =>
+        expect(titles()).toEqual(['guides/', 'Alpha', 'Beta', 'gamma.md'])
+      );
+      expect(
+        screen.getByRole('button', { name: 'Actions for Beta' })
+      ).toBeInTheDocument();
+      expect(screen.getByText(/· Ada/)).toBeInTheDocument();
+    }
+  );
+
+  it('has no Saved button in the strip when no row has an edit time', async () => {
+    setWidth(390);
+    world.summaries = [doc('a.md', { title: 'Ant' })];
+    renderTable();
+    await rowNamed('Ant');
+    await waitFor(() =>
+      expect(sortStrip().getAllByRole('button')).toHaveLength(2)
+    );
+    expect(sortStrip().queryByRole('button', { name: /^Saved/ })).toBeNull();
+  });
+
+  it('uses a status select and no Maximise on a phone', async () => {
     setWidth(390);
     renderTable();
     await rowNamed('Beta');
     expect(
-      screen.queryByRole('columnheader', { name: /Last edited/ })
-    ).toBeNull();
-    expect(
-      screen.getByRole('combobox', { name: 'Sort by' })
-    ).toBeInTheDocument();
-    expect(
       screen.getByRole('combobox', { name: 'Filter by status' })
     ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /Maximise|Restore/ })
+    ).toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'Close Collections' })
+    ).toBeInTheDocument();
+  });
+});
+
+describe('the table chrome', () => {
+  const described = {
+    ...POST,
+    description: 'Posts for the blog.',
+    help: { url: 'https://wiki.example.com/posts', label: 'Guide' },
+  } satisfies CollectionSchema;
+
+  const textLink = () =>
+    screen.queryByRole('link', {
+      name: 'How this collection works (opens in a new tab)',
+    });
+
+  const filterRowOf = (search: string) =>
+    screen
+      .getByRole('searchbox', { name: search })
+      .closest('[data-slot="search-box"]')?.parentElement;
+
+  it('shows the description and the help text link above the table at the top level', async () => {
+    renderTable('', described);
+    await rowNamed('Beta');
+    expect(screen.getByText('Posts for the blog.')).toBeInTheDocument();
+    expect(textLink()).toHaveAttribute('href', described.help.url);
+    expect(textLink()).toHaveAttribute('target', '_blank');
+    expect(textLink()).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(screen.getByRole('link', { name: 'Guide' })).toBeInTheDocument();
+    expect(filterRowOf('Search Posts')).not.toContainElement(
+      screen.getByRole('button', { name: 'New' })
+    );
+  });
+
+  it('drops the row in a folder, keeps the (?) icon and puts New after the filters', async () => {
+    renderTable('guides', described);
+    await rowNamed('Intro');
+    expect(screen.queryByText('Posts for the blog.')).toBeNull();
+    expect(textLink()).toBeNull();
+    expect(screen.getByRole('link', { name: 'Guide' })).toBeInTheDocument();
+    expect(filterRowOf('Search guides')).toContainElement(
+      screen.getByRole('button', { name: 'New' })
+    );
+  });
+
+  it('shows neither help link for a url that fails the scheme rule', async () => {
+    renderTable('', {
+      ...described,
+      help: { url: 'javascript:alert(1)', label: 'Guide' },
+    });
+    await rowNamed('Beta');
+    expect(textLink()).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Guide' })).toBeNull();
+  });
+
+  it('shows no clear button in the search box', async () => {
+    const user = userEvent.setup();
+    renderTable();
+    await rowNamed('Beta');
+    await user.type(
+      screen.getByRole('searchbox', { name: 'Search Posts' }),
+      'a'
+    );
+    expect(screen.queryByRole('button', { name: 'Clear search' })).toBeNull();
+  });
+
+  it.each([
+    ['text', () => userEvent.type(screen.getByRole('searchbox'), 'zzz')],
+    [
+      'a status view',
+      () => userEvent.click(screen.getByRole('button', { name: 'Unsaved' })),
+    ],
+  ])(
+    'offers Clear filters when %s leaves no rows, and leaves focus on the page',
+    async (_case, narrow) => {
+      const user = userEvent.setup();
+      renderTable();
+      await rowNamed('Beta');
+      await narrow();
+      expect(
+        await screen.findByText('No documents match these filters.')
+      ).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+      expect(await rowNamed('Beta')).toBeInTheDocument();
+      expect(screen.getByRole('searchbox')).toHaveValue('');
+      expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute(
+        'aria-pressed',
+        'true'
+      );
+      expect(document.activeElement).toBe(document.body);
+    }
+  );
+
+  it('leaves focus on the page when a folder table opens', async () => {
+    renderTable('guides');
+    await rowNamed('Intro');
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it.each([
+    ['title', () => screen.getByRole('button', { name: 'Beta' })],
+    ['file', () => screen.getAllByText('posts/beta.md')[0] as HTMLElement],
+  ])(
+    'opens a row from its %s in the maximised pane and marks it to take focus',
+    async (_cell, target) => {
+      const user = userEvent.setup();
+      renderTable();
+      await rowNamed('Beta');
+      await user.click(target());
+      expect(screen.getByLabelText('location')).toHaveTextContent('?max');
+      expect(takeFirstView(toFormId(`${ROOT}/beta.md`))).toEqual({
+        id: `${ROOT}/beta.md`,
+        created: false,
+      });
+    }
+  );
+
+  it('marks and maximises a narrow row too', async () => {
+    const user = userEvent.setup();
+    setWidth(390);
+    renderTable();
+    await user.click(await rowNamed('Beta'));
+    expect(screen.getByLabelText('location')).toHaveTextContent('?max');
+    expect(takeFirstView(toFormId(`${ROOT}/beta.md`))?.created).toBe(false);
   });
 });
 

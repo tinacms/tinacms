@@ -56,7 +56,8 @@ const plural = (count: number, one: string, many: string): string =>
 /** Where focus goes when a dialog closes. `false` leaves focus alone, for a caller that moves it later. */
 export type FocusTarget = () => HTMLElement | null | false;
 
-const EMPTY_NAME_MESSAGE = 'Enter a name.';
+const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const NAME_PATTERN_MESSAGE = 'Use letters, numbers, dashes and dots.';
 const NO_TEMPLATE_MESSAGE = 'Choose a template.';
 
 /** What the dialog shows under its box: a sentence, plus the documents that block it. */
@@ -128,10 +129,9 @@ interface NameDialogProps {
   description?: string;
   /** The box's name, such as "File name". */
   label: string;
-  /** Names the box without a visible label, for a dialog whose title and description already say what it asks. */
-  labelHidden?: boolean;
-  /** What an empty name shows. Defaults to "Enter a name." */
-  emptyMessage?: string;
+  placeholder?: string;
+  /** What an empty name shows, such as "Enter a file name." */
+  emptyMessage: string;
   confirmLabel: string;
   initialName: string;
   /** Fixed text after the box, such as `.mdx`. */
@@ -141,7 +141,7 @@ interface NameDialogProps {
    * template above the name and passes its name to `onSubmit`.
    */
   templates?: { name: string; label: string }[];
-  /** Resolves when the action worked; throws the refusal to show under the box. */
+  /** Gets the trimmed name. Resolves when the action worked; throws the refusal to show under the box. */
   onSubmit: (name: string, template?: string) => Promise<void>;
   onClose: () => void;
   focusAfter: FocusTarget;
@@ -149,8 +149,8 @@ interface NameDialogProps {
 
 function NameForm({
   label,
-  labelHidden = false,
-  emptyMessage = EMPTY_NAME_MESSAGE,
+  placeholder,
+  emptyMessage,
   description,
   confirmLabel,
   initialName,
@@ -161,7 +161,7 @@ function NameForm({
 }: Pick<
   NameDialogProps,
   | 'label'
-  | 'labelHidden'
+  | 'placeholder'
   | 'emptyMessage'
   | 'description'
   | 'confirmLabel'
@@ -186,6 +186,8 @@ function NameForm({
   const [shown, setShown] = useState(0);
   const error = refusal === null ? null : refusal.message;
   const nameHelp = templates === undefined ? undefined : description;
+  // Without a template select the title and description say what the box asks.
+  const labelHidden = templates === undefined;
 
   // A message remounts on every failed press, so a screen reader announces it again.
   const refuse = (next: Refusal | null, templateText: string | null) => {
@@ -195,24 +197,24 @@ function NameForm({
     setTemplateMessage(templateText);
   };
 
+  const problemWith = (trimmed: string): string | null => {
+    if (trimmed === '') return emptyMessage;
+    if (!NAME_PATTERN.test(trimmed)) return NAME_PATTERN_MESSAGE;
+    const allowed = extension
+      ? isValidFileName(`${trimmed}${extension}`, extension)
+      : isValidName(trimmed);
+    return allowed ? null : new ContentError('invalid-path').message;
+  };
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
     const templateMissing = templates !== undefined && template === null;
-    const valid = extension
-      ? isValidFileName(`${name}${extension}`, extension)
-      : isValidName(name);
-    if (!valid || templateMissing) {
+    const trimmed = name.trim();
+    const problem = problemWith(trimmed);
+    if (problem !== null || templateMissing) {
       refuse(
-        valid
-          ? null
-          : {
-              message:
-                name.trim() === ''
-                  ? emptyMessage
-                  : new ContentError('invalid-path').message,
-              blockedBy: [],
-            },
+        problem === null ? null : { message: problem, blockedBy: [] },
         templateMissing ? NO_TEMPLATE_MESSAGE : null
       );
       return;
@@ -221,7 +223,7 @@ function NameForm({
     setBusy(true);
     const submittedAt = edits.current;
     try {
-      await onSubmit(name, template ?? undefined);
+      await onSubmit(trimmed, template ?? undefined);
       onClose();
     } catch (cause) {
       const nameChanged = submittedAt !== edits.current;
@@ -298,6 +300,7 @@ function NameForm({
               id={inputId}
               aria-label={labelHidden ? label : undefined}
               value={name}
+              placeholder={placeholder}
               autoComplete='off'
               spellCheck={false}
               aria-invalid={error === null ? undefined : true}
@@ -352,8 +355,8 @@ function NameForm({
 }
 
 /**
- * A small dialog with one name box: Rename, Duplicate, New folder and Rename folder. The form
- * mounts with the popup, so every opening starts with the prefilled name and no message.
+ * A small dialog with one name box: New document, Rename, Duplicate, New folder and Rename folder.
+ * The form mounts with the popup, so every opening starts with the prefilled name and no message.
  */
 export function NameDialog({
   open,
@@ -372,6 +375,7 @@ export function NameDialog({
     >
       <DialogContent
         size='sm'
+        closeLabel='Close dialog'
         className='max-md:[--sheet-gap:--spacing(6)]'
         finalFocus={() => focusAfter()}
       >

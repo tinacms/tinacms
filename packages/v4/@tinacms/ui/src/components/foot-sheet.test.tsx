@@ -82,6 +82,30 @@ describe('a dialog on a phone', () => {
     expect(onOpenChange).toHaveBeenCalledTimes(1);
   });
 
+  it('puts the handle and × before the content in Tab order', async () => {
+    open();
+    const field = await screen.findByRole('textbox', { name: 'Name' });
+    await waitFor(() => expect(field).toHaveFocus());
+    await userEvent.tab({ shift: true });
+    expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus();
+    await userEvent.tab({ shift: true });
+    expect(screen.getByRole('button', { name: 'Close sheet' })).toHaveFocus();
+  });
+
+  it.each([390, 1280])('names the × from closeLabel at %ipx', async (width) => {
+    stubWidth(width);
+    render(
+      <Dialog open>
+        <DialogContent closeLabel='Close dialog'>
+          <DialogTitle>Rename</DialogTitle>
+        </DialogContent>
+      </Dialog>
+    );
+    expect(
+      await screen.findByRole('button', { name: 'Close dialog' })
+    ).toBeVisible();
+  });
+
   it('has no handle from 768px up', async () => {
     stubWidth(1280);
     open();

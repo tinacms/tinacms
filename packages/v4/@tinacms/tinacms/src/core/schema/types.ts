@@ -128,7 +128,7 @@ export interface CollectionBase {
   format: CollectionFormat | CollectionFormat[];
   hooks?: HookRef[];
   allowedActions?: AllowedActions;
-  /** Shown above the collection's table by a later change. */
+  /** Shown above the collection's table at its top level. */
   description?: string;
   /**
    * True leaves the collection out of the Admin UI lists (ADR-032). Its

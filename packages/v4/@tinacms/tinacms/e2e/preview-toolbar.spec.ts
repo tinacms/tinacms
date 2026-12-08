@@ -525,7 +525,7 @@ test.describe('window tiers', () => {
       toolbar(page).getByRole('group', { name: 'Device size' })
     ).toHaveCount(0);
     await expect(
-      toolbar(page).getByRole('button', { name: 'Maximise preview' })
+      toolbar(page).getByRole('button', { name: 'Expand preview' })
     ).toBeVisible();
     await expect(
       toolbar(page).getByRole('button', { name: 'Expand preview' })
@@ -539,23 +539,21 @@ test.describe('window tiers', () => {
     ).toBeVisible();
   });
 
-  test('at tablet width Maximise preview enters one view, and Esc restores it with focus on Maximise form (AC43)', async ({
+  test('at tablet width Expand preview enters one view, and Esc restores it with focus on Maximise (AC43)', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1000, height: 800 });
     await page.goto(adminUrl(declared(HELLO), postHash(HELLO)));
-    await toolbar(page)
-      .getByRole('button', { name: 'Maximise preview' })
-      .click();
+    await toolbar(page).getByRole('button', { name: 'Expand preview' }).click();
     await expect(
-      toolbar(page).getByRole('button', { name: 'Restore preview' })
+      toolbar(page).getByRole('button', { name: 'Collapse preview' })
     ).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(
-      toolbar(page).getByRole('button', { name: 'Maximise preview' })
+      toolbar(page).getByRole('button', { name: 'Expand preview' })
     ).toBeVisible();
     await expect(
-      page.getByRole('button', { name: 'Maximise form' })
+      page.getByRole('button', { name: 'Maximise', exact: true })
     ).toBeFocused();
   });
 
@@ -702,16 +700,14 @@ test.describe('narrow pane', () => {
     await actions(page).click();
     await page.getByRole('menuitemcheckbox', { name: /^Tablet/ }).click();
     await expect(
-      toolbar(page).getByRole('button', { name: 'Maximise preview' })
+      toolbar(page).getByRole('button', { name: 'Expand preview' })
     ).toBeVisible();
-    await toolbar(page)
-      .getByRole('button', { name: 'Maximise preview' })
-      .click();
+    await toolbar(page).getByRole('button', { name: 'Expand preview' }).click();
     await expect(
       page.getByRole('group', { name: 'View', exact: true })
     ).toBeVisible();
     await toolbar(page)
-      .getByRole('button', { name: 'Restore preview' })
+      .getByRole('button', { name: 'Collapse preview' })
       .click();
     await expect(
       page.getByRole('group', { name: 'View', exact: true })

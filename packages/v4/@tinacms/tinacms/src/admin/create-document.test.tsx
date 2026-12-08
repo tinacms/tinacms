@@ -22,7 +22,7 @@ import type { ContentProvider, DocumentEntry } from '../core/content/contract';
 import { definePlugin } from '../core/plugin';
 import { readDraft } from '../form/drafts';
 import { toFormId, useFormStore } from '../form/form-store';
-import { isJustCreated, markJustCreated } from './created-document';
+import { awaitsFirstView, markJustCreated } from './created-document';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import coreValidatorsPlugin from '../plugins/validators/core-validators.plugin';
 import { connectionOf } from '../test/connection';
@@ -446,7 +446,7 @@ describe('a dismissed create never wipes a later opening at the same path', () =
       await user.clear(box);
       await user.type(box, name);
       await user.click(
-        within(dialog).getByRole('button', { name: 'Duplicate' })
+        within(dialog).getByRole('button', { name: 'Duplicate document' })
       );
     };
     beforeEach(() => {
@@ -611,7 +611,7 @@ describe('a document of a collection with templates', () => {
     const venue = await screen.findByLabelText(/^Venue\b/);
     expect(venue).toHaveValue('Town hall');
     expect(screen.queryByLabelText(/^Headline\b/)).toBeNull();
-    expect(documentStatus()).toHaveTextContent('No changes');
+    expect(documentStatus()).toBeEmptyDOMElement();
     await user.type(venue, '!');
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
@@ -771,7 +771,7 @@ describe('the New document dialog, as the prototype draws it', () => {
     const create = within(dialog).getByRole('button', {
       name: 'Create document',
     });
-    const close = within(dialog).getByRole('button', { name: 'Close' });
+    const close = within(dialog).getByRole('button', { name: 'Close dialog' });
     expect(
       create.compareDocumentPosition(close) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
@@ -780,15 +780,17 @@ describe('the New document dialog, as the prototype draws it', () => {
     expect(screen.getByRole('button', { name: 'New' })).toHaveFocus();
   });
 
-  it('returns focus to the empty-level action when the × closes the dialog opened from it', async () => {
+  it('leaves focus on the page when the × closes the dialog opened from the empty level', async () => {
     const user = userEvent.setup();
     renderAdmin('#/collections/post?max');
     await screen.findByText(/No documents in Posts yet\./);
     await user.click(screen.getByRole('button', { name: 'New document' }));
     const dialog = await screen.findByRole('dialog');
-    await user.click(within(dialog).getByRole('button', { name: 'Close' }));
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Close dialog' })
+    );
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(screen.getByRole('button', { name: 'New document' })).toHaveFocus();
+    await waitFor(() => expect(document.body).toHaveFocus());
   });
 
   it('puts the description under "File name" as help when a Template select shows', async () => {
@@ -952,7 +954,7 @@ describe('after Create document', () => {
     goTo('#/collections/post?max');
     await screen.findByRole('button', { name: 'New' });
     release();
-    await waitFor(() => expect(isJustCreated(id)).toBe(false));
+    await waitFor(() => expect(awaitsFirstView(id)).toBe(false));
   });
 
   it('clears the Created status when another document opens', async () => {

@@ -160,11 +160,6 @@ describe('the maximised views', () => {
     expect(
       screen.queryByRole('complementary', { name: 'Navigator' })
     ).toBeNull();
-    expect(screen.getByRole('button', { name: 'Restore' })).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    );
-
     await user.click(screen.getByRole('button', { name: 'Restore' }));
     await waitFor(() => expect(window.location.hash).toBe('#/collections'));
     expect(
@@ -220,20 +215,16 @@ describe('the maximised views', () => {
     );
   });
 
-  it('moves focus to the heading of the view it opens, not to the page', async () => {
+  it('leaves focus on the page for a table, and moves it to the heading of the index', async () => {
     const user = userEvent.setup();
     window.location.hash = '#/collections?max';
     renderAdmin();
     await user.click(await screen.findByRole('button', { name: 'Posts' }));
-    const table = await screen.findByRole('region', {
-      name: 'Posts documents',
-    });
-    await waitFor(() =>
-      expect(document.activeElement).toBe(
-        within(table).getByText('Posts', { selector: '[aria-current="page"]' })
-      )
+    await screen.findByRole('region', { name: 'Posts documents' });
+    await waitFor(() => expect(document.activeElement).toBe(document.body));
+    await user.click(
+      screen.getByRole('button', { name: 'Back to Collections' })
     );
-    await user.click(screen.getByRole('button', { name: 'Back' }));
     await waitFor(() =>
       expect(document.activeElement).toBe(
         screen.getByRole('heading', { name: 'Collections' })

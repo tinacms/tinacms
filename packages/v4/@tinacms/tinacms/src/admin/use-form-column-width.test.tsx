@@ -8,10 +8,11 @@ import {
 } from './use-form-column-width';
 
 const STORAGE_KEY = 'tina-form-column-width';
-const DEFAULT_WIDTH = 352;
+const DEFAULT_WIDTH = 440;
+const MIN_WIDTH = 320;
 const KEYBOARD_STEP = 16;
 const MIN_PREVIEW_WIDTH = 400;
-const WIDE_VIEWPORT = 1400;
+const WIDE_VIEWPORT = 1100;
 
 // happy-dom has no pointer capture. The hook calls both methods during a drag,
 // so the element needs them before a drag test can run.
@@ -124,9 +125,27 @@ describe('useFormColumnWidth keyboard resize', () => {
   });
 
   it('holds the minimum width when ArrowLeft goes below it', () => {
+    localStorage.setItem(STORAGE_KEY, String(MIN_WIDTH));
     const { handle, width } = renderHandle();
     fireEvent.keyDown(handle, { key: 'ArrowLeft' });
-    expect(width()).toBe(DEFAULT_WIDTH);
+    expect(width()).toBe(MIN_WIDTH);
+  });
+
+  it('reports a range of 320px to 800px on a wide window', () => {
+    setViewportWidth(1600);
+    const { handle } = renderHandle();
+    expect(handle).toHaveAttribute('aria-valuenow', String(DEFAULT_WIDTH));
+    expect(handle).toHaveAttribute('aria-valuemin', String(MIN_WIDTH));
+    expect(handle).toHaveAttribute('aria-valuemax', '800');
+  });
+
+  it.each([
+    ['9999', 800],
+    ['100', MIN_WIDTH],
+  ])('clamps a stored width of %s to the range', (stored, expected) => {
+    setViewportWidth(1600);
+    localStorage.setItem(STORAGE_KEY, stored);
+    expect(renderHandle().width()).toBe(expected);
   });
 
   it('keeps the preview minimum width when ArrowRight goes past it', () => {
@@ -257,7 +276,7 @@ describe('useFormColumnWidth pointer drag', () => {
 
 describe('useFormColumnWidth window resize', () => {
   it('makes the column narrower when the window leaves too little room', () => {
-    localStorage.setItem(STORAGE_KEY, '900');
+    localStorage.setItem(STORAGE_KEY, '700');
     const { width } = renderHandle();
     setViewportWidth(1000);
     fireEvent(window, new Event('resize'));
