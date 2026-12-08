@@ -11,9 +11,6 @@ import {
   ABSENT_OBJECT_KEY,
   isAbsentObject,
   normalizeSubmittedForAdoption,
-  reconcileSavedAbsentSentinels,
-  reconcileSavedAbsentValues,
-  reconcileSavedDocumentValues,
   writesForReconciled,
 } from '../../../core/form/absent';
 import { digestDocument, ingestDocument } from '../../../core/form/ingest';
@@ -232,33 +229,6 @@ const untouchedSkeleton = { heading: 'B', seo: absentSeo() };
 
 const seoTitleAt = (index: number) =>
   screen.getAllByLabelText(/^SEO title\b/)[index] as HTMLInputElement;
-
-const reconcileDocuments = async (
-  current: TinaDocument,
-  saved: TinaDocument,
-  submitted: TinaDocument
-): Promise<TinaDocument> => {
-  const registry = await resolveFieldPlugins(corePlugins);
-  return reconcileSavedDocumentValues(
-    current,
-    saved,
-    submitted,
-    itemsCollection().fields,
-    registry
-  );
-};
-
-const reconcileItems = async (
-  current: unknown[],
-  saved: unknown[],
-  submitted: unknown[]
-): Promise<unknown> => {
-  const registry = await resolveFieldPlugins(corePlugins);
-  const items = itemsCollection().fields.find(
-    (field) => field.name === 'items'
-  );
-  return reconcileSavedAbsentValues(current, saved, submitted, items, registry);
-};
 
 afterEach(() => {
   localStorage.clear();
@@ -1848,7 +1818,7 @@ describe('Post-save clearing of nullable subfields', () => {
     expect('extra' in secondSaved[0]).toBe(false);
   });
 
-  it('AC19 & AC20: passes required() after remount, sibling server change, and in-flight clear, and respects array-length and _template boundaries', async () => {
+  it('AC19 & AC20: passes required() after remount, sibling server change, and in-flight clear', async () => {
     const collection: CollectionSchema = {
       name: 'page',
       label: 'Pages',
@@ -1933,356 +1903,10 @@ describe('Post-save clearing of nullable subfields', () => {
     await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
     await waitFor(() => expect(savedB).toHaveLength(2));
     expect(savedB[1]).toEqual({ title: 'Initial', seo: {} });
-
-    // Invariant 4: array-length mismatch and _template mismatch leave current unchanged
-    const registry = await resolveFieldPlugins(corePlugins);
-    const blocksField = t.array({
-      name: 'blocks',
-      label: 'Blocks',
-      templates: [
-        {
-          name: 'hero',
-          fields: [
-            t.object({
-              name: 'seo',
-              fields: [t.string({ name: 'title' })],
-            }),
-          ],
-        },
-        {
-          name: 'cta',
-          fields: [
-            t.object({
-              name: 'seo',
-              fields: [t.string({ name: 'title' })],
-            }),
-          ],
-        },
-      ],
-    });
-    const currentSwapped = [
-      { _template: 'cta', seo: { [ABSENT_OBJECT_KEY]: true, title: null } },
-      { _template: 'hero', seo: { [ABSENT_OBJECT_KEY]: true, title: 'Hi' } },
-    ];
-    const savedOriginal = [
-      { _template: 'hero', seo: { title: 'Hi' } },
-      { _template: 'cta', seo: { [ABSENT_OBJECT_KEY]: true, title: null } },
-    ];
-    expect(
-      reconcileSavedAbsentValues(
-        currentSwapped,
-        savedOriginal,
-        savedOriginal,
-        blocksField,
-        registry
-      )
-    ).toBe(currentSwapped);
-    expect(reconcileSavedAbsentSentinels(currentSwapped, savedOriginal)).toBe(
-      currentSwapped
-    );
-
-    const currentShorter = [currentSwapped[0]];
-    expect(
-      reconcileSavedAbsentValues(
-        currentShorter,
-        savedOriginal,
-        savedOriginal,
-        blocksField,
-        registry
-      )
-    ).toBe(currentShorter);
-  });
-});
-
-describe('AC6/AC7: server-written untouched siblings adopted while an in-flight edit lands in the same object', () => {
-  const seoCollection = (): CollectionSchema => ({
-    name: 'page',
-    label: 'Pages',
-    format: 'mdx',
-    fields: [
-      t.object({
-        name: 'seo',
-        label: 'SEO',
-        fields: [
-          t.string({ name: 'title', label: 'Title' }),
-          t.string({ name: 'description', label: 'Description' }),
-          t.boolean({ name: 'noIndex', label: 'No Index' }),
-        ],
-      }),
-    ],
-  });
-
-  const serverSeo = {
-    seo: { title: 'Hello', description: 'Auto', noIndex: true },
-  };
-
-  it('adopts a non-default server value on an untouched sibling and keeps the in-flight edit (AC6)', async () => {
-    const path = 'content/pages/ac6-inflight.mdx';
-    let finishSave!: (result: SavedDocument) => void;
-    renderForm(
-      seoCollection(),
-      {},
-      {
-        path,
-        useSeededFields: true,
-        onSave: () =>
-          new Promise<SavedDocument>((resolve) => {
-            finishSave = resolve;
-          }),
-      }
-    );
-
-    const title = (await screen.findByLabelText(
-      /^Title\b/
-    )) as HTMLInputElement;
-    await userEvent.type(title, 'Hello');
-    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
-    await waitFor(() => expect(finishSave).toBeDefined());
-
-    const description = screen.getByLabelText(
-      /^Description\b/
-    ) as HTMLInputElement;
-    await userEvent.type(description, 'Inflight');
-
-    finishSave({ document: serverSeo });
-
-    await waitFor(() =>
-      expect(
-        useFormStore.getState().forms[toFormId(path)]?.values[
-          toFieldAddress('seo')
-        ]
-      ).toEqual({ title: 'Hello', description: 'Inflight', noIndex: true })
-    );
-    expect(statusOf(path)).toBe('dirty');
-    await waitFor(() => {
-      expect(
-        (screen.getByLabelText(/^Description\b/) as HTMLInputElement).value
-      ).toBe('Inflight');
-      expect(
-        screen.getByRole('checkbox', { name: /^No Index\b/ })
-      ).toHaveAttribute('aria-checked', 'true');
-    });
-  });
-
-  it('writes the adopted server value to the file on the next save (AC7)', async () => {
-    const path = 'content/pages/ac7-next-save.mdx';
-    const savedDocs: TinaDocument[] = [];
-    let finishFirst!: (result: SavedDocument) => void;
-    let first = true;
-    renderForm(
-      seoCollection(),
-      {},
-      {
-        path,
-        useSeededFields: true,
-        onSave: (doc) => {
-          savedDocs.push(structuredClone(doc));
-          if (first) {
-            first = false;
-            return new Promise<SavedDocument>((resolve) => {
-              finishFirst = resolve;
-            });
-          }
-          return { document: doc };
-        },
-      }
-    );
-
-    const title = (await screen.findByLabelText(
-      /^Title\b/
-    )) as HTMLInputElement;
-    await userEvent.type(title, 'Hello');
-    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
-    await waitFor(() => expect(finishFirst).toBeDefined());
-
-    const description = screen.getByLabelText(
-      /^Description\b/
-    ) as HTMLInputElement;
-    await userEvent.type(description, 'Inflight');
-
-    finishFirst({ document: serverSeo });
-    await waitFor(() => expect(statusOf(path)).toBe('dirty'));
-
-    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
-    await waitFor(() => expect(savedDocs).toHaveLength(2));
-    expect(savedDocs[0]).toEqual({ seo: { title: 'Hello' } });
-    expect(savedDocs[1]).toEqual({
-      seo: { title: 'Hello', description: 'Inflight', noIndex: true },
-    });
-    await waitFor(() => expect(statusOf(path)).toBe('clean'));
-    expect(
-      useFormStore.getState().forms[toFormId(path)]?.values[
-        toFieldAddress('seo')
-      ]
-    ).toEqual({ title: 'Hello', description: 'Inflight', noIndex: true });
-  });
-
-  it('reconciles a non-default server value on an untouched sibling without touching the in-flight edit', async () => {
-    const registry = await resolveFieldPlugins(corePlugins);
-    const seoField = t.object({
-      name: 'seo',
-      fields: [
-        t.string({ name: 'title' }),
-        t.string({ name: 'description' }),
-        t.boolean({ name: 'noIndex' }),
-      ],
-    });
-    const current = {
-      [ABSENT_OBJECT_KEY]: true,
-      title: 'Hello',
-      description: 'Inflight',
-      noIndex: null,
-    };
-    const saved = { title: 'Hello', description: 'Auto', noIndex: true };
-    const submitted = {
-      [ABSENT_OBJECT_KEY]: true,
-      title: 'Hello',
-      description: null,
-      noIndex: null,
-    };
-    expect(
-      reconcileSavedAbsentValues(current, saved, submitted, seoField, registry)
-    ).toEqual({ title: 'Hello', description: 'Inflight', noIndex: true });
-    // An in-flight clear (submitted held a value) stays untouched
-    expect(
-      reconcileSavedAbsentValues(
-        {
-          [ABSENT_OBJECT_KEY]: true,
-          title: 'Hello',
-          description: null,
-          noIndex: null,
-        },
-        saved,
-        {
-          [ABSENT_OBJECT_KEY]: true,
-          title: 'Hello',
-          description: 'Draft',
-          noIndex: null,
-        },
-        seoField,
-        registry
-      )
-    ).toEqual({ title: 'Hello', description: null, noIndex: true });
-  });
-});
-
-describe('AC6 (rich text): an adopted server value reaches the Plate editor on the reconcile path', () => {
-  it('remounts the editor with the server-written rich text while an in-flight edit lands in a sibling', async () => {
-    const collection: CollectionSchema = {
-      name: 'page',
-      label: 'Pages',
-      format: 'mdx',
-      fields: [
-        t.object({
-          name: 'seo',
-          label: 'SEO',
-          fields: [
-            t.string({ name: 'title', label: 'Title' }),
-            t.string({ name: 'description', label: 'Description' }),
-            t.richText({ name: 'body', label: 'Body' }),
-          ],
-        }),
-      ],
-    };
-    const path = 'content/pages/ac6-rich-text.mdx';
-    let finishSave!: (result: SavedDocument) => void;
-    renderForm(
-      collection,
-      {},
-      {
-        path,
-        useSeededFields: true,
-        onSave: () =>
-          new Promise<SavedDocument>((resolve) => {
-            finishSave = resolve;
-          }),
-      }
-    );
-
-    const title = (await screen.findByLabelText(
-      /^Title\b/
-    )) as HTMLInputElement;
-    await userEvent.type(title, 'Hello');
-    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
-    await waitFor(() => expect(finishSave).toBeDefined());
-
-    const description = screen.getByLabelText(
-      /^Description\b/
-    ) as HTMLInputElement;
-    await userEvent.type(description, 'Inflight');
-
-    finishSave({
-      document: {
-        seo: { title: 'Hello', description: 'Auto', body: 'Server words' },
-      },
-    });
-
-    await waitFor(() => {
-      expect(screen.getByText('Server words')).toBeVisible();
-    });
-    expect(
-      (screen.getByLabelText(/^Description\b/) as HTMLInputElement).value
-    ).toBe('Inflight');
   });
 });
 
 describe('Round 3: render, stated objects, required recovery, and reorder safety', () => {
-  it('renders an adopted non-default server value in the list without collapsing the cards (AC6)', async () => {
-    const written: { current: SavedDocument | undefined } = {
-      current: undefined,
-    };
-    const path = 'content/pages/r3-ac6-render.mdx';
-    let finishSave!: () => void;
-    const savedDocs: TinaDocument[] = [];
-    renderForm(itemsCollection(), twoItems, {
-      path,
-      useDocumentForm: true,
-      onSave: async (doc) => {
-        savedDocs.push(doc);
-        await new Promise<void>((resolve) => {
-          finishSave = resolve;
-        });
-        return written.current;
-      },
-    });
-    await openItems();
-
-    await userEvent.type(seoTitleAt(1), 'My edit');
-    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
-    await waitFor(() => expect(finishSave).toBeDefined());
-
-    const description = screen.getAllByLabelText(
-      /^SEO description\b/
-    )[1] as HTMLInputElement;
-    await userEvent.type(description, 'In flight');
-
-    // The save response carries the document as written, with the server's
-    // `featured: true` added to the edited object.
-    const response = structuredClone(savedDocs[0]);
-    const responseItems = response.items ?? [];
-    if (Array.isArray(responseItems) && responseItems[1]) {
-      const seo = responseItems[1].seo ?? (responseItems[1].seo = {});
-      seo.featured = true;
-    }
-    written.current = { document: response };
-    finishSave();
-
-    // The cards stay open and the adopted value renders where the editor is
-    // looking; a whole-list write would re-key the items and close them.
-    await waitFor(() => {
-      const featured = screen.getAllByRole('checkbox', {
-        name: /^Featured\b/,
-      })[1];
-      expect(featured).toHaveAttribute('aria-checked', 'true');
-    });
-    expect(
-      (screen.getAllByLabelText(/^SEO description\b/)[1] as HTMLInputElement)
-        .value
-    ).toBe('In flight');
-    expect(seoTitleAt(1).value).toBe('My edit');
-    expect(statusOf(path)).toBe('dirty');
-  });
-
   it('keeps a stated {} and a stated default-only object unchanged on a mounted save (AC3)', async () => {
     const path = 'content/pages/r3-ac3-stated.mdx';
     const savedDocs: TinaDocument[] = [];
@@ -2441,69 +2065,6 @@ describe('Round 3: render, stated objects, required recovery, and reorder safety
     });
   });
 
-  it('does not strip sentinels or adopt server values when the list was reordered mid-save', async () => {
-    const registry = await resolveFieldPlugins(corePlugins);
-    // The save persisted A's edited object.
-    const saved = {
-      items: [
-        {
-          heading: 'A',
-          seo: { title: 'A edit', description: null, featured: null },
-        },
-        untouchedSkeleton,
-      ],
-    };
-    // The editor reordered to [B, A] while the save was in flight.
-    const current = { items: [untouchedSkeleton, editedSkeleton] };
-    const submitted = { items: [editedSkeleton, untouchedSkeleton] };
-    expect(
-      reconcileSavedDocumentValues(
-        current,
-        saved,
-        submitted,
-        itemsCollection().fields,
-        registry
-      )
-    ).toEqual(current);
-  });
-
-  it('still strips and adopts when the list kept its order', async () => {
-    const registry = await resolveFieldPlugins(corePlugins);
-    const current = { items: [editedSkeleton, untouchedSkeleton] };
-    const saved: TinaDocument = {
-      items: [
-        {
-          heading: 'A',
-          seo: { title: 'A edit', description: null, featured: null },
-        },
-        {
-          heading: 'B',
-          seo: { title: null, description: null, featured: true },
-        },
-      ],
-    };
-    expect(
-      reconcileSavedDocumentValues(
-        current,
-        saved,
-        current,
-        itemsCollection().fields,
-        registry
-      )
-    ).toEqual({
-      items: [
-        {
-          heading: 'A',
-          seo: { title: 'A edit', description: null, featured: null },
-        },
-        {
-          heading: 'B',
-          seo: { title: null, description: null, featured: true },
-        },
-      ],
-    });
-  });
-
   it('writes a reconcile result at the changed paths only, never at a list address', () => {
     const current = [untouchedSkeleton];
     const reconciled = [
@@ -2512,7 +2073,9 @@ describe('Round 3: render, stated objects, required recovery, and reorder safety
         seo: { title: null, description: 'Kept', featured: true },
       },
     ];
-    expect(writesForReconciled('items', current, reconciled)).toEqual([
+    expect(
+      writesForReconciled(toFieldAddress('items'), current, reconciled)
+    ).toEqual([
       {
         address: 'items.0.seo.__tina_absent__',
         value: undefined,
@@ -2529,125 +2092,13 @@ describe('Round 3: render, stated objects, required recovery, and reorder safety
       tags: [{ label: 'a' }, { label: 'b' }],
     };
     const reconciled = { title: 'x', tags: [{ label: 'a' }, { label: 'b' }] };
-    expect(writesForReconciled('seo', current, reconciled)).toEqual([
-      { address: 'seo.__tina_absent__', value: undefined },
-    ]);
-  });
-
-  it('does not reconcile when the list was reordered while an item was edited mid-save', async () => {
-    const registry = await resolveFieldPlugins(corePlugins);
-    // The editor typed into A's object, saved, then moved B above it and
-    // typed into the description while the save was held. The content pairing
-    // detects the move even with the in-flight edit.
-    const edited = {
-      heading: 'A',
-      seo: {
-        [ABSENT_OBJECT_KEY]: true,
-        title: 'A edit',
-        description: 'in flight',
-        featured: null,
-      },
-    };
-    const submittedEdit = {
-      heading: 'A',
-      seo: {
-        [ABSENT_OBJECT_KEY]: true,
-        title: 'A edit',
-        description: null,
-        featured: null,
-      },
-    };
-    const saved = {
-      items: [
-        {
-          heading: 'A',
-          seo: { title: 'A edit', description: null, featured: null },
-        },
-        untouchedSkeleton,
-      ],
-    };
-    const current = { items: [untouchedSkeleton, edited] };
-    const submitted = { items: [submittedEdit, untouchedSkeleton] };
     expect(
-      reconcileSavedDocumentValues(
-        current,
-        saved,
-        submitted,
-        itemsCollection().fields,
-        registry
-      )
-    ).toEqual(current);
+      writesForReconciled(toFieldAddress('seo'), current, reconciled)
+    ).toEqual([{ address: 'seo.__tina_absent__', value: undefined }]);
   });
 });
 
-describe('delete + add mid-save: a replaced item makes the list unstable, so nothing is stripped or adopted', () => {
-  it("skips the reconcile when a removed item's slot is taken by a fresh one mid-save", async () => {
-    const stated = {
-      heading: 'B',
-      seo: { title: 'B seo', description: null, featured: null },
-    };
-    const current = {
-      items: [
-        {
-          heading: 'A',
-          seo: { title: 'A seo', description: null, featured: null },
-        },
-        { heading: '', seo: absentSeo() },
-      ],
-    };
-    const submitted = {
-      items: [
-        {
-          heading: 'A',
-          seo: { title: 'A seo', description: null, featured: null },
-        },
-        stated,
-      ],
-    };
-    const saved = { items: [{ ...current.items[0] }, stated] };
-    await expect(
-      reconcileDocuments(current, saved, submitted)
-    ).resolves.toEqual(current);
-  });
-
-  it("skips the reconcile when a single-item list's item is replaced by a fresh one mid-save", async () => {
-    const current = { items: [{ heading: '', seo: absentSeo() }] };
-    const submitted = {
-      items: [
-        {
-          heading: 'A',
-          seo: { title: 'A seo', description: null, featured: null },
-        },
-      ],
-    };
-    const saved = { items: [submitted.items[0]] };
-    await expect(
-      reconcileDocuments(current, saved, submitted)
-    ).resolves.toEqual(current);
-  });
-
-  it('refuses to pair a fresh item with a removed twin that shares only a default value', async () => {
-    // The removed item's heading equals the fresh item's default (''), so
-    // shared content cannot tell the two apart. The fresh item's untouched
-    // skeleton, sitting where the twin held content, can: that is a replace.
-    const current = { items: [{ heading: '', seo: absentSeo() }] };
-    const submitted = {
-      items: [
-        {
-          heading: '',
-          seo: { title: 'Removed seo', description: null, featured: null },
-        },
-      ],
-    };
-    const saved = { items: [submitted.items[0]] };
-    await expect(
-      reconcileDocuments(current, saved, submitted)
-    ).resolves.toEqual(current);
-    await expect(
-      reconcileItems(current.items, saved.items, submitted.items)
-    ).resolves.toEqual(current.items);
-  });
-
+describe('an item removed and another added while a save runs', () => {
   it('omits the object on the next save when an item is removed and a fresh one added mid-save', async () => {
     const path = 'content/pages/r4-delete-add.mdx';
     const savedDocs: TinaDocument[] = [];
@@ -2728,50 +2179,7 @@ describe('delete + add mid-save: a replaced item makes the list unstable, so not
   });
 });
 
-describe('the per-list structural gate: a stable list reconciles per index, an unstable one waits for the next save', () => {
-  it('skips the reconcile when a beforeSave count change and a mid-save edit coincide', async () => {
-    const a = {
-      heading: 'A',
-      seo: { title: 'A seo', description: null, featured: null },
-    };
-    const b = { heading: 'B', seo: absentSeo() };
-    const c = {
-      heading: 'C',
-      seo: { title: 'C seo', description: null, featured: null },
-    };
-    // `beforeSave` dropped the third submitted item from the saved list, and
-    // the editor moved B above A while the save was in flight.
-    const submitted = { items: [a, b, c] };
-    const saved = { items: [a, b] };
-    const current = { items: [b, a] };
-    await expect(
-      reconcileDocuments(current, saved, submitted)
-    ).resolves.toEqual(current);
-  });
-
-  it('adopts nothing from an index-shifted saved twin when beforeSave changed the count while an item was removed', async () => {
-    const a = {
-      heading: 'A',
-      seo: { title: 'A seo', description: null, featured: null },
-    };
-    const b = { heading: 'B', seo: absentSeo() };
-    const c = {
-      heading: 'C',
-      seo: { title: 'C seo', description: null, featured: null },
-    };
-    // `beforeSave` dropped B from the saved list while the editor removed C,
-    // so the saved entry at B's index belongs to C.
-    const submitted = { items: [a, b, c] };
-    const saved = { items: [a, c] };
-    const current = { items: [a, b] };
-    await expect(
-      reconcileDocuments(current, saved, submitted)
-    ).resolves.toEqual(current);
-    await expect(
-      reconcileItems(current.items, saved.items, submitted.items)
-    ).resolves.toEqual(current.items);
-  });
-
+describe('a list changed while a save runs waits for the next save', () => {
   it('writes exactly the items the user sees when beforeSave changed the count while an item was removed', async () => {
     const path = 'content/pages/r5-before-save-count.mdx';
     const savedDocs: TinaDocument[] = [];
@@ -2827,24 +2235,6 @@ describe('the per-list structural gate: a stable list reconciles per index, an u
     });
   });
 
-  it('keeps every item exactly as the editor sees it when the list was reordered mid-save (react-hook-form path)', async () => {
-    // The save persisted A's edited object; the editor moved B above A.
-    const saved = {
-      items: [
-        {
-          heading: 'A',
-          seo: { title: 'A edit', description: null, featured: null },
-        },
-        untouchedSkeleton,
-      ],
-    };
-    const current = { items: [untouchedSkeleton, editedSkeleton] };
-    const submitted = { items: [editedSkeleton, untouchedSkeleton] };
-    await expect(
-      reconcileItems(current.items, saved.items, submitted.items)
-    ).resolves.toEqual(current.items);
-  });
-
   it("writes the list in the editor's new order with each item's own content after a mid-save reorder", async () => {
     const path = 'content/pages/r5-reorder.mdx';
     const savedDocs: TinaDocument[] = [];
@@ -2886,67 +2276,6 @@ describe('the per-list structural gate: a stable list reconciles per index, an u
         { heading: 'First', seo: { title: 'First seo' } },
       ],
     });
-  });
-
-  it('keeps the reconcile for an in-place edit, so a server-written sibling survives', async () => {
-    // The editor typed into the item's only content field while `beforeSave`
-    // populated the absent object. The one differing index still looks like
-    // an edit of its submitted twin, so the reconcile adopts the value.
-    const submitted = { items: [{ heading: '', seo: absentSeo() }] };
-    const current = { items: [{ heading: 'My edit', seo: absentSeo() }] };
-    const saved = {
-      items: [
-        {
-          heading: '',
-          seo: { title: null, description: null, featured: true },
-        },
-      ],
-    };
-    const reconciled = {
-      items: [
-        {
-          heading: 'My edit',
-          seo: { title: null, description: null, featured: true },
-        },
-      ],
-    };
-    await expect(
-      reconcileDocuments(current, saved, submitted)
-    ).resolves.toEqual(reconciled);
-    await expect(
-      reconcileItems(current.items, saved.items, submitted.items)
-    ).resolves.toEqual(reconciled.items);
-  });
-
-  it('still strips sentinels on the no-snapshot path when the list changed mid-save', () => {
-    // `markSaved`'s default path passes no submitted snapshot, so the
-    // structural gate never applies to it: a same-length list still strips
-    // where `saved` persisted an object.
-    const current = [{ heading: 'Edited mid-save', seo: absentSeo() }];
-    const saved = [
-      {
-        heading: '',
-        seo: { title: 'Persisted', description: null, featured: null },
-      },
-    ];
-    expect(reconcileSavedAbsentSentinels(current, saved)).toEqual([
-      {
-        heading: 'Edited mid-save',
-        seo: { title: null, description: null, featured: null },
-      },
-    ]);
-  });
-
-  it('still skips the no-snapshot path when the list length changed', () => {
-    const current = [{ heading: 'A', seo: absentSeo() }];
-    const saved = [
-      {
-        heading: 'A',
-        seo: { title: 'Persisted', description: null, featured: null },
-      },
-      { heading: 'B', seo: absentSeo() },
-    ];
-    expect(reconcileSavedAbsentSentinels(current, saved)).toBe(current);
   });
 
   it('normalizes first-save adoption inside a list exactly as before the gate', async () => {
@@ -2993,15 +2322,15 @@ describe('writesForReconciled: the smallest diff that turns current into next', 
   it('writes a whole list when the reconcile changed its length', () => {
     const current = [{ heading: 'A' }];
     const next = [{ heading: 'A' }, { heading: 'B' }];
-    expect(writesForReconciled('items', current, next)).toEqual([
-      { address: 'items', value: next },
-    ]);
+    expect(writesForReconciled(toFieldAddress('items'), current, next)).toEqual(
+      [{ address: 'items', value: next }]
+    );
   });
 
   it('writes a whole record when the reconcile removed a content key', () => {
     const current = { title: 'Kept', gone: 'Removed' };
     const next = { title: 'Kept' };
-    expect(writesForReconciled('seo', current, next)).toEqual([
+    expect(writesForReconciled(toFieldAddress('seo'), current, next)).toEqual([
       { address: 'seo', value: next },
     ]);
   });

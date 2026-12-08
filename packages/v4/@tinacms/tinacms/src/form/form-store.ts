@@ -4,7 +4,6 @@ import { devtools } from 'zustand/middleware';
 import { useShallow } from 'zustand/react/shallow';
 import type { Brand } from '../core/brand';
 import { type FieldAddress, toFieldAddress } from '../core/field/address';
-import { reconcileSavedAbsentSentinels } from '../core/form/absent';
 import {
   type FieldEquality,
   STRUCTURAL_EQUALITY,
@@ -16,13 +15,14 @@ import {
   type DraftUserScope,
   listStoredDraftIds,
   moveDrafts,
+  moveDraftsToBranch,
   readDraft,
   readWaitingDrafts,
   removeAllDrafts,
   removeDraft,
+  setDraftAside,
   type StoredDraft,
   type StoreResult,
-  setDraftAside,
   writeDraft,
   writeWaitingDrafts,
 } from './drafts';
@@ -58,15 +58,25 @@ export const toDocument = (values: FormValues): TinaDocument => ({ ...values });
 export type FormStatus = 'pristine' | 'dirty' | 'clean';
 
 /** One form's last save, written by `useFormSave` and read by the shell. */
-export type SaveFailureReason = 'conflict' | 'branch-gone';
+export type SaveFailureReason =
+  | 'conflict'
+  | 'branch-gone'
+  | 'after-save'
+  | 'refused';
 
 export type SavePhase =
-  | { readonly phase: 'saving' }
-  | { readonly phase: 'saved' }
+  | { readonly phase: 'saving'; readonly toNewBranch?: true }
+  | {
+      readonly phase: 'saved';
+      /** The write landed without changes the editor typed while it ran. */
+      readonly newer?: true;
+    }
   | {
       readonly phase: 'failed';
       readonly message: string;
       readonly reason?: SaveFailureReason;
+      /** Only after an afterSave failure: the write landed, as on `saved`. */
+      readonly newer?: true;
     };
 
 /** How one document ended in the latest Save All run. */
@@ -128,6 +138,10 @@ export interface FormStore {
   /** Saves still running, afterSave included. A branch switch does not reset it, as a save can move branch itself. */
   savesRunning: number;
   branch: string | undefined;
+  /** Counts user changes, so an operation can tell the user changed while it ran (`takeScopeTicket`). */
+  userEpoch: number;
+  /** Counts branch changes, the same way. */
+  branchEpoch: number;
   /** Counts changes to stored drafts, so lists of them refresh. */
   draftsVersion: number;
   /** The copies that wait for Resume or Discard, oldest first, per open form. */
@@ -168,11 +182,22 @@ export interface FormStore {
    * copy only when it is held. A copy another tab added since stays.
    */
   discardWaiting: (formId: FormId, discarded?: readonly StoredDraft[]) => void;
-  setBranch: (branch: string | undefined) => void;
+  /**
+   * Resets the per-branch state on a branch change. The `carry` forms move to
+   * the new branch with their save state and their stored drafts.
+   */
+  setBranch: (branch: string | undefined, carry?: readonly FormId[]) => void;
   beginSave: () => void;
   endSave: () => void;
   setSavePhase: (formId: FormId, phase: SavePhase) => void;
   clearSavePhase: (formId: FormId) => void;
+  /** Ends the "changes made while saving" note of a form's last save. */
+  clearNewer: (formId: FormId) => void;
+  /**
+   * Stores the form's edits as a waiting copy marked `conflict`, then resets the
+   * form to `theirs`. Returns false, and changes nothing, when the copy cannot be stored.
+   */
+  setAsideForConflict: (formId: FormId, theirs: FormValues) => boolean;
   restoreSavePhase: (
     formId: FormId,
     previous: FormStore['saves'][FormId]
@@ -206,7 +231,8 @@ export interface FormStore {
   markSaved: (
     formId: FormId,
     savedValues?: FormValues,
-    reconcile?: (current: FormValues, saved: FormValues) => FormValues
+    /** Values that replace the form's, though each reads as equal to it: an object the save stored is no longer absent. */
+    stored?: FormValues
   ) => void;
   discardEdits: (formId: FormId) => void;
   /** Puts the waiting copies in the form. Returns the form's new values. */
@@ -310,6 +336,53 @@ const toStoredDraft = (copy: {
   ...(copy.leftover ? { leftover: true } : {}),
 });
 
+// The per-form entries of a branch's state. A carried form takes each one with it.
+const PER_FORM_KEYS = [
+  'forms',
+  'saves',
+  'savePending',
+  'collections',
+  'waiting',
+  'held',
+  'unstored',
+  'failures',
+  'swapFailures',
+  'hidden',
+  'promptDown',
+  'revealOnOpen',
+] as const satisfies readonly (keyof FormStore)[];
+
+type PerFormKey = (typeof PER_FORM_KEYS)[number];
+
+const pickForms = <T>(
+  record: Partial<Record<FormId, T>>,
+  formIds: readonly FormId[]
+): Partial<Record<FormId, T>> => {
+  const picked: Partial<Record<FormId, T>> = {};
+  for (const formId of formIds) {
+    if (record[formId] !== undefined) picked[formId] = record[formId];
+  }
+  return picked;
+};
+
+const carriedEntries = (
+  state: FormStore,
+  carry: readonly FormId[]
+): Pick<FormStore, PerFormKey> => ({
+  forms: pickForms(state.forms, carry),
+  saves: pickForms(state.saves, carry),
+  savePending: pickForms(state.savePending, carry),
+  collections: pickForms(state.collections, carry),
+  waiting: pickForms(state.waiting, carry),
+  held: pickForms(state.held, carry),
+  unstored: pickForms(state.unstored, carry),
+  failures: pickForms(state.failures, carry),
+  swapFailures: pickForms(state.swapFailures, carry),
+  hidden: pickForms(state.hidden, carry),
+  promptDown: pickForms(state.promptDown, carry),
+  revealOnOpen: pickForms(state.revealOnOpen, carry),
+});
+
 const sameDraft = (a: StoredDraft, b: StoredDraft) =>
   JSON.stringify(a) === JSON.stringify(b);
 
@@ -321,6 +394,17 @@ const withFailure = (
 const withoutKey = <T>(record: Partial<Record<FormId, T>>, formId: FormId) => {
   const { [formId]: _gone, ...rest } = record;
   return rest;
+};
+
+// Resume and Discard of the waiting copies end a failure that set them aside.
+const withoutConflict = (
+  saves: FormStore['saves'],
+  formId: FormId
+): FormStore['saves'] => {
+  const save = saves[formId];
+  return save?.phase === 'failed' && save.reason === 'conflict'
+    ? withoutKey(saves, formId)
+    : saves;
 };
 
 const withoutFailedResult = (saveAll: SaveAllState, formId: FormId) => {
@@ -406,6 +490,8 @@ const DEVTOOLS_ACTION = {
   storage: 'form/storage',
   setSavePhase: 'form/setSavePhase',
   clearSavePhase: 'form/clearSavePhase',
+  clearNewer: 'form/clearNewer',
+  setAsideForConflict: 'form/setAsideForConflict',
   restoreSavePhase: 'form/restoreSavePhase',
   register: 'form/register',
   setFieldValue: 'form/setFieldValue',
@@ -444,6 +530,8 @@ export const useFormStore = create<FormStore>()(
         saves: {},
         savesRunning: 0,
         branch: undefined,
+        userEpoch: 0,
+        branchEpoch: 0,
         draftsVersion: 0,
         waiting: {},
         held: {},
@@ -608,33 +696,84 @@ export const useFormStore = create<FormStore>()(
                   : waiting,
               held: rest,
               unstored,
+              saves: withoutConflict(state.saves, formId),
               draftsVersion: state.draftsVersion + 1,
             };
           }, DEVTOOLS_ACTION.discardWaiting);
         },
 
-        setBranch: (branch) =>
+        setBranch: (branch, carry = []) => {
+          const before = readFormStore();
+          if (before.branch === branch) return;
+          const carried = carry.filter((formId) => before.forms[formId]);
+          const moves = carried.map(
+            (formId) =>
+              [
+                formId,
+                moveDraftsToBranch(
+                  formId,
+                  before.userId,
+                  before.branch,
+                  branch
+                ),
+              ] as const
+          );
+          const unmoved = moves.flatMap(([formId, result]) =>
+            result === 'failed' ? [formId] : []
+          );
+          // Waiting copies the new branch already held now wait for this form too.
+          const joined = moves.flatMap(([formId, result]) =>
+            result === 'ok'
+              ? [
+                  [
+                    formId,
+                    waitingOf(
+                      formId,
+                      before.userId,
+                      branch,
+                      before.held[formId] === true
+                    ),
+                  ] as const,
+                ]
+              : []
+          );
           apply((state) => {
             if (state.branch === branch) return state;
+            const kept = carriedEntries(state, carried);
             return {
+              ...kept,
               branch,
-              forms: {},
-              saves: {},
-              waiting: {},
-              held: {},
-              unstored: {},
-              failures: {},
-              swapFailures: {},
-              hidden: {},
-              promptDown: {},
+              branchEpoch: state.branchEpoch + 1,
+              // A copy that stayed under the old branch is not on this one.
+              waiting: joined.reduce(
+                (waiting, [formId, copies]) =>
+                  copies.length > 0
+                    ? { ...waiting, [formId]: copies }
+                    : waiting,
+                unmoved.reduce(withoutKey, kept.waiting)
+              ),
+              unstored: unmoved.reduce(
+                (unstored, formId) => ({
+                  ...unstored,
+                  [formId]: true as const,
+                }),
+                kept.unstored
+              ),
+              // An older live copy left under the new key is not the form's own.
+              held: unmoved.reduce(
+                (held, formId) =>
+                  readDraft(formId, before.userId, branch)
+                    ? { ...held, [formId]: true as const }
+                    : withoutKey(held, formId),
+                kept.held
+              ),
+              failures: unmoved.reduce(withFailure, kept.failures),
               active: null,
               hovered: null,
-              collections: {},
-              revealOnOpen: {},
-              savePending: {},
               saveAll: IDLE_SAVE_ALL,
             };
-          }, DEVTOOLS_ACTION.setBranch),
+          }, DEVTOOLS_ACTION.setBranch);
+        },
 
         beginSave: () =>
           apply(
@@ -667,6 +806,50 @@ export const useFormStore = create<FormStore>()(
             const { [formId]: _cleared, ...saves } = state.saves;
             return { saves };
           }, DEVTOOLS_ACTION.clearSavePhase),
+        clearNewer: (formId) =>
+          apply((state) => {
+            const save = state.saves[formId];
+            if (save?.phase === 'saving' || !save?.newer) return state;
+            const { newer: _cleared, ...rest } = save;
+            return { saves: { ...state.saves, [formId]: rest } };
+          }, DEVTOOLS_ACTION.clearNewer),
+
+        setAsideForConflict: (formId, theirs) => {
+          const { userId, branch, forms } = readFormStore();
+          const scope = forms[formId];
+          if (!scope) return false;
+          const copy: StoredDraft = {
+            values: toDocument(scope.values),
+            // What the editor started from, so Resume puts back only their changes.
+            baseline: toDocument(
+              isEdited(scope) ? scope.baseline : scope.values
+            ),
+            cause: 'conflict',
+          };
+          const copies = [...readWaitingDrafts(formId, userId, branch), copy];
+          if (writeWaitingDrafts(formId, copies, userId, branch) !== 'ok') {
+            return false;
+          }
+          apply(
+            (state) => ({
+              forms: {
+                ...state.forms,
+                [formId]: {
+                  status: 'pristine',
+                  values: { ...theirs },
+                  equal: scope.equal,
+                },
+              },
+              waiting: { ...state.waiting, [formId]: copies },
+              hidden: withoutKey(state.hidden, formId),
+              promptDown: withoutKey(state.promptDown, formId),
+              draftsVersion: state.draftsVersion + 1,
+            }),
+            DEVTOOLS_ACTION.setAsideForConflict
+          );
+          return true;
+        },
+
         restoreSavePhase: (formId, previous) =>
           apply((state) => {
             const { [formId]: _current, ...others } = state.saves;
@@ -680,6 +863,7 @@ export const useFormStore = create<FormStore>()(
             if (state.userId === userId) return state;
             return {
               userId,
+              userEpoch: state.userEpoch + 1,
               forms: {},
               saves: {},
               waiting: {},
@@ -813,21 +997,13 @@ export const useFormStore = create<FormStore>()(
             return { hovered: address == null ? null : { formId, address } };
           }, DEVTOOLS_ACTION.setHovered),
 
-        // Without `reconcile`, the saved values only strip absent sentinels:
-        // the default has no submitted snapshot, so it adopts nothing (the
-        // save pipeline passes the adopting reconcile).
-        markSaved: (formId, savedValues, reconcile) =>
+        markSaved: (formId, savedValues, stored) =>
           apply((state) => {
             const scope = state.forms[formId];
             if (!scope) return state;
             const saved = isEdited(scope) ? withoutNew(scope) : scope;
-            const values = savedValues
-              ? reconcile
-                ? reconcile(scope.values, savedValues)
-                : (reconcileSavedAbsentSentinels(
-                    scope.values,
-                    savedValues
-                  ) as FormValues)
+            const values = stored
+              ? { ...scope.values, ...stored }
               : scope.values;
             return {
               forms: {
@@ -961,6 +1137,9 @@ export const useFormStore = create<FormStore>()(
                 failed && !swapped
                   ? { ...current.hidden, [formId]: true }
                   : withoutKey(current.hidden, formId),
+              saves: keep
+                ? current.saves
+                : withoutConflict(current.saves, formId),
               draftsVersion: current.draftsVersion + 1,
             };
           }, DEVTOOLS_ACTION.resumeWaiting);
@@ -1052,6 +1231,26 @@ export const useFormStore = create<FormStore>()(
 
 export const readFormStore = (): FormStore => useFormStore.getState();
 
+/**
+ * The user and branch an operation started under, as change counts. A change
+ * and back still counts, so an operation never acts on a later user's state.
+ */
+export interface ScopeTicket {
+  user: number;
+  branch: number;
+}
+
+export const takeScopeTicket = (): ScopeTicket => {
+  const { userEpoch, branchEpoch } = readFormStore();
+  return { user: userEpoch, branch: branchEpoch };
+};
+
+/** The user or the branch changed since the ticket was taken. */
+export const isStaleTicket = (ticket: ScopeTicket): boolean => {
+  const { userEpoch, branchEpoch } = readFormStore();
+  return ticket.user !== userEpoch || ticket.branch !== branchEpoch;
+};
+
 export const readOpeningScope = (
   formId: FormId,
   incoming: FormValues
@@ -1116,6 +1315,8 @@ export interface SaveSummary {
   message?: string;
   /** True when no form is dirty but confirmed stored edits wait for Resume or Discard. */
   kept?: boolean;
+  /** Set while a running save makes a new branch. */
+  toNewBranch?: true;
   /** Why the newest save failed, when the provider says. The Status bar words it. */
   reason?: SaveFailureReason;
   /** The file name of the document the newest save wrote, when `state` is `saved`. */
@@ -1163,7 +1364,9 @@ export const summarizeSaves = (state: FormStore): SaveSummary => {
     ...save,
   }));
   if (entries.some((save) => save.phase === 'saving')) {
-    return { state: 'saving' };
+    return entries.some((save) => save.phase === 'saving' && save.toNewBranch)
+      ? { state: 'saving', toNewBranch: true }
+      : { state: 'saving' };
   }
   const failed = failedIds(state).length;
   if (failed > 0 && !superseded) {
@@ -1256,6 +1459,36 @@ export const useSaveRunning = (): boolean => useFormStore(saveRunning);
 
 /** `useSaveRunning` for code that runs outside a render. */
 export const readSaveRunning = (): boolean => saveRunning(readFormStore());
+
+export interface FormSaveState {
+  saving: boolean;
+  /** Also true between a press of Save and the end of what it started. */
+  busy: boolean;
+  /** Another form's save makes a new branch. */
+  blocked: boolean;
+  /** The last save, or an afterSave failure after its write, left typed changes out. */
+  newer: boolean;
+}
+
+/** The one source for a Save button's state, so a remount mid-save keeps it. */
+export const useFormSaveState = (formId: FormId): FormSaveState =>
+  useFormStore(
+    useShallow((state) => {
+      const save = state.saves[formId];
+      const saving = save?.phase === 'saving';
+      return {
+        saving,
+        busy: saving || state.savePending[formId] === true,
+        blocked: formEntries(state.saves).some(
+          ([other, phase]) =>
+            other !== formId &&
+            phase.phase === 'saving' &&
+            phase.toNewBranch === true
+        ),
+        newer: save?.phase !== 'saving' && save?.newer === true,
+      };
+    })
+  );
 
 export const useSaveAllState = (): SaveAllState =>
   useFormStore((state) => state.saveAll);

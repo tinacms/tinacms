@@ -28,14 +28,12 @@ import {
   type TinaStoreState,
 } from '../core/plugin';
 import { initializePlugins, validateCapabilityGraph } from '../core/resolve';
+import { customValidatorNamesOf } from '../core/validator/registry';
 import type { CollectionSchema, TinaDocument } from '../core/schema/types';
 import { createScreenRegistry } from '../core/screen/registry';
 import { createGlobalNav } from '../core/slot/global-nav';
 import { addressesWithValidators } from '../core/validation';
-import {
-  createValidatorRegistry,
-  customValidatorNamesOf,
-} from '../core/validator/registry';
+import { createValidatorRegistry } from '../core/validator/registry';
 import type { DraftUserScope, StoredDraft } from '../form/drafts';
 import {
   type FieldErrors,
@@ -52,16 +50,31 @@ import {
   valuesEqual,
 } from '../form/form-store';
 import { MediaPickerHost } from '../plugins/media-manager/media-picker-host';
+import { blockOnFormErrors } from './block-errors';
+import {
+  endServerErrorsIfChanged,
+  forgetServerErrors,
+  heldServerErrors,
+} from './server-errors';
+import { registerFormBindings } from './form-bindings';
+import { toast } from '@tinacms/ui/components/toast';
+import {
+  checkForm,
+  forgetKeptAfterSave,
+  saveFailedToastId,
+  unofferKeptAfterSave,
+} from './save-pipeline';
+import { UploadFormContext } from './uploads/upload-context';
+import { uploadListOf } from './uploads/upload-list';
 import { SELF_CONTAINED_VALIDATORS } from '../plugins/validators/core-validators.schema';
 import { DEFAULT_RPC_URL } from '../rpc/proxy';
 import { createTinaStore } from '../store/create-store';
-import { blockOnFormErrors } from './block-errors';
 import {
   FormScopeContext,
   type SaveHandler,
-  type StaleDraftActions,
   type TinaRuntime,
   TinaRuntimeContext,
+  type StaleDraftActions,
   type WaitingCause,
 } from './context';
 import {
@@ -69,23 +82,16 @@ import {
   nestFieldErrors,
   toFieldErrorEntry,
 } from './field-errors';
-import { registerFormBindings } from './form-bindings';
 import { useFormViewStore } from './form-view-state';
 import { buildFormResolver } from './resolver';
-import { checkForm } from './save-pipeline';
-import {
-  endServerErrorsIfChanged,
-  forgetServerErrors,
-  heldServerErrors,
-} from './server-errors';
-import { UploadFormContext } from './uploads/upload-context';
-import { uploadListOf } from './uploads/upload-list';
 
 export interface TinaProviderProps {
   config: ResolvedConfig;
   queryClient?: QueryClient;
   children: ReactNode;
 }
+
+const TINA_QUERY_KEY = ['tina'];
 
 const createDefaultQueryClient = () =>
   new QueryClient({ defaultOptions: { queries: { retry: 1 } } });
@@ -191,6 +197,18 @@ export function TinaProvider({
 
   useEffect(() => syncDrafts(), []);
 
+  // Tina queries read under the signed-in user. The first user known at boot
+  // replaces no one, and a host's own queries stay.
+  useEffect(
+    () =>
+      useFormStore.subscribe((state, previous) => {
+        if (state.userEpoch === previous.userEpoch) return;
+        if (previous.userId === undefined) return;
+        void activeQueryClient.resetQueries({ queryKey: TINA_QUERY_KEY });
+      }),
+    [activeQueryClient]
+  );
+
   const runtime = useMemo(
     () =>
       booted
@@ -281,6 +299,10 @@ const discardFormEdits = (
   const store = readFormStore();
   const scope = store.forms[formId];
   if (!isEdited(scope)) return;
+  // The failed afterSave step belongs to the edits being discarded.
+  forgetKeptAfterSave(formId);
+  toast.dismiss(saveFailedToastId(formId));
+  unofferKeptAfterSave(formId);
   forgetServerErrors(formId);
   const baseline = toDocument(scope.baseline);
   store.discardEdits(formId);
@@ -295,6 +317,7 @@ const causeOf = (
   equal: ReturnType<typeof fieldEqualityFor>
 ): WaitingCause => {
   if (newest.leftover) return 'leftover';
+  if (newest.cause === 'conflict') return 'conflict';
   const same = Object.keys({ ...newest.baseline, ...ingested }).every((name) =>
     equal(toFieldAddress(name), newest.baseline[name], ingested[name])
   );
@@ -690,9 +713,22 @@ export function FormProvider({
         blockOnErrors: () =>
           blockOnFormErrors(formId, view, collection, methods.getValues),
         reseedFields,
+        reset: (values) => {
+          methods.reset(values);
+          advanceSeedKey(formId);
+          dropFieldTargets();
+        },
         resetReveal: () => view.getState().resetReveal(),
       }),
-    [formId, methods, reseedFields, view, collection]
+    [
+      formId,
+      methods,
+      reseedFields,
+      view,
+      collection,
+      advanceSeedKey,
+      dropFieldTargets,
+    ]
   );
   useEffect(() => {
     view.getState().resetReveal();

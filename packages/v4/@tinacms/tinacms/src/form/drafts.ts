@@ -18,6 +18,8 @@ export interface StoredDraft {
   readonly leftover?: boolean;
   /** Marks a document that has no file yet. A draft stored before this marker reads as not new. */
   readonly new?: true;
+  /** Marks a copy set aside because someone else saved the document first. */
+  readonly cause?: 'conflict';
 }
 
 // A draft belongs to the branch it was typed on. The default branch has no
@@ -62,6 +64,7 @@ const asDraft = (entry: unknown): StoredDraft | undefined => {
     baseline: entry.baseline,
     ...(entry.leftover === true ? { leftover: true } : {}),
     ...(entry.new === true ? { new: true } : {}),
+    ...(entry.cause === 'conflict' ? { cause: 'conflict' } : {}),
   };
 };
 
@@ -236,4 +239,76 @@ export const moveDrafts = (
   const copies = [...keptWaiting, ...waiting, ...aside];
   if (copies.length > 0) writeWaitingDrafts(to, copies, userId, branch);
   removeAllDrafts(from, userId, branch);
+};
+
+const removeQuietly = (remove: () => void): StoreResult => {
+  try {
+    remove();
+    return 'ok';
+  } catch (cause) {
+    console.warn('[tinacms] could not remove the draft:', cause);
+    return 'failed';
+  }
+};
+
+// Puts a key back to the text it held before a move. A restore that throws
+// leaves the key as it is, and never throws on.
+const restoreQuietly = (key: string, raw: string | null | undefined) => {
+  try {
+    if (raw == null) storage()?.removeItem(key);
+    else storage()?.setItem(key, raw);
+  } catch (cause) {
+    console.warn('[tinacms] could not put the draft back:', cause);
+  }
+};
+
+/**
+ * Moves a form's live and waiting copies from one branch's keys to another's.
+ * Copies already under the new keys stay: a moved live copy takes the live
+ * slot, and the live copy it replaces waits behind the older waiting copies. The
+ * old keys keep the copies until every write under the new keys is confirmed.
+ * A failed write puts back only the keys this move wrote, each to the text it
+ * held. A remove that throws leaves a copy under the old keys, and never throws
+ * on.
+ */
+export const moveDraftsToBranch = (
+  formId: FormId,
+  userId: DraftUserScope,
+  from: string | undefined,
+  to: string | undefined
+): StoreResult => {
+  if (userId === null || from === to) return 'off';
+  const live = readDraft(formId, userId, from);
+  const waiting = readWaitingDrafts(formId, userId, from);
+  const older = readDraft(formId, userId, to);
+  if (!live && waiting.length === 0 && !older) return 'ok';
+  const liveKey = draftKey(formId, userId, to);
+  const waitingAt = waitingKey(formId, userId, to);
+  const before = {
+    live: storage()?.getItem(liveKey),
+    waiting: storage()?.getItem(waitingAt),
+  };
+  // An older live copy never stays under a form that carries none: the next
+  // keystroke would overwrite it.
+  const copies = [
+    ...readWaitingDrafts(formId, userId, to),
+    ...(older ? [older] : []),
+    ...waiting,
+  ];
+  // The waiting list goes first: a failure before the live write leaves the
+  // older live copy where it was.
+  const results = [
+    copies.length > 0 ? writeWaitingDrafts(formId, copies, userId, to) : 'ok',
+  ];
+  if (!results.includes('failed')) {
+    if (live) results.push(writeDraft(formId, live, userId, to));
+    else if (older) removeQuietly(() => removeDraft(formId, userId, to));
+  }
+  if (results.includes('failed')) {
+    restoreQuietly(waitingAt, before.waiting);
+    restoreQuietly(liveKey, before.live);
+    return 'failed';
+  }
+  removeQuietly(() => removeAllDrafts(formId, userId, from));
+  return results.includes('off') ? 'off' : 'ok';
 };

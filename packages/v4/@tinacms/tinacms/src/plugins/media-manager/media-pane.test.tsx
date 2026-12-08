@@ -3217,7 +3217,7 @@ describe('uploading: New files', () => {
 });
 
 describe('uploading: while a save runs', () => {
-  const SAVING = 'Saving. You can upload once it finishes.';
+  const SAVING = 'Saving. You can upload when it finishes.';
 
   it('turns Upload off with the reason in words, and turns a drop away with the same words', async () => {
     renderPane();
@@ -3241,6 +3241,17 @@ describe('uploading: while a save runs', () => {
     await setSave({ phase: 'saved' });
     expect(await uploadButton()).toBeEnabled();
     expect(within(await pane()).queryByText(SAVING)).toBeNull();
+  });
+
+  it('keeps Upload off through a save’s afterSave step, once the phase reads saved', async () => {
+    renderPane();
+    await file('logo.png');
+    await act(async () => useFormStore.getState().beginSave());
+    await setSave({ phase: 'saved' });
+    expect(await uploadButton()).toBeDisabled();
+    expect(await uploadButton()).toHaveAccessibleDescription(SAVING);
+    await act(async () => useFormStore.getState().endSave());
+    await waitFor(async () => expect(await uploadButton()).toBeEnabled());
   });
 
   it.each([
