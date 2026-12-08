@@ -14,7 +14,7 @@ import type { Glyph } from '@tinacms/ui/components/icon';
 import { cn } from '@tinacms/ui/lib/utils';
 
 const PRESSED_TOOL =
-  'bg-[color-mix(in_srgb,var(--secondary),var(--secondary-hover))] hover:bg-[color-mix(in_srgb,var(--secondary),var(--secondary-hover))] not-disabled:not-aria-disabled:hover:bg-[color-mix(in_srgb,var(--secondary),var(--secondary-hover))]';
+  'bg-[color:color-mix(in_srgb,var(--secondary),var(--secondary-hover))] hover:bg-[color:color-mix(in_srgb,var(--secondary),var(--secondary-hover))] not-disabled:not-aria-disabled:hover:bg-[color:color-mix(in_srgb,var(--secondary),var(--secondary-hover))]';
 
 type PanelHeaderProps = Omit<ComponentProps<'div'>, 'children'> & {
   /** Long titles end in an ellipsis. A back button replaces it. */
