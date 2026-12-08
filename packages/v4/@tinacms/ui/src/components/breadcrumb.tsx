@@ -56,7 +56,7 @@ function Marks({ invalid }: { invalid?: boolean }) {
   ) : null;
 }
 
-const stepVariants = cva(['block truncate', quietControl], {
+const stepVariants = cva(['block content-center truncate', quietControl], {
   variants: {
     size: {
       md: 'max-w-60 px-1.5 py-1 text-base touch:min-h-touch',

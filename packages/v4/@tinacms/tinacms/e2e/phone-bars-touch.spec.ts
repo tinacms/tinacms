@@ -1251,3 +1251,26 @@ test.describe('AC35: no phone screen scrolls sideways at 375px', () => {
     });
   }
 });
+
+test.describe('on a touch phone', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: P390 });
+
+  test('the current breadcrumb step lines up with the steps before it', async ({
+    page,
+  }) => {
+    await page.goto('/#/collections/post/folder/guides');
+    const trail = page.getByRole('navigation', { name: 'Collection path' });
+    const textMiddle = (step: Locator) =>
+      step.evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const { top, height } = range.getBoundingClientRect();
+        return top + height / 2;
+      });
+    const above = await textMiddle(
+      trail.getByRole('button', { name: 'Posts' })
+    );
+    const current = await textMiddle(trail.locator('[aria-current=page]'));
+    expect(Math.abs(current - above)).toBeLessThan(1);
+  });
+});
