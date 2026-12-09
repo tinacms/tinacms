@@ -56,6 +56,7 @@ describe('toContentError', () => {
     [graphQLError('NOT_FOUND'), 'not-found'],
     [graphQLError('BRANCH_NOT_FOUND'), 'branch-not-found'],
     [graphQLError('NOT_INDEXED'), 'not-indexed'],
+    [graphQLError('CONFLICT'), 'conflict'],
     [graphQLError('VALIDATION'), 'validation'],
     [graphQLError('INTERNAL'), 'backend-failure'],
     [new Error('boom'), 'backend-failure'],

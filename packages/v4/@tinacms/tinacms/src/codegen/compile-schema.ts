@@ -10,6 +10,8 @@ import { scalarItemOf } from '../core/schema/children';
 import type { FieldProvision, PluginManifest } from '../core/plugin';
 import {
   ALLOWED_ACTION_NAMES,
+  HELP_KEY_NAMES,
+  HELP_URL_PATTERN,
   type CollectionSchema,
   type FieldSchema,
   type TemplateSchema,
@@ -196,6 +198,52 @@ const assertHiddenIsBoolean = (collections: CollectionSchema[]): void => {
   }
 };
 
+const assertHelpIsALink = (collections: CollectionSchema[]): void => {
+  for (const collection of collections) {
+    const help: unknown = collection.help;
+    if (help === undefined) continue;
+    invariant(
+      isRecord(help),
+      'schema-collection-help-invalid',
+      `Collection "${collection.name}" sets "help" to ${JSON.stringify(help)}. "help" takes { url, label? }, with a url that starts with "https://" or "http://".`
+    );
+    for (const key of Object.keys(help)) {
+      invariant(
+        HELP_KEY_NAMES.some((name) => name === key),
+        'schema-collection-help-unknown-key',
+        `Collection "${collection.name}" sets "${key}" inside "help", which v4 does not have. "help" takes ${HELP_KEY_NAMES.map((name) => `"${name}"`).join(' and ')}.`
+      );
+    }
+    const url: unknown = help.url;
+    invariant(
+      typeof url === 'string' && HELP_URL_PATTERN.test(url),
+      'schema-collection-help-url',
+      `Collection "${collection.name}" sets "url" to ${JSON.stringify(url)} inside "help". A url is a non-empty string that starts with "https://" or "http://".`
+    );
+    const label: unknown = help.label;
+    invariant(
+      label === undefined || typeof label === 'string',
+      'schema-collection-help-label',
+      `Collection "${collection.name}" sets "label" to ${JSON.stringify(label)} inside "help". A label is a short string, or nothing.`
+    );
+  }
+};
+
+// A v3 migrator copies the issue's outdated `ui: { help: … }` wording; the
+// dropped-option walk reads field nodes only, so collections need their own guard.
+// A spread v3 collection carries `ui: undefined`; `undefined` means unset, as
+// for every other collection option.
+const assertNoCollectionUi = (collections: CollectionSchema[]): void => {
+  for (const collection of collections) {
+    const ui: unknown = 'ui' in collection ? collection.ui : undefined;
+    invariant(
+      ui === undefined,
+      'schema-collection-ui',
+      `Collection "${collection.name}" sets "ui", which v4 does not have. Put collection options such as description, hidden and help at the top level of the collection.`
+    );
+  }
+};
+
 const isArrayNode = (node: Record<string, unknown>): boolean =>
   node.type === ARRAY_FIELD_TYPE;
 
@@ -312,6 +360,8 @@ export const compileSchema = (config: ResolvedConfig): TinaLock => {
   assertNoDroppedOptions(config.schema.collections);
   assertAllowedActionNames(config.schema.collections);
   assertHiddenIsBoolean(config.schema.collections);
+  assertHelpIsALink(config.schema.collections);
+  assertNoCollectionUi(config.schema.collections);
   assertScalarItemsAreVisible(config.schema.collections);
   assertTemplatesArrayOptions(config.schema.collections);
   assertObjectDisplays(config.schema.collections);
