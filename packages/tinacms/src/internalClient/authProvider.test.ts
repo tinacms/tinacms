@@ -701,6 +701,29 @@ describe('TinaCloudAuthProvider transient refresh failures', () => {
     }
   });
 
+  it('waits for the retry when the access token would expire before the first attempt times out', async () => {
+    const provider = buildProvider('LOCAL_STORAGE');
+    const expiring = jwtExpiringIn(11);
+    seedTokens(provider, expiring);
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(hangUntilAborted)
+      .mockResolvedValueOnce(answer(rotated()));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = settle(provider.getToken());
+    await vi.advanceTimersByTimeAsync(11_000);
+    await vi.advanceTimersByTimeAsync(1000);
+    const outcome = await result;
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(outcome.ok).toBe(true);
+    if (outcome.ok) {
+      expect(outcome.value.access_token).not.toBe(expiring);
+      expect(outcome.value.refresh_token).toBe('refresh-1');
+    }
+  });
+
   it('sends the retry within 15 seconds and finishes within 25', async () => {
     const provider = buildProvider('LOCAL_STORAGE');
     seedTokens(provider, jwtExpiringIn(-30));

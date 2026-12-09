@@ -13,8 +13,8 @@ type Init = Parameters<AuthProvider['fetchWithToken']>[1];
 type FetchReturn = ReturnType<AuthProvider['fetchWithToken']>;
 
 const REFRESH_EARLY_SECONDS = 120;
-const STILL_VALID_MARGIN_SECONDS = 10;
 const FIRST_ATTEMPT_TIMEOUT_MS = 11_000;
+const STILL_VALID_MARGIN_SECONDS = FIRST_ATTEMPT_TIMEOUT_MS / 1000 + 4;
 const RETRY_SENT_WITHIN_MS = 15_000;
 const REFRESH_DEADLINE_MS = 25_000;
 const MIN_RETRY_TIMEOUT_MS = 10_000;
