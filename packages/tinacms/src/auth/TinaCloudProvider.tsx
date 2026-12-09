@@ -525,7 +525,6 @@ export const TinaCloudProvider = (
   const authRedirect = useTinaAuthRedirect(
     authRedirectParams,
     isTinaCloudAuth,
-    // only localStorage mode can read the bound entry sign-in would store
     client.authProvider instanceof TinaCloudAuthProvider &&
       client.authProvider.bindsTokens
   );

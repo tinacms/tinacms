@@ -57,10 +57,6 @@ class TokenRefreshUnavailableError extends Error {
 
 const BIND_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 
-// In localStorage a bound refresh token is kept with the latest proof nonce,
-// the id of the sign-in it belongs to, the project it belongs to and no
-// access token. A plain session may carry when identity last answered a proof
-// with a plain token.
 type StoredTokens = TokenObject & {
   dpop_nonce?: string;
   sid?: string;
@@ -77,11 +73,6 @@ const STORED_STRINGS = [
   'client_id',
 ] as const;
 
-/**
- * The localStorage entry with every field of the wrong type dropped; null for
- * no entry or one that is not a JSON object; 'foreign' for a bound entry that
- * belongs to another project on the same origin.
- */
 const parseStoredEntry = (
   raw: string | null,
   clientId: string
@@ -131,7 +122,6 @@ type TokenAnswer =
   | { kind: 'use_nonce'; nonce: string }
   | { kind: 'invalid_proof' };
 
-// the key store was read and the key for a bound token is not in it
 type KeyGone = { kind: 'key_gone' };
 
 type Continuation = () => Promise<TokenObject>;
@@ -237,11 +227,9 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
   setToken: (_token: StoredTokens | null) => void;
   getToken: () => Promise<TokenObject>;
   private readStoredToken: () => StoredTokens | null = () => null;
-  // true in LOCAL_STORAGE mode, the only one that stores a bound refresh token
   readonly bindsTokens: boolean = false;
   // the access token for a bound refresh token lives in memory only
   private boundSession?: TokenObject;
-  // the sid of the stored entry boundSession belongs to
   private boundSessionSid?: string;
   private upgradeChecked = false;
   private refreshInFlight?: RefreshFlight;
@@ -408,10 +396,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     this.setToken(null);
   }
 
-  // A WorkOS session (no id token) stored before tokens were bound is
-  // exchanged for a bound one on load. Cognito sessions carry an id token.
-  // Not while identity answered a proof with a plain token less than an hour
-  // ago: a normal refresh near expiry still offers a proof meanwhile.
+  // Only a WorkOS session is upgraded: a Cognito one carries an id token.
   private shouldUpgrade(tokens: StoredTokens): boolean {
     if (this.upgradeChecked || !tokens.refresh_token || tokens.id_token) {
       return false;
@@ -473,7 +458,6 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
         flight.result,
         flight.degraded.then(() => current),
       ]);
-      // a failed upgrade leaves the session as it was
       return upgrade ? result.catch(() => current) : result;
     }
     return flight.result;
@@ -522,9 +506,8 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     return typeof outcome === 'function' ? outcome() : outcome;
   }
 
-  // A plain refresh token is bound only to a key made for this attempt, and
-  // one tab at a time. A continuation runs after the lock is released: it may
-  // need the lock itself.
+  // A continuation runs after the lock is released: it may need the lock
+  // itself.
   private async bindPlainToken(
     sent: TokenObject,
     rereadOnRefusal: boolean,
@@ -705,8 +688,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     const storedChanged = stored.refresh_token !== sent.refresh_token;
     const sidChanged = stored.sid !== startSid;
     if (this.bindsTokens && sidChanged && storedChanged) {
-      // a different sign-in was stored meanwhile: this result belongs to the
-      // session it replaced, so carry on with the stored one instead
+      // this result belongs to the sign-in that was replaced
       return (
         this.continueWithStored(stored, sent, true) ?? { ...LOGGED_OUT_TOKENS }
       );
@@ -746,7 +728,6 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
       this.boundSession = newToken;
       this.boundSessionSid = stored.sid;
       if (!storedChanged) {
-        // an upgraded plain session starts its sid here
         const sid = stored.sid ?? newSessionId();
         this.boundSessionSid = sid;
         try {
@@ -779,13 +760,9 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
   }
 
   /**
-   * Carries on with the stored session after a refresh that ran for a token
-   * the store no longer holds. Null when there is nothing to carry on with.
-   * The caller runs it once the flight holds no bind lock.
-   *
-   * It never re-enters refreshIfNeeded with the token that was sent:
-   * refreshIfNeeded only joins the flight for the token it is given, so the
-   * flight this is called from can never end up awaiting itself.
+   * Never re-enters refreshIfNeeded with the token that was sent, so the
+   * flight this is called from cannot end up awaiting itself. The caller runs
+   * the continuation once it holds no bind lock.
    */
   private continueWithStored(
     stored: StoredTokens,
@@ -878,7 +855,6 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
         ) {
           return { kind: 'use_nonce', nonce: val.dpop_nonce };
         }
-        // identity has not used a plain token whose proof it cannot accept
         if (!isBoundToken(refreshToken) && val?.message === 'invalid proof') {
           return { kind: 'invalid_proof' };
         }
@@ -903,8 +879,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
       clearTimeout(timer);
     }
   }
-  // seconds since the epoch; an access token that cannot be read counts as
-  // expired, so the refresh or signed-out handling takes over
+  // an access token that cannot be read counts as expired
   private accessTokenExpiry(token: string): number {
     try {
       const exp = this.parseJwt(token)?.exp;

@@ -11,10 +11,6 @@ const keyStoreSupported = () =>
   typeof crypto !== 'undefined' &&
   !!crypto.subtle;
 
-/**
- * The token endpoint, the same URL whether or not identityApiUrl ends in a
- * slash. Only the token URL is built this way; other identity URLs are not.
- */
 export const tokenEndpoint = (identityApiUrl: string) => {
   // A loop, not /\/+$/: that regex takes quadratic time on a long run of slashes.
   let end = identityApiUrl.length;
@@ -24,9 +20,7 @@ export const tokenEndpoint = (identityApiUrl: string) => {
   return `${identityApiUrl.slice(0, end)}/oauth/token`;
 };
 
-// Filters junk out of the key store: only a non-extractable P-256 key pair
-// whose private key may sign is used; anything else counts as no key. This
-// does not show who made the key: one imported as non-extractable passes.
+// This does not show who made the key: one imported as non-extractable passes.
 const isUsableKeyPair = (record: unknown): record is CryptoKeyPair => {
   if (typeof CryptoKey === 'undefined' || !record) {
     return false;
@@ -107,14 +101,10 @@ const withStore = async <T>(
 const bindLocks = () =>
   typeof navigator === 'undefined' ? undefined : navigator.locks;
 
-/** Whether a plain session can be bound in this browser at all. */
 export const canBindTokens = () => keyStoreSupported() && !!bindLocks();
 
-/**
- * Runs `run` while no other tab of this origin binds a token for the project,
- * so a key and the token bound to it are stored together. Runs `withoutLock`
- * instead in a browser without the Web Locks API.
- */
+// Held while a key and the token bound to it are stored, so another tab
+// cannot store its own pair in between.
 export const withBindLock = async <T>(
   clientId: string,
   run: () => Promise<T>,
@@ -128,10 +118,8 @@ export const withBindLock = async <T>(
 };
 
 /**
- * The project's signing key for a stored bound token. 'missing' means the key
- * store was read and holds no key (or WebCrypto/IndexedDB is not there at
- * all); 'failed' means the store could not be read, which says nothing about
- * whether the key still exists.
+ * 'missing': the store was read and holds no key. 'failed': the store could
+ * not be read, which says nothing about whether the key still exists.
  */
 export async function findKeyPair(
   clientId: string
@@ -149,12 +137,10 @@ export async function findKeyPair(
   }
 }
 
-// Where a sign-in's key waits until identity binds a token to it. Never read
-// as a key: it only proves, before the code is sent, that the store takes writes.
-// TinaCloud client IDs are UUIDs, so this can never be another project's ID.
+// Never read as a key. Client IDs are UUIDs, so this is never another
+// project's ID.
 const stagingId = (clientId: string) => `${clientId}:pending`;
 
-// Best-effort: a failure here never changes the outcome of a sign-in.
 const writeQuietly = async (
   write: (store: IDBObjectStore) => Promise<unknown>
 ) => {
@@ -165,14 +151,6 @@ const writeQuietly = async (
   }
 };
 
-/**
- * A new signing key for a sign-in, or for binding a plain session. It is
- * written only to a staging record, so the project's key is untouched until
- * storeKeyPair; the same transaction reads the project's record, as
- * storeKeyPair will. Null when WebCrypto or
- * IndexedDB is missing or the store cannot be read and written: a key that
- * cannot be kept is no use to bind to.
- */
 export async function newSigningKey(
   clientId: string
 ): Promise<CryptoKeyPair | null> {
@@ -182,6 +160,8 @@ export async function newSigningKey(
   try {
     const fresh = await newKeyPair();
     await withStore('readwrite', async (store) => {
+      // storeKeyPair reads this record later: if it cannot be read, fail now,
+      // before anything is sent
       await settle(store.get(clientId));
       await settle(store.put(fresh, stagingId(clientId)));
     });
@@ -196,12 +176,6 @@ export const discardSigningKey = (clientId: string) =>
     ? writeQuietly((store) => settle(store.delete(stagingId(clientId))))
     : Promise.resolve();
 
-/**
- * Stores a key over whatever record the store held for the project, so a key
- * put there earlier is never the one a new sign-in is bound to, and drops the
- * staging record. Returns the record it replaced (undefined for none), for
- * restoreKeyRecord; null when it could not be stored.
- */
 export async function storeKeyPair(
   clientId: string,
   keyPair: CryptoKeyPair
@@ -222,8 +196,6 @@ export async function storeKeyPair(
 }
 
 /**
- * Puts back the record storeKeyPair replaced, or deletes the key it stored
- * when there was none, but only while the project's record is still `ours`.
  * Best-effort and not atomic: WebCrypto cannot be awaited inside an IndexedDB
  * transaction, so the record is read in one transaction, compared outside it
  * and written in a second; another tab may write in between.
@@ -283,14 +255,12 @@ const base64url = (bytes: Uint8Array) => {
     .replace(/=+$/, '');
 };
 
-/** A random id for one sign-in, stored next to its bound refresh token. */
 export const newSessionId = () =>
   base64url(crypto.getRandomValues(new Uint8Array(16)));
 
 const encodeJson = (value: unknown) =>
   base64url(new TextEncoder().encode(JSON.stringify(value)));
 
-// The public key's point, as it goes into a proof's jwk.
 const publicPoint = async (publicKey: CryptoKey) => {
   const { x, y } = await crypto.subtle.exportKey('jwk', publicKey);
   return { x, y };

@@ -123,9 +123,8 @@ export const useTinaAuthRedirect = (
     let keyPair: CryptoKeyPair | null = null;
 
     const exchange = async () => {
-      // always a new key: a record already in the store may have been put
-      // there by someone who knows its private key. It replaces the
-      // project's key only once identity has bound a token to it.
+      // always a new key; it replaces the project's key only once identity has
+      // bound a token to it
       keyPair = bindTokens ? await newSigningKey(client_id) : null;
       let proofSent = false;
       const post = async (withProof: boolean, nonce?: string) => {
@@ -208,14 +207,11 @@ export const useTinaAuthRedirect = (
                   : {
                       access_token: data.access_token,
                       refresh_token: data.refresh_token,
-                      // identity was offered a proof and did not bind: do not
-                      // force an upgrade on every load for a while
                       ...(proofSent ? { bind_checked_at: Date.now() } : {}),
                     }
               )
             );
           } catch (e) {
-            // without the entry the new key is no use: put the old one back
             if (replaced && keyPair) {
               await restoreKeyRecord(client_id, keyPair, replaced.previous);
             }
