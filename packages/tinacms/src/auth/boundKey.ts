@@ -128,56 +128,93 @@ export async function findKeyPair(
   }
 }
 
+// Where a sign-in's key waits until identity binds a token to it. Never read
+// as a key: it only proves, before the code is sent, that the store takes writes.
+const stagingId = (clientId: string) => `${clientId}:pending`;
+
+// Best-effort: a failure here never changes the outcome of a sign-in.
+const writeQuietly = async (
+  write: (store: IDBObjectStore) => Promise<unknown>
+) => {
+  try {
+    await withStore('readwrite', write);
+  } catch {
+    // nothing to do: the record stays as it was
+  }
+};
+
 /**
- * A new signing key for a sign-in, kept in memory only: it is stored with
- * storeKeyPair once identity has bound a token to it. Null when WebCrypto or
- * IndexedDB is missing, or when the store cannot be read, since a key that
- * cannot be kept is no use to bind a token to.
+ * A new signing key for a sign-in. It is written only to a staging record, so
+ * the project's key is untouched until storeKeyPair; that write proves the
+ * store can keep the key. Null when WebCrypto or IndexedDB is missing or the
+ * store cannot be written: a key that cannot be kept is no use to bind to.
  */
 export async function newSigningKey(
   clientId: string
 ): Promise<CryptoKeyPair | null> {
-  if (!keyStoreSupported() || (await findKeyPair(clientId)) === 'failed') {
+  if (!keyStoreSupported()) {
     return null;
   }
   try {
-    return await newKeyPair();
+    const fresh = await newKeyPair();
+    await withStore('readwrite', (store) =>
+      settle(store.put(fresh, stagingId(clientId)))
+    );
+    return fresh;
   } catch {
     return null;
   }
 }
 
+/** Drops a sign-in's staging record, best-effort. */
+export const discardSigningKey = (clientId: string) =>
+  keyStoreSupported()
+    ? writeQuietly((store) => settle(store.delete(stagingId(clientId))))
+    : Promise.resolve();
+
 /**
  * Stores a key over whatever record the store held for the project, so a key
- * put there earlier is never the one a new sign-in is bound to. False when it
- * could not be stored.
+ * put there earlier is never the one a new sign-in is bound to, and drops the
+ * staging record. Returns the record it replaced (undefined for none), for
+ * restoreKeyRecord; null when it could not be stored.
  */
 export async function storeKeyPair(
   clientId: string,
   keyPair: CryptoKeyPair
-): Promise<boolean> {
+): Promise<{ previous: unknown } | null> {
   if (!keyStoreSupported()) {
-    return false;
+    return null;
   }
   try {
-    await withStore('readwrite', (store) =>
-      settle(store.put(keyPair, clientId))
-    );
-    return true;
+    return await withStore('readwrite', async (store) => {
+      const previous = await settle<unknown>(store.get(clientId));
+      await settle(store.put(keyPair, clientId));
+      await settle(store.delete(stagingId(clientId)));
+      return { previous };
+    });
   } catch {
-    return false;
+    return null;
   }
 }
+
+/** Puts back the record storeKeyPair replaced, best-effort. */
+export const restoreKeyRecord = (clientId: string, previous: unknown) =>
+  writeQuietly((store) =>
+    settle(
+      previous === undefined
+        ? store.delete(clientId)
+        : store.put(previous, clientId)
+    )
+  );
 
 export async function deleteKeyPair(clientId: string): Promise<void> {
   if (!keyStoreSupported()) {
     return;
   }
-  try {
-    await withStore('readwrite', (store) => settle(store.delete(clientId)));
-  } catch {
-    // nothing left to protect if the store cannot be opened
-  }
+  await writeQuietly(async (store) => {
+    await settle(store.delete(clientId));
+    await settle(store.delete(stagingId(clientId)));
+  });
 }
 
 const base64url = (bytes: Uint8Array) => {

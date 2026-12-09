@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { AUTH_TOKEN_KEY, PKCE_STORAGE_KEY } from './authenticate';
 import {
   createProof,
+  discardSigningKey,
   isBoundToken,
   newSessionId,
   newSigningKey,
+  restoreKeyRecord,
   storeKeyPair,
   tokenEndpoint,
 } from './boundKey';
@@ -59,9 +61,9 @@ export const useTinaAuthRedirect = (
       ? { status: 'pending' }
       : { status: 'idle' }
   );
-  // the code this hook instance has already sent; a code can be redeemed
-  // only once, so a second run of the effect (StrictMode, or a re-render
-  // that changes a dependency) must not send it again
+  // the code this hook instance has already sent: guards StrictMode's second
+  // run of the effect. A remount is not covered; only one exchange of a code
+  // can succeed, and each run stores only its own key.
   const exchangedCode = useRef<string | null>(null);
 
   useEffect(() => {
@@ -117,12 +119,13 @@ export const useTinaAuthRedirect = (
     });
 
     const tokenUrl = tokenEndpoint(`${identity_api_url}`);
+    let keyPair: CryptoKeyPair | null = null;
 
     const exchange = async () => {
       // always a new key: a record already in the store may have been put
-      // there by someone who knows its private key. It is stored only once
-      // identity has bound a token to it.
-      const keyPair = bindTokens ? await newSigningKey(client_id) : null;
+      // there by someone who knows its private key. It replaces the
+      // project's key only once identity has bound a token to it.
+      keyPair = bindTokens ? await newSigningKey(client_id) : null;
       let proofSent = false;
       const post = async (withProof: boolean, nonce?: string) => {
         const body = new URLSearchParams(tokenParams);
@@ -159,11 +162,11 @@ export const useTinaAuthRedirect = (
       ) {
         answer = await post(false);
       }
-      return { ...answer, proofSent, keyPair };
+      return { ...answer, proofSent };
     };
 
     exchange()
-      .then(({ res, data, proofSent, keyPair }) => {
+      .then(({ res, data, proofSent }) => {
         if (!res.ok) {
           throw new TokenExchangeError(
             data.message ||
@@ -175,43 +178,59 @@ export const useTinaAuthRedirect = (
         if (data.error) {
           throw new Error(data.error);
         }
-        return { data, proofSent, keyPair };
+        return { data, proofSent };
       })
-      .then(async ({ data, proofSent, keyPair }) => {
+      .then(async ({ data, proofSent }) => {
         const bound = bindTokens && isBoundToken(data.refresh_token);
         // a bound token is useless without the key that signed for it: keep
         // the key before the token, and keep neither if the key cannot be
-        if (bound && !(keyPair && (await storeKeyPair(client_id, keyPair)))) {
+        const replaced =
+          bound && keyPair ? await storeKeyPair(client_id, keyPair) : null;
+        if (bound && !replaced) {
           throw new Error('The signing key could not be stored');
         }
-        localStorage.setItem(
-          AUTH_TOKEN_KEY,
-          JSON.stringify(
-            bound
-              ? {
-                  refresh_token: data.refresh_token,
-                  dpop_nonce:
-                    typeof data.dpop_nonce === 'string'
-                      ? data.dpop_nonce
-                      : undefined,
-                  sid: newSessionId(),
-                  client_id,
-                }
-              : {
-                  access_token: data.access_token,
-                  refresh_token: data.refresh_token,
-                  // identity was offered a proof and did not bind: do not
-                  // force an upgrade on every load for a while
-                  ...(proofSent ? { bind_checked_at: Date.now() } : {}),
-                }
-          )
-        );
+        if (!bound && keyPair) {
+          await discardSigningKey(client_id);
+        }
+        try {
+          localStorage.setItem(
+            AUTH_TOKEN_KEY,
+            JSON.stringify(
+              bound
+                ? {
+                    refresh_token: data.refresh_token,
+                    dpop_nonce:
+                      typeof data.dpop_nonce === 'string'
+                        ? data.dpop_nonce
+                        : undefined,
+                    sid: newSessionId(),
+                    client_id,
+                  }
+                : {
+                    access_token: data.access_token,
+                    refresh_token: data.refresh_token,
+                    // identity was offered a proof and did not bind: do not
+                    // force an upgrade on every load for a while
+                    ...(proofSent ? { bind_checked_at: Date.now() } : {}),
+                  }
+            )
+          );
+        } catch (e) {
+          // without the entry the new key is no use: put the old one back
+          if (replaced) {
+            await restoreKeyRecord(client_id, replaced.previous);
+          }
+          throw e;
+        }
 
         localStorage.removeItem(PKCE_STORAGE_KEY);
         window.history.replaceState({}, '', window.location.pathname);
         window.location.reload();
       })
-      .catch((err) => {
+      .catch(async (err) => {
+        if (keyPair) {
+          await discardSigningKey(client_id);
+        }
         console.error('Token exchange failed:', err);
         localStorage.removeItem(PKCE_STORAGE_KEY);
         fail(failureMessage(err));

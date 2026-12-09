@@ -20,13 +20,15 @@ import {
 
 // happy-dom has no IndexedDB: a minimal stand-in covering what boundKey uses.
 // `failOpens` / `abortTransactions` make that many next opens or
-// transactions fail, the way a browser's store can fail to be read.
+// transactions fail, the way a browser's store can fail to be read;
+// `failPuts` makes every write fail, like a full disk.
 const fakeIndexedDB = () => {
   const databases = new Map<string, Map<string, Map<unknown, unknown>>>();
   const later = (fn: () => void) => setTimeout(fn, 0);
   const control = {
     failOpens: 0,
     abortTransactions: 0,
+    failPuts: false,
     open(name: string) {
       const request: any = {};
       later(() => {
@@ -52,11 +54,11 @@ const fakeIndexedDB = () => {
             if (aborts) {
               control.abortTransactions -= 1;
             }
-            const op = (run: () => unknown) => {
+            const op = (run: () => unknown, fails = aborts) => {
               const r: any = {};
               pending += 1;
               later(() => {
-                if (aborts) {
+                if (fails) {
                   r.error = new Error('the transaction was aborted');
                   r.onerror?.();
                   tx.error = r.error;
@@ -75,7 +77,10 @@ const fakeIndexedDB = () => {
               return {
                 get: (key: unknown) => op(() => records.get(key)),
                 put: (value: unknown, key: unknown) =>
-                  op(() => records.set(key, value) && key),
+                  op(
+                    () => records.set(key, value) && key,
+                    aborts || control.failPuts
+                  ),
                 delete: (key: unknown) => op(() => records.delete(key)),
               };
             };
@@ -1171,6 +1176,23 @@ const plantKeyRecord = (record: unknown) =>
     };
   });
 
+// The record stored under `id`, read the way boundKey reads it.
+const readKeyRecord = (id: string) =>
+  new Promise<unknown>((resolve, reject) => {
+    const open = indexedDB.open('tinacms-auth', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('keys');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const request = open.result
+        .transaction('keys', 'readonly')
+        .objectStore('keys')
+        .get(id);
+      request.onsuccess = () => resolve(request.result);
+    };
+  });
+
+const STAGING_ID = `${CLIENT_ID}:pending`;
+
 const p256 = (extractable: boolean) =>
   crypto.subtle.generateKey(
     { name: 'ECDSA', namedCurve: 'P-256' },
@@ -1887,5 +1909,134 @@ describe('stored entries the provider cannot use', () => {
     expect(token.access_token).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
     expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe(entry);
+  });
+
+  it('lets this project sign in over a bound entry that names no project', async () => {
+    vi.stubGlobal('indexedDB', fakeIndexedDB());
+    localStorage.setItem(
+      AUTH_TOKEN_KEY,
+      JSON.stringify({ refresh_token: 'tcr1.bound-0', sid: 'sid-a' })
+    );
+    const { fetchMock, signIn } = prepareSignIn();
+    fetchMock.mockResolvedValueOnce(boundAnswer());
+
+    signIn();
+
+    await vi.waitFor(() => expect(window.location.reload).toHaveBeenCalled());
+    expect(readStorage()).toMatchObject({
+      refresh_token: 'tcr1.signed-in',
+      client_id: CLIENT_ID,
+    });
+  });
+});
+
+describe('the sign-in key waits in a staging record', () => {
+  let idb: ReturnType<typeof fakeIndexedDB>;
+
+  beforeEach(() => {
+    idb = fakeIndexedDB();
+    vi.stubGlobal('indexedDB', idb);
+  });
+
+  const plainAnswer = () =>
+    answer({
+      status: 200,
+      body: { access_token: 'access', refresh_token: 'raw-refresh' },
+    });
+
+  it('signs in with plain tokens, every time, when the store takes no writes', async () => {
+    idb.failPuts = true;
+    const { fetchMock, signIn } = prepareSignIn();
+    fetchMock.mockResolvedValue(plainAnswer());
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      localStorage.removeItem(AUTH_TOKEN_KEY);
+      localStorage.setItem(
+        PKCE_STORAGE_KEY,
+        JSON.stringify({
+          code_verifier: 'verifier',
+          state: 'state',
+          client_id: CLIENT_ID,
+          identity_api_url: IDENTITY,
+        })
+      );
+      vi.mocked(window.location.reload).mockClear();
+      const { unmount } = signIn();
+
+      await vi.waitFor(() => expect(window.location.reload).toHaveBeenCalled());
+      unmount();
+      expect(sentParams(fetchMock.mock.calls[attempt][1]).has('dpop')).toBe(
+        false
+      );
+      expect(readStorage()).toEqual({
+        access_token: 'access',
+        refresh_token: 'raw-refresh',
+      });
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves no staging record after a bound sign-in', async () => {
+    const { fetchMock, signIn } = prepareSignIn();
+    fetchMock.mockResolvedValueOnce(boundAnswer());
+
+    signIn();
+
+    await vi.waitFor(() => expect(window.location.reload).toHaveBeenCalled());
+    expect(await readKeyRecord(STAGING_ID)).toBeUndefined();
+    expect(await loadKeyPair(CLIENT_ID, false)).not.toBeNull();
+  });
+
+  it('leaves no staging record and the key untouched after a failed exchange', async () => {
+    const existing = await loadKeyPair(CLIENT_ID, true);
+    const { fetchMock, signIn } = prepareSignIn();
+    fetchMock.mockResolvedValueOnce(
+      answer({ status: 403, body: { message: 'no access' } })
+    );
+
+    const { result } = signIn();
+
+    await vi.waitFor(() => expect(result.current.status).toBe('failed'));
+    expect(sentParams(fetchMock.mock.calls[0][1]).get('dpop')).toBeTruthy();
+    expect(await readKeyRecord(STAGING_ID)).toBeUndefined();
+    expect(await loadKeyPair(CLIENT_ID, false)).toBe(existing);
+  });
+
+  it('leaves no staging record when identity answers with plain tokens', async () => {
+    const { fetchMock, signIn } = prepareSignIn();
+    fetchMock.mockResolvedValueOnce(plainAnswer());
+
+    signIn();
+
+    await vi.waitFor(() => expect(window.location.reload).toHaveBeenCalled());
+    expect(await readKeyRecord(STAGING_ID)).toBeUndefined();
+    expect(await loadKeyPair(CLIENT_ID, false)).toBeNull();
+  });
+
+  it('puts the previous key back when the session cannot be written', async () => {
+    const previous = await loadKeyPair(CLIENT_ID, true);
+    storeBound('tcr1.existing', 'tcn1.existing', 'sid-a');
+    const before = localStorage.getItem(AUTH_TOKEN_KEY);
+    const { fetchMock, signIn } = prepareSignIn();
+    fetchMock.mockResolvedValueOnce(boundAnswer());
+    const setItem = localStorage.setItem.bind(localStorage);
+    vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      if (key === AUTH_TOKEN_KEY) {
+        throw new Error('the quota is used up');
+      }
+      setItem(key, value);
+    });
+
+    const { result } = signIn();
+
+    await vi.waitFor(() =>
+      expect(result.current).toEqual({
+        status: 'failed',
+        message: LOGIN_FAILED_MESSAGE,
+      })
+    );
+    expect(await loadKeyPair(CLIENT_ID, false)).toBe(previous);
+    expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe(before);
+    expect(window.location.reload).not.toHaveBeenCalled();
   });
 });
