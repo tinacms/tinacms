@@ -12,6 +12,59 @@ type Input = Parameters<AuthProvider['fetchWithToken']>[0];
 type Init = Parameters<AuthProvider['fetchWithToken']>[1];
 type FetchReturn = ReturnType<AuthProvider['fetchWithToken']>;
 
+const REFRESH_EARLY_SECONDS = 120;
+const STILL_VALID_MARGIN_SECONDS = 10;
+const FIRST_ATTEMPT_TIMEOUT_MS = 11_000;
+const RETRY_SENT_WITHIN_MS = 15_000;
+const REFRESH_DEADLINE_MS = 25_000;
+const MIN_RETRY_TIMEOUT_MS = 10_000;
+const MAX_RETRY_AFTER_SECONDS = 5;
+const COOL_DOWN_BASE_SECONDS = 2;
+const MAX_COOL_DOWN_SECONDS = 30;
+
+const LOGGED_OUT_TOKENS: TokenObject = {
+  access_token: null,
+  id_token: null,
+  refresh_token: null,
+};
+
+// Matched by name (see getUser and TinaCloudProvider), so it stays unexported.
+class TokenRefreshUnavailableError extends Error {
+  constructor(cause: unknown) {
+    super(
+      'Unable to refresh auth tokens: TinaCloud is temporarily unavailable',
+      {
+        cause,
+      }
+    );
+    this.name = 'TokenRefreshUnavailableError';
+  }
+}
+
+type RefreshAttempt =
+  | { kind: 'ok'; tokens: TokenObject }
+  | { kind: 'refused'; error: Error }
+  | { kind: 'transient'; error: unknown; retryAfterSeconds: number | null };
+
+type RefreshFlight = {
+  refreshToken: string;
+  result: Promise<TokenObject>;
+  // resolves when the first attempt was transient, so callers holding a
+  // still-valid access token can carry on while the retry runs
+  degraded: Promise<void>;
+};
+
+const sleep = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+const parseRetryAfter = (res: Response): number | null => {
+  const value = res.headers?.get?.('Retry-After');
+  if (!value || !/^\d+$/.test(value.trim())) {
+    return null;
+  }
+  return Number(value.trim());
+};
+
 export abstract class AbstractAuthProvider implements AuthProvider {
   /**
    * Turns a tokened 401 into the auth wall re-arming. The Client assigns this
@@ -92,6 +145,12 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
   hasWarnedNoSession = false;
   setToken: (_token: TokenObject | null) => void;
   getToken: () => Promise<TokenObject>;
+  private readStoredToken: () => TokenObject | null = () => null;
+  private refreshInFlight?: RefreshFlight;
+  private refusedRefreshToken?: string;
+  private refreshNotBefore = 0;
+  private consecutiveTransientFailures = 0;
+  private lastTransientError?: unknown;
 
   constructor({
     clientId,
@@ -129,6 +188,8 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
         this.setToken = function (token) {
           localStorage.setItem(AUTH_TOKEN_KEY, JSON.stringify(token, null, 2));
         };
+        this.readStoredToken = () =>
+          JSON.parse(localStorage.getItem(AUTH_TOKEN_KEY) || null);
         break;
       case 'MEMORY':
         this.getToken = async () => {
@@ -145,6 +206,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
         this.setToken = (token: TokenObject) => {
           this.token = token;
         };
+        this.readStoredToken = () => this.token ?? null;
         break;
       case 'CUSTOM':
         if (!options.getTokenFn) {
@@ -205,7 +267,11 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
       }
       return val;
     } catch (e) {
-      if (e instanceof TypeError || isErrorNamed(e, 'AbortError')) {
+      if (
+        e instanceof TypeError ||
+        isErrorNamed(e, 'AbortError') ||
+        isErrorNamed(e, 'TokenRefreshUnavailableError')
+      ) {
         // fetch network failures surface as TypeError: not an auth answer
         throw e;
       }
@@ -218,49 +284,212 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
   }
 
   async getRefreshedToken(tokens: TokenObject): Promise<TokenObject> {
+    return this.refreshIfNeeded(tokens, true);
+  }
+
+  private async refreshIfNeeded(
+    tokens: TokenObject,
+    rereadOnRefusal: boolean
+  ): Promise<TokenObject> {
     const { access_token, id_token, refresh_token } = tokens;
     if (!access_token) {
       throw new Error('Unable to refresh auth tokens: missing access_token');
     }
     const { exp } = this.parseJwt(access_token);
+    const nowSeconds = Date.now() / 1000;
 
-    // if the token is going to expire within the next two minutes, refresh it now
-    if (Date.now() / 1000 >= exp - 120) {
-      const url = `${this.identityApiUrl}/oauth/token`;
-
-      const params = new URLSearchParams();
-      params.set('grant_type', 'refresh_token');
-      params.set('refresh_token', refresh_token);
-      params.set('client_id', this.clientId);
-
-      try {
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/x-www-form-urlencoded',
-          },
-          body: params.toString(),
-        });
-        const val = await res.json();
-        if (res.status !== 200) {
-          throw new Error(
-            `Unable to refresh auth tokens. Status: ${res.status} - Body: ${JSON.stringify(val)}`
-          );
-        }
-        const newToken = {
-          access_token: val.access_token,
-          id_token: val.id_token,
-          refresh_token: val.refresh_token ?? refresh_token,
-        };
-        this.setToken(newToken);
-        return newToken;
-      } catch (e) {
-        console.error(e);
-        throw new Error('Unable to refresh auth tokens', { cause: e });
-      }
+    if (nowSeconds < exp - REFRESH_EARLY_SECONDS) {
+      return { access_token, id_token, refresh_token };
     }
 
-    return { access_token, id_token, refresh_token };
+    if (refresh_token && refresh_token === this.refusedRefreshToken) {
+      throw new Error('Unable to refresh auth tokens', {
+        cause: new Error('The refresh token was already refused'),
+      });
+    }
+
+    const current = { access_token, id_token, refresh_token };
+    const stillValid = nowSeconds < exp - STILL_VALID_MARGIN_SECONDS;
+
+    let flight = this.refreshInFlight;
+    if (flight?.refreshToken !== refresh_token) {
+      if (Date.now() < this.refreshNotBefore) {
+        if (stillValid) {
+          return current;
+        }
+        throw new TokenRefreshUnavailableError(this.lastTransientError);
+      }
+      flight = this.startRefresh(current, rereadOnRefusal);
+    }
+
+    if (stillValid) {
+      return Promise.race([flight.result, flight.degraded.then(() => current)]);
+    }
+    return flight.result;
+  }
+
+  private startRefresh(
+    sent: TokenObject,
+    rereadOnRefusal: boolean
+  ): RefreshFlight {
+    let markDegraded: () => void = () => {};
+    const degraded = new Promise<void>((resolve) => {
+      markDegraded = resolve;
+    });
+    const result = this.runRefresh(sent, rereadOnRefusal, () =>
+      markDegraded()
+    ).finally(() => {
+      if (this.refreshInFlight?.result === result) {
+        this.refreshInFlight = undefined;
+      }
+    });
+    const flight = { refreshToken: sent.refresh_token, degraded, result };
+    this.refreshInFlight = flight;
+    return flight;
+  }
+
+  private async runRefresh(
+    sent: TokenObject,
+    rereadOnRefusal: boolean,
+    onDegraded: () => void
+  ): Promise<TokenObject> {
+    const firstSentAt = Date.now();
+    let attempt = await this.requestRefresh(
+      sent.refresh_token,
+      FIRST_ATTEMPT_TIMEOUT_MS
+    );
+
+    if (attempt.kind === 'transient') {
+      onDegraded();
+      const retryAfterMs =
+        Math.min(attempt.retryAfterSeconds ?? 1, MAX_RETRY_AFTER_SECONDS) *
+        1000;
+      const untilRetryMark = firstSentAt + RETRY_SENT_WITHIN_MS - Date.now();
+      await sleep(Math.max(0, Math.min(retryAfterMs, untilRetryMark)));
+      attempt = await this.requestRefresh(
+        sent.refresh_token,
+        Math.max(
+          MIN_RETRY_TIMEOUT_MS,
+          firstSentAt + REFRESH_DEADLINE_MS - Date.now()
+        )
+      );
+    }
+
+    if (attempt.kind === 'transient') {
+      this.consecutiveTransientFailures += 1;
+      this.lastTransientError = attempt.error;
+      const coolDownSeconds =
+        attempt.retryAfterSeconds ??
+        COOL_DOWN_BASE_SECONDS * 2 ** (this.consecutiveTransientFailures - 1);
+      this.refreshNotBefore =
+        Date.now() + Math.min(coolDownSeconds, MAX_COOL_DOWN_SECONDS) * 1000;
+      const error = new TokenRefreshUnavailableError(attempt.error);
+      console.error(error);
+      throw error;
+    }
+
+    if (attempt.kind === 'refused') {
+      const stored = this.readStoredToken();
+      if (
+        rereadOnRefusal &&
+        stored?.access_token &&
+        stored.refresh_token &&
+        stored.refresh_token !== sent.refresh_token
+      ) {
+        return this.refreshIfNeeded(stored, false);
+      }
+      this.refusedRefreshToken = sent.refresh_token;
+      console.error(attempt.error);
+      throw new Error('Unable to refresh auth tokens', {
+        cause: attempt.error,
+      });
+    }
+
+    this.consecutiveTransientFailures = 0;
+    this.refreshNotBefore = 0;
+    this.lastTransientError = undefined;
+
+    const stored = this.readStoredToken();
+    if (!stored) {
+      return { ...LOGGED_OUT_TOKENS };
+    }
+    if (stored.refresh_token !== sent.refresh_token) {
+      return stored;
+    }
+    const newToken = {
+      ...attempt.tokens,
+      refresh_token: attempt.tokens.refresh_token || sent.refresh_token,
+    };
+    this.setToken(newToken);
+    return newToken;
+  }
+
+  private async requestRefresh(
+    refreshToken: string,
+    timeoutMs: number
+  ): Promise<RefreshAttempt> {
+    const params = new URLSearchParams();
+    params.set('grant_type', 'refresh_token');
+    params.set('refresh_token', refreshToken);
+    params.set('client_id', this.clientId);
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(`${this.identityApiUrl}/oauth/token`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: params.toString(),
+        signal: controller.signal,
+      });
+      const failure = new Error(
+        `Unable to refresh auth tokens. Status: ${res.status}`
+      );
+      if (res.status === 200) {
+        const val = await res.json();
+        if (
+          typeof val?.access_token !== 'string' ||
+          !val.access_token ||
+          val.refresh_token === ''
+        ) {
+          return {
+            kind: 'transient',
+            error: new Error(
+              'Unable to refresh auth tokens: the response carried no tokens'
+            ),
+            retryAfterSeconds: null,
+          };
+        }
+        return {
+          kind: 'ok',
+          tokens: {
+            access_token: val.access_token,
+            id_token: val.id_token,
+            refresh_token: val.refresh_token,
+          },
+        };
+      }
+      if (
+        res.status >= 400 &&
+        res.status < 500 &&
+        res.status !== 408 &&
+        res.status !== 429
+      ) {
+        return { kind: 'refused', error: failure };
+      }
+      return {
+        kind: 'transient',
+        error: failure,
+        retryAfterSeconds: parseRetryAfter(res),
+      };
+    } catch (e) {
+      // a rejected fetch, an abort, or an unreadable 200 body: no answer about the token
+      return { kind: 'transient', error: e, retryAfterSeconds: null };
+    } finally {
+      clearTimeout(timer);
+    }
   }
   parseJwt(token) {
     const base64Url = token.split('.')[1];

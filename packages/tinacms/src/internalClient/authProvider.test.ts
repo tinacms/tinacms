@@ -17,12 +17,12 @@ const freshAccessToken = makeJwt({
   client_id: 'client-id',
 });
 
-const buildProvider = () =>
+const buildProvider = (tokenStorage: 'MEMORY' | 'LOCAL_STORAGE' = 'MEMORY') =>
   new TinaCloudAuthProvider({
     clientId: 'client-id',
     identityApiUrl: 'https://identity.example.com',
     frontendUrl: 'https://app.example.com',
-    tokenStorage: 'MEMORY',
+    tokenStorage,
   });
 
 const stubFetch = (body: Record<string, unknown>) => {
@@ -268,5 +268,617 @@ describe('TinaCloudAuthProvider getUser resilience', () => {
     const user = await provider.getUser();
 
     expect(user).toBeNull();
+  });
+});
+
+const TOKEN_URL = 'https://identity.example.com/oauth/token';
+
+const jwtExpiringIn = (seconds: number) =>
+  makeJwt({
+    exp: Math.floor(Date.now() / 1000) + seconds,
+    client_id: 'client-id',
+  });
+
+type FakeAnswer = {
+  status: number;
+  body?: unknown;
+  headers?: Record<string, string>;
+  html?: string;
+};
+
+const answer = ({ status, body, headers = {}, html }: FakeAnswer) => ({
+  status,
+  headers: new Headers(headers),
+  json: vi.fn(async () => (html === undefined ? body : JSON.parse(html))),
+});
+
+const deferred = <T>() => {
+  let resolve: (value: T) => void = () => {};
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+};
+
+const refreshTokenSent = (init: RequestInit) =>
+  new URLSearchParams(String(init.body)).get('refresh_token');
+
+const tokenCalls = (fetchMock: ReturnType<typeof vi.fn>) =>
+  fetchMock.mock.calls.filter(([url]) => url === TOKEN_URL);
+
+// Models WorkOS rotation with no grace period: each refresh token works once.
+const rotatingIdentity = (firstRefreshToken: string) => {
+  const live = new Set([firstRefreshToken]);
+  let generation = 0;
+  return vi.fn(async (url: string, init: RequestInit) => {
+    if (url === TOKEN_URL) {
+      const sent = refreshTokenSent(init);
+      if (!live.delete(sent)) {
+        return answer({
+          status: 401,
+          body: { message: 'failed to refresh token' },
+        });
+      }
+      generation += 1;
+      const next = `refresh-${generation}`;
+      live.add(next);
+      return answer({
+        status: 200,
+        body: { access_token: jwtExpiringIn(300), refresh_token: next },
+      });
+    }
+    if (url.endsWith('/currentUser')) {
+      return answer({ status: 200, body: { id: 'user-1' } });
+    }
+    return answer({ status: 200, body: {} });
+  });
+};
+
+// Holds every token request open until the test answers it.
+const heldIdentity = () => {
+  const pending: { init: RequestInit; respond: (a: FakeAnswer) => void }[] = [];
+  const fetchMock = vi.fn(
+    (_url: string, init: RequestInit) =>
+      new Promise((resolve) => {
+        pending.push({ init, respond: (a) => resolve(answer(a)) });
+      })
+  );
+  return { fetchMock, pending };
+};
+
+// Never answers; rejects with an AbortError when the request is aborted.
+const hangUntilAborted = (_url: string, init: RequestInit) =>
+  new Promise((_resolve, reject) => {
+    init.signal?.addEventListener('abort', () =>
+      reject(new DOMException('The operation was aborted.', 'AbortError'))
+    );
+  });
+
+const seedTokens = (
+  provider: TinaCloudAuthProvider,
+  accessToken: string,
+  refreshToken = 'refresh-0'
+) => {
+  provider.setToken({
+    access_token: accessToken,
+    id_token: undefined,
+    refresh_token: refreshToken,
+  });
+};
+
+const readLocalStorage = () =>
+  JSON.parse(localStorage.getItem('tinacms-auth') || 'null');
+
+const settle = <T>(promise: Promise<T>) =>
+  promise.then(
+    (value) => ({ ok: true as const, value }),
+    (error) => ({ ok: false as const, error })
+  );
+
+describe('TinaCloudAuthProvider shared refresh', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    localStorage.clear();
+  });
+
+  it.each(['MEMORY', 'LOCAL_STORAGE'] as const)(
+    'refreshes once when two callers need a refresh at the same time (%s)',
+    async (storage) => {
+      const provider = buildProvider(storage);
+      seedTokens(provider, jwtExpiringIn(60));
+      const fetchMock = rotatingIdentity('refresh-0');
+      vi.stubGlobal('fetch', fetchMock);
+
+      const [first, second] = await Promise.all([
+        provider.getToken(),
+        provider.getToken(),
+      ]);
+
+      expect(tokenCalls(fetchMock)).toHaveLength(1);
+      expect(first).toEqual(second);
+      expect(first.refresh_token).toBe('refresh-1');
+      const stored = storage === 'MEMORY' ? provider.token : readLocalStorage();
+      expect(stored.refresh_token).toBe('refresh-1');
+    }
+  );
+
+  it('signs nobody out when the session check, a tokened fetch and getToken race', async () => {
+    const provider = buildProvider('LOCAL_STORAGE');
+    seedTokens(provider, jwtExpiringIn(60));
+    const fetchMock = rotatingIdentity('refresh-0');
+    vi.stubGlobal('fetch', fetchMock);
+
+    const [user, res, token] = await Promise.all([
+      provider.getUser(),
+      provider.fetchWithToken('https://content.example.com/x', {}),
+      provider.getToken(),
+    ]);
+
+    expect(user).toEqual({ id: 'user-1' });
+    expect(res.status).toBe(200);
+    expect(token.refresh_token).toBe('refresh-1');
+    expect(tokenCalls(fetchMock)).toHaveLength(1);
+    expect(readLocalStorage().refresh_token).toBe('refresh-1');
+  });
+
+  it('rejects every waiter when the shared refresh is refused and frees the slot', async () => {
+    const provider = buildProvider('LOCAL_STORAGE');
+    seedTokens(provider, jwtExpiringIn(60));
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(answer({ status: 401, body: {} }))
+      .mockResolvedValueOnce(
+        answer({
+          status: 200,
+          body: { access_token: jwtExpiringIn(300), refresh_token: 'r-new' },
+        })
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const results = await Promise.all([
+      settle(provider.getToken()),
+      settle(provider.getToken()),
+    ]);
+
+    expect(results.map((r) => r.ok)).toEqual([false, false]);
+    for (const r of results) {
+      if (!r.ok) {
+        expect(r.error.message).toBe('Unable to refresh auth tokens');
+      }
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    seedTokens(provider, jwtExpiringIn(60), 'refresh-other');
+    const token = await provider.getToken();
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(refreshTokenSent(fetchMock.mock.calls[1][1])).toBe('refresh-other');
+    expect(token.refresh_token).toBe('r-new');
+  });
+
+  it('does not refresh again for a call that arrives after the refresh settled', async () => {
+    const provider = buildProvider('LOCAL_STORAGE');
+    seedTokens(provider, jwtExpiringIn(60));
+    const fetchMock = rotatingIdentity('refresh-0');
+    vi.stubGlobal('fetch', fetchMock);
+
+    const first = await provider.getToken();
+    const second = await provider.getToken();
+
+    expect(tokenCalls(fetchMock)).toHaveLength(1);
+    expect(second).toEqual(first);
+  });
+
+  it('uses the tokens another tab stored when its own refresh is refused', async () => {
+    const tabA = buildProvider('LOCAL_STORAGE');
+    const tabB = buildProvider('LOCAL_STORAGE');
+    seedTokens(tabA, jwtExpiringIn(60));
+    const { fetchMock, pending } = heldIdentity();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const a = tabA.getToken();
+    const b = settle(tabB.getToken());
+    await vi.waitFor(() => expect(pending).toHaveLength(2));
+    expect(pending.map((p) => refreshTokenSent(p.init))).toEqual([
+      'refresh-0',
+      'refresh-0',
+    ]);
+
+    const rotated = jwtExpiringIn(300);
+    pending[0].respond({
+      status: 200,
+      body: { access_token: rotated, refresh_token: 'refresh-1' },
+    });
+    await a;
+    pending[1].respond({ status: 401, body: {} });
+    const result = await b;
+
+    expect(result).toEqual({
+      ok: true,
+      value: expect.objectContaining({
+        access_token: rotated,
+        refresh_token: 'refresh-1',
+      }),
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(readLocalStorage().refresh_token).toBe('refresh-1');
+  });
+
+  it('throws and leaves storage alone when a refresh is refused and storage is unchanged', async () => {
+    const provider = buildProvider('LOCAL_STORAGE');
+    seedTokens(provider, jwtExpiringIn(60));
+    const before = localStorage.getItem('tinacms-auth');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(answer({ status: 401, body: {} }))
+    );
+
+    await expect(provider.getToken()).rejects.toThrow(
+      'Unable to refresh auth tokens'
+    );
+    expect(localStorage.getItem('tinacms-auth')).toBe(before);
+  });
+
+  it('does not send a refused refresh token again', async () => {
+    const provider = buildProvider('LOCAL_STORAGE');
+    seedTokens(provider, jwtExpiringIn(60));
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(answer({ status: 400, body: {} }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(provider.getToken()).rejects.toThrow(
+      'Unable to refresh auth tokens'
+    );
+    await expect(provider.getToken()).rejects.toThrow(
+      'Unable to refresh auth tokens'
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the user logged out when logout runs during a refresh', async () => {
+    const provider = buildProvider('LOCAL_STORAGE');
+    seedTokens(provider, jwtExpiringIn(60));
+    const { fetchMock, pending } = heldIdentity();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = provider.getToken();
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+    await provider.logout();
+    pending[0].respond({
+      status: 200,
+      body: { access_token: jwtExpiringIn(300), refresh_token: 'refresh-1' },
+    });
+
+    expect((await result).access_token).toBeNull();
+    expect(readLocalStorage()).toBeNull();
+  });
+
+  it('does not overwrite tokens stored by another sign-in during a refresh', async () => {
+    const provider = buildProvider('LOCAL_STORAGE');
+    seedTokens(provider, jwtExpiringIn(60));
+    const { fetchMock, pending } = heldIdentity();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = provider.getToken();
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+    const otherAccount = {
+      access_token: jwtExpiringIn(300),
+      id_token: null,
+      refresh_token: 'other-account',
+    };
+    provider.setToken(otherAccount);
+    pending[0].respond({
+      status: 200,
+      body: { access_token: jwtExpiringIn(300), refresh_token: 'refresh-1' },
+    });
+
+    expect(await result).toEqual(otherAccount);
+    expect(readLocalStorage()).toEqual(otherAccount);
+  });
+});
+
+describe('TinaCloudAuthProvider transient refresh failures', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    localStorage.clear();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    localStorage.clear();
+  });
+
+  const rotated = () => ({
+    status: 200,
+    body: { access_token: jwtExpiringIn(300), refresh_token: 'refresh-1' },
+  });
+
+  it('retries a 503 once with the same refresh token', async () => {
+    const provider = buildProvider('LOCAL_STORAGE');
+    seedTokens(provider, jwtExpiringIn(-30));
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(answer({ status: 503, body: {} }))
+      .mockResolvedValueOnce(answer(rotated()));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = provider.getToken();
+    await vi.advanceTimersByTimeAsync(1000);
+    const token = await result;
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(
+      fetchMock.mock.calls.map(([, init]) => refreshTokenSent(init))
+    ).toEqual(['refresh-0', 'refresh-0']);
+    expect(token.refresh_token).toBe('refresh-1');
+    expect(readLocalStorage().refresh_token).toBe('refresh-1');
+  });
+
+  it('returns the still-valid access token when the refresh is temporarily unavailable', async () => {
+    const provider = buildProvider('LOCAL_STORAGE');
+    const current = jwtExpiringIn(60);
+    seedTokens(provider, current);
+    const { fetchMock, pending } = heldIdentity();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = provider.getToken();
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+    pending[0].respond({ status: 503, body: {} });
+
+    expect((await result).access_token).toBe(current);
+    expect(readLocalStorage().refresh_token).toBe('refresh-0');
+
+    // a caller arriving while the retry is pending does not wait for it
+    expect((await provider.getToken()).access_token).toBe(current);
+
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(pending).toHaveLength(2);
+    expect(refreshTokenSent(pending[1].init)).toBe('refresh-0');
+    pending[1].respond(rotated());
+    await vi.waitFor(() =>
+      expect(readLocalStorage().refresh_token).toBe('refresh-1')
+    );
+  });
+
+  it.each([
+    ['a persistent 503', () => answer({ status: 503, body: {} })],
+    ['a persistent 429', () => answer({ status: 429, body: {} })],
+    [
+      'a rejected fetch',
+      () => Promise.reject(new TypeError('Failed to fetch')),
+    ],
+  ])(
+    'throws TokenRefreshUnavailableError after a second transient failure with an expired token (%s)',
+    async (_label, respond) => {
+      const provider = buildProvider('LOCAL_STORAGE');
+      seedTokens(provider, jwtExpiringIn(-30));
+      const before = localStorage.getItem('tinacms-auth');
+      const fetchMock = vi.fn(async () => respond());
+      vi.stubGlobal('fetch', fetchMock);
+
+      const result = settle(provider.getToken());
+      await vi.advanceTimersByTimeAsync(1000);
+      const outcome = await result;
+
+      expect(outcome.ok).toBe(false);
+      if (!outcome.ok) {
+        expect(outcome.error.name).toBe('TokenRefreshUnavailableError');
+        expect(outcome.error.message).toMatch(/^Unable to refresh auth tokens/);
+        expect(outcome.error.cause).toBeDefined();
+      }
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(localStorage.getItem('tinacms-auth')).toBe(before);
+    }
+  );
+
+  it('throws TokenRefreshUnavailableError after two aborted attempts with an expired token', async () => {
+    const provider = buildProvider('LOCAL_STORAGE');
+    seedTokens(provider, jwtExpiringIn(-30));
+    const fetchMock = vi.fn(hangUntilAborted);
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = settle(provider.getToken());
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(13_000);
+    const outcome = await result;
+
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) {
+      expect(outcome.error.name).toBe('TokenRefreshUnavailableError');
+      expect(outcome.error.cause.name).toBe('AbortError');
+    }
+  });
+
+  it('sends the retry within 15 seconds and finishes within 25', async () => {
+    const provider = buildProvider('LOCAL_STORAGE');
+    seedTokens(provider, jwtExpiringIn(-30));
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) =>
+            setTimeout(
+              () =>
+                resolve(
+                  answer({
+                    status: 503,
+                    body: {},
+                    headers: { 'Retry-After': '5' },
+                  })
+                ),
+              10_500
+            )
+          )
+      )
+      .mockImplementation(hangUntilAborted);
+    vi.stubGlobal('fetch', fetchMock);
+
+    let settledAt: number | undefined;
+    const start = Date.now();
+    const result = settle(provider.getToken()).then((outcome) => {
+      settledAt = Date.now() - start;
+      return outcome;
+    });
+
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(10_000);
+    const outcome = await result;
+
+    expect(outcome.ok).toBe(false);
+    expect(settledAt).toBeLessThanOrEqual(25_000);
+  });
+
+  it('waits one second when Retry-After is missing', async () => {
+    const provider = buildProvider('LOCAL_STORAGE');
+    seedTokens(provider, jwtExpiringIn(-30));
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(answer({ status: 503, body: {} }))
+      .mockResolvedValueOnce(answer(rotated()));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = provider.getToken();
+    await vi.advanceTimersByTimeAsync(999);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await result;
+  });
+
+  it('caps Retry-After at five seconds', async () => {
+    const provider = buildProvider('LOCAL_STORAGE');
+    seedTokens(provider, jwtExpiringIn(-30));
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        answer({ status: 503, body: {}, headers: { 'Retry-After': '120' } })
+      )
+      .mockResolvedValueOnce(answer(rotated()));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = provider.getToken();
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await result;
+  });
+
+  it('holds further refreshes during the cool-down', async () => {
+    const provider = buildProvider('LOCAL_STORAGE');
+    seedTokens(provider, jwtExpiringIn(-30));
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(answer({ status: 503, body: {} }))
+      .mockResolvedValueOnce(answer({ status: 503, body: {} }))
+      .mockResolvedValueOnce(answer(rotated()));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const first = settle(provider.getToken());
+    await vi.advanceTimersByTimeAsync(1000);
+    expect((await first).ok).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    await expect(provider.getToken()).rejects.toMatchObject({
+      name: 'TokenRefreshUnavailableError',
+    });
+    await vi.advanceTimersByTimeAsync(1999);
+    await expect(provider.getToken()).rejects.toMatchObject({
+      name: 'TokenRefreshUnavailableError',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    await vi.advanceTimersByTimeAsync(1);
+    const token = await provider.getToken();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(token.refresh_token).toBe('refresh-1');
+  });
+
+  it('returns the current tokens during the cool-down while the access token is still valid', async () => {
+    const provider = buildProvider('LOCAL_STORAGE');
+    const current = jwtExpiringIn(90);
+    seedTokens(provider, current);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(answer({ status: 503, body: {} }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect((await provider.getToken()).access_token).toBe(current);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    expect((await provider.getToken()).access_token).toBe(current);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('treats an HTML 502 as transient, not a parse error', async () => {
+    const provider = buildProvider('LOCAL_STORAGE');
+    seedTokens(provider, jwtExpiringIn(-30));
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        answer({ status: 502, html: '<html>Bad Gateway</html>' })
+      )
+      .mockResolvedValueOnce(answer(rotated()));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = provider.getToken();
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect((await result).refresh_token).toBe('refresh-1');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not store a 200 without an access token', async () => {
+    const provider = buildProvider('LOCAL_STORAGE');
+    seedTokens(provider, jwtExpiringIn(-30));
+    const before = localStorage.getItem('tinacms-auth');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(answer({ status: 200, body: {} }))
+    );
+
+    const result = settle(provider.getToken());
+    await vi.advanceTimersByTimeAsync(1000);
+    const outcome = await result;
+
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) {
+      expect(outcome.error.name).toBe('TokenRefreshUnavailableError');
+    }
+    expect(localStorage.getItem('tinacms-auth')).toBe(before);
+  });
+
+  it('getUser rejects instead of reporting logged out when the refresh is unavailable', async () => {
+    const provider = buildProvider('LOCAL_STORAGE');
+    seedTokens(provider, jwtExpiringIn(-30));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(answer({ status: 503, body: {} }))
+    );
+
+    const result = settle(provider.getUser());
+    await vi.advanceTimersByTimeAsync(1000);
+    const outcome = await result;
+
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) {
+      expect(outcome.error.name).toBe('TokenRefreshUnavailableError');
+    }
   });
 });

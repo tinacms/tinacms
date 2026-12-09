@@ -1,0 +1,90 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { TinaCMS } from '@tinacms/toolkit';
+import React from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TinaCloudProvider } from './TinaCloudProvider';
+
+const unavailable = () => {
+  const error = new Error('Unable to refresh auth tokens');
+  error.name = 'TokenRefreshUnavailableError';
+  return error;
+};
+
+const renderWithBootFailure = (bootError: Error) => {
+  const authProvider = {
+    getLoginStrategy: () => 'Redirect',
+    getLoginScreen: () => null,
+    getSessionProvider:
+      () =>
+      ({ children }: { children: React.ReactNode }) => <>{children}</>,
+    isAuthenticated: vi
+      .fn()
+      .mockRejectedValueOnce(bootError)
+      .mockResolvedValue(true),
+    isAuthorized: vi.fn().mockResolvedValue(true),
+    getUser: vi.fn().mockResolvedValue({ id: 'user-1' }),
+    getToken: vi.fn().mockResolvedValue({ access_token: null }),
+    logout: vi.fn().mockResolvedValue(undefined),
+  };
+  const client = {
+    authProvider,
+    isLocalMode: false,
+    schema: { config: { config: {} } },
+    setBranch: vi.fn(),
+  };
+  const cms = new TinaCMS({ enabled: false });
+  cms.registerApi('tina', client);
+
+  render(
+    <TinaCloudProvider
+      cms={cms}
+      schema={{ config: {} } as any}
+      staticMedia={[] as any}
+      clientId='client-id'
+    >
+      <p>editor content</p>
+    </TinaCloudProvider>
+  );
+  return authProvider;
+};
+
+describe('TinaCloudProvider boot error modal', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    localStorage.clear();
+  });
+
+  it('re-runs the session check without logging out on Retry after a transient failure', async () => {
+    const authProvider = renderWithBootFailure(unavailable());
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+
+    expect(await screen.findByText('editor content')).toBeTruthy();
+    expect(authProvider.isAuthenticated).toHaveBeenCalledTimes(2);
+    expect(authProvider.logout).not.toHaveBeenCalled();
+  });
+
+  it('logs out on Sign in again after a transient failure', async () => {
+    const authProvider = renderWithBootFailure(unavailable());
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Sign in again' })
+    );
+
+    await waitFor(() => expect(authProvider.logout).toHaveBeenCalledTimes(1));
+  });
+
+  it('keeps the single logout Retry for other errors', async () => {
+    const authProvider = renderWithBootFailure(new Error('boom'));
+
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    expect(screen.queryByRole('button', { name: 'Sign in again' })).toBeNull();
+    fireEvent.click(retry);
+
+    await waitFor(() => expect(authProvider.logout).toHaveBeenCalledTimes(1));
+  });
+});
