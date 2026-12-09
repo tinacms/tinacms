@@ -13,7 +13,10 @@ import {
   loadKeyPair,
 } from './boundKey';
 import { TinaCloudProvider } from './TinaCloudProvider';
-import { useTinaAuthRedirect } from './useTinaAuthRedirect';
+import {
+  LOGIN_FAILED_MESSAGE,
+  useTinaAuthRedirect,
+} from './useTinaAuthRedirect';
 
 // happy-dom has no IndexedDB: a minimal stand-in covering what boundKey uses.
 // `failOpens` / `abortTransactions` make that many next opens or
@@ -145,7 +148,12 @@ const storeBound = (
 ) =>
   localStorage.setItem(
     AUTH_TOKEN_KEY,
-    JSON.stringify({ refresh_token: refreshToken, dpop_nonce: nonce, sid })
+    JSON.stringify({
+      refresh_token: refreshToken,
+      dpop_nonce: nonce,
+      sid,
+      client_id: CLIENT_ID,
+    })
   );
 
 const SID_PATTERN = /^[A-Za-z0-9_-]{22}$/;
@@ -394,6 +402,8 @@ describe('sign-in code exchange with a bound token', () => {
       refresh_token: 'raw-refresh',
       bind_checked_at: expect.any(Number),
     });
+    // a sign-in that does not end with a bound token keeps no key
+    expect(await loadKeyPair(CLIENT_ID, false)).toBeNull();
   });
 
   it('signs in without a proof when identity cannot accept the proof', async () => {
@@ -602,7 +612,7 @@ describe('TinaCloudAuthProvider with a bound token', () => {
     });
   });
 
-  it('keeps working with a stored entry that has no sid', async () => {
+  it('gives a stored entry without a sid one when it next writes it', async () => {
     await loadKeyPair(CLIENT_ID, true);
     storeBound('tcr1.bound-0');
     const fetchMock = boundIdentity('tcr1.bound-0');
@@ -617,6 +627,7 @@ describe('TinaCloudAuthProvider with a bound token', () => {
     expect(readStorage()).toEqual({
       refresh_token: 'tcr1.bound-1',
       dpop_nonce: 'tcn1.nonce-1',
+      sid: expect.stringMatching(SID_PATTERN),
       client_id: CLIENT_ID,
     });
   });
@@ -704,17 +715,12 @@ describe('TinaCloudAuthProvider with a bound token', () => {
     expect(screen.queryByRole('button', { name: 'Log in' })).toBeNull();
     expect(tokenCalls(fetchMock)).toHaveLength(1);
     expect(proofNonce(tokenCalls(fetchMock)[0][1])).toBe('tcn1.from-sign-in');
-    expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe(
-      JSON.stringify(
-        {
-          refresh_token: 'tcr1.bound-1',
-          dpop_nonce: 'tcn1.nonce-1',
-          client_id: CLIENT_ID,
-        },
-        null,
-        2
-      )
-    );
+    expect(readStorage()).toEqual({
+      refresh_token: 'tcr1.bound-1',
+      dpop_nonce: 'tcn1.nonce-1',
+      sid: expect.stringMatching(SID_PATTERN),
+      client_id: CLIENT_ID,
+    });
     expect(window.location.href).toBe(href);
     expect(
       fetchMock.mock.calls.some(([url]) => url.includes('/v2/auth/'))
@@ -755,6 +761,7 @@ describe('TinaCloudAuthProvider with a bound token', () => {
     expect(readStorage()).toEqual({
       refresh_token: 'tcr1.bound-2',
       dpop_nonce: 'tcn1.nonce-2',
+      sid: expect.stringMatching(SID_PATTERN),
       client_id: CLIENT_ID,
     });
   });
@@ -791,6 +798,7 @@ describe('TinaCloudAuthProvider with a bound token', () => {
     expect(readStorage()).toEqual({
       refresh_token: 'tcr1.bound-1',
       dpop_nonce: 'tcn1.next',
+      sid: expect.stringMatching(SID_PATTERN),
       client_id: CLIENT_ID,
     });
     expect(console.error).not.toHaveBeenCalled();
@@ -1242,6 +1250,7 @@ describe('signing key that someone else put in the store', () => {
   it('replaces a key already in the store at sign-in and signs with the new one', async () => {
     const planted = await p256(false);
     await plantKeyRecord(planted);
+    const sign = vi.spyOn(crypto.subtle, 'sign');
     const { fetchMock, signIn } = prepareSignIn();
     fetchMock.mockResolvedValueOnce(boundAnswer());
 
@@ -1250,6 +1259,9 @@ describe('signing key that someone else put in the store', () => {
     await vi.waitFor(() => expect(window.location.reload).toHaveBeenCalled());
     const jwk = sentJwk(fetchMock.mock.calls[0][1]);
     expect(jwk.x).not.toBe(await publicX(planted));
+    expect(sign.mock.calls.some(([, key]) => key === planted.privateKey)).toBe(
+      false
+    );
     const stored = await loadKeyPair(CLIENT_ID, false);
     expect(stored).not.toBe(planted);
     expect(jwk.x).toBe(await publicX(stored));
@@ -1343,6 +1355,7 @@ describe('stored entry that was changed or damaged', () => {
         refresh_token: 'tcr1.bound-0',
         dpop_nonce: 'tcn1.stored',
         sid: 42,
+        client_id: CLIENT_ID,
       })
     );
     const fetchMock = boundIdentity('tcr1.bound-0');
@@ -1384,7 +1397,11 @@ describe('stored entry that was changed or damaged', () => {
   it('ignores a stored nonce that is not a string and keeps the session', async () => {
     localStorage.setItem(
       AUTH_TOKEN_KEY,
-      JSON.stringify({ refresh_token: 'tcr1.bound-0', dpop_nonce: { n: 1 } })
+      JSON.stringify({
+        refresh_token: 'tcr1.bound-0',
+        dpop_nonce: { n: 1 },
+        client_id: CLIENT_ID,
+      })
     );
     const fetchMock = boundIdentity('tcr1.bound-0');
     vi.stubGlobal('fetch', fetchMock);
@@ -1632,5 +1649,243 @@ describe('identity URL with a trailing slash', () => {
       sentParams(fetchMock.mock.calls[0][1]).get('dpop')
     );
     expect(proof.payload.htu).toBe(TOKEN_URL);
+  });
+});
+
+// A CryptoKey stand-in that reports the given properties, for keys WebCrypto
+// itself refuses to make (a private ECDSA key that may not sign).
+const lookalike = (key: CryptoKey, overrides: Record<string, unknown>) => {
+  const fake = Object.create(key);
+  for (const [name, value] of Object.entries({
+    type: key.type,
+    extractable: key.extractable,
+    algorithm: key.algorithm,
+    usages: key.usages,
+    ...overrides,
+  })) {
+    Object.defineProperty(fake, name, { value });
+  }
+  return fake as CryptoKey;
+};
+
+describe('sign-in keeps the key only once a token is bound to it', () => {
+  let idb: ReturnType<typeof fakeIndexedDB>;
+
+  beforeEach(() => {
+    idb = fakeIndexedDB();
+    vi.stubGlobal('indexedDB', idb);
+  });
+
+  it('exchanges the code once under StrictMode and keeps the key that redeemed it', async () => {
+    const { fetchMock } = prepareSignIn();
+    let redeemed = 0;
+    let redeemingJwk: { x: string; y: string } | undefined;
+    fetchMock.mockImplementation(async (_url: string, init: RequestInit) => {
+      const dpop = sentParams(init).get('dpop');
+      if (redeemed > 0) {
+        return answer({ status: 400, body: { error: 'invalid_grant' } });
+      }
+      if (!dpop || proofParts(dpop).payload.nonce !== 'tcn1.first') {
+        return answer({
+          status: 400,
+          body: { error: 'use_dpop_nonce', dpop_nonce: 'tcn1.first' },
+        });
+      }
+      redeemed += 1;
+      redeemingJwk = proofParts(dpop).header.jwk;
+      return boundAnswer();
+    });
+
+    const { result } = renderHook(
+      () =>
+        useTinaAuthRedirect(
+          { code: 'code', state: 'state', error: null },
+          true,
+          true
+        ),
+      { wrapper: React.StrictMode }
+    );
+
+    await vi.waitFor(() => expect(window.location.reload).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(redeemed).toBe(1);
+    // one flow: the nonce answer, then the redeeming request
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.current.status).not.toBe('failed');
+    const stored = await loadKeyPair(CLIENT_ID, false);
+    const storedJwk = await crypto.subtle.exportKey('jwk', stored.publicKey);
+    expect(thumbprint(storedJwk as { x: string; y: string })).toBe(
+      thumbprint(redeemingJwk)
+    );
+  });
+
+  it('leaves the stored key and session alone when the exchange fails', async () => {
+    const existing = await loadKeyPair(CLIENT_ID, true);
+    storeBound('tcr1.existing', 'tcn1.existing', 'sid-a');
+    const before = localStorage.getItem(AUTH_TOKEN_KEY);
+    const { fetchMock, signIn } = prepareSignIn();
+    fetchMock.mockResolvedValueOnce(
+      answer({ status: 403, body: { message: 'no access' } })
+    );
+
+    const { result } = signIn();
+
+    await vi.waitFor(() => expect(result.current.status).toBe('failed'));
+    expect(sentParams(fetchMock.mock.calls[0][1]).get('dpop')).toBeTruthy();
+    expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe(before);
+    expect(await loadKeyPair(CLIENT_ID, false)).toBe(existing);
+  });
+
+  it('fails the sign-in and stores nothing when the key cannot be stored', async () => {
+    const { fetchMock, signIn } = prepareSignIn();
+    fetchMock.mockImplementation(async () => {
+      idb.failOpens = 1; // the store breaks after the key was made
+      return boundAnswer();
+    });
+
+    const { result } = signIn();
+
+    await vi.waitFor(() =>
+      expect(result.current).toEqual({
+        status: 'failed',
+        message: LOGIN_FAILED_MESSAGE,
+      })
+    );
+    expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBeNull();
+    expect(window.location.reload).not.toHaveBeenCalled();
+    expect(await loadKeyPair(CLIENT_ID, false)).toBeNull();
+  });
+
+  it('signs in without a proof when the key store cannot be opened', async () => {
+    idb.failOpens = 1;
+    const { fetchMock, signIn } = prepareSignIn();
+    fetchMock.mockResolvedValueOnce(
+      answer({
+        status: 200,
+        body: { access_token: 'access', refresh_token: 'raw-refresh' },
+      })
+    );
+
+    signIn();
+
+    await vi.waitFor(() => expect(window.location.reload).toHaveBeenCalled());
+    expect(sentParams(fetchMock.mock.calls[0][1]).has('dpop')).toBe(false);
+    expect(readStorage()).toEqual({
+      access_token: 'access',
+      refresh_token: 'raw-refresh',
+    });
+  });
+
+  it('treats a stored private key that may not sign as no key', async () => {
+    const real = await p256(false);
+    await plantKeyRecord({
+      privateKey: lookalike(real.privateKey, { usages: ['verify'] }),
+      publicKey: real.publicKey,
+    });
+    expect(await loadKeyPair(CLIENT_ID, false)).toBeNull();
+    expect(await findKeyPair(CLIENT_ID)).toBe('missing');
+
+    // the same stand-in that may sign is accepted: the usage is what counts
+    await plantKeyRecord({
+      privateKey: lookalike(real.privateKey, { usages: ['sign'] }),
+      publicKey: real.publicKey,
+    });
+    expect(await findKeyPair(CLIENT_ID)).not.toBe('missing');
+  });
+});
+
+describe('TinaCloudProvider tells the sign-in whether to bind', () => {
+  beforeEach(() => {
+    vi.stubGlobal('indexedDB', fakeIndexedDB());
+    window.history.pushState({}, '', '/?code=code&state=state');
+  });
+
+  afterEach(() => {
+    window.history.pushState({}, '', '/');
+  });
+
+  const signInThrough = async (
+    tokenStorage: 'MEMORY' | 'LOCAL_STORAGE',
+    tokenAnswer: ReturnType<typeof answer>
+  ) => {
+    const { fetchMock } = prepareSignIn();
+    fetchMock.mockImplementation(async (url: string) =>
+      url === TOKEN_URL ? tokenAnswer : answer({ status: 200, body: {} })
+    );
+    renderEditor(
+      new TinaCloudAuthProvider({
+        clientId: CLIENT_ID,
+        identityApiUrl: IDENTITY,
+        frontendUrl: 'https://app.example.com',
+        tokenStorage,
+      })
+    );
+    await vi.waitFor(() => expect(window.location.reload).toHaveBeenCalled());
+    return sentParams(tokenCalls(fetchMock)[0][1]);
+  };
+
+  it('sends no proof for a provider that keeps tokens in memory', async () => {
+    const sent = await signInThrough(
+      'MEMORY',
+      answer({
+        status: 200,
+        body: { access_token: 'access', refresh_token: 'raw-refresh' },
+      })
+    );
+
+    expect(sent.get('code')).toBe('code');
+    expect(sent.has('dpop')).toBe(false);
+    expect(await loadKeyPair(CLIENT_ID, false)).toBeNull();
+  });
+
+  it('sends a proof for a provider that keeps tokens in localStorage', async () => {
+    const sent = await signInThrough('LOCAL_STORAGE', boundAnswer());
+
+    expect(sent.get('code')).toBe('code');
+    expect(sent.get('dpop')).toBeTruthy();
+    expect(readStorage().client_id).toBe(CLIENT_ID);
+  });
+});
+
+describe('stored entries the provider cannot use', () => {
+  it('refreshes an access token that is not a JWT instead of failing', async () => {
+    localStorage.setItem(
+      AUTH_TOKEN_KEY,
+      JSON.stringify({ access_token: 'abc', refresh_token: 'raw-0' })
+    );
+    const refreshed = jwtExpiringIn(3600, { gen: 'plain' });
+    const fetchMock = vi.fn(async (url: string) =>
+      url === TOKEN_URL
+        ? answer({
+            status: 200,
+            body: { access_token: refreshed, refresh_token: 'raw-1' },
+          })
+        : answer({ status: 200, body: { id: 'user-1' } })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const provider = buildProvider();
+
+    expect((await provider.getToken()).access_token).toBe(refreshed);
+    expect(await provider.getUser()).toEqual({ id: 'user-1' });
+    expect(readStorage().refresh_token).toBe('raw-1');
+  });
+
+  it('leaves a bound entry that names no project alone', async () => {
+    vi.stubGlobal('indexedDB', fakeIndexedDB());
+    await loadKeyPair(CLIENT_ID, true);
+    const entry = JSON.stringify({
+      refresh_token: 'tcr1.bound-0',
+      dpop_nonce: 'tcn1.stored',
+      sid: 'sid-a',
+    });
+    localStorage.setItem(AUTH_TOKEN_KEY, entry);
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const token = await buildProvider().getToken();
+
+    expect(token.access_token).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe(entry);
   });
 });

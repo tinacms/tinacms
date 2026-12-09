@@ -11,12 +11,16 @@ const keyStoreSupported = () =>
   typeof crypto !== 'undefined' &&
   !!crypto.subtle;
 
-/** The token endpoint, the same URL whether or not identityApiUrl ends in a slash. */
+/**
+ * The token endpoint, the same URL whether or not identityApiUrl ends in a
+ * slash. Only the token URL is built this way; other identity URLs are not.
+ */
 export const tokenEndpoint = (identityApiUrl: string) =>
   `${identityApiUrl.replace(/\/+$/, '')}/oauth/token`;
 
-// Only a non-extractable P-256 key pair made by WebCrypto may sign proofs:
-// anything else in the store counts as no key.
+// Filters junk out of the key store: only a non-extractable P-256 key pair
+// whose private key may sign is used; anything else counts as no key. This
+// does not show who made the key: one imported as non-extractable passes.
 const isUsableKeyPair = (record: unknown): record is CryptoKeyPair => {
   if (typeof CryptoKey === 'undefined' || !record) {
     return false;
@@ -30,6 +34,8 @@ const isUsableKeyPair = (record: unknown): record is CryptoKeyPair => {
     privateKey.type === 'private' &&
     publicKey.type === 'public' &&
     privateKey.extractable === false &&
+    Array.isArray(privateKey.usages) &&
+    privateKey.usages.includes('sign') &&
     algorithm?.name === 'ECDSA' &&
     algorithm.namedCurve === 'P-256'
   );
@@ -123,22 +129,43 @@ export async function findKeyPair(
 }
 
 /**
- * A new signing key for a sign-in, stored over whatever record the store held
- * for the project, so a key planted there earlier is never used to bind a new
- * session. Null when WebCrypto/IndexedDB is missing or fails.
+ * A new signing key for a sign-in, kept in memory only: it is stored with
+ * storeKeyPair once identity has bound a token to it. Null when WebCrypto or
+ * IndexedDB is missing, or when the store cannot be read, since a key that
+ * cannot be kept is no use to bind a token to.
  */
-export async function replaceKeyPair(
+export async function newSigningKey(
   clientId: string
 ): Promise<CryptoKeyPair | null> {
-  if (!keyStoreSupported()) {
+  if (!keyStoreSupported() || (await findKeyPair(clientId)) === 'failed') {
     return null;
   }
   try {
-    const fresh = await newKeyPair();
-    await withStore('readwrite', (store) => settle(store.put(fresh, clientId)));
-    return fresh;
+    return await newKeyPair();
   } catch {
     return null;
+  }
+}
+
+/**
+ * Stores a key over whatever record the store held for the project, so a key
+ * put there earlier is never the one a new sign-in is bound to. False when it
+ * could not be stored.
+ */
+export async function storeKeyPair(
+  clientId: string,
+  keyPair: CryptoKeyPair
+): Promise<boolean> {
+  if (!keyStoreSupported()) {
+    return false;
+  }
+  try {
+    await withStore('readwrite', (store) =>
+      settle(store.put(keyPair, clientId))
+    );
+    return true;
+  } catch {
+    return false;
   }
 }
 

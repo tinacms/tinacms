@@ -109,11 +109,8 @@ const parseStoredEntry = (
   ) {
     entry.bind_checked_at = record.bind_checked_at;
   }
-  if (
-    isBoundToken(entry.refresh_token) &&
-    entry.client_id !== undefined &&
-    entry.client_id !== clientId
-  ) {
+  // a bound entry is ours only when it names this project
+  if (isBoundToken(entry.refresh_token) && entry.client_id !== clientId) {
     return 'foreign';
   }
   return entry;
@@ -439,7 +436,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     if (!access_token && !isBoundToken(refresh_token)) {
       throw new Error('Unable to refresh auth tokens: missing access_token');
     }
-    const exp = access_token ? this.parseJwt(access_token).exp : 0;
+    const exp = access_token ? this.accessTokenExpiry(access_token) : 0;
     const nowSeconds = Date.now() / 1000;
 
     if (!upgrade && nowSeconds < exp - REFRESH_EARLY_SECONDS) {
@@ -653,10 +650,8 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
       this.boundSession = newToken;
       this.boundSessionSid = stored.sid;
       if (!storedChanged) {
-        // an upgraded plain session starts its sid here; an entry from the
-        // first build of this feature has none and keeps none
-        const sid =
-          stored.sid ?? (bound && !sidChanged ? undefined : newSessionId());
+        // an upgraded plain session starts its sid here
+        const sid = stored.sid ?? newSessionId();
         this.boundSessionSid = sid;
         this.setToken({
           refresh_token: newToken.refresh_token,
@@ -811,6 +806,17 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
       clearTimeout(timer);
     }
   }
+  // seconds since the epoch; an access token that cannot be read counts as
+  // expired, so the refresh or signed-out handling takes over
+  private accessTokenExpiry(token: string): number {
+    try {
+      const exp = this.parseJwt(token)?.exp;
+      return typeof exp === 'number' && Number.isFinite(exp) ? exp : 0;
+    } catch {
+      return 0;
+    }
+  }
+
   parseJwt(token) {
     const base64Url = token.split('.')[1];
     const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');

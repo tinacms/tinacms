@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AUTH_TOKEN_KEY, PKCE_STORAGE_KEY } from './authenticate';
 import {
   createProof,
   isBoundToken,
   newSessionId,
-  replaceKeyPair,
+  newSigningKey,
+  storeKeyPair,
   tokenEndpoint,
 } from './boundKey';
 
@@ -58,6 +59,10 @@ export const useTinaAuthRedirect = (
       ? { status: 'pending' }
       : { status: 'idle' }
   );
+  // the code this hook instance has already sent; a code can be redeemed
+  // only once, so a second run of the effect (StrictMode, or a re-render
+  // that changes a dependency) must not send it again
+  const exchangedCode = useRef<string | null>(null);
 
   useEffect(() => {
     if (!enabled) {
@@ -78,6 +83,11 @@ export const useTinaAuthRedirect = (
     if (!code || !state) {
       return;
     }
+
+    if (exchangedCode.current === code) {
+      return;
+    }
+    exchangedCode.current = code;
 
     const pkceData = JSON.parse(
       localStorage.getItem(PKCE_STORAGE_KEY) || 'null'
@@ -110,8 +120,9 @@ export const useTinaAuthRedirect = (
 
     const exchange = async () => {
       // always a new key: a record already in the store may have been put
-      // there by someone who knows its private key
-      const keyPair = bindTokens ? await replaceKeyPair(client_id) : null;
+      // there by someone who knows its private key. It is stored only once
+      // identity has bound a token to it.
+      const keyPair = bindTokens ? await newSigningKey(client_id) : null;
       let proofSent = false;
       const post = async (withProof: boolean, nonce?: string) => {
         const body = new URLSearchParams(tokenParams);
@@ -148,11 +159,11 @@ export const useTinaAuthRedirect = (
       ) {
         answer = await post(false);
       }
-      return { ...answer, proofSent };
+      return { ...answer, proofSent, keyPair };
     };
 
     exchange()
-      .then(({ res, data, proofSent }) => {
+      .then(({ res, data, proofSent, keyPair }) => {
         if (!res.ok) {
           throw new TokenExchangeError(
             data.message ||
@@ -164,13 +175,19 @@ export const useTinaAuthRedirect = (
         if (data.error) {
           throw new Error(data.error);
         }
-        return { data, proofSent };
+        return { data, proofSent, keyPair };
       })
-      .then(({ data, proofSent }) => {
+      .then(async ({ data, proofSent, keyPair }) => {
+        const bound = bindTokens && isBoundToken(data.refresh_token);
+        // a bound token is useless without the key that signed for it: keep
+        // the key before the token, and keep neither if the key cannot be
+        if (bound && !(keyPair && (await storeKeyPair(client_id, keyPair)))) {
+          throw new Error('The signing key could not be stored');
+        }
         localStorage.setItem(
           AUTH_TOKEN_KEY,
           JSON.stringify(
-            bindTokens && isBoundToken(data.refresh_token)
+            bound
               ? {
                   refresh_token: data.refresh_token,
                   dpop_nonce:
