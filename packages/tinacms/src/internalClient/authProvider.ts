@@ -6,13 +6,18 @@ import {
 import { isErrorNamed } from '@toolkit/core/errors';
 import { AUTH_TOKEN_KEY, authenticate } from '../auth/authenticate';
 import {
+  canBindTokens,
   createProof,
   deleteKeyPair,
+  discardSigningKey,
   findKeyPair,
   isBoundToken,
-  loadKeyPair,
   newSessionId,
+  newSigningKey,
+  restoreKeyRecord,
+  storeKeyPair,
   tokenEndpoint,
+  withBindLock,
 } from '../auth/boundKey';
 import DefaultSessionProvider from '../auth/defaultSessionProvider';
 import { bearerToken } from './bearerToken';
@@ -128,6 +133,9 @@ type TokenAnswer =
 
 // the key store was read and the key for a bound token is not in it
 type KeyGone = { kind: 'key_gone' };
+
+type Continuation = () => Promise<TokenObject>;
+type RefreshOutcome = TokenObject | Continuation;
 
 type RefreshFlight = {
   refreshToken: string;
@@ -282,11 +290,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
               true
             );
           }
-          return this.refreshIfNeeded(
-            tokens,
-            true,
-            await this.shouldUpgrade(tokens)
-          );
+          return this.refreshIfNeeded(tokens, true, this.shouldUpgrade(tokens));
         };
         this.setToken = function (token) {
           localStorage.setItem(AUTH_TOKEN_KEY, JSON.stringify(token, null, 2));
@@ -408,7 +412,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
   // exchanged for a bound one on load. Cognito sessions carry an id token.
   // Not while identity answered a proof with a plain token less than an hour
   // ago: a normal refresh near expiry still offers a proof meanwhile.
-  private async shouldUpgrade(tokens: StoredTokens): Promise<boolean> {
+  private shouldUpgrade(tokens: StoredTokens): boolean {
     if (this.upgradeChecked || !tokens.refresh_token || tokens.id_token) {
       return false;
     }
@@ -420,7 +424,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
       return false;
     }
     this.upgradeChecked = true;
-    return !!(await loadKeyPair(this.clientId, true));
+    return canBindTokens();
   }
 
   async getRefreshedToken(tokens: TokenObject): Promise<TokenObject> {
@@ -438,8 +442,9 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     }
     const exp = access_token ? this.accessTokenExpiry(access_token) : 0;
     const nowSeconds = Date.now() / 1000;
+    const due = nowSeconds >= exp - REFRESH_EARLY_SECONDS;
 
-    if (!upgrade && nowSeconds < exp - REFRESH_EARLY_SECONDS) {
+    if (!upgrade && !due) {
       return { access_token, id_token, refresh_token };
     }
 
@@ -460,7 +465,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
         }
         throw new TokenRefreshUnavailableError(this.lastTransientError);
       }
-      flight = this.startRefresh(current, rereadOnRefusal);
+      flight = this.startRefresh(current, rereadOnRefusal, !due);
     }
 
     if (stillValid) {
@@ -476,14 +481,18 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
 
   private startRefresh(
     sent: TokenObject,
-    rereadOnRefusal: boolean
+    rereadOnRefusal: boolean,
+    upgradeOnly: boolean
   ): RefreshFlight {
     let markDegraded: () => void = () => {};
     const degraded = new Promise<void>((resolve) => {
       markDegraded = resolve;
     });
-    const result = this.runRefresh(sent, rereadOnRefusal, () =>
-      markDegraded()
+    const result = this.runRefresh(
+      sent,
+      rereadOnRefusal,
+      () => markDegraded(),
+      upgradeOnly
     ).finally(() => {
       if (this.refreshInFlight?.result === result) {
         this.refreshInFlight = undefined;
@@ -497,13 +506,75 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
   private async runRefresh(
     sent: TokenObject,
     rereadOnRefusal: boolean,
-    onDegraded: () => void
+    onDegraded: () => void,
+    upgradeOnly: boolean
   ): Promise<TokenObject> {
+    const binds =
+      this.bindsTokens && !isBoundToken(sent.refresh_token) && !sent.id_token;
+    const outcome = binds
+      ? await this.bindPlainToken(
+          sent,
+          rereadOnRefusal,
+          onDegraded,
+          upgradeOnly
+        )
+      : await this.refreshWith(sent, null, rereadOnRefusal, onDegraded);
+    return typeof outcome === 'function' ? outcome() : outcome;
+  }
+
+  // A plain refresh token is bound only to a key made for this attempt, and
+  // one tab at a time. A continuation runs after the lock is released: it may
+  // need the lock itself.
+  private async bindPlainToken(
+    sent: TokenObject,
+    rereadOnRefusal: boolean,
+    onDegraded: () => void,
+    upgradeOnly: boolean
+  ): Promise<RefreshOutcome> {
+    const withoutKey = () =>
+      upgradeOnly
+        ? sent
+        : this.refreshWith(sent, null, rereadOnRefusal, onDegraded);
+    return withBindLock(
+      this.clientId,
+      async () => {
+        const stored = this.readStoredToken();
+        if (stored?.refresh_token !== sent.refresh_token) {
+          return (
+            (stored && this.continueWithStored(stored, sent, true)) ?? {
+              ...LOGGED_OUT_TOKENS,
+            }
+          );
+        }
+        const keyPair = await newSigningKey(this.clientId);
+        if (!keyPair) {
+          return withoutKey();
+        }
+        try {
+          return await this.refreshWith(
+            sent,
+            keyPair,
+            rereadOnRefusal,
+            onDegraded
+          );
+        } finally {
+          await discardSigningKey(this.clientId);
+        }
+      },
+      withoutKey
+    );
+  }
+
+  private async refreshWith(
+    sent: TokenObject,
+    plainKey: CryptoKeyPair | null,
+    rereadOnRefusal: boolean,
+    onDegraded: () => void
+  ): Promise<RefreshOutcome> {
     const bound = isBoundToken(sent.refresh_token);
     const startedWith = this.readStoredToken();
     const startSid = startedWith?.sid;
     let nonce = startedWith?.dpop_nonce;
-    const plainKey = bound ? null : await this.proofKey(sent);
     const tokenUrl = tokenEndpoint(this.identityApiUrl);
     const transient = (message: string): RefreshAttempt => ({
       kind: 'transient',
@@ -651,6 +722,25 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
         // another tab signed in again and got plain tokens
         return stored;
       }
+      let replaced: { previous: unknown } | null = null;
+      if (plainKey && !storedChanged) {
+        replaced = await storeKeyPair(this.clientId, plainKey);
+        // as at sign-in: never store a bound token without its key
+        if (!replaced) {
+          throw new Error('Unable to refresh auth tokens', {
+            cause: new Error('The signing key could not be stored'),
+          });
+        }
+        const now = this.readStoredToken();
+        if (now?.refresh_token !== sent.refresh_token) {
+          await restoreKeyRecord(this.clientId, plainKey, replaced.previous);
+          return (
+            (now && this.continueWithStored(now, sent, true)) ?? {
+              ...LOGGED_OUT_TOKENS,
+            }
+          );
+        }
+      }
       // another tab's newer bound token for the same sign-in is not a
       // conflict: keep ours in memory
       this.boundSession = newToken;
@@ -659,12 +749,19 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
         // an upgraded plain session starts its sid here
         const sid = stored.sid ?? newSessionId();
         this.boundSessionSid = sid;
-        this.setToken({
-          refresh_token: newToken.refresh_token,
-          dpop_nonce: attempt.nonce ?? nonce,
-          sid,
-          client_id: this.clientId,
-        });
+        try {
+          this.setToken({
+            refresh_token: newToken.refresh_token,
+            dpop_nonce: attempt.nonce ?? nonce,
+            sid,
+            client_id: this.clientId,
+          });
+        } catch (e) {
+          if (plainKey && replaced) {
+            await restoreKeyRecord(this.clientId, plainKey, replaced.previous);
+          }
+          throw e;
+        }
       }
       return newToken;
     }
@@ -684,6 +781,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
   /**
    * Carries on with the stored session after a refresh that ran for a token
    * the store no longer holds. Null when there is nothing to carry on with.
+   * The caller runs it once the flight holds no bind lock.
    *
    * It never re-enters refreshIfNeeded with the token that was sent:
    * refreshIfNeeded only joins the flight for the token it is given, so the
@@ -693,7 +791,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     stored: StoredTokens,
     sent: TokenObject,
     reuseSession: boolean
-  ): Promise<TokenObject> | null {
+  ): Continuation | null {
     if (
       typeof stored.refresh_token !== 'string' ||
       stored.refresh_token === sent.refresh_token
@@ -706,23 +804,16 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
         reuseSession && this.boundSessionSid === stored.sid
           ? this.boundSession
           : undefined;
-      return this.refreshIfNeeded(
-        { ...session, refresh_token: stored.refresh_token },
-        false
-      );
+      return () =>
+        this.refreshIfNeeded(
+          { ...session, refresh_token: stored.refresh_token },
+          false
+        );
     }
     if (stored.access_token) {
-      return this.refreshIfNeeded(stored, false);
+      return () => this.refreshIfNeeded(stored, false);
     }
     return null;
-  }
-
-  // the key a plain refresh token is sent with to have it bound, if any
-  private async proofKey(sent: TokenObject): Promise<CryptoKeyPair | null> {
-    if (!this.bindsTokens) {
-      return null;
-    }
-    return loadKeyPair(this.clientId, !sent.id_token);
   }
 
   private async requestRefresh(

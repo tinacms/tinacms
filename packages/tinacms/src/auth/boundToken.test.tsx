@@ -3,14 +3,23 @@ import { writeFileSync } from 'node:fs';
 import { render, renderHook, screen } from '@testing-library/react';
 import { TinaCMS } from '@tinacms/toolkit';
 import React from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest';
 import { TinaCloudAuthProvider } from '../internalClient/authProvider';
 import { AUTH_TOKEN_KEY, PKCE_STORAGE_KEY } from './authenticate';
 import {
   createProof,
   deleteKeyPair,
   findKeyPair,
-  loadKeyPair,
+  newSigningKey,
+  storeKeyPair,
 } from './boundKey';
 import { TinaCloudProvider } from './TinaCloudProvider';
 import {
@@ -139,6 +148,28 @@ const fakeIndexedDB = () => {
   return control;
 };
 
+// happy-dom has no Web Locks API: one exclusive lock per name, granted in
+// the order it was asked for.
+const fakeLocks = () => {
+  const queues = new Map<string, Promise<unknown>>();
+  return {
+    request(name: string, callback: () => unknown) {
+      const granted = (queues.get(name) ?? Promise.resolve()).then(() =>
+        callback()
+      );
+      queues.set(
+        name,
+        granted.catch(() => {})
+      );
+      return granted;
+    },
+  };
+};
+
+const removeLocks = () => {
+  delete (navigator as { locks?: unknown }).locks;
+};
+
 // Tests here wait on real timers (the refresh retry sleeps about 1 s). Give
 // every wait, and every test, room for a slow machine.
 const FLOW = { timeout: 10_000 };
@@ -251,6 +282,10 @@ const boundIdentity = (first: string | string[], accessLifetime = 3600) => {
 
 beforeEach(() => {
   localStorage.clear();
+  Object.defineProperty(navigator, 'locks', {
+    value: fakeLocks(),
+    configurable: true,
+  });
   vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
@@ -258,8 +293,28 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  removeLocks();
   localStorage.clear();
 });
+
+const p256 = (extractable: boolean) =>
+  crypto.subtle.generateKey(
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    extractable,
+    ['sign', 'verify']
+  ) as Promise<CryptoKeyPair>;
+
+// a usable key in the project's record, as a bound sign-in leaves it
+const storeNewKey = async () => {
+  const keyPair = await p256(false);
+  await storeKeyPair(CLIENT_ID, keyPair);
+  return keyPair;
+};
+
+const storedKey = async () => {
+  const found = await findKeyPair(CLIENT_ID);
+  return typeof found === 'string' ? null : found;
+};
 
 describe('bound key', () => {
   beforeEach(() => {
@@ -267,7 +322,7 @@ describe('bound key', () => {
   });
 
   it('signs a proof that verifies with the jwk in its own header', async () => {
-    const keyPair = await loadKeyPair(CLIENT_ID, true);
+    const keyPair = await storeNewKey();
     const proof = await createProof(keyPair, TOKEN_URL, 'tcn1.n');
     const { header, payload, signature, signingInput } = proofParts(proof);
 
@@ -307,7 +362,7 @@ describe('bound key', () => {
   });
 
   it('omits the nonce when none is known and keeps one thumbprint per key', async () => {
-    const keyPair = await loadKeyPair(CLIENT_ID, true);
+    const keyPair = await storeNewKey();
     const first = proofParts(await createProof(keyPair, TOKEN_URL));
     const second = proofParts(await createProof(keyPair, TOKEN_URL));
 
@@ -324,27 +379,27 @@ describe('bound key', () => {
     expect(thumbprint(second.header.jwk)).toBe(fromPoint);
   });
 
-  it('reuses the stored key, never creates one when asked only to load, and deletes it', async () => {
-    expect(await loadKeyPair(CLIENT_ID, false)).toBeNull();
-    const created = await loadKeyPair(CLIENT_ID, true);
-    expect(await loadKeyPair(CLIENT_ID, true)).toBe(created);
-    expect(await loadKeyPair(CLIENT_ID, false)).toBe(created);
+  it('finds the stored key, and no key once it is deleted', async () => {
+    expect(await storedKey()).toBeNull();
+    const stored = await storeNewKey();
+    expect(await storedKey()).toBe(stored);
 
     await deleteKeyPair(CLIENT_ID);
 
-    expect(await loadKeyPair(CLIENT_ID, false)).toBeNull();
+    expect(await storedKey()).toBeNull();
   });
 
   it('has no key without IndexedDB', async () => {
     vi.stubGlobal('indexedDB', undefined);
-    expect(await loadKeyPair(CLIENT_ID, true)).toBeNull();
+    expect(await newSigningKey(CLIENT_ID)).toBeNull();
+    expect(await findKeyPair(CLIENT_ID)).toBe('missing');
   });
 
   it.skipIf(!process.env.BOUND_TOKEN_FIXTURE_OUT)(
     'writes a cross-language proof fixture',
     async () => {
       const htu = 'https://identity.example/oauth/token';
-      const keyPair = await loadKeyPair(CLIENT_ID, true);
+      const keyPair = await storeNewKey();
       const proof = await createProof(keyPair, htu);
       writeFileSync(
         process.env.BOUND_TOKEN_FIXTURE_OUT,
@@ -435,7 +490,7 @@ describe('sign-in code exchange with a bound token', () => {
       client_id: CLIENT_ID,
     });
     expect(stored.sid).toMatch(SID_PATTERN);
-    expect(await loadKeyPair(CLIENT_ID, false)).not.toBeNull();
+    expect(await storedKey()).not.toBeNull();
   });
 
   it('stores both tokens as before when identity does not bind the token', async () => {
@@ -460,7 +515,7 @@ describe('sign-in code exchange with a bound token', () => {
       bind_checked_at: expect.any(Number),
     });
     // a sign-in that does not end with a bound token keeps no key
-    expect(await loadKeyPair(CLIENT_ID, false)).toBeNull();
+    expect(await storedKey()).toBeNull();
   });
 
   it('signs in without a proof when identity cannot accept the proof', async () => {
@@ -567,7 +622,7 @@ describe('TinaCloudAuthProvider with a bound token', () => {
   };
 
   it('treats a key store that cannot be opened as unavailable and keeps the stored token', async () => {
-    await loadKeyPair(CLIENT_ID, true);
+    await storeNewKey();
     storeBound('tcr1.bound-0', 'tcn1.stored', 'sid-a');
     const before = localStorage.getItem(AUTH_TOKEN_KEY);
     const fetchMock = boundIdentity('tcr1.bound-0');
@@ -599,7 +654,7 @@ describe('TinaCloudAuthProvider with a bound token', () => {
   });
 
   it('reads the key again on the retry after an aborted transaction', async () => {
-    await loadKeyPair(CLIENT_ID, true);
+    await storeNewKey();
     storeBound('tcr1.bound-0');
     const fetchMock = boundIdentity('tcr1.bound-0');
     vi.stubGlobal('fetch', fetchMock);
@@ -613,7 +668,7 @@ describe('TinaCloudAuthProvider with a bound token', () => {
   });
 
   it('keeps handing out a still-valid access token while the key store cannot be read', async () => {
-    await loadKeyPair(CLIENT_ID, true);
+    await storeNewKey();
     storeBound('tcr1.bound-0');
     const fetchMock = boundIdentity('tcr1.bound-0', 100);
     vi.stubGlobal('fetch', fetchMock);
@@ -637,7 +692,7 @@ describe('TinaCloudAuthProvider with a bound token', () => {
   });
 
   it('treats a proof that cannot be signed as unavailable, not as refused', async () => {
-    await loadKeyPair(CLIENT_ID, true);
+    await storeNewKey();
     storeBound('tcr1.bound-0');
     const before = localStorage.getItem(AUTH_TOKEN_KEY);
     const fetchMock = boundIdentity('tcr1.bound-0');
@@ -659,7 +714,7 @@ describe('TinaCloudAuthProvider with a bound token', () => {
   });
 
   it('keeps the sid of the stored sign-in through refreshes', async () => {
-    await loadKeyPair(CLIENT_ID, true);
+    await storeNewKey();
     storeBound('tcr1.bound-0', 'tcn1.stored', 'sid-a');
     vi.stubGlobal('fetch', boundIdentity('tcr1.bound-0', 60));
     const provider = buildProvider();
@@ -676,7 +731,7 @@ describe('TinaCloudAuthProvider with a bound token', () => {
   });
 
   it('gives a stored entry without a sid one when it next writes it', async () => {
-    await loadKeyPair(CLIENT_ID, true);
+    await storeNewKey();
     storeBound('tcr1.bound-0');
     const fetchMock = boundIdentity('tcr1.bound-0');
     vi.stubGlobal('fetch', fetchMock);
@@ -696,7 +751,7 @@ describe('TinaCloudAuthProvider with a bound token', () => {
   });
 
   it('drops its access token when another tab has stored a different sign-in', async () => {
-    await loadKeyPair(CLIENT_ID, true);
+    await storeNewKey();
     storeBound('tcr1.bound-0', 'tcn1.stored', 'sid-a');
     const fetchMock = boundIdentity(['tcr1.bound-0', 'tcr1.user-2']);
     vi.stubGlobal('fetch', fetchMock);
@@ -722,7 +777,7 @@ describe('TinaCloudAuthProvider with a bound token', () => {
   });
 
   it('discards a refresh result when a different sign-in was stored while it ran', async () => {
-    await loadKeyPair(CLIENT_ID, true);
+    await storeNewKey();
     storeBound('tcr1.bound-0', 'tcn1.stored', 'sid-a');
     const identity = boundIdentity(['tcr1.bound-0', 'tcr1.user-2']);
     const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
@@ -748,7 +803,7 @@ describe('TinaCloudAuthProvider with a bound token', () => {
   });
 
   it('carries on with a sign-in another tab stored while this tab found no key', async () => {
-    await loadKeyPair(CLIENT_ID, true);
+    await storeNewKey();
     storeBound('tcr1.bound-0', 'tcn1.stored', 'sid-a');
     const fetchMock = boundIdentity('tcr1.user-2');
     vi.stubGlobal('fetch', fetchMock);
@@ -771,7 +826,7 @@ describe('TinaCloudAuthProvider with a bound token', () => {
   });
 
   it('logs out when the stored sign-in disappears while a refresh runs', async () => {
-    await loadKeyPair(CLIENT_ID, true);
+    await storeNewKey();
     storeBound('tcr1.bound-0', 'tcn1.stored', 'sid-a');
     const identity = boundIdentity('tcr1.bound-0');
     vi.stubGlobal(
@@ -789,7 +844,7 @@ describe('TinaCloudAuthProvider with a bound token', () => {
   });
 
   it('gets an access token with one refresh after a reload and shows the editor', async () => {
-    await loadKeyPair(CLIENT_ID, true);
+    await storeNewKey();
     storeBound('tcr1.bound-0', 'tcn1.from-sign-in');
     const fetchMock = boundIdentity('tcr1.bound-0');
     vi.stubGlobal('fetch', fetchMock);
@@ -816,7 +871,7 @@ describe('TinaCloudAuthProvider with a bound token', () => {
   });
 
   it('sends one refresh for many concurrent callers', async () => {
-    await loadKeyPair(CLIENT_ID, true);
+    await storeNewKey();
     storeBound('tcr1.bound-0');
     const fetchMock = boundIdentity('tcr1.bound-0');
     vi.stubGlobal('fetch', fetchMock);
@@ -832,7 +887,7 @@ describe('TinaCloudAuthProvider with a bound token', () => {
   });
 
   it('refreshes again near expiry with the stored nonce', async () => {
-    await loadKeyPair(CLIENT_ID, true);
+    await storeNewKey();
     storeBound('tcr1.bound-0');
     const fetchMock = boundIdentity('tcr1.bound-0', 60);
     vi.stubGlobal('fetch', fetchMock);
@@ -855,7 +910,7 @@ describe('TinaCloudAuthProvider with a bound token', () => {
   });
 
   it('retries once on use_dpop_nonce without treating it as refused or unavailable', async () => {
-    await loadKeyPair(CLIENT_ID, true);
+    await storeNewKey();
     storeBound('tcr1.bound-0', 'tcn1.expired');
     const fetchMock = vi
       .fn()
@@ -893,7 +948,7 @@ describe('TinaCloudAuthProvider with a bound token', () => {
   });
 
   it('treats use_dpop_nonce twice in a row as unavailable, not a sign-out', async () => {
-    await loadKeyPair(CLIENT_ID, true);
+    await storeNewKey();
     storeBound('tcr1.bound-0');
     const before = localStorage.getItem(AUTH_TOKEN_KEY);
     const fetchMock = vi.fn().mockResolvedValue(
@@ -1067,7 +1122,7 @@ describe('TinaCloudAuthProvider with a bound token', () => {
       })
     );
     vi.stubGlobal('fetch', fetchMock);
-    await loadKeyPair(CLIENT_ID, true);
+    await storeNewKey();
 
     const token = await buildProvider().getToken();
 
@@ -1195,11 +1250,11 @@ describe('TinaCloudAuthProvider with a bound token', () => {
     await buildProvider().getToken();
 
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(await loadKeyPair(CLIENT_ID, false)).toBeNull();
+    expect(await storedKey()).toBeNull();
   });
 
   it('removes the stored token and the key on logout', async () => {
-    await loadKeyPair(CLIENT_ID, true);
+    await storeNewKey();
     storeBound('tcr1.bound-0');
     vi.stubGlobal('fetch', boundIdentity('tcr1.bound-0'));
     const provider = buildProvider();
@@ -1208,7 +1263,7 @@ describe('TinaCloudAuthProvider with a bound token', () => {
     await provider.logout();
 
     expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBeNull();
-    expect(await loadKeyPair(CLIENT_ID, false)).toBeNull();
+    expect(await storedKey()).toBeNull();
     expect((await provider.getToken()).access_token).toBeNull();
   });
 
@@ -1228,7 +1283,7 @@ describe('TinaCloudAuthProvider with a bound token', () => {
   });
 
   it('keeps two tabs signed in while the stored bound token keeps changing', async () => {
-    await loadKeyPair(CLIENT_ID, true);
+    await storeNewKey();
     storeBound('tcr1.bound-0');
     const fetchMock = boundIdentity('tcr1.bound-0', 60);
     vi.stubGlobal('fetch', fetchMock);
@@ -1249,7 +1304,7 @@ describe('TinaCloudAuthProvider with a bound token', () => {
   });
 
   it('keeps its own access token when another tab has rotated the stored token', async () => {
-    await loadKeyPair(CLIENT_ID, true);
+    await storeNewKey();
     storeBound('tcr1.bound-0', 'tcn1.stored', 'sid-a');
     const fetchMock = boundIdentity('tcr1.bound-0');
     vi.stubGlobal('fetch', fetchMock);
@@ -1296,13 +1351,6 @@ const readKeyRecord = (id: string) =>
   });
 
 const STAGING_ID = `${CLIENT_ID}:pending`;
-
-const p256 = (extractable: boolean) =>
-  crypto.subtle.generateKey(
-    { name: 'ECDSA', namedCurve: 'P-256' },
-    extractable,
-    ['sign', 'verify']
-  ) as Promise<CryptoKeyPair>;
 
 const publicX = async (keyPair: CryptoKeyPair) =>
   (await crypto.subtle.exportKey('jwk', keyPair.publicKey)).x;
@@ -1391,13 +1439,13 @@ describe('signing key that someone else put in the store', () => {
     expect(sign.mock.calls.some(([, key]) => key === planted.privateKey)).toBe(
       false
     );
-    const stored = await loadKeyPair(CLIENT_ID, false);
+    const stored = await storedKey();
     expect(stored).not.toBe(planted);
     expect(jwk.x).toBe(await publicX(stored));
   });
 
-  it('still reuses a valid stored key when a plain session is upgraded', async () => {
-    const existing = await loadKeyPair(CLIENT_ID, true);
+  it('binds an upgraded session to a key made for it', async () => {
+    const existing = await storeNewKey();
     localStorage.setItem(
       AUTH_TOKEN_KEY,
       JSON.stringify({
@@ -1410,16 +1458,19 @@ describe('signing key that someone else put in the store', () => {
 
     await buildProvider().getToken();
 
-    expect(sentJwk(fetchMock.mock.calls[0][1]).x).toBe(await publicX(existing));
-    expect(await loadKeyPair(CLIENT_ID, false)).toBe(existing);
+    const jwk = sentJwk(fetchMock.mock.calls[0][1]);
+    expect(jwk.x).not.toBe(await publicX(existing));
+    expect(await publicX(await storedKey())).toBe(jwk.x);
+    expect(readStorage().refresh_token).toBe('tcr1.signed-in');
+    expect(await readKeyRecord(STAGING_ID)).toBeUndefined();
   });
 
   it('treats a record that is not a key pair as no key', async () => {
     await plantKeyRecord({ privateKey: 1, publicKey: 1 });
 
-    expect(await loadKeyPair(CLIENT_ID, false)).toBeNull();
+    expect(await storedKey()).toBeNull();
     expect(await findKeyPair(CLIENT_ID)).toBe('missing');
-    const created = await loadKeyPair(CLIENT_ID, true);
+    const created = await storeNewKey();
     expect(created.privateKey).toBeInstanceOf(CryptoKey);
     expect(await findKeyPair(CLIENT_ID)).toBe(created);
   });
@@ -1427,7 +1478,7 @@ describe('signing key that someone else put in the store', () => {
   it('treats an extractable key as no key', async () => {
     await plantKeyRecord(await p256(true));
 
-    expect(await loadKeyPair(CLIENT_ID, false)).toBeNull();
+    expect(await storedKey()).toBeNull();
     expect(await findKeyPair(CLIENT_ID)).toBe('missing');
   });
 
@@ -1448,7 +1499,7 @@ describe('signing key that someone else put in the store', () => {
 describe('stored entry that was changed or damaged', () => {
   beforeEach(async () => {
     vi.stubGlobal('indexedDB', fakeIndexedDB());
-    await loadKeyPair(CLIENT_ID, true);
+    await storeNewKey();
   });
 
   it('settles when the stored sid is rewritten while a refresh for the same token runs', async () => {
@@ -1575,7 +1626,7 @@ describe('stored entry that was changed or damaged', () => {
 describe('two projects on one origin', () => {
   beforeEach(async () => {
     vi.stubGlobal('indexedDB', fakeIndexedDB());
-    await loadKeyPair(CLIENT_ID, true);
+    await storeNewKey();
   });
 
   it("leaves another project's bound entry alone, even on logout", async () => {
@@ -1594,7 +1645,7 @@ describe('two projects on one origin', () => {
     });
     expect(fetchMock).not.toHaveBeenCalled();
     expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe(FOREIGN_ENTRY);
-    expect(await loadKeyPair(CLIENT_ID, false)).toBeNull();
+    expect(await storedKey()).toBeNull();
   });
 
   it("shows the Log in modal for another project's entry", async () => {
@@ -1655,7 +1706,7 @@ describe('two projects on one origin', () => {
 describe('end of a bound refresh after another tab changed storage', () => {
   beforeEach(async () => {
     vi.stubGlobal('indexedDB', fakeIndexedDB());
-    await loadKeyPair(CLIENT_ID, true);
+    await storeNewKey();
   });
 
   it('returns the plain tokens another tab stored during a bound refresh', async () => {
@@ -1723,7 +1774,7 @@ describe('providers that do not keep tokens in localStorage', () => {
       FLOW
     );
     expect(sentParams(fetchMock.mock.calls[0][1]).has('dpop')).toBe(false);
-    expect(await loadKeyPair(CLIENT_ID, false)).toBeNull();
+    expect(await storedKey()).toBeNull();
     expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe(
       JSON.stringify({ access_token: 'access', refresh_token: 'raw-refresh' })
     );
@@ -1756,7 +1807,7 @@ describe('identity URL with a trailing slash', () => {
   });
 
   it('refreshes at /oauth/token and signs the proof for that URL', async () => {
-    await loadKeyPair(CLIENT_ID, true);
+    await storeNewKey();
     storeBound('tcr1.bound-0');
     const fetchMock = boundIdentity('tcr1.bound-0');
     vi.stubGlobal('fetch', fetchMock);
@@ -1856,7 +1907,7 @@ describe('sign-in keeps the key only once a token is bound to it', () => {
     // one flow: the nonce answer, then the redeeming request
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(result.current.status).not.toBe('failed');
-    const stored = await loadKeyPair(CLIENT_ID, false);
+    const stored = await storedKey();
     const storedJwk = await crypto.subtle.exportKey('jwk', stored.publicKey);
     expect(thumbprint(storedJwk as { x: string; y: string })).toBe(
       thumbprint(redeemingJwk)
@@ -1864,7 +1915,7 @@ describe('sign-in keeps the key only once a token is bound to it', () => {
   });
 
   it('leaves the stored key and session alone when the exchange fails', async () => {
-    const existing = await loadKeyPair(CLIENT_ID, true);
+    const existing = await storeNewKey();
     storeBound('tcr1.existing', 'tcn1.existing', 'sid-a');
     const before = localStorage.getItem(AUTH_TOKEN_KEY);
     const { fetchMock, signIn } = prepareSignIn();
@@ -1877,7 +1928,7 @@ describe('sign-in keeps the key only once a token is bound to it', () => {
     await vi.waitFor(() => expect(result.current.status).toBe('failed'), FLOW);
     expect(sentParams(fetchMock.mock.calls[0][1]).get('dpop')).toBeTruthy();
     expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe(before);
-    expect(await loadKeyPair(CLIENT_ID, false)).toBe(existing);
+    expect(await storedKey()).toBe(existing);
   });
 
   it('fails the sign-in and stores nothing when the key cannot be stored', async () => {
@@ -1899,7 +1950,7 @@ describe('sign-in keeps the key only once a token is bound to it', () => {
     );
     expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBeNull();
     expect(window.location.reload).not.toHaveBeenCalled();
-    expect(await loadKeyPair(CLIENT_ID, false)).toBeNull();
+    expect(await storedKey()).toBeNull();
   });
 
   it('signs in without a proof when the key store cannot be opened', async () => {
@@ -1931,7 +1982,7 @@ describe('sign-in keeps the key only once a token is bound to it', () => {
       privateKey: lookalike(real.privateKey, { usages: ['verify'] }),
       publicKey: real.publicKey,
     });
-    expect(await loadKeyPair(CLIENT_ID, false)).toBeNull();
+    expect(await storedKey()).toBeNull();
     expect(await findKeyPair(CLIENT_ID)).toBe('missing');
 
     // the same stand-in that may sign is accepted: the usage is what counts
@@ -1987,7 +2038,7 @@ describe('TinaCloudProvider tells the sign-in whether to bind', () => {
 
     expect(sent.get('code')).toBe('code');
     expect(sent.has('dpop')).toBe(false);
-    expect(await loadKeyPair(CLIENT_ID, false)).toBeNull();
+    expect(await storedKey()).toBeNull();
   });
 
   it('sends a proof for a provider that keeps tokens in localStorage', async () => {
@@ -2024,7 +2075,7 @@ describe('stored entries the provider cannot use', () => {
 
   it('leaves a bound entry that names no project alone', async () => {
     vi.stubGlobal('indexedDB', fakeIndexedDB());
-    await loadKeyPair(CLIENT_ID, true);
+    await storeNewKey();
     const entry = JSON.stringify({
       refresh_token: 'tcr1.bound-0',
       dpop_nonce: 'tcn1.stored',
@@ -2100,7 +2151,7 @@ describe('key store database in a shape it does not expect', () => {
   });
 
   it('clears a bound token and shows the Log in modal when the database was replaced by an empty one', async () => {
-    await loadKeyPair(CLIENT_ID, true);
+    await storeNewKey();
     storeBound('tcr1.bound-0', 'tcn1.stored', 'sid-a');
     idb.replaceDatabase(1);
     const fetchMock = boundIdentity('tcr1.bound-0');
@@ -2113,6 +2164,268 @@ describe('key store database in a shape it does not expect', () => {
     ).toBeTruthy();
     expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBeNull();
     expect(tokenCalls(fetchMock)).toHaveLength(0);
+  });
+});
+
+describe('binding a plain session', () => {
+  let idb: ReturnType<typeof fakeIndexedDB>;
+
+  beforeEach(() => {
+    idb = fakeIndexedDB();
+    vi.stubGlobal('indexedDB', idb);
+  });
+
+  const storePlain = (accessLifetime: number, change = {}) =>
+    localStorage.setItem(
+      AUTH_TOKEN_KEY,
+      JSON.stringify({
+        access_token: jwtExpiringIn(accessLifetime),
+        refresh_token: 'raw-0',
+        ...change,
+      })
+    );
+
+  const plainAnswer = () =>
+    answer({
+      status: 200,
+      body: { access_token: jwtExpiringIn(3600), refresh_token: 'raw-1' },
+    });
+
+  const proofsSignedBy = async (
+    fetchMock: ReturnType<typeof vi.fn>,
+    keyPair: CryptoKeyPair
+  ) => {
+    const x = await publicX(keyPair);
+    return tokenCalls(fetchMock).filter(([, init]) => {
+      const dpop = sentParams(init).get('dpop');
+      return dpop && proofParts(dpop).header.jwk.x === x;
+    });
+  };
+
+  it('keeps a session plain on the next load when the store takes no writes', async () => {
+    const existing = await storeNewKey();
+    idb.failPuts = true;
+    const { fetchMock, signIn } = prepareSignIn();
+    const accessToken = jwtExpiringIn(3600);
+    fetchMock.mockResolvedValue(
+      answer({
+        status: 200,
+        body: { access_token: accessToken, refresh_token: 'raw-refresh' },
+      })
+    );
+    const { unmount } = signIn();
+    await vi.waitFor(
+      () => expect(window.location.reload).toHaveBeenCalled(),
+      FLOW
+    );
+    unmount();
+    expect(readStorage()).toEqual({
+      access_token: accessToken,
+      refresh_token: 'raw-refresh',
+    });
+
+    const token = await buildProvider().getToken();
+
+    expect(await proofsSignedBy(fetchMock, existing)).toHaveLength(0);
+    expect(tokenCalls(fetchMock)).toHaveLength(1);
+    expect(token).toMatchObject({
+      access_token: accessToken,
+      refresh_token: 'raw-refresh',
+    });
+    expect(readStorage().refresh_token).toBe('raw-refresh');
+  });
+
+  it('binds a plain session refreshed near expiry to a key made for it', async () => {
+    const existing = await storeNewKey();
+    storePlain(60, { bind_checked_at: Date.now() - 1000 });
+    const fetchMock = vi.fn().mockResolvedValue(boundAnswer());
+    vi.stubGlobal('fetch', fetchMock);
+
+    const token = await buildProvider().getToken();
+
+    const jwk = sentJwk(fetchMock.mock.calls[0][1]);
+    expect(jwk.x).not.toBe(await publicX(existing));
+    expect(await publicX(await storedKey())).toBe(jwk.x);
+    expect(token.refresh_token).toBe('tcr1.signed-in');
+    expect(readStorage().refresh_token).toBe('tcr1.signed-in');
+    expect(await readKeyRecord(STAGING_ID)).toBeUndefined();
+  });
+
+  it('refreshes a plain session near expiry without a proof when the store takes no writes', async () => {
+    const existing = await storeNewKey();
+    storePlain(60, { bind_checked_at: Date.now() - 1000 });
+    idb.failPuts = true;
+    const fetchMock = vi.fn().mockResolvedValue(plainAnswer());
+    vi.stubGlobal('fetch', fetchMock);
+
+    const token = await buildProvider().getToken();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(sentParams(fetchMock.mock.calls[0][1]).has('dpop')).toBe(false);
+    expect(await proofsSignedBy(fetchMock, existing)).toHaveLength(0);
+    expect(token.refresh_token).toBe('raw-1');
+    expect(readStorage().refresh_token).toBe('raw-1');
+  });
+
+  it('binds a plain session once when two tabs ask for a token at the same time', async () => {
+    storePlain(3600);
+    const live = new Set(['raw-0']);
+    let boundTo: string | undefined;
+    let generation = 0;
+    const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
+      const params = sentParams(init);
+      const dpop = params.get('dpop');
+      const x = dpop && proofParts(dpop).header.jwk.x;
+      const refreshToken = params.get('refresh_token');
+      const plain = refreshToken === 'raw-0';
+      if (!x || (!plain && x !== boundTo) || !live.delete(refreshToken ?? '')) {
+        return answer({ status: 401, body: { message: 'refused' } });
+      }
+      boundTo ??= x;
+      generation += 1;
+      const next = `tcr1.bound-${generation}`;
+      live.add(next);
+      return answer({
+        status: 200,
+        body: {
+          access_token: jwtExpiringIn(3600, { gen: generation }),
+          refresh_token: next,
+          dpop_nonce: `tcn1.nonce-${generation}`,
+        },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const tabA = buildProvider();
+    const tabB = buildProvider();
+
+    const [fromA, fromB] = await Promise.all([
+      tabA.getToken(),
+      tabB.getToken(),
+    ]);
+
+    const plainCalls = tokenCalls(fetchMock).filter(
+      ([, init]) => sentParams(init).get('refresh_token') === 'raw-0'
+    );
+    expect(plainCalls).toHaveLength(1);
+    expect(sentParams(plainCalls[0][1]).get('dpop')).toBeTruthy();
+    expect(fromA.refresh_token).toMatch(/^tcr1\./);
+    expect(fromB.refresh_token).toMatch(/^tcr1\./);
+    expect(live.has(readStorage().refresh_token)).toBe(true);
+    expect(await publicX(await storedKey())).toBe(boundTo);
+  });
+
+  it('keeps the key and entry of a sign-in that completes while a plain session is being bound', async () => {
+    storePlain(3600);
+    const { fetchMock, signIn } = prepareSignIn();
+    let upgradeSent = false;
+    let answerUpgrade: () => void = () => {};
+    const upgradeAnswered = new Promise<void>((resolve) => {
+      answerUpgrade = resolve;
+    });
+    let signInJwk: { x: string } | undefined;
+    fetchMock.mockImplementation(async (_url: string, init: RequestInit) => {
+      const params = sentParams(init);
+      if (params.get('refresh_token') === 'raw-0') {
+        upgradeSent = true;
+        await upgradeAnswered;
+        return boundAnswer({ refresh_token: 'tcr1.upgraded' });
+      }
+      signInJwk = sentJwk(init);
+      return boundAnswer();
+    });
+
+    const upgrade = buildProvider().getToken();
+    await vi.waitFor(() => expect(upgradeSent).toBe(true), FLOW);
+    signIn();
+    await vi.waitFor(() => expect(signInJwk).toBeDefined(), FLOW);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // the sign-in waits its turn while the upgrade is under way
+    expect(readStorage().refresh_token).toBe('raw-0');
+
+    answerUpgrade();
+    await upgrade;
+    await vi.waitFor(
+      () => expect(window.location.reload).toHaveBeenCalled(),
+      FLOW
+    );
+
+    expect(readStorage()).toMatchObject({
+      refresh_token: 'tcr1.signed-in',
+      client_id: CLIENT_ID,
+    });
+    expect(await publicX(await storedKey())).toBe(signInJwk?.x);
+  });
+
+  it('keeps a plain session as it was when the key for its upgrade cannot be stored', async () => {
+    const stillValid = jwtExpiringIn(3600);
+    localStorage.setItem(
+      AUTH_TOKEN_KEY,
+      JSON.stringify({ access_token: stillValid, refresh_token: 'raw-0' })
+    );
+    const before = localStorage.getItem(AUTH_TOKEN_KEY);
+    const fetchMock = vi.fn(async () => {
+      idb.failOpens = 1; // the store breaks after the key was made
+      return boundAnswer();
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const token = await buildProvider().getToken();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(token.access_token).toBe(stillValid);
+    expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe(before);
+    expect(await storedKey()).toBeNull();
+    await vi.waitFor(
+      async () => expect(await readKeyRecord(STAGING_ID)).toBeUndefined(),
+      FLOW
+    );
+  });
+
+  it('does not upgrade a plain session without the Web Locks API', async () => {
+    removeLocks();
+    const stillValid = jwtExpiringIn(3600);
+    localStorage.setItem(
+      AUTH_TOKEN_KEY,
+      JSON.stringify({ access_token: stillValid, refresh_token: 'raw-0' })
+    );
+    const fetchMock = vi.fn().mockResolvedValue(boundAnswer());
+    vi.stubGlobal('fetch', fetchMock);
+
+    const token = await buildProvider().getToken();
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(token.access_token).toBe(stillValid);
+  });
+
+  it('refreshes a plain session near expiry without a proof without the Web Locks API', async () => {
+    removeLocks();
+    await storeNewKey();
+    storePlain(60);
+    const fetchMock = vi.fn().mockResolvedValue(plainAnswer());
+    vi.stubGlobal('fetch', fetchMock);
+
+    const token = await buildProvider().getToken();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(sentParams(fetchMock.mock.calls[0][1]).has('dpop')).toBe(false);
+    expect(token.refresh_token).toBe('raw-1');
+  });
+
+  it('binds a sign-in without the Web Locks API', async () => {
+    removeLocks();
+    const { fetchMock, signIn } = prepareSignIn();
+    fetchMock.mockResolvedValueOnce(boundAnswer());
+
+    signIn();
+
+    await vi.waitFor(
+      () => expect(window.location.reload).toHaveBeenCalled(),
+      FLOW
+    );
+    expect(readStorage().refresh_token).toBe('tcr1.signed-in');
+    expect(await publicX(await storedKey())).toBe(
+      sentJwk(fetchMock.mock.calls[0][1]).x
+    );
   });
 });
 
@@ -2185,11 +2498,11 @@ describe('the sign-in key waits in a staging record', () => {
       FLOW
     );
     expect(await readKeyRecord(STAGING_ID)).toBeUndefined();
-    expect(await loadKeyPair(CLIENT_ID, false)).not.toBeNull();
+    expect(await storedKey()).not.toBeNull();
   });
 
   it('leaves no staging record and the key untouched after a failed exchange', async () => {
-    const existing = await loadKeyPair(CLIENT_ID, true);
+    const existing = await storeNewKey();
     const { fetchMock, signIn } = prepareSignIn();
     fetchMock.mockResolvedValueOnce(
       answer({ status: 403, body: { message: 'no access' } })
@@ -2203,7 +2516,7 @@ describe('the sign-in key waits in a staging record', () => {
       async () => expect(await readKeyRecord(STAGING_ID)).toBeUndefined(),
       FLOW
     );
-    expect(await loadKeyPair(CLIENT_ID, false)).toBe(existing);
+    expect(await storedKey()).toBe(existing);
   });
 
   it('leaves no staging record when identity answers with plain tokens', async () => {
@@ -2220,22 +2533,37 @@ describe('the sign-in key waits in a staging record', () => {
       async () => expect(await readKeyRecord(STAGING_ID)).toBeUndefined(),
       FLOW
     );
-    expect(await loadKeyPair(CLIENT_ID, false)).toBeNull();
+    expect(await storedKey()).toBeNull();
   });
 
-  it('puts the previous key back when the session cannot be written', async () => {
-    const previous = await loadKeyPair(CLIENT_ID, true);
-    storeBound('tcr1.existing', 'tcn1.existing', 'sid-a');
-    const before = localStorage.getItem(AUTH_TOKEN_KEY);
-    const { fetchMock, signIn } = prepareSignIn();
-    fetchMock.mockResolvedValueOnce(boundAnswer());
-    const setItem = localStorage.setItem.bind(localStorage);
+  // fails the session write; `meanwhile` runs just before it fails. Put back
+  // by hand: happy-dom's localStorage ignores how restoreAllMocks undoes a spy.
+  const failSessionWrite = (meanwhile = () => {}) => {
+    const original = localStorage.setItem;
+    const setItem = original.bind(localStorage);
     vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
       if (key === AUTH_TOKEN_KEY) {
+        meanwhile();
         throw new Error('the quota is used up');
       }
       setItem(key, value);
     });
+    onTestFinished(() => {
+      Object.defineProperty(localStorage, 'setItem', {
+        value: original,
+        configurable: true,
+        writable: true,
+      });
+    });
+  };
+
+  it('puts the previous key back when the session cannot be written', async () => {
+    const previous = await storeNewKey();
+    storeBound('tcr1.existing', 'tcn1.existing', 'sid-a');
+    const before = localStorage.getItem(AUTH_TOKEN_KEY);
+    const { fetchMock, signIn } = prepareSignIn();
+    fetchMock.mockResolvedValueOnce(boundAnswer());
+    failSessionWrite();
 
     const { result } = signIn();
 
@@ -2247,25 +2575,13 @@ describe('the sign-in key waits in a staging record', () => {
         }),
       FLOW
     );
-    expect(await loadKeyPair(CLIENT_ID, false)).toBe(previous);
+    expect(await storedKey()).toBe(previous);
     expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe(before);
     expect(window.location.reload).not.toHaveBeenCalled();
   });
 
-  // fails the session write; `meanwhile` runs just before it fails
-  const failSessionWrite = (meanwhile = () => {}) => {
-    const setItem = localStorage.setItem.bind(localStorage);
-    vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
-      if (key === AUTH_TOKEN_KEY) {
-        meanwhile();
-        throw new Error('the quota is used up');
-      }
-      setItem(key, value);
-    });
-  };
-
   it("leaves another sign-in's newer key alone when the session cannot be written", async () => {
-    await loadKeyPair(CLIENT_ID, true);
+    await storeNewKey();
     const newer = await p256(false);
     const { fetchMock, signIn } = prepareSignIn();
     fetchMock.mockResolvedValueOnce(boundAnswer());
@@ -2279,7 +2595,7 @@ describe('the sign-in key waits in a staging record', () => {
 
     await vi.waitFor(() => expect(result.current.status).toBe('failed'), FLOW);
     await planted;
-    expect(await loadKeyPair(CLIENT_ID, false)).toBe(newer);
+    expect(await storedKey()).toBe(newer);
   });
 
   it('deletes the new key when there was none before and the session cannot be written', async () => {
@@ -2290,8 +2606,29 @@ describe('the sign-in key waits in a staging record', () => {
     const { result } = signIn();
 
     await vi.waitFor(() => expect(result.current.status).toBe('failed'), FLOW);
-    expect(await loadKeyPair(CLIENT_ID, false)).toBeNull();
+    expect(await storedKey()).toBeNull();
     expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBeNull();
+  });
+
+  it('puts the previous key back when an upgraded session cannot be written', async () => {
+    const previous = await storeNewKey();
+    const stillValid = jwtExpiringIn(3600);
+    localStorage.setItem(
+      AUTH_TOKEN_KEY,
+      JSON.stringify({ access_token: stillValid, refresh_token: 'raw-0' })
+    );
+    const before = localStorage.getItem(AUTH_TOKEN_KEY);
+    const fetchMock = vi.fn().mockResolvedValue(boundAnswer());
+    vi.stubGlobal('fetch', fetchMock);
+    failSessionWrite();
+
+    const token = await buildProvider().getToken();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(token.access_token).toBe(stillValid);
+    expect(await storedKey()).toBe(previous);
+    expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe(before);
+    expect(await readKeyRecord(STAGING_ID)).toBeUndefined();
   });
 
   it('deletes the staging record on logout', async () => {

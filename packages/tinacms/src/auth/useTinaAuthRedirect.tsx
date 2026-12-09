@@ -9,6 +9,7 @@ import {
   restoreKeyRecord,
   storeKeyPair,
   tokenEndpoint,
+  withBindLock,
 } from './boundKey';
 
 export interface AuthRedirectParams {
@@ -182,43 +183,46 @@ export const useTinaAuthRedirect = (
       })
       .then(async ({ data, proofSent }) => {
         const bound = bindTokens && isBoundToken(data.refresh_token);
-        // a bound token is useless without the key that signed for it: keep
-        // the key before the token, and keep neither if the key cannot be
-        const replaced =
-          bound && keyPair ? await storeKeyPair(client_id, keyPair) : null;
-        if (bound && !replaced) {
-          throw new Error('The signing key could not be stored');
-        }
-        try {
-          localStorage.setItem(
-            AUTH_TOKEN_KEY,
-            JSON.stringify(
-              bound
-                ? {
-                    refresh_token: data.refresh_token,
-                    dpop_nonce:
-                      typeof data.dpop_nonce === 'string'
-                        ? data.dpop_nonce
-                        : undefined,
-                    sid: newSessionId(),
-                    client_id,
-                  }
-                : {
-                    access_token: data.access_token,
-                    refresh_token: data.refresh_token,
-                    // identity was offered a proof and did not bind: do not
-                    // force an upgrade on every load for a while
-                    ...(proofSent ? { bind_checked_at: Date.now() } : {}),
-                  }
-            )
-          );
-        } catch (e) {
-          // without the entry the new key is no use: put the old one back
-          if (replaced && keyPair) {
-            await restoreKeyRecord(client_id, keyPair, replaced.previous);
+        const store = async () => {
+          // a bound token is useless without the key that signed for it: keep
+          // the key before the token, and keep neither if the key cannot be
+          const replaced =
+            bound && keyPair ? await storeKeyPair(client_id, keyPair) : null;
+          if (bound && !replaced) {
+            throw new Error('The signing key could not be stored');
           }
-          throw e;
-        }
+          try {
+            localStorage.setItem(
+              AUTH_TOKEN_KEY,
+              JSON.stringify(
+                bound
+                  ? {
+                      refresh_token: data.refresh_token,
+                      dpop_nonce:
+                        typeof data.dpop_nonce === 'string'
+                          ? data.dpop_nonce
+                          : undefined,
+                      sid: newSessionId(),
+                      client_id,
+                    }
+                  : {
+                      access_token: data.access_token,
+                      refresh_token: data.refresh_token,
+                      // identity was offered a proof and did not bind: do not
+                      // force an upgrade on every load for a while
+                      ...(proofSent ? { bind_checked_at: Date.now() } : {}),
+                    }
+              )
+            );
+          } catch (e) {
+            // without the entry the new key is no use: put the old one back
+            if (replaced && keyPair) {
+              await restoreKeyRecord(client_id, keyPair, replaced.previous);
+            }
+            throw e;
+          }
+        };
+        await withBindLock(client_id, store, store);
         if (!bound && keyPair) {
           void discardSigningKey(client_id);
         }

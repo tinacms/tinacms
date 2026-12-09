@@ -104,36 +104,28 @@ const withStore = async <T>(
   }
 };
 
+const bindLocks = () =>
+  typeof navigator === 'undefined' ? undefined : navigator.locks;
+
+/** Whether a plain session can be bound in this browser at all. */
+export const canBindTokens = () => keyStoreSupported() && !!bindLocks();
+
 /**
- * The project's non-extractable signing key, or null when there is none or
- * WebCrypto/IndexedDB is missing or fails. With `create`, a missing key is
- * generated and stored in the same transaction that looked for it, so tabs
- * racing to create one all end up with the same key.
+ * Runs `run` while no other tab of this origin binds a token for the project,
+ * so a key and the token bound to it are stored together. Runs `withoutLock`
+ * instead in a browser without the Web Locks API.
  */
-export async function loadKeyPair(
+export const withBindLock = async <T>(
   clientId: string,
-  create: boolean
-): Promise<CryptoKeyPair | null> {
-  if (!keyStoreSupported()) {
-    return null;
+  run: () => Promise<T>,
+  withoutLock: () => T | Promise<T>
+): Promise<T> => {
+  const locks = bindLocks();
+  if (!locks) {
+    return withoutLock();
   }
-  try {
-    const fresh = create ? await newKeyPair() : null;
-    return await withStore(create ? 'readwrite' : 'readonly', async (store) => {
-      const existing = await settle<unknown>(store.get(clientId));
-      if (isUsableKeyPair(existing)) {
-        return existing;
-      }
-      if (!fresh) {
-        return null;
-      }
-      await settle(store.put(fresh, clientId));
-      return fresh;
-    });
-  } catch {
-    return null;
-  }
-}
+  return locks.request(`tinacms-auth-bind:${clientId}`, run);
+};
 
 /**
  * The project's signing key for a stored bound token. 'missing' means the key
@@ -174,9 +166,10 @@ const writeQuietly = async (
 };
 
 /**
- * A new signing key for a sign-in. It is written only to a staging record, so
- * the project's key is untouched until storeKeyPair; the same transaction
- * reads the project's record, as storeKeyPair will. Null when WebCrypto or
+ * A new signing key for a sign-in, or for binding a plain session. It is
+ * written only to a staging record, so the project's key is untouched until
+ * storeKeyPair; the same transaction reads the project's record, as
+ * storeKeyPair will. Null when WebCrypto or
  * IndexedDB is missing or the store cannot be read and written: a key that
  * cannot be kept is no use to bind to.
  */
