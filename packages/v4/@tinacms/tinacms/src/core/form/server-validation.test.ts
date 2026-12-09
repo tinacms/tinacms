@@ -125,6 +125,21 @@ describe('the Backend validation matches the form', () => {
     expect(backend).toEqual(form);
   });
 
+  it('checks a required subfield of an optional object the file does not state', () => {
+    const optional: CollectionSchema = {
+      ...fixture,
+      fields: [
+        t.object({
+          name: 'meta',
+          fields: [t.string({ name: 'note', validators: [required] })],
+        }),
+      ],
+    };
+    const { form, backend } = bothSides({}, optional);
+    expect(form).toEqual({ 'meta.note': ['note is required'] });
+    expect(backend).toEqual(form);
+  });
+
   it('shows the two known differences', () => {
     const rich: CollectionSchema = {
       ...fixture,

@@ -968,6 +968,43 @@ describe('AC9 & AC10: required object validation and list item error isolation',
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
   });
 
+  it('reveals a required object message only once the editor leaves the cleared subfield', async () => {
+    const collection: CollectionSchema = {
+      name: 'page',
+      label: 'Pages',
+      format: 'mdx',
+      fields: [
+        t.object({
+          name: 'seo',
+          label: 'SEO',
+          validators: [required()],
+          fields: [t.number({ name: 'views', label: 'Views' })],
+        }),
+      ],
+    };
+    renderForm(collection, {});
+    const alerts = () =>
+      screen.queryAllByRole('alert').map((el) => el.textContent);
+    const heldErrors = () => {
+      const form = useFormStore.getState().forms[toFormId(DOCUMENT_PATH)];
+      return form && 'errors' in form ? form.errors : undefined;
+    };
+
+    const views = await screen.findByLabelText(/^Views\b/);
+    await userEvent.type(views, '4');
+    await userEvent.clear(views);
+    await waitFor(() =>
+      expect(heldErrors()).toEqual({ seo: ['SEO is required'] })
+    );
+    expect(alerts()).toEqual([]);
+
+    await userEvent.tab();
+    await waitFor(() => expect(alerts()).toEqual(['SEO is required']));
+
+    await userEvent.type(views, '2');
+    await waitFor(() => expect(alerts()).toEqual([]));
+  });
+
   it('isolates required object errors to the absent list item before and after removing item 0', async () => {
     const collection: CollectionSchema = {
       name: 'page',
