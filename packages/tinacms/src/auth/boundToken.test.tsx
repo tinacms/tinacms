@@ -2281,6 +2281,7 @@ describe('binding a plain session', () => {
 
   it('binds a plain session once when two tabs ask for a token at the same time', async () => {
     storePlain(3600);
+    const stored = readStorage();
     const live = new Set(['raw-0']);
     let boundTo: string | undefined;
     let generation = 0;
@@ -2321,7 +2322,10 @@ describe('binding a plain session', () => {
     expect(plainCalls).toHaveLength(1);
     expect(sentParams(plainCalls[0][1]).get('dpop')).toBeTruthy();
     expect(fromA.refresh_token).toMatch(/^tcr1\./);
-    expect(fromB.access_token).toBeTruthy();
+    expect(fromB).toMatchObject({
+      access_token: stored.access_token,
+      refresh_token: 'raw-0',
+    });
     await vi.waitFor(
       async () =>
         expect((await tabB.getToken()).refresh_token).toMatch(/^tcr1\./),
@@ -2346,6 +2350,7 @@ describe('binding a plain session', () => {
       return boundAnswer({ refresh_token: 'tcr1.upgraded' });
     });
     vi.stubGlobal('fetch', fetchMock);
+    onTestFinished(() => release());
     return { fetchMock, release, wasSent: () => sent };
   };
 

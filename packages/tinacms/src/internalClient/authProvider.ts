@@ -545,7 +545,8 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
         }
       },
       withoutKey,
-      // another tab is binding: a caller whose token is still valid need not wait
+      // the lock is taken, by a tab binding or signing in: a caller whose token
+      // is still valid need not wait
       onDegraded
     );
   }
