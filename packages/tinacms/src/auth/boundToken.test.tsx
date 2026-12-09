@@ -11,13 +11,23 @@ import { TinaCloudProvider } from './TinaCloudProvider';
 import { useTinaAuthRedirect } from './useTinaAuthRedirect';
 
 // happy-dom has no IndexedDB: a minimal stand-in covering what boundKey uses.
+// `failOpens` / `abortTransactions` make that many next opens or
+// transactions fail, the way a browser's store can fail to be read.
 const fakeIndexedDB = () => {
   const databases = new Map<string, Map<string, Map<unknown, unknown>>>();
   const later = (fn: () => void) => setTimeout(fn, 0);
-  return {
+  const control = {
+    failOpens: 0,
+    abortTransactions: 0,
     open(name: string) {
       const request: any = {};
       later(() => {
+        if (control.failOpens > 0) {
+          control.failOpens -= 1;
+          request.error = new Error('the store could not be opened');
+          request.onerror?.();
+          return;
+        }
         let stores = databases.get(name);
         const isNew = !stores;
         if (!stores) {
@@ -30,10 +40,21 @@ const fakeIndexedDB = () => {
           transaction: (storeName: string) => {
             const tx: any = {};
             let pending = 0;
+            const aborts = control.abortTransactions > 0;
+            if (aborts) {
+              control.abortTransactions -= 1;
+            }
             const op = (run: () => unknown) => {
               const r: any = {};
               pending += 1;
               later(() => {
+                if (aborts) {
+                  r.error = new Error('the transaction was aborted');
+                  r.onerror?.();
+                  tx.error = r.error;
+                  tx.onabort?.();
+                  return;
+                }
                 r.result = run();
                 r.onsuccess?.();
                 pending -= 1;
@@ -61,6 +82,7 @@ const fakeIndexedDB = () => {
       return request;
     },
   };
+  return control;
 };
 
 const CLIENT_ID = 'client-id';
@@ -86,9 +108,9 @@ const thumbprint = (jwk: { x: string; y: string }) =>
     .update(`{"crv":"P-256","kty":"EC","x":"${jwk.x}","y":"${jwk.y}"}`)
     .digest('base64url');
 
-const jwtExpiringIn = (seconds: number) =>
+const jwtExpiringIn = (seconds: number, claims: object = {}) =>
   `${Buffer.from('{"alg":"none"}').toString('base64url')}.${Buffer.from(
-    JSON.stringify({ exp: Math.floor(Date.now() / 1000) + seconds })
+    JSON.stringify({ exp: Math.floor(Date.now() / 1000) + seconds, ...claims })
   ).toString('base64url')}.sig`;
 
 type FakeAnswer = { status: number; body?: unknown };
@@ -111,11 +133,17 @@ const proofNonce = (init: RequestInit) =>
 const readStorage = () =>
   JSON.parse(localStorage.getItem(AUTH_TOKEN_KEY) || 'null');
 
-const storeBound = (refreshToken: string, nonce = 'tcn1.stored') =>
+const storeBound = (
+  refreshToken: string,
+  nonce = 'tcn1.stored',
+  sid?: string
+) =>
   localStorage.setItem(
     AUTH_TOKEN_KEY,
-    JSON.stringify({ refresh_token: refreshToken, dpop_nonce: nonce })
+    JSON.stringify({ refresh_token: refreshToken, dpop_nonce: nonce, sid })
   );
+
+const SID_PATTERN = /^[A-Za-z0-9_-]{22}$/;
 
 const buildProvider = () =>
   new TinaCloudAuthProvider({
@@ -126,8 +154,8 @@ const buildProvider = () =>
   });
 
 // Models identity over WorkOS rotation: each bound token refreshes once.
-const boundIdentity = (first: string, accessLifetime = 3600) => {
-  const live = new Set([first]);
+const boundIdentity = (first: string | string[], accessLifetime = 3600) => {
+  const live = new Set(Array.isArray(first) ? first : [first]);
   let generation = 0;
   return vi.fn(async (url: string, init: RequestInit) => {
     if (url === TOKEN_URL) {
@@ -144,7 +172,7 @@ const boundIdentity = (first: string, accessLifetime = 3600) => {
       return answer({
         status: 200,
         body: {
-          access_token: jwtExpiringIn(accessLifetime),
+          access_token: jwtExpiringIn(accessLifetime, { gen: generation }),
           refresh_token: next,
           dpop_nonce: `tcn1.nonce-${generation}`,
         },
@@ -323,12 +351,13 @@ describe('sign-in code exchange with a bound token', () => {
       false
     );
     expect(proofNonce(second)).toBe('tcn1.first');
-    expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe(
-      JSON.stringify({
-        refresh_token: 'tcr1.signed-in',
-        dpop_nonce: 'tcn1.second',
-      })
-    );
+    const stored = readStorage();
+    expect(Object.keys(stored)).toEqual(['refresh_token', 'dpop_nonce', 'sid']);
+    expect(stored).toMatchObject({
+      refresh_token: 'tcr1.signed-in',
+      dpop_nonce: 'tcn1.second',
+    });
+    expect(stored.sid).toMatch(SID_PATTERN);
     expect(await loadKeyPair(CLIENT_ID, false)).not.toBeNull();
   });
 
@@ -348,7 +377,54 @@ describe('sign-in code exchange with a bound token', () => {
     expect(readStorage()).toEqual({
       access_token: 'access',
       refresh_token: 'raw-refresh',
+      bind_checked_at: expect.any(Number),
     });
+  });
+
+  it('signs in without a proof when identity cannot accept the proof', async () => {
+    vi.stubGlobal('indexedDB', fakeIndexedDB());
+    fetchMock
+      .mockResolvedValueOnce(
+        answer({ status: 400, body: { message: 'invalid proof' } })
+      )
+      .mockResolvedValueOnce(
+        answer({
+          status: 200,
+          body: { access_token: 'access', refresh_token: 'raw-refresh' },
+        })
+      );
+
+    const { result } = signIn();
+
+    await vi.waitFor(() => expect(window.location.reload).toHaveBeenCalled());
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const [first, second] = fetchMock.mock.calls.map(([, init]) =>
+      sentParams(init)
+    );
+    expect(first.get('dpop')).toBeTruthy();
+    expect(second.has('dpop')).toBe(false);
+    expect(second.get('code')).toBe('code');
+    expect(second.get('code_verifier')).toBe('verifier');
+    expect(second.get('client_id')).toBe(CLIENT_ID);
+    expect(readStorage()).toEqual({
+      access_token: 'access',
+      refresh_token: 'raw-refresh',
+      bind_checked_at: expect.any(Number),
+    });
+    expect(result.current.status).not.toBe('failed');
+  });
+
+  it('falls back without a proof at most once', async () => {
+    vi.stubGlobal('indexedDB', fakeIndexedDB());
+    fetchMock.mockResolvedValue(
+      answer({ status: 400, body: { message: 'invalid proof' } })
+    );
+
+    const { result } = signIn();
+
+    await vi.waitFor(() => expect(result.current.status).toBe('failed'));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBeNull();
   });
 
   it('sends no proof without IndexedDB', async () => {
@@ -389,8 +465,210 @@ const renderEditor = (authProvider: TinaCloudAuthProvider) => {
 };
 
 describe('TinaCloudAuthProvider with a bound token', () => {
+  let idb: ReturnType<typeof fakeIndexedDB>;
+
   beforeEach(() => {
-    vi.stubGlobal('indexedDB', fakeIndexedDB());
+    idb = fakeIndexedDB();
+    vi.stubGlobal('indexedDB', idb);
+  });
+
+  // moves the clock past a refresh cool-down without waiting for it
+  const skipAhead = (ms: number) => {
+    const realNow = Date.now.bind(Date);
+    vi.spyOn(Date, 'now').mockImplementation(() => realNow() + ms);
+  };
+
+  it('treats a key store that cannot be opened as unavailable and keeps the stored token', async () => {
+    await loadKeyPair(CLIENT_ID, true);
+    storeBound('tcr1.bound-0', 'tcn1.stored', 'sid-a');
+    const before = localStorage.getItem(AUTH_TOKEN_KEY);
+    const fetchMock = boundIdentity('tcr1.bound-0');
+    vi.stubGlobal('fetch', fetchMock);
+    const provider = buildProvider();
+    idb.failOpens = 2;
+
+    const error = await provider.getToken().catch((e) => e);
+
+    expect(error.name).toBe('TokenRefreshUnavailableError');
+    expect(idb.failOpens).toBe(0); // read again on the retry
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe(before);
+
+    skipAhead(60_000);
+    const token = await provider.getToken();
+
+    expect(token.access_token).toBeTruthy();
+    expect(tokenCalls(fetchMock)).toHaveLength(1);
+    expect(sentParams(tokenCalls(fetchMock)[0][1]).get('refresh_token')).toBe(
+      'tcr1.bound-0'
+    );
+    expect(readStorage()).toEqual({
+      refresh_token: 'tcr1.bound-1',
+      dpop_nonce: 'tcn1.nonce-1',
+      sid: 'sid-a',
+    });
+  });
+
+  it('reads the key again on the retry after an aborted transaction', async () => {
+    await loadKeyPair(CLIENT_ID, true);
+    storeBound('tcr1.bound-0');
+    const fetchMock = boundIdentity('tcr1.bound-0');
+    vi.stubGlobal('fetch', fetchMock);
+    idb.abortTransactions = 1;
+
+    const token = await buildProvider().getToken();
+
+    expect(token.access_token).toBeTruthy();
+    expect(tokenCalls(fetchMock)).toHaveLength(1);
+    expect(readStorage().refresh_token).toBe('tcr1.bound-1');
+  });
+
+  it('keeps handing out a still-valid access token while the key store cannot be read', async () => {
+    await loadKeyPair(CLIENT_ID, true);
+    storeBound('tcr1.bound-0');
+    const fetchMock = boundIdentity('tcr1.bound-0', 100);
+    vi.stubGlobal('fetch', fetchMock);
+    const provider = buildProvider();
+    const first = await provider.getToken();
+    const stored = localStorage.getItem(AUTH_TOKEN_KEY);
+    idb.abortTransactions = 2;
+
+    const second = await provider.getToken();
+
+    expect(second.access_token).toBe(first.access_token);
+    await vi.waitFor(
+      () =>
+        expect(console.error).toHaveBeenCalledWith(
+          expect.objectContaining({ name: 'TokenRefreshUnavailableError' })
+        ),
+      { timeout: 3000 }
+    );
+    expect(tokenCalls(fetchMock)).toHaveLength(1);
+    expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe(stored);
+  });
+
+  it('treats a proof that cannot be signed as unavailable, not as refused', async () => {
+    await loadKeyPair(CLIENT_ID, true);
+    storeBound('tcr1.bound-0');
+    const before = localStorage.getItem(AUTH_TOKEN_KEY);
+    const fetchMock = boundIdentity('tcr1.bound-0');
+    vi.stubGlobal('fetch', fetchMock);
+    const sign = vi
+      .spyOn(crypto.subtle, 'sign')
+      .mockRejectedValue(new Error('signing failed'));
+    const provider = buildProvider();
+
+    const error = await provider.getToken().catch((e) => e);
+
+    expect(error.name).toBe('TokenRefreshUnavailableError');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe(before);
+
+    sign.mockRestore();
+    skipAhead(60_000);
+    expect((await provider.getToken()).access_token).toBeTruthy();
+  });
+
+  it('keeps the sid of the stored sign-in through refreshes', async () => {
+    await loadKeyPair(CLIENT_ID, true);
+    storeBound('tcr1.bound-0', 'tcn1.stored', 'sid-a');
+    vi.stubGlobal('fetch', boundIdentity('tcr1.bound-0', 60));
+    const provider = buildProvider();
+
+    await provider.getToken();
+    await provider.getToken();
+
+    expect(readStorage()).toEqual({
+      refresh_token: 'tcr1.bound-2',
+      dpop_nonce: 'tcn1.nonce-2',
+      sid: 'sid-a',
+    });
+  });
+
+  it('keeps working with a stored entry that has no sid', async () => {
+    await loadKeyPair(CLIENT_ID, true);
+    storeBound('tcr1.bound-0');
+    const fetchMock = boundIdentity('tcr1.bound-0');
+    vi.stubGlobal('fetch', fetchMock);
+    const provider = buildProvider();
+
+    const first = await provider.getToken();
+    const again = await provider.getToken();
+
+    expect(again.access_token).toBe(first.access_token);
+    expect(tokenCalls(fetchMock)).toHaveLength(1);
+    expect(readStorage()).toEqual({
+      refresh_token: 'tcr1.bound-1',
+      dpop_nonce: 'tcn1.nonce-1',
+    });
+  });
+
+  it('drops its access token when another tab has stored a different sign-in', async () => {
+    await loadKeyPair(CLIENT_ID, true);
+    storeBound('tcr1.bound-0', 'tcn1.stored', 'sid-a');
+    const fetchMock = boundIdentity(['tcr1.bound-0', 'tcr1.user-2']);
+    vi.stubGlobal('fetch', fetchMock);
+    const tabB = buildProvider();
+    const asUser1 = await tabB.getToken();
+
+    // tab A logs out and signs in again as someone else
+    storeBound('tcr1.user-2', 'tcn1.user-2', 'sid-b');
+    const asUser2 = await tabB.getToken();
+
+    expect(asUser2.access_token).toBeTruthy();
+    expect(asUser2.access_token).not.toBe(asUser1.access_token);
+    const calls = tokenCalls(fetchMock);
+    expect(calls).toHaveLength(2);
+    expect(sentParams(calls[1][1]).get('refresh_token')).toBe('tcr1.user-2');
+    expect(proofNonce(calls[1][1])).toBe('tcn1.user-2');
+    expect(readStorage()).toEqual({
+      refresh_token: asUser2.refresh_token,
+      dpop_nonce: 'tcn1.nonce-2',
+      sid: 'sid-b',
+    });
+  });
+
+  it('discards a refresh result when a different sign-in was stored while it ran', async () => {
+    await loadKeyPair(CLIENT_ID, true);
+    storeBound('tcr1.bound-0', 'tcn1.stored', 'sid-a');
+    const identity = boundIdentity(['tcr1.bound-0', 'tcr1.user-2']);
+    const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
+      if (sentParams(init).get('refresh_token') === 'tcr1.bound-0') {
+        storeBound('tcr1.user-2', 'tcn1.user-2', 'sid-b');
+      }
+      return identity(url, init);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const token = await buildProvider().getToken();
+
+    const calls = tokenCalls(fetchMock);
+    expect(calls).toHaveLength(2);
+    expect(sentParams(calls[1][1]).get('refresh_token')).toBe('tcr1.user-2');
+    expect(token.refresh_token).toBe('tcr1.bound-2');
+    expect(readStorage()).toEqual({
+      refresh_token: 'tcr1.bound-2',
+      dpop_nonce: 'tcn1.nonce-2',
+      sid: 'sid-b',
+    });
+  });
+
+  it('logs out when the stored sign-in disappears while a refresh runs', async () => {
+    await loadKeyPair(CLIENT_ID, true);
+    storeBound('tcr1.bound-0', 'tcn1.stored', 'sid-a');
+    const identity = boundIdentity('tcr1.bound-0');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit) => {
+        localStorage.removeItem(AUTH_TOKEN_KEY);
+        return identity(url, init);
+      })
+    );
+
+    const token = await buildProvider().getToken();
+
+    expect(token.access_token).toBeNull();
+    expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBeNull();
   });
 
   it('gets an access token with one refresh after a reload and shows the editor', async () => {
@@ -546,6 +824,7 @@ describe('TinaCloudAuthProvider with a bound token', () => {
     expect(readStorage()).toEqual({
       refresh_token: 'tcr1.bound-1',
       dpop_nonce: 'tcn1.nonce-1',
+      sid: expect.stringMatching(SID_PATTERN),
     });
   });
 
@@ -564,13 +843,166 @@ describe('TinaCloudAuthProvider with a bound token', () => {
     );
     vi.stubGlobal('fetch', fetchMock);
 
+    const before = Date.now();
     await buildProvider().getToken();
 
     expect(sentParams(fetchMock.mock.calls[0][1]).get('dpop')).toBeTruthy();
     expect(readStorage()).toEqual({
       access_token: refreshed,
       refresh_token: 'raw-1',
+      bind_checked_at: expect.any(Number),
     });
+    expect(readStorage().bind_checked_at).toBeGreaterThanOrEqual(before);
+  });
+
+  it('does not force an upgrade within an hour of identity answering a proof with a plain token', async () => {
+    const stillValid = jwtExpiringIn(3600);
+    localStorage.setItem(
+      AUTH_TOKEN_KEY,
+      JSON.stringify({
+        access_token: stillValid,
+        refresh_token: 'raw-0',
+        bind_checked_at: Date.now() - 59 * 60 * 1000,
+      })
+    );
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const token = await buildProvider().getToken();
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(token.access_token).toBe(stillValid);
+  });
+
+  it('forces an upgrade again once that answer is an hour old', async () => {
+    localStorage.setItem(
+      AUTH_TOKEN_KEY,
+      JSON.stringify({
+        access_token: jwtExpiringIn(3600),
+        refresh_token: 'raw-0',
+        bind_checked_at: Date.now() - 61 * 60 * 1000,
+      })
+    );
+    const fetchMock = vi.fn().mockResolvedValue(
+      answer({
+        status: 200,
+        body: {
+          access_token: jwtExpiringIn(3600),
+          refresh_token: 'tcr1.bound-1',
+          dpop_nonce: 'tcn1.nonce-1',
+        },
+      })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const token = await buildProvider().getToken();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(sentParams(fetchMock.mock.calls[0][1]).get('dpop')).toBeTruthy();
+    expect(token.refresh_token).toBe('tcr1.bound-1');
+    expect(readStorage().bind_checked_at).toBeUndefined();
+  });
+
+  it('still offers a proof on a refresh near expiry within that hour', async () => {
+    localStorage.setItem(
+      AUTH_TOKEN_KEY,
+      JSON.stringify({
+        access_token: jwtExpiringIn(60),
+        refresh_token: 'raw-0',
+        bind_checked_at: Date.now() - 1000,
+      })
+    );
+    const fetchMock = vi.fn().mockResolvedValue(
+      answer({
+        status: 200,
+        body: {
+          access_token: jwtExpiringIn(3600),
+          refresh_token: 'tcr1.bound-1',
+          dpop_nonce: 'tcn1.nonce-1',
+        },
+      })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    await loadKeyPair(CLIENT_ID, true);
+
+    const token = await buildProvider().getToken();
+
+    expect(sentParams(fetchMock.mock.calls[0][1]).get('dpop')).toBeTruthy();
+    expect(token.refresh_token).toBe('tcr1.bound-1');
+    expect(readStorage()).toEqual({
+      refresh_token: 'tcr1.bound-1',
+      dpop_nonce: 'tcn1.nonce-1',
+      sid: expect.stringMatching(SID_PATTERN),
+    });
+  });
+
+  it('refreshes a plain token again without a proof when identity cannot accept the proof', async () => {
+    localStorage.setItem(
+      AUTH_TOKEN_KEY,
+      JSON.stringify({
+        access_token: jwtExpiringIn(60),
+        refresh_token: 'raw-0',
+      })
+    );
+    const refreshed = jwtExpiringIn(3600);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        answer({ status: 400, body: { message: 'invalid proof' } })
+      )
+      .mockResolvedValueOnce(
+        answer({
+          status: 200,
+          body: { access_token: refreshed, refresh_token: 'raw-1' },
+        })
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const token = await buildProvider().getToken();
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const [first, second] = fetchMock.mock.calls.map(([, init]) =>
+      sentParams(init)
+    );
+    expect(first.get('dpop')).toBeTruthy();
+    expect(first.get('refresh_token')).toBe('raw-0');
+    expect(second.has('dpop')).toBe(false);
+    expect(second.get('refresh_token')).toBe('raw-0');
+    expect(token.access_token).toBe(refreshed);
+    expect(readStorage()).toEqual({
+      access_token: refreshed,
+      refresh_token: 'raw-1',
+      bind_checked_at: expect.any(Number),
+    });
+    expect(console.error).not.toHaveBeenCalled();
+  });
+
+  it('treats a refusal of the plain retry as the refusal it is', async () => {
+    localStorage.setItem(
+      AUTH_TOKEN_KEY,
+      JSON.stringify({
+        // too close to expiry to be handed out while the refresh fails
+        access_token: jwtExpiringIn(5),
+        refresh_token: 'raw-0',
+      })
+    );
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        answer({ status: 400, body: { message: 'invalid proof' } })
+      )
+      .mockResolvedValueOnce(
+        answer({ status: 401, body: { message: 'failed to refresh token' } })
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const error = await buildProvider()
+      .getToken()
+      .catch((e) => e);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(error.name).not.toBe('TokenRefreshUnavailableError');
+    expect(error.message).toBe('Unable to refresh auth tokens');
   });
 
   it('sends no proof and does not upgrade without IndexedDB', async () => {
@@ -673,7 +1105,7 @@ describe('TinaCloudAuthProvider with a bound token', () => {
 
   it('keeps its own access token when another tab has rotated the stored token', async () => {
     await loadKeyPair(CLIENT_ID, true);
-    storeBound('tcr1.bound-0');
+    storeBound('tcr1.bound-0', 'tcn1.stored', 'sid-a');
     const fetchMock = boundIdentity('tcr1.bound-0');
     vi.stubGlobal('fetch', fetchMock);
     const tabA = buildProvider();
@@ -686,5 +1118,6 @@ describe('TinaCloudAuthProvider with a bound token', () => {
     expect(tokenCalls(fetchMock)).toHaveLength(2);
     expect(againA.access_token).toBe(fromA.access_token);
     expect(readStorage().refresh_token).toBe('tcr1.bound-2');
+    expect(readStorage().sid).toBe('sid-a');
   });
 });

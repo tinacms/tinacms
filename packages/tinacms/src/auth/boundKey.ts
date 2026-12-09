@@ -31,6 +31,9 @@ const withStore = async <T>(
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error);
     });
+    // a failed request rejects `run` first; the transaction's own failure
+    // that follows must not surface as an unhandled rejection
+    done.catch(() => {});
     const result = await run(tx.objectStore(STORE));
     await done;
     return result;
@@ -77,6 +80,28 @@ export async function loadKeyPair(
   }
 }
 
+/**
+ * The project's signing key for a stored bound token. 'missing' means the key
+ * store was read and holds no key (or WebCrypto/IndexedDB is not there at
+ * all); 'failed' means the store could not be read, which says nothing about
+ * whether the key still exists.
+ */
+export async function findKeyPair(
+  clientId: string
+): Promise<CryptoKeyPair | 'missing' | 'failed'> {
+  if (!keyStoreSupported()) {
+    return 'missing';
+  }
+  try {
+    const existing = await withStore('readonly', (store) =>
+      settle<CryptoKeyPair | undefined>(store.get(clientId))
+    );
+    return existing?.privateKey && existing.publicKey ? existing : 'missing';
+  } catch {
+    return 'failed';
+  }
+}
+
 export async function deleteKeyPair(clientId: string): Promise<void> {
   if (!keyStoreSupported()) {
     return;
@@ -98,6 +123,10 @@ const base64url = (bytes: Uint8Array) => {
     .replace(/\//g, '_')
     .replace(/=+$/, '');
 };
+
+/** A random id for one sign-in, stored next to its bound refresh token. */
+export const newSessionId = () =>
+  base64url(crypto.getRandomValues(new Uint8Array(16)));
 
 const encodeJson = (value: unknown) =>
   base64url(new TextEncoder().encode(JSON.stringify(value)));

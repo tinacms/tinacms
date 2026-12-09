@@ -8,8 +8,10 @@ import { AUTH_TOKEN_KEY, authenticate } from '../auth/authenticate';
 import {
   createProof,
   deleteKeyPair,
+  findKeyPair,
   isBoundToken,
   loadKeyPair,
+  newSessionId,
 } from '../auth/boundKey';
 import DefaultSessionProvider from '../auth/defaultSessionProvider';
 import { bearerToken } from './bearerToken';
@@ -47,15 +49,29 @@ class TokenRefreshUnavailableError extends Error {
   }
 }
 
-// In localStorage a bound refresh token is kept with the latest proof nonce and no access token.
-type StoredTokens = TokenObject & { dpop_nonce?: string };
+const BIND_CHECK_INTERVAL_MS = 60 * 60 * 1000;
+
+// In localStorage a bound refresh token is kept with the latest proof nonce,
+// the id of the sign-in it belongs to and no access token. A plain session
+// may carry when identity last answered a proof with a plain token.
+type StoredTokens = TokenObject & {
+  dpop_nonce?: string;
+  sid?: string;
+  bind_checked_at?: number;
+};
 
 type RefreshAttempt =
-  | { kind: 'ok'; tokens: TokenObject; nonce?: string }
+  | { kind: 'ok'; tokens: TokenObject; nonce?: string; proofSent?: boolean }
   | { kind: 'refused'; error: Error }
   | { kind: 'transient'; error: unknown; retryAfterSeconds: number | null };
 
-type TokenAnswer = RefreshAttempt | { kind: 'use_nonce'; nonce: string };
+type TokenAnswer =
+  | RefreshAttempt
+  | { kind: 'use_nonce'; nonce: string }
+  | { kind: 'invalid_proof' };
+
+// the key store was read and the key for a bound token is not in it
+type KeyGone = { kind: 'key_gone' };
 
 type RefreshFlight = {
   refreshToken: string;
@@ -160,6 +176,8 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
   private bindsTokens = false;
   // the access token for a bound refresh token lives in memory only
   private boundSession?: TokenObject;
+  // the sid of the stored entry boundSession belongs to
+  private boundSessionSid?: string;
   private upgradeChecked = false;
   private refreshInFlight?: RefreshFlight;
   private refusedRefreshToken?: string;
@@ -198,6 +216,10 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
             };
           }
           if (isBoundToken(tokens.refresh_token)) {
+            if (tokens.sid !== this.boundSessionSid) {
+              // a different sign-in was stored: our access token is not its
+              this.boundSession = undefined;
+            }
             return this.refreshIfNeeded(
               { ...this.boundSession, refresh_token: tokens.refresh_token },
               true
@@ -315,8 +337,17 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
 
   // A WorkOS session (no id token) stored before tokens were bound is
   // exchanged for a bound one on load. Cognito sessions carry an id token.
-  private async shouldUpgrade(tokens: TokenObject): Promise<boolean> {
+  // Not while identity answered a proof with a plain token less than an hour
+  // ago: a normal refresh near expiry still offers a proof meanwhile.
+  private async shouldUpgrade(tokens: StoredTokens): Promise<boolean> {
     if (this.upgradeChecked || !tokens.refresh_token || tokens.id_token) {
+      return false;
+    }
+    const sinceBindCheck =
+      typeof tokens.bind_checked_at === 'number'
+        ? Date.now() - tokens.bind_checked_at
+        : Number.POSITIVE_INFINITY;
+    if (sinceBindCheck >= 0 && sinceBindCheck < BIND_CHECK_INTERVAL_MS) {
       return false;
     }
     this.upgradeChecked = true;
@@ -399,36 +430,63 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     rereadOnRefusal: boolean,
     onDegraded: () => void
   ): Promise<TokenObject> {
-    const keyPair = await this.proofKey(sent);
-    if (isBoundToken(sent.refresh_token) && !keyPair) {
-      // the token is useless without the key that signs for it
-      if (this.readStoredToken()?.refresh_token === sent.refresh_token) {
-        localStorage.removeItem(AUTH_TOKEN_KEY);
+    const bound = isBoundToken(sent.refresh_token);
+    const startedWith = this.readStoredToken();
+    const startSid = startedWith?.sid;
+    let nonce = startedWith?.dpop_nonce;
+    const plainKey = bound ? null : await this.proofKey(sent);
+    const tokenUrl = `${this.identityApiUrl}/oauth/token`;
+    const transient = (message: string): RefreshAttempt => ({
+      kind: 'transient',
+      error: new Error(`Unable to refresh auth tokens: ${message}`),
+      retryAfterSeconds: null,
+    });
+
+    const send = async (
+      timeoutMs: number
+    ): Promise<RefreshAttempt | KeyGone> => {
+      let keyPair = plainKey;
+      if (bound) {
+        // read on every attempt, so a retry sees a store that works again
+        const found = this.bindsTokens
+          ? await findKeyPair(this.clientId)
+          : 'missing';
+        if (found === 'missing') {
+          return { kind: 'key_gone' };
+        }
+        if (found === 'failed') {
+          return transient('the signing key could not be read');
+        }
+        keyPair = found;
       }
-      this.boundSession = undefined;
-      return { ...LOGGED_OUT_TOKENS };
-    }
-    let nonce = this.readStoredToken()?.dpop_nonce;
-    const send = async (timeoutMs: number): Promise<RefreshAttempt> => {
-      for (let tries = 0; tries < 2; tries++) {
+      let proofSent = false;
+      let nonceAnswers = 0;
+      while (true) {
+        const proof = keyPair && (await createProof(keyPair, tokenUrl, nonce));
+        if (bound && !proof) {
+          return transient('the proof could not be signed');
+        }
+        proofSent ||= !!proof;
         const answer = await this.requestRefresh(
           sent.refresh_token,
           timeoutMs,
-          keyPair,
-          nonce
+          proof || null
         );
-        if (answer.kind !== 'use_nonce') {
-          return answer;
+        if (answer.kind === 'invalid_proof') {
+          // identity did not use the plain token: send it again without a proof
+          keyPair = null;
+          continue;
         }
-        nonce = answer.nonce;
+        if (answer.kind === 'use_nonce') {
+          nonce = answer.nonce;
+          nonceAnswers += 1;
+          if (nonceAnswers < 2) {
+            continue;
+          }
+          return transient('the proof nonce was refused twice');
+        }
+        return answer.kind === 'ok' ? { ...answer, proofSent } : answer;
       }
-      return {
-        kind: 'transient',
-        error: new Error(
-          'Unable to refresh auth tokens: the proof nonce was refused twice'
-        ),
-        retryAfterSeconds: null,
-      };
     };
 
     const firstSentAt = Date.now();
@@ -447,6 +505,15 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
           firstSentAt + REFRESH_DEADLINE_MS - Date.now()
         )
       );
+    }
+
+    if (attempt.kind === 'key_gone') {
+      // the token is useless without the key that signs for it
+      if (this.readStoredToken()?.refresh_token === sent.refresh_token) {
+        localStorage.removeItem(AUTH_TOKEN_KEY);
+      }
+      this.boundSession = undefined;
+      return { ...LOGGED_OUT_TOKENS };
     }
 
     if (attempt.kind === 'transient') {
@@ -494,17 +561,37 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     if (!stored) {
       return { ...LOGGED_OUT_TOKENS };
     }
+    if (this.bindsTokens && stored.sid !== startSid) {
+      // a different sign-in was stored meanwhile: this result belongs to the
+      // session it replaced, so carry on with the stored one instead
+      if (isBoundToken(stored.refresh_token)) {
+        return this.refreshIfNeeded(
+          { refresh_token: stored.refresh_token },
+          false
+        );
+      }
+      if (stored.access_token) {
+        return this.refreshIfNeeded(stored, false);
+      }
+      return { ...LOGGED_OUT_TOKENS };
+    }
     const newToken = {
       ...attempt.tokens,
       refresh_token: attempt.tokens.refresh_token || sent.refresh_token,
     };
     if (this.bindsTokens && isBoundToken(newToken.refresh_token)) {
-      // another tab's newer bound token is not a conflict: keep ours in memory
+      // another tab's newer bound token for the same sign-in is not a
+      // conflict: keep ours in memory
       this.boundSession = newToken;
+      this.boundSessionSid = stored.sid;
       if (stored.refresh_token === sent.refresh_token) {
+        // an upgraded plain session starts its sid here
+        const sid = stored.sid ?? (bound ? undefined : newSessionId());
+        this.boundSessionSid = sid;
         this.setToken({
           refresh_token: newToken.refresh_token,
           dpop_nonce: attempt.nonce ?? nonce,
+          sid,
         });
       }
       return newToken;
@@ -512,16 +599,20 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     if (stored.refresh_token !== sent.refresh_token) {
       return stored;
     }
-    this.setToken(newToken);
+    // identity was offered a proof and did not bind: do not force an upgrade
+    // on every load for a while
+    this.setToken(
+      attempt.proofSent
+        ? { ...newToken, bind_checked_at: Date.now() }
+        : newToken
+    );
     return newToken;
   }
 
+  // the key a plain refresh token is sent with to have it bound, if any
   private async proofKey(sent: TokenObject): Promise<CryptoKeyPair | null> {
     if (!this.bindsTokens) {
       return null;
-    }
-    if (isBoundToken(sent.refresh_token)) {
-      return loadKeyPair(this.clientId, false);
     }
     return loadKeyPair(this.clientId, !sent.id_token);
   }
@@ -529,15 +620,13 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
   private async requestRefresh(
     refreshToken: string,
     timeoutMs: number,
-    keyPair: CryptoKeyPair | null,
-    nonce: string | undefined
+    proof: string | null
   ): Promise<TokenAnswer> {
     const tokenUrl = `${this.identityApiUrl}/oauth/token`;
     const params = new URLSearchParams();
     params.set('grant_type', 'refresh_token');
     params.set('refresh_token', refreshToken);
     params.set('client_id', this.clientId);
-    const proof = keyPair && (await createProof(keyPair, tokenUrl, nonce));
     if (proof) {
       params.set('dpop', proof);
     }
@@ -589,6 +678,10 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
           typeof val.dpop_nonce === 'string'
         ) {
           return { kind: 'use_nonce', nonce: val.dpop_nonce };
+        }
+        // identity has not used a plain token whose proof it cannot accept
+        if (!isBoundToken(refreshToken) && val?.message === 'invalid proof') {
+          return { kind: 'invalid_proof' };
         }
       }
       if (

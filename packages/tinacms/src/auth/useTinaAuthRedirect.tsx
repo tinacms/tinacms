@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react';
 import { AUTH_TOKEN_KEY, PKCE_STORAGE_KEY } from './authenticate';
-import { createProof, isBoundToken, loadKeyPair } from './boundKey';
+import {
+  createProof,
+  isBoundToken,
+  loadKeyPair,
+  newSessionId,
+} from './boundKey';
 
 export interface AuthRedirectParams {
   code: string | null;
@@ -97,11 +102,14 @@ export const useTinaAuthRedirect = (
 
     const exchange = async () => {
       const keyPair = await loadKeyPair(client_id, true);
-      const post = async (nonce?: string) => {
+      let proofSent = false;
+      const post = async (withProof: boolean, nonce?: string) => {
         const body = new URLSearchParams(tokenParams);
-        const proof = keyPair && (await createProof(keyPair, tokenUrl, nonce));
+        const proof =
+          withProof && keyPair && (await createProof(keyPair, tokenUrl, nonce));
         if (proof) {
           body.set('dpop', proof);
+          proofSent = true;
         }
         const res = await fetch(tokenUrl, {
           method: 'POST',
@@ -110,23 +118,31 @@ export const useTinaAuthRedirect = (
           },
           body: body.toString(),
         });
-        return { res, data: await res.json() };
+        return { res, data: await res.json(), proofSent: !!proof };
       };
-      const first = await post();
+      let answer = await post(true);
       // identity has not redeemed the code when it asks for a nonce
       if (
-        keyPair &&
-        first.res.status === 400 &&
-        first.data?.error === 'use_dpop_nonce' &&
-        typeof first.data.dpop_nonce === 'string'
+        answer.proofSent &&
+        answer.res.status === 400 &&
+        answer.data?.error === 'use_dpop_nonce' &&
+        typeof answer.data.dpop_nonce === 'string'
       ) {
-        return post(first.data.dpop_nonce);
+        answer = await post(true, answer.data.dpop_nonce);
       }
-      return first;
+      // nor when it cannot accept the proof: sign in without one
+      if (
+        answer.proofSent &&
+        answer.res.status === 400 &&
+        answer.data?.message === 'invalid proof'
+      ) {
+        answer = await post(false);
+      }
+      return { ...answer, proofSent };
     };
 
     exchange()
-      .then(({ res, data }) => {
+      .then(({ res, data, proofSent }) => {
         if (!res.ok) {
           throw new TokenExchangeError(
             data.message ||
@@ -138,9 +154,9 @@ export const useTinaAuthRedirect = (
         if (data.error) {
           throw new Error(data.error);
         }
-        return data;
+        return { data, proofSent };
       })
-      .then((data) => {
+      .then(({ data, proofSent }) => {
         localStorage.setItem(
           AUTH_TOKEN_KEY,
           JSON.stringify(
@@ -148,10 +164,14 @@ export const useTinaAuthRedirect = (
               ? {
                   refresh_token: data.refresh_token,
                   dpop_nonce: data.dpop_nonce,
+                  sid: newSessionId(),
                 }
               : {
                   access_token: data.access_token,
                   refresh_token: data.refresh_token,
+                  // identity was offered a proof and did not bind: do not
+                  // force an upgrade on every load for a while
+                  ...(proofSent ? { bind_checked_at: Date.now() } : {}),
                 }
           )
         );
