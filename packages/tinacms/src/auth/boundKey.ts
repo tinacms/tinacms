@@ -15,8 +15,14 @@ const keyStoreSupported = () =>
  * The token endpoint, the same URL whether or not identityApiUrl ends in a
  * slash. Only the token URL is built this way; other identity URLs are not.
  */
-export const tokenEndpoint = (identityApiUrl: string) =>
-  `${identityApiUrl.replace(/\/+$/, '')}/oauth/token`;
+export const tokenEndpoint = (identityApiUrl: string) => {
+  // A loop, not /\/+$/: that regex takes quadratic time on a long run of slashes.
+  let end = identityApiUrl.length;
+  while (end > 0 && identityApiUrl[end - 1] === '/') {
+    end--;
+  }
+  return `${identityApiUrl.slice(0, end)}/oauth/token`;
+};
 
 // Filters junk out of the key store: only a non-extractable P-256 key pair
 // whose private key may sign is used; anything else counts as no key. This
