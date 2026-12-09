@@ -11,6 +11,33 @@ const keyStoreSupported = () =>
   typeof crypto !== 'undefined' &&
   !!crypto.subtle;
 
+/** The token endpoint, the same URL whether or not identityApiUrl ends in a slash. */
+export const tokenEndpoint = (identityApiUrl: string) =>
+  `${identityApiUrl.replace(/\/+$/, '')}/oauth/token`;
+
+// Only a non-extractable P-256 key pair made by WebCrypto may sign proofs:
+// anything else in the store counts as no key.
+const isUsableKeyPair = (record: unknown): record is CryptoKeyPair => {
+  if (typeof CryptoKey === 'undefined' || !record) {
+    return false;
+  }
+  const { privateKey, publicKey } = record as Partial<CryptoKeyPair>;
+  if (!(privateKey instanceof CryptoKey) || !(publicKey instanceof CryptoKey)) {
+    return false;
+  }
+  const algorithm = privateKey.algorithm as EcKeyAlgorithm;
+  return (
+    privateKey.type === 'private' &&
+    publicKey.type === 'public' &&
+    privateKey.extractable === false &&
+    algorithm?.name === 'ECDSA' &&
+    algorithm.namedCurve === 'P-256'
+  );
+};
+
+const newKeyPair = () =>
+  crypto.subtle.generateKey(KEY_ALGORITHM, false, ['sign', 'verify']);
+
 const settle = <T>(request: IDBRequest<T>) =>
   new Promise<T>((resolve, reject) => {
     request.onsuccess = () => resolve(request.result);
@@ -56,17 +83,10 @@ export async function loadKeyPair(
     return null;
   }
   try {
-    const fresh = create
-      ? await crypto.subtle.generateKey(KEY_ALGORITHM, false, [
-          'sign',
-          'verify',
-        ])
-      : null;
+    const fresh = create ? await newKeyPair() : null;
     return await withStore(create ? 'readwrite' : 'readonly', async (store) => {
-      const existing = await settle<CryptoKeyPair | undefined>(
-        store.get(clientId)
-      );
-      if (existing?.privateKey && existing.publicKey) {
+      const existing = await settle<unknown>(store.get(clientId));
+      if (isUsableKeyPair(existing)) {
         return existing;
       }
       if (!fresh) {
@@ -94,11 +114,31 @@ export async function findKeyPair(
   }
   try {
     const existing = await withStore('readonly', (store) =>
-      settle<CryptoKeyPair | undefined>(store.get(clientId))
+      settle<unknown>(store.get(clientId))
     );
-    return existing?.privateKey && existing.publicKey ? existing : 'missing';
+    return isUsableKeyPair(existing) ? existing : 'missing';
   } catch {
     return 'failed';
+  }
+}
+
+/**
+ * A new signing key for a sign-in, stored over whatever record the store held
+ * for the project, so a key planted there earlier is never used to bind a new
+ * session. Null when WebCrypto/IndexedDB is missing or fails.
+ */
+export async function replaceKeyPair(
+  clientId: string
+): Promise<CryptoKeyPair | null> {
+  if (!keyStoreSupported()) {
+    return null;
+  }
+  try {
+    const fresh = await newKeyPair();
+    await withStore('readwrite', (store) => settle(store.put(fresh, clientId)));
+    return fresh;
+  } catch {
+    return null;
   }
 }
 

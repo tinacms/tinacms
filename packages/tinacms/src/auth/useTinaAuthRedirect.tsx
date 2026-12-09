@@ -3,8 +3,9 @@ import { AUTH_TOKEN_KEY, PKCE_STORAGE_KEY } from './authenticate';
 import {
   createProof,
   isBoundToken,
-  loadKeyPair,
   newSessionId,
+  replaceKeyPair,
+  tokenEndpoint,
 } from './boundKey';
 
 export interface AuthRedirectParams {
@@ -40,9 +41,16 @@ const failureMessage = (err: unknown): string => {
   return LOGIN_FAILED_MESSAGE;
 };
 
+/**
+ * @param bindTokens sign in with a proof and store a bound refresh token.
+ * Only a provider that keeps its tokens in localStorage can read that entry
+ * (TinaCloudAuthProvider with tokenStorage 'LOCAL_STORAGE'); otherwise the
+ * plain tokens are stored as they always were.
+ */
 export const useTinaAuthRedirect = (
   params: AuthRedirectParams,
-  enabled = true
+  enabled = true,
+  bindTokens = false
 ): AuthRedirectStatus => {
   const { code, state, error } = params;
   const [result, setResult] = useState<AuthRedirectStatus>(() =>
@@ -98,10 +106,12 @@ export const useTinaAuthRedirect = (
       code_verifier,
     });
 
-    const tokenUrl = `${identity_api_url}/oauth/token`;
+    const tokenUrl = tokenEndpoint(`${identity_api_url}`);
 
     const exchange = async () => {
-      const keyPair = await loadKeyPair(client_id, true);
+      // always a new key: a record already in the store may have been put
+      // there by someone who knows its private key
+      const keyPair = bindTokens ? await replaceKeyPair(client_id) : null;
       let proofSent = false;
       const post = async (withProof: boolean, nonce?: string) => {
         const body = new URLSearchParams(tokenParams);
@@ -160,11 +170,15 @@ export const useTinaAuthRedirect = (
         localStorage.setItem(
           AUTH_TOKEN_KEY,
           JSON.stringify(
-            isBoundToken(data.refresh_token)
+            bindTokens && isBoundToken(data.refresh_token)
               ? {
                   refresh_token: data.refresh_token,
-                  dpop_nonce: data.dpop_nonce,
+                  dpop_nonce:
+                    typeof data.dpop_nonce === 'string'
+                      ? data.dpop_nonce
+                      : undefined,
                   sid: newSessionId(),
+                  client_id,
                 }
               : {
                   access_token: data.access_token,
@@ -185,7 +199,7 @@ export const useTinaAuthRedirect = (
         localStorage.removeItem(PKCE_STORAGE_KEY);
         fail(failureMessage(err));
       });
-  }, [code, state, error, enabled]);
+  }, [code, state, error, enabled, bindTokens]);
 
   return result;
 };

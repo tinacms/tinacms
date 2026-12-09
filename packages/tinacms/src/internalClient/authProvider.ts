@@ -12,6 +12,7 @@ import {
   isBoundToken,
   loadKeyPair,
   newSessionId,
+  tokenEndpoint,
 } from '../auth/boundKey';
 import DefaultSessionProvider from '../auth/defaultSessionProvider';
 import { bearerToken } from './bearerToken';
@@ -52,12 +53,70 @@ class TokenRefreshUnavailableError extends Error {
 const BIND_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 
 // In localStorage a bound refresh token is kept with the latest proof nonce,
-// the id of the sign-in it belongs to and no access token. A plain session
-// may carry when identity last answered a proof with a plain token.
+// the id of the sign-in it belongs to, the project it belongs to and no
+// access token. A plain session may carry when identity last answered a proof
+// with a plain token.
 type StoredTokens = TokenObject & {
   dpop_nonce?: string;
   sid?: string;
+  client_id?: string;
   bind_checked_at?: number;
+};
+
+const STORED_STRINGS = [
+  'access_token',
+  'id_token',
+  'refresh_token',
+  'dpop_nonce',
+  'sid',
+  'client_id',
+] as const;
+
+/**
+ * The localStorage entry with every field of the wrong type dropped; null for
+ * no entry or one that is not a JSON object; 'foreign' for a bound entry that
+ * belongs to another project on the same origin.
+ */
+const parseStoredEntry = (
+  raw: string | null,
+  clientId: string
+): StoredTokens | null | 'foreign' => {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw || 'null');
+  } catch {
+    return null;
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  const entry: StoredTokens = {};
+  for (const field of STORED_STRINGS) {
+    if (typeof record[field] === 'string') {
+      entry[field] = record[field] as string;
+    }
+  }
+  // a token field may also be stored as null, meaning "none"
+  for (const field of ['access_token', 'id_token', 'refresh_token'] as const) {
+    if (record[field] === null) {
+      entry[field] = null;
+    }
+  }
+  if (
+    typeof record.bind_checked_at === 'number' &&
+    Number.isFinite(record.bind_checked_at)
+  ) {
+    entry.bind_checked_at = record.bind_checked_at;
+  }
+  if (
+    isBoundToken(entry.refresh_token) &&
+    entry.client_id !== undefined &&
+    entry.client_id !== clientId
+  ) {
+    return 'foreign';
+  }
+  return entry;
 };
 
 type RefreshAttempt =
@@ -173,7 +232,8 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
   setToken: (_token: StoredTokens | null) => void;
   getToken: () => Promise<TokenObject>;
   private readStoredToken: () => StoredTokens | null = () => null;
-  private bindsTokens = false;
+  // true in LOCAL_STORAGE mode, the only one that stores a bound refresh token
+  readonly bindsTokens: boolean = false;
   // the access token for a bound refresh token lives in memory only
   private boundSession?: TokenObject;
   // the sid of the stored entry boundSession belongs to
@@ -234,8 +294,14 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
         this.setToken = function (token) {
           localStorage.setItem(AUTH_TOKEN_KEY, JSON.stringify(token, null, 2));
         };
-        this.readStoredToken = () =>
-          JSON.parse(localStorage.getItem(AUTH_TOKEN_KEY) || null);
+        this.readStoredToken = () => {
+          const entry = parseStoredEntry(
+            localStorage.getItem(AUTH_TOKEN_KEY),
+            this.clientId
+          );
+          // another project's session is not ours to use or change
+          return entry === 'foreign' ? null : entry;
+        };
         break;
       case 'MEMORY':
         this.getToken = async () => {
@@ -328,7 +394,13 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
   async logout() {
     if (this.bindsTokens) {
       this.boundSession = undefined;
-      localStorage.removeItem(AUTH_TOKEN_KEY);
+      const entry = parseStoredEntry(
+        localStorage.getItem(AUTH_TOKEN_KEY),
+        this.clientId
+      );
+      if (entry !== 'foreign') {
+        localStorage.removeItem(AUTH_TOKEN_KEY);
+      }
       await deleteKeyPair(this.clientId);
       return;
     }
@@ -435,7 +507,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     const startSid = startedWith?.sid;
     let nonce = startedWith?.dpop_nonce;
     const plainKey = bound ? null : await this.proofKey(sent);
-    const tokenUrl = `${this.identityApiUrl}/oauth/token`;
+    const tokenUrl = tokenEndpoint(this.identityApiUrl);
     const transient = (message: string): RefreshAttempt => ({
       kind: 'transient',
       error: new Error(`Unable to refresh auth tokens: ${message}`),
@@ -536,14 +608,9 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
         stored?.refresh_token &&
         stored.refresh_token !== sent.refresh_token
       ) {
-        if (isBoundToken(stored.refresh_token)) {
-          return this.refreshIfNeeded(
-            { refresh_token: stored.refresh_token },
-            false
-          );
-        }
-        if (stored.access_token) {
-          return this.refreshIfNeeded(stored, false);
+        const next = this.continueWithStored(stored, sent, false);
+        if (next) {
+          return next;
         }
       }
       this.refusedRefreshToken = sent.refresh_token;
@@ -561,42 +628,46 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     if (!stored) {
       return { ...LOGGED_OUT_TOKENS };
     }
-    if (this.bindsTokens && stored.sid !== startSid) {
+    const storedChanged = stored.refresh_token !== sent.refresh_token;
+    const sidChanged = stored.sid !== startSid;
+    if (this.bindsTokens && sidChanged && storedChanged) {
       // a different sign-in was stored meanwhile: this result belongs to the
       // session it replaced, so carry on with the stored one instead
-      if (isBoundToken(stored.refresh_token)) {
-        return this.refreshIfNeeded(
-          { refresh_token: stored.refresh_token },
-          false
-        );
-      }
-      if (stored.access_token) {
-        return this.refreshIfNeeded(stored, false);
-      }
-      return { ...LOGGED_OUT_TOKENS };
+      return (
+        this.continueWithStored(stored, sent, true) ?? { ...LOGGED_OUT_TOKENS }
+      );
     }
+    // the stored entry still holds the token sent: the result is its own,
+    // even if something rewrote its sid
     const newToken = {
       ...attempt.tokens,
       refresh_token: attempt.tokens.refresh_token || sent.refresh_token,
     };
     if (this.bindsTokens && isBoundToken(newToken.refresh_token)) {
+      if (storedChanged && !isBoundToken(stored.refresh_token)) {
+        // another tab signed in again and got plain tokens
+        return stored;
+      }
       // another tab's newer bound token for the same sign-in is not a
       // conflict: keep ours in memory
       this.boundSession = newToken;
       this.boundSessionSid = stored.sid;
-      if (stored.refresh_token === sent.refresh_token) {
-        // an upgraded plain session starts its sid here
-        const sid = stored.sid ?? (bound ? undefined : newSessionId());
+      if (!storedChanged) {
+        // an upgraded plain session starts its sid here; an entry from the
+        // first build of this feature has none and keeps none
+        const sid =
+          stored.sid ?? (bound && !sidChanged ? undefined : newSessionId());
         this.boundSessionSid = sid;
         this.setToken({
           refresh_token: newToken.refresh_token,
           dpop_nonce: attempt.nonce ?? nonce,
           sid,
+          client_id: this.clientId,
         });
       }
       return newToken;
     }
-    if (stored.refresh_token !== sent.refresh_token) {
+    if (storedChanged) {
       return stored;
     }
     // identity was offered a proof and did not bind: do not force an upgrade
@@ -607,6 +678,42 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
         : newToken
     );
     return newToken;
+  }
+
+  /**
+   * Carries on with the stored session after a refresh that ran for a token
+   * the store no longer holds. Null when there is nothing to carry on with.
+   *
+   * It never re-enters refreshIfNeeded with the token that was sent:
+   * refreshIfNeeded only joins the flight for the token it is given, so the
+   * flight this is called from can never end up awaiting itself.
+   */
+  private continueWithStored(
+    stored: StoredTokens,
+    sent: TokenObject,
+    reuseSession: boolean
+  ): Promise<TokenObject> | null {
+    if (
+      typeof stored.refresh_token !== 'string' ||
+      stored.refresh_token === sent.refresh_token
+    ) {
+      return null;
+    }
+    if (isBoundToken(stored.refresh_token)) {
+      // this tab may already hold an access token for the stored sign-in
+      const session =
+        reuseSession && this.boundSessionSid === stored.sid
+          ? this.boundSession
+          : undefined;
+      return this.refreshIfNeeded(
+        { ...session, refresh_token: stored.refresh_token },
+        false
+      );
+    }
+    if (stored.access_token) {
+      return this.refreshIfNeeded(stored, false);
+    }
+    return null;
   }
 
   // the key a plain refresh token is sent with to have it bound, if any
@@ -622,7 +729,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     timeoutMs: number,
     proof: string | null
   ): Promise<TokenAnswer> {
-    const tokenUrl = `${this.identityApiUrl}/oauth/token`;
+    const tokenUrl = tokenEndpoint(this.identityApiUrl);
     const params = new URLSearchParams();
     params.set('grant_type', 'refresh_token');
     params.set('refresh_token', refreshToken);

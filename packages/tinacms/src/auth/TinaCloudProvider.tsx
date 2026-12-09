@@ -518,7 +518,13 @@ export const TinaCloudProvider = (
     state: urlParams.get('state'),
     error: urlParams.get('error'),
   };
-  const authRedirect = useTinaAuthRedirect(authRedirectParams, isTinaCloudAuth);
+  const authRedirect = useTinaAuthRedirect(
+    authRedirectParams,
+    isTinaCloudAuth,
+    // only localStorage mode can read the bound entry sign-in would store
+    client.authProvider instanceof TinaCloudAuthProvider &&
+      client.authProvider.bindsTokens
+  );
   const isAuthRedirect = authRedirect.status === 'pending';
   const authRedirectError =
     authRedirect.status === 'failed' ? authRedirect.message : undefined;
