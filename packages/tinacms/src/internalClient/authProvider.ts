@@ -5,6 +5,12 @@ import {
 } from '@tinacms/schema-tools';
 import { isErrorNamed } from '@toolkit/core/errors';
 import { AUTH_TOKEN_KEY, authenticate } from '../auth/authenticate';
+import {
+  createProof,
+  deleteKeyPair,
+  isBoundToken,
+  loadKeyPair,
+} from '../auth/boundKey';
 import DefaultSessionProvider from '../auth/defaultSessionProvider';
 import { bearerToken } from './bearerToken';
 
@@ -41,10 +47,15 @@ class TokenRefreshUnavailableError extends Error {
   }
 }
 
+// In localStorage a bound refresh token is kept with the latest proof nonce and no access token.
+type StoredTokens = TokenObject & { dpop_nonce?: string };
+
 type RefreshAttempt =
-  | { kind: 'ok'; tokens: TokenObject }
+  | { kind: 'ok'; tokens: TokenObject; nonce?: string }
   | { kind: 'refused'; error: Error }
   | { kind: 'transient'; error: unknown; retryAfterSeconds: number | null };
+
+type TokenAnswer = RefreshAttempt | { kind: 'use_nonce'; nonce: string };
 
 type RefreshFlight = {
   refreshToken: string;
@@ -143,9 +154,13 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
   frontendUrl: string;
   token: TokenObject; // used with memory storage
   hasWarnedNoSession = false;
-  setToken: (_token: TokenObject | null) => void;
+  setToken: (_token: StoredTokens | null) => void;
   getToken: () => Promise<TokenObject>;
-  private readStoredToken: () => TokenObject | null = () => null;
+  private readStoredToken: () => StoredTokens | null = () => null;
+  private bindsTokens = false;
+  // the access token for a bound refresh token lives in memory only
+  private boundSession?: TokenObject;
+  private upgradeChecked = false;
   private refreshInFlight?: RefreshFlight;
   private refusedRefreshToken?: string;
   private refreshNotBefore = 0;
@@ -171,19 +186,28 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     this.identityApiUrl = identityApiUrl;
     switch (tokenStorage) {
       case 'LOCAL_STORAGE':
+        this.bindsTokens = true;
         this.getToken = async function () {
-          const tokens = JSON.parse(
-            localStorage.getItem(AUTH_TOKEN_KEY) || null
-          );
-          if (tokens) {
-            return await this.getRefreshedToken(tokens);
-          } else {
+          const tokens = this.readStoredToken();
+          if (!tokens) {
+            this.boundSession = undefined;
             return {
               access_token: null,
               id_token: null,
               refresh_token: null,
             };
           }
+          if (isBoundToken(tokens.refresh_token)) {
+            return this.refreshIfNeeded(
+              { ...this.boundSession, refresh_token: tokens.refresh_token },
+              true
+            );
+          }
+          return this.refreshIfNeeded(
+            tokens,
+            true,
+            await this.shouldUpgrade(tokens)
+          );
         };
         this.setToken = function (token) {
           localStorage.setItem(AUTH_TOKEN_KEY, JSON.stringify(token, null, 2));
@@ -280,7 +304,23 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     }
   }
   async logout() {
+    if (this.bindsTokens) {
+      this.boundSession = undefined;
+      localStorage.removeItem(AUTH_TOKEN_KEY);
+      await deleteKeyPair(this.clientId);
+      return;
+    }
     this.setToken(null);
+  }
+
+  // A WorkOS session (no id token) stored before tokens were bound is
+  // exchanged for a bound one on load. Cognito sessions carry an id token.
+  private async shouldUpgrade(tokens: TokenObject): Promise<boolean> {
+    if (this.upgradeChecked || !tokens.refresh_token || tokens.id_token) {
+      return false;
+    }
+    this.upgradeChecked = true;
+    return !!(await loadKeyPair(this.clientId, true));
   }
 
   async getRefreshedToken(tokens: TokenObject): Promise<TokenObject> {
@@ -289,16 +329,17 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
 
   private async refreshIfNeeded(
     tokens: TokenObject,
-    rereadOnRefusal: boolean
+    rereadOnRefusal: boolean,
+    upgrade = false
   ): Promise<TokenObject> {
     const { access_token, id_token, refresh_token } = tokens;
-    if (!access_token) {
+    if (!access_token && !isBoundToken(refresh_token)) {
       throw new Error('Unable to refresh auth tokens: missing access_token');
     }
-    const { exp } = this.parseJwt(access_token);
+    const exp = access_token ? this.parseJwt(access_token).exp : 0;
     const nowSeconds = Date.now() / 1000;
 
-    if (nowSeconds < exp - REFRESH_EARLY_SECONDS) {
+    if (!upgrade && nowSeconds < exp - REFRESH_EARLY_SECONDS) {
       return { access_token, id_token, refresh_token };
     }
 
@@ -323,7 +364,12 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     }
 
     if (stillValid) {
-      return Promise.race([flight.result, flight.degraded.then(() => current)]);
+      const result = Promise.race([
+        flight.result,
+        flight.degraded.then(() => current),
+      ]);
+      // a failed upgrade leaves the session as it was
+      return upgrade ? result.catch(() => current) : result;
     }
     return flight.result;
   }
@@ -353,11 +399,40 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     rereadOnRefusal: boolean,
     onDegraded: () => void
   ): Promise<TokenObject> {
+    const keyPair = await this.proofKey(sent);
+    if (isBoundToken(sent.refresh_token) && !keyPair) {
+      // the token is useless without the key that signs for it
+      if (this.readStoredToken()?.refresh_token === sent.refresh_token) {
+        localStorage.removeItem(AUTH_TOKEN_KEY);
+      }
+      this.boundSession = undefined;
+      return { ...LOGGED_OUT_TOKENS };
+    }
+    let nonce = this.readStoredToken()?.dpop_nonce;
+    const send = async (timeoutMs: number): Promise<RefreshAttempt> => {
+      for (let tries = 0; tries < 2; tries++) {
+        const answer = await this.requestRefresh(
+          sent.refresh_token,
+          timeoutMs,
+          keyPair,
+          nonce
+        );
+        if (answer.kind !== 'use_nonce') {
+          return answer;
+        }
+        nonce = answer.nonce;
+      }
+      return {
+        kind: 'transient',
+        error: new Error(
+          'Unable to refresh auth tokens: the proof nonce was refused twice'
+        ),
+        retryAfterSeconds: null,
+      };
+    };
+
     const firstSentAt = Date.now();
-    let attempt = await this.requestRefresh(
-      sent.refresh_token,
-      FIRST_ATTEMPT_TIMEOUT_MS
-    );
+    let attempt = await send(FIRST_ATTEMPT_TIMEOUT_MS);
 
     if (attempt.kind === 'transient') {
       onDegraded();
@@ -366,8 +441,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
         1000;
       const untilRetryMark = firstSentAt + RETRY_SENT_WITHIN_MS - Date.now();
       await sleep(Math.max(0, Math.min(retryAfterMs, untilRetryMark)));
-      attempt = await this.requestRefresh(
-        sent.refresh_token,
+      attempt = await send(
         Math.max(
           MIN_RETRY_TIMEOUT_MS,
           firstSentAt + REFRESH_DEADLINE_MS - Date.now()
@@ -392,11 +466,18 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
       const stored = this.readStoredToken();
       if (
         rereadOnRefusal &&
-        stored?.access_token &&
-        stored.refresh_token &&
+        stored?.refresh_token &&
         stored.refresh_token !== sent.refresh_token
       ) {
-        return this.refreshIfNeeded(stored, false);
+        if (isBoundToken(stored.refresh_token)) {
+          return this.refreshIfNeeded(
+            { refresh_token: stored.refresh_token },
+            false
+          );
+        }
+        if (stored.access_token) {
+          return this.refreshIfNeeded(stored, false);
+        }
       }
       this.refusedRefreshToken = sent.refresh_token;
       console.error(attempt.error);
@@ -413,30 +494,58 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     if (!stored) {
       return { ...LOGGED_OUT_TOKENS };
     }
-    if (stored.refresh_token !== sent.refresh_token) {
-      return stored;
-    }
     const newToken = {
       ...attempt.tokens,
       refresh_token: attempt.tokens.refresh_token || sent.refresh_token,
     };
+    if (this.bindsTokens && isBoundToken(newToken.refresh_token)) {
+      // another tab's newer bound token is not a conflict: keep ours in memory
+      this.boundSession = newToken;
+      if (stored.refresh_token === sent.refresh_token) {
+        this.setToken({
+          refresh_token: newToken.refresh_token,
+          dpop_nonce: attempt.nonce ?? nonce,
+        });
+      }
+      return newToken;
+    }
+    if (stored.refresh_token !== sent.refresh_token) {
+      return stored;
+    }
     this.setToken(newToken);
     return newToken;
   }
 
+  private async proofKey(sent: TokenObject): Promise<CryptoKeyPair | null> {
+    if (!this.bindsTokens) {
+      return null;
+    }
+    if (isBoundToken(sent.refresh_token)) {
+      return loadKeyPair(this.clientId, false);
+    }
+    return loadKeyPair(this.clientId, !sent.id_token);
+  }
+
   private async requestRefresh(
     refreshToken: string,
-    timeoutMs: number
-  ): Promise<RefreshAttempt> {
+    timeoutMs: number,
+    keyPair: CryptoKeyPair | null,
+    nonce: string | undefined
+  ): Promise<TokenAnswer> {
+    const tokenUrl = `${this.identityApiUrl}/oauth/token`;
     const params = new URLSearchParams();
     params.set('grant_type', 'refresh_token');
     params.set('refresh_token', refreshToken);
     params.set('client_id', this.clientId);
+    const proof = keyPair && (await createProof(keyPair, tokenUrl, nonce));
+    if (proof) {
+      params.set('dpop', proof);
+    }
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const res = await fetch(`${this.identityApiUrl}/oauth/token`, {
+      const res = await fetch(tokenUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
@@ -469,7 +578,18 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
             id_token: val.id_token,
             refresh_token: val.refresh_token,
           },
+          nonce:
+            typeof val.dpop_nonce === 'string' ? val.dpop_nonce : undefined,
         };
+      }
+      if (proof && res.status === 400) {
+        const val = await res.json().catch(() => null);
+        if (
+          val?.error === 'use_dpop_nonce' &&
+          typeof val.dpop_nonce === 'string'
+        ) {
+          return { kind: 'use_nonce', nonce: val.dpop_nonce };
+        }
       }
       if (
         res.status >= 400 &&

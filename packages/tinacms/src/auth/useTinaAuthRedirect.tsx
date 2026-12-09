@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AUTH_TOKEN_KEY, PKCE_STORAGE_KEY } from './authenticate';
+import { createProof, isBoundToken, loadKeyPair } from './boundKey';
 
 export interface AuthRedirectParams {
   code: string | null;
@@ -92,15 +93,40 @@ export const useTinaAuthRedirect = (
       code_verifier,
     });
 
-    fetch(`${identity_api_url}/oauth/token`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: tokenParams.toString(),
-    })
-      .then(async (res) => {
-        const data = await res.json();
+    const tokenUrl = `${identity_api_url}/oauth/token`;
+
+    const exchange = async () => {
+      const keyPair = await loadKeyPair(client_id, true);
+      const post = async (nonce?: string) => {
+        const body = new URLSearchParams(tokenParams);
+        const proof = keyPair && (await createProof(keyPair, tokenUrl, nonce));
+        if (proof) {
+          body.set('dpop', proof);
+        }
+        const res = await fetch(tokenUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          body: body.toString(),
+        });
+        return { res, data: await res.json() };
+      };
+      const first = await post();
+      // identity has not redeemed the code when it asks for a nonce
+      if (
+        keyPair &&
+        first.res.status === 400 &&
+        first.data?.error === 'use_dpop_nonce' &&
+        typeof first.data.dpop_nonce === 'string'
+      ) {
+        return post(first.data.dpop_nonce);
+      }
+      return first;
+    };
+
+    exchange()
+      .then(({ res, data }) => {
         if (!res.ok) {
           throw new TokenExchangeError(
             data.message ||
@@ -117,10 +143,17 @@ export const useTinaAuthRedirect = (
       .then((data) => {
         localStorage.setItem(
           AUTH_TOKEN_KEY,
-          JSON.stringify({
-            access_token: data.access_token,
-            refresh_token: data.refresh_token,
-          })
+          JSON.stringify(
+            isBoundToken(data.refresh_token)
+              ? {
+                  refresh_token: data.refresh_token,
+                  dpop_nonce: data.dpop_nonce,
+                }
+              : {
+                  access_token: data.access_token,
+                  refresh_token: data.refresh_token,
+                }
+          )
         );
 
         localStorage.removeItem(PKCE_STORAGE_KEY);
