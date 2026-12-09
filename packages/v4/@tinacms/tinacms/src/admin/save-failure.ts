@@ -85,6 +85,8 @@ export function saveFailureWords(
           text: 'Your edits are kept.',
           disk: false,
         };
+      case 'conflict':
+        return failure('Someone else saved this document first.');
       default:
         break;
     }
