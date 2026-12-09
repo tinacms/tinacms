@@ -220,7 +220,6 @@ export const useTinaAuthRedirect = (
           throw e;
         }
         if (!bound && keyPair) {
-          // best-effort: never waited for, never changes the outcome
           void discardSigningKey(client_id);
         }
 
@@ -233,7 +232,6 @@ export const useTinaAuthRedirect = (
         localStorage.removeItem(PKCE_STORAGE_KEY);
         fail(failureMessage(err));
         if (keyPair) {
-          // best-effort: never waited for, never changes the outcome
           void discardSigningKey(client_id);
         }
       });

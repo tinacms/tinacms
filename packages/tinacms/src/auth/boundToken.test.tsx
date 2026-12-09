@@ -22,7 +22,9 @@ import {
 // `failOpens` / `abortTransactions` make that many next opens or
 // transactions fail, the way a browser's store can fail to be read;
 // `failPuts` makes every write fail, like a full disk; `failGetsOf` makes
-// every read of that one key fail, like a record that cannot be read back.
+// every read of that one key fail, like a record that cannot be read back;
+// `missGets` makes that many next reads find nothing, like a read that lands
+// before another tab's write.
 const fakeIndexedDB = () => {
   const databases = new Map<string, Map<string, Map<unknown, unknown>>>();
   const later = (fn: () => void) => setTimeout(fn, 0);
@@ -31,6 +33,7 @@ const fakeIndexedDB = () => {
     abortTransactions: 0,
     failPuts: false,
     failGetsOf: undefined as unknown,
+    missGets: 0,
     open(name: string) {
       const request: any = {};
       later(() => {
@@ -79,7 +82,13 @@ const fakeIndexedDB = () => {
               return {
                 get: (key: unknown) =>
                   op(
-                    () => records.get(key),
+                    () => {
+                      if (control.missGets > 0) {
+                        control.missGets -= 1;
+                        return undefined;
+                      }
+                      return records.get(key);
+                    },
                     aborts ||
                       (control.failGetsOf !== undefined &&
                         key === control.failGetsOf)
@@ -714,6 +723,29 @@ describe('TinaCloudAuthProvider with a bound token', () => {
     });
   });
 
+  it('carries on with a sign-in another tab stored while this tab found no key', async () => {
+    await loadKeyPair(CLIENT_ID, true);
+    storeBound('tcr1.bound-0', 'tcn1.stored', 'sid-a');
+    const fetchMock = boundIdentity('tcr1.user-2');
+    vi.stubGlobal('fetch', fetchMock);
+    idb.missGets = 1;
+
+    const pending = buildProvider().getToken();
+    storeBound('tcr1.user-2', 'tcn1.user-2', 'sid-b');
+    const token = await pending;
+
+    expect(token.access_token).toBeTruthy();
+    const calls = tokenCalls(fetchMock);
+    expect(calls).toHaveLength(1);
+    expect(sentParams(calls[0][1]).get('refresh_token')).toBe('tcr1.user-2');
+    expect(readStorage()).toEqual({
+      refresh_token: 'tcr1.bound-1',
+      dpop_nonce: 'tcn1.nonce-1',
+      sid: 'sid-b',
+      client_id: CLIENT_ID,
+    });
+  });
+
   it('logs out when the stored sign-in disappears while a refresh runs', async () => {
     await loadKeyPair(CLIENT_ID, true);
     storeBound('tcr1.bound-0', 'tcn1.stored', 'sid-a');
@@ -893,6 +925,27 @@ describe('TinaCloudAuthProvider with a bound token', () => {
       sid: expect.stringMatching(SID_PATTERN),
       client_id: CLIENT_ID,
     });
+  });
+
+  it('keeps the session as it was when identity refuses the upgrade', async () => {
+    const stillValid = jwtExpiringIn(3600);
+    localStorage.setItem(
+      AUTH_TOKEN_KEY,
+      JSON.stringify({ access_token: stillValid, refresh_token: 'raw-0' })
+    );
+    const before = localStorage.getItem(AUTH_TOKEN_KEY);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        answer({ status: 401, body: { message: 'failed to refresh token' } })
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const token = await buildProvider().getToken();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(token.access_token).toBe(stillValid);
+    expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe(before);
   });
 
   it('stores both tokens as before when identity is too old to bind', async () => {

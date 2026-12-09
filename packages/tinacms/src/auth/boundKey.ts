@@ -175,7 +175,6 @@ export async function newSigningKey(
   }
 }
 
-/** Drops a sign-in's staging record, best-effort. */
 export const discardSigningKey = (clientId: string) =>
   keyStoreSupported()
     ? writeQuietly((store) => settle(store.delete(stagingId(clientId))))

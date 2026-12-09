@@ -577,12 +577,18 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     }
 
     if (attempt.kind === 'key_gone') {
-      // the token is useless without the key that signs for it
-      if (this.readStoredToken()?.refresh_token === sent.refresh_token) {
-        localStorage.removeItem(AUTH_TOKEN_KEY);
-      }
       this.boundSession = undefined;
-      return { ...LOGGED_OUT_TOKENS };
+      const stored = this.readStoredToken();
+      // the token is useless without the key that signs for it
+      if (stored?.refresh_token === sent.refresh_token) {
+        localStorage.removeItem(AUTH_TOKEN_KEY);
+        return { ...LOGGED_OUT_TOKENS };
+      }
+      return (
+        (stored && this.continueWithStored(stored, sent, true)) ?? {
+          ...LOGGED_OUT_TOKENS,
+        }
+      );
     }
 
     if (attempt.kind === 'transient') {
