@@ -21,7 +21,8 @@ import {
 // happy-dom has no IndexedDB: a minimal stand-in covering what boundKey uses.
 // `failOpens` / `abortTransactions` make that many next opens or
 // transactions fail, the way a browser's store can fail to be read;
-// `failPuts` makes every write fail, like a full disk.
+// `failPuts` makes every write fail, like a full disk; `failGetsOf` makes
+// every read of that one key fail, like a record that cannot be read back.
 const fakeIndexedDB = () => {
   const databases = new Map<string, Map<string, Map<unknown, unknown>>>();
   const later = (fn: () => void) => setTimeout(fn, 0);
@@ -29,6 +30,7 @@ const fakeIndexedDB = () => {
     failOpens: 0,
     abortTransactions: 0,
     failPuts: false,
+    failGetsOf: undefined as unknown,
     open(name: string) {
       const request: any = {};
       later(() => {
@@ -75,7 +77,13 @@ const fakeIndexedDB = () => {
             tx.objectStore = () => {
               const records = stores.get(storeName);
               return {
-                get: (key: unknown) => op(() => records.get(key)),
+                get: (key: unknown) =>
+                  op(
+                    () => records.get(key),
+                    aborts ||
+                      (control.failGetsOf !== undefined &&
+                        key === control.failGetsOf)
+                  ),
                 put: (value: unknown, key: unknown) =>
                   op(
                     () => records.set(key, value) && key,
@@ -97,6 +105,11 @@ const fakeIndexedDB = () => {
   };
   return control;
 };
+
+// Tests here wait on real timers (the refresh retry sleeps about 1 s). Give
+// every wait, and every test, room for a slow machine.
+const FLOW = { timeout: 10_000 };
+vi.setConfig({ testTimeout: 30_000 });
 
 const CLIENT_ID = 'client-id';
 const IDENTITY = 'https://identity.example.com';
@@ -364,7 +377,10 @@ describe('sign-in code exchange with a bound token', () => {
 
     signIn();
 
-    await vi.waitFor(() => expect(window.location.reload).toHaveBeenCalled());
+    await vi.waitFor(
+      () => expect(window.location.reload).toHaveBeenCalled(),
+      FLOW
+    );
     expect(fetchMock).toHaveBeenCalledTimes(2);
     const [first, second] = fetchMock.mock.calls.map(([, init]) => init);
     expect(sentParams(first).get('code')).toBe('code');
@@ -400,7 +416,10 @@ describe('sign-in code exchange with a bound token', () => {
 
     signIn();
 
-    await vi.waitFor(() => expect(window.location.reload).toHaveBeenCalled());
+    await vi.waitFor(
+      () => expect(window.location.reload).toHaveBeenCalled(),
+      FLOW
+    );
     expect(sentParams(fetchMock.mock.calls[0][1]).get('dpop')).toBeTruthy();
     expect(readStorage()).toEqual({
       access_token: 'access',
@@ -426,7 +445,10 @@ describe('sign-in code exchange with a bound token', () => {
 
     const { result } = signIn();
 
-    await vi.waitFor(() => expect(window.location.reload).toHaveBeenCalled());
+    await vi.waitFor(
+      () => expect(window.location.reload).toHaveBeenCalled(),
+      FLOW
+    );
     expect(fetchMock).toHaveBeenCalledTimes(2);
     const [first, second] = fetchMock.mock.calls.map(([, init]) =>
       sentParams(init)
@@ -452,7 +474,7 @@ describe('sign-in code exchange with a bound token', () => {
 
     const { result } = signIn();
 
-    await vi.waitFor(() => expect(result.current.status).toBe('failed'));
+    await vi.waitFor(() => expect(result.current.status).toBe('failed'), FLOW);
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBeNull();
   });
@@ -467,7 +489,10 @@ describe('sign-in code exchange with a bound token', () => {
 
     signIn();
 
-    await vi.waitFor(() => expect(window.location.reload).toHaveBeenCalled());
+    await vi.waitFor(
+      () => expect(window.location.reload).toHaveBeenCalled(),
+      FLOW
+    );
     expect(sentParams(fetchMock.mock.calls[0][1]).has('dpop')).toBe(false);
   });
 });
@@ -572,7 +597,7 @@ describe('TinaCloudAuthProvider with a bound token', () => {
         expect(console.error).toHaveBeenCalledWith(
           expect.objectContaining({ name: 'TokenRefreshUnavailableError' })
         ),
-      { timeout: 3000 }
+      FLOW
     );
     expect(tokenCalls(fetchMock)).toHaveLength(1);
     expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe(stored);
@@ -716,7 +741,9 @@ describe('TinaCloudAuthProvider with a bound token', () => {
 
     renderEditor(buildProvider());
 
-    expect(await screen.findByText('editor content')).toBeTruthy();
+    expect(
+      await screen.findByText('editor content', undefined, FLOW)
+    ).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Log in' })).toBeNull();
     expect(tokenCalls(fetchMock)).toHaveLength(1);
     expect(proofNonce(tokenCalls(fetchMock)[0][1])).toBe('tcn1.from-sign-in');
@@ -1116,7 +1143,7 @@ describe('TinaCloudAuthProvider with a bound token', () => {
     renderEditor(buildProvider());
 
     expect(
-      await screen.findByRole('button', { name: 'Log in' }, { timeout: 2000 })
+      await screen.findByRole('button', { name: 'Log in' }, FLOW)
     ).toBeTruthy();
     expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBeNull();
     expect(tokenCalls(fetchMock)).toHaveLength(0);
@@ -1164,7 +1191,7 @@ describe('TinaCloudAuthProvider with a bound token', () => {
 });
 
 // Puts a record straight into the key store, the way a script on the page could.
-const plantKeyRecord = (record: unknown) =>
+const plantKeyRecord = (record: unknown, id = CLIENT_ID) =>
   new Promise<void>((resolve, reject) => {
     const open = indexedDB.open('tinacms-auth', 1);
     open.onupgradeneeded = () => open.result.createObjectStore('keys');
@@ -1172,7 +1199,7 @@ const plantKeyRecord = (record: unknown) =>
     open.onsuccess = () => {
       const tx = open.result.transaction('keys', 'readwrite');
       tx.oncomplete = () => resolve();
-      tx.objectStore('keys').put(record, CLIENT_ID);
+      tx.objectStore('keys').put(record, id);
     };
   });
 
@@ -1207,7 +1234,7 @@ const sentJwk = (init: RequestInit) =>
   proofParts(sentParams(init).get('dpop')).header.jwk;
 
 // fails the test instead of hanging it when a promise never settles
-const settles = <T,>(promise: Promise<T>, ms = 3000) =>
+const settles = <T,>(promise: Promise<T>, ms = FLOW.timeout) =>
   Promise.race([
     promise,
     new Promise<never>((_, reject) =>
@@ -1278,7 +1305,10 @@ describe('signing key that someone else put in the store', () => {
 
     signIn();
 
-    await vi.waitFor(() => expect(window.location.reload).toHaveBeenCalled());
+    await vi.waitFor(
+      () => expect(window.location.reload).toHaveBeenCalled(),
+      FLOW
+    );
     const jwk = sentJwk(fetchMock.mock.calls[0][1]);
     expect(jwk.x).not.toBe(await publicX(planted));
     expect(sign.mock.calls.some(([, key]) => key === planted.privateKey)).toBe(
@@ -1456,7 +1486,10 @@ describe('stored entry that was changed or damaged', () => {
 
     signIn();
 
-    await vi.waitFor(() => expect(window.location.reload).toHaveBeenCalled());
+    await vi.waitFor(
+      () => expect(window.location.reload).toHaveBeenCalled(),
+      FLOW
+    );
     expect(readStorage().refresh_token).toBe('tcr1.signed-in');
     expect('dpop_nonce' in readStorage()).toBe(false);
   });
@@ -1495,7 +1528,7 @@ describe('two projects on one origin', () => {
     renderEditor(buildProvider());
 
     expect(
-      await screen.findByRole('button', { name: 'Log in' }, { timeout: 2000 })
+      await screen.findByRole('button', { name: 'Log in' }, FLOW)
     ).toBeTruthy();
     expect(tokenCalls(fetchMock)).toHaveLength(0);
     expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe(FOREIGN_ENTRY);
@@ -1508,7 +1541,10 @@ describe('two projects on one origin', () => {
 
     signIn();
 
-    await vi.waitFor(() => expect(window.location.reload).toHaveBeenCalled());
+    await vi.waitFor(
+      () => expect(window.location.reload).toHaveBeenCalled(),
+      FLOW
+    );
     expect(readStorage()).toMatchObject({
       refresh_token: 'tcr1.signed-in',
       client_id: CLIENT_ID,
@@ -1605,7 +1641,10 @@ describe('providers that do not keep tokens in localStorage', () => {
 
     signIn(false);
 
-    await vi.waitFor(() => expect(window.location.reload).toHaveBeenCalled());
+    await vi.waitFor(
+      () => expect(window.location.reload).toHaveBeenCalled(),
+      FLOW
+    );
     expect(sentParams(fetchMock.mock.calls[0][1]).has('dpop')).toBe(false);
     expect(await loadKeyPair(CLIENT_ID, false)).toBeNull();
     expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe(
@@ -1665,7 +1704,10 @@ describe('identity URL with a trailing slash', () => {
 
     signIn();
 
-    await vi.waitFor(() => expect(window.location.reload).toHaveBeenCalled());
+    await vi.waitFor(
+      () => expect(window.location.reload).toHaveBeenCalled(),
+      FLOW
+    );
     expect(fetchMock.mock.calls[0][0]).toBe(TOKEN_URL);
     const proof = proofParts(
       sentParams(fetchMock.mock.calls[0][1]).get('dpop')
@@ -1728,7 +1770,10 @@ describe('sign-in keeps the key only once a token is bound to it', () => {
       { wrapper: React.StrictMode }
     );
 
-    await vi.waitFor(() => expect(window.location.reload).toHaveBeenCalled());
+    await vi.waitFor(
+      () => expect(window.location.reload).toHaveBeenCalled(),
+      FLOW
+    );
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(redeemed).toBe(1);
     // one flow: the nonce answer, then the redeeming request
@@ -1752,7 +1797,7 @@ describe('sign-in keeps the key only once a token is bound to it', () => {
 
     const { result } = signIn();
 
-    await vi.waitFor(() => expect(result.current.status).toBe('failed'));
+    await vi.waitFor(() => expect(result.current.status).toBe('failed'), FLOW);
     expect(sentParams(fetchMock.mock.calls[0][1]).get('dpop')).toBeTruthy();
     expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe(before);
     expect(await loadKeyPair(CLIENT_ID, false)).toBe(existing);
@@ -1767,11 +1812,13 @@ describe('sign-in keeps the key only once a token is bound to it', () => {
 
     const { result } = signIn();
 
-    await vi.waitFor(() =>
-      expect(result.current).toEqual({
-        status: 'failed',
-        message: LOGIN_FAILED_MESSAGE,
-      })
+    await vi.waitFor(
+      () =>
+        expect(result.current).toEqual({
+          status: 'failed',
+          message: LOGIN_FAILED_MESSAGE,
+        }),
+      FLOW
     );
     expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBeNull();
     expect(window.location.reload).not.toHaveBeenCalled();
@@ -1790,7 +1837,10 @@ describe('sign-in keeps the key only once a token is bound to it', () => {
 
     signIn();
 
-    await vi.waitFor(() => expect(window.location.reload).toHaveBeenCalled());
+    await vi.waitFor(
+      () => expect(window.location.reload).toHaveBeenCalled(),
+      FLOW
+    );
     expect(sentParams(fetchMock.mock.calls[0][1]).has('dpop')).toBe(false);
     expect(readStorage()).toEqual({
       access_token: 'access',
@@ -1842,7 +1892,10 @@ describe('TinaCloudProvider tells the sign-in whether to bind', () => {
         tokenStorage,
       })
     );
-    await vi.waitFor(() => expect(window.location.reload).toHaveBeenCalled());
+    await vi.waitFor(
+      () => expect(window.location.reload).toHaveBeenCalled(),
+      FLOW
+    );
     return sentParams(tokenCalls(fetchMock)[0][1]);
   };
 
@@ -1922,7 +1975,10 @@ describe('stored entries the provider cannot use', () => {
 
     signIn();
 
-    await vi.waitFor(() => expect(window.location.reload).toHaveBeenCalled());
+    await vi.waitFor(
+      () => expect(window.location.reload).toHaveBeenCalled(),
+      FLOW
+    );
     expect(readStorage()).toMatchObject({
       refresh_token: 'tcr1.signed-in',
       client_id: CLIENT_ID,
@@ -1944,8 +2000,7 @@ describe('the sign-in key waits in a staging record', () => {
       body: { access_token: 'access', refresh_token: 'raw-refresh' },
     });
 
-  it('signs in with plain tokens, every time, when the store takes no writes', async () => {
-    idb.failPuts = true;
+  const signInTwiceWithPlainTokens = async () => {
     const { fetchMock, signIn } = prepareSignIn();
     fetchMock.mockResolvedValue(plainAnswer());
 
@@ -1963,7 +2018,10 @@ describe('the sign-in key waits in a staging record', () => {
       vi.mocked(window.location.reload).mockClear();
       const { unmount } = signIn();
 
-      await vi.waitFor(() => expect(window.location.reload).toHaveBeenCalled());
+      await vi.waitFor(
+        () => expect(window.location.reload).toHaveBeenCalled(),
+        FLOW
+      );
       unmount();
       expect(sentParams(fetchMock.mock.calls[attempt][1]).has('dpop')).toBe(
         false
@@ -1974,6 +2032,16 @@ describe('the sign-in key waits in a staging record', () => {
       });
     }
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  };
+
+  it('signs in with plain tokens, every time, when the store takes no writes', async () => {
+    idb.failPuts = true;
+    await signInTwiceWithPlainTokens();
+  });
+
+  it("signs in with plain tokens, every time, when the project's key record cannot be read", async () => {
+    idb.failGetsOf = CLIENT_ID;
+    await signInTwiceWithPlainTokens();
   });
 
   it('leaves no staging record after a bound sign-in', async () => {
@@ -1982,7 +2050,10 @@ describe('the sign-in key waits in a staging record', () => {
 
     signIn();
 
-    await vi.waitFor(() => expect(window.location.reload).toHaveBeenCalled());
+    await vi.waitFor(
+      () => expect(window.location.reload).toHaveBeenCalled(),
+      FLOW
+    );
     expect(await readKeyRecord(STAGING_ID)).toBeUndefined();
     expect(await loadKeyPair(CLIENT_ID, false)).not.toBeNull();
   });
@@ -1996,9 +2067,12 @@ describe('the sign-in key waits in a staging record', () => {
 
     const { result } = signIn();
 
-    await vi.waitFor(() => expect(result.current.status).toBe('failed'));
+    await vi.waitFor(() => expect(result.current.status).toBe('failed'), FLOW);
     expect(sentParams(fetchMock.mock.calls[0][1]).get('dpop')).toBeTruthy();
-    expect(await readKeyRecord(STAGING_ID)).toBeUndefined();
+    await vi.waitFor(
+      async () => expect(await readKeyRecord(STAGING_ID)).toBeUndefined(),
+      FLOW
+    );
     expect(await loadKeyPair(CLIENT_ID, false)).toBe(existing);
   });
 
@@ -2008,8 +2082,14 @@ describe('the sign-in key waits in a staging record', () => {
 
     signIn();
 
-    await vi.waitFor(() => expect(window.location.reload).toHaveBeenCalled());
-    expect(await readKeyRecord(STAGING_ID)).toBeUndefined();
+    await vi.waitFor(
+      () => expect(window.location.reload).toHaveBeenCalled(),
+      FLOW
+    );
+    await vi.waitFor(
+      async () => expect(await readKeyRecord(STAGING_ID)).toBeUndefined(),
+      FLOW
+    );
     expect(await loadKeyPair(CLIENT_ID, false)).toBeNull();
   });
 
@@ -2029,14 +2109,66 @@ describe('the sign-in key waits in a staging record', () => {
 
     const { result } = signIn();
 
-    await vi.waitFor(() =>
-      expect(result.current).toEqual({
-        status: 'failed',
-        message: LOGIN_FAILED_MESSAGE,
-      })
+    await vi.waitFor(
+      () =>
+        expect(result.current).toEqual({
+          status: 'failed',
+          message: LOGIN_FAILED_MESSAGE,
+        }),
+      FLOW
     );
     expect(await loadKeyPair(CLIENT_ID, false)).toBe(previous);
     expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe(before);
     expect(window.location.reload).not.toHaveBeenCalled();
+  });
+
+  // fails the session write; `meanwhile` runs just before it fails
+  const failSessionWrite = (meanwhile = () => {}) => {
+    const setItem = localStorage.setItem.bind(localStorage);
+    vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      if (key === AUTH_TOKEN_KEY) {
+        meanwhile();
+        throw new Error('the quota is used up');
+      }
+      setItem(key, value);
+    });
+  };
+
+  it("leaves another sign-in's newer key alone when the session cannot be written", async () => {
+    await loadKeyPair(CLIENT_ID, true);
+    const newer = await p256(false);
+    const { fetchMock, signIn } = prepareSignIn();
+    fetchMock.mockResolvedValueOnce(boundAnswer());
+    let planted: Promise<void> | undefined;
+    failSessionWrite(() => {
+      // another tab stores its key after this sign-in stored its own
+      planted = plantKeyRecord(newer);
+    });
+
+    const { result } = signIn();
+
+    await vi.waitFor(() => expect(result.current.status).toBe('failed'), FLOW);
+    await planted;
+    expect(await loadKeyPair(CLIENT_ID, false)).toBe(newer);
+  });
+
+  it('deletes the new key when there was none before and the session cannot be written', async () => {
+    const { fetchMock, signIn } = prepareSignIn();
+    fetchMock.mockResolvedValueOnce(boundAnswer());
+    failSessionWrite();
+
+    const { result } = signIn();
+
+    await vi.waitFor(() => expect(result.current.status).toBe('failed'), FLOW);
+    expect(await loadKeyPair(CLIENT_ID, false)).toBeNull();
+    expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBeNull();
+  });
+
+  it('deletes the staging record on logout', async () => {
+    await plantKeyRecord(await p256(false), STAGING_ID);
+
+    await buildProvider().logout();
+
+    expect(await readKeyRecord(STAGING_ID)).toBeUndefined();
   });
 });

@@ -136,6 +136,7 @@ export async function findKeyPair(
 
 // Where a sign-in's key waits until identity binds a token to it. Never read
 // as a key: it only proves, before the code is sent, that the store takes writes.
+// TinaCloud client IDs are UUIDs, so this can never be another project's ID.
 const stagingId = (clientId: string) => `${clientId}:pending`;
 
 // Best-effort: a failure here never changes the outcome of a sign-in.
@@ -151,9 +152,10 @@ const writeQuietly = async (
 
 /**
  * A new signing key for a sign-in. It is written only to a staging record, so
- * the project's key is untouched until storeKeyPair; that write proves the
- * store can keep the key. Null when WebCrypto or IndexedDB is missing or the
- * store cannot be written: a key that cannot be kept is no use to bind to.
+ * the project's key is untouched until storeKeyPair; the same transaction
+ * reads the project's record, as storeKeyPair will. Null when WebCrypto or
+ * IndexedDB is missing or the store cannot be read and written: a key that
+ * cannot be kept is no use to bind to.
  */
 export async function newSigningKey(
   clientId: string
@@ -163,9 +165,10 @@ export async function newSigningKey(
   }
   try {
     const fresh = await newKeyPair();
-    await withStore('readwrite', (store) =>
-      settle(store.put(fresh, stagingId(clientId)))
-    );
+    await withStore('readwrite', async (store) => {
+      await settle(store.get(clientId));
+      await settle(store.put(fresh, stagingId(clientId)));
+    });
     return fresh;
   } catch {
     return null;
@@ -203,15 +206,46 @@ export async function storeKeyPair(
   }
 }
 
-/** Puts back the record storeKeyPair replaced, best-effort. */
-export const restoreKeyRecord = (clientId: string, previous: unknown) =>
-  writeQuietly((store) =>
+/**
+ * Puts back the record storeKeyPair replaced, or deletes the key it stored
+ * when there was none, but only while the project's record is still `ours`.
+ * Best-effort and not atomic: WebCrypto cannot be awaited inside an IndexedDB
+ * transaction, so the record is read in one transaction, compared outside it
+ * and written in a second; another tab may write in between.
+ */
+export async function restoreKeyRecord(
+  clientId: string,
+  ours: CryptoKeyPair,
+  previous: unknown
+): Promise<void> {
+  if (!keyStoreSupported()) {
+    return;
+  }
+  try {
+    const current = await withStore('readonly', (store) =>
+      settle<unknown>(store.get(clientId))
+    );
+    if (!isUsableKeyPair(current)) {
+      return;
+    }
+    const [mine, stored] = await Promise.all([
+      publicPoint(ours.publicKey),
+      publicPoint(current.publicKey),
+    ]);
+    if (mine.x !== stored.x || mine.y !== stored.y) {
+      return; // another sign-in stored its key since: leave it
+    }
+  } catch {
+    return;
+  }
+  await writeQuietly((store) =>
     settle(
       previous === undefined
         ? store.delete(clientId)
         : store.put(previous, clientId)
     )
   );
+}
 
 export async function deleteKeyPair(clientId: string): Promise<void> {
   if (!keyStoreSupported()) {
@@ -241,6 +275,12 @@ export const newSessionId = () =>
 const encodeJson = (value: unknown) =>
   base64url(new TextEncoder().encode(JSON.stringify(value)));
 
+// The public key's point, as it goes into a proof's jwk.
+const publicPoint = async (publicKey: CryptoKey) => {
+  const { x, y } = await crypto.subtle.exportKey('jwk', publicKey);
+  return { x, y };
+};
+
 /**
  * A DPoP-shaped proof (RFC 9449) for a POST to `htu`, or null when signing fails.
  */
@@ -250,7 +290,7 @@ export async function createProof(
   nonce?: string
 ): Promise<string | null> {
   try {
-    const { x, y } = await crypto.subtle.exportKey('jwk', keyPair.publicKey);
+    const { x, y } = await publicPoint(keyPair.publicKey);
     const header = {
       typ: 'dpop+jwt',
       alg: 'ES256',

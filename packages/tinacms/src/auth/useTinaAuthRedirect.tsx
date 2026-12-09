@@ -189,9 +189,6 @@ export const useTinaAuthRedirect = (
         if (bound && !replaced) {
           throw new Error('The signing key could not be stored');
         }
-        if (!bound && keyPair) {
-          await discardSigningKey(client_id);
-        }
         try {
           localStorage.setItem(
             AUTH_TOKEN_KEY,
@@ -217,23 +214,28 @@ export const useTinaAuthRedirect = (
           );
         } catch (e) {
           // without the entry the new key is no use: put the old one back
-          if (replaced) {
-            await restoreKeyRecord(client_id, replaced.previous);
+          if (replaced && keyPair) {
+            await restoreKeyRecord(client_id, keyPair, replaced.previous);
           }
           throw e;
+        }
+        if (!bound && keyPair) {
+          // best-effort: never waited for, never changes the outcome
+          void discardSigningKey(client_id);
         }
 
         localStorage.removeItem(PKCE_STORAGE_KEY);
         window.history.replaceState({}, '', window.location.pathname);
         window.location.reload();
       })
-      .catch(async (err) => {
-        if (keyPair) {
-          await discardSigningKey(client_id);
-        }
+      .catch((err) => {
         console.error('Token exchange failed:', err);
         localStorage.removeItem(PKCE_STORAGE_KEY);
         fail(failureMessage(err));
+        if (keyPair) {
+          // best-effort: never waited for, never changes the outcome
+          void discardSigningKey(client_id);
+        }
       });
   }, [code, state, error, enabled, bindTokens]);
 
