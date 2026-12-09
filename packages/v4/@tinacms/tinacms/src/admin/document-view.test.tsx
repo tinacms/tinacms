@@ -269,6 +269,17 @@ describe('Hide form', () => {
     ).toBeVisible();
   });
 
+  it('keeps the expanded preview on screen when Show form is pressed on a `?max` document', async () => {
+    const user = await openDocument(DESKTOP, '?max');
+    await hideForm(user);
+    await user.click(button('Expand preview'));
+    await user.click(button('Show form'));
+    expect(formFills()).toBe(false);
+    await user.click(button('Collapse preview'));
+    expect(formFills()).toBe(true);
+    expect(formColumn()).not.toHaveClass('hidden');
+  });
+
   it('returns to the split after a tablet expands and collapses the preview', async () => {
     const user = await openDocument(TABLET, '?max');
     await hideForm(user);

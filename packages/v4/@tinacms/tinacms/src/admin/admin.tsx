@@ -965,6 +965,7 @@ function AdminShell({
     !showOverlay &&
     !hidesForm &&
     !oneViewActive &&
+    !previewExpanded &&
     (formMaximised || openedMaximised);
   useEffect(() => {
     if (!previewVisible || isMediaRoute) setFormMaximised(false);
