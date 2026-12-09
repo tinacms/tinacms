@@ -56,13 +56,36 @@ const settle = <T>(request: IDBRequest<T>) =>
     request.onerror = () => reject(request.error);
   });
 
+const openDatabase = async (version?: number) => {
+  const open =
+    version === undefined
+      ? indexedDB.open(DB_NAME)
+      : indexedDB.open(DB_NAME, version);
+  open.onupgradeneeded = () => {
+    if (!open.result.objectStoreNames.contains(STORE)) {
+      open.result.createObjectStore(STORE);
+    }
+  };
+  const db = await settle(open);
+  // another tab may need to upgrade the database to add the store
+  db.onversionchange = () => db.close();
+  return db;
+};
+
+const openKeyDatabase = async () => {
+  const db = await openDatabase();
+  if (db.objectStoreNames.contains(STORE)) {
+    return db;
+  }
+  db.close();
+  return openDatabase(db.version + 1);
+};
+
 const withStore = async <T>(
   mode: IDBTransactionMode,
   run: (store: IDBObjectStore) => Promise<T>
 ): Promise<T> => {
-  const open = indexedDB.open(DB_NAME, 1);
-  open.onupgradeneeded = () => open.result.createObjectStore(STORE);
-  const db = await settle(open);
+  const db = await openKeyDatabase();
   try {
     const tx = db.transaction(STORE, mode);
     const done = new Promise<void>((resolve, reject) => {

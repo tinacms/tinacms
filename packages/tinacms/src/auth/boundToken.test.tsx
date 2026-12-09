@@ -24,9 +24,14 @@ import {
 // `failPuts` makes every write fail, like a full disk; `failGetsOf` makes
 // every read of that one key fail, like a record that cannot be read back;
 // `missGets` makes that many next reads find nothing, like a read that lands
-// before another tab's write.
+// before another tab's write. `replaceDatabase` swaps a database for an empty
+// one at the given version, with no object stores.
 const fakeIndexedDB = () => {
-  const databases = new Map<string, Map<string, Map<unknown, unknown>>>();
+  type Database = {
+    version: number;
+    stores: Map<string, Map<unknown, unknown>>;
+  };
+  const databases = new Map<string, Database>();
   const later = (fn: () => void) => setTimeout(fn, 0);
   const control = {
     failOpens: 0,
@@ -34,7 +39,10 @@ const fakeIndexedDB = () => {
     failPuts: false,
     failGetsOf: undefined as unknown,
     missGets: 0,
-    open(name: string) {
+    replaceDatabase(version: number, name = 'tinacms-auth') {
+      databases.set(name, { version, stores: new Map() });
+    },
+    open(name: string, version?: number) {
       const request: any = {};
       later(() => {
         if (control.failOpens > 0) {
@@ -43,16 +51,32 @@ const fakeIndexedDB = () => {
           request.onerror?.();
           return;
         }
-        let stores = databases.get(name);
-        const isNew = !stores;
-        if (!stores) {
-          stores = new Map();
-          databases.set(name, stores);
+        let database = databases.get(name);
+        if (database && version !== undefined && version < database.version) {
+          request.error = new DOMException(
+            'the requested version is lower than the existing one',
+            'VersionError'
+          );
+          request.onerror?.();
+          return;
         }
+        if (!database) {
+          database = { version: 0, stores: new Map() };
+          databases.set(name, database);
+        }
+        const target = version ?? Math.max(database.version, 1);
+        const upgrades = target > database.version;
+        database.version = target;
+        const { stores } = database;
         request.result = {
+          version: target,
+          objectStoreNames: { contains: (store: string) => stores.has(store) },
           createObjectStore: (store: string) => stores.set(store, new Map()),
           close: () => {},
           transaction: (storeName: string) => {
+            if (!stores.has(storeName)) {
+              throw new DOMException('no such object store', 'NotFoundError');
+            }
             const tx: any = {};
             let pending = 0;
             const aborts = control.abortTransactions > 0;
@@ -104,7 +128,7 @@ const fakeIndexedDB = () => {
             return tx;
           },
         };
-        if (isNew) {
+        if (upgrades) {
           request.onupgradeneeded?.();
         }
         request.onsuccess?.();
@@ -1246,7 +1270,7 @@ describe('TinaCloudAuthProvider with a bound token', () => {
 // Puts a record straight into the key store, the way a script on the page could.
 const plantKeyRecord = (record: unknown, id = CLIENT_ID) =>
   new Promise<void>((resolve, reject) => {
-    const open = indexedDB.open('tinacms-auth', 1);
+    const open = indexedDB.open('tinacms-auth');
     open.onupgradeneeded = () => open.result.createObjectStore('keys');
     open.onerror = () => reject(open.error);
     open.onsuccess = () => {
@@ -1259,7 +1283,7 @@ const plantKeyRecord = (record: unknown, id = CLIENT_ID) =>
 // The record stored under `id`, read the way boundKey reads it.
 const readKeyRecord = (id: string) =>
   new Promise<unknown>((resolve, reject) => {
-    const open = indexedDB.open('tinacms-auth', 1);
+    const open = indexedDB.open('tinacms-auth');
     open.onupgradeneeded = () => open.result.createObjectStore('keys');
     open.onerror = () => reject(open.error);
     open.onsuccess = () => {
@@ -2036,6 +2060,59 @@ describe('stored entries the provider cannot use', () => {
       refresh_token: 'tcr1.signed-in',
       client_id: CLIENT_ID,
     });
+  });
+});
+
+describe('key store database in a shape it does not expect', () => {
+  let idb: ReturnType<typeof fakeIndexedDB>;
+
+  beforeEach(() => {
+    idb = fakeIndexedDB();
+    vi.stubGlobal('indexedDB', idb);
+  });
+
+  const signInBound = async () => {
+    const { fetchMock, signIn } = prepareSignIn();
+    fetchMock.mockResolvedValueOnce(boundAnswer());
+
+    signIn();
+
+    await vi.waitFor(
+      () => expect(window.location.reload).toHaveBeenCalled(),
+      FLOW
+    );
+    const jwk = sentJwk(fetchMock.mock.calls[0][1]);
+    expect(readStorage().refresh_token).toBe('tcr1.signed-in');
+    const stored = await findKeyPair(CLIENT_ID);
+    expect(stored).not.toBe('missing');
+    expect(stored).not.toBe('failed');
+    expect(jwk.x).toBe(await publicX(stored as CryptoKeyPair));
+  };
+
+  it('binds a sign-in when the database is at a higher version without the key store', async () => {
+    idb.replaceDatabase(3);
+    await signInBound();
+  });
+
+  it('binds a sign-in when the database is at version 1 without the key store', async () => {
+    idb.replaceDatabase(1);
+    await signInBound();
+  });
+
+  it('clears a bound token and shows the Log in modal when the database was replaced by an empty one', async () => {
+    await loadKeyPair(CLIENT_ID, true);
+    storeBound('tcr1.bound-0', 'tcn1.stored', 'sid-a');
+    idb.replaceDatabase(1);
+    const fetchMock = boundIdentity('tcr1.bound-0');
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderEditor(buildProvider());
+
+    expect(
+      await screen.findByRole('button', { name: 'Log in' }, FLOW)
+    ).toBeTruthy();
+    expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBeNull();
+    expect(tokenCalls(fetchMock)).toHaveLength(0);
   });
 });
 
