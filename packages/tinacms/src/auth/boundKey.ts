@@ -108,13 +108,26 @@ export const canBindTokens = () => keyStoreSupported() && !!bindLocks();
 export const withBindLock = async <T>(
   clientId: string,
   run: () => Promise<T>,
-  withoutLock: () => T | Promise<T>
+  withoutLock: () => T | Promise<T>,
+  onBusy?: () => void
 ): Promise<T> => {
   const locks = bindLocks();
   if (!locks) {
     return withoutLock();
   }
-  return locks.request(`tinacms-auth-bind:${clientId}`, run);
+  const name = `tinacms-auth-bind:${clientId}`;
+  if (onBusy) {
+    const free = await locks.request(
+      name,
+      { ifAvailable: true },
+      async (lock) => (lock ? { result: await run() } : null)
+    );
+    if (free) {
+      return free.result;
+    }
+    onBusy();
+  }
+  return locks.request(name, run);
 };
 
 /**

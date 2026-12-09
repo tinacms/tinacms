@@ -152,11 +152,23 @@ const fakeIndexedDB = () => {
 // the order it was asked for.
 const fakeLocks = () => {
   const queues = new Map<string, Promise<unknown>>();
+  const asked = new Map<string, number>();
+  type Granted = (lock: { name: string } | null) => unknown;
   return {
-    request(name: string, callback: () => unknown) {
-      const granted = (queues.get(name) ?? Promise.resolve()).then(() =>
-        callback()
-      );
+    request(
+      name: string,
+      ...rest: [Granted] | [{ ifAvailable?: boolean }, Granted]
+    ) {
+      const callback = rest[rest.length - 1] as Granted;
+      const options =
+        rest.length > 1 ? (rest[0] as { ifAvailable?: boolean }) : {};
+      if (options.ifAvailable && asked.get(name)) {
+        return Promise.resolve().then(() => callback(null));
+      }
+      asked.set(name, (asked.get(name) ?? 0) + 1);
+      const granted = (queues.get(name) ?? Promise.resolve())
+        .then(() => callback({ name }))
+        .finally(() => asked.set(name, (asked.get(name) ?? 1) - 1));
       queues.set(
         name,
         granted.catch(() => {})
@@ -2309,10 +2321,78 @@ describe('binding a plain session', () => {
     expect(plainCalls).toHaveLength(1);
     expect(sentParams(plainCalls[0][1]).get('dpop')).toBeTruthy();
     expect(fromA.refresh_token).toMatch(/^tcr1\./);
-    expect(fromB.refresh_token).toMatch(/^tcr1\./);
+    expect(fromB.access_token).toBeTruthy();
+    await vi.waitFor(
+      async () =>
+        expect((await tabB.getToken()).refresh_token).toMatch(/^tcr1\./),
+      FLOW
+    );
     expect(live.has(readStorage().refresh_token)).toBe(true);
     expect(await publicX(await storedKey())).toBe(boundTo);
   });
+
+  const heldBinding = () => {
+    let sent = false;
+    let release: () => void = () => {};
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      if (sentParams(init).get('refresh_token') !== 'raw-0') {
+        return boundAnswer({ refresh_token: 'tcr1.refreshed' });
+      }
+      sent = true;
+      await released;
+      return boundAnswer({ refresh_token: 'tcr1.upgraded' });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    return { fetchMock, release, wasSent: () => sent };
+  };
+
+  const withinHalfASecond = <T,>(result: Promise<T>) =>
+    Promise.race([
+      result,
+      new Promise<'still waiting'>((resolve) =>
+        setTimeout(() => resolve('still waiting'), 500)
+      ),
+    ]);
+
+  it.each([
+    ['on load', 3600],
+    ['near expiry', 60],
+  ])(
+    'hands a tab its still-valid session at once while another tab is binding it %s',
+    async (_when, accessLifetime) => {
+      storePlain(accessLifetime);
+      const stored = readStorage();
+      const { fetchMock, release, wasSent } = heldBinding();
+      const tabA = buildProvider();
+      const tabB = buildProvider();
+      const binding = tabA.getToken();
+      await vi.waitFor(() => expect(wasSent()).toBe(true), FLOW);
+
+      const fromB = await withinHalfASecond(tabB.getToken());
+
+      expect(fromB).toMatchObject({
+        access_token: stored.access_token,
+        refresh_token: 'raw-0',
+      });
+      expect(tokenCalls(fetchMock)).toHaveLength(1);
+
+      release();
+      await binding;
+      await vi.waitFor(
+        async () =>
+          expect((await tabB.getToken()).refresh_token).toMatch(/^tcr1\./),
+        FLOW
+      );
+      expect(
+        tokenCalls(fetchMock).filter(
+          ([, init]) => sentParams(init).get('refresh_token') === 'raw-0'
+        )
+      ).toHaveLength(1);
+    }
+  );
 
   it('keeps the key and entry of a sign-in that completes while a plain session is being bound', async () => {
     storePlain(3600);

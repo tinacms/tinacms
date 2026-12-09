@@ -544,7 +544,9 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
           await discardSigningKey(this.clientId);
         }
       },
-      withoutKey
+      withoutKey,
+      // another tab is binding: a caller whose token is still valid need not wait
+      onDegraded
     );
   }
 
