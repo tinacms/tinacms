@@ -10,21 +10,27 @@ const unavailable = () => {
   return error;
 };
 
-const renderWithBootFailure = (bootError: Error) => {
+const renderWithBootFailure = (bootError: Error) =>
+  renderProvider({
+    isAuthenticated: vi
+      .fn()
+      .mockRejectedValueOnce(bootError)
+      .mockResolvedValue(true),
+  });
+
+const renderProvider = (overrides: Record<string, unknown> = {}) => {
   const authProvider = {
     getLoginStrategy: () => 'Redirect',
     getLoginScreen: () => null,
     getSessionProvider:
       () =>
       ({ children }: { children: React.ReactNode }) => <>{children}</>,
-    isAuthenticated: vi
-      .fn()
-      .mockRejectedValueOnce(bootError)
-      .mockResolvedValue(true),
+    isAuthenticated: vi.fn().mockResolvedValue(true),
     isAuthorized: vi.fn().mockResolvedValue(true),
     getUser: vi.fn().mockResolvedValue({ id: 'user-1' }),
     getToken: vi.fn().mockResolvedValue({ access_token: null }),
     logout: vi.fn().mockResolvedValue(undefined),
+    ...overrides,
   };
   const client = {
     authProvider,
@@ -76,6 +82,14 @@ describe('TinaCloudProvider boot error modal', () => {
     );
 
     await waitFor(() => expect(authProvider.logout).toHaveBeenCalledTimes(1));
+  });
+
+  it('shows the Log in modal when the session check passes but no user comes back', async () => {
+    renderProvider({ getUser: vi.fn().mockResolvedValue(null) });
+
+    expect(await screen.findByRole('button', { name: 'Log in' })).toBeTruthy();
+    expect(screen.queryByText('Connection Error:')).toBeNull();
+    expect(screen.queryByText('editor content')).toBeNull();
   });
 
   it('keeps the single logout Retry for other errors', async () => {
