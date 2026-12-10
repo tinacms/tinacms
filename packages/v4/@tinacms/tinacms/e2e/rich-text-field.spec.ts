@@ -737,41 +737,56 @@ test.describe('a new line in a table cell', () => {
   test.describe.configure({ mode: 'serial' });
 
   const SECOND_POST = path.join(CONTENT_DIR, 'second-post.mdx');
-
-  test.beforeEach(async () => {
-    const original = snapshot.get(SECOND_POST);
-    if (original !== undefined) await fs.writeFile(SECOND_POST, original);
-  });
+  const CASES = [
+    {
+      name: 'plain text',
+      cell: 'test 1',
+      caret: '[data-slate-string]',
+      saved: '| test 1&#xA;(incl. GST) |',
+    },
+    {
+      name: 'inline code before bold',
+      cell: 'test 1 `Price`**bold**',
+      caret: 'code [data-slate-string]',
+      saved: '| test 1 `Price`&#xA;(incl. GST)**bold** |',
+    },
+  ];
 
   for (const key of ['Enter', 'Shift+Enter']) {
-    test(`${key} after inline code, then save and reload, keeps every typed character`, async ({
-      page,
-    }) => {
-      await openDocument(page, 'second-post.mdx');
-      const text = body(page)
-        .locator('td', { hasText: 'test 1' })
-        .locator('[data-slate-string]')
-        .last();
-      await text.scrollIntoViewIfNeeded();
-      const box = await text.boundingBox();
-      if (!box) throw new Error('not drawn');
-      await page.mouse.click(box.x + box.width - 1, box.y + box.height / 2);
-      await page.keyboard.type(' `Price`');
-      await page.keyboard.press('ArrowLeft');
-      await page.keyboard.press('ArrowRight');
-      await page.keyboard.press(key);
-      await page.keyboard.type('(incl. GST)');
-      await saveButton(page).click();
-      await expect(status(page)).toHaveText('Saved');
+    for (const { name, cell, caret, saved } of CASES) {
+      test(`${key} after ${name}, then save and reload, keeps every typed character`, async ({
+        page,
+      }) => {
+        const original = snapshot.get(SECOND_POST) ?? '';
+        await fs.writeFile(
+          SECOND_POST,
+          original.replace('| test 1 |', `| ${cell} |`)
+        );
+        await openDocument(page, 'second-post.mdx');
+        const text = body(page)
+          .locator('td', { hasText: 'test 1' })
+          .locator(caret)
+          .first();
+        await text.scrollIntoViewIfNeeded();
+        const box = await text.boundingBox();
+        if (!box) throw new Error('not drawn');
+        await page.mouse.click(box.x + box.width - 1, box.y + box.height / 2);
+        await page.keyboard.press('ArrowLeft');
+        await page.keyboard.press('ArrowRight');
+        await page.keyboard.press(key);
+        await page.keyboard.type('(incl. GST)');
+        await saveButton(page).click();
+        await expect(status(page)).toHaveText('Saved');
 
-      await page.reload();
-      await expect(
-        body(page).locator('td', { hasText: 'test 1' })
-      ).toContainText('Price\n(incl. GST)');
-      await expect(
-        fs.readFile(path.join(CONTENT_DIR, 'second-post.mdx'), 'utf8')
-      ).resolves.toContain('| test 1 `Price`&#xA;(incl. GST) |');
-    });
+        await page.reload();
+        await expect(
+          body(page).locator('td', { hasText: 'test 1' })
+        ).toContainText('(incl. GST)');
+        await expect(fs.readFile(SECOND_POST, 'utf8')).resolves.toContain(
+          saved
+        );
+      });
+    }
   }
 });
 

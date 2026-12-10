@@ -33,76 +33,80 @@ export const TableCellSingleBlockPlugin = createPlatePlugin({
         !event.metaKey &&
         !event.ctrlKey &&
         !event.altKey;
-      if (!isShiftEnter || !editor.api.some({ match: { type: CELL_TYPES } })) {
-        return;
-      }
-      event.preventDefault();
-      editor.tf.insertBreak();
-      return true;
+      return isShiftEnter && editor.api.some({ match: { type: CELL_TYPES } });
     },
   },
-}).overrideEditor(({ editor, tf: { insertBreak, normalizeNode } }) => {
-  const isTextBlock = (node: unknown): node is TElement =>
-    ElementApi.isElement(node) &&
-    !editor.api.isVoid(node) &&
-    !node.children.some((child) => editor.api.isBlock(child));
+}).overrideEditor(
+  ({ editor, tf: { insertBreak, insertSoftBreak, normalizeNode } }) => {
+    const isTextBlock = (node: unknown): node is TElement =>
+      ElementApi.isElement(node) &&
+      !editor.api.isVoid(node) &&
+      !node.children.some((child) => editor.api.isBlock(child));
 
-  return {
-    transforms: {
-      insertBreak() {
-        if (!editor.api.some({ match: { type: CELL_TYPES } })) {
-          return insertBreak();
-        }
-        if (editor.api.isExpanded()) editor.tf.deleteFragment();
-        const caret = editor.selection?.anchor;
-        if (
-          !caret ||
-          !editor.api.above({ at: caret, match: { type: CELL_TYPES } })
-        ) {
-          return insertBreak();
-        }
-        const [leaf] = editor.api.leaf(caret) ?? [];
-        if (!TextApi.isText(leaf) || !leaf[BaseCodePlugin.key]) {
-          return editor.tf.insertText('\n');
-        }
-        const newlineLeaf = newlineBeside(leaf);
-        const { text: _newline, ...newlineMarks } = newlineLeaf;
-        editor.tf.insertNodes(newlineLeaf, { select: true });
-        const newline = editor.selection?.anchor.path;
-        if (!newline || editor.api.string(newline) !== '\n') return;
-        const after = PathApi.next(newline);
-        if (!TextApi.isText(editor.api.node(after)?.[0])) return;
-        editor.tf.select({ path: after, offset: 0 });
-        if (caret.offset === leaf.text.length) editor.marks = newlineMarks;
-      },
+    return {
+      transforms: {
+        insertBreak() {
+          if (!editor.api.some({ match: { type: CELL_TYPES } })) {
+            return insertBreak();
+          }
+          if (editor.api.isExpanded()) editor.tf.deleteFragment();
+          const caret = editor.selection?.anchor;
+          if (
+            !caret ||
+            !editor.api.above({ at: caret, match: { type: CELL_TYPES } })
+          ) {
+            return insertBreak();
+          }
+          const [leaf] = editor.api.leaf(caret) ?? [];
+          if (!TextApi.isText(leaf) || !leaf[BaseCodePlugin.key]) {
+            return editor.tf.insertText('\n');
+          }
+          const newlineLeaf = newlineBeside(leaf);
+          const { text: _newline, ...newlineMarks } = newlineLeaf;
+          editor.tf.insertNodes(newlineLeaf, { select: true });
+          const newline = editor.selection?.anchor.path;
+          if (!newline || editor.api.string(newline) !== '\n') return;
+          const after = PathApi.next(newline);
+          if (!TextApi.isText(editor.api.node(after)?.[0])) return;
+          editor.tf.select({ path: after, offset: 0 });
+          if (caret.offset === leaf.text.length) editor.marks = newlineMarks;
+        },
 
-      normalizeNode(entry) {
-        const [node, path] = entry;
-        if (!ElementApi.isElement(node) || !CELL_TYPES.includes(node.type)) {
-          return normalizeNode(entry);
-        }
+        insertSoftBreak() {
+          if (!editor.api.some({ match: { type: CELL_TYPES } })) {
+            return insertSoftBreak();
+          }
+          editor.tf.insertBreak();
+        },
 
-        const [first, second] = node.children;
-        if (
-          !isTextBlock(first) ||
-          !ElementApi.isElement(second) ||
-          editor.api.isVoid(second)
-        ) {
-          return normalizeNode(entry);
-        }
+        normalizeNode(entry) {
+          const [node, path] = entry;
+          if (!ElementApi.isElement(node) || !CELL_TYPES.includes(node.type)) {
+            return normalizeNode(entry);
+          }
 
-        if (!isTextBlock(second)) {
-          editor.tf.unwrapNodes({ at: [...path, 1] });
-          return;
-        }
+          const [first, second] = node.children;
+          if (
+            !isTextBlock(first) ||
+            !ElementApi.isElement(second) ||
+            editor.api.isVoid(second)
+          ) {
+            return normalizeNode(entry);
+          }
 
-        editor.tf.withoutNormalizing(() => {
-          editor.tf.insertNodes(newlineBeside(first.children.at(-1)), {
-            at: [...path, 0, first.children.length],
+          if (!isTextBlock(second)) {
+            editor.tf.unwrapNodes({ at: [...path, 1] });
+            return;
+          }
+
+          editor.tf.withoutNormalizing(() => {
+            editor.tf.insertNodes(newlineBeside(first.children.at(-1)), {
+              at: [...path, 0, first.children.length],
+            });
+            editor.tf.mergeNodes({ at: [...path, 1] });
           });
-          editor.tf.mergeNodes({ at: [...path, 1] });
-        });
+        },
       },
-    },
-  };
-});
+    };
+  }
+);
