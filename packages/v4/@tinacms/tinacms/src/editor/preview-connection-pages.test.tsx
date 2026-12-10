@@ -373,6 +373,27 @@ describe('following the page while a read is pending', () => {
     expect(onOpen).toHaveBeenCalledOnce();
   });
 
+  it('stays on the open document when the preview returns to it before an earlier read resolves', async () => {
+    const releaseA = holdRead();
+    const { page, onOpen } = await startOn();
+    fromPage(readyMessage([{ path: A }], URL_A), page.window);
+    fromPage(
+      readyMessage([{ path: AUTHOR }], 'http://site.test/jane'),
+      page.window
+    );
+    await releaseA();
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it('leaves the form when the preview moves to a page with no documents before an earlier read resolves', async () => {
+    const releaseA = holdRead();
+    const { page, onOpen } = await startOn();
+    fromPage(readyMessage([{ path: A }], URL_A), page.window);
+    fromPage(readyMessage(undefined, URL_B), page.window);
+    await releaseA();
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
   it('stays on Nothing to edit when an earlier read resolves after it', async () => {
     const releaseA = holdRead();
     const { page, onOpen, onNothingToEdit } = await startOn();
