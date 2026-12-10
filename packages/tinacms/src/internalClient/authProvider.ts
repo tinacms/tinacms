@@ -28,8 +28,7 @@ const LOGGED_OUT_TOKENS: TokenObject = {
   refresh_token: null,
 };
 
-// Matched by name (see getUser and TinaCloudProvider), so it stays unexported.
-class TokenRefreshUnavailableError extends Error {
+export class TokenRefreshUnavailableError extends Error {
   constructor(cause: unknown) {
     super(
       'Unable to refresh auth tokens: TinaCloud is temporarily unavailable',
@@ -40,6 +39,22 @@ class TokenRefreshUnavailableError extends Error {
     this.name = 'TokenRefreshUnavailableError';
   }
 }
+
+export const isTokenRefreshUnavailableError = (
+  error: unknown
+): error is TokenRefreshUnavailableError =>
+  error instanceof TokenRefreshUnavailableError ||
+  isErrorNamed(error, 'TokenRefreshUnavailableError');
+
+export class FetchFailedError extends Error {
+  constructor(cause: unknown) {
+    super('Unable to reach TinaCloud', { cause });
+    this.name = 'FetchFailedError';
+  }
+}
+
+export const isFetchFailedError = (error: unknown): error is FetchFailedError =>
+  error instanceof FetchFailedError || isErrorNamed(error, 'FetchFailedError');
 
 type RefreshAttempt =
   | { kind: 'ok'; tokens: TokenObject }
@@ -83,8 +98,15 @@ export abstract class AbstractAuthProvider implements AuthProvider {
    * @param init fetch function init
    */
   async fetchWithToken(input: Input, init: Init): FetchReturn {
+    return this.fetchWithAccessToken(input, init, await this.getAccessToken());
+  }
+
+  protected async fetchWithAccessToken(
+    input: Input,
+    init: Init,
+    accessToken: string | null
+  ): FetchReturn {
     const headers = init?.headers || {};
-    const accessToken = await this.getAccessToken();
     if (accessToken) {
       headers['Authorization'] = 'Bearer ' + accessToken;
     }
@@ -246,16 +268,28 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
         }
         return null;
       }
+      const fetchUser = async () => {
+        const accessToken = await this.getAccessToken();
+        try {
+          return await this.fetchWithAccessToken(
+            url,
+            { method: 'GET' },
+            accessToken
+          );
+        } catch (e) {
+          throw new FetchFailedError(e);
+        }
+      };
       let res: Awaited<FetchReturn>;
       try {
-        res = await this.fetchWithToken(url, { method: 'GET' });
+        res = await fetchUser();
       } catch (networkError) {
         // one transient identity-API failure must not read as "logged out"
         // and eject the user; retry once, then let callers treat it as an
         // error rather than an expired session
         console.warn('TinaCMS: session check failed, retrying.', networkError);
         await new Promise((resolve) => setTimeout(resolve, 300));
-        res = await this.fetchWithToken(url, { method: 'GET' });
+        res = await fetchUser();
       }
       const val = await res.json();
       if (!res.status.toString().startsWith('2')) {
@@ -267,12 +301,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
       }
       return val;
     } catch (e) {
-      if (
-        e instanceof TypeError ||
-        isErrorNamed(e, 'AbortError') ||
-        isErrorNamed(e, 'TokenRefreshUnavailableError')
-      ) {
-        // fetch network failures surface as TypeError: not an auth answer
+      if (isFetchFailedError(e) || isTokenRefreshUnavailableError(e)) {
         throw e;
       }
       console.error(e);

@@ -1,5 +1,9 @@
 import { TokenObject } from '../auth/authenticate';
-import { TinaCloudAuthProvider } from './authProvider';
+import {
+  isFetchFailedError,
+  isTokenRefreshUnavailableError,
+  TinaCloudAuthProvider,
+} from './authProvider';
 
 const encode = (obj: Record<string, unknown>) =>
   Buffer.from(JSON.stringify(obj)).toString('base64url');
@@ -124,12 +128,17 @@ describe('TinaCloudAuthProvider getUser', () => {
       refresh_token: 'refresh',
     });
     const fetchMock = stubFetch({ id: 'user-1' });
-    const fetchWithToken = vi.spyOn(provider, 'fetchWithToken');
+    const fetchWithAccessToken = vi.spyOn(
+      provider as unknown as {
+        fetchWithAccessToken: TinaCloudAuthProvider['fetchWithToken'];
+      },
+      'fetchWithAccessToken'
+    );
 
     const user = await provider.getUser();
 
     expect(user).toEqual({ id: 'user-1' });
-    expect(fetchWithToken).toHaveBeenCalledTimes(1);
+    expect(fetchWithAccessToken).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe(
@@ -250,8 +259,29 @@ describe('TinaCloudAuthProvider getUser resilience', () => {
       .mockRejectedValue(new TypeError('Failed to fetch'));
     vi.stubGlobal('fetch', fetchMock);
 
-    await expect(provider.getUser()).rejects.toThrow('Failed to fetch');
+    const outcome = await settle(provider.getUser());
+
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) {
+      expect(isFetchFailedError(outcome.error)).toBe(true);
+      expect(outcome.error.cause).toBeInstanceOf(TypeError);
+    }
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports null rather than throwing when the stored access token cannot be read', async () => {
+    const provider = buildProvider('LOCAL_STORAGE');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    localStorage.setItem(
+      'tinacms-auth',
+      JSON.stringify({ access_token: 'abc', refresh_token: 'refresh' })
+    );
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(await provider.getUser()).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+    localStorage.clear();
   });
 
   it('still reports null for a non-2xx session check', async () => {
@@ -368,6 +398,12 @@ const seedTokens = (
 
 const readLocalStorage = () =>
   JSON.parse(localStorage.getItem('tinacms-auth') || 'null');
+
+const settleError = (promise: Promise<unknown>) =>
+  promise.then(
+    () => undefined,
+    (error) => error
+  );
 
 const settle = <T>(promise: Promise<T>) =>
   promise.then(
@@ -671,7 +707,7 @@ describe('TinaCloudAuthProvider transient refresh failures', () => {
 
       expect(outcome.ok).toBe(false);
       if (!outcome.ok) {
-        expect(outcome.error.name).toBe('TokenRefreshUnavailableError');
+        expect(isTokenRefreshUnavailableError(outcome.error)).toBe(true);
         expect(outcome.error.message).toMatch(/^Unable to refresh auth tokens/);
         expect(outcome.error.cause).toBeDefined();
       }
@@ -696,7 +732,7 @@ describe('TinaCloudAuthProvider transient refresh failures', () => {
 
     expect(outcome.ok).toBe(false);
     if (!outcome.ok) {
-      expect(outcome.error.name).toBe('TokenRefreshUnavailableError');
+      expect(isTokenRefreshUnavailableError(outcome.error)).toBe(true);
       expect(outcome.error.cause.name).toBe('AbortError');
     }
   });
@@ -817,13 +853,13 @@ describe('TinaCloudAuthProvider transient refresh failures', () => {
     expect((await first).ok).toBe(false);
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
-    await expect(provider.getToken()).rejects.toMatchObject({
-      name: 'TokenRefreshUnavailableError',
-    });
+    expect(
+      isTokenRefreshUnavailableError(await settleError(provider.getToken()))
+    ).toBe(true);
     await vi.advanceTimersByTimeAsync(1999);
-    await expect(provider.getToken()).rejects.toMatchObject({
-      name: 'TokenRefreshUnavailableError',
-    });
+    expect(
+      isTokenRefreshUnavailableError(await settleError(provider.getToken()))
+    ).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
     await vi.advanceTimersByTimeAsync(1);
@@ -882,7 +918,7 @@ describe('TinaCloudAuthProvider transient refresh failures', () => {
 
     expect(outcome.ok).toBe(false);
     if (!outcome.ok) {
-      expect(outcome.error.name).toBe('TokenRefreshUnavailableError');
+      expect(isTokenRefreshUnavailableError(outcome.error)).toBe(true);
     }
     expect(localStorage.getItem('tinacms-auth')).toBe(before);
   });
@@ -901,7 +937,7 @@ describe('TinaCloudAuthProvider transient refresh failures', () => {
 
     expect(outcome.ok).toBe(false);
     if (!outcome.ok) {
-      expect(outcome.error.name).toBe('TokenRefreshUnavailableError');
+      expect(isTokenRefreshUnavailableError(outcome.error)).toBe(true);
     }
   });
 });
