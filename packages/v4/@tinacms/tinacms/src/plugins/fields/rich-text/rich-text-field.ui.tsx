@@ -11,11 +11,27 @@ import {
   useFieldValue,
   useFormSeedKey,
 } from '../../../editor';
+import { UneditableValue } from '../uneditable-value';
 import { writesSameSource } from './rich-text-codecs';
-import type { RichTextFieldSchema } from './rich-text-field.schema';
+import {
+  type RichTextFieldSchema,
+  isRichTextValue,
+} from './rich-text-field.schema';
 import { RichTextFieldView } from './rich-text-field.view';
 
 export function RichTextField() {
+  const [value] = useFieldValue<unknown>(useFieldAddress());
+  return value == null || isRichTextValue(value) ? (
+    <RichTextEditor />
+  ) : (
+    <UneditableValue
+      problem='This value is not rich text, so it cannot be edited here.'
+      cleared={null}
+    />
+  );
+}
+
+function RichTextEditor() {
   const address = useFieldAddress();
   const seedKey = useFormSeedKey();
   const field = useFieldSchema<RichTextFieldSchema>();
