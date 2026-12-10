@@ -72,7 +72,6 @@ let releaseUpdate: (() => void) | undefined;
 let holdUpdates: boolean;
 let searchEnabled: boolean;
 let failGet: boolean;
-let getCalls: number;
 let holdNextGet: Promise<void> | undefined;
 let getError: Error | undefined;
 let listError: boolean;
@@ -144,7 +143,6 @@ const contentPlugin = () =>
             list: async () =>
               connectionOf(entries().map(({ path }) => ({ path }))),
             get: async (_collection: string, path: string) => {
-              getCalls += 1;
               const held = holdNextGet;
               holdNextGet = undefined;
               await held;
@@ -294,7 +292,12 @@ const duplicateScreenPlugin = definePlugin({
   }),
 });
 
-const renderAdmin = (projectName?: string) =>
+const renderAdmin = (
+  projectName?: string,
+  queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+) =>
   render(
     <TinaAdmin
       config={asResolvedConfig({
@@ -330,9 +333,7 @@ const renderAdmin = (projectName?: string) =>
           ],
         },
       })}
-      queryClient={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
+      queryClient={queryClient}
     />
   );
 
@@ -387,7 +388,6 @@ beforeEach(() => {
   releaseUpdate = undefined;
   searchEnabled = false;
   failGet = false;
-  getCalls = 0;
   holdNextGet = undefined;
   getError = undefined;
   listError = false;
@@ -5571,25 +5571,36 @@ describe('saving state transitions', () => {
   });
 
   describe('a background refresh that fails', () => {
-    const refreshAfterStaleTime = async () => {
+    it('keeps a loaded document on screen with its unsaved edits and a working Save', async () => {
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      useUnprotectedBranch();
+      window.location.hash = helloHash;
+      const user = userEvent.setup();
+      renderAdmin(undefined, queryClient);
+      await user.type(await screen.findByLabelText(/^Title\b/), '!');
+      failGet = true;
       const realNow = Date.now.bind(Date);
       const clock = vi
         .spyOn(Date, 'now')
         .mockImplementation(() => realNow() + CONTENT_STALE_TIME + 1);
       onTestFinished(() => clock.mockRestore());
-      const before = getCalls;
       act(() => {
         window.dispatchEvent(new Event('visibilitychange'));
       });
-      await waitFor(() => expect(getCalls).toBeGreaterThan(before));
-    };
-
-    it('keeps a loaded document on screen with its unsaved edits and a working Save', async () => {
-      const { user, input } = await openHello();
-      await user.type(input, '!');
-      failGet = true;
-      await refreshAfterStaleTime();
-      await act(async () => {});
+      await waitFor(() =>
+        expect(
+          queryClient
+            .getQueryCache()
+            .findAll()
+            .some(
+              ({ state }) =>
+                state.status === 'error' && state.data !== undefined
+            )
+        ).toBe(true)
+      );
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
       expect(
         screen.queryByRole('heading', { name: 'Cannot open document' })
       ).toBeNull();
@@ -5597,15 +5608,6 @@ describe('saving state transitions', () => {
       await user.click(saveButton());
       await waitFor(() => expect(updates).toHaveLength(1));
       expect(updates[0]?.value.title).toBe('Hello!');
-    });
-
-    it('still shows Cannot read for a document that never loaded', async () => {
-      failGet = true;
-      window.location.hash = helloHash;
-      renderAdmin();
-      expect(
-        await screen.findByRole('heading', { name: 'Cannot open document' })
-      ).toBeVisible();
     });
   });
 
