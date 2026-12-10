@@ -27,32 +27,72 @@ import {
   useTinaAuthRedirect,
 } from './useTinaAuthRedirect';
 
+// The stand-ins below run on the real clock, so a test can fake the timers of
+// the code under test without stalling them.
+const realSetTimeout = globalThis.setTimeout;
+const later = (fn: () => void) => realSetTimeout(fn, 0);
+
 // happy-dom has no IndexedDB: a minimal stand-in covering what boundKey uses.
+// As in a browser, a transaction is active only in the task that created it
+// and in its requests' callbacks: a request made after the event loop has
+// turned throws, and with nothing pending the transaction commits. An open
+// that needs a higher version fires versionchange at the other open
+// connections and is blocked until they close.
 // `failOpens` / `abortTransactions` make that many next opens or
 // transactions fail, the way a browser's store can fail to be read;
 // `failPuts` makes every write fail, like a full disk; `failGetsOf` makes
 // every read of that one key fail, like a record that cannot be read back;
 // `missGets` makes that many next reads find nothing, like a read that lands
-// before another tab's write. `replaceDatabase` swaps a database for an empty
-// one at the given version, with no object stores.
+// before another tab's write. `hangOpens` makes that many next opens never
+// settle; `holdRequests` keeps requests unanswered until `releaseRequests`.
+// `replaceDatabase` swaps a database for an empty one at the given version,
+// with no object stores.
 const fakeIndexedDB = () => {
+  type Connection = {
+    version: number;
+    closed: boolean;
+    onversionchange?: (event: unknown) => void;
+  };
   type Database = {
     version: number;
     stores: Map<string, Map<unknown, unknown>>;
+    connections: Set<Connection>;
+    waiting: Set<() => void>;
   };
   const databases = new Map<string, Database>();
-  const later = (fn: () => void) => setTimeout(fn, 0);
+  const emptyDatabase = (version: number): Database => ({
+    version,
+    stores: new Map(),
+    connections: new Set(),
+    waiting: new Set(),
+  });
+  let held: (() => void)[] = [];
   const control = {
     failOpens: 0,
     abortTransactions: 0,
     failPuts: false,
     failGetsOf: undefined as unknown,
     missGets: 0,
+    hangOpens: 0,
+    holdRequests: false,
+    heldRequests: () => held.length,
+    releaseRequests() {
+      control.holdRequests = false;
+      const release = held;
+      held = [];
+      for (const fire of release) {
+        fire();
+      }
+    },
     replaceDatabase(version: number, name = 'tinacms-auth') {
-      databases.set(name, { version, stores: new Map() });
+      databases.set(name, emptyDatabase(version));
     },
     open(name: string, version?: number) {
       const request: any = {};
+      if (control.hangOpens > 0) {
+        control.hangOpens -= 1;
+        return request;
+      }
       later(() => {
         if (control.failOpens > 0) {
           control.failOpens -= 1;
@@ -70,82 +110,186 @@ const fakeIndexedDB = () => {
           return;
         }
         if (!database) {
-          database = { version: 0, stores: new Map() };
+          database = emptyDatabase(0);
           databases.set(name, database);
         }
-        const target = version ?? Math.max(database.version, 1);
-        const upgrades = target > database.version;
-        database.version = target;
-        const { stores } = database;
-        request.result = {
-          version: target,
-          objectStoreNames: { contains: (store: string) => stores.has(store) },
-          createObjectStore: (store: string) => stores.set(store, new Map()),
-          close: () => {},
-          transaction: (storeName: string) => {
-            if (!stores.has(storeName)) {
-              throw new DOMException('no such object store', 'NotFoundError');
-            }
-            const tx: any = {};
-            let pending = 0;
-            const aborts = control.abortTransactions > 0;
-            if (aborts) {
-              control.abortTransactions -= 1;
-            }
-            const op = (run: () => unknown, fails = aborts) => {
-              const r: any = {};
-              pending += 1;
-              later(() => {
-                if (fails) {
-                  r.error = new Error('the transaction was aborted');
-                  r.onerror?.();
-                  tx.error = r.error;
-                  tx.onabort?.();
-                  return;
-                }
-                r.result = run();
-                r.onsuccess?.();
-                pending -= 1;
-                later(() => pending === 0 && tx.oncomplete?.());
-              });
-              return r;
-            };
-            tx.objectStore = () => {
-              const records = stores.get(storeName);
-              return {
-                get: (key: unknown) =>
-                  op(
-                    () => {
-                      if (control.missGets > 0) {
-                        control.missGets -= 1;
-                        return undefined;
-                      }
-                      return records.get(key);
-                    },
-                    aborts ||
-                      (control.failGetsOf !== undefined &&
-                        key === control.failGetsOf)
-                  ),
-                put: (value: unknown, key: unknown) =>
-                  op(
-                    () => records.set(key, value) && key,
-                    aborts || control.failPuts
-                  ),
-                delete: (key: unknown) => op(() => records.delete(key)),
-              };
-            };
-            return tx;
-          },
+        const db = database;
+        const target = version ?? Math.max(db.version, 1);
+        const connect = () => {
+          const upgrades = target > db.version;
+          db.version = target;
+          request.result = connection(db, target);
+          if (upgrades) {
+            request.onupgradeneeded?.();
+          }
+          request.onsuccess?.();
         };
-        if (upgrades) {
-          request.onupgradeneeded?.();
+        if (target > db.version && db.connections.size > 0) {
+          for (const other of [...db.connections]) {
+            other.onversionchange?.({
+              oldVersion: db.version,
+              newVersion: target,
+            });
+          }
+          if (db.connections.size > 0) {
+            request.onblocked?.();
+            const retry = () => {
+              if (db.connections.size === 0) {
+                db.waiting.delete(retry);
+                connect();
+              }
+            };
+            db.waiting.add(retry);
+            return;
+          }
         }
-        request.onsuccess?.();
+        connect();
       });
       return request;
     },
   };
+
+  const connection = (database: Database, version: number) => {
+    const { stores } = database;
+    const conn: Connection & Record<string, unknown> = {
+      version,
+      closed: false,
+      objectStoreNames: { contains: (store: string) => stores.has(store) },
+      createObjectStore: (store: string) => stores.set(store, new Map()),
+      close: () => {
+        if (conn.closed) {
+          return;
+        }
+        conn.closed = true;
+        database.connections.delete(conn);
+        for (const retry of [...database.waiting]) {
+          retry();
+        }
+      },
+      transaction: (storeName: string) => {
+        if (conn.closed) {
+          throw new DOMException(
+            'the connection is closed',
+            'InvalidStateError'
+          );
+        }
+        if (!stores.has(storeName)) {
+          throw new DOMException('no such object store', 'NotFoundError');
+        }
+        const tx: any = {};
+        let pending = 0;
+        let active = true;
+        let finished = false;
+        const deactivateLater = () =>
+          later(() => {
+            active = false;
+            if (pending === 0 && !finished) {
+              finished = true;
+              tx.oncomplete?.();
+            }
+          });
+        deactivateLater();
+        const aborts = control.abortTransactions > 0;
+        if (aborts) {
+          control.abortTransactions -= 1;
+        }
+        const op = (run: () => unknown, fails = aborts) => {
+          if (!active || finished) {
+            throw new DOMException(
+              'the transaction is not active',
+              'TransactionInactiveError'
+            );
+          }
+          const r: any = {};
+          pending += 1;
+          const answer = () =>
+            later(() => {
+              if (finished) {
+                return;
+              }
+              if (fails) {
+                finished = true;
+                r.error = new Error('the transaction was aborted');
+                r.onerror?.();
+                tx.error = r.error;
+                tx.onabort?.();
+                return;
+              }
+              r.result = run();
+              pending -= 1;
+              active = true;
+              r.onsuccess?.();
+              deactivateLater();
+            });
+          if (control.holdRequests) {
+            held.push(answer);
+          } else {
+            answer();
+          }
+          return r;
+        };
+        tx.objectStore = () => {
+          const records = stores.get(storeName);
+          return {
+            get: (key: unknown) =>
+              op(
+                () => {
+                  if (control.missGets > 0) {
+                    control.missGets -= 1;
+                    return undefined;
+                  }
+                  return records.get(key);
+                },
+                aborts ||
+                  (control.failGetsOf !== undefined &&
+                    key === control.failGetsOf)
+              ),
+            put: (value: unknown, key: unknown) =>
+              op(
+                () => records.set(key, value) && key,
+                aborts || control.failPuts
+              ),
+            delete: (key: unknown) => op(() => records.delete(key)),
+          };
+        };
+        return tx;
+      },
+    };
+    database.connections.add(conn);
+    return conn;
+  };
+
   return control;
+};
+
+// In a browser a WebCrypto call settles in a task of its own. Node settles
+// some of them within the current task, which would let an await on one
+// inside a transaction pass here.
+const SUBTLE_METHODS = [
+  'generateKey',
+  'exportKey',
+  'importKey',
+  'sign',
+  'verify',
+] as const;
+const settleCryptoInTasks = () => {
+  const subtle = crypto.subtle as unknown as Record<
+    string,
+    (...args: unknown[]) => Promise<unknown>
+  >;
+  for (const method of SUBTLE_METHODS) {
+    const original = subtle[method].bind(crypto.subtle);
+    subtle[method] = (...args: unknown[]) =>
+      original(...args).then(
+        (value) => new Promise((resolve) => later(() => resolve(value))),
+        (error) => new Promise((_, reject) => later(() => reject(error)))
+      );
+  }
+};
+const restoreCrypto = () => {
+  for (const method of SUBTLE_METHODS) {
+    delete (crypto.subtle as unknown as Record<string, unknown>)[method];
+  }
 };
 
 // happy-dom has no Web Locks API: one exclusive lock per name, granted in
@@ -294,6 +438,7 @@ const boundIdentity = (first: string | string[], accessLifetime = 3600) => {
 
 beforeEach(() => {
   localStorage.clear();
+  settleCryptoInTasks();
   Object.defineProperty(navigator, 'locks', {
     value: fakeLocks(),
     configurable: true,
@@ -306,6 +451,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   removeLocks();
+  restoreCrypto();
   localStorage.clear();
 });
 
@@ -1402,7 +1548,10 @@ const plantKeyRecord = (record: unknown, id = CLIENT_ID) =>
     open.onerror = () => reject(open.error);
     open.onsuccess = () => {
       const tx = open.result.transaction('keys', 'readwrite');
-      tx.oncomplete = () => resolve();
+      tx.oncomplete = () => {
+        open.result.close();
+        resolve();
+      };
       tx.objectStore('keys').put(record, id);
     };
   });
@@ -1418,7 +1567,10 @@ const readKeyRecord = (id: string) =>
         .transaction('keys', 'readonly')
         .objectStore('keys')
         .get(id);
-      request.onsuccess = () => resolve(request.result);
+      request.onsuccess = () => {
+        open.result.close();
+        resolve(request.result);
+      };
     };
   });
 
@@ -2221,6 +2373,33 @@ describe('key store database in a shape it does not expect', () => {
   it('binds a sign-in when the database is at version 1 without the key store', async () => {
     idb.replaceDatabase(1);
     await signInBound();
+  });
+
+  it('lets another tab upgrade the database while this tab has it open', async () => {
+    const keyPair = await storeNewKey();
+    idb.holdRequests = true;
+    const finding = findKeyPair(CLIENT_ID);
+    await vi.waitFor(() => expect(idb.heldRequests()).toBe(1), FLOW);
+
+    let blocked = false;
+    const upgraded = new Promise<string>((resolve, reject) => {
+      const open = indexedDB.open('tinacms-auth', 2);
+      open.onblocked = () => {
+        blocked = true;
+      };
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        open.result.close();
+        resolve('opened');
+      };
+    });
+
+    expect(await settles(upgraded, 1000)).toBe('opened');
+    expect(blocked).toBe(false);
+    idb.releaseRequests();
+    expect(await publicX((await finding) as CryptoKeyPair)).toBe(
+      await publicX(keyPair)
+    );
   });
 
   it('clears a bound token and shows the Log in modal when the database was replaced by an empty one', async () => {
