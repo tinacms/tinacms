@@ -17,6 +17,8 @@ import React, { useEffect, useState } from 'react';
 import { TinaAdminApi } from '../admin/api';
 import {
   Client,
+  isFetchFailedError,
+  isTokenRefreshUnavailableError,
   LocalSearchClient,
   TinaCloudAuthProvider,
   TinaCMSSearchClient,
@@ -59,9 +61,7 @@ const SESSION_EXPIRED_MESSAGE =
 
 // the session check got no answer: the session may still be fine
 const isSessionCheckUnavailable = (e: unknown) =>
-  e instanceof TypeError ||
-  isErrorNamed(e, 'AbortError') ||
-  isErrorNamed(e, 'TokenRefreshUnavailableError');
+  isFetchFailedError(e) || isTokenRefreshUnavailableError(e);
 
 const sessionCheckError = (e: unknown) =>
   isSessionCheckUnavailable(e)

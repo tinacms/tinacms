@@ -42,8 +42,7 @@ const LOGGED_OUT_TOKENS: TokenObject = {
   refresh_token: null,
 };
 
-// Matched by name (see getUser and TinaCloudProvider), so it stays unexported.
-class TokenRefreshUnavailableError extends Error {
+export class TokenRefreshUnavailableError extends Error {
   constructor(cause: unknown) {
     super(
       'Unable to refresh auth tokens: TinaCloud is temporarily unavailable',
@@ -112,6 +111,22 @@ const parseStoredEntry = (
   return entry;
 };
 
+export const isTokenRefreshUnavailableError = (
+  error: unknown
+): error is TokenRefreshUnavailableError =>
+  error instanceof TokenRefreshUnavailableError ||
+  isErrorNamed(error, 'TokenRefreshUnavailableError');
+
+export class FetchFailedError extends Error {
+  constructor(cause: unknown) {
+    super('Unable to reach TinaCloud', { cause });
+    this.name = 'FetchFailedError';
+  }
+}
+
+export const isFetchFailedError = (error: unknown): error is FetchFailedError =>
+  error instanceof FetchFailedError || isErrorNamed(error, 'FetchFailedError');
+
 type RefreshAttempt =
   | { kind: 'ok'; tokens: TokenObject; nonce?: string; proofSent?: boolean }
   | { kind: 'refused'; error: Error }
@@ -164,8 +179,15 @@ export abstract class AbstractAuthProvider implements AuthProvider {
    * @param init fetch function init
    */
   async fetchWithToken(input: Input, init: Init): FetchReturn {
+    return this.fetchWithAccessToken(input, init, await this.getAccessToken());
+  }
+
+  protected async fetchWithAccessToken(
+    input: Input,
+    init: Init,
+    accessToken: string | null
+  ): FetchReturn {
     const headers = init?.headers || {};
-    const accessToken = await this.getAccessToken();
     if (accessToken) {
       headers['Authorization'] = 'Bearer ' + accessToken;
     }
@@ -226,7 +248,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
   hasWarnedNoSession = false;
   setToken: (_token: StoredTokens | null) => void;
   getToken: () => Promise<TokenObject>;
-  private readStoredToken: () => StoredTokens | null = () => null;
+  private readStoredToken?: () => StoredTokens | null;
   readonly bindsTokens: boolean = false;
   // the access token for a bound refresh token lives in memory only
   private boundSession?: TokenObject;
@@ -259,7 +281,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
       case 'LOCAL_STORAGE':
         this.bindsTokens = true;
         this.getToken = async function () {
-          const tokens = this.readStoredToken();
+          const tokens = this.readStoredToken?.();
           if (!tokens) {
             this.boundSession = undefined;
             return {
@@ -347,16 +369,28 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
         }
         return null;
       }
+      const fetchUser = async () => {
+        const accessToken = await this.getAccessToken();
+        try {
+          return await this.fetchWithAccessToken(
+            url,
+            { method: 'GET' },
+            accessToken
+          );
+        } catch (e) {
+          throw new FetchFailedError(e);
+        }
+      };
       let res: Awaited<FetchReturn>;
       try {
-        res = await this.fetchWithToken(url, { method: 'GET' });
+        res = await fetchUser();
       } catch (networkError) {
         // one transient identity-API failure must not read as "logged out"
         // and eject the user; retry once, then let callers treat it as an
         // error rather than an expired session
         console.warn('TinaCMS: session check failed, retrying.', networkError);
         await new Promise((resolve) => setTimeout(resolve, 300));
-        res = await this.fetchWithToken(url, { method: 'GET' });
+        res = await fetchUser();
       }
       const val = await res.json();
       if (!res.status.toString().startsWith('2')) {
@@ -368,12 +402,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
       }
       return val;
     } catch (e) {
-      if (
-        e instanceof TypeError ||
-        isErrorNamed(e, 'AbortError') ||
-        isErrorNamed(e, 'TokenRefreshUnavailableError')
-      ) {
-        // fetch network failures surface as TypeError: not an auth answer
+      if (isFetchFailedError(e) || isTokenRefreshUnavailableError(e)) {
         throw e;
       }
       console.error(e);
@@ -521,7 +550,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     return withBindLock(
       this.clientId,
       async () => {
-        const stored = this.readStoredToken();
+        const stored = this.readStoredToken?.();
         if (stored?.refresh_token !== sent.refresh_token) {
           return (
             (stored && this.continueWithStored(stored, sent, true)) ?? {
@@ -558,7 +587,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     onDegraded: () => void
   ): Promise<RefreshOutcome> {
     const bound = isBoundToken(sent.refresh_token);
-    const startedWith = this.readStoredToken();
+    const startedWith = this.readStoredToken?.();
     const startSid = startedWith?.sid;
     let nonce = startedWith?.dpop_nonce;
     const tokenUrl = tokenEndpoint(this.identityApiUrl);
@@ -635,7 +664,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
 
     if (attempt.kind === 'key_gone') {
       this.boundSession = undefined;
-      const stored = this.readStoredToken();
+      const stored = this.readStoredToken?.();
       // the token is useless without the key that signs for it
       if (stored?.refresh_token === sent.refresh_token) {
         localStorage.removeItem(AUTH_TOKEN_KEY);
@@ -651,9 +680,10 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     if (attempt.kind === 'transient') {
       this.consecutiveTransientFailures += 1;
       this.lastTransientError = attempt.error;
-      const coolDownSeconds =
-        attempt.retryAfterSeconds ??
-        COOL_DOWN_BASE_SECONDS * 2 ** (this.consecutiveTransientFailures - 1);
+      const coolDownSeconds = Math.max(
+        attempt.retryAfterSeconds ?? 0,
+        COOL_DOWN_BASE_SECONDS * 2 ** (this.consecutiveTransientFailures - 1)
+      );
       this.refreshNotBefore =
         Date.now() + Math.min(coolDownSeconds, MAX_COOL_DOWN_SECONDS) * 1000;
       const error = new TokenRefreshUnavailableError(attempt.error);
@@ -662,7 +692,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     }
 
     if (attempt.kind === 'refused') {
-      const stored = this.readStoredToken();
+      const stored = this.readStoredToken?.();
       if (
         rereadOnRefusal &&
         stored?.refresh_token &&
@@ -684,6 +714,13 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     this.refreshNotBefore = 0;
     this.lastTransientError = undefined;
 
+    const newToken = {
+      ...attempt.tokens,
+      refresh_token: attempt.tokens.refresh_token || sent.refresh_token,
+    };
+    if (!this.readStoredToken) {
+      return newToken;
+    }
     const stored = this.readStoredToken();
     if (!stored) {
       return { ...LOGGED_OUT_TOKENS };
@@ -698,10 +735,6 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     }
     // the stored entry still holds the token sent: the result is its own,
     // even if something rewrote its sid
-    const newToken = {
-      ...attempt.tokens,
-      refresh_token: attempt.tokens.refresh_token || sent.refresh_token,
-    };
     if (this.bindsTokens && isBoundToken(newToken.refresh_token)) {
       if (storedChanged && !isBoundToken(stored.refresh_token)) {
         // another tab signed in again and got plain tokens
@@ -716,7 +749,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
             cause: new Error('The signing key could not be stored'),
           });
         }
-        const now = this.readStoredToken();
+        const now = this.readStoredToken?.();
         if (now?.refresh_token !== sent.refresh_token) {
           await restoreKeyRecord(this.clientId, plainKey, replaced.previous);
           return (
@@ -862,12 +895,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
           return { kind: 'invalid_proof' };
         }
       }
-      if (
-        res.status >= 400 &&
-        res.status < 500 &&
-        res.status !== 408 &&
-        res.status !== 429
-      ) {
+      if ([400, 401, 403].includes(res.status)) {
         return { kind: 'refused', error: failure };
       }
       return {

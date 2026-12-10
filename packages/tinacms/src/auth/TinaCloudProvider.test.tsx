@@ -2,13 +2,14 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { TinaCMS } from '@tinacms/toolkit';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  FetchFailedError,
+  TokenRefreshUnavailableError,
+} from '../internalClient/authProvider';
 import { TinaCloudProvider } from './TinaCloudProvider';
 
-const unavailable = () => {
-  const error = new Error('Unable to refresh auth tokens');
-  error.name = 'TokenRefreshUnavailableError';
-  return error;
-};
+const unavailable = () =>
+  new TokenRefreshUnavailableError(new Error('Status: 503'));
 
 const renderWithBootFailure = (bootError: Error) =>
   renderProvider({
@@ -90,6 +91,22 @@ describe('TinaCloudProvider boot error modal', () => {
     expect(await screen.findByRole('button', { name: 'Log in' })).toBeTruthy();
     expect(screen.queryByText('Connection Error:')).toBeNull();
     expect(screen.queryByText('editor content')).toBeNull();
+  });
+
+  it('shows Connection Error with Retry when the session check cannot reach TinaCloud', async () => {
+    renderWithBootFailure(
+      new FetchFailedError(new TypeError('Failed to fetch'))
+    );
+
+    expect(await screen.findByText('Connection Error:')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Sign in again' })).toBeTruthy();
+  });
+
+  it('shows Unexpected Error for a TypeError that is not a fetch failure', async () => {
+    renderWithBootFailure(new TypeError('x is undefined'));
+
+    expect(await screen.findByText('Unexpected Error:')).toBeTruthy();
+    expect(screen.queryByText('Connection Error:')).toBeNull();
   });
 
   it('keeps the single logout Retry for other errors', async () => {
