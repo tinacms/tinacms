@@ -1,4 +1,5 @@
 import matter from 'gray-matter';
+import yaml from 'js-yaml';
 import type { FormatAdapter } from './format-adapters';
 
 const dropLayoutBlankLine = (body: string): string =>
@@ -13,6 +14,33 @@ const refuse = (language: string) => {
   return { parse: reject, stringify: reject };
 };
 
+class YamlDate {
+  constructor(readonly text: string) {}
+  toJSON(): string {
+    return this.text;
+  }
+  toString(): string {
+    return this.text;
+  }
+}
+
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+const yamlDateType = new yaml.Type('tag:tina.io,2026:date', {
+  kind: 'scalar',
+  resolve: (data: unknown) => typeof data === 'string' && DATE_ONLY.test(data),
+  construct: (data: string) => new YamlDate(data),
+  instanceOf: YamlDate,
+  represent: (date: object) => String(date),
+});
+
+const FRONTMATTER_SCHEMA = new yaml.Schema({
+  include: [
+    new yaml.Schema({ implicit: [yamlDateType] }),
+    yaml.DEFAULT_SAFE_SCHEMA,
+  ],
+});
+
 /**
  * gray-matter runs `---js` front matter through eval(). Replace the engines
  * that execute code, so a document cannot run code when the adapter reads or
@@ -20,6 +48,14 @@ const refuse = (language: string) => {
  */
 const MATTER_OPTIONS = {
   engines: {
+    yaml: {
+      parse: (text: string): object => {
+        const data = yaml.safeLoad(text, { schema: FRONTMATTER_SCHEMA });
+        return typeof data === 'object' && data !== null ? data : {};
+      },
+      stringify: (data: object): string =>
+        yaml.safeDump(data, { schema: FRONTMATTER_SCHEMA }),
+    },
     js: refuse('JavaScript'),
     javascript: refuse('JavaScript'),
     coffee: refuse('CoffeeScript'),
@@ -42,14 +78,6 @@ const toDocumentEol = (text: string, crlf: boolean): string =>
 const isSameValue = (next: unknown, previous: unknown): boolean =>
   JSON.stringify(next) === JSON.stringify(previous);
 
-const UTC_MIDNIGHT = 'T00:00:00.000Z';
-
-const dateOnlyOf = (date: Date): string | undefined => {
-  if (Number.isNaN(date.getTime())) return undefined;
-  const instant = date.toISOString();
-  return instant.endsWith(UTC_MIDNIGHT) ? instant.slice(0, 10) : undefined;
-};
-
 const isPlainObject = (value: unknown): value is Record<string, unknown> => {
   if (typeof value !== 'object' || value === null) return false;
   const prototype = Object.getPrototypeOf(value);
@@ -64,25 +92,16 @@ const mapEntries = (
     Object.entries(record).map(([key, value]) => [key, map(value, key)])
   );
 
-const mapDates = (value: unknown, map: (date: Date) => unknown): unknown => {
-  if (value instanceof Date) return map(value);
-  if (Array.isArray(value)) return value.map((item) => mapDates(item, map));
-  if (isPlainObject(value)) {
-    return mapEntries(value, (item) => mapDates(item, map));
-  }
+const withDateText = (value: unknown): unknown => {
+  if (value instanceof YamlDate) return value.text;
+  if (Array.isArray(value)) return value.map(withDateText);
+  if (isPlainObject(value)) return mapEntries(value, withDateText);
   return value;
 };
 
-const toDateOnly = (data: Record<string, unknown>): Record<string, unknown> =>
-  mapEntries(data, (value) =>
-    mapDates(value, (date) => dateOnlyOf(date) ?? date)
-  );
-
 const keepStoredDates = (next: unknown, previous: unknown): unknown => {
-  if (previous instanceof Date) {
-    return typeof next === 'string' && next === dateOnlyOf(previous)
-      ? previous
-      : next;
+  if (previous instanceof YamlDate) {
+    return next === previous.text ? previous : next;
   }
   if (Array.isArray(next) && Array.isArray(previous)) {
     return next.map((item, index) => keepStoredDates(item, previous[index]));
@@ -94,22 +113,6 @@ const keepStoredDates = (next: unknown, previous: unknown): unknown => {
   }
   return next;
 };
-
-// js-yaml writes a `Date` as its `toISOString()`, unquoted.
-class YamlDateOnly extends Date {
-  toISOString(): string {
-    return super.toISOString().slice(0, 10);
-  }
-}
-
-const writeDatesOnly = (
-  frontmatter: Record<string, unknown>
-): Record<string, unknown> =>
-  mapEntries(frontmatter, (value) =>
-    mapDates(value, (date) =>
-      dateOnlyOf(date) === undefined ? date : new YamlDateOnly(date)
-    )
-  );
 
 const mergeFrontmatter = (
   document: Record<string, unknown>,
@@ -133,7 +136,7 @@ export const markdownAdapter = (extension: string): FormatAdapter => ({
   extension,
   parse: (raw, bodyField) => {
     const { data, content } = matter(toLineFeeds(raw), MATTER_OPTIONS);
-    const document = toDateOnly(data);
+    const document = mapEntries(data, withDateText);
     return bodyField
       ? { ...document, [bodyField]: dropLayoutBlankLine(content) }
       : document;
@@ -164,7 +167,7 @@ export const markdownAdapter = (extension: string): FormatAdapter => ({
       return previousRaw;
     }
     return toDocumentEol(
-      matter.stringify(content, writeDatesOnly(frontmatter), MATTER_OPTIONS),
+      matter.stringify(content, frontmatter, MATTER_OPTIONS),
       crlf
     );
   },

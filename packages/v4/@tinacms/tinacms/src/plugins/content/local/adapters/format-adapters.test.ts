@@ -111,6 +111,7 @@ title: Dates
 date: 2024-01-15
 quoted: "2024-01-15"
 timed: 2024-01-15T10:30:00.000Z
+midnight: 2024-01-15T00:00:00Z
 event:
   starts: 2024-02-01
   name: Launch
@@ -122,12 +123,13 @@ history:
 Body.
 `;
 
-    it('reads an unquoted date as the date only at every depth, and leaves quoted and timed values alone', () => {
+    it('reads an unquoted date as the date only at every depth, and leaves quoted values and timestamps alone, midnight UTC included', () => {
       expect(adapter.parse(DATES_RAW)).toEqual({
         title: 'Dates',
         date: '2024-01-15',
         quoted: '2024-01-15',
         timed: new Date('2024-01-15T10:30:00.000Z'),
+        midnight: new Date('2024-01-15T00:00:00.000Z'),
         event: { starts: '2024-02-01', name: 'Launch' },
         history: [{ at: '2024-03-01', note: 'First' }],
       });
@@ -160,6 +162,7 @@ Body.
         event: { starts: '2024-02-01', name: 'Relaunch' },
         history: [{ at: '2024-03-01', note: 'Second' }],
         timed: new Date('2024-01-15T10:30:00.000Z'),
+        midnight: new Date('2024-01-15T00:00:00.000Z'),
       });
     });
   });

@@ -124,7 +124,8 @@ describe('DatetimeField rendering', () => {
       process.env.TZ = zone;
     });
     afterEach(() => {
-      process.env.TZ = processZone;
+      if (processZone === undefined) delete process.env.TZ;
+      else process.env.TZ = processZone;
     });
 
     it.each(['published: 2024-01-15', 'published: "2024-01-15"'])(
@@ -138,14 +139,20 @@ describe('DatetimeField rendering', () => {
       }
     );
 
-    it('renders a quoted midnight UTC instant as its local wall clock', async () => {
-      renderPublished(fromMarkdown("published: '2024-01-15T00:00:00.000Z'"));
-      const input = (await screen.findByLabelText(
-        'Published'
-      )) as HTMLInputElement;
-      expect(input.value).toBe(localWallClock('2024-01-15T00:00:00.000Z'));
-      expect(input.value).not.toBe('2024-01-15T00:00');
-    });
+    it.each([
+      "published: '2024-01-15T00:00:00.000Z'",
+      'published: 2024-01-15T00:00:00Z',
+    ])(
+      'renders `%s` from a markdown file as its local wall clock',
+      async (line) => {
+        renderPublished(fromMarkdown(line));
+        const input = (await screen.findByLabelText(
+          'Published'
+        )) as HTMLInputElement;
+        expect(input.value).toBe(localWallClock('2024-01-15T00:00:00.000Z'));
+        expect(input.value).not.toBe('2024-01-15T00:00');
+      }
+    );
   });
 
   it('renders empty when the value is absent', async () => {
