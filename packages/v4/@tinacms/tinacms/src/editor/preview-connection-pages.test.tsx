@@ -316,6 +316,82 @@ describe('following the page', () => {
   });
 });
 
+describe('following the page while a read is pending', () => {
+  const holdRead = () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    get.mockImplementationOnce(async (_collection: string, path: string) => {
+      await gate;
+      return documents[path] ? { path, document: documents[path] } : null;
+    });
+    return () =>
+      act(async () => {
+        release();
+      });
+  };
+
+  const startOn = async () => {
+    register(AUTHOR);
+    register(B);
+    register(NAV);
+    const connection = await setup({ open: AUTHOR_REF });
+    fromPage(
+      readyMessage([{ path: AUTHOR }], 'http://site.test/jane'),
+      connection.page.window
+    );
+    return connection;
+  };
+
+  it('keeps the form on the page the preview opened last when an earlier read resolves later', async () => {
+    const releaseA = holdRead();
+    const { page, onOpen } = await startOn();
+    fromPage(readyMessage([{ path: A }], URL_A), page.window);
+    fromPage(readyMessage([{ path: B }], URL_B), page.window);
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith(
+      { collection: 'post', path: B },
+      null
+    );
+    await releaseA();
+    expect(onOpen).toHaveBeenCalledOnce();
+  });
+
+  it('lets a click made while a follow read is pending win', async () => {
+    const releaseA = holdRead();
+    const { page, onOpen } = await startOn();
+    fromPage(
+      readyMessage([{ path: NAV, shared: true }, { path: A }], URL_A),
+      page.window
+    );
+    fromPage(activateMessage('siteName', NAV), page.window);
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith(
+      { collection: 'global', path: NAV },
+      { from: AUTHOR_REF }
+    );
+    await releaseA();
+    expect(onOpen).toHaveBeenCalledOnce();
+  });
+
+  it('stays on Nothing to edit when an earlier read resolves after it', async () => {
+    const releaseA = holdRead();
+    const { page, onOpen, onNothingToEdit } = await startOn();
+    vi.useFakeTimers();
+    try {
+      fromPage(readyMessage([{ path: A }], URL_A), page.window);
+      fromPage(readyMessage([{ path: NAV, shared: true }], URL_B), page.window);
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(onNothingToEdit).toHaveBeenCalledOnce();
+    await releaseA();
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+});
+
 describe('clicks on a declared page', () => {
   it('opens the author as a reference step from the post, with the field active', async () => {
     register(A);

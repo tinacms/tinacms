@@ -78,6 +78,7 @@ interface Persistent {
   follower: Follower;
   warned: Set<string>;
   click: number;
+  follow: number;
   lastOutline: string | null;
   frame: number | null;
   /** A `focusout` happened, so the next frame checks whether focus left the form. */
@@ -465,8 +466,11 @@ function createHandlers(deps: Deps) {
     if (open?.path === path && !step) return;
     const ref = refOf(path);
     if (!ref) return;
+    const token = ++persistent.follow;
+    const click = persistent.click;
     const ready = ensureDocument(ref);
     if (ready !== true && !(await ready)) return;
+    if (token !== persistent.follow || click !== persistent.click) return;
     options.onOpen?.(ref, null);
   };
 
@@ -627,10 +631,14 @@ export function usePreviewConnection(
   held.current ??= {
     follower: createFollower({
       open: (path) => void handlers.current?.followOpen(path),
-      nothingToEdit: () => latestOptions.current.onNothingToEdit?.(),
+      nothingToEdit: () => {
+        if (held.current) held.current.follow += 1;
+        latestOptions.current.onNothingToEdit?.();
+      },
     }),
     warned: new Set(),
     click: 0,
+    follow: 0,
     lastOutline: null,
     frame: null,
     heard: false,
