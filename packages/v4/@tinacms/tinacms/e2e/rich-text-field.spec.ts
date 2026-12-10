@@ -733,25 +733,40 @@ test.describe('the table fills the field and keeps Add a column outside its scro
   });
 });
 
-test('Enter in a table cell, then save and reload, keeps every typed character', async ({
-  page,
-}) => {
-  await openDocument(page, 'second-post.mdx');
-  await body(page).locator('td', { hasText: 'test 1' }).click();
-  await page.keyboard.press('End');
-  await page.keyboard.type(' Price');
-  await page.keyboard.press('Enter');
-  await page.keyboard.type('(incl. GST)');
-  await saveButton(page).click();
-  await expect(status(page)).toHaveText('Saved');
+test.describe('a new line in a table cell', () => {
+  test.describe.configure({ mode: 'serial' });
 
-  await page.reload();
-  await expect(body(page).locator('td', { hasText: 'test 1' })).toContainText(
-    'Price\n(incl. GST)'
-  );
-  await expect(
-    fs.readFile(path.join(CONTENT_DIR, 'second-post.mdx'), 'utf8')
-  ).resolves.toContain('Price&#xA;(incl. GST) |');
+  for (const key of ['Enter', 'Shift+Enter']) {
+    test(`${key} after inline code, then save and reload, keeps every typed character`, async ({
+      page,
+    }) => {
+      await openDocument(page, 'second-post.mdx');
+      const cell = body(page).locator('td', { hasText: 'test 1' });
+      await cell.click();
+      await cell.evaluate((td) => {
+        const strings = td.querySelectorAll('[data-slate-string]');
+        const text = strings[strings.length - 1]?.firstChild;
+        if (text) {
+          document.getSelection()?.collapse(text, text.textContent?.length);
+        }
+      });
+      await page.keyboard.type(' `Price`');
+      await page.keyboard.press('ArrowLeft');
+      await page.keyboard.press('ArrowRight');
+      await page.keyboard.press(key);
+      await page.keyboard.type('(incl. GST)');
+      await saveButton(page).click();
+      await expect(status(page)).toHaveText('Saved');
+
+      await page.reload();
+      await expect(
+        body(page).locator('td', { hasText: 'test 1' })
+      ).toContainText('Price\n(incl. GST)');
+      await expect(
+        fs.readFile(path.join(CONTENT_DIR, 'second-post.mdx'), 'utf8')
+      ).resolves.toContain('`Price`&#xA;(incl. GST) |');
+    });
+  }
 });
 
 test('the Link tool shows its tooltip with the Ctrl K keycap, like the other in-line tools', async ({

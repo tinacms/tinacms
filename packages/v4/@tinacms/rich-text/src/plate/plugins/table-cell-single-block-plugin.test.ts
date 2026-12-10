@@ -80,6 +80,26 @@ describe('a table cell never holds more than the one block the serializer writes
     ]);
   });
 
+  it('Enter inside inline code keeps the caret in the code after the new line', () => {
+    const editor = editorInCell({
+      leaf: { text: 'npm i', code: true },
+      offset: 'npm'.length,
+    });
+    editor.tf.insertBreak();
+    editor.tf.insertText('X');
+
+    expect(cellBlocks(editor)).toMatchObject([
+      {
+        type: 'p',
+        children: [
+          { text: 'npm', code: true },
+          { text: '\n' },
+          { text: 'X i', code: true },
+        ],
+      },
+    ]);
+  });
+
   it('a multi-paragraph paste joins its paragraphs with unmarked newlines', () => {
     const editor = editorInCell();
     editor.tf.insertFragment([

@@ -1,16 +1,46 @@
-import { createSlatePlugin, ElementApi, type TElement } from '@udecode/plate';
+import {
+  ElementApi,
+  PathApi,
+  type TElement,
+  type TText,
+  TextApi,
+} from '@udecode/plate';
+import { BaseCodePlugin } from '@udecode/plate-basic-marks';
 import {
   BaseTableCellHeaderPlugin,
   BaseTableCellPlugin,
 } from '@udecode/plate-table';
+import { createPlatePlugin } from '@udecode/plate/react';
 
 const CELL_TYPES: readonly string[] = [
   BaseTableCellPlugin.key,
   BaseTableCellHeaderPlugin.key,
 ];
 
-export const TableCellSingleBlockPlugin = createSlatePlugin({
+const newlineBeside = (leaf: unknown): TText => {
+  if (!TextApi.isText(leaf)) return { text: '\n' };
+  const { [BaseCodePlugin.key]: _code, ...rest } = leaf;
+  return { ...rest, text: '\n' };
+};
+
+export const TableCellSingleBlockPlugin = createPlatePlugin({
   key: 'tableCellSingleBlock',
+  handlers: {
+    onKeyDown: ({ editor, event }) => {
+      const isShiftEnter =
+        event.key === 'Enter' &&
+        event.shiftKey &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey;
+      if (!isShiftEnter || !editor.api.some({ match: { type: CELL_TYPES } })) {
+        return;
+      }
+      event.preventDefault();
+      editor.tf.insertBreak();
+      return true;
+    },
+  },
 }).overrideEditor(({ editor, tf: { insertBreak, normalizeNode } }) => {
   const isTextBlock = (node: unknown): node is TElement =>
     ElementApi.isElement(node) &&
@@ -24,7 +54,17 @@ export const TableCellSingleBlockPlugin = createSlatePlugin({
           return insertBreak();
         }
         if (editor.api.isExpanded()) editor.tf.delete();
-        editor.tf.insertNodes({ text: '\n' }, { select: true });
+        if (!editor.api.marks()?.[BaseCodePlugin.key]) {
+          return editor.tf.insertText('\n');
+        }
+        const [leaf] = editor.api.leaf(editor.selection ?? []) ?? [];
+        editor.tf.insertNodes(newlineBeside(leaf), { select: true });
+        const newline = editor.selection?.anchor.path;
+        if (!newline || editor.api.string(newline) !== '\n') return;
+        const after = PathApi.next(newline);
+        if (TextApi.isText(editor.api.node(after)?.[0])) {
+          editor.tf.select({ path: after, offset: 0 });
+        }
       },
 
       normalizeNode(entry) {
@@ -48,10 +88,9 @@ export const TableCellSingleBlockPlugin = createSlatePlugin({
         }
 
         editor.tf.withoutNormalizing(() => {
-          editor.tf.insertNodes(
-            { text: '\n' },
-            { at: [...path, 0, first.children.length] }
-          );
+          editor.tf.insertNodes(newlineBeside(first.children.at(-1)), {
+            at: [...path, 0, first.children.length],
+          });
           editor.tf.mergeNodes({ at: [...path, 1] });
         });
       },
