@@ -139,23 +139,29 @@ function Connection({
   return <p>connected</p>;
 }
 
+const config = asResolvedConfig({
+  plugins: [stringFieldPlugin, referenceFieldPlugin, contentPlugin],
+  schema: { collections: [post, author, global] },
+});
+
 const setup = async (options: PreviewConnectionOptions = {}) => {
   const page = frame();
   const onOpen = vi.fn();
   const onNothingToEdit = vi.fn();
   const merged = { onOpen, onNothingToEdit, ...options };
   const view = render(
-    <TinaProvider
-      config={asResolvedConfig({
-        plugins: [stringFieldPlugin, referenceFieldPlugin, contentPlugin],
-        schema: { collections: [post, author, global] },
-      })}
-    >
+    <TinaProvider config={config}>
       <Connection iframeRef={page.ref} options={merged} />
     </TinaProvider>
   );
   await screen.findByText('connected');
-  return { page, onOpen, onNothingToEdit, view, merged };
+  const rerender = (next: PreviewConnectionOptions) =>
+    view.rerender(
+      <TinaProvider config={config}>
+        <Connection iframeRef={page.ref} options={{ ...merged, ...next }} />
+      </TinaProvider>
+    );
+  return { page, onOpen, onNothingToEdit, view, merged, rerender };
 };
 
 const URL_A = 'http://site.test/a';
@@ -385,11 +391,26 @@ describe('following the page while a read is pending', () => {
     expect(onOpen).not.toHaveBeenCalled();
   });
 
-  it('leaves the form when the preview moves to a page with no documents before an earlier read resolves', async () => {
+  it.each([
+    ['no declaration', undefined],
+    ['an empty declaration', []],
+  ])(
+    'leaves the form when the preview moves to a page with %s before an earlier read resolves',
+    async (_name, declared) => {
+      const releaseA = holdRead();
+      const { page, onOpen } = await startOn();
+      fromPage(readyMessage([{ path: A }], URL_A), page.window);
+      fromPage(readyMessage(declared, URL_B), page.window);
+      await releaseA();
+      expect(onOpen).not.toHaveBeenCalled();
+    }
+  );
+
+  it('leaves the form when the preview hides before an earlier read resolves', async () => {
     const releaseA = holdRead();
-    const { page, onOpen } = await startOn();
+    const { page, onOpen, rerender } = await startOn();
     fromPage(readyMessage([{ path: A }], URL_A), page.window);
-    fromPage(readyMessage(undefined, URL_B), page.window);
+    rerender({ showsPreview: false });
     await releaseA();
     expect(onOpen).not.toHaveBeenCalled();
   });
