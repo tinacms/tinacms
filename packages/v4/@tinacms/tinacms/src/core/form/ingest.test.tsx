@@ -87,11 +87,12 @@ const renderPost = (onSave: (values: TinaDocument) => void) =>
     </TinaProvider>
   );
 
-const saveAndRead = async (onSave: ReturnType<typeof vi.fn>) => {
+const saveMock = () => vi.fn<(values: TinaDocument) => void>();
+
+const saveAndRead = async (onSave: ReturnType<typeof saveMock>) => {
   await userEvent.click(screen.getByText('save'));
   await waitFor(() => expect(onSave).toHaveBeenCalled());
-  const saved: TinaDocument = onSave.mock.calls[0][0];
-  return saved;
+  return onSave.mock.calls[0][0];
 };
 
 const chooseAction = async (list: string, item: number, action: string) => {
@@ -109,7 +110,7 @@ describe('keys the schema does not name inside objects and list items', () => {
   it.each(['md', 'json'] as const)(
     'survive a %s save that edits a sibling field',
     async (format) => {
-      const onSave = vi.fn();
+      const onSave = saveMock();
       renderPost(onSave);
       await userEvent.type(await screen.findByLabelText(/^Title\b/), '!');
       const saved = await saveAndRead(onSave);
@@ -126,7 +127,7 @@ describe('keys the schema does not name inside objects and list items', () => {
   );
 
   it('follow their item through a reorder and the removal of other items', async () => {
-    const onSave = vi.fn();
+    const onSave = saveMock();
     renderPost(onSave);
     const grip = await screen.findByRole('button', { name: 'Move Item 3' });
     grip.focus();
