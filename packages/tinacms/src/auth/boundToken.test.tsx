@@ -44,7 +44,8 @@ const later = (fn: () => void) => realSetTimeout(fn, 0);
 // every read of that one key fail, like a record that cannot be read back;
 // `missGets` makes that many next reads find nothing, like a read that lands
 // before another tab's write. `hangOpens` makes that many next opens never
-// settle; `holdRequests` keeps requests unanswered until `releaseRequests`.
+// settle; `holdRequests` keeps requests unanswered until `releaseRequests`;
+// `holdCommits` keeps a transaction committing until `releaseCommits`.
 // `replaceDatabase` swaps a database for an empty one at the given version,
 // with no object stores.
 const fakeIndexedDB = () => {
@@ -67,6 +68,7 @@ const fakeIndexedDB = () => {
     waiting: new Set(),
   });
   let held: (() => void)[] = [];
+  let commits: (() => void)[] = [];
   const control = {
     failOpens: 0,
     abortTransactions: 0,
@@ -76,6 +78,16 @@ const fakeIndexedDB = () => {
     hangOpens: 0,
     holdRequests: false,
     heldRequests: () => held.length,
+    holdCommits: false,
+    heldCommits: () => commits.length,
+    releaseCommits() {
+      control.holdCommits = false;
+      const release = commits;
+      commits = [];
+      for (const fire of release) {
+        fire();
+      }
+    },
     releaseRequests() {
       control.holdRequests = false;
       const release = held;
@@ -199,7 +211,12 @@ const fakeIndexedDB = () => {
             active = false;
             if (pending === 0 && !finished) {
               finished = true;
-              tx.oncomplete?.();
+              const complete = () => tx.oncomplete?.();
+              if (control.holdCommits) {
+                commits.push(complete);
+              } else {
+                complete();
+              }
             }
           });
         deactivateLater();
@@ -2477,6 +2494,21 @@ describe('key store that does not answer', () => {
     vi.useRealTimers();
     idb.releaseRequests();
     expect(await publicX(await storedKey())).toBe(await publicX(existing));
+  });
+
+  it('counts a write as stored when its commit lands after the 3 seconds', async () => {
+    const fresh = await p256(false);
+    fakeTimers();
+    idb.holdCommits = true;
+
+    const storing = storeKeyPair(CLIENT_ID, fresh);
+    await vi.waitFor(() => expect(idb.heldCommits()).toBe(1), FLOW);
+    await vi.advanceTimersByTimeAsync(3000);
+    idb.releaseCommits();
+
+    expect(await settles(storing, 1000)).toEqual({ previous: undefined });
+    vi.useRealTimers();
+    expect(await publicX(await storedKey())).toBe(await publicX(fresh));
   });
 
   it('releases the session lock and refreshes without a proof when the key store does not answer', async () => {

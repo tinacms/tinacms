@@ -117,18 +117,19 @@ const withStore = async <T>(
     // a failed request rejects `run` first; the transaction's own failure
     // that follows must not surface as an unhandled rejection
     done.catch(() => {});
-    const complete = async () => {
+    const complete = (async () => {
       const result = await run(tx.objectStore(STORE));
       await done;
       return result;
-    };
+    })();
     try {
-      return await inTime(complete());
+      return await inTime(complete);
     } catch (e) {
       try {
         tx.abort();
       } catch {
-        // already committed or aborted
+        // too late to abort: the commit under way decides whether it was stored
+        return await complete;
       }
       throw e;
     }
