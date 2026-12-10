@@ -736,20 +736,26 @@ test.describe('the table fills the field and keeps Add a column outside its scro
 test.describe('a new line in a table cell', () => {
   test.describe.configure({ mode: 'serial' });
 
+  const SECOND_POST = path.join(CONTENT_DIR, 'second-post.mdx');
+
+  test.beforeEach(async () => {
+    const original = snapshot.get(SECOND_POST);
+    if (original !== undefined) await fs.writeFile(SECOND_POST, original);
+  });
+
   for (const key of ['Enter', 'Shift+Enter']) {
     test(`${key} after inline code, then save and reload, keeps every typed character`, async ({
       page,
     }) => {
       await openDocument(page, 'second-post.mdx');
-      const cell = body(page).locator('td', { hasText: 'test 1' });
-      await cell.click();
-      await cell.evaluate((td) => {
-        const strings = td.querySelectorAll('[data-slate-string]');
-        const text = strings[strings.length - 1]?.firstChild;
-        if (text) {
-          document.getSelection()?.collapse(text, text.textContent?.length);
-        }
-      });
+      const text = body(page)
+        .locator('td', { hasText: 'test 1' })
+        .locator('[data-slate-string]')
+        .last();
+      await text.scrollIntoViewIfNeeded();
+      const box = await text.boundingBox();
+      if (!box) throw new Error('not drawn');
+      await page.mouse.click(box.x + box.width - 1, box.y + box.height / 2);
       await page.keyboard.type(' `Price`');
       await page.keyboard.press('ArrowLeft');
       await page.keyboard.press('ArrowRight');
@@ -764,7 +770,7 @@ test.describe('a new line in a table cell', () => {
       ).toContainText('Price\n(incl. GST)');
       await expect(
         fs.readFile(path.join(CONTENT_DIR, 'second-post.mdx'), 'utf8')
-      ).resolves.toContain('`Price`&#xA;(incl. GST) |');
+      ).resolves.toContain('| test 1 `Price`&#xA;(incl. GST) |');
     });
   }
 });

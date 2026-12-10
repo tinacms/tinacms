@@ -53,11 +53,18 @@ export const TableCellSingleBlockPlugin = createPlatePlugin({
         if (!editor.api.some({ match: { type: CELL_TYPES } })) {
           return insertBreak();
         }
-        if (editor.api.isExpanded()) editor.tf.delete();
-        if (!editor.api.marks()?.[BaseCodePlugin.key]) {
+        if (editor.api.isExpanded()) editor.tf.deleteFragment();
+        const caret = editor.selection?.anchor;
+        if (
+          !caret ||
+          !editor.api.above({ at: caret, match: { type: CELL_TYPES } })
+        ) {
+          return insertBreak();
+        }
+        const [leaf] = editor.api.leaf(caret) ?? [];
+        if (!TextApi.isText(leaf) || !leaf[BaseCodePlugin.key]) {
           return editor.tf.insertText('\n');
         }
-        const [leaf] = editor.api.leaf(editor.selection ?? []) ?? [];
         editor.tf.insertNodes(newlineBeside(leaf), { select: true });
         const newline = editor.selection?.anchor.path;
         if (!newline || editor.api.string(newline) !== '\n') return;

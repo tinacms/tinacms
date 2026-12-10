@@ -3,37 +3,43 @@ import { createPlateEditor } from '@udecode/plate/react';
 import { describe, expect, it } from 'vitest';
 import { createEditorPlugins } from './editor-plugins';
 
-const table = (cellType: 'td' | 'th', leaf: Descendant): Value => [
+const table = (cellType: 'td' | 'th', leaves: Descendant[]): Value => [
   {
     type: 'table',
     children: [
       {
         type: 'tr',
         children: [
-          { type: cellType, children: [{ type: 'p', children: [leaf] }] },
+          { type: cellType, children: [{ type: 'p', children: leaves }] },
+          {
+            type: cellType,
+            children: [{ type: 'p', children: [{ text: 'Total' }] }],
+          },
         ],
       },
     ],
   },
 ];
 
-const CELL = [0, 0, 0];
-const TEXT = [...CELL, 0, 0];
+const ROW = [0, 0];
+const CELL = [...ROW, 0];
 
 const editorInCell = ({
   cellType = 'td',
-  leaf = { text: 'Price' },
+  leaves = [{ text: 'Price' }],
+  leafIndex = 0,
   offset = 'Price'.length,
 }: {
   cellType?: 'td' | 'th';
-  leaf?: Descendant;
+  leaves?: Descendant[];
+  leafIndex?: number;
   offset?: number;
 } = {}) => {
   const editor = createPlateEditor({
     plugins: createEditorPlugins(),
-    value: table(cellType, leaf),
+    value: table(cellType, leaves),
   });
-  editor.tf.select({ path: TEXT, offset });
+  editor.tf.select({ path: [...CELL, 0, leafIndex], offset });
   return editor;
 };
 
@@ -66,7 +72,7 @@ describe('a table cell never holds more than the one block the serializer writes
 
   it('Enter after inline code puts the new line outside the code', () => {
     const editor = editorInCell({
-      leaf: { text: 'npm i', code: true },
+      leaves: [{ text: 'npm i', code: true }],
       offset: 'npm i'.length,
     });
     editor.tf.insertBreak();
@@ -82,7 +88,7 @@ describe('a table cell never holds more than the one block the serializer writes
 
   it('Enter inside inline code keeps the caret in the code after the new line', () => {
     const editor = editorInCell({
-      leaf: { text: 'npm i', code: true },
+      leaves: [{ text: 'npm i', code: true }],
       offset: 'npm'.length,
     });
     editor.tf.insertBreak();
@@ -98,6 +104,34 @@ describe('a table cell never holds more than the one block the serializer writes
         ],
       },
     ]);
+  });
+
+  it('Enter at the start of inline code puts the new line before the code', () => {
+    const editor = editorInCell({
+      leaves: [{ text: 'Run ' }, { text: 'npm i', code: true }],
+      leafIndex: 1,
+      offset: 0,
+    });
+    editor.tf.insertBreak();
+    editor.tf.insertText('X');
+
+    expect(cellBlocks(editor)).toMatchObject([
+      {
+        type: 'p',
+        children: [{ text: 'Run \nX' }, { text: 'npm i', code: true }],
+      },
+    ]);
+  });
+
+  it('Enter with a selection across two cells keeps both cells', () => {
+    const editor = editorInCell({ offset: 2 });
+    editor.tf.select({
+      anchor: { path: [...CELL, 0, 0], offset: 2 },
+      focus: { path: [...ROW, 1, 0, 0], offset: 2 },
+    });
+    editor.tf.insertBreak();
+
+    expect(editor.api.node(ROW)?.[0].children).toHaveLength(2);
   });
 
   it('a multi-paragraph paste joins its paragraphs with unmarked newlines', () => {
