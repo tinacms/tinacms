@@ -16,8 +16,8 @@ const refuse = (language: string) => {
 
 class YamlDate {
   constructor(readonly text: string) {}
-  toJSON(): string {
-    return this.text;
+  get [Symbol.toStringTag](): string {
+    return 'YamlDate';
   }
   toString(): string {
     return this.text;

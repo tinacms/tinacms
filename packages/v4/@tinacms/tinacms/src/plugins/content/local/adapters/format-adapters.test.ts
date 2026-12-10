@@ -135,6 +135,16 @@ Body.
       });
     });
 
+    it('reads dates used as map keys as their text', () => {
+      const raw =
+        '---\nreleases:\n  2024-01-01: First\n  2024-02-01: Second\n---\n';
+      expect(adapter.parse(raw).releases).toEqual({
+        '2024-01-01': 'First',
+        '2024-02-01': 'Second',
+      });
+      expect(adapter.serialize(overTheWire(adapter.parse(raw)), raw)).toBe(raw);
+    });
+
     it('saves an untouched document byte-identically', () => {
       const document = overTheWire(adapter.parse(DATES_RAW, 'body'));
       expect(adapter.serialize(document, DATES_RAW, 'body')).toBe(DATES_RAW);
