@@ -42,6 +42,75 @@ const toDocumentEol = (text: string, crlf: boolean): string =>
 const isSameValue = (next: unknown, previous: unknown): boolean =>
   JSON.stringify(next) === JSON.stringify(previous);
 
+const UTC_MIDNIGHT = 'T00:00:00.000Z';
+
+const dateOnlyOf = (date: Date): string | undefined => {
+  if (Number.isNaN(date.getTime())) return undefined;
+  const instant = date.toISOString();
+  return instant.endsWith(UTC_MIDNIGHT) ? instant.slice(0, 10) : undefined;
+};
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> => {
+  if (typeof value !== 'object' || value === null) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+};
+
+const mapEntries = (
+  record: Record<string, unknown>,
+  map: (value: unknown, key: string) => unknown
+): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(record).map(([key, value]) => [key, map(value, key)])
+  );
+
+const mapDates = (value: unknown, map: (date: Date) => unknown): unknown => {
+  if (value instanceof Date) return map(value);
+  if (Array.isArray(value)) return value.map((item) => mapDates(item, map));
+  if (isPlainObject(value)) {
+    return mapEntries(value, (item) => mapDates(item, map));
+  }
+  return value;
+};
+
+const toDateOnly = (data: Record<string, unknown>): Record<string, unknown> =>
+  mapEntries(data, (value) =>
+    mapDates(value, (date) => dateOnlyOf(date) ?? date)
+  );
+
+const keepStoredDates = (next: unknown, previous: unknown): unknown => {
+  if (previous instanceof Date) {
+    return typeof next === 'string' && next === dateOnlyOf(previous)
+      ? previous
+      : next;
+  }
+  if (Array.isArray(next) && Array.isArray(previous)) {
+    return next.map((item, index) => keepStoredDates(item, previous[index]));
+  }
+  if (isPlainObject(next) && isPlainObject(previous)) {
+    return mapEntries(next, (item, key) =>
+      keepStoredDates(item, previous[key])
+    );
+  }
+  return next;
+};
+
+// js-yaml writes a `Date` as its `toISOString()`, unquoted.
+class YamlDateOnly extends Date {
+  toISOString(): string {
+    return super.toISOString().slice(0, 10);
+  }
+}
+
+const writeDatesOnly = (
+  frontmatter: Record<string, unknown>
+): Record<string, unknown> =>
+  mapEntries(frontmatter, (value) =>
+    mapDates(value, (date) =>
+      dateOnlyOf(date) === undefined ? date : new YamlDateOnly(date)
+    )
+  );
+
 const mergeFrontmatter = (
   document: Record<string, unknown>,
   previousData: Record<string, unknown>,
@@ -52,9 +121,10 @@ const mergeFrontmatter = (
     if (!(key in document)) delete frontmatter[key];
   }
   for (const [key, value] of Object.entries(document)) {
-    frontmatter[key] = isSameValue(value, previousData[key])
+    const kept = keepStoredDates(value, previousData[key]);
+    frontmatter[key] = isSameValue(kept, previousData[key])
       ? previousData[key]
-      : value;
+      : kept;
   }
   return frontmatter;
 };
@@ -63,9 +133,10 @@ export const markdownAdapter = (extension: string): FormatAdapter => ({
   extension,
   parse: (raw, bodyField) => {
     const { data, content } = matter(toLineFeeds(raw), MATTER_OPTIONS);
+    const document = toDateOnly(data);
     return bodyField
-      ? { ...data, [bodyField]: dropLayoutBlankLine(content) }
-      : data;
+      ? { ...document, [bodyField]: dropLayoutBlankLine(content) }
+      : document;
   },
   serialize: (document, previousRaw, bodyField, schemaKeys) => {
     const crlf = previousRaw?.includes(CRLF) ?? false;
@@ -93,7 +164,7 @@ export const markdownAdapter = (extension: string): FormatAdapter => ({
       return previousRaw;
     }
     return toDocumentEol(
-      matter.stringify(content, frontmatter, MATTER_OPTIONS),
+      matter.stringify(content, writeDatesOnly(frontmatter), MATTER_OPTIONS),
       crlf
     );
   },
