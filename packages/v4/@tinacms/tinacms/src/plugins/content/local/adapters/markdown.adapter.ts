@@ -14,6 +14,12 @@ const refuse = (language: string) => {
   return { parse: reject, stringify: reject };
 };
 
+const isPlainObject = (value: unknown): value is Record<string, unknown> => {
+  if (typeof value !== 'object' || value === null) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+};
+
 class YamlDate {
   constructor(readonly text: string) {}
   get [Symbol.toStringTag](): string {
@@ -51,7 +57,7 @@ const MATTER_OPTIONS = {
     yaml: {
       parse: (text: string): object => {
         const data = yaml.safeLoad(text, { schema: FRONTMATTER_SCHEMA });
-        return typeof data === 'object' && data !== null ? data : {};
+        return isPlainObject(data) ? data : {};
       },
       stringify: (data: object): string =>
         yaml.safeDump(data, { schema: FRONTMATTER_SCHEMA }),
@@ -77,12 +83,6 @@ const toDocumentEol = (text: string, crlf: boolean): string =>
 
 const isSameValue = (next: unknown, previous: unknown): boolean =>
   JSON.stringify(next) === JSON.stringify(previous);
-
-const isPlainObject = (value: unknown): value is Record<string, unknown> => {
-  if (typeof value !== 'object' || value === null) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-};
 
 const mapEntries = (
   record: Record<string, unknown>,

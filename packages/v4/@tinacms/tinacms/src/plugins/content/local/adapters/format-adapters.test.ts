@@ -145,6 +145,10 @@ Body.
       expect(adapter.serialize(overTheWire(adapter.parse(raw)), raw)).toBe(raw);
     });
 
+    it('reads frontmatter that is only a date as no fields', () => {
+      expect(adapter.parse('---\n2024-01-15\n---\nBody.\n')).toEqual({});
+    });
+
     it('saves an untouched document byte-identically', () => {
       const document = overTheWire(adapter.parse(DATES_RAW, 'body'));
       expect(adapter.serialize(document, DATES_RAW, 'body')).toBe(DATES_RAW);
