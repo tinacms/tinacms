@@ -63,6 +63,15 @@ type StoredTokens = TokenObject & {
   bind_checked_at?: number;
 };
 
+// identity answered a proof with a plain token less than an hour ago
+const bindCheckedRecently = (tokens: StoredTokens | null | undefined) => {
+  if (typeof tokens?.bind_checked_at !== 'number') {
+    return false;
+  }
+  const since = Date.now() - tokens.bind_checked_at;
+  return since >= 0 && since < BIND_CHECK_INTERVAL_MS;
+};
+
 const STORED_STRINGS = [
   'access_token',
   'id_token',
@@ -425,14 +434,12 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
 
   // Only a WorkOS session is upgraded: a Cognito one carries an id token.
   private shouldUpgrade(tokens: StoredTokens): boolean {
-    if (this.upgradeChecked || !tokens.refresh_token || tokens.id_token) {
-      return false;
-    }
-    const sinceBindCheck =
-      typeof tokens.bind_checked_at === 'number'
-        ? Date.now() - tokens.bind_checked_at
-        : Number.POSITIVE_INFINITY;
-    if (sinceBindCheck >= 0 && sinceBindCheck < BIND_CHECK_INTERVAL_MS) {
+    if (
+      this.upgradeChecked ||
+      !tokens.refresh_token ||
+      tokens.id_token ||
+      bindCheckedRecently(tokens)
+    ) {
       return false;
     }
     this.upgradeChecked = true;
@@ -520,8 +527,15 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     onDegraded: () => void,
     upgradeOnly: boolean
   ): Promise<TokenObject> {
+    const stored = this.readStoredToken?.();
     const binds =
-      this.bindsTokens && !isBoundToken(sent.refresh_token) && !sent.id_token;
+      this.bindsTokens &&
+      !isBoundToken(sent.refresh_token) &&
+      !sent.id_token &&
+      !(
+        stored?.refresh_token === sent.refresh_token &&
+        bindCheckedRecently(stored)
+      );
     let outcome: RefreshOutcome;
     if (binds) {
       outcome = await this.bindPlainToken(
@@ -815,10 +829,13 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     }
     // identity was offered a proof and did not bind: do not force an upgrade
     // on every load for a while
+    const bindCheckedAt = attempt.proofSent
+      ? Date.now()
+      : stored.bind_checked_at;
     this.setToken(
-      attempt.proofSent
-        ? { ...newToken, bind_checked_at: Date.now() }
-        : newToken
+      bindCheckedAt === undefined
+        ? newToken
+        : { ...newToken, bind_checked_at: bindCheckedAt }
     );
     return newToken;
   }

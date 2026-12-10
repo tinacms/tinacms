@@ -44,6 +44,33 @@ const isUsableKeyPair = (record: unknown): record is CryptoKeyPair => {
 const newKeyPair = () =>
   crypto.subtle.generateKey(KEY_ALGORITHM, false, ['sign', 'verify']);
 
+const STORE_TIMEOUT_MS = 3000;
+
+// A store that never answers would hold the session lock until the tab
+// closes: give up and count it as a failure.
+const inTime = <T>(work: Promise<T>, whenLate: (value: T) => void = () => {}) =>
+  new Promise<T>((resolve, reject) => {
+    let expired = false;
+    const timer = setTimeout(() => {
+      expired = true;
+      reject(new Error('The key store did not answer in time'));
+    }, STORE_TIMEOUT_MS);
+    work.then(
+      (value) => {
+        clearTimeout(timer);
+        if (expired) {
+          whenLate(value);
+        } else {
+          resolve(value);
+        }
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
+
 const settle = <T>(request: IDBRequest<T>) =>
   new Promise<T>((resolve, reject) => {
     request.onsuccess = () => resolve(request.result);
@@ -60,7 +87,7 @@ const openDatabase = async (version?: number) => {
       open.result.createObjectStore(STORE);
     }
   };
-  const db = await settle(open);
+  const db = await inTime(settle(open), (late) => late.close());
   // another tab may need to upgrade the database to add the store
   db.onversionchange = () => db.close();
   return db;
@@ -90,9 +117,21 @@ const withStore = async <T>(
     // a failed request rejects `run` first; the transaction's own failure
     // that follows must not surface as an unhandled rejection
     done.catch(() => {});
-    const result = await run(tx.objectStore(STORE));
-    await done;
-    return result;
+    const complete = async () => {
+      const result = await run(tx.objectStore(STORE));
+      await done;
+      return result;
+    };
+    try {
+      return await inTime(complete());
+    } catch (e) {
+      try {
+        tx.abort();
+      } catch {
+        // already committed or aborted
+      }
+      throw e;
+    }
   } finally {
     db.close();
   }

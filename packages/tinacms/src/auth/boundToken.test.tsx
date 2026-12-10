@@ -180,6 +180,20 @@ const fakeIndexedDB = () => {
         let pending = 0;
         let active = true;
         let finished = false;
+        tx.abort = () => {
+          if (finished) {
+            throw new DOMException(
+              'the transaction is over',
+              'InvalidStateError'
+            );
+          }
+          finished = true;
+          tx.error = new DOMException(
+            'the transaction was aborted',
+            'AbortError'
+          );
+          later(() => tx.onabort?.());
+        };
         const deactivateLater = () =>
           later(() => {
             active = false;
@@ -1261,37 +1275,38 @@ describe('TinaCloudAuthProvider with a bound token', () => {
     expect(readStorage().bind_checked_at).toBeUndefined();
   });
 
-  it('still offers a proof on a refresh near expiry within that hour', async () => {
+  it('refreshes a plain session near expiry without a key, a proof or the lock within that hour', async () => {
+    const checkedAt = Date.now() - 1000;
     localStorage.setItem(
       AUTH_TOKEN_KEY,
       JSON.stringify({
         access_token: jwtExpiringIn(60),
         refresh_token: 'raw-0',
-        bind_checked_at: Date.now() - 1000,
+        bind_checked_at: checkedAt,
       })
     );
+    const refreshed = jwtExpiringIn(3600);
     const fetchMock = vi.fn().mockResolvedValue(
       answer({
         status: 200,
-        body: {
-          access_token: jwtExpiringIn(3600),
-          refresh_token: 'tcr1.bound-1',
-          dpop_nonce: 'tcn1.nonce-1',
-        },
+        body: { access_token: refreshed, refresh_token: 'raw-1' },
       })
     );
     vi.stubGlobal('fetch', fetchMock);
-    await storeNewKey();
+    const generateKey = vi.spyOn(crypto.subtle, 'generateKey');
+    const lock = vi.spyOn(navigator.locks, 'request');
 
     const token = await buildProvider().getToken();
 
-    expect(sentParams(fetchMock.mock.calls[0][1]).get('dpop')).toBeTruthy();
-    expect(token.refresh_token).toBe('tcr1.bound-1');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(sentParams(fetchMock.mock.calls[0][1]).has('dpop')).toBe(false);
+    expect(generateKey).not.toHaveBeenCalled();
+    expect(lock).not.toHaveBeenCalled();
+    expect(token.access_token).toBe(refreshed);
     expect(readStorage()).toEqual({
-      refresh_token: 'tcr1.bound-1',
-      dpop_nonce: 'tcn1.nonce-1',
-      sid: expect.stringMatching(SID_PATTERN),
-      client_id: CLIENT_ID,
+      access_token: refreshed,
+      refresh_token: 'raw-1',
+      bind_checked_at: checkedAt,
     });
   });
 
@@ -1587,7 +1602,7 @@ const settles = <T,>(promise: Promise<T>, ms = FLOW.timeout) =>
   Promise.race([
     promise,
     new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error('did not settle')), ms)
+      realSetTimeout(() => reject(new Error('did not settle')), ms)
     ),
   ]);
 
@@ -2419,6 +2434,89 @@ describe('key store database in a shape it does not expect', () => {
   });
 });
 
+describe('key store that does not answer', () => {
+  let idb: ReturnType<typeof fakeIndexedDB>;
+
+  beforeEach(() => {
+    idb = fakeIndexedDB();
+    vi.stubGlobal('indexedDB', idb);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const fakeTimers = () =>
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+  it('treats an open that does not answer within 3 seconds as a failed read', async () => {
+    fakeTimers();
+    idb.hangOpens = 1;
+    let settled = false;
+    const found = findKeyPair(CLIENT_ID).finally(() => {
+      settled = true;
+    });
+
+    await vi.advanceTimersByTimeAsync(2900);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(100);
+
+    expect(await settles(found, 1000)).toBe('failed');
+  });
+
+  it('treats a transaction that does not answer within 3 seconds as a failed write and leaves the record as it was', async () => {
+    const existing = await storeNewKey();
+    const fresh = await p256(false);
+    fakeTimers();
+    idb.holdRequests = true;
+
+    const storing = storeKeyPair(CLIENT_ID, fresh);
+    await vi.waitFor(() => expect(idb.heldRequests()).toBe(1), FLOW);
+    await vi.advanceTimersByTimeAsync(3000);
+
+    expect(await settles(storing, 1000)).toBeNull();
+    vi.useRealTimers();
+    idb.releaseRequests();
+    expect(await publicX(await storedKey())).toBe(await publicX(existing));
+  });
+
+  it('releases the session lock and refreshes without a proof when the key store does not answer', async () => {
+    localStorage.setItem(
+      AUTH_TOKEN_KEY,
+      JSON.stringify({
+        access_token: jwtExpiringIn(60),
+        refresh_token: 'raw-0',
+      })
+    );
+    const fetchMock = vi.fn().mockResolvedValue(
+      answer({
+        status: 200,
+        body: { access_token: jwtExpiringIn(3600), refresh_token: 'raw-1' },
+      })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    fakeTimers();
+    idb.hangOpens = 1;
+
+    const pending = buildProvider().getToken();
+    await vi.waitFor(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(fetchMock).toHaveBeenCalled();
+    }, FLOW);
+    const token = await settles(pending, 1000);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(sentParams(fetchMock.mock.calls[0][1]).has('dpop')).toBe(false);
+    expect(token.refresh_token).toBe('raw-1');
+    expect(
+      await navigator.locks.request(
+        `tinacms-auth-session:${CLIENT_ID}`,
+        { ifAvailable: true },
+        (lock) => !!lock
+      )
+    ).toBe(true);
+  });
+});
+
 describe('binding a plain session', () => {
   let idb: ReturnType<typeof fakeIndexedDB>;
 
@@ -2489,7 +2587,7 @@ describe('binding a plain session', () => {
 
   it('binds a plain session refreshed near expiry to a key made for it', async () => {
     const existing = await storeNewKey();
-    storePlain(60, { bind_checked_at: Date.now() - 1000 });
+    storePlain(60);
     const fetchMock = vi.fn().mockResolvedValue(boundAnswer());
     vi.stubGlobal('fetch', fetchMock);
 
@@ -2505,7 +2603,7 @@ describe('binding a plain session', () => {
 
   it('refreshes a plain session near expiry without a proof when the store takes no writes', async () => {
     const existing = await storeNewKey();
-    storePlain(60, { bind_checked_at: Date.now() - 1000 });
+    storePlain(60);
     idb.failPuts = true;
     const fetchMock = vi.fn().mockResolvedValue(plainAnswer());
     vi.stubGlobal('fetch', fetchMock);
