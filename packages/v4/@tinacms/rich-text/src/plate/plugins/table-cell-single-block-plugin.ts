@@ -65,13 +65,15 @@ export const TableCellSingleBlockPlugin = createPlatePlugin({
         if (!TextApi.isText(leaf) || !leaf[BaseCodePlugin.key]) {
           return editor.tf.insertText('\n');
         }
-        editor.tf.insertNodes(newlineBeside(leaf), { select: true });
+        const newlineLeaf = newlineBeside(leaf);
+        const { text: _newline, ...newlineMarks } = newlineLeaf;
+        editor.tf.insertNodes(newlineLeaf, { select: true });
         const newline = editor.selection?.anchor.path;
         if (!newline || editor.api.string(newline) !== '\n') return;
         const after = PathApi.next(newline);
-        if (TextApi.isText(editor.api.node(after)?.[0])) {
-          editor.tf.select({ path: after, offset: 0 });
-        }
+        if (!TextApi.isText(editor.api.node(after)?.[0])) return;
+        editor.tf.select({ path: after, offset: 0 });
+        if (caret.offset === leaf.text.length) editor.marks = newlineMarks;
       },
 
       normalizeNode(entry) {

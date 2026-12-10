@@ -123,7 +123,30 @@ describe('a table cell never holds more than the one block the serializer writes
     ]);
   });
 
-  it('Enter with a selection across two cells keeps both cells', () => {
+  it('Enter at the end of inline code types plain text, not the next mark', () => {
+    const editor = editorInCell({
+      leaves: [
+        { text: 'a', code: true },
+        { text: 'b', bold: true },
+      ],
+      offset: 1,
+    });
+    editor.tf.insertBreak();
+    editor.tf.insertText('X');
+
+    expect(cellBlocks(editor)).toMatchObject([
+      {
+        type: 'p',
+        children: [
+          { text: 'a', code: true },
+          { text: '\nX' },
+          { text: 'b', bold: true },
+        ],
+      },
+    ]);
+  });
+
+  it('Enter with a selection across two cells clears them in place', () => {
     const editor = editorInCell({ offset: 2 });
     editor.tf.select({
       anchor: { path: [...CELL, 0, 0], offset: 2 },
@@ -131,7 +154,10 @@ describe('a table cell never holds more than the one block the serializer writes
     });
     editor.tf.insertBreak();
 
-    expect(editor.api.node(ROW)?.[0].children).toHaveLength(2);
+    expect([0, 1].map((cell) => editor.api.string([...ROW, cell]))).toEqual([
+      '',
+      '\n',
+    ]);
   });
 
   it('a multi-paragraph paste joins its paragraphs with unmarked newlines', () => {
