@@ -407,9 +407,10 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     if (attempt.kind === 'transient') {
       this.consecutiveTransientFailures += 1;
       this.lastTransientError = attempt.error;
-      const coolDownSeconds =
-        attempt.retryAfterSeconds ??
-        COOL_DOWN_BASE_SECONDS * 2 ** (this.consecutiveTransientFailures - 1);
+      const coolDownSeconds = Math.max(
+        attempt.retryAfterSeconds ?? 0,
+        COOL_DOWN_BASE_SECONDS * 2 ** (this.consecutiveTransientFailures - 1)
+      );
       this.refreshNotBefore =
         Date.now() + Math.min(coolDownSeconds, MAX_COOL_DOWN_SECONDS) * 1000;
       const error = new TokenRefreshUnavailableError(attempt.error);

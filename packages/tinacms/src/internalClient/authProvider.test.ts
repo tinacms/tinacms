@@ -868,6 +868,27 @@ describe('TinaCloudAuthProvider transient refresh failures', () => {
     expect(token.refresh_token).toBe('refresh-1');
   });
 
+  it('keeps the back-off cool-down when the answer says Retry-After: 0', async () => {
+    const provider = buildProvider('LOCAL_STORAGE');
+    seedTokens(provider, jwtExpiringIn(-30));
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        answer({ status: 503, body: {}, headers: { 'Retry-After': '0' } })
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const first = settle(provider.getToken());
+    await vi.advanceTimersByTimeAsync(0);
+    expect((await first).ok).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    const second = settleError(provider.getToken());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(isTokenRefreshUnavailableError(await second)).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it('returns the current tokens during the cool-down while the access token is still valid', async () => {
     const provider = buildProvider('LOCAL_STORAGE');
     const current = jwtExpiringIn(90);
