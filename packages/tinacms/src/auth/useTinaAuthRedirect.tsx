@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AUTH_TOKEN_KEY, PKCE_STORAGE_KEY } from './authenticate';
 import {
+  canBindTokens,
   createProof,
   discardSigningKey,
   isBoundToken,
@@ -48,8 +49,9 @@ const failureMessage = (err: unknown): string => {
 /**
  * @param bindTokens sign in with a proof and store a bound refresh token.
  * Only a provider that keeps its tokens in localStorage can read that entry
- * (TinaCloudAuthProvider with tokenStorage 'LOCAL_STORAGE'); otherwise the
- * plain tokens are stored as they always were.
+ * (TinaCloudAuthProvider with tokenStorage 'LOCAL_STORAGE'), and only a
+ * browser with the Web Locks API binds; otherwise the plain tokens are stored
+ * as they always were.
  */
 export const useTinaAuthRedirect = (
   params: AuthRedirectParams,
@@ -125,7 +127,8 @@ export const useTinaAuthRedirect = (
     const exchange = async () => {
       // always a new key; it replaces the project's key only once identity has
       // bound a token to it
-      keyPair = bindTokens ? await newSigningKey(client_id) : null;
+      keyPair =
+        bindTokens && canBindTokens() ? await newSigningKey(client_id) : null;
       let proofSent = false;
       const post = async (withProof: boolean, nonce?: string) => {
         const body = new URLSearchParams(tokenParams);

@@ -2557,10 +2557,10 @@ describe('binding a plain session', () => {
     expect(token.refresh_token).toBe('raw-1');
   });
 
-  it('binds a sign-in without the Web Locks API', async () => {
+  it('signs in with plain tokens without the Web Locks API', async () => {
     removeLocks();
     const { fetchMock, signIn } = prepareSignIn();
-    fetchMock.mockResolvedValueOnce(boundAnswer());
+    fetchMock.mockResolvedValueOnce(plainAnswer());
 
     signIn();
 
@@ -2568,10 +2568,14 @@ describe('binding a plain session', () => {
       () => expect(window.location.reload).toHaveBeenCalled(),
       FLOW
     );
-    expect(readStorage().refresh_token).toBe('tcr1.signed-in');
-    expect(await publicX(await storedKey())).toBe(
-      sentJwk(fetchMock.mock.calls[0][1]).x
-    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(sentParams(fetchMock.mock.calls[0][1]).has('dpop')).toBe(false);
+    expect(readStorage()).toEqual({
+      access_token: expect.any(String),
+      refresh_token: 'raw-1',
+    });
+    expect(await storedKey()).toBeNull();
+    expect(await readKeyRecord(STAGING_ID)).toBeUndefined();
   });
 });
 
