@@ -190,6 +190,8 @@ export const discardSigningKey = (clientId: string) =>
     ? writeQuietly((store) => settle(store.delete(stagingId(clientId))))
     : Promise.resolve();
 
+// Overwrites the project's record: a key already in the store may be known to
+// someone else, so a sign-in is never bound to it.
 export async function storeKeyPair(
   clientId: string,
   keyPair: CryptoKeyPair

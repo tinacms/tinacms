@@ -92,7 +92,6 @@ const parseStoredEntry = (
       entry[field] = record[field] as string;
     }
   }
-  // a token field may also be stored as null, meaning "none"
   for (const field of ['access_token', 'id_token', 'refresh_token'] as const) {
     if (record[field] === null) {
       entry[field] = null;
@@ -104,7 +103,6 @@ const parseStoredEntry = (
   ) {
     entry.bind_checked_at = record.bind_checked_at;
   }
-  // a bound entry is ours only when it names this project
   if (isBoundToken(entry.refresh_token) && entry.client_id !== clientId) {
     return 'foreign';
   }
@@ -565,6 +563,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     );
   }
 
+  // Binds only to a key made for this attempt, never one read from the store.
   // A continuation runs after the lock is released: it may need the lock
   // itself.
   private async bindPlainToken(
@@ -767,7 +766,6 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     // even if something rewrote its sid
     if (this.bindsTokens && isBoundToken(newToken.refresh_token)) {
       if (storedChanged && !isBoundToken(stored.refresh_token)) {
-        // another tab signed in again and got plain tokens
         return stored;
       }
       let replaced: { previous: unknown } | null = null;
