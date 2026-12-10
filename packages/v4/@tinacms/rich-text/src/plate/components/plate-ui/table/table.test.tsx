@@ -1,7 +1,7 @@
 import type React from 'react';
 import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { Value } from '@udecode/plate';
+import type { TElement, Value } from '@udecode/plate';
 import { Plate, PlateContent, usePlateEditor } from '@udecode/plate/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createEditorPlugins } from '../../../plugins/editor-plugins';
@@ -189,35 +189,6 @@ describe('table handles', () => {
     expect(tds[0]).toHaveAttribute('rowspan', '1');
   });
 
-  it('offers the cell actions in a submenu that Escape closes alone', async () => {
-    const user = userEvent.setup();
-    const editor = mount(grid(2, 2));
-    await caretIn(editor, [0, 0, 0, 0, 0]);
-    await user.click(
-      await screen.findByRole('button', { name: 'Row 1 actions' })
-    );
-    const cellItem = await screen.findByRole('menuitem', { name: 'Cell' });
-    cellItem.focus();
-    await user.keyboard('{ArrowRight}');
-    expect(
-      await screen.findByRole('menuitem', { name: 'Merge cells' })
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole('menuitem', { name: 'Split cell' })
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole('menuitem', { name: 'Background color' })
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole('menuitem', { name: 'Cell borders' })
-    ).toBeInTheDocument();
-    await user.keyboard('{Escape}');
-    expect(screen.queryByRole('menuitem', { name: 'Merge cells' })).toBeNull();
-    expect(
-      screen.getByRole('menuitem', { name: 'Delete table' })
-    ).toBeInTheDocument();
-  });
-
   it('hides the handles when the caret leaves the table', async () => {
     const editor = mount(grid(2, 2));
     await caretIn(editor, [0, 0, 0, 0, 0]);
@@ -235,77 +206,76 @@ describe('table handles', () => {
   });
 });
 
-const merged = (
-  rows: Array<Array<{ colSpan?: number; rowSpan?: number; text: string }>>
-): Value => [
-  {
-    type: 'table',
-    children: rows.map((row) => ({
-      type: 'tr',
-      children: row.map(({ text, ...span }) => ({
-        ...cell(text),
-        ...span,
-      })),
-    })),
-  },
-  { type: 'p', children: [{ text: 'after' }] },
-];
+const selectRange = async (
+  editor: HarnessEditor,
+  anchor: number[],
+  focus: number[]
+) => {
+  await act(async () => {
+    editor.tf.select({
+      anchor: { path: anchor, offset: 0 },
+      focus: { path: focus, offset: 1 },
+    });
+  });
+};
 
-describe('handles on merged cells', () => {
-  it('gives a row handle to a cell merged across the first two columns', async () => {
-    const editor = mount(
-      merged([
-        [{ text: 'ab', colSpan: 2 }, { text: 'c' }],
-        [{ text: 'd' }, { text: 'e' }, { text: 'f' }],
-      ])
+const menuItemNames = () =>
+  screen.getAllByRole('menuitem').map((item) => item.textContent);
+
+describe('table actions markdown can save', () => {
+  it('offers no cell action that a markdown table cannot store', async () => {
+    const user = userEvent.setup();
+    const editor = mount(grid(3, 3));
+    await selectRange(editor, [0, 0, 0, 0, 0], [0, 1, 0, 0, 0]);
+    await user.click(
+      await screen.findByRole('button', { name: /^Row \d+ actions$/ })
     );
-    await caretIn(editor, [0, 0, 0, 0, 0]);
-    expect(
-      await screen.findAllByRole('button', { name: 'Row 1 actions' })
-    ).toHaveLength(1);
+    await screen.findByRole('menuitem', { name: 'Delete table' });
+    expect(menuItemNames()).toEqual([
+      'Insert row above',
+      'Insert row below',
+      'Delete row',
+      'Delete table',
+    ]);
+    await user.keyboard('{Escape}');
+    await user.click(
+      screen.getByRole('button', { name: /^Column \d+ actions$/ })
+    );
+    await screen.findByRole('menuitem', { name: 'Delete table' });
+    expect(menuItemNames()).toEqual([
+      'Insert column left',
+      'Insert column right',
+      'Delete column',
+      'Delete table',
+    ]);
   });
 
-  it('gives a merged top cell one column handle, not none', async () => {
-    const editor = mount(
-      merged([
-        [{ text: 'ab', colSpan: 2 }, { text: 'c' }],
-        [{ text: 'd' }, { text: 'e' }, { text: 'f' }],
-      ])
+  it('keeps every row a full set of single cells after row and column actions on a range', async () => {
+    const user = userEvent.setup();
+    const editor = mount(grid(3, 3));
+    await selectRange(editor, [0, 0, 0, 0, 0], [0, 1, 1, 0, 0]);
+    await user.click(
+      await screen.findByRole('button', { name: /^Row \d+ actions$/ })
     );
-    await caretIn(editor, [0, 0, 0, 0, 0]);
-    expect(
-      await screen.findAllByRole('button', { name: /^Column \d+ actions$/ })
-    ).toHaveLength(1);
-  });
-
-  it('gives a cell merged down the first column one row handle with the caret on its first row', async () => {
-    const editor = mount(
-      merged([
-        [{ text: 'ad', rowSpan: 2 }, { text: 'b' }, { text: 'c' }],
-        [{ text: 'e' }, { text: 'f' }],
-      ])
+    await user.click(
+      await screen.findByRole('menuitem', { name: 'Insert row below' })
     );
-    await caretIn(editor, [0, 0, 0, 0, 0]);
-    expect(
-      await screen.findAllByRole('button', { name: /^Row \d+ actions$/ })
-    ).toHaveLength(1);
-  });
-});
-
-describe('header look on a merged top cell', () => {
-  it('draws a cell merged down from the first row with the header look', async () => {
-    const editor = mount(
-      merged([
-        [{ text: 'ad', rowSpan: 2 }, { text: 'b' }, { text: 'c' }],
-        [{ text: 'e' }, { text: 'f' }],
-        [{ text: 'g' }, { text: 'h' }, { text: 'i' }],
-      ])
+    await selectRange(editor, [0, 0, 0, 0, 0], [0, 1, 1, 0, 0]);
+    await user.click(
+      await screen.findByRole('button', { name: /^Column \d+ actions$/ })
     );
-    await caretIn(editor, [0, 2, 0, 0, 0]);
-    const cells = Array.from(document.querySelectorAll('td'));
-    const [mergedCell, , , , , body] = cells;
-    expect(mergedCell).toHaveAttribute('data-header-look', 'true');
-    expect(body).not.toHaveAttribute('data-header-look');
+    await user.click(
+      await screen.findByRole('menuitem', { name: 'Insert column right' })
+    );
+    const [table] = editor.children;
+    expect(table.children).toHaveLength(4);
+    for (const row of table.children as TElement[]) {
+      expect(row.children).toHaveLength(4);
+      for (const cell of row.children) {
+        expect(cell).not.toHaveProperty('colSpan');
+        expect(cell).not.toHaveProperty('rowSpan');
+      }
+    }
   });
 });
 
