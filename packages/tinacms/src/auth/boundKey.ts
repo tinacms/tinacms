@@ -98,24 +98,25 @@ const withStore = async <T>(
   }
 };
 
-const bindLocks = () =>
+const sessionLocks = () =>
   typeof navigator === 'undefined' ? undefined : navigator.locks;
 
-export const canBindTokens = () => keyStoreSupported() && !!bindLocks();
+export const canBindTokens = () => keyStoreSupported() && !!sessionLocks();
 
-// Held while a key and the token bound to it are stored, so another tab
-// cannot store its own pair in between.
-export const withBindLock = async <T>(
+// Held while a key and the token bound to it are stored, and while a bound
+// token is refreshed, so another tab cannot store its own pair or send the
+// same token in between.
+export const withSessionLock = async <T>(
   clientId: string,
   run: () => Promise<T>,
   withoutLock: () => T | Promise<T>,
   onBusy?: () => void
 ): Promise<T> => {
-  const locks = bindLocks();
+  const locks = sessionLocks();
   if (!locks) {
     return withoutLock();
   }
-  const name = `tinacms-auth-bind:${clientId}`;
+  const name = `tinacms-auth-session:${clientId}`;
   if (onBusy) {
     const free = await locks.request(
       name,

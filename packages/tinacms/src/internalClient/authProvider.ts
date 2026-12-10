@@ -17,7 +17,7 @@ import {
   restoreKeyRecord,
   storeKeyPair,
   tokenEndpoint,
-  withBindLock,
+  withSessionLock,
 } from '../auth/boundKey';
 import DefaultSessionProvider from '../auth/defaultSessionProvider';
 import { bearerToken } from './bearerToken';
@@ -524,15 +524,45 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
   ): Promise<TokenObject> {
     const binds =
       this.bindsTokens && !isBoundToken(sent.refresh_token) && !sent.id_token;
-    const outcome = binds
-      ? await this.bindPlainToken(
-          sent,
-          rereadOnRefusal,
-          onDegraded,
-          upgradeOnly
-        )
-      : await this.refreshWith(sent, null, rereadOnRefusal, onDegraded);
+    let outcome: RefreshOutcome;
+    if (binds) {
+      outcome = await this.bindPlainToken(
+        sent,
+        rereadOnRefusal,
+        onDegraded,
+        upgradeOnly
+      );
+    } else if (this.bindsTokens && isBoundToken(sent.refresh_token)) {
+      outcome = await this.refreshBoundToken(sent, rereadOnRefusal, onDegraded);
+    } else {
+      outcome = await this.refreshWith(sent, null, rereadOnRefusal, onDegraded);
+    }
     return typeof outcome === 'function' ? outcome() : outcome;
+  }
+
+  private async refreshBoundToken(
+    sent: TokenObject,
+    rereadOnRefusal: boolean,
+    onDegraded: () => void
+  ): Promise<RefreshOutcome> {
+    const refresh = () =>
+      this.refreshWith(sent, null, rereadOnRefusal, onDegraded);
+    return withSessionLock(
+      this.clientId,
+      async () => {
+        const stored = this.readStoredToken?.();
+        if (stored?.refresh_token !== sent.refresh_token) {
+          return (
+            (stored && this.continueWithStored(stored, sent, true)) ?? {
+              ...LOGGED_OUT_TOKENS,
+            }
+          );
+        }
+        return refresh();
+      },
+      refresh,
+      onDegraded
+    );
   }
 
   // A continuation runs after the lock is released: it may need the lock
@@ -547,7 +577,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
       upgradeOnly
         ? sent
         : this.refreshWith(sent, null, rereadOnRefusal, onDegraded);
-    return withBindLock(
+    return withSessionLock(
       this.clientId,
       async () => {
         const stored = this.readStoredToken?.();
@@ -798,7 +828,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
   /**
    * Never re-enters refreshIfNeeded with the token that was sent, so the
    * flight this is called from cannot end up awaiting itself. The caller runs
-   * the continuation once it holds no bind lock.
+   * the continuation once it holds no session lock.
    */
   private continueWithStored(
     stored: StoredTokens,

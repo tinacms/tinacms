@@ -815,6 +815,7 @@ describe('TinaCloudAuthProvider with a bound token', () => {
   });
 
   it('carries on with a sign-in another tab stored while this tab found no key', async () => {
+    removeLocks();
     await storeNewKey();
     storeBound('tcr1.bound-0', 'tcn1.stored', 'sid-a');
     const fetchMock = boundIdentity('tcr1.user-2');
@@ -1332,6 +1333,65 @@ describe('TinaCloudAuthProvider with a bound token', () => {
     expect(readStorage().refresh_token).toBe('tcr1.bound-2');
     expect(readStorage().sid).toBe('sid-a');
   });
+
+  it('gets both tabs a token when they load together and refresh the same bound token', async () => {
+    await storeNewKey();
+    storeBound('tcr1.bound-0', 'tcn1.stored', 'sid-a');
+    const identity = boundIdentity('tcr1.bound-0');
+    const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
+      const res = await identity(url, init);
+      if (url === TOKEN_URL && res.status === 200) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      return res;
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const tabA = buildProvider();
+    const tabB = buildProvider();
+
+    const results = await settles(
+      Promise.allSettled([tabA.getToken(), tabB.getToken()])
+    );
+
+    expect(results.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled']);
+    for (const r of results) {
+      expect(r.status === 'fulfilled' && r.value.access_token).toBeTruthy();
+    }
+    const sent = tokenCalls(fetchMock).map(([, init]) =>
+      sentParams(init).get('refresh_token')
+    );
+    expect(new Set(sent).size).toBe(sent.length);
+  });
+
+  it('hands out a still-valid access token at once while the session lock is held elsewhere', async () => {
+    await storeNewKey();
+    storeBound('tcr1.bound-0', 'tcn1.stored', 'sid-a');
+    const fetchMock = boundIdentity('tcr1.bound-0', 60);
+    vi.stubGlobal('fetch', fetchMock);
+    const provider = buildProvider();
+    const first = await provider.getToken();
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    onTestFinished(() => release());
+    void navigator.locks.request(
+      `tinacms-auth-session:${CLIENT_ID}`,
+      () => held
+    );
+
+    const second = await Promise.race([
+      provider.getToken(),
+      new Promise<'still waiting'>((resolve) =>
+        setTimeout(() => resolve('still waiting'), 500)
+      ),
+    ]);
+
+    expect(second).toMatchObject({ access_token: first.access_token });
+    expect(tokenCalls(fetchMock)).toHaveLength(1);
+    release();
+    await vi.waitFor(() => expect(tokenCalls(fetchMock)).toHaveLength(2), FLOW);
+  });
 });
 
 // Puts a record straight into the key store, the way a script on the page could.
@@ -1743,6 +1803,7 @@ describe('end of a bound refresh after another tab changed storage', () => {
   });
 
   it('reuses the access token it already holds for the sign-in stored meanwhile', async () => {
+    removeLocks();
     storeBound('tcr1.bound-0', 'tcn1.stored', 'sid-a');
     const identity = boundIdentity(['tcr1.bound-0', 'tcr1.user-2']);
     const provider = buildProvider();

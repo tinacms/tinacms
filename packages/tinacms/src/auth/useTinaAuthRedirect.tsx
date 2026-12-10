@@ -9,7 +9,7 @@ import {
   restoreKeyRecord,
   storeKeyPair,
   tokenEndpoint,
-  withBindLock,
+  withSessionLock,
 } from './boundKey';
 
 export interface AuthRedirectParams {
@@ -218,7 +218,7 @@ export const useTinaAuthRedirect = (
             throw e;
           }
         };
-        await withBindLock(client_id, store, store);
+        await withSessionLock(client_id, store, store);
         if (!bound && keyPair) {
           void discardSigningKey(client_id);
         }
