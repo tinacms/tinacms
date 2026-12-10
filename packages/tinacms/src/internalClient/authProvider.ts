@@ -167,7 +167,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
   hasWarnedNoSession = false;
   setToken: (_token: TokenObject | null) => void;
   getToken: () => Promise<TokenObject>;
-  private readStoredToken: () => TokenObject | null = () => null;
+  private readStoredToken?: () => TokenObject | null;
   private refreshInFlight?: RefreshFlight;
   private refusedRefreshToken?: string;
   private refreshNotBefore = 0;
@@ -419,7 +419,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     }
 
     if (attempt.kind === 'refused') {
-      const stored = this.readStoredToken();
+      const stored = this.readStoredToken?.();
       if (
         rereadOnRefusal &&
         stored?.access_token &&
@@ -439,6 +439,13 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     this.refreshNotBefore = 0;
     this.lastTransientError = undefined;
 
+    const newToken = {
+      ...attempt.tokens,
+      refresh_token: attempt.tokens.refresh_token || sent.refresh_token,
+    };
+    if (!this.readStoredToken) {
+      return newToken;
+    }
     const stored = this.readStoredToken();
     if (!stored) {
       return { ...LOGGED_OUT_TOKENS };
@@ -446,10 +453,6 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     if (stored.refresh_token !== sent.refresh_token) {
       return stored;
     }
-    const newToken = {
-      ...attempt.tokens,
-      refresh_token: attempt.tokens.refresh_token || sent.refresh_token,
-    };
     this.setToken(newToken);
     return newToken;
   }

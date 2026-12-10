@@ -596,6 +596,32 @@ describe('TinaCloudAuthProvider shared refresh', () => {
     expect(readLocalStorage()).toBeNull();
   });
 
+  it('returns the new tokens from getRefreshedToken with CUSTOM storage', async () => {
+    let tokens: TokenObject = {
+      access_token: jwtExpiringIn(60),
+      id_token: null,
+      refresh_token: 'refresh-0',
+    };
+    const provider: TinaCloudAuthProvider = new TinaCloudAuthProvider({
+      clientId: 'client-id',
+      identityApiUrl: 'https://identity.example.com',
+      frontendUrl: 'https://app.example.com',
+      tokenStorage: 'CUSTOM',
+      getTokenFn: async () => {
+        tokens = await provider.getRefreshedToken(tokens);
+        return tokens;
+      },
+    });
+    const fetchMock = rotatingIdentity('refresh-0');
+    vi.stubGlobal('fetch', fetchMock);
+
+    const token = await provider.getToken();
+
+    expect(token.refresh_token).toBe('refresh-1');
+    expect(token.access_token).toEqual(expect.any(String));
+    expect(tokenCalls(fetchMock)).toHaveLength(1);
+  });
+
   it('does not overwrite tokens stored by another sign-in during a refresh', async () => {
     const provider = buildProvider('LOCAL_STORAGE');
     seedTokens(provider, jwtExpiringIn(60));
