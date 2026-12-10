@@ -501,12 +501,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
           },
         };
       }
-      if (
-        res.status >= 400 &&
-        res.status < 500 &&
-        res.status !== 408 &&
-        res.status !== 429
-      ) {
+      if ([400, 401, 403].includes(res.status)) {
         return { kind: 'refused', error: failure };
       }
       return {
