@@ -774,6 +774,7 @@ test.describe('a new line in a table cell', () => {
         await page.keyboard.press('ArrowLeft');
         await page.keyboard.press('ArrowRight');
         await page.keyboard.press(key);
+        await expect(text).toBeInViewport();
         await page.keyboard.type('(incl. GST)');
         await saveButton(page).click();
         await expect(status(page)).toHaveText('Saved');

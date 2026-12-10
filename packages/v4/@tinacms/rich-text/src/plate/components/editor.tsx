@@ -8,6 +8,21 @@ import type { VariantProps } from 'class-variance-authority';
 import { cn } from '@tinacms/ui/lib/utils';
 import { PlateContainer, PlateContent } from '@udecode/plate/react';
 import { cva } from 'class-variance-authority';
+import scrollIntoView from 'scroll-into-view-if-needed';
+
+const scrollCaretIntoView: NonNullable<
+  PlateContentProps['scrollSelectionIntoView']
+> = (editor, domRange) => {
+  if (editor.selection && !editor.api.isCollapsed()) return;
+  const leaf = domRange.startContainer.parentElement;
+  if (!leaf) return;
+  const caret = domRange.getBoundingClientRect();
+  const hasBox =
+    caret.width !== 0 || caret.height !== 0 || caret.x !== 0 || caret.y !== 0;
+  if (hasBox) leaf.getBoundingClientRect = () => caret;
+  scrollIntoView(leaf, { scrollMode: 'if-needed' });
+  if (hasBox) Reflect.deleteProperty(leaf, 'getBoundingClientRect');
+};
 
 const editorContainerVariants = cva(
   'relative w-full cursor-text caret-primary select-text selection:bg-brand/25 focus-visible:outline-none [&_.slate-selection-area]:z-50 [&_.slate-selection-area]:border [&_.slate-selection-area]:border-brand/25 [&_.slate-selection-area]:bg-brand/15',
@@ -106,6 +121,7 @@ export const Editor = React.forwardRef<HTMLDivElement, EditorProps>(
         )}
         disabled={disabled}
         disableDefaultStyles
+        scrollSelectionIntoView={scrollCaretIntoView}
         {...props}
       />
     );

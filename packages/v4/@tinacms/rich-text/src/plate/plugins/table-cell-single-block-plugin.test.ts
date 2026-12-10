@@ -60,6 +60,29 @@ describe('a table cell never holds more than the one block the serializer writes
     }
   );
 
+  it('a soft break (Shift+Enter) after inline code puts the new line outside the code', () => {
+    const editor = editorInCell({
+      leaves: [
+        { text: 'a', code: true },
+        { text: 'b', bold: true },
+      ],
+      offset: 1,
+    });
+    editor.tf.insertSoftBreak();
+    editor.tf.insertText('X');
+
+    expect(cellBlocks(editor)).toMatchObject([
+      {
+        type: 'p',
+        children: [
+          { text: 'a', code: true },
+          { text: '\nX' },
+          { text: 'b', bold: true },
+        ],
+      },
+    ]);
+  });
+
   it('Enter at the start of a cell keeps the caret before the text', () => {
     const editor = editorInCell({ offset: 0 });
     editor.tf.insertBreak();
