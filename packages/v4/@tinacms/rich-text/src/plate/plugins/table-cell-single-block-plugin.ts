@@ -10,8 +10,8 @@ const CELL_TYPES: readonly string[] = [
 ];
 
 export const TableCellSingleBlockPlugin = createSlatePlugin({
-  key: 'TABLE_CELL_SINGLE_BLOCK',
-}).overrideEditor(({ editor, tf: { normalizeNode } }) => {
+  key: 'tableCellSingleBlock',
+}).overrideEditor(({ editor, tf: { insertBreak, normalizeNode } }) => {
   const isTextBlock = (node: unknown): node is TElement =>
     ElementApi.isElement(node) &&
     !editor.api.isVoid(node) &&
@@ -19,6 +19,14 @@ export const TableCellSingleBlockPlugin = createSlatePlugin({
 
   return {
     transforms: {
+      insertBreak() {
+        if (!editor.api.some({ match: { type: CELL_TYPES } })) {
+          return insertBreak();
+        }
+        if (editor.api.isExpanded()) editor.tf.delete();
+        editor.tf.insertNodes({ text: '\n' }, { select: true });
+      },
+
       normalizeNode(entry) {
         const [node, path] = entry;
         if (!ElementApi.isElement(node) || !CELL_TYPES.includes(node.type)) {
@@ -40,7 +48,10 @@ export const TableCellSingleBlockPlugin = createSlatePlugin({
         }
 
         editor.tf.withoutNormalizing(() => {
-          editor.tf.insertText('\n', { at: editor.api.end([...path, 0]) });
+          editor.tf.insertNodes(
+            { text: '\n' },
+            { at: [...path, 0, first.children.length] }
+          );
           editor.tf.mergeNodes({ at: [...path, 1] });
         });
       },
