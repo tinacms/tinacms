@@ -1,4 +1,11 @@
-import { type ReactNode, use, useEffect, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  use,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import type { DocumentEntry } from '../core/content/contract';
 import { fieldEqualityFor } from '../core/form/compare';
 import type { CollectionSchema, TinaDocument } from '../core/schema/types';
@@ -82,21 +89,14 @@ export function DocumentScope({
   }, [collection, path, runtime, isNew, holdsNewDocument]);
 
   const { save: saveDocument } = useSaveDocument();
-  const openDocument = (): {
-    collection: string;
-    path: string;
-    isNew: boolean;
-  } | null =>
-    collection && path ? { collection: collection.name, path, isNew } : null;
-  const saveRef = useRef({ target: openDocument(), saveDocument });
-  useEffect(() => {
-    saveRef.current = { target: openDocument(), saveDocument };
-  });
-  const save = useRef(async (value: TinaDocument) => {
-    const { target, saveDocument: latestSave } = saveRef.current;
-    if (!target) return;
-    return latestSave({ ...target, value });
-  }).current;
+  const collectionName = collection?.name;
+  const save = useCallback(
+    async (value: TinaDocument) => {
+      if (!(collectionName && path)) return;
+      return saveDocument({ collection: collectionName, path, isNew, value });
+    },
+    [collectionName, path, isNew, saveDocument]
+  );
 
   if (!(collection && path)) return children;
 
