@@ -139,23 +139,29 @@ function Connection({
   return <p>connected</p>;
 }
 
+const config = asResolvedConfig({
+  plugins: [stringFieldPlugin, referenceFieldPlugin, contentPlugin],
+  schema: { collections: [post, author, global] },
+});
+
 const setup = async (options: PreviewConnectionOptions = {}) => {
   const page = frame();
   const onOpen = vi.fn();
   const onNothingToEdit = vi.fn();
   const merged = { onOpen, onNothingToEdit, ...options };
   const view = render(
-    <TinaProvider
-      config={asResolvedConfig({
-        plugins: [stringFieldPlugin, referenceFieldPlugin, contentPlugin],
-        schema: { collections: [post, author, global] },
-      })}
-    >
+    <TinaProvider config={config}>
       <Connection iframeRef={page.ref} options={merged} />
     </TinaProvider>
   );
   await screen.findByText('connected');
-  return { page, onOpen, onNothingToEdit, view, merged };
+  const rerender = (next: PreviewConnectionOptions) =>
+    view.rerender(
+      <TinaProvider config={config}>
+        <Connection iframeRef={page.ref} options={{ ...merged, ...next }} />
+      </TinaProvider>
+    );
+  return { page, onOpen, onNothingToEdit, view, merged, rerender };
 };
 
 const URL_A = 'http://site.test/a';
@@ -312,6 +318,118 @@ describe('following the page', () => {
     fromPage(readyMessage([{ path: A }], URL_A), page.window);
     fromPage(readyMessage([{ path: B }], URL_B), page.window);
     fromPage(activateMessage('title', B), page.window);
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+});
+
+describe('following the page while a read is pending', () => {
+  const holdRead = () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    get.mockImplementationOnce(async (_collection: string, path: string) => {
+      await gate;
+      return documents[path] ? { path, document: documents[path] } : null;
+    });
+    return () =>
+      act(async () => {
+        release();
+      });
+  };
+
+  const startOn = async () => {
+    register(AUTHOR);
+    register(B);
+    register(NAV);
+    const connection = await setup({ open: AUTHOR_REF });
+    fromPage(
+      readyMessage([{ path: AUTHOR }], 'http://site.test/jane'),
+      connection.page.window
+    );
+    return connection;
+  };
+
+  it('keeps the form on the page the preview opened last when an earlier read resolves later', async () => {
+    const releaseA = holdRead();
+    const { page, onOpen } = await startOn();
+    fromPage(readyMessage([{ path: A }], URL_A), page.window);
+    fromPage(readyMessage([{ path: B }], URL_B), page.window);
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith(
+      { collection: 'post', path: B },
+      null
+    );
+    await releaseA();
+    expect(onOpen).toHaveBeenCalledOnce();
+  });
+
+  it('lets a click made while a follow read is pending win', async () => {
+    const releaseA = holdRead();
+    const { page, onOpen } = await startOn();
+    fromPage(
+      readyMessage([{ path: NAV, shared: true }, { path: A }], URL_A),
+      page.window
+    );
+    fromPage(activateMessage('siteName', NAV), page.window);
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith(
+      { collection: 'global', path: NAV },
+      { from: AUTHOR_REF }
+    );
+    await releaseA();
+    expect(onOpen).toHaveBeenCalledOnce();
+  });
+
+  it('stays on the open document when the preview returns to it before an earlier read resolves', async () => {
+    const releaseA = holdRead();
+    const { page, onOpen } = await startOn();
+    fromPage(readyMessage([{ path: A }], URL_A), page.window);
+    fromPage(
+      readyMessage([{ path: AUTHOR }], 'http://site.test/jane'),
+      page.window
+    );
+    await releaseA();
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['no declaration', undefined],
+    ['an empty declaration', []],
+  ])(
+    'leaves the form when the preview moves to a page with %s before an earlier read resolves',
+    async (_name, declared) => {
+      const releaseA = holdRead();
+      const { page, onOpen } = await startOn();
+      fromPage(readyMessage([{ path: A }], URL_A), page.window);
+      fromPage(readyMessage(declared, URL_B), page.window);
+      await releaseA();
+      expect(onOpen).not.toHaveBeenCalled();
+    }
+  );
+
+  it('leaves the form when the preview hides before an earlier read resolves', async () => {
+    const releaseA = holdRead();
+    const { page, onOpen, rerender } = await startOn();
+    fromPage(readyMessage([{ path: A }], URL_A), page.window);
+    rerender({ showsPreview: false });
+    await releaseA();
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it('stays on Nothing to edit when an earlier read resolves after it', async () => {
+    const releaseA = holdRead();
+    const { page, onOpen, onNothingToEdit } = await startOn();
+    vi.useFakeTimers();
+    try {
+      fromPage(readyMessage([{ path: A }], URL_A), page.window);
+      fromPage(readyMessage([{ path: NAV, shared: true }], URL_B), page.window);
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(onNothingToEdit).toHaveBeenCalledOnce();
+    await releaseA();
     expect(onOpen).not.toHaveBeenCalled();
   });
 });
