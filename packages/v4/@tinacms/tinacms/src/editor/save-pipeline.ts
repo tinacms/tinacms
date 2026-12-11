@@ -183,7 +183,8 @@ export const currentToastScope = (): ToastScope => {
  */
 export function retryAfterSave(
   formId: FormId,
-  shownUnder: ToastScope
+  shownUnder: ToastScope,
+  toNewBranch = false
 ): Promise<void> | undefined {
   const now = currentToastScope();
   if (now.user !== shownUnder.user || now.branch !== shownUnder.branch) {
@@ -210,7 +211,7 @@ export function retryAfterSave(
       if (superseded()) throw new StaleSaveError();
       keptAfterSave.delete(key);
     },
-    false,
+    toNewBranch,
     {
       saved: () => settleRetry(formId, found),
       // A newer save that failed before its write keeps its words.
@@ -526,9 +527,12 @@ export function saveDocument(
       if (adopted) report(adopted);
       if (adopted?.rewritten) bindings()?.reseedFields();
       useFormStore.getState().clearFailedResult(formId);
-      afterWrite?.();
-      // The save's own branch switch does not make it stale.
-      ticket.branch = useFormStore.getState().branchEpoch;
+      try {
+        afterWrite?.();
+      } finally {
+        // The save's own branch switch does not make it stale, nor a throw after it.
+        ticket.branch = useFormStore.getState().branchEpoch;
+      }
       // A write that landed replaces the step kept for this branch. A save that
       // stopped before its write leaves it.
       keptAfterSave.delete(keptHere(formId));

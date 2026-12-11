@@ -15,7 +15,6 @@ import {
   branchNameError,
   branchNameFromPath,
   freeName,
-  takenBy,
 } from '@tinacms/ui/lib/branch-name';
 import {
   type ReactNode,
@@ -32,6 +31,7 @@ import {
   FieldLockContext,
   type FormScope,
   FormScopeContext,
+  TinaRuntimeContext,
 } from '../editor/context';
 import { Field, FieldNode } from '../editor/field';
 import {
@@ -61,7 +61,7 @@ import {
   useFieldRegistry,
   useFormCheck,
   useFormId,
-  useFormSaveWith,
+  useFormSave,
   useOptionalContentSlice,
   useStaleDraft,
 } from '../editor/hooks';
@@ -74,11 +74,22 @@ import {
   useFormValues,
   useHasNewDocument,
   useIsFormDirty,
+  useSaveOrSaveAllRunning,
   type FormStore,
   type ScopeTicket,
   isStaleTicket,
   takeScopeTicket,
 } from '../form/form-store';
+import {
+  startBranchSave,
+  canStartBranchSave,
+  cardShows,
+  closeDiscardedBranchSave,
+  takeReopen,
+  takeSaveAgain,
+  useBranchSaveStore,
+} from './branch-save';
+import { useCardTop } from './use-card-top';
 import { isConflictError, useTakeSavedVersion } from '../editor/save-conflict';
 import type { TinaDocument } from '../core/schema/types';
 import type { StoredDraft } from '../form/drafts';
@@ -304,7 +315,8 @@ function SaveButton() {
   const formId = useFormId();
   const dirty = useIsFormDirty(formId);
   const values = useFormValues(formId);
-  const saveWith = useFormSaveWith();
+  const save = useFormSave();
+  const runtime = use(TinaRuntimeContext);
   const check = useFormCheck();
   const content = useOptionalContentSlice();
   const narrow = useTier() !== 'desktop';
@@ -320,24 +332,20 @@ function SaveButton() {
   const saveAllRunning = useFormStore(
     (state) => state.saveAll.running !== null
   );
+  const anySaveRunning = useSaveOrSaveAllRunning();
+  const heldByCard = useBranchSaveStore(
+    (state) => state.record?.formId === formId
+  );
   const setPending = (next: boolean) =>
     useFormStore.getState().setSavePending(formId, next);
   const takeSavedVersion = useTakeSavedVersion();
   const [dialog, setDialog] = useState<DialogState | null>(null);
+  // What the dialog shows, kept while it fades out.
+  const [shownDialog, setShownDialog] = useState<DialogState | null>(null);
   const [name, setName] = useState('');
   const [revealed, setRevealed] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [confirmError, setConfirmError] = useState<string>();
   const [reread, setReread] = useState<readonly string[]>([]);
   const saveButton = useRef<HTMLButtonElement>(null);
-  // A failed protected save to a new branch. Retry sends it again while the
-  // form's save phase is still the failure it recorded (ADR-018 §2).
-  const remembered = useRef<{
-    request: NewBranchRequest;
-    failure: FormStore['saves'][FormId];
-  } | null>(null);
-  // Set while the deleted dialog saves: the phase leaves branch-gone, but the toast stays.
-  const keepGoneToast = useRef(false);
   const failedToastId = `save-failed:${formId}`;
   const branchName = view?.name;
   const isProtected =
@@ -353,8 +361,8 @@ function SaveButton() {
     dialog?.reason === 'deleted'
       ? listed.filter((entry) => entry !== dialog.branch)
       : listed;
-  const nameError =
-    confirmError ?? branchNameError(name.trim(), taken, revealed);
+  const nameError = branchNameError(name.trim(), taken, revealed);
+  const [closingError, setClosingError] = useState<typeof nameError>();
   useToastOwner(failedToastId, true);
   const currentBranch = useRef(branchName);
   useEffect(() => {
@@ -414,8 +422,8 @@ function SaveButton() {
           : freeName(branchNameFromPath(scope?.path ?? ''), listed);
     setName(defaultName);
     setRevealed(false);
-    setConfirmError(undefined);
     setDialog({ reason, branch, defaultName });
+    setShownDialog({ reason, branch, defaultName });
   };
 
   const savePhase = useFormStore((state) => state.saves[formId]);
@@ -425,7 +433,7 @@ function SaveButton() {
   }, [newer, dirty, formId]);
   const showNewer = newer && dirty;
   useEffect(() => {
-    if (!showNewer) return;
+    if (!showNewer || heldByCard) return;
     newerToast.current = toast({
       id: `saved-newer:${formId}#${++newerShows}`,
       tone: 'neutral',
@@ -446,22 +454,13 @@ function SaveButton() {
       if (newerToast.current !== null) toast.dismiss(newerToast.current);
       newerToast.current = null;
     };
-  }, [showNewer, formId, narrow]);
-  // Discard and a branch switch clear the failure. The toast that named it goes
-  // too, and Retry no longer sends the remembered request.
+  }, [showNewer, heldByCard, formId, narrow]);
+  // Discard and a branch switch clear the failure, and the toast that named it goes too.
   useEffect(() => {
-    const live = useFormStore.getState().saves[formId];
-    if (remembered.current && live !== remembered.current.failure) {
-      remembered.current = null;
-    }
-    if (
-      !isBranchGone(savePhase) &&
-      !keepGoneToast.current &&
-      goneToasts.delete(failedToastId)
-    ) {
+    if (!isBranchGone(savePhase) && goneToasts.delete(failedToastId)) {
       closeFailureToast();
     }
-  }, [savePhase, formId, failedToastId]);
+  }, [savePhase, failedToastId]);
 
   // Closing the failure toast marks every kept step of this document as not
   // shown, so a branch round trip shows it again.
@@ -573,6 +572,7 @@ function SaveButton() {
     const due = () => {
       const live = useFormStore.getState();
       return (
+        !cardShows(formId, branchName) &&
         hasKeptAfterSave(formId) &&
         !keptAfterSaveOffered(formId) &&
         live.savePending[formId] !== true &&
@@ -644,7 +644,7 @@ function SaveButton() {
         .finally(release);
       return;
     }
-    saveWith({ ticket })
+    save()
       .then(() => closeFailureToast())
       .catch(async (cause) => {
         if (cause instanceof StaleSaveError) return;
@@ -661,122 +661,47 @@ function SaveButton() {
       .finally(release);
   };
 
-  // An `AfterSaveHookError` means the branch exists and the editor is on it.
-  const sendToNewBranch = async (
+  const startOnNewBranch = (
     request: NewBranchRequest,
-    ticket: ScopeTicket = takeScopeTicket()
+    route: DialogState['reason']
   ) => {
-    const action = view?.saveToNewBranch;
-    if (!action || !scope) return;
-    await saveWith({
-      ticket,
-      toNewBranch: true,
-      write: (value) =>
-        action({
-          ...request,
-          collection: scope.collection.name,
-          path: scope.path,
-          value,
-        }),
-      afterWrite: () => {
-        remembered.current = null;
-        // The form, its running save and its drafts move first, so the
-        // switch does not reset them (`setBranch` ignores the same branch).
-        useFormStore.getState().setBranch(request.name, [formId]);
-        view.switchTo(request.name);
+    if (!runtime || !scope || !view?.saveToNewBranch) return;
+    if (!canStartBranchSave()) return;
+    setClosingError(undefined);
+    setDialog(null);
+    goneToasts.delete(failedToastId);
+    closeFailureToast();
+    holdFocusForSave(formId);
+    setKeepFocusable(true);
+    void startBranchSave(
+      runtime,
+      {
+        ...request,
+        route,
+        formId,
+        path: scope.path,
+        collection: scope.collection.name,
+        document: documentTitle(values, scope.path),
       },
-    });
-  };
-
-  const saveToProtected = (request: NewBranchRequest) => {
-    const ticket = takeScopeTicket();
-    const release = holdPending(ticket);
-    sendToNewBranch(request, ticket)
-      .then(() => closeFailureToast())
-      .catch(async (cause) => {
-        if (cause instanceof StaleSaveError) return;
-        if (isBlockingFailure(cause) && summary.block()) {
-          closeFailureToast();
-          return;
-        }
-        if (await settleConflict(cause, ticket)) return;
-        if (!(cause instanceof AfterSaveHookError)) {
-          remembered.current = {
-            request,
-            failure: useFormStore.getState().saves[formId],
-          };
-        }
-        showFailure(cause, true, 0, ticket);
-      })
-      .finally(release);
-  };
-
-  const saveFromDeleted = (request: NewBranchRequest) => {
-    const previous = useFormStore.getState().saves[formId];
-    setSaving(true);
-    keepGoneToast.current = true;
-    const done = () => {
-      keepGoneToast.current = false;
-      setSaving(false);
-    };
-    sendToNewBranch(request).then(
-      () => {
-        done();
-        setDialog(null);
-        goneToasts.delete(failedToastId);
-        closeFailureToast();
-      },
-      (cause) => {
-        done();
-        if (cause instanceof StaleSaveError) return;
-        if (cause instanceof AfterSaveHookError) {
-          setDialog(null);
-          showFailure(cause);
-          return;
-        }
-        useFormStore.getState().restoreSavePhase(formId, previous);
-        if (isBlockingFailure(cause)) {
-          setDialog(null);
-          if (!summary.block()) showFailure(cause);
-          return;
-        }
-        console.error('[tinacms] Could not make the branch:', cause);
-        setConfirmError('Couldn’t make the branch. Try again.');
-      }
+      takeSavedVersion
     );
   };
 
+  // Resolves false when the press starts nothing.
   const run = useEffectEvent((): boolean => {
     const live = useFormStore.getState();
     const running =
       live.savePending[formId] === true ||
       live.saves[formId]?.phase === 'saving';
-    if (dialog || running || newBranchElsewhere || live.saveAll.running) {
+    if (
+      dialog ||
+      running ||
+      newBranchElsewhere ||
+      live.saveAll.running ||
+      useBranchSaveStore.getState().record?.state === 'running'
+    ) {
       return false;
     }
-    if (remembered.current && view?.saveToNewBranch) {
-      const { request, failure } = remembered.current;
-      const startedOn = branchName;
-      const ticket = takeScopeTicket();
-      const release = holdPending(ticket);
-      readBranchNames().then((names) => {
-        const stale =
-          isStaleTicket(ticket) ||
-          remembered.current?.request !== request ||
-          useFormStore.getState().saves[formId] !== failure ||
-          currentBranch.current !== startedOn;
-        if (stale) {
-          release();
-        } else if (names && takenBy(request.name, names) !== undefined) {
-          release();
-          setReread(names);
-          closeFailureToast();
-          openDialog('protected', startedOn ?? '', request.name);
-        } else saveToProtected(request);
-      });
-      return true;
-    }
-    remembered.current = null;
     if (isBranchGone(useFormStore.getState().saves[formId])) {
       const ticket = takeScopeTicket();
       const release = holdPending(ticket);
@@ -856,6 +781,20 @@ function SaveButton() {
     if (blocked && !inFlight) summary.resolve();
     else run();
   });
+  const takeRequests = useEffectEvent(() => {
+    const reopen = takeReopen(formId);
+    if (reopen) {
+      setReread(reopen.names);
+      openDialog(reopen.route, reopen.branch, reopen.name);
+    }
+    if (takeSaveAgain(formId)) saveAgain();
+  });
+  const requests = useBranchSaveStore(
+    (state) => state.reopen?.formId === formId || state.saveAgain === formId
+  );
+  useEffect(() => {
+    if (requests) takeRequests();
+  }, [requests]);
   useEffect(() => {
     const gate = { press: () => press(), again: () => saveAgain() };
     saveGates.delete(formId);
@@ -871,13 +810,10 @@ function SaveButton() {
     setRevealed(true);
     if (!view?.saveToNewBranch || branchNameError(chosen, taken, true)) return;
     if (dialog.reason === 'protected') {
-      setDialog(null);
-      saveToProtected({ name: chosen, from: dialog.branch });
-      holdFocusForSave(formId);
-      setKeepFocusable(true);
+      startOnNewBranch({ name: chosen, from: dialog.branch }, 'protected');
       return;
     }
-    saveFromDeleted({ name: chosen, from: undefined });
+    startOnNewBranch({ name: chosen, from: undefined }, 'deleted');
   };
 
   return (
@@ -917,21 +853,19 @@ function SaveButton() {
         open={dialog !== null}
         onOpenChange={(open) => {
           if (open) return;
+          setClosingError(nameError);
           setDialog(null);
-          remembered.current = null;
         }}
-        reason={dialog?.reason}
-        branch={dialog?.branch ?? ''}
+        reason={shownDialog?.reason}
+        branch={shownDialog?.branch ?? ''}
         document={documentTitle(values, scope?.path ?? '')}
         name={name}
         onNameChange={(next) => {
           setName(next);
           setRevealed(true);
-          setConfirmError(undefined);
         }}
-        error={nameError}
-        saving={saving}
-        canSave={view?.saveToNewBranch !== undefined}
+        error={dialog ? nameError : closingError}
+        canSave={view?.saveToNewBranch !== undefined && !anySaveRunning}
         onSave={confirm}
         returnFocusTo={saveButton}
       />
@@ -1026,6 +960,7 @@ function FormBar() {
         onConfirm={() => {
           if (discardLockOf(useFormStore.getState(), formId)) return;
           dismissSaveFailedToast(formId);
+          closeDiscardedBranchSave(formId);
           discard();
         }}
         returnFocusTo={menuButton}
@@ -1304,6 +1239,8 @@ function FormScroller({
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const remembered = useRef(0);
+  const branchCard = useBranchSaveStore((state) => state.record !== null);
+  const cardTop = useCardTop();
   useEffect(() => {
     const element = scroller.current;
     if (!element) return;
@@ -1329,6 +1266,9 @@ function FormScroller({
       data-form-part='fields'
       tabIndex={-1}
       className='min-h-0 flex-1 overflow-y-auto outline-none'
+      style={
+        branchCard && cardTop !== null ? { paddingBottom: cardTop } : undefined
+      }
       {...formRootProps(formId)}
     >
       {children}

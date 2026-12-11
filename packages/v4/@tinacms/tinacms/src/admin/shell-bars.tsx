@@ -25,6 +25,8 @@ import { useBranchEntries } from './use-branch-entries';
 import { useBranchView } from '../editor/branch';
 import { AccountMenu } from './account-menu';
 import { SaveAllControl } from './save-all';
+import { useBranchSaveStore } from './branch-save';
+import { ShellBranchSave, useBranchSaveShows } from './branch-save-card';
 import { shortStatusWords, statusWords } from './status-words';
 import { SearchControl } from './search';
 import { useOptionalContentSlice } from '../editor/hooks';
@@ -33,7 +35,7 @@ import { useOptionalContentSlice } from '../editor/hooks';
 const SAVE_PROGRESS_DELAY_MS = 1000;
 
 /** True once a save has run for longer than the delay. */
-export function useLongSave(): boolean {
+function useLongSave(): boolean {
   const saving = useSaveSummary().state === 'saving';
   const [long, setLong] = useState(false);
   useEffect(() => {
@@ -465,9 +467,12 @@ export function ShellStatusBar() {
     summary.state === 'idle' && summary.kept ? 'unsaved' : summary.state;
   const phone = useTier() === 'phone';
   const local = branch?.mode === 'local';
+  const newBranch = useBranchSaveStore((state) =>
+    state.record?.state === 'running' ? state.record.name : undefined
+  );
   const words = phone
-    ? shortStatusWords(summary, branch?.mode)
-    : statusWords(summary, branch?.mode);
+    ? shortStatusWords(summary, branch?.mode, newBranch)
+    : statusWords(summary, branch?.mode, newBranch);
   if (local) {
     return (
       <StatusBar local state={state}>
@@ -493,5 +498,7 @@ export function ShellStatusBar() {
 }
 
 export function ShellSaveProgress() {
-  return useLongSave() ? <SaveProgress /> : null;
+  const long = useLongSave();
+  if (useBranchSaveShows()) return <ShellBranchSave />;
+  return long ? <SaveProgress /> : null;
 }
