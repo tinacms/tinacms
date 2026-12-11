@@ -17,6 +17,7 @@ import React, { useEffect, useState } from 'react';
 import { TinaAdminApi } from '../admin/api';
 import {
   Client,
+  isSessionCheckUnavailable,
   LocalSearchClient,
   TinaCloudAuthProvider,
   TinaCMSSearchClient,
@@ -57,6 +58,15 @@ export interface TinaCloudAuthWallProps {
 const SESSION_EXPIRED_MESSAGE =
   'Your session has ended. Please sign in again to continue editing.';
 
+const sessionCheckError = (e: unknown) =>
+  isSessionCheckUnavailable(e)
+    ? {
+        title: 'Connection Error:',
+        message: 'TinaCloud could not check your session. Please try again.',
+        retryable: true,
+      }
+    : { title: 'Unexpected Error:', message: `${e}` };
+
 const AuthWallInner = ({
   children,
   cms,
@@ -82,8 +92,9 @@ const AuthWallInner = ({
 
   const [activeModal, setActiveModal] = useState<ModalNames>(null);
   const [errorMessage, setErrorMessage] = useState<
-    { title: string; message: string } | undefined
+    { title: string; message: string; retryable?: boolean } | undefined
   >();
+  const [sessionCheck, setSessionCheck] = useState(0);
   const [showChildren, setShowChildren] = useState<boolean>(false);
   const [authProps, setAuthProps] = useState<{
     username: string;
@@ -125,6 +136,10 @@ const AuthWallInner = ({
               if (!mounted) return;
               if (isAuthorized) {
                 const user = await client.authProvider.getUser();
+                if (!user) {
+                  setActiveModal('authenticate');
+                  return;
+                }
                 client.user = user;
                 if (user.passwordChangeRequired) {
                   window.location.hash = '#/screens/change_password';
@@ -142,7 +157,7 @@ const AuthWallInner = ({
             .catch((e) => {
               if (!mounted) return;
               console.error(e);
-              setErrorMessage({ title: 'Unexpected Error:', message: `${e}` });
+              setErrorMessage(sessionCheckError(e));
               setActiveModal('error');
             });
         } else {
@@ -155,19 +170,46 @@ const AuthWallInner = ({
       .catch((e) => {
         if (!mounted) return;
         console.error(e);
-        setErrorMessage({ title: 'Unexpected Error:', message: `${e}` });
+        setErrorMessage(sessionCheckError(e));
         setActiveModal('error');
       });
     return () => {
       mounted = false;
     };
-  }, [authenticated]);
+  }, [authenticated, sessionCheck]);
 
   const onAuthenticated = async () => {
     setAuthenticated(true);
     setSessionExpired(false);
     setActiveModal(null);
     cms.events.dispatch({ type: 'cms:login' });
+  };
+
+  const signInAgain = async () => {
+    try {
+      setActiveModal(null);
+      setErrorMessage(undefined);
+      const { authProvider } = client;
+      await authProvider.logout();
+      if (typeof client?.onLogout === 'function') {
+        await client.onLogout();
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+      window.location.href = new URL(window.location.href).pathname;
+    } catch (e) {
+      console.error(e);
+      setActiveModal('error');
+      setErrorMessage({
+        title: 'Unexpected Error:',
+        message: `${e}`,
+      });
+    }
+  };
+
+  const retrySessionCheck = async () => {
+    setActiveModal(null);
+    setErrorMessage(undefined);
+    setSessionCheck((n) => n + 1);
   };
 
   const otherModalActions = getModalActions
@@ -322,33 +364,22 @@ const AuthWallInner = ({
           message={errorMessage.title}
           error={errorMessage.message}
           close={close}
-          actions={[
-            ...otherModalActions,
-            {
-              name: 'Retry',
-              action: async () => {
-                try {
-                  setActiveModal(null);
-                  setErrorMessage(undefined);
-                  const { authProvider } = client;
-                  await authProvider.logout();
-                  if (typeof client?.onLogout === 'function') {
-                    await client.onLogout();
-                    await new Promise((resolve) => setTimeout(resolve, 500));
-                  }
-                  window.location.href = new URL(window.location.href).pathname;
-                } catch (e) {
-                  console.error(e);
-                  setActiveModal('error');
-                  setErrorMessage({
-                    title: 'Unexpected Error:',
-                    message: `${e}`,
-                  });
-                }
-              },
-              primary: true,
-            },
-          ]}
+          actions={
+            errorMessage.retryable
+              ? [
+                  ...otherModalActions,
+                  {
+                    name: 'Sign in again',
+                    action: signInAgain,
+                    primary: false,
+                  },
+                  { name: 'Retry', action: retrySessionCheck, primary: true },
+                ]
+              : [
+                  ...otherModalActions,
+                  { name: 'Retry', action: signInAgain, primary: true },
+                ]
+          }
         />
       )}
       {showChildren
