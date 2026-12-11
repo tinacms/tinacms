@@ -808,7 +808,8 @@ function AdminShell({
     mainRoute.navigator === true &&
     collection !== undefined;
   const showOverlay = overlay && !isMediaRoute;
-  const documentFailed = openPath !== undefined && openDocumentError !== null;
+  const documentFailed =
+    openPath !== undefined && openDocumentError !== null && openEntry === null;
   const showsPreviewRoute =
     !activeScreen &&
     !homeSegments &&
@@ -1215,7 +1216,7 @@ function AdminShell({
               <MissingPanel title='Document not found' onClose={goHome}>
                 No document named “{openPath}”.
               </MissingPanel>
-            ) : openPath !== undefined && openDocumentError !== null ? (
+            ) : documentFailed && openDocumentError !== null ? (
               <MissingPanel title='Cannot open document' onClose={goHome}>
                 <span role='alert'>
                   Cannot read “{openPath}”. {openDocumentError.message}
