@@ -2,6 +2,8 @@
 
 */
 
+import { describe, expect, it } from 'vitest';
+
 import { parseURL, TINA_HOST } from './parseURL';
 const MOCK_HOST_PROD = `https://${TINA_HOST}`;
 const MOCK_HOST_LOCAL = `https://localhost:4001`;

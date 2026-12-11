@@ -2,6 +2,8 @@
 
 */
 
+import { describe, expect, it } from 'vitest';
+
 import { hasDuplicates, findDuplicates } from './hasDuplicates';
 
 describe('hasDuplicates', () => {
