@@ -733,6 +733,64 @@ test.describe('the table fills the field and keeps Add a column outside its scro
   });
 });
 
+test.describe('a new line in a table cell', () => {
+  test.describe.configure({ mode: 'serial' });
+
+  const SECOND_POST = path.join(CONTENT_DIR, 'second-post.mdx');
+  const CASES = [
+    {
+      name: 'plain text',
+      cell: 'test 1',
+      caret: '[data-slate-string]',
+      saved: '| test 1&#xA;(incl. GST) |',
+    },
+    {
+      name: 'inline code before bold',
+      cell: 'test 1 `Price`**bold**',
+      caret: 'code [data-slate-string]',
+      saved: '| test 1 `Price`&#xA;(incl. GST)**bold** |',
+    },
+  ];
+
+  for (const key of ['Enter', 'Shift+Enter']) {
+    for (const { name, cell, caret, saved } of CASES) {
+      test(`${key} after ${name}, then save and reload, keeps every typed character`, async ({
+        page,
+      }) => {
+        const original = snapshot.get(SECOND_POST) ?? '';
+        await fs.writeFile(
+          SECOND_POST,
+          original.replace('| test 1 |', `| ${cell} |`)
+        );
+        await openDocument(page, 'second-post.mdx');
+        const text = body(page)
+          .locator('td', { hasText: 'test 1' })
+          .locator(caret)
+          .first();
+        await text.scrollIntoViewIfNeeded();
+        const box = await text.boundingBox();
+        if (!box) throw new Error('not drawn');
+        await page.mouse.click(box.x + box.width - 1, box.y + box.height / 2);
+        await page.keyboard.press('ArrowLeft');
+        await page.keyboard.press('ArrowRight');
+        await page.keyboard.press(key);
+        await expect(text).toBeInViewport();
+        await page.keyboard.type('(incl. GST)');
+        await saveButton(page).click();
+        await expect(status(page)).toHaveText('Saved');
+
+        await page.reload();
+        await expect(
+          body(page).locator('td', { hasText: 'test 1' })
+        ).toContainText('(incl. GST)');
+        await expect(fs.readFile(SECOND_POST, 'utf8')).resolves.toContain(
+          saved
+        );
+      });
+    }
+  }
+});
+
 test('the Link tool shows its tooltip with the Ctrl K keycap, like the other in-line tools', async ({
   page,
 }) => {

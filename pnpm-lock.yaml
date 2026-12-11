@@ -570,6 +570,9 @@ catalogs:
     remark-mdx:
       specifier: 2.3.0
       version: 2.3.0
+    scroll-into-view-if-needed:
+      specifier: ^3.1.0
+      version: 3.1.0
     search-index:
       specifier: 4.0.0
       version: 4.0.0
@@ -2808,6 +2811,9 @@ importers:
       mermaid:
         specifier: 'catalog:'
         version: 11.16.1
+      scroll-into-view-if-needed:
+        specifier: 'catalog:'
+        version: 3.1.0
     devDependencies:
       '@testing-library/dom':
         specifier: 'catalog:'

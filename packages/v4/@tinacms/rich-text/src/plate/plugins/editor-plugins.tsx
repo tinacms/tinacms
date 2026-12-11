@@ -62,6 +62,7 @@ import {
   createMdxInlinePlugin,
 } from './create-mdx-plugins';
 import { TextColorPlugin } from './text-color-plugin';
+import { TableCellSingleBlockPlugin } from './table-cell-single-block-plugin';
 import { FloatingToolbarPlugin } from './ui/floating-toolbar-plugin';
 
 export const HANDLES_MDX = [
@@ -176,6 +177,7 @@ export const createEditorPlugins = ({
   TablePlugin,
   SlashPlugin,
   TrailingBlockPlugin,
+  TableCellSingleBlockPlugin,
   createBreakPlugin,
   FloatingToolbarPlugin,
 
