@@ -17,8 +17,7 @@ import React, { useEffect, useState } from 'react';
 import { TinaAdminApi } from '../admin/api';
 import {
   Client,
-  isFetchFailedError,
-  isTokenRefreshUnavailableError,
+  isSessionCheckUnavailable,
   LocalSearchClient,
   TinaCloudAuthProvider,
   TinaCMSSearchClient,
@@ -58,10 +57,6 @@ export interface TinaCloudAuthWallProps {
 
 const SESSION_EXPIRED_MESSAGE =
   'Your session has ended. Please sign in again to continue editing.';
-
-// the session check got no answer: the session may still be fine
-const isSessionCheckUnavailable = (e: unknown) =>
-  isFetchFailedError(e) || isTokenRefreshUnavailableError(e);
 
 const sessionCheckError = (e: unknown) =>
   isSessionCheckUnavailable(e)
