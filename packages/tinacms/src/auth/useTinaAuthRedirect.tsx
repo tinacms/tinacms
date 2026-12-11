@@ -1,5 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AUTH_TOKEN_KEY, PKCE_STORAGE_KEY } from './authenticate';
+import {
+  canBindTokens,
+  createProof,
+  discardSigningKey,
+  isBoundToken,
+  newSessionId,
+  newSigningKey,
+  restoreKeyRecord,
+  storeKeyPair,
+  tokenEndpoint,
+  withSessionLock,
+} from './boundKey';
 
 export interface AuthRedirectParams {
   code: string | null;
@@ -34,9 +46,17 @@ const failureMessage = (err: unknown): string => {
   return LOGIN_FAILED_MESSAGE;
 };
 
+/**
+ * @param bindTokens sign in with a proof and store a bound refresh token.
+ * Only a provider that keeps its tokens in localStorage can read that entry
+ * (TinaCloudAuthProvider with tokenStorage 'LOCAL_STORAGE'), and only a
+ * browser with the Web Locks API binds; otherwise the plain tokens are stored
+ * as they always were.
+ */
 export const useTinaAuthRedirect = (
   params: AuthRedirectParams,
-  enabled = true
+  enabled = true,
+  bindTokens = false
 ): AuthRedirectStatus => {
   const { code, state, error } = params;
   const [result, setResult] = useState<AuthRedirectStatus>(() =>
@@ -44,6 +64,10 @@ export const useTinaAuthRedirect = (
       ? { status: 'pending' }
       : { status: 'idle' }
   );
+  // the code this hook instance has already sent: guards StrictMode's second
+  // run of the effect. A remount is not covered; only one exchange of a code
+  // can succeed, and each run stores only its own key.
+  const exchangedCode = useRef<string | null>(null);
 
   useEffect(() => {
     if (!enabled) {
@@ -64,6 +88,11 @@ export const useTinaAuthRedirect = (
     if (!code || !state) {
       return;
     }
+
+    if (exchangedCode.current === code) {
+      return;
+    }
+    exchangedCode.current = code;
 
     const pkceData = JSON.parse(
       localStorage.getItem(PKCE_STORAGE_KEY) || 'null'
@@ -92,15 +121,55 @@ export const useTinaAuthRedirect = (
       code_verifier,
     });
 
-    fetch(`${identity_api_url}/oauth/token`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: tokenParams.toString(),
-    })
-      .then(async (res) => {
-        const data = await res.json();
+    const tokenUrl = tokenEndpoint(`${identity_api_url}`);
+    let keyPair: CryptoKeyPair | null = null;
+
+    const exchange = async () => {
+      // always a new key; it replaces the project's key only once identity has
+      // bound a token to it
+      keyPair =
+        bindTokens && canBindTokens() ? await newSigningKey(client_id) : null;
+      let proofSent = false;
+      const post = async (withProof: boolean, nonce?: string) => {
+        const body = new URLSearchParams(tokenParams);
+        const proof =
+          withProof && keyPair && (await createProof(keyPair, tokenUrl, nonce));
+        if (proof) {
+          body.set('dpop', proof);
+          proofSent = true;
+        }
+        const res = await fetch(tokenUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          body: body.toString(),
+        });
+        return { res, data: await res.json(), proofSent: !!proof };
+      };
+      let answer = await post(true);
+      // identity has not redeemed the code when it asks for a nonce
+      if (
+        answer.proofSent &&
+        answer.res.status === 400 &&
+        answer.data?.error === 'use_dpop_nonce' &&
+        typeof answer.data.dpop_nonce === 'string'
+      ) {
+        answer = await post(true, answer.data.dpop_nonce);
+      }
+      // nor when it cannot accept the proof: sign in without one
+      if (
+        answer.proofSent &&
+        answer.res.status === 400 &&
+        answer.data?.message === 'invalid proof'
+      ) {
+        answer = await post(false);
+      }
+      return { ...answer, proofSent };
+    };
+
+    exchange()
+      .then(({ res, data, proofSent }) => {
         if (!res.ok) {
           throw new TokenExchangeError(
             data.message ||
@@ -112,16 +181,50 @@ export const useTinaAuthRedirect = (
         if (data.error) {
           throw new Error(data.error);
         }
-        return data;
+        return { data, proofSent };
       })
-      .then((data) => {
-        localStorage.setItem(
-          AUTH_TOKEN_KEY,
-          JSON.stringify({
-            access_token: data.access_token,
-            refresh_token: data.refresh_token,
-          })
-        );
+      .then(async ({ data, proofSent }) => {
+        const bound = bindTokens && isBoundToken(data.refresh_token);
+        const store = async () => {
+          // a bound token is useless without the key that signed for it: keep
+          // the key before the token, and keep neither if the key cannot be
+          const replaced =
+            bound && keyPair ? await storeKeyPair(client_id, keyPair) : null;
+          if (bound && !replaced) {
+            throw new Error('The signing key could not be stored');
+          }
+          try {
+            localStorage.setItem(
+              AUTH_TOKEN_KEY,
+              JSON.stringify(
+                bound
+                  ? {
+                      refresh_token: data.refresh_token,
+                      dpop_nonce:
+                        typeof data.dpop_nonce === 'string'
+                          ? data.dpop_nonce
+                          : undefined,
+                      sid: newSessionId(),
+                      client_id,
+                    }
+                  : {
+                      access_token: data.access_token,
+                      refresh_token: data.refresh_token,
+                      ...(proofSent ? { bind_checked_at: Date.now() } : {}),
+                    }
+              )
+            );
+          } catch (e) {
+            if (replaced && keyPair) {
+              await restoreKeyRecord(client_id, keyPair, replaced.previous);
+            }
+            throw e;
+          }
+        };
+        await withSessionLock(client_id, store, store);
+        if (!bound && keyPair) {
+          void discardSigningKey(client_id);
+        }
 
         localStorage.removeItem(PKCE_STORAGE_KEY);
         window.history.replaceState({}, '', window.location.pathname);
@@ -131,8 +234,11 @@ export const useTinaAuthRedirect = (
         console.error('Token exchange failed:', err);
         localStorage.removeItem(PKCE_STORAGE_KEY);
         fail(failureMessage(err));
+        if (keyPair) {
+          void discardSigningKey(client_id);
+        }
       });
-  }, [code, state, error, enabled]);
+  }, [code, state, error, enabled, bindTokens]);
 
   return result;
 };

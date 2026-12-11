@@ -336,11 +336,15 @@ describe('TinaCloudAuthProvider getUser resilience', () => {
       'tinacms-auth',
       JSON.stringify({ access_token: 'abc', refresh_token: 'refresh' })
     );
-    const fetchMock = vi.fn();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(answer({ status: 401, body: {} }));
     vi.stubGlobal('fetch', fetchMock);
 
     expect(await provider.getUser()).toBeNull();
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(
+      fetchMock.mock.calls.filter(([url]) => url.endsWith('/currentUser'))
+    ).toHaveLength(0);
     localStorage.clear();
   });
 

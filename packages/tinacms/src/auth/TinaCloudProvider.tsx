@@ -517,7 +517,12 @@ export const TinaCloudProvider = (
     state: urlParams.get('state'),
     error: urlParams.get('error'),
   };
-  const authRedirect = useTinaAuthRedirect(authRedirectParams, isTinaCloudAuth);
+  const authRedirect = useTinaAuthRedirect(
+    authRedirectParams,
+    isTinaCloudAuth,
+    client.authProvider instanceof TinaCloudAuthProvider &&
+      client.authProvider.bindsTokens
+  );
   const isAuthRedirect = authRedirect.status === 'pending';
   const authRedirectError =
     authRedirect.status === 'failed' ? authRedirect.message : undefined;
