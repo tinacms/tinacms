@@ -142,7 +142,13 @@ export const isFetchFailedError = (error: unknown): error is FetchFailedError =>
 export const isSessionCheckUnavailable = isSessionCheckUnavailableError;
 
 type RefreshAttempt =
-  | { kind: 'ok'; tokens: TokenObject; nonce?: string; proofSent?: boolean }
+  | {
+      kind: 'ok';
+      tokens: TokenObject;
+      nonce?: string;
+      proofSent?: boolean;
+      proofAnswered?: boolean;
+    }
   | { kind: 'refused'; error: Error }
   | { kind: 'transient'; error: unknown; retryAfterSeconds: number | null };
 
@@ -704,9 +710,13 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
           return transient('the proof could not be signed');
         }
         proofSent ||= !!proof;
+        const timeLeft = deadline - Date.now();
+        if (timeLeft < MIN_FOLLOW_UP_TIMEOUT_MS) {
+          return transient('no time was left in this attempt');
+        }
         const answer = await this.requestRefresh(
           sent.refresh_token,
-          Math.max(MIN_FOLLOW_UP_TIMEOUT_MS, deadline - Date.now()),
+          timeLeft,
           proof || null
         );
         if (
@@ -726,7 +736,9 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
           }
           return transient('the proof nonce was refused twice');
         }
-        return answer.kind === 'ok' ? { ...answer, proofSent } : answer;
+        return answer.kind === 'ok'
+          ? { ...answer, proofSent, proofAnswered: !!proof }
+          : answer;
       }
     };
 
@@ -825,7 +837,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
       if (storedChanged && !isBoundToken(stored.refresh_token)) {
         return stored;
       }
-      if (!bound && !plainKey && !storedChanged) {
+      if (!bound && !attempt.proofAnswered && !storedChanged) {
         throw new Error('Unable to refresh auth tokens', {
           cause: new Error('A bound token came back without a proof'),
         });
@@ -836,6 +848,8 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
         // as at sign-in: never store a bound token without its key
         if (!replaced) {
           this.keyStoreUnusable = true;
+          // identity keeps no record of the plain token: it works again for
+          // as long as the upstream session still accepts it
           return this.refreshWith(sent, null, rereadOnRefusal, onDegraded);
         }
         const now = this.readStoredToken?.();

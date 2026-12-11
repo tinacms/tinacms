@@ -2891,6 +2891,50 @@ describe('binding a plain session', () => {
     });
   });
 
+  it('ends the first attempt when a nonce challenge leaves no time for another request', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    onTestFinished(() => vi.useRealTimers());
+    storePlain(60);
+    const stored = readStorage();
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) =>
+            setTimeout(
+              () =>
+                resolve(
+                  answer({
+                    status: 400,
+                    body: { error: 'use_dpop_nonce', dpop_nonce: 'tcn1.fresh' },
+                  })
+                ),
+              10_900
+            )
+          )
+      )
+      .mockImplementation(
+        (_url: string, init: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            init.signal?.addEventListener('abort', () =>
+              reject(new DOMException('aborted', 'AbortError'))
+            );
+          })
+      );
+    vi.stubGlobal('fetch', fetchMock);
+    const result = buildProvider().getToken();
+
+    while (fetchMock.mock.calls.length < 1) {
+      await new Promise((resolve) => realSetTimeout(resolve, 5));
+    }
+    await vi.advanceTimersByTimeAsync(10_900);
+
+    expect(await settles(result, 1000)).toMatchObject({
+      access_token: stored.access_token,
+      refresh_token: 'raw-0',
+    });
+  });
+
   it('does not open the key store again in this tab once it could not make a key', async () => {
     storePlain(60);
     idb.failPuts = true;
@@ -3168,6 +3212,28 @@ describe('binding a plain session', () => {
     );
 
     expect(sentParams(fetchMock.mock.calls[0][1]).has('dpop')).toBe(false);
+    expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe(before);
+  });
+
+  it('does not store a bound token that answers the request sent again without a proof', async () => {
+    storePlain(5);
+    const before = localStorage.getItem(AUTH_TOKEN_KEY);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        answer({ status: 401, body: { message: 'refused' } })
+      )
+      .mockResolvedValue(boundAnswer());
+    vi.stubGlobal('fetch', fetchMock);
+
+    await settles(
+      buildProvider()
+        .getToken()
+        .catch(() => null)
+    );
+
+    const sent = tokenCalls(fetchMock).map(([, init]) => sentParams(init));
+    expect(sent.map((params) => params.has('dpop'))).toEqual([true, false]);
     expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe(before);
   });
 
