@@ -14,6 +14,7 @@ import { corePlugins, t } from '.';
 import { numberSchema } from './number/number-field.schema';
 import arrayFieldPlugin from './array/array-field.plugin';
 import objectFieldPlugin from './object/object-field.plugin';
+import richTextFieldPlugin from './rich-text/rich-text-field.plugin';
 import stringFieldPlugin from './string/string-field.plugin';
 import { connectionOf } from '../../test/connection';
 
@@ -61,6 +62,7 @@ const FIELDS: FieldSchema[] = [
     label: 'Field',
     fields: [t.string({ name: 'name', label: 'Name' })],
   }),
+  t.richText({ name: 'field', label: 'Field' }),
 ];
 
 // A hand-edited content file can hold any YAML or JSON value in any field.
@@ -148,6 +150,7 @@ describe('Clear on a stored value of the wrong shape', () => {
   const CLEAR_CASES: [string, FieldSchema, unknown][] = [
     ['an array', list({}), 'bad'],
     ['an object', group({}), 'bad'],
+    ['a rich-text field', t.richText({ name: 'field', label: 'Field' }), [1]],
     ['a read-only array', list({ readOnly: true }), 'bad'],
     ['a disabled array', list({ disabled: true }), 'bad'],
     ['a read-only object', group({ readOnly: true }), 'bad'],
@@ -174,7 +177,12 @@ describe('Clear on a stored value of the wrong shape', () => {
     render(
       <TinaProvider
         config={asResolvedConfig({
-          plugins: [arrayFieldPlugin, objectFieldPlugin, stringFieldPlugin],
+          plugins: [
+            arrayFieldPlugin,
+            objectFieldPlugin,
+            richTextFieldPlugin,
+            stringFieldPlugin,
+          ],
           schema: { collections: [collection] },
         })}
       >
@@ -219,6 +227,21 @@ describe('Save on a number or datetime field holding a value of the wrong type',
       field: value,
     });
   });
+});
+
+describe('Save on a rich-text field holding a value that is not a string', () => {
+  it.each(STORED_VALUES.filter(([, value]) => typeof value !== 'string'))(
+    'keeps %s as it was stored',
+    async (_kind, value) => {
+      const registry = await resolveFieldPlugins(corePlugins);
+      const field = t.richText({ name: 'field', label: 'Field' });
+      const context = { registry, documentPath: 'content/posts/hello.mdx' };
+      const ingested = ingestDocument({ field: value }, [field], context);
+      expect(digestDocument(ingested, [field], context)).toEqual({
+        field: value,
+      });
+    }
+  );
 });
 
 describe('Validation of an editable number field holding a non-number', () => {

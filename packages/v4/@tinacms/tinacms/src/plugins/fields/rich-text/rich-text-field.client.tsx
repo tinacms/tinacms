@@ -1,7 +1,11 @@
 import { defineClientPlugin } from '../../../client';
-import { EMPTY_RICH_TEXT, type RichTextValue } from './rich-text-codec';
+import { EMPTY_RICH_TEXT } from './rich-text-codec';
 import { codecFor, writesSameSource } from './rich-text-codecs';
-import { isRichTextEmpty, richTextSchema } from './rich-text-field.schema';
+import {
+  isRichTextEmpty,
+  isRichTextValue,
+  richTextSchema,
+} from './rich-text-field.schema';
 import { RichTextField } from './rich-text-field.ui';
 
 export default defineClientPlugin({
@@ -11,16 +15,16 @@ export default defineClientPlugin({
     metadata: { layout: 'block', labelable: false },
     schema: richTextSchema,
     isEmpty: isRichTextEmpty,
-    parse: (stored, node, context) =>
-      codecFor(node, context).parse(
-        typeof stored === 'string' ? stored : '',
-        node
-      ),
-    serialize: (value, node, context) =>
-      codecFor(node, context).serialize(
-        value == null ? EMPTY_RICH_TEXT : (value as RichTextValue),
-        node
-      ),
+    parse: (stored, node, context) => {
+      const source = stored ?? '';
+      if (typeof source !== 'string') return stored;
+      return codecFor(node, context).parse(source, node);
+    },
+    serialize: (value, node, context) => {
+      const richText = value ?? EMPTY_RICH_TEXT;
+      if (!isRichTextValue(richText)) return value;
+      return codecFor(node, context).serialize(richText, node);
+    },
     isEqual: writesSameSource,
   },
 });
