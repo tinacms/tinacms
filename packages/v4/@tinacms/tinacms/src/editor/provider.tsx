@@ -415,11 +415,23 @@ const notifyWatchedFieldChange = (
     { address: toFieldAddress(name), value: get(values, name) },
     { formId, path, collection }
   );
-  const dependents = addressesWithValidators(
+  // react-hook-form refreshes the edited field only, so a rule on one of its
+  // ancestors (a `required` object above the typed subfield) keeps a stale
+  // error until the whole form is checked. The ancestors that carry any
+  // validator join the fields whose rules read a sibling. A list's own
+  // address never joins: react-hook-form coerces a list-address error into
+  // its items, so re-triggering it drops the list's own message.
+  const edited = addressesWithValidators(
     collection.fields,
     values,
     SELF_CONTAINED_VALIDATORS
   );
+  const ancestors = addressesWithValidators(collection.fields, values).filter(
+    (address) =>
+      name.startsWith(`${address}.`) &&
+      !/^\d/.test(name.slice(address.length + 1))
+  );
+  const dependents = [...new Set([...edited, ...ancestors])];
   if (dependents.length > 0) void trigger(dependents);
 };
 

@@ -264,7 +264,7 @@ test.describe('a long usage list keeps the confirm usable on a small phone', () 
         localStorage.setItem(
           `tina-drafts:content/pages/used-with-a-long-file-name-${i}.mdx`,
           JSON.stringify({
-            version: 2,
+            version: 3,
             values,
             baseline: { title: `Used ${i}` },
           })

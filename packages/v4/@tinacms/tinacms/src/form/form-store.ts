@@ -228,7 +228,12 @@ export interface FormStore {
     options?: { source: 'page' }
   ) => void;
   setHovered: (formId: FormId, address: FieldAddress | null) => void;
-  markSaved: (formId: FormId, savedValues?: FormValues) => void;
+  markSaved: (
+    formId: FormId,
+    savedValues?: FormValues,
+    /** Values that replace the form's, though each reads as equal to it: an object the save stored is no longer absent. */
+    stored?: FormValues
+  ) => void;
   discardEdits: (formId: FormId) => void;
   /** Puts the waiting copies in the form. Returns the form's new values. */
   resumeWaiting: (formId: FormId) => FormValues | undefined;
@@ -992,17 +997,21 @@ export const useFormStore = create<FormStore>()(
             return { hovered: address == null ? null : { formId, address } };
           }, DEVTOOLS_ACTION.setHovered),
 
-        markSaved: (formId, savedValues) =>
+        markSaved: (formId, savedValues, stored) =>
           apply((state) => {
             const scope = state.forms[formId];
             if (!scope) return state;
             const saved = isEdited(scope) ? withoutNew(scope) : scope;
+            const values = stored
+              ? { ...scope.values, ...stored }
+              : scope.values;
             return {
               forms: {
                 ...state.forms,
                 [formId]: {
                   ...saved,
                   status: 'edited',
+                  values,
                   // A caller passes the form library's own value tree, which it
                   // keeps mutating in place. The baseline must be a private
                   // snapshot or a later edit mutates it too and never reads as
