@@ -6,7 +6,12 @@ import {
   FetchFailedError,
   TokenRefreshUnavailableError,
 } from '../internalClient/authProvider';
+import { SessionCheckUnavailableError } from '../toolkit/core';
 import { TinaCloudProvider } from './TinaCloudProvider';
+
+type ProviderProps = React.ComponentProps<typeof TinaCloudProvider>;
+const schema: ProviderProps['schema'] = { collections: [] };
+const staticMedia: ProviderProps['staticMedia'] = {};
 
 const unavailable = () =>
   new TokenRefreshUnavailableError(new Error('Status: 503'));
@@ -45,9 +50,10 @@ const renderProvider = (overrides: Record<string, unknown> = {}) => {
   render(
     <TinaCloudProvider
       cms={cms}
-      schema={{ config: {} } as any}
-      staticMedia={[] as any}
+      schema={schema}
+      staticMedia={staticMedia}
       clientId='client-id'
+      tinaGraphQLVersion=''
     >
       <p>editor content</p>
     </TinaCloudProvider>
@@ -100,6 +106,27 @@ describe('TinaCloudProvider boot error modal', () => {
 
     expect(await screen.findByText('Connection Error:')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Sign in again' })).toBeTruthy();
+  });
+
+  it('shows Connection Error with Retry when any provider reports the session check unavailable', async () => {
+    const authProvider = renderWithBootFailure(
+      new SessionCheckUnavailableError()
+    );
+
+    expect(await screen.findByText('Connection Error:')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+    expect(await screen.findByText('editor content')).toBeTruthy();
+    expect(authProvider.logout).not.toHaveBeenCalled();
+  });
+
+  it('shows Connection Error when getUser reports the session check unavailable', async () => {
+    renderProvider({
+      getUser: vi.fn().mockRejectedValue(new SessionCheckUnavailableError()),
+    });
+
+    expect(await screen.findByText('Connection Error:')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
   });
 
   it('shows Unexpected Error for a TypeError that is not a fetch failure', async () => {

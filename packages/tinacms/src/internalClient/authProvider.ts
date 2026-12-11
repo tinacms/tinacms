@@ -4,6 +4,10 @@ import {
   TokenObject,
 } from '@tinacms/schema-tools';
 import { isErrorNamed } from '@toolkit/core/errors';
+import {
+  isSessionCheckUnavailableError,
+  SessionCheckUnavailableError,
+} from '@toolkit/core/session-expired';
 import { AUTH_TOKEN_KEY, authenticate } from '../auth/authenticate';
 import {
   canBindTokens,
@@ -42,7 +46,7 @@ const LOGGED_OUT_TOKENS: TokenObject = {
   refresh_token: null,
 };
 
-export class TokenRefreshUnavailableError extends Error {
+export class TokenRefreshUnavailableError extends SessionCheckUnavailableError {
   constructor(cause: unknown) {
     super(
       'Unable to refresh auth tokens: TinaCloud is temporarily unavailable',
@@ -124,7 +128,7 @@ export const isTokenRefreshUnavailableError = (
   error instanceof TokenRefreshUnavailableError ||
   isErrorNamed(error, 'TokenRefreshUnavailableError');
 
-export class FetchFailedError extends Error {
+export class FetchFailedError extends SessionCheckUnavailableError {
   constructor(cause: unknown) {
     super('Unable to reach TinaCloud', { cause });
     this.name = 'FetchFailedError';
@@ -133,6 +137,11 @@ export class FetchFailedError extends Error {
 
 export const isFetchFailedError = (error: unknown): error is FetchFailedError =>
   error instanceof FetchFailedError || isErrorNamed(error, 'FetchFailedError');
+
+export const isSessionCheckUnavailable = (error: unknown) =>
+  isSessionCheckUnavailableError(error) ||
+  isFetchFailedError(error) ||
+  isTokenRefreshUnavailableError(error);
 
 type RefreshAttempt =
   | { kind: 'ok'; tokens: TokenObject; nonce?: string; proofSent?: boolean }
@@ -152,8 +161,6 @@ type RefreshOutcome = TokenObject | Continuation;
 type RefreshFlight = {
   refreshToken: string;
   result: Promise<TokenObject>;
-  // resolves when the first attempt was transient, so callers holding a
-  // still-valid access token can carry on while the retry runs
   degraded: Promise<void>;
 };
 
@@ -399,7 +406,17 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
         await new Promise((resolve) => setTimeout(resolve, 300));
         res = await fetchUser();
       }
-      const val = await res.json();
+      if (res.status === 429 || res.status >= 500) {
+        throw new FetchFailedError(
+          new Error(`TinaCloud session check failed (status ${res.status})`)
+        );
+      }
+      const val = await res.json().catch((e: unknown) => {
+        if (res.status === 200) {
+          throw new FetchFailedError(e);
+        }
+        throw e;
+      });
       if (!res.status.toString().startsWith('2')) {
         console.error(
           `TinaCMS: TinaCloud session check failed (status ${res.status}).`,
@@ -409,7 +426,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
       }
       return val;
     } catch (e) {
-      if (isFetchFailedError(e) || isTokenRefreshUnavailableError(e)) {
+      if (isSessionCheckUnavailable(e)) {
         throw e;
       }
       console.error(e);
@@ -467,13 +484,21 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
       return { access_token, id_token, refresh_token };
     }
 
-    if (refresh_token && refresh_token === this.refusedRefreshToken) {
+    const current = { access_token, id_token, refresh_token };
+
+    if (!refresh_token) {
+      if (nowSeconds < exp) {
+        return current;
+      }
+      throw new Error('Unable to refresh auth tokens: missing refresh_token');
+    }
+
+    if (refresh_token === this.refusedRefreshToken) {
       throw new Error('Unable to refresh auth tokens', {
         cause: new Error('The refresh token was already refused'),
       });
     }
 
-    const current = { access_token, id_token, refresh_token };
     const stillValid = nowSeconds < exp - STILL_VALID_MARGIN_SECONDS;
 
     let flight = this.refreshInFlight;
@@ -487,14 +512,25 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
       flight = this.startRefresh(current, rereadOnRefusal, !due);
     }
 
-    if (stillValid) {
-      const result = Promise.race([
-        flight.result,
-        flight.degraded.then(() => current),
-      ]);
-      return upgrade ? result.catch(() => current) : result;
+    if (!stillValid) {
+      return flight.result;
     }
-    return flight.result;
+    const readStoredToken = this.readStoredToken;
+    if (!readStoredToken) {
+      return flight.result.catch((error: unknown) => {
+        if (isTokenRefreshUnavailableError(error)) {
+          return current;
+        }
+        throw error;
+      });
+    }
+    const result = Promise.race([
+      flight.result,
+      flight.degraded.then(() =>
+        readStoredToken() ? current : { ...LOGGED_OUT_TOKENS }
+      ),
+    ]);
+    return upgrade ? result.catch(() => current) : result;
   }
 
   private startRefresh(
@@ -949,7 +985,6 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
         retryAfterSeconds: parseRetryAfter(res),
       };
     } catch (e) {
-      // a rejected fetch, an abort, or an unreadable 200 body: no answer about the token
       return { kind: 'transient', error: e, retryAfterSeconds: null };
     } finally {
       clearTimeout(timer);

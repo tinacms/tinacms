@@ -1,8 +1,12 @@
 import { TokenObject } from '../auth/authenticate';
+import { SessionCheckUnavailableError } from '../toolkit/core';
 import {
+  FetchFailedError,
   isFetchFailedError,
+  isSessionCheckUnavailable,
   isTokenRefreshUnavailableError,
   TinaCloudAuthProvider,
+  TokenRefreshUnavailableError,
 } from './authProvider';
 
 const encode = (obj: Record<string, unknown>) =>
@@ -173,6 +177,49 @@ describe('TinaCloudAuthProvider getUser', () => {
   });
 });
 
+describe('isSessionCheckUnavailable', () => {
+  const named = (name: string) => Object.assign(new Error('x'), { name });
+
+  it.each([
+    ['the neutral error', new SessionCheckUnavailableError()],
+    ['a fetch failure', new FetchFailedError(new TypeError('Failed to fetch'))],
+    ['an unavailable refresh', new TokenRefreshUnavailableError(new Error())],
+    [
+      'a neutral error from another bundle',
+      named('SessionCheckUnavailableError'),
+    ],
+    ['a fetch failure from another bundle', named('FetchFailedError')],
+    [
+      'an unavailable refresh from another bundle',
+      named('TokenRefreshUnavailableError'),
+    ],
+  ])('is true for %s', (_label, error) => {
+    expect(isSessionCheckUnavailable(error)).toBe(true);
+  });
+
+  it.each([
+    ['a plain error', new Error('boom')],
+    ['a TypeError', new TypeError('x is undefined')],
+    ['a string', 'Unable to reach TinaCloud'],
+  ])('is false for %s', (_label, error) => {
+    expect(isSessionCheckUnavailable(error)).toBe(false);
+  });
+
+  it('keeps the TinaCloud errors as kinds of the neutral error', () => {
+    const fetchFailed = new FetchFailedError(new Error());
+    const unavailable = new TokenRefreshUnavailableError(new Error());
+
+    expect(fetchFailed).toBeInstanceOf(SessionCheckUnavailableError);
+    expect(unavailable).toBeInstanceOf(SessionCheckUnavailableError);
+    expect(fetchFailed.name).toBe('FetchFailedError');
+    expect(fetchFailed.message).toBe('Unable to reach TinaCloud');
+    expect(unavailable.name).toBe('TokenRefreshUnavailableError');
+    expect(unavailable.message).toBe(
+      'Unable to refresh auth tokens: TinaCloud is temporarily unavailable'
+    );
+  });
+});
+
 describe('TinaCloudAuthProvider getAccessToken', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -303,6 +350,75 @@ describe('TinaCloudAuthProvider getUser resilience', () => {
 
     expect(user).toBeNull();
   });
+
+  it.each([429, 503])(
+    'throws rather than reporting logged-out when the session check answers %i',
+    async (status) => {
+      const provider = withSession(buildProvider());
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue({ status, json: vi.fn() })
+      );
+
+      const outcome = await settle(provider.getUser());
+
+      expect(outcome.ok).toBe(false);
+      if (!outcome.ok) {
+        expect(isFetchFailedError(outcome.error)).toBe(true);
+      }
+    }
+  );
+
+  it('throws rather than reporting logged-out when the answer cannot be read', async () => {
+    const provider = withSession(buildProvider());
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        status: 200,
+        json: vi.fn().mockRejectedValue(new TypeError('Failed to fetch')),
+      })
+    );
+
+    const outcome = await settle(provider.getUser());
+
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) {
+      expect(isFetchFailedError(outcome.error)).toBe(true);
+    }
+  });
+
+  it('throws when the token source reports the session check unavailable', async () => {
+    const provider = buildProvider();
+    provider.getToken = vi
+      .fn()
+      .mockRejectedValue(new SessionCheckUnavailableError());
+
+    const outcome = await settle(provider.getUser());
+
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) {
+      expect(outcome.error).toBeInstanceOf(SessionCheckUnavailableError);
+    }
+  });
+
+  it.each([401, 403])(
+    'still reports null for a %i whose body cannot be read',
+    async (status) => {
+      const provider = withSession(buildProvider());
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue({
+          status,
+          json: vi
+            .fn()
+            .mockRejectedValue(new SyntaxError('Unexpected token <')),
+        })
+      );
+
+      expect(await provider.getUser()).toBeNull();
+    }
+  );
 });
 
 const TOKEN_URL = 'https://identity.example.com/oauth/token';
@@ -1014,6 +1130,129 @@ describe('TinaCloudAuthProvider transient refresh failures', () => {
       expect(isTokenRefreshUnavailableError(outcome.error)).toBe(true);
     }
     expect(localStorage.getItem('tinacms-auth')).toBe(before);
+  });
+
+  const customProvider = (tokens: TokenObject) =>
+    new TinaCloudAuthProvider({
+      clientId: 'client-id',
+      identityApiUrl: 'https://identity.example.com',
+      frontendUrl: 'https://app.example.com',
+      tokenStorage: 'CUSTOM',
+      getTokenFn: async () => tokens,
+    });
+
+  it('returns the retry tokens to a still-valid caller with CUSTOM storage', async () => {
+    const current: TokenObject = {
+      access_token: jwtExpiringIn(60),
+      id_token: null,
+      refresh_token: 'refresh-0',
+    };
+    const provider = customProvider(current);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(answer({ status: 503, body: {} }))
+      .mockResolvedValueOnce(answer(rotated()));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = provider.getRefreshedToken(current);
+    await vi.advanceTimersByTimeAsync(1000);
+    const token = await result;
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(token.refresh_token).toBe('refresh-1');
+    expect(token.access_token).not.toBe(current.access_token);
+  });
+
+  it('returns the current tokens to a still-valid caller with CUSTOM storage when both attempts are transient', async () => {
+    const current: TokenObject = {
+      access_token: jwtExpiringIn(60),
+      id_token: null,
+      refresh_token: 'refresh-0',
+    };
+    const provider = customProvider(current);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(answer({ status: 503, body: {} }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = provider.getRefreshedToken(current);
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(await result).toEqual(current);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('still throws a refusal to a still-valid caller with CUSTOM storage', async () => {
+    const current: TokenObject = {
+      access_token: jwtExpiringIn(60),
+      id_token: null,
+      refresh_token: 'refresh-0',
+    };
+    const provider = customProvider(current);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(answer({ status: 401, body: {} }))
+    );
+
+    const outcome = await settle(provider.getRefreshedToken(current));
+
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) {
+      expect(isTokenRefreshUnavailableError(outcome.error)).toBe(false);
+    }
+  });
+
+  it.each(['MEMORY', 'LOCAL_STORAGE'] as const)(
+    'returns logged-out tokens to a still-valid caller after a sign-out during a transient attempt (%s)',
+    async (storage) => {
+      const provider = buildProvider(storage);
+      seedTokens(provider, jwtExpiringIn(60));
+      const { fetchMock, pending } = heldIdentity();
+      vi.stubGlobal('fetch', fetchMock);
+
+      const result = provider.getToken();
+      await vi.waitFor(() => expect(pending).toHaveLength(1));
+      await provider.logout();
+      pending[0].respond({ status: 503, body: {} });
+
+      expect((await result).access_token).toBeNull();
+    }
+  );
+
+  it.each([
+    ['due', 60],
+    ['inside the still-valid margin', 10],
+  ])(
+    'returns the current tokens without a request when the token is %s and has no refresh token',
+    async (_label, seconds) => {
+      const current: TokenObject = {
+        access_token: jwtExpiringIn(seconds),
+        id_token: null,
+        refresh_token: undefined,
+      };
+      const provider = customProvider(current);
+      const fetchMock = vi.fn();
+      vi.stubGlobal('fetch', fetchMock);
+
+      expect(await provider.getRefreshedToken(current)).toEqual(current);
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
+  );
+
+  it('throws without a request when an expired token has no refresh token', async () => {
+    const current: TokenObject = {
+      access_token: jwtExpiringIn(-30),
+      id_token: null,
+      refresh_token: undefined,
+    };
+    const provider = customProvider(current);
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(provider.getRefreshedToken(current)).rejects.toThrow(
+      'Unable to refresh auth tokens: missing refresh_token'
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('getUser rejects instead of reporting logged out when the refresh is unavailable', async () => {
