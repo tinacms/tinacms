@@ -67,6 +67,65 @@ describe('generateTypes', () => {
   });
 });
 
+describe('generateTypes with operations that use inputs and enums', () => {
+  // typescript-operations v6 re-declares every input and enum its operations
+  // use, which used to collide with the typescript plugin's declarations of
+  // the same names in the single generated module.
+  const schemaWithInputs = buildSchema(`
+    scalar JSON
+    scalar Reference
+    scalar RichText
+
+    enum PostStatus {
+      DRAFT
+      PUBLISHED
+    }
+
+    input PostFilter {
+      title: String
+      status: PostStatus
+    }
+
+    type Post {
+      title: String!
+      _values: JSON!
+    }
+
+    type Query {
+      posts(filter: PostFilter, status: PostStatus): [Post!]!
+    }
+  `);
+
+  it('declares each used input and enum exactly once', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tina-codegen-'));
+    try {
+      fs.mkdirSync(path.join(dir, 'queries'), { recursive: true });
+      fs.writeFileSync(
+        path.join(dir, 'queries/posts.graphql'),
+        `query GetPosts($filter: PostFilter, $status: PostStatus) {
+          posts(filter: $filter, status: $status) {
+            title
+          }
+        }`
+      );
+      const types = await generateTypes(
+        schemaWithInputs,
+        [path.join(dir, 'queries/*.graphql')],
+        NO_DOCUMENTS,
+        'http://localhost:4001/graphql'
+      );
+
+      expect(types.match(/export type PostFilter\b/g)).toHaveLength(1);
+      expect(types.match(/export enum PostStatus\b/g)).toHaveLength(1);
+      expect(types).not.toMatch(/^import type \* from/m);
+      expect(types).toContain('filter?: PostFilter | null | undefined;');
+      expect(types).toContain('status?: PostStatus | null | undefined;');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('generateTypes with a space in the project path', () => {
   it('loads queries from a folder whose path contains a space', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a directory with '));
