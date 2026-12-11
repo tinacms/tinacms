@@ -1,5 +1,5 @@
 import { QueryClient } from '@tanstack/react-query';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Toaster } from '@tinacms/ui/components/sonner';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -172,68 +172,89 @@ describe('DocumentScope on a collection with a server hook', () => {
     vi.restoreAllMocks();
   });
 
-  it.each([
-    [
-      'a server hook rejects with',
+  const saveAgainstServerError = async (
+    status: number,
+    code: string,
+    message: string
+  ) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ error: { code, message } }, { status }))
+    );
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const guard = defineHook('guard', {
+      server: async () => ({ default: defineServerHook(() => ({})) }),
+    });
+    const guarded: CollectionSchema = { ...collection, hooks: [guard()] };
+    const provider = providerReading(async () => ON_LOAD);
+    const update = vi.spyOn(provider, 'update');
+    const guardedConfig = asResolvedConfig({
+      plugins: [
+        contentPlugin(provider),
+        stringFieldPlugin,
+        defineHooksPlugin('test:hooks', [guard]),
+      ],
+      schema: { collections: [guarded] },
+    });
+    render(
+      <TinaProvider config={guardedConfig} queryClient={makeQueryClient()}>
+        <DocumentScope collection={guarded} path={path}>
+          <DocumentForm />
+        </DocumentScope>
+        <StatusProbe />
+        <Toaster />
+      </TinaProvider>
+    );
+    await userEvent.type(await screen.findByLabelText(/^Title\b/), '!');
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    const alert = await screen.findByRole('alert');
+    return { alert, logged, update };
+  };
+
+  it("shows the hook's reject message, with no Retry, and keeps the form dirty (ADR-028 §5)", async () => {
+    const { alert, update } = await saveAgainstServerError(
       422,
       'hook-rejected',
-      'Only admins can publish',
-      "Couldn't save. A save hook rejected this save.",
-    ],
-    [
-      'the Data Layer refuses a write with',
+      'Only admins can publish.'
+    );
+    expect(alert).toHaveTextContent("Couldn't save. Only admins can publish.");
+    expect(alert).toHaveTextContent('Your edits are kept.');
+    expect(alert).not.toHaveTextContent('Try again');
+    expect(
+      within(alert).queryByRole('button', { name: 'Retry' })
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId('status')).toHaveTextContent('dirty');
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('falls back to fixed words when a hook rejects with an empty message', async () => {
+    const { alert } = await saveAgainstServerError(422, 'hook-rejected', '');
+    expect(alert).toHaveTextContent(
+      "Couldn't save. A save hook rejected this save."
+    );
+    expect(
+      within(alert).queryByRole('button', { name: 'Retry' })
+    ).not.toBeInTheDocument();
+  });
+
+  it('shows fixed words, not the text the Data Layer refuses a write with, and keeps the form dirty', async () => {
+    const message = 'Repair the file, then save again.';
+    const { alert, logged, update } = await saveAgainstServerError(
       400,
       'write-refused',
-      'Repair the file, then save again.',
-      "Couldn't save. The file couldn't be written to disk.",
-    ],
-  ])(
-    'shows fixed words, not the text %s, and keeps the form dirty',
-    async (_, status, code, message, words) => {
-      vi.stubGlobal(
-        'fetch',
-        vi.fn(async () =>
-          Response.json({ error: { code, message } }, { status })
-        )
-      );
-      const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-      const guard = defineHook('guard', {
-        server: async () => ({ default: defineServerHook(() => ({})) }),
-      });
-      const guarded: CollectionSchema = { ...collection, hooks: [guard()] };
-      const provider = providerReading(async () => ON_LOAD);
-      const update = vi.spyOn(provider, 'update');
-      const guardedConfig = asResolvedConfig({
-        plugins: [
-          contentPlugin(provider),
-          stringFieldPlugin,
-          defineHooksPlugin('test:hooks', [guard]),
-        ],
-        schema: { collections: [guarded] },
-      });
-      render(
-        <TinaProvider config={guardedConfig} queryClient={makeQueryClient()}>
-          <DocumentScope collection={guarded} path={path}>
-            <DocumentForm />
-          </DocumentScope>
-          <StatusProbe />
-          <Toaster />
-        </TinaProvider>
-      );
-      await userEvent.type(await screen.findByLabelText(/^Title\b/), '!');
-
-      await userEvent.click(screen.getByRole('button', { name: 'Save' }));
-      const alert = await screen.findByRole('alert');
-      expect(alert).toHaveTextContent(words);
-      expect(alert).not.toHaveTextContent(message);
-      expect(
-        JSON.stringify(logged.mock.calls, (_, v) => {
-          if (v instanceof Error) return v.message;
-          return v;
-        })
-      ).toContain(message);
-      expect(screen.getByTestId('status')).toHaveTextContent('dirty');
-      expect(update).not.toHaveBeenCalled();
-    }
-  );
+      message
+    );
+    expect(alert).toHaveTextContent(
+      "Couldn't save. The file couldn't be written to disk."
+    );
+    expect(alert).not.toHaveTextContent(message);
+    expect(
+      JSON.stringify(logged.mock.calls, (_, v) => {
+        if (v instanceof Error) return v.message;
+        return v;
+      })
+    ).toContain(message);
+    expect(screen.getByTestId('status')).toHaveTextContent('dirty');
+    expect(update).not.toHaveBeenCalled();
+  });
 });
