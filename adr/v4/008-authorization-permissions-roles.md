@@ -20,6 +20,8 @@ media: {
 
 `grep publicOp` enumerates the entire unauthenticated attack surface. Forgetting anything fails closed.
 
+A server segment route (ADR-007) must be wrapped in `publicRoute()`. It authenticates through `route.as()`, so `grep publicRoute` and `grep publicOp` together list the whole unauthenticated surface.
+
 ### 2. Permission-based RBAC (not role-checked)
 The unit checked is a **permission** (`'media:delete'`), never a hardcoded role name. **Roles are bundles of permissions.** This keeps third-party plugins from baking in role names that don't match a given org.
 

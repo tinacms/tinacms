@@ -1,18 +1,24 @@
 import {
   type ContentSaveInput,
+  type DocumentConnection,
+  type DocumentEntry,
+  type ListQuery,
   ProviderRefusalError,
   isProviderRefusalCode,
+  isProviderRefusalError,
 } from '../../../core/content/contract';
 import { invariant } from '../../../core/invariant';
 import type { ServerSegment } from '../../../core/plugin';
 import { requestContext } from '../../../server/request-context';
-import { bearerTokenOf } from '../auth/tinacloud-auth.server';
+import { bearerTokenOf } from '../../../core/auth/bearer';
 import { type TinaCloudOptions, createTinaCloudClient } from '../client';
 import { TINACLOUD_PLUGIN_NAME } from '../name';
 import { toContentError } from './errors';
+import { listDocuments, readDocument } from './read';
 import { updateDocument } from './request';
 
 const asProviderRefusal = (cause: unknown): unknown => {
+  if (isProviderRefusalError(cause)) return cause;
   const error = toContentError(cause);
   if (isProviderRefusalCode(error.code)) {
     return new ProviderRefusalError(error.code, error.message);
@@ -43,17 +49,46 @@ export const createTinaCloudContentServer = (options: TinaCloudOptions) => {
       getToken: () => bearerTokenOf(context.request),
     });
   };
+  const branchOf = async (branch: string | undefined): Promise<string> => {
+    if (branch) return branch;
+    const { defaultBranch } = await editorClient().getProject();
+    if (!defaultBranch) {
+      throw new Error('The TinaCloud project has no default branch.');
+    }
+    return defaultBranch;
+  };
   const resolveBranch = (branch: string | undefined): Promise<string> =>
-    refusingKnownFailures(async () => {
-      if (branch) return branch;
-      const { defaultBranch } = await editorClient().getProject();
-      if (!defaultBranch) {
-        throw new Error('The TinaCloud project has no default branch.');
-      }
-      return defaultBranch;
-    });
+    refusingKnownFailures(() => branchOf(branch));
   return {
     resolveBranch,
+    get: async ({
+      collection,
+      path,
+      branch,
+    }: {
+      collection: string;
+      path: string;
+      branch?: string;
+    }): Promise<DocumentEntry | null> => {
+      const client = editorClient();
+      return refusingKnownFailures(() =>
+        readDocument(client, () => branchOf(branch), collection, path)
+      );
+    },
+    list: async ({
+      collection,
+      query,
+      branch,
+    }: {
+      collection: string;
+      query?: ListQuery;
+      branch?: string;
+    }): Promise<DocumentConnection> => {
+      const client = editorClient();
+      return refusingKnownFailures(() =>
+        listDocuments(client, () => branchOf(branch), collection, query)
+      );
+    },
     update: async ({ collection, path, value, branch }: ContentSaveInput) => {
       const target = await resolveBranch(branch);
       const document = await refusingKnownFailures(() =>
@@ -63,3 +98,7 @@ export const createTinaCloudContentServer = (options: TinaCloudOptions) => {
     },
   } satisfies ServerSegment;
 };
+
+export type TinaCloudContentServer = ReturnType<
+  typeof createTinaCloudContentServer
+>;

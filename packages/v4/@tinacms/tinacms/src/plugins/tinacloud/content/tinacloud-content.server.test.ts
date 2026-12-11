@@ -243,3 +243,267 @@ describe('tinaCloud() content/update on the site server', () => {
     consoleError.mockRestore();
   });
 });
+
+describe('tinaCloud() content/get and content/list on the site server', () => {
+  const readHandler = createRpcHandler({
+    plugins: [tinaCloud({ clientId: 'abc' })],
+    schema: { collections: [{ name: 'post', format: 'mdx', fields: [] }] },
+  });
+
+  const page = (
+    nodes: { path: string; title?: string }[],
+    endCursor: string | null
+  ) =>
+    Response.json({
+      data: {
+        collection: {
+          documents: {
+            edges: nodes.map(({ path, title }) => ({
+              node: {
+                _sys: {
+                  path,
+                  relativePath: path.replace('content/posts/', ''),
+                },
+                _values: title === undefined ? {} : { title },
+              },
+            })),
+            pageInfo: { hasNextPage: endCursor !== null, endCursor },
+          },
+        },
+      },
+    });
+
+  const stubReads = (answerSecondPage?: () => Response) => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === `${TINACLOUD_IDENTITY_URL}/v2/apps/abc`) {
+        return Response.json({ role: 'editor', defaultBranch: 'main' });
+      }
+      if (url.startsWith(TINACLOUD_IDENTITY_URL)) return tinaCloudIdentity(url);
+      if (url !== contentUrl('abc', 'main')) {
+        return Response.json({
+          errors: [
+            { message: 'unknown', extensions: { code: 'BRANCH_NOT_FOUND' } },
+          ],
+        });
+      }
+      const { query, variables } = JSON.parse(String(init?.body));
+      if (String(query).includes('document(')) {
+        return Response.json({
+          data: {
+            document:
+              variables.path === 'content/posts/a.mdx'
+                ? { _sys: { path: variables.path }, _values: { title: 'A' } }
+                : null,
+          },
+        });
+      }
+      if (variables.after === null) {
+        return page([{ path: 'content/posts/a.mdx', title: 'A' }], 'c1');
+      }
+      if (answerSecondPage) return answerSecondPage();
+      return page([{ path: 'content/posts/b.mdx' }], null);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  };
+
+  const read = (
+    op: string,
+    input: Record<string, unknown>,
+    { token = 'id-token', handler = readHandler } = {}
+  ) =>
+    handler(
+      new Request(`http://tina.local/api/tina/${op}`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify(input),
+      })
+    );
+
+  const contentCalls = (fetchMock: ReturnType<typeof stubReads>) =>
+    fetchMock.mock.calls.filter(([url]) =>
+      String(url).startsWith(contentUrl('abc', ''))
+    );
+
+  it.each([
+    ['content/get', { collection: 'post', path: 'content/posts/a.mdx' }],
+    ['content/list', { collection: 'post' }],
+  ])('answers %s with no session with 401', async (op, input) => {
+    const fetchMock = stubReads();
+    const response = await read(op, input, { token: '' });
+    expect(response.status).toBe(401);
+    expect(contentCalls(fetchMock)).toEqual([]);
+  });
+
+  it.each(['content/get', 'media/get'])(
+    'answers %s with the document, read with the editor token on the default branch',
+    async (op) => {
+      const fetchMock = stubReads();
+      const response = await read(op, {
+        collection: 'post',
+        path: 'content/posts/a.mdx',
+      });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        path: 'content/posts/a.mdx',
+        document: { title: 'A' },
+      });
+      const [call] = contentCalls(fetchMock);
+      expect(call?.[0]).toBe(contentUrl('abc', 'main'));
+      expect(new Headers(call?.[1]?.headers).get('Authorization')).toBe(
+        'Bearer id-token'
+      );
+    }
+  );
+
+  it('answers content/get for a missing path with null', async () => {
+    stubReads();
+    const response = await read('content/get', {
+      collection: 'post',
+      path: 'content/posts/missing.mdx',
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toBeNull();
+  });
+
+  it('answers content/list with every page of the collection', async () => {
+    const fetchMock = stubReads();
+    const response = await read('content/list', { collection: 'post' });
+    expect(response.status).toBe(200);
+    const connection = await response.json();
+    expect(connection.edges.map(({ node }: { node: unknown }) => node)).toEqual(
+      [
+        { path: 'content/posts/a.mdx', title: 'A' },
+        { path: 'content/posts/b.mdx' },
+      ]
+    );
+    expect(connection.totalCount).toBe(2);
+    const calls = contentCalls(fetchMock);
+    expect(calls).toHaveLength(2);
+    for (const [, init] of calls) {
+      expect(new Headers(init?.headers).get('Authorization')).toBe(
+        'Bearer id-token'
+      );
+    }
+  });
+
+  it('answers a branch TinaCloud does not know with branch-not-found', async () => {
+    stubReads();
+    const response = await read('content/get', {
+      collection: 'post',
+      path: 'content/posts/a.mdx',
+      branch: 'gone',
+    });
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({
+      error: {
+        code: 'branch-not-found',
+        message: "This branch doesn't exist. Choose another branch.",
+      },
+    });
+  });
+
+  it('answers a token that TinaCloud refuses mid-list with unauthorized', async () => {
+    stubReads(() => new Response('', { status: 401 }));
+    const response = await read('content/list', { collection: 'post' });
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({
+      error: {
+        code: 'unauthorized',
+        message: 'Your session has ended. Sign in again.',
+      },
+    });
+  });
+
+  it('answers a foreign page cursor with validation', async () => {
+    stubReads();
+    const response = await read('content/list', {
+      collection: 'post',
+      query: { after: 'foreign' },
+    });
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({
+      error: { code: 'validation', message: 'The page cursor is not valid.' },
+    });
+  });
+
+  it.each([
+    ['content/get', { collection: 'post', path: 'content/posts/a.mdx' }],
+    ['content/list', { collection: 'post' }],
+  ])(
+    'answers %s with the generic 500 under another auth provider',
+    async (op, input) => {
+      const consoleError = vi
+        .spyOn(console, 'error')
+        .mockImplementation(() => {});
+      const fetchMock = stubReads();
+      const otherAuth = createRpcHandler({
+        plugins: [
+          tinaCloud({ clientId: 'abc' }),
+          definePlugin({
+            name: 'test:auth',
+            provides: ['auth'],
+            overrides: [{ capability: 'auth' }],
+            server: async () => ({
+              default: defineServerPlugin({
+                getSession: async () => ({
+                  identity: { id: toUserId('ada') },
+                  roles: ['admin'],
+                }),
+              }),
+            }),
+          }),
+        ],
+        schema: { collections: [{ name: 'post', format: 'mdx', fields: [] }] },
+      });
+      const response = await read(op, input, { handler: otherAuth });
+      expect(response.status).toBe(500);
+      expect(await response.json()).toEqual({
+        error: { code: 'op-failed', message: 'Operation failed.' },
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+      consoleError.mockRestore();
+    }
+  );
+
+  describe('with another plugin that overrides content', () => {
+    const overriding = (ops: Record<string, () => Promise<unknown>>) =>
+      createRpcHandler({
+        plugins: [
+          tinaCloud({ clientId: 'abc' }),
+          definePlugin({
+            name: 'test:content',
+            provides: ['content'],
+            overrides: [{ capability: 'content' }],
+            server: async () => ({ default: ops }),
+          }),
+        ],
+        schema: { collections: [{ name: 'post', format: 'mdx', fields: [] }] },
+      });
+    const input = { collection: 'post', path: 'content/posts/a.mdx' };
+
+    it('routes content/get to that plugin and answers media/get with 404', async () => {
+      const fetchMock = stubReads();
+      const handler = overriding({ get: async () => ({ from: 'override' }) });
+
+      const content = await read('content/get', input, { handler });
+      expect(content.status).toBe(200);
+      expect(await content.json()).toEqual({ from: 'override' });
+
+      const media = await read('media/get', input, { handler });
+      expect(media.status).toBe(404);
+      expect(contentCalls(fetchMock)).toEqual([]);
+    });
+
+    it('answers content/get with 404 when that plugin has no get', async () => {
+      const fetchMock = stubReads();
+      const handler = overriding({ remove: async () => null });
+      const response = await read('content/get', input, { handler });
+      expect(response.status).toBe(404);
+      expect(contentCalls(fetchMock)).toEqual([]);
+    });
+  });
+});

@@ -2,7 +2,7 @@ import { Readable } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import { definePlugin } from '../core/plugin';
 import { MAX_REQUEST_BODY_BYTES } from '../core/request-body';
-import { defineServerPlugin, publicOp } from '../server';
+import { defineServerPlugin, publicOp, publicRoute } from '../server';
 import { mountHandler as mountAstro } from './astro';
 import { type TinaMiddleware, tinaMiddleware } from './express';
 import { mountHandler as mountHono } from './hono';
@@ -88,7 +88,7 @@ const nodeRequest = (init: {
 type MiddlewareRequest = Parameters<TinaMiddleware>[0];
 type MiddlewareResponse = Parameters<TinaMiddleware>[1];
 
-const runMiddleware = async (req: MiddlewareRequest) => {
+const runMiddleware = async (req: MiddlewareRequest, mounted = plugins) => {
   const headers: Record<string, string | string[]> = {};
   const errors: unknown[] = [];
   let settle: () => void = () => {};
@@ -107,7 +107,7 @@ const runMiddleware = async (req: MiddlewareRequest) => {
       settle();
     },
   };
-  tinaMiddleware({ plugins })(
+  tinaMiddleware({ plugins: mounted, schema: { collections: [] } })(
     req,
     recorder as unknown as MiddlewareResponse,
     (error) => {
@@ -160,5 +160,93 @@ describe('the Express adapter', () => {
     );
     expect(errors).toEqual([]);
     expect(recorder.statusCode).toBe(405);
+  });
+});
+
+const routePlugins = [
+  definePlugin({
+    name: 'test-route',
+    routes: ['x'],
+    server: async () => ({
+      default: defineServerPlugin({
+        routes: {
+          x: publicRoute(async (request) =>
+            Response.json({
+              method: request.method,
+              path: new URL(request.url).pathname,
+              header: request.headers.get('x-test'),
+              body: await request.text(),
+            })
+          ),
+        },
+      }),
+    }),
+  }),
+];
+
+const ROUTE_URL = 'http://tina.local/api/tina/x/sub';
+
+const routeRequests = () => [
+  new Request(ROUTE_URL, { headers: { 'x-test': 'get' } }),
+  new Request(ROUTE_URL, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-test': 'post' },
+    body: '{"a":1}',
+  }),
+];
+
+const expectedRoutes = [
+  { method: 'GET', path: '/api/tina/x/sub', header: 'get', body: '' },
+  { method: 'POST', path: '/api/tina/x/sub', header: 'post', body: '{"a":1}' },
+];
+
+describe('a server segment route through the adapters', () => {
+  const config = { plugins: routePlugins, schema: { collections: [] } };
+
+  it('reaches the route through Next.js', async () => {
+    const { GET, POST } = mountNext(config);
+    const [get, post] = routeRequests();
+    expect([
+      await (await GET(get)).json(),
+      await (await POST(post)).json(),
+    ]).toEqual(expectedRoutes);
+  });
+
+  it('reaches the route through Astro', async () => {
+    const { GET, POST } = mountAstro(config);
+    const [get, post] = routeRequests();
+    expect([
+      await (await GET({ request: get })).json(),
+      await (await POST({ request: post })).json(),
+    ]).toEqual(expectedRoutes);
+  });
+
+  it('reaches the route through Hono', async () => {
+    const handler = mountHono(config);
+    const results = [];
+    for (const raw of routeRequests()) {
+      results.push(await (await handler({ req: { raw } })).json());
+    }
+    expect(results).toEqual(expectedRoutes);
+  });
+
+  it('reaches the route through Express', async () => {
+    const results = [];
+    for (const [method, body] of [
+      ['GET', undefined],
+      ['POST', '{"a":1}'],
+    ] as const) {
+      const { recorder } = await runMiddleware(
+        nodeRequest({
+          method,
+          url: '/api/tina/x/sub',
+          headers: { 'x-test': method.toLowerCase() },
+          body,
+        }),
+        routePlugins
+      );
+      results.push(JSON.parse(recorder.body));
+    }
+    expect(results).toEqual(expectedRoutes);
   });
 });
