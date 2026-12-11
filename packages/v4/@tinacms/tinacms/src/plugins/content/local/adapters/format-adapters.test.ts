@@ -24,7 +24,7 @@ describe('markdown adapter', () => {
   it('parses frontmatter as the document', () => {
     expect(adapter.parse(MDX_RAW)).toEqual({
       title: 'Hello World',
-      date: new Date('2024-01-01T00:00:00.000Z'),
+      date: '2024-01-01',
       featured: false,
       category: 'not-in-schema',
     });
@@ -37,7 +37,7 @@ describe('markdown adapter', () => {
     );
     expect(adapter.parse(saved)).toEqual({
       title: 'Renamed',
-      date: new Date('2024-01-01T00:00:00.000Z'),
+      date: '2024-01-01',
       featured: true,
       category: 'not-in-schema',
     });
@@ -51,7 +51,7 @@ describe('markdown adapter', () => {
     ]);
     expect(adapter.parse(saved)).toEqual({
       title: 'Renamed',
-      date: new Date('2024-01-01T00:00:00.000Z'),
+      date: '2024-01-01',
       category: 'not-in-schema',
     });
   });
@@ -64,7 +64,7 @@ describe('markdown adapter', () => {
   it('parses the body under the collection body field', () => {
     expect(adapter.parse(MDX_RAW, 'body')).toEqual({
       title: 'Hello World',
-      date: new Date('2024-01-01T00:00:00.000Z'),
+      date: '2024-01-01',
       featured: false,
       category: 'not-in-schema',
       body: 'Body prose the schema does not know about.\n',
@@ -94,18 +94,91 @@ describe('markdown adapter', () => {
     expect(adapter.serialize(document, MDX_RAW, 'body')).toBe(MDX_RAW);
   });
 
-  it('keeps an untouched timestamp a timestamp when another field changes', () => {
+  it('keeps an untouched unquoted date line as it was when another field changes', () => {
     const document = overTheWire(adapter.parse(MDX_RAW, 'body'));
     const saved = adapter.serialize(
       { ...document, title: 'Renamed' },
       MDX_RAW,
       'body'
     );
-    expect(saved).toContain('date: 2024-01-01T00:00:00.000Z');
-    expect(saved).not.toContain("date: '");
-    expect(adapter.parse(saved).date).toEqual(
-      new Date('2024-01-01T00:00:00.000Z')
-    );
+    expect(saved).toContain('\ndate: 2024-01-01\n');
+    expect(adapter.parse(saved).date).toBe('2024-01-01');
+  });
+
+  describe('a YAML date', () => {
+    const DATES_RAW = `---
+title: Dates
+date: 2024-01-15
+quoted: "2024-01-15"
+timed: 2024-01-15T10:30:00.000Z
+midnight: 2024-01-15T00:00:00Z
+event:
+  starts: 2024-02-01
+  name: Launch
+history:
+  - at: 2024-03-01
+    note: First
+---
+
+Body.
+`;
+
+    it('reads an unquoted date as the date only at every depth, and leaves quoted values and timestamps alone, midnight UTC included', () => {
+      expect(adapter.parse(DATES_RAW)).toEqual({
+        title: 'Dates',
+        date: '2024-01-15',
+        quoted: '2024-01-15',
+        timed: new Date('2024-01-15T10:30:00.000Z'),
+        midnight: new Date('2024-01-15T00:00:00.000Z'),
+        event: { starts: '2024-02-01', name: 'Launch' },
+        history: [{ at: '2024-03-01', note: 'First' }],
+      });
+    });
+
+    it('reads dates used as map keys as their text', () => {
+      const raw =
+        '---\nreleases:\n  2024-01-01: First\n  2024-02-01: Second\n---\n';
+      expect(adapter.parse(raw).releases).toEqual({
+        '2024-01-01': 'First',
+        '2024-02-01': 'Second',
+      });
+      expect(adapter.serialize(overTheWire(adapter.parse(raw)), raw)).toBe(raw);
+    });
+
+    it('reads frontmatter that is only a date as no fields', () => {
+      expect(adapter.parse('---\n2024-01-15\n---\nBody.\n')).toEqual({});
+    });
+
+    it('saves an untouched document byte-identically', () => {
+      const document = overTheWire(adapter.parse(DATES_RAW, 'body'));
+      expect(adapter.serialize(document, DATES_RAW, 'body')).toBe(DATES_RAW);
+    });
+
+    it('keeps unquoted dates unquoted at every depth when a sibling changes', () => {
+      const document = overTheWire(adapter.parse(DATES_RAW, 'body'));
+      const saved = adapter.serialize(
+        {
+          ...document,
+          title: 'Renamed',
+          event: { ...document.event, name: 'Relaunch' },
+          history: [{ ...document.history[0], note: 'Second' }],
+        },
+        DATES_RAW,
+        'body'
+      );
+      expect(saved).toContain('\ndate: 2024-01-15\n');
+      expect(saved).toContain('\n  starts: 2024-02-01\n');
+      expect(saved).toContain('\n  - at: 2024-03-01\n');
+      expect(saved).toContain('\ntimed: 2024-01-15T10:30:00.000Z\n');
+      expect(adapter.parse(saved, 'body')).toEqual({
+        ...document,
+        title: 'Renamed',
+        event: { starts: '2024-02-01', name: 'Relaunch' },
+        history: [{ at: '2024-03-01', note: 'Second' }],
+        timed: new Date('2024-01-15T10:30:00.000Z'),
+        midnight: new Date('2024-01-15T00:00:00.000Z'),
+      });
+    });
   });
 
   it('writes an edited date as the save sends it', () => {
