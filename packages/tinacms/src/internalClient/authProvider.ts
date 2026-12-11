@@ -60,10 +60,7 @@ export class FetchFailedError extends SessionCheckUnavailableError {
 export const isFetchFailedError = (error: unknown): error is FetchFailedError =>
   error instanceof FetchFailedError || isErrorNamed(error, 'FetchFailedError');
 
-export const isSessionCheckUnavailable = (error: unknown) =>
-  isSessionCheckUnavailableError(error) ||
-  isFetchFailedError(error) ||
-  isTokenRefreshUnavailableError(error);
+export const isSessionCheckUnavailable = isSessionCheckUnavailableError;
 
 type RefreshAttempt =
   | { kind: 'ok'; tokens: TokenObject }
