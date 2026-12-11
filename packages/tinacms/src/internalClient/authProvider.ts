@@ -36,6 +36,7 @@ const STILL_VALID_MARGIN_SECONDS = FIRST_ATTEMPT_TIMEOUT_MS / 1000 + 4;
 const RETRY_SENT_WITHIN_MS = 15_000;
 const REFRESH_DEADLINE_MS = 25_000;
 const MIN_RETRY_TIMEOUT_MS = 10_000;
+const MIN_FOLLOW_UP_TIMEOUT_MS = 2_000;
 const MAX_RETRY_AFTER_SECONDS = 5;
 const COOL_DOWN_BASE_SECONDS = 2;
 const MAX_COOL_DOWN_SECONDS = 30;
@@ -268,6 +269,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
   private boundSession?: TokenObject;
   private boundSessionSid?: string;
   private upgradeChecked = false;
+  private keyStoreUnusable = false;
   private refreshInFlight?: RefreshFlight;
   private refusedRefreshToken?: string;
   private refreshNotBefore = 0;
@@ -453,6 +455,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
   private shouldUpgrade(tokens: StoredTokens): boolean {
     if (
       this.upgradeChecked ||
+      this.keyStoreUnusable ||
       !tokens.refresh_token ||
       tokens.id_token ||
       bindCheckedRecently(tokens)
@@ -566,6 +569,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     const stored = this.readStoredToken?.();
     const binds =
       this.bindsTokens &&
+      !this.keyStoreUnusable &&
       !isBoundToken(sent.refresh_token) &&
       !sent.id_token &&
       !(
@@ -639,6 +643,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
         }
         const keyPair = await newSigningKey(this.clientId);
         if (!keyPair) {
+          this.keyStoreUnusable = true;
           return withoutKey();
         }
         try {
@@ -679,6 +684,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     const send = async (
       timeoutMs: number
     ): Promise<RefreshAttempt | KeyGone> => {
+      const deadline = Date.now() + timeoutMs;
       let keyPair = plainKey;
       if (bound) {
         // read on every attempt, so a retry sees a store that works again
@@ -703,11 +709,15 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
         proofSent ||= !!proof;
         const answer = await this.requestRefresh(
           sent.refresh_token,
-          timeoutMs,
+          Math.max(MIN_FOLLOW_UP_TIMEOUT_MS, deadline - Date.now()),
           proof || null
         );
-        if (answer.kind === 'invalid_proof') {
-          // identity did not use the plain token: send it again without a proof
+        if (
+          answer.kind === 'invalid_proof' ||
+          (answer.kind === 'refused' && !bound && proof)
+        ) {
+          // a refusal that came with a proof says nothing about the plain
+          // token: send it again without one
           keyPair = null;
           continue;
         }
@@ -818,14 +828,18 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
       if (storedChanged && !isBoundToken(stored.refresh_token)) {
         return stored;
       }
+      if (!bound && !plainKey && !storedChanged) {
+        throw new Error('Unable to refresh auth tokens', {
+          cause: new Error('A bound token came back without a proof'),
+        });
+      }
       let replaced: { previous: unknown } | null = null;
       if (plainKey && !storedChanged) {
         replaced = await storeKeyPair(this.clientId, plainKey);
         // as at sign-in: never store a bound token without its key
         if (!replaced) {
-          throw new Error('Unable to refresh auth tokens', {
-            cause: new Error('The signing key could not be stored'),
-          });
+          this.keyStoreUnusable = true;
+          return this.refreshWith(sent, null, rereadOnRefusal, onDegraded);
         }
         const now = this.readStoredToken?.();
         if (now?.refresh_token !== sent.refresh_token) {
@@ -965,7 +979,12 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
         };
       }
       if (proof && res.status === 400) {
-        const val = await res.json().catch(() => null);
+        const val = await res.json().catch((e: unknown) => {
+          if (e instanceof SyntaxError) {
+            return null;
+          }
+          throw e;
+        });
         if (
           val?.error === 'use_dpop_nonce' &&
           typeof val.dpop_nonce === 'string'

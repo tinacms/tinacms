@@ -37,7 +37,10 @@ const later = (fn: () => void) => realSetTimeout(fn, 0);
 // and in its requests' callbacks: a request made after the event loop has
 // turned throws, and with nothing pending the transaction commits. An open
 // that needs a higher version fires versionchange at the other open
-// connections and is blocked until they close.
+// connections and is blocked until they close. A connection's close() takes
+// effect once its live transactions finish; aborting a transaction fails its
+// pending requests with an AbortError. Store options (keyPath, autoIncrement)
+// are not modelled, so asking for them throws.
 // `failOpens` / `abortTransactions` make that many next opens or
 // transactions fail, the way a browser's store can fail to be read;
 // `failPuts` makes every write fail, like a full disk; `failGetsOf` makes
@@ -52,6 +55,7 @@ const fakeIndexedDB = () => {
   type Connection = {
     version: number;
     closed: boolean;
+    liveTransactions: number;
     onversionchange?: (event: unknown) => void;
   };
   type Database = {
@@ -138,6 +142,9 @@ const fakeIndexedDB = () => {
         };
         if (target > db.version && db.connections.size > 0) {
           for (const other of [...db.connections]) {
+            if (other.closed) {
+              continue;
+            }
             other.onversionchange?.({
               oldVersion: db.version,
               newVersion: target,
@@ -163,19 +170,42 @@ const fakeIndexedDB = () => {
 
   const connection = (database: Database, version: number) => {
     const { stores } = database;
+    const finishClose = () => {
+      database.connections.delete(conn);
+      for (const retry of [...database.waiting]) {
+        retry();
+      }
+    };
+    const transactionDone = () => {
+      conn.liveTransactions -= 1;
+      if (conn.closed && conn.liveTransactions === 0) {
+        finishClose();
+      }
+    };
     const conn: Connection & Record<string, unknown> = {
       version,
       closed: false,
+      liveTransactions: 0,
       objectStoreNames: { contains: (store: string) => stores.has(store) },
-      createObjectStore: (store: string) => stores.set(store, new Map()),
+      createObjectStore: (
+        store: string,
+        options?: { keyPath?: unknown; autoIncrement?: unknown }
+      ) => {
+        if (
+          options?.keyPath !== undefined ||
+          options?.autoIncrement !== undefined
+        ) {
+          throw new Error('the stand-in does not model store options');
+        }
+        stores.set(store, new Map());
+      },
       close: () => {
         if (conn.closed) {
           return;
         }
         conn.closed = true;
-        database.connections.delete(conn);
-        for (const retry of [...database.waiting]) {
-          retry();
+        if (conn.liveTransactions === 0) {
+          finishClose();
         }
       },
       transaction: (storeName: string) => {
@@ -189,9 +219,21 @@ const fakeIndexedDB = () => {
           throw new DOMException('no such object store', 'NotFoundError');
         }
         const tx: any = {};
+        conn.liveTransactions += 1;
         let pending = 0;
         let active = true;
         let finished = false;
+        const unanswered = new Set<any>();
+        const failUnanswered = () => {
+          for (const request of unanswered) {
+            request.error = new DOMException(
+              'the transaction was aborted',
+              'AbortError'
+            );
+            request.onerror?.();
+          }
+          unanswered.clear();
+        };
         tx.abort = () => {
           if (finished) {
             throw new DOMException(
@@ -204,14 +246,21 @@ const fakeIndexedDB = () => {
             'the transaction was aborted',
             'AbortError'
           );
-          later(() => tx.onabort?.());
+          later(() => {
+            failUnanswered();
+            tx.onabort?.();
+            transactionDone();
+          });
         };
         const deactivateLater = () =>
           later(() => {
             active = false;
             if (pending === 0 && !finished) {
               finished = true;
-              const complete = () => tx.oncomplete?.();
+              const complete = () => {
+                tx.oncomplete?.();
+                transactionDone();
+              };
               if (control.holdCommits) {
                 commits.push(complete);
               } else {
@@ -233,17 +282,21 @@ const fakeIndexedDB = () => {
           }
           const r: any = {};
           pending += 1;
+          unanswered.add(r);
           const answer = () =>
             later(() => {
               if (finished) {
                 return;
               }
+              unanswered.delete(r);
               if (fails) {
                 finished = true;
                 r.error = new Error('the transaction was aborted');
                 r.onerror?.();
+                failUnanswered();
                 tx.error = r.error;
                 tx.onabort?.();
+                transactionDone();
                 return;
               }
               r.result = run();
@@ -1159,6 +1212,71 @@ describe('TinaCloudAuthProvider with a bound token', () => {
     expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe(before);
   });
 
+  const unreadable400 = (error: Error) => ({
+    status: 400,
+    ok: false,
+    headers: new Headers(),
+    json: vi.fn().mockRejectedValue(error),
+  });
+
+  it('sends the token again when the body of a 400 cannot be read', async () => {
+    await storeNewKey();
+    storeBound('tcr1.bound-0');
+    const identity = boundIdentity('tcr1.bound-0');
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(unreadable400(new TypeError('network error')))
+      .mockImplementation(identity);
+    vi.stubGlobal('fetch', fetchMock);
+
+    const token = await buildProvider().getToken();
+
+    expect(tokenCalls(fetchMock)).toHaveLength(2);
+    expect(token.access_token).toBeTruthy();
+    expect(readStorage().refresh_token).toBe('tcr1.bound-1');
+  });
+
+  it('remembers no refusal when the body of a 400 cannot be read', async () => {
+    await storeNewKey();
+    storeBound('tcr1.bound-0');
+    const before = localStorage.getItem(AUTH_TOKEN_KEY);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(unreadable400(new TypeError('network error')));
+    vi.stubGlobal('fetch', fetchMock);
+    const provider = buildProvider();
+
+    const error = await provider.getToken().catch((e) => e);
+
+    expect(error.name).toBe('TokenRefreshUnavailableError');
+    expect(tokenCalls(fetchMock)).toHaveLength(2);
+    expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe(before);
+
+    fetchMock.mockImplementation(boundIdentity('tcr1.bound-0'));
+    skipAhead(60_000);
+    const token = await provider.getToken();
+
+    expect(token.access_token).toBeTruthy();
+    expect(tokenCalls(fetchMock)).toHaveLength(3);
+  });
+
+  it('treats a 400 whose body is not JSON as a refusal', async () => {
+    await storeNewKey();
+    storeBound('tcr1.bound-0');
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(unreadable400(new SyntaxError('Unexpected token <')));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const error = await buildProvider()
+      .getToken()
+      .catch((e) => e);
+
+    expect(error.name).not.toBe('TokenRefreshUnavailableError');
+    expect(error.message).toBe('Unable to refresh auth tokens');
+    expect(tokenCalls(fetchMock)).toHaveLength(1);
+  });
+
   it('upgrades a stored raw refresh token straight away on load', async () => {
     localStorage.setItem(
       AUTH_TOKEN_KEY,
@@ -1212,7 +1330,9 @@ describe('TinaCloudAuthProvider with a bound token', () => {
 
     const token = await buildProvider().getToken();
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(sentParams(fetchMock.mock.calls[0][1]).has('dpop')).toBe(true);
+    expect(sentParams(fetchMock.mock.calls[1][1]).has('dpop')).toBe(false);
     expect(token.access_token).toBe(stillValid);
     expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe(before);
   });
@@ -2426,9 +2546,16 @@ describe('key store database in a shape it does not expect', () => {
       };
     });
 
-    expect(await settles(upgraded, 1000)).toBe('opened');
-    expect(blocked).toBe(false);
+    let opened = false;
+    upgraded.then(() => {
+      opened = true;
+    });
+    await vi.waitFor(() => expect(blocked).toBe(true), FLOW);
+    expect(opened).toBe(false);
+
     idb.releaseRequests();
+
+    expect(await settles(upgraded, 1000)).toBe('opened');
     expect(await publicX((await finding) as CryptoKeyPair)).toBe(
       await publicX(keyPair)
     );
@@ -2509,6 +2636,19 @@ describe('key store that does not answer', () => {
     expect(await settles(storing, 1000)).toEqual({ previous: undefined });
     vi.useRealTimers();
     expect(await publicX(await storedKey())).toBe(await publicX(fresh));
+  });
+
+  it('treats a write whose commit never lands as failed after a second 3 seconds', async () => {
+    const fresh = await p256(false);
+    fakeTimers();
+    idb.holdCommits = true;
+
+    const storing = storeKeyPair(CLIENT_ID, fresh);
+    await vi.waitFor(() => expect(idb.heldCommits()).toBe(1), FLOW);
+    await vi.advanceTimersByTimeAsync(3000);
+    await vi.advanceTimersByTimeAsync(3000);
+
+    expect(await settles(storing, 1000)).toBeNull();
   });
 
   it('releases the session lock and refreshes without a proof when the key store does not answer', async () => {
@@ -2647,6 +2787,139 @@ describe('binding a plain session', () => {
     expect(await proofsSignedBy(fetchMock, existing)).toHaveLength(0);
     expect(token.refresh_token).toBe('raw-1');
     expect(readStorage().refresh_token).toBe('raw-1');
+  });
+
+  it('refreshes the plain token again without a proof when identity refuses it with one', async () => {
+    storePlain(60);
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) =>
+      sentParams(init).has('dpop')
+        ? answer({ status: 401, body: { message: 'refused' } })
+        : plainAnswer()
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const token = await buildProvider().getToken();
+
+    const sent = tokenCalls(fetchMock).map(([, init]) => sentParams(init));
+    expect(sent).toHaveLength(2);
+    expect(sent[0].has('dpop')).toBe(true);
+    expect(sent[1].has('dpop')).toBe(false);
+    expect(sent[1].get('refresh_token')).toBe('raw-0');
+    expect(token.refresh_token).toBe('raw-1');
+    expect(readStorage()).toEqual({
+      access_token: expect.any(String),
+      refresh_token: 'raw-1',
+      bind_checked_at: expect.any(Number),
+    });
+  });
+
+  it('refuses a plain token that identity refuses both with and without a proof', async () => {
+    // too close to expiry to be handed out while the refresh fails
+    storePlain(5);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(answer({ status: 401, body: { message: 'refused' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const provider = buildProvider();
+
+    const error = await provider.getToken().catch((e) => e);
+    await expect(provider.getToken()).rejects.toThrow(
+      'Unable to refresh auth tokens'
+    );
+
+    expect(error.name).not.toBe('TokenRefreshUnavailableError');
+    expect(error.message).toBe('Unable to refresh auth tokens');
+    const sent = tokenCalls(fetchMock).map(([, init]) => sentParams(init));
+    expect(sent).toHaveLength(2);
+    expect(sent[0].has('dpop')).toBe(true);
+    expect(sent[1].has('dpop')).toBe(false);
+  });
+
+  it('releases a caller with a still-valid token by the first attempt timeout when a nonce challenge comes first', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    onTestFinished(() => vi.useRealTimers());
+    storePlain(60);
+    const stored = readStorage();
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) =>
+            setTimeout(
+              () =>
+                resolve(
+                  answer({
+                    status: 400,
+                    body: { error: 'use_dpop_nonce', dpop_nonce: 'tcn1.fresh' },
+                  })
+                ),
+              8000
+            )
+          )
+      )
+      .mockImplementation(
+        (_url: string, init: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            init.signal?.addEventListener('abort', () =>
+              reject(new DOMException('aborted', 'AbortError'))
+            );
+          })
+      );
+    vi.stubGlobal('fetch', fetchMock);
+    const untilCalled = async (times: number) => {
+      while (fetchMock.mock.calls.length < times) {
+        await new Promise((resolve) => realSetTimeout(resolve, 5));
+      }
+    };
+    let released = false;
+    const result = buildProvider()
+      .getToken()
+      .finally(() => {
+        released = true;
+      });
+
+    await settles(untilCalled(1));
+    await vi.advanceTimersByTimeAsync(8000);
+    await settles(untilCalled(2));
+    await vi.advanceTimersByTimeAsync(2900);
+    expect(released).toBe(false);
+    await vi.advanceTimersByTimeAsync(100);
+
+    expect(await settles(result, 1000)).toMatchObject({
+      access_token: stored.access_token,
+      refresh_token: 'raw-0',
+    });
+  });
+
+  it('does not open the key store again in this tab once it could not make a key', async () => {
+    storePlain(60);
+    idb.failPuts = true;
+    let generation = 0;
+    const fetchMock = vi.fn(async () => {
+      generation += 1;
+      return answer({
+        status: 200,
+        body: {
+          access_token: jwtExpiringIn(60),
+          refresh_token: `raw-${generation}`,
+        },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const opens = vi.spyOn(idb, 'open');
+    const provider = buildProvider();
+
+    await provider.getToken();
+    const opensAfterFirst = opens.mock.calls.length;
+    const second = await provider.getToken();
+
+    expect(opensAfterFirst).toBeGreaterThan(0);
+    expect(opens).toHaveBeenCalledTimes(opensAfterFirst);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(sentParams(init).has('dpop')).toBe(false);
+    }
+    expect(second.refresh_token).toBe('raw-2');
   });
 
   it('binds a plain session once when two tabs ask for a token at the same time', async () => {
@@ -2811,14 +3084,22 @@ describe('binding a plain session', () => {
     expect(await publicX(await storedKey())).toBe(signInJwk?.x);
   });
 
-  it('keeps a plain session as it was when the key for its upgrade cannot be stored', async () => {
-    const stillValid = jwtExpiringIn(3600);
+  it('carries on as a plain session when the key for its upgrade cannot be stored', async () => {
     localStorage.setItem(
       AUTH_TOKEN_KEY,
-      JSON.stringify({ access_token: stillValid, refresh_token: 'raw-0' })
+      JSON.stringify({
+        access_token: jwtExpiringIn(3600),
+        refresh_token: 'raw-0',
+      })
     );
-    const before = localStorage.getItem(AUTH_TOKEN_KEY);
-    const fetchMock = vi.fn(async () => {
+    const refreshed = jwtExpiringIn(3600);
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      if (!sentParams(init).has('dpop')) {
+        return answer({
+          status: 200,
+          body: { access_token: refreshed, refresh_token: 'raw-1' },
+        });
+      }
       idb.failOpens = 1; // the store breaks after the key was made
       return boundAnswer();
     });
@@ -2826,14 +3107,68 @@ describe('binding a plain session', () => {
 
     const token = await buildProvider().getToken();
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(token.access_token).toBe(stillValid);
-    expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe(before);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(sentParams(fetchMock.mock.calls[1][1]).has('dpop')).toBe(false);
+    expect(token.access_token).toBe(refreshed);
+    expect(readStorage()).toEqual({
+      access_token: refreshed,
+      refresh_token: 'raw-1',
+    });
     expect(await storedKey()).toBeNull();
     await vi.waitFor(
       async () => expect(await readKeyRecord(STAGING_ID)).toBeUndefined(),
       FLOW
     );
+  });
+
+  it('refreshes the plain token once more without a proof when the key cannot be stored after a bound answer', async () => {
+    storePlain(60);
+    const refreshed = jwtExpiringIn(3600);
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      if (!sentParams(init).has('dpop')) {
+        return answer({
+          status: 200,
+          body: { access_token: refreshed, refresh_token: 'raw-1' },
+        });
+      }
+      idb.failPuts = true;
+      return boundAnswer();
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const token = await settles(buildProvider().getToken());
+
+    const sent = tokenCalls(fetchMock).map(([, init]) => sentParams(init));
+    expect(sent).toHaveLength(2);
+    expect(sent[0].has('dpop')).toBe(true);
+    expect(sent[1].has('dpop')).toBe(false);
+    expect(sent[1].get('refresh_token')).toBe('raw-0');
+    expect(token).toMatchObject({
+      access_token: refreshed,
+      refresh_token: 'raw-1',
+    });
+    expect(readStorage()).toEqual({
+      access_token: refreshed,
+      refresh_token: 'raw-1',
+    });
+    expect(await storedKey()).toBeNull();
+  });
+
+  it('does not store a bound token that answers a request without a proof', async () => {
+    removeLocks();
+    storePlain(60);
+    const before = localStorage.getItem(AUTH_TOKEN_KEY);
+    const fetchMock = vi.fn().mockResolvedValue(boundAnswer());
+    vi.stubGlobal('fetch', fetchMock);
+
+    await settles(
+      buildProvider()
+        .getToken()
+        .catch(() => null)
+    );
+
+    expect(sentParams(fetchMock.mock.calls[0][1]).has('dpop')).toBe(false);
+    expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe(before);
   });
 
   it('does not upgrade a plain session without the Web Locks API', async () => {

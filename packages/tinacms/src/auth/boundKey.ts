@@ -129,7 +129,7 @@ const withStore = async <T>(
         tx.abort();
       } catch {
         // too late to abort: the commit under way decides whether it was stored
-        return await complete;
+        return await inTime(complete);
       }
       throw e;
     }
