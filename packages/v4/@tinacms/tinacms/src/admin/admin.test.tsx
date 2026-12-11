@@ -732,7 +732,7 @@ describe('TinaAdmin unsaved changes', () => {
     await waitFor(() =>
       expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Hello')
     );
-    expect(documentStatus()).toHaveTextContent('No changes');
+    expect(documentStatus()).toBeEmptyDOMElement();
     expect(reloadIsBlocked()).toBe(false);
   });
 
@@ -1162,22 +1162,6 @@ describe('TinaAdmin draft recovery contract', () => {
         'Unsaved edits kept in this browser'
       )
     ).toBeVisible();
-  });
-
-  it('shows no No-changes chip while the prompt waits, and brings it back after Discard', async () => {
-    store(hello, { title: 'Mine' }, { title: 'Hello' });
-    const user = await openDoc(/hello\.mdx/);
-    await screen.findByText('Resume your unsaved edits?');
-    expect(documentStatus()).not.toHaveTextContent('No changes');
-    await user.click(screen.getByRole('button', { name: 'Discard' }));
-    await user.click(
-      within(await screen.findByRole('alertdialog')).getByRole('button', {
-        name: 'Discard',
-      })
-    );
-    await waitFor(() =>
-      expect(documentStatus()).toHaveTextContent('No changes')
-    );
   });
 
   it('shows Unsaved while typing under the prompt and Saved after Save', async () => {
@@ -2143,33 +2127,31 @@ describe('TinaAdmin below desktop', () => {
     }));
   afterEach(() => vi.unstubAllGlobals());
 
-  it('on a tablet, Maximise form shows one view with the View switch, and Escape restores the split', async () => {
+  it('on a tablet, Maximise shows one view with the View switch, and Escape restores the split', async () => {
     stubWidth(900);
     window.location.hash = DOCUMENT;
     const user = userEvent.setup();
     renderAdmin('about:blank');
-    await user.click(
-      await screen.findByRole('button', { name: 'Maximise form' })
-    );
+    await user.click(await screen.findByRole('button', { name: 'Maximise' }));
     expect(screen.getByRole('group', { name: 'View' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Restore form' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Restore' })).toHaveFocus();
     await user.keyboard('{Escape}');
     await waitFor(() =>
       expect(screen.queryByRole('group', { name: 'View' })).toBeNull()
     );
-    expect(screen.getByRole('button', { name: 'Maximise form' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Maximise' })).toHaveFocus();
   });
 
-  it('on a tablet, Maximise preview then Restore preview focuses Maximise form', async () => {
+  it('on a tablet, Expand preview then Collapse preview focuses Maximise', async () => {
     stubWidth(900);
     window.location.hash = DOCUMENT;
     const user = userEvent.setup();
     renderAdmin('about:blank');
     await user.click(
-      await screen.findByRole('button', { name: 'Maximise preview' })
+      await screen.findByRole('button', { name: 'Expand preview' })
     );
-    await user.click(screen.getByRole('button', { name: 'Restore preview' }));
-    expect(screen.getByRole('button', { name: 'Maximise form' })).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: 'Collapse preview' }));
+    expect(screen.getByRole('button', { name: 'Maximise' })).toHaveFocus();
   });
 
   describe('with the media picker open', () => {
@@ -2227,25 +2209,23 @@ describe('TinaAdmin below desktop', () => {
       return screen.findByRole('region', { name: /^Choose / });
     };
 
-    it('Maximise preview closes the picker and focuses Restore preview', async () => {
+    it('Expand preview closes the picker and focuses Collapse preview', async () => {
       const user = await openOnTablet();
       await openPicker(user);
-      await user.click(
-        screen.getByRole('button', { name: 'Maximise preview' })
-      );
+      await user.click(screen.getByRole('button', { name: 'Expand preview' }));
       await waitFor(() =>
         expect(screen.queryByRole('region', { name: /^Choose / })).toBeNull()
       );
       expect(
-        screen.getByRole('button', { name: 'Restore preview' })
+        screen.getByRole('button', { name: 'Collapse preview' })
       ).toHaveFocus();
     });
 
-    it('Maximise form closes the picker', async () => {
+    it('Maximise closes the picker', async () => {
       const user = await openOnTablet();
       await openPicker(user);
-      await user.click(screen.getByRole('button', { name: 'Maximise form' }));
-      await screen.findByRole('button', { name: 'Restore form' });
+      await user.click(screen.getByRole('button', { name: 'Maximise' }));
+      await screen.findByRole('button', { name: 'Restore' });
       await waitFor(() =>
         expect(screen.queryByRole('region', { name: /^Choose / })).toBeNull()
       );
@@ -2253,9 +2233,7 @@ describe('TinaAdmin below desktop', () => {
 
     it('a picker opened while the form is maximised stays open', async () => {
       const user = await openOnTablet();
-      await user.click(
-        await screen.findByRole('button', { name: 'Maximise form' })
-      );
+      await user.click(await screen.findByRole('button', { name: 'Maximise' }));
       await openPicker(user);
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(screen.getByRole('region', { name: /^Choose / })).toBeVisible();

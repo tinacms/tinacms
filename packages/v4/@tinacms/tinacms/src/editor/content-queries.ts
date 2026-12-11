@@ -20,7 +20,12 @@ import {
   isProviderRefusalCode,
 } from '../core/content/contract';
 import { invariant } from '../core/invariant';
-import { fieldsOf, scalarItemOf } from '../core/schema/children';
+import {
+  fieldsetsOf,
+  fieldsOf,
+  scalarItemOf,
+  TEMPLATE_KEY,
+} from '../core/schema/children';
 import type { FieldSchema, TinaDocument } from '../core/schema/types';
 import { takeScopeTicket, useFormStore } from '../form/form-store';
 import { RpcError } from '../rpc/proxy';
@@ -228,14 +233,17 @@ export const useSaveDocument = (): DocumentSave => {
   const content = useContentSlice();
   const server = useRpcClient<ContentSaveSegments>({ url: runtime.rpcUrl });
   const queryClient = useQueryClient();
+  const schemaOf = (collection: string) =>
+    runtime.schema.collections.find(({ name }) => name === collection);
   const savesThroughServer = (collection: string): boolean => {
-    const schema = runtime.schema.collections.find(
-      ({ name }) => name === collection
-    );
+    const schema = schemaOf(collection);
     if (!schema) return false;
     return (
       schema.hooks?.some(({ name }) => runtime.serverHooks.has(name)) ===
-        true || listsCustomValidator(schema.fields, runtime.customValidators)
+        true ||
+      fieldsetsOf(schema).some((fields) =>
+        listsCustomValidator(fields, runtime.customValidators)
+      )
     );
   };
   const saveThroughServer = async ({
@@ -263,7 +271,12 @@ export const useSaveDocument = (): DocumentSave => {
           'content-create-missing',
           'This content provider cannot create documents'
         );
-        return content.create(input.collection, input.path, input.value);
+        const template = input.value[TEMPLATE_KEY];
+        const hasTemplates =
+          schemaOf(input.collection)?.templates !== undefined;
+        return hasTemplates && typeof template === 'string'
+          ? content.create(input.collection, input.path, input.value, template)
+          : content.create(input.collection, input.path, input.value);
       }
       return content.update(input.collection, input.path, input.value);
     },

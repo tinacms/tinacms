@@ -1,5 +1,6 @@
 import type { FieldTransformContext } from '../field/contract';
-import type { FieldSchema, TinaDocument } from '../schema/types';
+import { TEMPLATE_KEY } from '../schema/children';
+import type { DocumentShape, FieldSchema, TinaDocument } from '../schema/types';
 
 export const ingestDocument = (
   storedDocument: TinaDocument | undefined,
@@ -39,4 +40,26 @@ export const digestDocument = (
       : value;
   }
   return reconstructedDocument;
+};
+
+export const ingestShape = (
+  storedDocument: TinaDocument | undefined,
+  shape: DocumentShape,
+  context: FieldTransformContext
+): TinaDocument => {
+  const values = ingestDocument(storedDocument, shape.fields, context);
+  return shape.template === undefined
+    ? values
+    : { [TEMPLATE_KEY]: shape.template, ...values };
+};
+
+export const digestShape = (
+  values: TinaDocument | undefined,
+  shape: DocumentShape,
+  context: FieldTransformContext
+): TinaDocument => {
+  const document = digestDocument(values, shape.fields, context);
+  return shape.template === undefined
+    ? document
+    : { [TEMPLATE_KEY]: shape.template, ...document };
 };

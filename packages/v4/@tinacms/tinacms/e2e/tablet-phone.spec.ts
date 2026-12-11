@@ -243,15 +243,15 @@ test.describe('tablet document', () => {
     await page.keyboard.press('ArrowRight');
     await page.setViewportSize(DESKTOP);
     const form = page.getByRole('complementary', { name: 'Document form' });
-    expect((await form.boundingBox())?.width).toBe(352);
+    expect((await form.boundingBox())?.width).toBe(440);
   });
 
-  test('Maximise preview enters one view and Escape restores it', async ({
+  test('Expand preview enters one view and Escape restores it', async ({
     page,
   }) => {
     await open(page, TABLET);
     const loads = await countLoads(page);
-    await page.getByRole('button', { name: 'Maximise preview' }).click();
+    await page.getByRole('button', { name: 'Expand preview' }).click();
     await expect(
       page.getByRole('group', { name: 'View', exact: true })
     ).toBeVisible();
@@ -264,13 +264,13 @@ test.describe('tablet document', () => {
     expect(await loads()).toBe(0);
   });
 
-  test('Maximise form starts on the form, and Restore form returns to the split', async ({
+  test('Maximise starts on the form, and Restore returns to the split', async ({
     page,
   }) => {
     await open(page, TABLET);
-    await page.getByRole('button', { name: 'Maximise form' }).click();
+    await page.getByRole('button', { name: 'Maximise', exact: true }).click();
     await expect(page.locator('iframe[title="Preview"]')).toBeHidden();
-    await page.getByRole('button', { name: 'Restore form' }).click();
+    await page.getByRole('button', { name: 'Restore', exact: true }).click();
     await expect(page.locator('iframe[title="Preview"]')).toBeVisible();
   });
 

@@ -96,8 +96,8 @@ function SheetContent({
         data-side={side}
         {...props}
       >
-        {children}
         {chrome}
+        {children}
         {!footSheet && showCloseButton ? (
           <SheetPrimitive.Close
             data-slot='sheet-close'

@@ -4,7 +4,7 @@ import type { ValidatorFactory } from '../core/field/contract';
 import { defineHook, defineHooksPlugin } from '../core/form/hooks';
 import { definePlugin } from '../core/plugin';
 import type {
-  CollectionSchema,
+  CollectionBase,
   FieldSchema,
   ValidatorRef,
 } from '../core/schema/types';
@@ -85,8 +85,18 @@ const recordingHooks = defineHooksPlugin('test:hooks', [
   }),
 ]);
 
+const templateAddingHooks = defineHooksPlugin('test:template-hooks', [
+  defineHook('add-template', {
+    server: async () => ({
+      default: defineServerHook(() => ({
+        beforeSave: (document) => ({ ...document, _template: 'sneaky' }),
+      })),
+    }),
+  }),
+]);
+
 const setup = (
-  collection: Partial<CollectionSchema> & { fields: FieldSchema[] },
+  collection: Partial<CollectionBase> & { fields: FieldSchema[] },
   extra: ReturnType<typeof definePlugin>[] = [],
   options: { withSchema?: boolean } = {}
 ) => {
@@ -132,6 +142,29 @@ afterEach(() => {
 });
 
 describe('the Backend runs validators before a save', () => {
+  it('drops a _template that a beforeSave hook adds to a fields collection', async () => {
+    const { save, update } = setup(
+      {
+        fields: [field('string', 'title')],
+        hooks: [{ name: 'add-template' }],
+      },
+      [templateAddingHooks]
+    );
+    expect((await save({ title: 'Hi' })).status).toBe(200);
+    expect(update.mock.calls[0][0].value).toEqual({ title: 'Hi' });
+  });
+
+  it('keeps the value of a _template field the fields collection declares', async () => {
+    const { save, update } = setup({
+      fields: [field('string', 'title'), field('string', '_template')],
+    });
+    expect((await save({ title: 'Hi', _template: 'mine' })).status).toBe(200);
+    expect(update.mock.calls[0][0].value).toEqual({
+      title: 'Hi',
+      _template: 'mine',
+    });
+  });
+
   it('runs the validators before the server hooks, and the hook sees a valid document only', async () => {
     const { save, update } = setup(
       {

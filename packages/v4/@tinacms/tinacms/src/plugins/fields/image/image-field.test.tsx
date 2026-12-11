@@ -18,10 +18,7 @@ import {
   type MediaUrlOptions,
 } from '../../../core/media/contract';
 import { type PluginManifest, definePlugin } from '../../../core/plugin';
-import type {
-  CollectionSchema,
-  TinaDocument,
-} from '../../../core/schema/types';
+import type { DocumentShape, TinaDocument } from '../../../core/schema/types';
 import { validateField } from '../../../core/validation';
 import { FormScopeContext } from '../../../editor/context';
 import type { FormViewStore } from '../../../editor/form-view-state';
@@ -45,7 +42,7 @@ const valueOf = (name: string) =>
     toFieldAddress(name)
   ];
 
-const collection: CollectionSchema = {
+const collection: DocumentShape = {
   name: 'post',
   label: 'Posts',
   format: 'mdx',
@@ -103,7 +100,7 @@ const resolveRegistry = (): Promise<FieldRegistry> =>
 const renderField = (
   document?: TinaDocument,
   media: MediaProvider = createMedia(),
-  schema: CollectionSchema = collection,
+  schema: DocumentShape = collection,
   extra?: ReactNode,
   morePlugins: PluginManifest[] = []
 ) =>
@@ -465,7 +462,7 @@ describe('ImageField missing images', () => {
 
 describe('ImageField inside an array', () => {
   it("keeps a removed item's image off the item that takes its place", async () => {
-    const authors: CollectionSchema = {
+    const authors: DocumentShape = {
       name: 'post',
       format: 'mdx',
       fields: [
@@ -511,7 +508,7 @@ describe('ImageField inside an array', () => {
 });
 
 describe('ImageField cover', () => {
-  const coverCollection = (cover: 'wide' | 'tall'): CollectionSchema => ({
+  const coverCollection = (cover: 'wide' | 'tall'): DocumentShape => ({
     name: 'post',
     format: 'mdx',
     fields: [t.image({ name: 'hero', label: 'Hero', cover })],
@@ -555,7 +552,7 @@ describe('ImageField cover', () => {
 });
 
 describe('ImageField gallery', () => {
-  const galleryCollection: CollectionSchema = {
+  const galleryCollection: DocumentShape = {
     name: 'post',
     format: 'mdx',
     fields: [

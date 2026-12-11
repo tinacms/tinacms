@@ -10,7 +10,11 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from '@tinacms/ui/components/dropdown-menu';
+import type { Glyph } from '@tinacms/ui/components/icon';
 import { cn } from '@tinacms/ui/lib/utils';
+
+const PRESSED_TOOL =
+  'bg-[color:color-mix(in_srgb,var(--secondary),var(--secondary-hover))] hover:bg-[color:color-mix(in_srgb,var(--secondary),var(--secondary-hover))] not-disabled:not-aria-disabled:hover:bg-[color:color-mix(in_srgb,var(--secondary),var(--secondary-hover))]';
 
 type PanelHeaderProps = Omit<ComponentProps<'div'>, 'children'> & {
   /** Long titles end in an ellipsis. A back button replaces it. */
@@ -27,17 +31,26 @@ type PanelHeaderProps = Omit<ComponentProps<'div'>, 'children'> & {
   /** At most one action, as a ghost `Button size='sm'`. */
   action?: ReactElement;
   /**
-   * Where the action sits. `end` puts it before the ⋯ menu, Maximise and close, for
+   * Where the action sits. `end` puts it before the tools, Maximise, ⋯ and close, for
    * an action whose words change and must not move. Tab order follows the screen.
    */
   actionAt?: 'start' | 'end';
+  /** Toggle icon buttons at the end, each named and tipped by its label. */
+  tools?: {
+    label: string;
+    icon: Glyph;
+    pressed: boolean;
+    onPress: () => void;
+  }[];
+  /** Names the group of tools for screen readers. */
+  toolsLabel?: string;
   /** `DropdownMenuItem`s. Without them there is no ⋯ button. */
   menu?: ReactNode;
   menuLabel?: string;
   /** Shows close, with these words for screen readers. */
   closeLabel?: string;
   onClose?: () => void;
-  /** Shows a Maximise button before close ("Restore" while true). Without `onMaximise` there is none. */
+  /** Shows a Maximise button before ⋯ ("Restore" while true). Without `onMaximise` there is none. */
   maximised?: boolean;
   onMaximise?: () => void;
   /** Names the Maximise button when off and on. They default to "Maximise" and "Restore". */
@@ -46,8 +59,8 @@ type PanelHeaderProps = Omit<ComponentProps<'div'>, 'children'> & {
 
 /**
  * The 44px bar at the top of every panel (64px with a `trail`): a title or a back button, at most one
- * action (after the title, or at the end with `actionAt`), then the ⋯ menu and close
- * at the end. Tab goes back, action, ⋯, maximise, close.
+ * action (after the title, or at the end with `actionAt`), then any tools, Maximise, the
+ * ⋯ menu and close at the end. Tab goes back, action, tools, maximise, ⋯, close.
  */
 function PanelHeader({
   heading,
@@ -57,6 +70,8 @@ function PanelHeader({
   onBack,
   action,
   actionAt = 'start',
+  tools,
+  toolsLabel,
   menu,
   menuLabel = heading ? `${heading} actions` : 'More actions',
   closeLabel,
@@ -111,6 +126,38 @@ function PanelHeader({
       {actionAt === 'start' ? action : null}
       {titled ? null : <span aria-hidden='true' className='flex-1' />}
       {actionAt === 'end' ? action : null}
+      {tools ? (
+        <div
+          role='group'
+          aria-label={toolsLabel}
+          className='flex flex-none items-center gap-0.5'
+        >
+          {tools.map((tool) => (
+            <Button
+              key={tool.label}
+              variant='icon'
+              size='sm'
+              icon={tool.icon}
+              selected={tool.pressed}
+              className={tool.pressed ? PRESSED_TOOL : undefined}
+              aria-pressed={tool.pressed}
+              tooltipSide='bottom'
+              onClick={tool.onPress}
+            >
+              {tool.label}
+            </Button>
+          ))}
+        </div>
+      ) : null}
+      {onMaximise ? (
+        <Button
+          variant='icon'
+          size='sm'
+          icon={maximised ? 'restore' : 'maximise'}
+          aria-label={maximised ? maximiseLabels[1] : maximiseLabels[0]}
+          onClick={onMaximise}
+        />
+      ) : null}
       {menu ? (
         <DropdownMenu>
           <DropdownMenuTrigger
@@ -121,16 +168,6 @@ function PanelHeader({
             {menu}
           </DropdownMenuContent>
         </DropdownMenu>
-      ) : null}
-      {onMaximise ? (
-        <Button
-          variant='icon'
-          size='sm'
-          icon={maximised ? 'restore' : 'maximise'}
-          aria-label={maximised ? maximiseLabels[1] : maximiseLabels[0]}
-          aria-pressed={maximised}
-          onClick={onMaximise}
-        />
       ) : null}
       {closeLabel ? (
         <Button

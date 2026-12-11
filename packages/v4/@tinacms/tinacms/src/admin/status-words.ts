@@ -31,7 +31,7 @@ export function statusWords(
       if (summary.kept) return 'Unsaved edits kept in this browser';
       return local ? 'No saves yet this session' : 'No changes';
     case 'unsaved':
-      return 'Unsaved changes';
+      return 'Unsaved';
     case 'saving':
       if (summary.runIndex !== undefined) {
         return `Saving ${summary.runIndex} of ${summary.runTotal}…`;

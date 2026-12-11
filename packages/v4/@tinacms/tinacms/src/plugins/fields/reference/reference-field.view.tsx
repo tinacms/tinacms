@@ -143,7 +143,7 @@ export function ReferenceFieldView({
 
   return (
     <FieldWrapper {...frame} disabled={disabled}>
-      <div className='flex items-center gap-1.5'>
+      <div className='flex w-full items-center gap-1.5'>
         <Combobox
           items={items}
           value={selected}
@@ -158,7 +158,7 @@ export function ReferenceFieldView({
             ref={ref}
             id={id}
             data-active={active ? '' : undefined}
-            className='min-w-0 flex-1'
+            className='w-full min-w-0 flex-1'
             disabled={disabled}
             showClear={clearable}
             triggerTabbable={false}
@@ -190,7 +190,7 @@ export function ReferenceFieldView({
             </ComboboxList>
           </ComboboxContent>
         </Combobox>
-        {onOpen ? (
+        {onOpen && value !== null ? (
           <span className='size-8 flex-none'>
             {found && !missing && !disabled ? (
               <Button

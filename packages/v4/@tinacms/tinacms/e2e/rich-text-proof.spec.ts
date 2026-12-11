@@ -7,6 +7,7 @@ import {
   formColumn,
   setKeyboardHeight,
   toolbar,
+  setColumnWidth,
 } from './form-column';
 
 const PLAYGROUND = path.join(
@@ -44,7 +45,7 @@ const save = (page: Page) =>
 const status = (page: Page) =>
   formColumn(page)
     .locator('[data-slot="form-bar"]')
-    .getByText(/^(No changes|Unsaved|Saved)$/);
+    .getByText(/^(Unsaved|Saved)$/);
 
 const openTool = async (page: Page, name: string) => {
   const direct = toolbar(page).getByRole('button', { name, exact: true });
@@ -97,7 +98,7 @@ test('AC18: focusing then blurring the body leaves the form clean', async ({
   await page.goto(POST('hello-world.mdx'));
   await body(page).click();
   await page.getByRole('textbox', { name: /^Title/ }).click();
-  await expect(status(page)).toHaveText('No changes');
+  await expect(status(page)).toHaveCount(0);
   await expect(save(page)).toBeDisabled();
 });
 
@@ -339,6 +340,8 @@ test.describe('blocked tools in a real browser', () => {
     page,
   }) => {
     await page.goto(POST('long-post.mdx'));
+    await expect(body(page)).toBeVisible();
+    await setColumnWidth(page, 352);
     await body(page).getByText('Ada').first().scrollIntoViewIfNeeded();
     await body(page).getByText('Ada').first().click();
     const tb = toolbar(page);

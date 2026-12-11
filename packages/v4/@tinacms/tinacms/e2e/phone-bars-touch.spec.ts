@@ -376,7 +376,7 @@ test.describe('AC20: tapping the preview on a phone', () => {
     await expect(footBar(page)).toBeVisible();
     await frame(page).getByText('Playground Blog').click();
     await expect(
-      page.getByRole('heading', { name: 'site.json' })
+      page.getByRole('heading', { name: 'site', exact: true })
     ).toBeVisible();
     await expect(
       viewSwitch(page).getByRole('button', { name: 'Form' })
@@ -564,12 +564,10 @@ test.describe('AC22 to AC24: the phone status bar', () => {
   });
 
   for (const size of [TABLET, DESKTOP]) {
-    test(`AC22: at ${size.width}px it keeps the long words`, async ({
-      page,
-    }) => {
+    test(`AC22: at ${size.width}px it reads Unsaved`, async ({ page }) => {
       await openDeclared(page, size);
       await typeTitle(page);
-      await expect(statusState(page)).toHaveText('Unsaved changes');
+      await expect(statusState(page)).toHaveText('Unsaved');
     });
   }
 
@@ -612,7 +610,7 @@ test.describe('AC22 to AC24: the phone status bar', () => {
     expect(Math.abs(branch.y - state.y)).toBeLessThan(14);
   });
 
-  test('AC24: the live region holds one copy, in short words on a phone and long words elsewhere', async ({
+  test('AC24: the live region holds one copy at every width', async ({
     page,
   }) => {
     await openDeclared(page, P390);
@@ -622,9 +620,8 @@ test.describe('AC22 to AC24: the phone status bar', () => {
     await expect(live).toHaveText('Unsaved');
     const text = await statusBar(page).evaluate((node) => node.textContent);
     expect(text?.match(/Unsaved/g)).toHaveLength(1);
-    expect(text).not.toContain('Unsaved changes');
     await page.setViewportSize(DESKTOP);
-    await expect(live).toHaveText('Unsaved changes');
+    await expect(live).toHaveText('Unsaved');
     const wide = await statusBar(page).evaluate((node) => node.textContent);
     expect(wide?.match(/Unsaved/g)).toHaveLength(1);
   });
@@ -951,6 +948,8 @@ for (const touch of [true, false]) {
     });
 
     for (const size of [P390, DESKTOP]) {
+      // The narrow list layout shows its row menu at rest for every pointer.
+      const rowMenuAtRest = touch || size === P390;
       test(`AC30: list card actions show at rest only with a finger at ${size.width}px`, async ({
         page,
       }) => {
@@ -966,7 +965,7 @@ for (const touch of [true, false]) {
         ).toBeVisible();
       });
 
-      test(`AC30: collection table row actions show at rest only with a finger at ${size.width}px`, async ({
+      test(`AC30: collection table row actions at rest at ${size.width}px`, async ({
         page,
       }) => {
         await gotoAt(page, size, '/#/collections/post/folder/guides');
@@ -975,7 +974,7 @@ for (const touch of [true, false]) {
         });
         await expect(actions).toBeAttached();
         await page.mouse.move(2, 2);
-        await expectShownAtRest(actions, touch);
+        await expectShownAtRest(actions, rowMenuAtRest);
       });
     }
 
@@ -1174,7 +1173,7 @@ test.describe('AC35: no phone screen scrolls sideways at 375px', () => {
       'a collection table',
       async (page) => {
         await gotoAt(page, P375, '/#/collections/post/folder/guides');
-        await expect(page.getByRole('row').first()).toBeVisible();
+        await expect(page.getByRole('row').last()).toBeVisible();
       },
     ],
     [
@@ -1251,4 +1250,27 @@ test.describe('AC35: no phone screen scrolls sideways at 375px', () => {
       await noSideways(page);
     });
   }
+});
+
+test.describe('on a touch phone', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: P390 });
+
+  test('the current breadcrumb step lines up with the steps before it', async ({
+    page,
+  }) => {
+    await page.goto('/#/collections/post/folder/guides');
+    const trail = page.getByRole('navigation', { name: 'Collection path' });
+    const textMiddle = (step: Locator) =>
+      step.evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const { top, height } = range.getBoundingClientRect();
+        return top + height / 2;
+      });
+    const above = await textMiddle(
+      trail.getByRole('button', { name: 'Posts' })
+    );
+    const current = await textMiddle(trail.locator('[aria-current=page]'));
+    expect(Math.abs(current - above)).toBeLessThan(1);
+  });
 });

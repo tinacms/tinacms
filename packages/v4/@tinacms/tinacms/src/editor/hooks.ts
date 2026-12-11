@@ -26,6 +26,7 @@ import { invariant } from '../core/invariant';
 import type { SliceState, TinaStoreState } from '../core/plugin';
 import {
   type CollectionSchema,
+  type DocumentShape,
   type FieldSchema,
   type TinaDocument,
   hasValidator,
@@ -210,7 +211,7 @@ export function useFormId(): FormId {
   return useFormScope('form-id-outside-provider', 'useFormId').formId;
 }
 
-export function useFormCollection(): CollectionSchema {
+export function useFormCollection(): DocumentShape {
   return useFormScope('form-collection-outside-provider', 'useFormCollection')
     .collection;
 }

@@ -16,8 +16,18 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@tinacms/ui/components/dialog';
+import {
+  FieldMessage,
+  FieldWrapper,
+} from '@tinacms/ui/components/field-wrapper';
 import { Input } from '@tinacms/ui/components/input';
-import { Label } from '@tinacms/ui/components/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@tinacms/ui/components/select';
 import { toast } from '@tinacms/ui/components/toast';
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import {
@@ -46,13 +56,22 @@ const plural = (count: number, one: string, many: string): string =>
 /** Where focus goes when a dialog closes. `false` leaves focus alone, for a caller that moves it later. */
 export type FocusTarget = () => HTMLElement | null | false;
 
-const EMPTY_NAME_MESSAGE = 'Enter a name.';
+const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const NAME_PATTERN_MESSAGE = 'Use letters, numbers, dashes and dots.';
+const NO_TEMPLATE_MESSAGE = 'Choose a template.';
 
 /** What the dialog shows under its box: a sentence, plus the documents that block it. */
 interface Refusal {
   message: string;
   blockedBy: DocumentReferrer[];
 }
+
+const isNameRefusal = (cause: unknown): boolean => {
+  if (cause instanceof ContentError) {
+    return cause.code === 'name-taken' || cause.code === 'invalid-path';
+  }
+  return false;
+};
 
 const refusalOf = (cause: unknown): Refusal => {
   if (cause instanceof UnsavedReferrersError) {
@@ -110,61 +129,117 @@ interface NameDialogProps {
   description?: string;
   /** The box's name, such as "File name". */
   label: string;
+  placeholder?: string;
+  /** What an empty name shows, such as "Enter a file name." */
+  emptyMessage: string;
   confirmLabel: string;
   initialName: string;
   /** Fixed text after the box, such as `.mdx`. */
   extension?: string;
-  /** Resolves when the action worked; throws the refusal to show under the box. */
-  onSubmit: (name: string) => Promise<void>;
+  /**
+   * The templates of a collection that has them, by name and label. The dialog then asks for a
+   * template above the name and passes its name to `onSubmit`.
+   */
+  templates?: { name: string; label: string }[];
+  /** Gets the trimmed name. Resolves when the action worked; throws the refusal to show under the box. */
+  onSubmit: (name: string, template?: string) => Promise<void>;
   onClose: () => void;
   focusAfter: FocusTarget;
 }
 
 function NameForm({
   label,
+  placeholder,
+  emptyMessage,
+  description,
   confirmLabel,
   initialName,
   extension,
+  templates,
   onSubmit,
   onClose,
 }: Pick<
   NameDialogProps,
   | 'label'
+  | 'placeholder'
+  | 'emptyMessage'
+  | 'description'
   | 'confirmLabel'
   | 'initialName'
   | 'extension'
+  | 'templates'
   | 'onSubmit'
   | 'onClose'
 >) {
   const inputId = useId();
   const errorId = useId();
+  const helpId = useId();
+  const templateId = useId();
+  const templateErrorId = useId();
   const [name, setName] = useState(initialName);
+  const [template, setTemplate] = useState<string | null>(null);
+  const [templateMessage, setTemplateMessage] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const [busy, setBusy] = useState(false);
+  const edits = useRef(0);
+  const presses = useRef(0);
+  const [shown, setShown] = useState(0);
   const error = refusal === null ? null : refusal.message;
+  const nameHelp = templates === undefined ? undefined : description;
+  // Without a template select the title and description say what the box asks.
+  const labelHidden = templates === undefined;
+
+  // A message remounts on every failed press, so a screen reader announces it again.
+  const refuse = (next: Refusal | null, templateText: string | null) => {
+    presses.current += 1;
+    setShown(presses.current);
+    setRefusal(next);
+    setTemplateMessage(templateText);
+  };
+
+  const problemWith = (trimmed: string): string | null => {
+    if (trimmed === '') return emptyMessage;
+    if (!NAME_PATTERN.test(trimmed)) return NAME_PATTERN_MESSAGE;
+    const allowed = extension
+      ? isValidFileName(`${trimmed}${extension}`, extension)
+      : isValidName(trimmed);
+    return allowed ? null : new ContentError('invalid-path').message;
+  };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
-    const valid = extension
-      ? isValidFileName(`${name}${extension}`, extension)
-      : isValidName(name);
-    if (!valid) {
-      setRefusal({
-        message:
-          name.trim() === ''
-            ? EMPTY_NAME_MESSAGE
-            : new ContentError('invalid-path').message,
-        blockedBy: [],
-      });
+    const templateMissing = templates !== undefined && template === null;
+    const trimmed = name.trim();
+    const problem = problemWith(trimmed);
+    if (problem !== null || templateMissing) {
+      refuse(
+        problem === null ? null : { message: problem, blockedBy: [] },
+        templateMissing ? NO_TEMPLATE_MESSAGE : null
+      );
       return;
     }
+    setTemplateMessage(null);
     setBusy(true);
+    const submittedAt = edits.current;
     try {
-      await onSubmit(name);
+      await onSubmit(trimmed, template ?? undefined);
       onClose();
     } catch (cause) {
-      setRefusal(refusalOf(cause));
+      const nameChanged = submittedAt !== edits.current;
+      if (nameChanged && isNameRefusal(cause)) {
+        setBusy(false);
+        return;
+      }
+      if (
+        templates &&
+        cause instanceof ContentError &&
+        cause.code === 'invalid-template'
+      ) {
+        refuse(null, cause.message);
+      } else {
+        refuse(refusalOf(cause), null);
+      }
       setBusy(false);
     }
   };
@@ -175,43 +250,103 @@ function NameForm({
       className='flex flex-col gap-4 max-md:flex-1'
       noValidate
     >
-      <div className='flex flex-col gap-1.5'>
-        <Label htmlFor={inputId}>{label}</Label>
-        <div className='flex items-center gap-2'>
-          <Input
-            id={inputId}
-            value={name}
-            autoComplete='off'
-            spellCheck={false}
-            aria-invalid={error === null ? undefined : true}
-            aria-describedby={error === null ? undefined : errorId}
-            onChange={(event) => {
-              setName(event.target.value);
-              setRefusal(null);
-            }}
-          />
-          {extension ? (
-            <span className='flex-none font-mono text-sm text-muted-foreground'>
-              {extension}
-            </span>
-          ) : null}
-        </div>
-        {refusal === null ? null : (
-          <div
-            id={errorId}
-            role='alert'
-            className='flex flex-col gap-1 text-sm text-destructive'
-          >
-            <p className='m-0'>{refusal.message}</p>
-            {refusal.blockedBy.length === 0 ? null : (
-              <DocumentList referrers={refusal.blockedBy} onOpen={onClose} />
+      <div className='flex flex-col gap-5'>
+        {templates ? (
+          <FieldWrapper label='Template' htmlFor={templateId}>
+            <Select
+              items={templates.map((each) => ({
+                value: each.name,
+                label: each.label,
+              }))}
+              value={template}
+              onValueChange={(next) => {
+                setTemplate(next);
+                setTemplateMessage(null);
+              }}
+            >
+              <SelectTrigger
+                id={templateId}
+                className='w-full'
+                aria-invalid={templateMessage === null ? undefined : true}
+                aria-describedby={
+                  templateMessage === null ? undefined : templateErrorId
+                }
+              >
+                <SelectValue placeholder='Choose a template' />
+              </SelectTrigger>
+              <SelectContent>
+                {templates.map((each) => (
+                  <SelectItem key={each.name} value={each.name}>
+                    <span className='min-w-0 truncate'>{each.label}</span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {templateMessage === null ? null : (
+              <FieldMessage key={shown} id={templateErrorId}>
+                {templateMessage}
+              </FieldMessage>
             )}
+          </FieldWrapper>
+        ) : null}
+        <FieldWrapper
+          label={labelHidden ? undefined : label}
+          htmlFor={inputId}
+          help={nameHelp}
+          helpId={helpId}
+        >
+          <div className='flex items-center gap-1.5'>
+            <Input
+              id={inputId}
+              aria-label={labelHidden ? label : undefined}
+              value={name}
+              placeholder={placeholder}
+              autoComplete='off'
+              spellCheck={false}
+              aria-invalid={error === null ? undefined : true}
+              aria-describedby={
+                error === null
+                  ? nameHelp === undefined
+                    ? undefined
+                    : helpId
+                  : errorId
+              }
+              onChange={(event) => {
+                edits.current += 1;
+                setName(event.target.value);
+                setRefusal(null);
+              }}
+            />
+            {extension ? (
+              <span className='flex-none font-sans text-base text-muted-foreground'>
+                {extension}
+              </span>
+            ) : null}
           </div>
-        )}
+          {refusal === null ? null : (
+            <>
+              <FieldMessage key={shown} id={errorId}>
+                {refusal.message}
+              </FieldMessage>
+              {refusal.blockedBy.length === 0 ? null : (
+                <div className='flex flex-col gap-1 text-sm text-destructive'>
+                  <DocumentList
+                    referrers={refusal.blockedBy}
+                    onOpen={onClose}
+                  />
+                </div>
+              )}
+            </>
+          )}
+        </FieldWrapper>
       </div>
       <DialogFooter>
-        <DialogClose render={<Button variant='ghost' />}>Cancel</DialogClose>
-        <Button variant='primary' type='submit' busy={busy}>
+        <DialogClose
+          render={<Button variant='ghost' className='h-8' disabled={busy} />}
+        >
+          Cancel
+        </DialogClose>
+        <Button variant='primary' className='h-8' type='submit' busy={busy}>
           {confirmLabel}
         </Button>
       </DialogFooter>
@@ -220,8 +355,8 @@ function NameForm({
 }
 
 /**
- * A small dialog with one name box: Rename, Duplicate, New folder and Rename folder. The form
- * mounts with the popup, so every opening starts with the prefilled name and no message.
+ * A small dialog with one name box: New document, Rename, Duplicate, New folder and Rename folder.
+ * The form mounts with the popup, so every opening starts with the prefilled name and no message.
  */
 export function NameDialog({
   open,
@@ -240,16 +375,21 @@ export function NameDialog({
     >
       <DialogContent
         size='sm'
-        showCloseButton={false}
+        closeLabel='Close dialog'
+        className='max-md:[--sheet-gap:--spacing(6)]'
         finalFocus={() => focusAfter()}
       >
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          {description ? (
-            <DialogDescription>{description}</DialogDescription>
+        <DialogHeader className='max-md:pt-3'>
+          <DialogTitle className='pr-10 [overflow-wrap:anywhere]'>
+            {title}
+          </DialogTitle>
+          {description && form.templates === undefined ? (
+            <DialogDescription className='max-md:text-base md:text-sm'>
+              {description}
+            </DialogDescription>
           ) : null}
         </DialogHeader>
-        <NameForm {...form} onClose={onClose} />
+        <NameForm {...form} description={description} onClose={onClose} />
       </DialogContent>
     </Dialog>
   );

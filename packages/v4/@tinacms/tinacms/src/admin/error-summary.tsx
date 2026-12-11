@@ -1,3 +1,4 @@
+import { revealForm } from './one-view';
 import {
   TinaErrorEdgeTab,
   TinaErrorSuccessBubble,
@@ -77,6 +78,7 @@ function useGoTo() {
       if (phone) resolveButton()?.focus();
       return;
     }
+    revealForm();
     useFormStore.getState().setActive(scope.formId, toFieldAddress(address));
     // Below lg the pane covers the form, so it clears the way for the field.
     if (narrow) scope.view.getState().tuckPane();
@@ -175,7 +177,10 @@ function useTuckOutside(active: boolean, tuck: () => void) {
   useEffect(() => {
     if (!active) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented) tuck();
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      // This Escape is the pane's, so a maximised form or preview stays as it is.
+      event.preventDefault();
+      tuck();
     };
     const inPreview = (target: EventTarget | null) =>
       target instanceof Element &&

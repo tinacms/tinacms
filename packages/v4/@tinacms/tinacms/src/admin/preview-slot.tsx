@@ -4,7 +4,13 @@ import {
 } from '@tinacms/ui/components/preview-frame';
 import { PreviewToolbar } from '@tinacms/ui/components/preview-toolbar';
 import { useTier } from '@tinacms/ui/hooks/use-tier';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import {
   type PreviewConnectionOptions,
   usePreviewConnection,
@@ -60,6 +66,8 @@ interface PreviewPaneProps {
   expanded: boolean;
   moveFocus: boolean;
   onExpandedChange: (expanded: boolean) => void;
+  /** Drawn at the start of the toolbar. */
+  toolbarStart?: ReactNode;
 }
 
 /**
@@ -72,6 +80,7 @@ function PreviewPane({
   expanded,
   moveFocus,
   onExpandedChange,
+  toolbarStart,
 }: PreviewPaneProps) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const paneRef = useRef<HTMLDivElement>(null);
@@ -230,25 +239,19 @@ function PreviewPane({
       return;
     }
     if (!moveFocus) return;
-    const name =
-      tier === 'tablet'
-        ? expanded
-          ? 'Restore preview'
-          : 'Maximise preview'
-        : expanded
-          ? 'Collapse preview'
-          : 'Expand preview';
+    const name = expanded ? 'Collapse preview' : 'Expand preview';
     const bar = paneRef.current?.querySelector('[data-slot=preview-toolbar]');
     // In a narrow pane the toggle lives in the actions menu, so focus goes to its button.
     (
       bar?.querySelector<HTMLElement>(`button[aria-label="${name}"]`) ??
       bar?.querySelector<HTMLElement>('button[aria-label="Preview actions"]')
     )?.focus();
-  }, [expanded, moveFocus, tier]);
+  }, [expanded, moveFocus]);
 
   return (
     <div ref={paneRef} className='flex min-h-0 min-w-0 flex-1 flex-col'>
       <PreviewToolbar
+        start={toolbarStart}
         address={displayAddress(href)}
         onNavigate={navigate}
         onAddressInput={() => setAddressError(undefined)}

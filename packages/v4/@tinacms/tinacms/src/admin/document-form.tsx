@@ -1,4 +1,6 @@
 import { Button } from '@tinacms/ui/components/button';
+import { EmptyState } from '@tinacms/ui/components/empty-state';
+import { cn } from '@tinacms/ui/lib/utils';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -18,6 +20,7 @@ import {
   takenBy,
 } from '@tinacms/ui/lib/branch-name';
 import {
+  Fragment,
   type ReactNode,
   use,
   useEffect,
@@ -83,6 +86,8 @@ import { isConflictError, useTakeSavedVersion } from '../editor/save-conflict';
 import type { TinaDocument } from '../core/schema/types';
 import type { StoredDraft } from '../form/drafts';
 import { DiscardConfirm } from './discard-confirm';
+import { DOCUMENT_TOOLS, type DocumentTool } from './document-tools';
+import { type DocumentNotice, useDocumentNotice } from './document-scope';
 import { DocumentStatus } from './document-status';
 import { ContentError } from '../core/content/contract';
 import { ErrorSuccessBubble, useErrorSummary } from './error-summary';
@@ -886,7 +891,8 @@ function SaveButton() {
         ref={saveButton}
         variant='primary'
         type='button'
-        className={`phone:min-w-0 phone:flex-1 phone:truncate min-w-41 shrink-0${busy ? '' : ` ${HELD_DISABLED}`}`}
+        size={phone ? undefined : 'sm'}
+        className={`phone:min-w-0 phone:flex-1 phone:truncate shrink-0${phone ? '' : ' px-3.75 text-base'}${busy ? '' : ` ${HELD_DISABLED}`}`}
         disabled={!enabled}
         focusableWhenDisabled={keepFocusable}
         onBlur={() => {
@@ -1297,9 +1303,11 @@ function FormFields({ scope }: { scope: FormScope }) {
  */
 function FormScroller({
   formId,
+  hidden,
   children,
 }: {
   formId: FormId;
+  hidden: boolean;
   children: ReactNode;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
@@ -1328,7 +1336,11 @@ function FormScroller({
       ref={scroller}
       data-form-part='fields'
       tabIndex={-1}
-      className='min-h-0 flex-1 overflow-y-auto outline-none'
+      hidden={hidden}
+      className={cn(
+        'min-h-0 flex-1 overflow-y-auto outline-none',
+        hidden && 'hidden'
+      )}
       {...formRootProps(formId)}
     >
       {children}
@@ -1336,8 +1348,78 @@ function FormScroller({
   );
 }
 
-export function DocumentForm() {
+function DocumentNoticeView({ notice }: { notice: DocumentNotice }) {
+  const [confirming, setConfirming] = useState(false);
+  const discardButton = useRef<HTMLButtonElement>(null);
+  const { collection } = notice;
+  const label = collection.label ?? collection.name;
+  const discard = 'discard' in notice ? notice.discard : undefined;
+  return (
+    <div role='alert' className='m-4 flex flex-col items-start gap-3 text-sm'>
+      {notice.kind === 'unsupported' ? (
+        <p className='m-0'>
+          Documents that use a template can’t be edited here yet.
+        </p>
+      ) : null}
+      {notice.kind === 'unknown-template' ? (
+        <p className='m-0'>
+          {notice.template === undefined ? (
+            <>This document does not name a template of {label}.</>
+          ) : (
+            <>
+              This document names the template <code>{notice.template}</code>,
+              which {label} does not have.
+            </>
+          )}{' '}
+          Set <code>_template</code> to one of:{' '}
+          {(collection.templates ?? []).map((template, index) => (
+            <Fragment key={template.name}>
+              {index > 0 ? ', ' : null}
+              <code>{template.name}</code>
+              {template.label ? ` (${template.label})` : null}
+            </Fragment>
+          ))}
+          .
+        </p>
+      ) : null}
+      {notice.kind === 'vanished-template' ? (
+        notice.template === '' ? (
+          <p className='m-0'>
+            This unsaved document names no template of {label}.
+          </p>
+        ) : (
+          <p className='m-0'>
+            This unsaved document uses the template{' '}
+            <code>{notice.template}</code>, which {label} no longer has.
+          </p>
+        )
+      ) : null}
+      {discard ? (
+        <>
+          <Button
+            ref={discardButton}
+            variant='destructive'
+            onClick={() => setConfirming(true)}
+          >
+            Discard
+          </Button>
+          <DiscardConfirm
+            open={confirming}
+            onOpenChange={setConfirming}
+            onConfirm={discard}
+            returnFocusTo={discardButton}
+            isNewDocument
+            title='Discard this unsaved document?'
+          />
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+export function DocumentForm({ tool }: { tool?: DocumentTool | null }) {
   const scope = use(FormScopeContext);
+  const notice = useDocumentNotice();
   const view = scope?.view;
   const formId = scope?.formId;
   useLayoutEffect(() => {
@@ -1348,16 +1430,24 @@ export function DocumentForm() {
       .find((node) => node.getAttribute('data-form-id') === formId)
       ?.focus();
   }, [view, formId]);
-  if (!scope) return null;
+  if (!scope) return notice ? <DocumentNoticeView notice={notice} /> : null;
 
   return (
     <>
       <ResumeDraftToast scope={scope} />
       <StorageWarning scope={scope} />
       <ActiveFieldLevels scope={scope} />
-      <FormScroller formId={scope.formId}>
+      <FormScroller formId={scope.formId} hidden={tool != null}>
         <FormFields scope={scope} />
       </FormScroller>
+      {tool ? (
+        <div
+          data-form-part='tool'
+          className='min-h-0 flex-1 overflow-y-auto bg-card p-4'
+        >
+          <EmptyState variant='block' text={DOCUMENT_TOOLS[tool].text} />
+        </div>
+      ) : null}
       <FormBar />
     </>
   );

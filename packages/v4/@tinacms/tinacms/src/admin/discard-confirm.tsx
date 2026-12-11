@@ -32,7 +32,7 @@ export function DiscardConfirm({
   title = 'Discard unsaved edits?',
   isNewDocument = false,
   description = isNewDocument
-    ? 'The unsaved copy is removed. Discarded edits can’t be brought back.'
+    ? 'The unsaved document is removed. Discarded edits can’t be brought back.'
     : 'The document goes back to its last saved version. Discarded edits can’t be brought back.',
 }: {
   open: boolean;
