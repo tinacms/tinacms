@@ -479,6 +479,21 @@ export const createLocalDataLayer = (
       ? document.title
       : undefined;
 
+  // A saved entry carries the same summary as `list`, because the save writes it into the cached list.
+  const entryOf = async (
+    canonicalPath: string,
+    realAbsolute: string,
+    document: TinaDocument
+  ): Promise<DocumentEntry> => {
+    const title = parsedTitleOf(document);
+    return {
+      path: canonicalPath,
+      ...(title === undefined ? {} : { title }),
+      ...(await modifiedTimeOf(realAbsolute)),
+      document,
+    };
+  };
+
   const summarize = async (
     collection: ResolvedCollection,
     document: OwnedDocument
@@ -1012,11 +1027,11 @@ export const createLocalDataLayer = (
             throw refusedWrite(cause);
           }
           await syncIndex({ changed: [canonicalPath] });
-          return {
-            path: canonicalPath,
-            ...(await modifiedTimeOf(realAbsolute)),
-            document: adapter.parse(raw, collection.bodyField),
-          };
+          return entryOf(
+            canonicalPath,
+            realAbsolute,
+            adapter.parse(raw, collection.bodyField)
+          );
         })
       );
     },
@@ -1054,11 +1069,11 @@ export const createLocalDataLayer = (
           );
         }
         await syncIndex({ changed: [canonicalPath] });
-        return {
-          path: canonicalPath,
-          ...(await modifiedTimeOf(realAbsolute)),
-          document: adapter.parse(raw, collection.bodyField),
-        };
+        return entryOf(
+          canonicalPath,
+          realAbsolute,
+          adapter.parse(raw, collection.bodyField)
+        );
       });
     },
 
