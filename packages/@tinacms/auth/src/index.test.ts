@@ -1,3 +1,5 @@
+import type { MockInstance } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   TinaCloudBackendAuthProvider,
   isAuthorized,
@@ -15,17 +17,17 @@ const mockUser = {
   fullName: 'Test User',
 };
 
-let fetchSpy: jest.SpyInstance;
+let fetchSpy: MockInstance;
 const ORIGINAL_ENV_CLIENT_ID = process.env.NEXT_PUBLIC_TINA_CLIENT_ID;
 
 beforeEach(() => {
-  fetchSpy = jest.spyOn(global, 'fetch');
+  fetchSpy = vi.spyOn(global, 'fetch');
   // Each test sets its own clientID source (arg or env).
   delete process.env.NEXT_PUBLIC_TINA_CLIENT_ID;
 });
 
 afterEach(() => {
-  jest.restoreAllMocks();
+  vi.restoreAllMocks();
   if (ORIGINAL_ENV_CLIENT_ID === undefined) {
     delete process.env.NEXT_PUBLIC_TINA_CLIENT_ID;
   } else {
@@ -52,7 +54,7 @@ describe('isUserAuthorized', () => {
   it('re-throws the original error when a network error occurs', async () => {
     const networkError = new Error('Network failure');
     fetchSpy.mockRejectedValueOnce(networkError);
-    jest.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
 
     await expect(
       isUserAuthorized({ clientID: 'my-client-id', token: 'Bearer some-token' })
@@ -75,10 +77,10 @@ describe('isUserAuthorized', () => {
 });
 
 describe('isAuthorized', () => {
-  let consoleSpy: jest.SpyInstance;
+  let consoleSpy: MockInstance;
 
   beforeEach(() => {
-    consoleSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
   });
 
   it("returns undefined when this site's clientID cannot be resolved", async () => {
@@ -209,7 +211,7 @@ describe('TinaCloudBackendAuthProvider', () => {
   });
 
   it('refuses (401) when no clientID is configured', async () => {
-    jest.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
     const provider = TinaCloudBackendAuthProvider(undefined);
     const req = {
       query: { clientID: 'some-other-app' },
@@ -243,7 +245,7 @@ describe('authorization is scoped to the site clientID', () => {
   };
 
   beforeEach(() => {
-    jest.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
     fetchSpy.mockImplementation(async (url: any, init: any) => {
       const m = String(url).match(/\/v2\/apps\/([^/]+)\/currentUser$/);
       const app = m ? decodeURIComponent(m[1]) : '';
