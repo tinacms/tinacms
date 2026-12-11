@@ -28,11 +28,18 @@ export class SessionCheckUnavailableError extends Error {
   }
 }
 
+// a subclass keeps its own name, so the name check lists each one
+const SESSION_CHECK_UNAVAILABLE_NAMES = [
+  'SessionCheckUnavailableError',
+  'FetchFailedError',
+  'TokenRefreshUnavailableError',
+];
+
 export const isSessionCheckUnavailableError = (
   error: unknown
 ): error is SessionCheckUnavailableError =>
   error instanceof SessionCheckUnavailableError ||
-  isErrorNamed(error, 'SessionCheckUnavailableError');
+  SESSION_CHECK_UNAVAILABLE_NAMES.some((name) => isErrorNamed(error, name));
 
 // The auth wall subscribes and returns the user to the login modal.
 export const dispatchSessionExpired = (events: EventBus) => {

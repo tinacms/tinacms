@@ -1,5 +1,8 @@
 import { TokenObject } from '../auth/authenticate';
-import { SessionCheckUnavailableError } from '../toolkit/core';
+import {
+  isSessionCheckUnavailableError,
+  SessionCheckUnavailableError,
+} from '../toolkit/core';
 import {
   FetchFailedError,
   isFetchFailedError,
@@ -204,6 +207,16 @@ describe('isSessionCheckUnavailable', () => {
   ])('is false for %s', (_label, error) => {
     expect(isSessionCheckUnavailable(error)).toBe(false);
   });
+
+  it.each([
+    ['a fetch failure', named('FetchFailedError')],
+    ['an unavailable refresh', named('TokenRefreshUnavailableError')],
+  ])(
+    'agrees with the toolkit guard on %s from another bundle',
+    (_label, error) => {
+      expect(isSessionCheckUnavailableError(error)).toBe(true);
+    }
+  );
 
   it('keeps the TinaCloud errors as kinds of the neutral error', () => {
     const fetchFailed = new FetchFailedError(new Error());
