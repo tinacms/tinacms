@@ -154,13 +154,14 @@ describe('a block inside a list item', () => {
     expect(() => codec.serialize(codeBlockInListItem, body)).toThrow();
   });
 
-  it('reads as a change rather than throwing out of the equality check', () => {
+  it('reads as a change rather than throwing out of the equality check', async () => {
+    const registry = await resolveRegistry();
     expect(
       writesSameSource(
         codeBlockInListItem,
         { type: 'root', children: [] },
         body,
-        {}
+        { registry }
       )
     ).toBe(false);
   });

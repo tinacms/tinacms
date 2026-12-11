@@ -746,3 +746,138 @@ test('Merge cells by mouse merges a dragged range', async ({ page }) => {
   await page.getByRole('menuitem', { name: 'Merge cells' }).click();
   await expect(page.locator('th, td')).toHaveCount(before - 5);
 });
+
+test.describe('typing after a picture', () => {
+  test.afterEach(async () => {
+    await Promise.all(
+      [...snapshot].map(([file, contents]) => fs.writeFile(file, contents))
+    );
+  });
+
+  const picture = (page: Page, file: string) =>
+    body(page).getByRole('button', { name: `${file}, picture` });
+  const saved = async (page: Page) => {
+    await save(page).click();
+    await expect(status(page)).toHaveText('Saved');
+    return fs.readFile(path.join(PLAYGROUND, 'posts/embeds.mdx'), 'utf8');
+  };
+
+  test('lands after a picture read from the file', async ({ page }) => {
+    await page.goto(POST('embeds.mdx'));
+    await picture(page, 'sample-01.svg').click();
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.type('AFTER');
+    await expect(body(page)).toContainText('AFTER');
+    expect(await saved(page)).toMatch(/"Evening light"\)AFTER/);
+  });
+
+  test('lands after a picture from Insert › Image', async ({ page }) => {
+    await page.goto(POST('embeds.mdx'));
+    const line = body(page).locator('.slate-p', { hasText: 'and a picture.' });
+    const box = await line.boundingBox();
+    if (!box) throw new Error('the first line has no box');
+    await line.click({ position: { x: box.width - 2, y: box.height / 2 } });
+    await toolbar(page).getByRole('button', { name: 'Insert' }).click();
+    await page.getByRole('menuitem', { name: 'Image' }).click();
+    const picker = page.getByRole('region', { name: 'Choose an image' });
+    await picker.getByRole('button', { name: 'sample-02.svg' }).click();
+    await picker.getByRole('button', { name: 'Choose image' }).click();
+    await expect(picture(page, 'sample-02.svg')).toBeVisible();
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.type('AFTER');
+    await expect(body(page)).toContainText('AFTER');
+    expect(await saved(page)).toContain('![](sample-02.svg)AFTER');
+  });
+});
+
+test.describe('Escape from the picker on a phone', () => {
+  test.use({
+    viewport: { width: 375, height: 740 },
+    hasTouch: true,
+    isMobile: true,
+  });
+
+  test('keeps the caret where it was', async ({ page }) => {
+    await page.goto(POST('embeds.mdx'));
+    const line = body(page).locator('.slate-p', { hasText: 'and a picture.' });
+    await line.getByText('A body with').tap();
+    await page.keyboard.type('Y');
+    await toolbar(page).getByRole('button', { name: 'Insert' }).tap();
+    await page.getByRole('menuitem', { name: 'Image' }).tap();
+    await expect(
+      page.getByRole('region', { name: 'Choose an image' })
+    ).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(100);
+    await page.keyboard.type('X');
+    await expect(line).toContainText('YX');
+  });
+});
+
+test.describe('a pasted web page with a card selected', () => {
+  const pasteHtml = (page: Page, html: string) =>
+    body(page).evaluate((editor, markup) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData('text/html', markup);
+      clipboardData.setData(
+        'text/plain',
+        Array.from(
+          new DOMParser()
+            .parseFromString(markup, 'text/html')
+            .querySelectorAll('p'),
+          (p) => p.textContent
+        ).join('\n\n')
+      );
+      editor.dispatchEvent(
+        new ClipboardEvent('paste', {
+          clipboardData,
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    }, html);
+  const lines = (page: Page) =>
+    body(page)
+      .locator(':scope > [data-slate-node=element]')
+      .evaluateAll((nodes) =>
+        nodes
+          .map((node) =>
+            (node.textContent ?? '')
+              .replace(/[\u200B-\u200D\u2060\uFEFF]/g, '')
+              .trim()
+          )
+          .filter((line) => line !== '')
+      );
+
+  test('adds its paragraphs after a selected card', async ({ page }) => {
+    await page.goto(POST('embeds.mdx'));
+    await body(page)
+      .getByRole('button', { name: /^Call to action embed/ })
+      .click();
+    await expect(
+      page.getByRole('toolbar', { name: 'Call to action' })
+    ).toBeVisible();
+    await pasteHtml(page, '<p>one</p><p>two</p>');
+    await expect.poll(() => lines(page)).toContain('two');
+    const after = await lines(page);
+    expect(after.slice(1, 4)).toEqual([
+      'Call to actionRead the guide',
+      'one',
+      'two',
+    ]);
+  });
+
+  test('adds its paragraphs below the line of a selected picture', async ({
+    page,
+  }) => {
+    await page.goto(POST('embeds.mdx'));
+    await body(page)
+      .getByRole('button', { name: 'sample-01.svg, picture' })
+      .click();
+    await expect(page.getByRole('toolbar', { name: 'Picture' })).toBeVisible();
+    await pasteHtml(page, '<p>one</p><p>two</p>');
+    await expect.poll(() => lines(page)).toContain('two');
+    const after = await lines(page);
+    expect(after.slice(-2)).toEqual(['one', 'two']);
+  });
+});

@@ -77,15 +77,19 @@ export function resolveRichTextNode(
         content
       );
 
-    case 'img':
+    case 'img': {
+      // An empty `src` makes the browser fetch the page again.
+      const src = sanitizeUrl(fields.url) || undefined;
       return componentOr(
         'img',
         {
           tag: 'img',
-          props: { src: sanitizeUrl(fields.url), alt: fields.alt },
+          props:
+            src === undefined ? { alt: fields.alt } : { src, alt: fields.alt },
         },
         noChildren
       );
+    }
 
     case 'a':
       return componentOr(

@@ -53,20 +53,42 @@ const withNodeIds = <T extends SeedNode>(node: T): T => {
 const withRootNodeIds = <T extends SeedNode>(nodes: T[]): T[] =>
   nodes.map(withNodeIds);
 
+const INLINE_TYPES = new Set<unknown>([ELEMENT_MDX_INLINE, ELEMENT_IMG]);
+const isInlineNode = (node: { type?: unknown }) => INLINE_TYPES.has(node.type);
+const emptyText = () => ({ type: 'text', text: '' });
+
+// Slate puts the caret beside an inline card only in a text next to it, and
+// it does not normalize the first value. A line read from a file can start or
+// end with a card, or hold two cards side by side, with no text between them.
+const withTextAroundInlines = (children: { type?: unknown }[]) => {
+  if (!children.some(isInlineNode)) return children;
+  const result: { type?: unknown }[] = [];
+  for (const child of children) {
+    const previous = result.at(-1);
+    if (isInlineNode(child) && (!previous || isInlineNode(previous))) {
+      result.push(emptyText());
+    }
+    result.push(child);
+  }
+  const last = result.at(-1);
+  if (last && isInlineNode(last)) result.push(emptyText());
+  return result;
+};
+
 const normalize = (node: any) => {
   if (
     [ELEMENT_MDX_BLOCK, ELEMENT_MDX_INLINE, ELEMENT_IMG].includes(node.type)
   ) {
     return {
       ...node,
-      children: [{ type: 'text', text: '' }],
+      children: [emptyText()],
     };
   }
   if (node.children) {
     if (node.children.length) {
       return {
         ...node,
-        children: node.children.map(normalize),
+        children: withTextAroundInlines(node.children.map(normalize)),
       };
     }
     return {

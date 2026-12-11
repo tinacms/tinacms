@@ -5,14 +5,27 @@ import {
   parseWithMdx,
   serializeWithMdx,
 } from './mdx-parser';
+import { holdsUnwritableList, readKeepingBlocks } from './anchors';
 import type { RichTextCodec } from './rich-text-codec';
 
-const markdownField = (node: FieldSchema): MdxField => ({
-  ...asMdxField(node),
+const markdownField = (
+  node: FieldSchema,
+  options?: { forWrite: boolean }
+): MdxField => ({
+  ...asMdxField(node, options),
   parser: { type: 'markdown' as const },
 });
 
 export const markdownCodec: RichTextCodec = {
-  parse: (source, node) => parseWithMdx(source, markdownField(node)),
-  serialize: (value, node) => serializeWithMdx(value, markdownField(node)),
+  parse: (source, node) =>
+    readKeepingBlocks(
+      source,
+      (options) => parseWithMdx(source, markdownField(node, options)),
+      node
+    ),
+  serialize: (value, node) =>
+    serializeWithMdx(
+      value,
+      markdownField(node, { forWrite: holdsUnwritableList(value, node) })
+    ),
 };

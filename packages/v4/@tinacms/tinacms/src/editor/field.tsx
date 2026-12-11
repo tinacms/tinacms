@@ -75,12 +75,16 @@ export function FieldNode({ address, node }: FieldNodeProps) {
   // is the element with the field's id, or the group named by the field label.
   const frame = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (!node.description) return;
+    const ids = [
+      node.description ? `${address}-help` : undefined,
+      node.disabledNote ? `${address}-note` : undefined,
+    ].filter((id) => id !== undefined);
+    if (ids.length === 0) return;
     const target = frame.current?.querySelector(
       `[id="${address}"], [aria-labelledby="${address}-label"]`
     );
-    target?.setAttribute('aria-describedby', `${address}-help`);
-  }, [address, node.description]);
+    target?.setAttribute('aria-describedby', ids.join(' '));
+  }, [address, node.description, node.disabledNote]);
 
   // A control that cannot take focus leaves the field off screen, so the frame centres itself.
   useEffect(() => {

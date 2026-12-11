@@ -1,28 +1,18 @@
-import {
-  PlateEditor,
-  createPlatePlugin,
-  useEditorRef,
-} from '@udecode/plate/react';
-import React from 'react';
+import { PathApi } from '@udecode/plate';
+import { type PlateEditor, createPlatePlugin } from '@udecode/plate/react';
+import { EMBED_BLOCK_TYPE, EMBED_INLINE_TYPE } from '../../../value';
 import type { MdxTemplate } from '../../types';
+import {
+  isBlockAnchor,
+  pathAfterCard,
+  selectAnchor,
+  selectedAnchor,
+} from '../anchors/anchor-transforms';
 import { insertBlockElement, insertInlineElement } from '../core/common';
-import { BlockEmbed, InlineEmbed } from './component';
+import { EmbedElement } from './component';
 
-export const ELEMENT_MDX_INLINE = 'mdxJsxTextElement';
-export const ELEMENT_MDX_BLOCK = 'mdxJsxFlowElement';
-
-const Embed = (props) => {
-  const editor = useEditorRef();
-  const handleChange = (values) => {
-    const path = editor.api.findPath(props.element);
-    props.editor.tf.setNodes({ props: values }, { at: path });
-  };
-
-  if (props.inline) {
-    return <InlineEmbed {...props} onChange={handleChange} />;
-  }
-  return <BlockEmbed {...props} onChange={handleChange} />;
-};
+export const ELEMENT_MDX_INLINE = EMBED_INLINE_TYPE;
+export const ELEMENT_MDX_BLOCK = EMBED_BLOCK_TYPE;
 
 export const createMdxInlinePlugin = createPlatePlugin({
   key: ELEMENT_MDX_INLINE,
@@ -30,7 +20,7 @@ export const createMdxInlinePlugin = createPlatePlugin({
     isElement: true,
     isVoid: true,
     isInline: true,
-    component: (props) => <Embed {...props} inline={true} />,
+    component: EmbedElement,
   },
 });
 
@@ -39,27 +29,50 @@ export const createMdxBlockPlugin = createPlatePlugin({
   node: {
     isElement: true,
     isVoid: true,
-    component: (props) => <Embed {...props} inline={false} />,
+    component: EmbedElement,
   },
 });
 
-export const insertMDX = (editor: PlateEditor, value: MdxTemplate) => {
-  const isInline = value.inline;
-  if (isInline) {
-    insertInlineElement(editor, {
-      type: ELEMENT_MDX_INLINE,
-      name: value.name,
-      children: [{ text: '' }],
-      props: value.defaultItem ? value.defaultItem : {},
-    });
-  } else {
-    insertBlockElement(editor, {
-      type: ELEMENT_MDX_BLOCK,
-      name: value.name,
-      children: [{ text: '' }],
-      props: value.defaultItem ? value.defaultItem : {},
-    });
+/**
+ * Inserts an embed with no values. The host seeds its entry from the
+ * template's defaults. A selected card is never replaced: the embed goes
+ * after it.
+ */
+export const insertMDX = (editor: PlateEditor, template: MdxTemplate) =>
+  editor.tf.withNewBatch(() => insertMDXNode(editor, template));
 
-    editor.tf.normalize({ force: true });
+const insertMDXNode = (editor: PlateEditor, template: MdxTemplate) => {
+  const node = {
+    type: template.inline ? ELEMENT_MDX_INLINE : ELEMENT_MDX_BLOCK,
+    name: template.name,
+    children: [{ text: '' }],
+  };
+  const selected = selectedAnchor(editor);
+  if (selected) {
+    if (template.inline && !isBlockAnchor(editor, selected[0])) {
+      editor.tf.insertNodes(node, {
+        at: PathApi.next(selected[1]),
+        select: true,
+      });
+      return;
+    }
+    const at = pathAfterCard(editor, selected);
+    if (template.inline) {
+      editor.tf.insertNodes(
+        { type: 'p', children: [{ text: '' }, node, { text: '' }] },
+        { at }
+      );
+      selectAnchor(editor, [...at, 1]);
+      return;
+    }
+    editor.tf.insertNodes(node, { at });
+    selectAnchor(editor, at);
+    return;
   }
+  if (template.inline) {
+    insertInlineElement(editor, node);
+    return;
+  }
+  insertBlockElement(editor, node);
+  editor.tf.normalize({ force: true });
 };

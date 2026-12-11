@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { createStore, type StoreApi } from 'zustand';
 import { type FieldAddress, toFieldAddress } from '../core/field/address';
 import type { FieldDescriptor } from '../core/field/contract';
+import type { FieldRegistry } from '../core/field/registry';
 import {
   fieldsetOf,
   fieldsOf,
@@ -80,6 +81,15 @@ export interface FormViewState {
   goTo: (key: string) => string | undefined;
   endDone: () => void;
   rekey: (listAddress: string, change: ListChange) => void;
+  /** Marks the listed fields that `gone` picks as removed, so the next `fix` counts them fixed. */
+  markRemoved: (gone: (address: string) => boolean) => void;
+  /**
+   * Rows `markRemoved` took out, kept until the next Save attempt. A cut and
+   * paste or an Undo brings an embed back with its key (ADR-009 §5), and
+   * `restoreReturned` lists its rows and shows its errors again.
+   */
+  removedRows: readonly BlockedField[];
+  restoreReturned: (back: (address: string) => boolean) => void;
   reset: () => void;
   touched: ReadonlySet<string>;
   saveAttempted: boolean;
@@ -127,6 +137,7 @@ export const createFormViewStore = (): FormViewStore => {
     blockedSaves: 0,
     block: (addresses, hiddenParents = []) =>
       set((state) => ({
+        removedRows: [],
         blockedSaves: state.blockedSaves + 1,
         pickerTuckedPane: state.picker !== null ? true : state.pickerTuckedPane,
         errorSummary: {
@@ -258,7 +269,49 @@ export const createFormViewStore = (): FormViewStore => {
           },
         };
       }),
-    reset: () => set({ errorSummary: IDLE_SUMMARY }),
+    markRemoved: (gone) =>
+      set((state) => {
+        const { blocked } = state.errorSummary;
+        const marks = blocked.filter(
+          (entry) => !entry.address.endsWith(REMOVED) && gone(entry.address)
+        );
+        if (marks.length === 0) return state;
+        return {
+          removedRows: [...state.removedRows, ...marks],
+          errorSummary: {
+            ...state.errorSummary,
+            blocked: blocked.map((entry) =>
+              marks.includes(entry)
+                ? { key: entry.key, address: `${entry.address}${REMOVED}` }
+                : entry
+            ),
+          },
+        };
+      }),
+    removedRows: [],
+    restoreReturned: (back) =>
+      set((state) => {
+        const returned = state.removedRows.filter((entry) =>
+          back(entry.address)
+        );
+        if (returned.length === 0) return state;
+        const blocked = [...state.errorSummary.blocked, ...returned];
+        const touched = new Set(state.touched);
+        for (const entry of returned) touched.add(entry.address);
+        return {
+          removedRows: state.removedRows.filter(
+            (entry) => !returned.includes(entry)
+          ),
+          touched,
+          errorSummary: {
+            ...state.errorSummary,
+            blocked,
+            done: null,
+            announcement: `${errorCountWords(blocked.length)} left.`,
+          },
+        };
+      }),
+    reset: () => set({ errorSummary: IDLE_SUMMARY, removedRows: [] }),
     touched: new Set(),
     saveAttempted: false,
     openLevels: [],
@@ -275,7 +328,8 @@ export const createFormViewStore = (): FormViewStore => {
           : { touched: new Set(state.touched).add(address) }
       ),
     attemptSave: () => set({ saveAttempted: true }),
-    resetReveal: () => set({ touched: new Set(), saveAttempted: false }),
+    resetReveal: () =>
+      set({ touched: new Set(), saveAttempted: false, removedRows: [] }),
     openLevel: (level) =>
       set((state) => ({
         openLevels: [...state.openLevels, level],
@@ -468,22 +522,26 @@ export const countRevealedErrors = (
   revealedLeaves(view, errorAddresses).filter((key) => isWithin(key, address))
     .length;
 
-// Every named field and list item on the way to `address`, the field itself last.
+// Every named field and list item on the way to `address`, the field itself
+// last. A segment the fields above cannot name asks the field's descriptor to
+// resolve it (`resolveChild`), so core never names a field type.
 export const fieldsAlong = (
   address: string,
   fields: readonly FieldSchema[],
-  valueAt: (address: string) => unknown
+  valueAt: (address: string) => unknown,
+  registry?: Pick<FieldRegistry, 'get'>
 ): OpenLevel[] => {
   const along: OpenLevel[] = [];
   let siblings: readonly FieldSchema[] | undefined = fields;
   let node: FieldSchema | undefined;
   let path = '';
   for (const segment of address.split('.')) {
+    const parentPath = path;
     path = path ? `${path}.${segment}` : segment;
     if (/^\d+$/.test(segment)) {
       const item = valueAt(path);
-      siblings =
-        node && !scalarItemOf(node) ? fieldsetOf(node, item) : undefined;
+      const scalar = node && scalarItemOf(node);
+      siblings = node && !scalar ? fieldsetOf(node, item) : undefined;
       if (node && siblings) {
         along.push(
           itemLevel(
@@ -494,10 +552,23 @@ export const fieldsAlong = (
           )
         );
       }
+      if (scalar) node = scalar;
       continue;
     }
-    node = siblings?.find((field) => field.name === segment);
-    if (!node) break;
+    const named = siblings?.find((field) => field.name === segment);
+    if (!named) {
+      const resolved =
+        node && parentPath
+          ? registry
+              ?.get(node.type)
+              ?.resolveChild?.(valueAt(parentPath), node, segment, registry)
+          : undefined;
+      if (!resolved) break;
+      along.push(itemLevel(path, resolved.label, resolved.fields));
+      siblings = resolved.fields;
+      continue;
+    }
+    node = named;
     along.push({
       address: path as FieldAddress,
       label: node.label ?? node.name,
@@ -513,9 +584,10 @@ export const fieldsAlong = (
 export const lockAbove = (
   address: string,
   fields: readonly FieldSchema[],
-  valueAt: (address: string) => unknown
+  valueAt: (address: string) => unknown,
+  registry?: Pick<FieldRegistry, 'get'>
 ): FieldLock => {
-  const above = fieldsAlong(address, fields, valueAt).filter(
+  const above = fieldsAlong(address, fields, valueAt, registry).filter(
     (step) => step.address !== address
   );
   return {
@@ -530,8 +602,101 @@ export const levelsFor = (
   address: string,
   fields: readonly FieldSchema[],
   valueAt: (address: string) => unknown,
-  drillsIn: (step: OpenLevel) => boolean
+  drillsIn: (step: OpenLevel) => boolean,
+  registry?: Pick<FieldRegistry, 'get'>
 ): OpenLevel[] =>
-  fieldsAlong(address, fields, valueAt).filter(
+  fieldsAlong(address, fields, valueAt, registry).filter(
     (step) => (step.address !== address || step.item === true) && drillsIn(step)
   );
+
+const resolvedKeysOf = (
+  owner: FieldSchema,
+  value: unknown,
+  registry: Pick<FieldRegistry, 'get'>
+): { key: string; order: number }[] => {
+  const resolveChild = registry.get(owner.type)?.resolveChild;
+  if (!resolveChild || typeof value !== 'object' || value === null) return [];
+  return Object.keys(value).flatMap((key) => {
+    const child = resolveChild(value, owner, key, registry);
+    return child ? [{ key, order: child.order }] : [];
+  });
+};
+
+/**
+ * Where the field at `address` sits after the form's values changed from
+ * `before` to `after`. A child that only a descriptor resolves (a rich-text
+ * anchor, ADR-009 §5) can change its key when a save reads the document back;
+ * it is followed by its place among its siblings. `undefined` when the field
+ * is gone.
+ */
+export const followAddress = (
+  address: string,
+  fields: readonly FieldSchema[],
+  before: (address: string) => unknown,
+  after: (address: string) => unknown,
+  registry: Pick<FieldRegistry, 'get'>
+): string | undefined => {
+  const steps = fieldsAlong(address, fields, before, registry);
+  if (steps.at(-1)?.address !== address) return undefined;
+  let oldPath = '';
+  let newPath = '';
+  let owner: FieldSchema | undefined;
+  for (const segment of address.split('.')) {
+    const oldParent = oldPath;
+    const newParent = newPath;
+    oldPath = oldPath ? `${oldPath}.${segment}` : segment;
+    const step = steps.find((candidate) => candidate.address === oldPath);
+    let next = segment;
+    if (step && !step.item) {
+      owner = step.node;
+    } else if (owner && /^\d+$/.test(segment)) {
+      owner = scalarItemOf(owner) ?? owner;
+    } else if (step && owner && !/^\d+$/.test(segment)) {
+      const was = resolvedKeysOf(owner, before(oldParent), registry).find(
+        (child) => child.key === segment
+      );
+      const now = resolvedKeysOf(owner, after(newParent), registry).find(
+        (child) => child.order === was?.order
+      );
+      if (!was || !now) return undefined;
+      next = now.key;
+    }
+    newPath = newPath ? `${newPath}.${next}` : next;
+  }
+  return fieldsAlong(newPath, fields, after, registry).at(-1)?.address ===
+    newPath
+    ? newPath
+    : undefined;
+};
+
+/**
+ * The levels to show after a save rewrote the form's values: the deepest open
+ * level that still exists, and the levels above it. Each open level is
+ * followed from `before` to `after`, deepest first, so a level whose node is
+ * gone falls back to the nearest ancestor that survives. `followed` is where
+ * that level now sits; `levels` is empty when none survives.
+ */
+export const levelsAfterRewrite = (
+  open: readonly OpenLevel[],
+  fields: readonly FieldSchema[],
+  before: (address: string) => unknown,
+  after: (address: string) => unknown,
+  drillsIn: (step: OpenLevel) => boolean,
+  registry: Pick<FieldRegistry, 'get'>
+): { levels: OpenLevel[]; followed: string | undefined } => {
+  for (const level of [...open].reverse()) {
+    const followed = followAddress(
+      level.address,
+      fields,
+      before,
+      after,
+      registry
+    );
+    if (followed === undefined) continue;
+    return {
+      levels: fieldsAlong(followed, fields, after, registry).filter(drillsIn),
+      followed,
+    };
+  }
+  return { levels: [], followed: undefined };
+};

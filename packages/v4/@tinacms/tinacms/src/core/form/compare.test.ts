@@ -62,4 +62,31 @@ describe('fieldEqualityFor', () => {
     expect(equal(unknown, 'same', 'same')).toBe(true);
     expect(equal(unknown, 'same', 'other')).toBe(false);
   });
+
+  it('compares a compound field by what it writes, and a scalar field as structure', () => {
+    const toNumber: FieldDescriptor = {
+      Component: () => null,
+      serialize: (value) => (typeof value === 'string' ? Number(value) : value),
+    };
+    const stats = {
+      name: 'stats',
+      type: 'object',
+      fields: [{ name: 'count', type: 'number' }],
+    };
+    const equal = fieldEqualityFor([{ name: 'count', type: 'number' }, stats], {
+      registry: registryWith({
+        number: toNumber,
+        object: {
+          Component: () => null,
+          serialize: (value) => ({
+            count: Number((value as { count: string }).count),
+          }),
+        },
+      }),
+    });
+    expect(equal(toFieldAddress('count'), '05', '5')).toBe(false);
+    expect(
+      equal(toFieldAddress('stats'), { count: '05' }, { count: '5' })
+    ).toBe(true);
+  });
 });

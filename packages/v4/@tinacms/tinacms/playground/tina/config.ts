@@ -8,6 +8,7 @@ import {
   localMediaPlugin,
   mediaManagerPlugin,
   type RichTextFieldSchema,
+  type RichTextTemplate,
   t,
 } from '@tinacms/tinacms';
 import { navDemoPlugin } from './nav-demo';
@@ -56,6 +57,26 @@ const quoteBlock = {
   fields: [t.string({ name: 'text', label: 'Text' })],
 } satisfies ArrayTemplateSchema;
 
+const ctaEmbed = {
+  name: 'Cta',
+  label: 'Call to action',
+  key: 'cta',
+  defaultItem: { label: 'Get started' },
+  fields: [
+    t.string({ name: 'label', label: 'Label', validators: [required()] }),
+    t.string({ name: 'href', label: 'Link' }),
+    t.image({ name: 'icon', label: 'Icon' }),
+  ],
+} satisfies RichTextTemplate;
+
+const badgeEmbed = {
+  name: 'Badge',
+  label: 'Badge',
+  key: 'badge',
+  inline: true,
+  fields: [t.string({ name: 'text', label: 'Text' })],
+} satisfies RichTextTemplate;
+
 export const postCollection = {
   name: 'post',
   label: 'Posts',
@@ -93,7 +114,12 @@ export const postCollection = {
       label: 'Related post',
       collections: ['post'],
     }),
-    t.richText({ name: 'body', label: 'Body', isBody: true }),
+    t.richText({
+      name: 'body',
+      label: 'Body',
+      isBody: true,
+      templates: [ctaEmbed, badgeEmbed],
+    }),
   ],
   allowedActions: { canCreateNestedFolder: true },
   help: {

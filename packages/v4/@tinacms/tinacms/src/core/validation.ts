@@ -150,7 +150,8 @@ export const addressesWithValidators = (
   fields: FieldSchema[],
   values: unknown,
   selfContained: ReadonlySet<string> = new Set(),
-  prefix = ''
+  prefix = '',
+  registry?: Pick<FieldRegistry, 'get'>
 ): string[] => {
   const ownAddress = (node: FieldSchema, address: string): string[] =>
     (node.validators ?? []).some((ref) => !selfContained.has(ref.name))
@@ -170,9 +171,27 @@ export const addressesWithValidators = (
             nested.fields,
             nested.value,
             selfContained,
-            at
+            at,
+            registry
           );
     });
-    return [...ownAddress(node, address), ...children];
+    // Children only a field's descriptor can name, such as rich-text anchors.
+    const resolveChild = registry?.get(node.type)?.resolveChild;
+    const resolved =
+      resolveChild && isRecord(value)
+        ? Object.keys(value).flatMap((key) => {
+            const child = resolveChild(value, node, key, registry);
+            return child
+              ? addressesWithValidators(
+                  child.fields,
+                  value[key],
+                  selfContained,
+                  joinAddress(address, key),
+                  registry
+                )
+              : [];
+          })
+        : [];
+    return [...ownAddress(node, address), ...children, ...resolved];
   });
 };

@@ -1,98 +1,92 @@
-import { ParagraphPlugin, useSelected } from '@udecode/plate/react';
+import { Icon } from '@tinacms/ui/components/icon';
+import { cn } from '@tinacms/ui/lib/utils';
+import { type PlateElementProps, useEditorRef } from '@udecode/plate/react';
 import React from 'react';
-import { useTemplates } from '../../editor-context';
-import { useEmbedHandles, useHotkey } from '../../hooks/embed-hooks';
-import {
-  DeleteImageButton,
-  StyledFile,
-  StyledImage,
-  isImage,
-} from '../../media';
-import { NestedForm } from '../../nested-form';
+import { anchorKeyOf } from '../../../value';
+import { useEditorContext } from '../../editor-context';
+import { isImage } from '../../media';
+import { anchorDataOf } from '../anchors/anchor-state';
+import { AnchorBar, anchorLook, useAnchorCard } from '../anchors/anchor-ui';
 
-export const ImgEmbed = ({
+const textOf = (value: unknown) => (typeof value === 'string' ? value : '');
+
+const fileNameOf = (url: string) =>
+  url.split(/[?#]/)[0].split('/').filter(Boolean).at(-1) ?? '';
+
+const Thumbnail = ({ url }: { url: string }) => {
+  const { PicturePreview } = useEditorContext();
+  if (url === '') {
+    return (
+      <span data-slot='image-missing' className='contents'>
+        <Icon glyph='image-missing' size={16} weight={1.5} />
+      </span>
+    );
+  }
+  if (!isImage(url)) return <Icon glyph='doc' size={16} />;
+  if (PicturePreview) return <PicturePreview url={url} />;
+  return <img src={url} alt='' className='size-full object-cover' />;
+};
+
+export const PictureElement = ({
   attributes,
   children,
   element,
-  editor,
-  onChange,
-}) => {
-  const selected = useSelected();
-  const { fieldName } = useTemplates();
-  const { handleClose, handleRemove, handleSelect, isExpanded } =
-    useEmbedHandles(editor, element, fieldName);
-
-  useHotkey('enter', () => {
-    editor.tf.insertNodes([
-      { type: ParagraphPlugin.key, children: [{ text: '' }] },
-    ]);
-  });
+}: PlateElementProps) => {
+  const editor = useEditorRef();
+  const anchor = useAnchorCard(element, true);
+  const data = anchorDataOf(editor, anchorKeyOf(element));
+  const url = textOf(data?.url);
+  const caption = textOf(data?.caption).trim();
+  const fileName = fileNameOf(url);
+  const shownName = fileName || 'No image';
+  const accessibleName = [caption, shownName, 'picture']
+    .filter(Boolean)
+    .join(', ');
 
   return (
-    <span {...attributes} className=''>
+    <span {...attributes} data-slot='picture-node' className='block'>
       {children}
-      {element.url ? (
-        <div
-          className={`relative w-full max-w-full flex justify-start ${
-            isImage(element.url) ? 'items-start gap-3' : 'items-center gap-2'
-          }`}
-        >
-          <button
-            type='button'
-            className={`flex-shrink min-w-0 focus-within:shadow-outline focus-within:border-blue-500 rounded-sm outline-none overflow-visible cursor-pointer border-none hover:opacity-60 transition ease-out duration-100 ${
-              selected ? 'shadow-outline border-blue-500' : ''
-            }`}
-            onClick={handleSelect}
-          >
-            {isImage(element.url) ? (
-              <StyledImage src={element.url} />
-            ) : (
-              <StyledFile src={element.url} />
-            )}
-          </button>
-          <DeleteImageButton
-            onClick={(e) => {
-              e.stopPropagation();
-              handleRemove();
-            }}
-          />
-        </div>
-      ) : (
+      <span contentEditable={false} className='relative my-2 block select-none'>
         <button
-          type='button'
-          className='outline-none relative hover:opacity-60 w-full'
-          onClick={handleSelect}
+          {...anchor.cardProps}
+          aria-label={accessibleName}
+          data-slot='rich-text-picture'
+          className={cn(
+            'relative box-border flex w-full min-w-0 items-center gap-2.5 rounded-sm border p-1 text-left font-sans text-foreground',
+            anchorLook({
+              readOnly: anchor.readOnly,
+              selected: anchor.selected,
+              invalid: false,
+            })
+          )}
         >
-          <div className='text-center rounded-[5px] bg-gray-100 text-gray-300 leading-[1.35] py-3 text-[15px] font-normal transition-all ease-out duration-100 hover:opacity-60'>
-            Click to select an image
-          </div>
+          <span className='flex h-10 w-16 flex-none items-center justify-center overflow-hidden rounded-xs border border-input bg-muted text-muted-foreground'>
+            <Thumbnail url={url} />
+          </span>
+          <span className='flex min-w-0 flex-1 flex-col'>
+            <span className='truncate text-base leading-control font-medium'>
+              {caption || shownName}
+            </span>
+            {caption ? (
+              <span className='truncate text-xs text-muted-foreground'>
+                {shownName}
+              </span>
+            ) : null}
+          </span>
+          <span className='flex h-6 w-7 flex-none items-center justify-center text-muted-foreground'>
+            {anchor.open ? <Icon glyph='chevron-right' size={16} /> : null}
+          </span>
         </button>
-      )}
-      {isExpanded ? (
-        <ImageForm
-          onChange={onChange}
-          initialValues={element}
-          onClose={handleClose}
-          element={element}
-        />
-      ) : null}
+        {anchor.showBar ? (
+          <AnchorBar
+            card={anchor.card}
+            label={caption || shownName}
+            name='Picture'
+            onEdit={anchor.open}
+            onRemove={anchor.remove}
+          />
+        ) : null}
+      </span>
     </span>
-  );
-};
-
-export const ImageForm = (props) => {
-  return (
-    <NestedForm
-      id='image-form'
-      label='Image'
-      fields={[
-        { label: 'URL', name: 'url', type: 'string' },
-        { label: 'Caption', name: 'caption', type: 'string' },
-        { label: 'Alt', name: 'alt', type: 'string' },
-      ]}
-      initialValues={props.initialValues}
-      onChange={props.onChange}
-      onClose={props.onClose}
-    />
   );
 };
