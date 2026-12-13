@@ -466,8 +466,8 @@ export function ShellStatusBar() {
   const phone = useTier() === 'phone';
   const local = branch?.mode === 'local';
   const words = phone
-    ? shortStatusWords(summary, local)
-    : statusWords(summary, local);
+    ? shortStatusWords(summary, branch?.mode)
+    : statusWords(summary, branch?.mode);
   if (local) {
     return (
       <StatusBar local state={state}>

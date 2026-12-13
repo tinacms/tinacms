@@ -268,7 +268,7 @@ The field refuses a drop and says why in words. It sends no request.
 
 | Cause | Words |
 |---|---|
-| A save runs | "Saving. You can upload once it finishes." The drop area shows this for the length of the save. |
+| A save runs | "Saving. You can upload when it finishes." The drop area shows this for the length of the save. |
 | The storage is read-only (`features.readOnly`) | "This storage is read-only. Files can't be uploaded here." |
 | An upload was refused for this branch and this user | "You don't have permission to upload." |
 

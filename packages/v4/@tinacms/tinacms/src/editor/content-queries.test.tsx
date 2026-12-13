@@ -1,5 +1,9 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { renderHook, waitFor } from '@testing-library/react';
+import {
+  QueryClient,
+  QueryClientProvider,
+  onlineManager,
+} from '@tanstack/react-query';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createStore } from 'zustand';
@@ -16,6 +20,7 @@ import {
   contentKeys,
   useCollectionDocuments,
   useDocument,
+  useRereadDocument,
   useSaveDocument,
 } from './content-queries';
 import { type TinaRuntime, TinaRuntimeContext } from './context';
@@ -431,6 +436,28 @@ describe('useSaveDocument on a collection with a server hook', () => {
     ).rejects.toMatchObject({ code: 'branch-not-found' });
   });
 
+  it('reads a 409 conflict of the server route into a ContentError with the fixed message', async () => {
+    stubRoute(() =>
+      Response.json(
+        {
+          error: {
+            code: 'conflict',
+            message: 'Someone else saved this document first.',
+          },
+        },
+        { status: 409 }
+      )
+    );
+    const { save } = renderServerHooked();
+    await expect(
+      save({ collection: 'post', path: 'content/posts/a.mdx', value: {} })
+    ).rejects.toMatchObject({
+      name: 'ContentError',
+      code: 'conflict',
+      message: 'Someone else saved this document first.',
+    });
+  });
+
   it("shows a hook's rejection message", async () => {
     stubRoute(() =>
       Response.json(
@@ -623,5 +650,182 @@ describe('useSaveDocument on a collection with a custom validator', () => {
       result.current.save({ collection: 'top', path: 'p.mdx', value: {} })
     ).rejects.toMatchObject({ code: 'server-route-missing' });
     expect(provider.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('useRereadDocument', () => {
+  it('keeps the re-read when an older read of the document lands after it', async () => {
+    let endOld: (entry: DocumentEntry) => void = () => {};
+    const theirs = {
+      path: 'content/posts/hello.mdx',
+      document: { title: 'Theirs' },
+    };
+    const get = vi
+      .fn<ContentProvider['get']>()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            endOld = resolve;
+          })
+      )
+      .mockResolvedValueOnce(theirs);
+    const { wrapper, queryClient } = renderWithContent(stubProvider({ get }));
+    renderHook(() => useDocument('post', 'content/posts/hello.mdx'), {
+      wrapper,
+    });
+    const { result } = renderHook(() => useRereadDocument(), { wrapper });
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+    const reread = result.current('post', 'content/posts/hello.mdx');
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      endOld(ENTRIES[0] as DocumentEntry);
+      await reread;
+    });
+    expect(
+      queryClient.getQueryData(
+        contentKeys.document('post', 'content/posts/hello.mdx')
+      )
+    ).toEqual(theirs);
+  });
+
+  it('keeps the re-read when an older read lands before the re-read’s own read returns', async () => {
+    let endOld: (entry: DocumentEntry) => void = () => {};
+    let endNew: (entry: DocumentEntry) => void = () => {};
+    const theirs = {
+      path: 'content/posts/hello.mdx',
+      document: { title: 'Theirs' },
+    };
+    const get = vi
+      .fn<ContentProvider['get']>()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            endOld = resolve;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            endNew = resolve;
+          })
+      );
+    const { wrapper, queryClient } = renderWithContent(stubProvider({ get }));
+    renderHook(() => useDocument('post', 'content/posts/hello.mdx'), {
+      wrapper,
+    });
+    const { result } = renderHook(() => useRereadDocument(), { wrapper });
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+    const reread = result.current('post', 'content/posts/hello.mdx');
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      endOld(ENTRIES[0] as DocumentEntry);
+    });
+    await act(async () => {
+      endNew(theirs);
+      await reread;
+    });
+    expect(
+      queryClient.getQueryData(
+        contentKeys.document('post', 'content/posts/hello.mdx')
+      )
+    ).toEqual(theirs);
+  });
+
+  it('leaves another caller’s read of the document to finish', async () => {
+    let endOld: (entry: DocumentEntry) => void = () => {};
+    const theirs = {
+      path: 'content/posts/hello.mdx',
+      document: { title: 'Theirs' },
+    };
+    const get = vi
+      .fn<ContentProvider['get']>()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            endOld = resolve;
+          })
+      )
+      .mockResolvedValueOnce(theirs);
+    const { wrapper, queryClient } = renderWithContent(stubProvider({ get }));
+    const key = contentKeys.document('post', 'content/posts/hello.mdx');
+    const other = queryClient.fetchQuery({
+      queryKey: key,
+      queryFn: () => get('post', 'content/posts/hello.mdx'),
+    });
+    const { result } = renderHook(() => useRereadDocument(), { wrapper });
+    const reread = result.current('post', 'content/posts/hello.mdx');
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    endOld(ENTRIES[0] as DocumentEntry);
+    await expect(other).resolves.toEqual(ENTRIES[0]);
+    await act(async () => {
+      await reread;
+    });
+    expect(queryClient.getQueryData(key)).toEqual(theirs);
+  });
+
+  it('does not wait for a read that starts after it, or for a paused one', async () => {
+    const path = 'content/posts/hello.mdx';
+    const theirs = { path, document: { title: 'Theirs' } };
+    let endGet: (entry: DocumentEntry) => void = () => {};
+    const get = vi.fn<ContentProvider['get']>().mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          endGet = resolve;
+        })
+    );
+    const { wrapper, queryClient } = renderWithContent(stubProvider({ get }));
+    const key = contentKeys.document('post', path);
+    const { result } = renderHook(() => useRereadDocument(), { wrapper });
+    const reread = result.current('post', path);
+    let endNewer: (entry: DocumentEntry) => void = () => {};
+    void queryClient.fetchQuery({
+      queryKey: key,
+      queryFn: () =>
+        new Promise<DocumentEntry>((resolve) => {
+          endNewer = resolve;
+        }),
+    });
+    await act(async () => endGet(theirs));
+    await expect(reread).resolves.toEqual(theirs);
+    endNewer(ENTRIES[0] as DocumentEntry);
+
+    const other = 'content/posts/second.mdx';
+    const otherKey = contentKeys.document('post', other);
+    onlineManager.setOnline(false);
+    const paused = queryClient.fetchQuery({
+      queryKey: otherKey,
+      queryFn: async () => ENTRIES[1] as DocumentEntry,
+    });
+    expect(queryClient.getQueryState(otherKey)?.fetchStatus).toBe('paused');
+    get.mockResolvedValueOnce({ path: other, document: { title: 'Mine' } });
+    await expect(result.current('post', other)).resolves.toEqual({
+      path: other,
+      document: { title: 'Mine' },
+    });
+    onlineManager.setOnline(true);
+    await paused;
+  });
+
+  it('keeps a newer read that starts during the re-read and lands first', async () => {
+    const path = 'content/posts/hello.mdx';
+    const newest = { path, document: { title: 'Newest' } };
+    let endGet: (entry: DocumentEntry) => void = () => {};
+    const get = vi.fn<ContentProvider['get']>().mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          endGet = resolve;
+        })
+    );
+    const { wrapper, queryClient } = renderWithContent(stubProvider({ get }));
+    const key = contentKeys.document('post', path);
+    const { result } = renderHook(() => useRereadDocument(), { wrapper });
+    const reread = result.current('post', path);
+    await queryClient.fetchQuery({
+      queryKey: key,
+      queryFn: async () => newest,
+    });
+    await act(async () => endGet(ENTRIES[0] as DocumentEntry));
+    await expect(reread).resolves.toEqual(newest);
+    expect(queryClient.getQueryData(key)).toEqual(newest);
   });
 });

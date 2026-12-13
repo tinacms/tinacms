@@ -79,6 +79,8 @@ export function saveFailureWords(
         );
       case 'hook-rejected':
         return failure('A save hook rejected this save.');
+      case 'conflict':
+        return failure('Someone else saved this document first.');
       default:
         break;
     }
