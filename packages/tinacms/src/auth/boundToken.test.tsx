@@ -735,6 +735,45 @@ describe('sign-in code exchange with a bound token', () => {
     expect(await storedKey()).not.toBeNull();
   });
 
+  it('stores neither the bound token nor the key while onLogin is pending', async () => {
+    vi.stubGlobal('indexedDB', fakeIndexedDB());
+    fetchMock.mockResolvedValueOnce(
+      answer({
+        status: 200,
+        body: {
+          access_token: jwtExpiringIn(3600),
+          refresh_token: 'tcr1.signed-in',
+        },
+      })
+    );
+    let finish!: () => void;
+    const onLogin = vi.fn(
+      () => new Promise<void>((resolve) => (finish = resolve))
+    );
+
+    renderHook(() =>
+      useTinaAuthRedirect(
+        { code: 'code', state: STATE, error: null, onLogin },
+        true,
+        true
+      )
+    );
+
+    await vi.waitFor(() => expect(onLogin).toHaveBeenCalled(), FLOW);
+    expect(readStorage()).toBeNull();
+    expect(await storedKey()).toBeNull();
+    expect(window.location.reload).not.toHaveBeenCalled();
+
+    finish();
+
+    await vi.waitFor(
+      () => expect(window.location.reload).toHaveBeenCalled(),
+      FLOW
+    );
+    expect(readStorage()).toMatchObject({ refresh_token: 'tcr1.signed-in' });
+    expect(await storedKey()).not.toBeNull();
+  });
+
   it('stores both tokens as before when identity does not bind the token', async () => {
     vi.stubGlobal('indexedDB', fakeIndexedDB());
     fetchMock.mockResolvedValueOnce(

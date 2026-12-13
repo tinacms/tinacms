@@ -233,21 +233,22 @@ export const useTinaAuthRedirect = (
             throw e;
           }
         };
-        await withSessionLock(client_id, store, store);
-        if (!bound && keyPair) {
-          void discardSigningKey(client_id);
-        }
 
         localStorage.removeItem(PKCE_STORAGE_KEY);
         window.history.replaceState({}, '', window.location.pathname);
+        // the session is stored only after onLogin, so a reload while it is
+        // pending lands back on the login screen
         try {
           await onLogin?.({
             access_token: data.access_token,
             refresh_token: data.refresh_token,
           });
         } catch (e) {
-          localStorage.removeItem(AUTH_TOKEN_KEY);
           throw new OnLoginError(e);
+        }
+        await withSessionLock(client_id, store, store);
+        if (!bound && keyPair) {
+          void discardSigningKey(client_id);
         }
         window.location.reload();
       })

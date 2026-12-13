@@ -325,7 +325,7 @@ describe('useTinaAuthRedirect', () => {
       });
     };
 
-    it('runs once with the real token, after the URL is cleaned and before the reload', async () => {
+    it('runs once with the real token, after the URL is cleaned, before the session is stored and before the reload', async () => {
       mockExchange();
       const order: string[] = [];
       replaceStateSpy.mockImplementation(() => {
@@ -351,14 +351,10 @@ describe('useTinaAuthRedirect', () => {
         access_token: 'access-token',
         refresh_token: 'r',
       });
-      expect(order).toEqual([
-        'clean url',
-        `login:${JSON.stringify({ access_token: 'access-token', refresh_token: 'r' })}`,
-        'reload',
-      ]);
+      expect(order).toEqual(['clean url', 'login:null', 'reload']);
     });
 
-    it('shows the error, drops the token and does not reload when it throws', async () => {
+    it('shows the error, never stores the token and does not reload when it throws', async () => {
       mockExchange();
       const onLogin = vi.fn().mockRejectedValue(new Error('hook failed'));
 
@@ -377,6 +373,33 @@ describe('useTinaAuthRedirect', () => {
       );
       expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBeNull();
       expect(window.location.reload).not.toHaveBeenCalled();
+    });
+
+    it('stores nothing while it is pending and stores the session once it resolves', async () => {
+      mockExchange();
+      let finish!: () => void;
+      const onLogin = vi.fn(
+        () => new Promise<void>((resolve) => (finish = resolve))
+      );
+
+      renderHook(() =>
+        useTinaAuthRedirect(
+          { code: CODE, state: STATE, error: null, onLogin },
+          true
+        )
+      );
+
+      await vi.waitFor(() => expect(onLogin).toHaveBeenCalled());
+      expect(localStorage.getItem(PKCE_STORAGE_KEY)).toBeNull();
+      expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBeNull();
+      expect(window.location.reload).not.toHaveBeenCalled();
+
+      finish();
+
+      await vi.waitFor(() => expect(window.location.reload).toHaveBeenCalled());
+      expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe(
+        JSON.stringify({ access_token: 'access-token', refresh_token: 'r' })
+      );
     });
 
     it('falls back to the generic message when the error has none', async () => {
