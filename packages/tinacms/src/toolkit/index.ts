@@ -21,6 +21,8 @@ export {
   TinaMediaStore,
   SessionExpiredError,
   isSessionExpiredError,
+  SessionCheckUnavailableError,
+  isSessionCheckUnavailableError,
 } from '@toolkit/core';
 export * from '@toolkit/alerts';
 export * from '@toolkit/styles';
