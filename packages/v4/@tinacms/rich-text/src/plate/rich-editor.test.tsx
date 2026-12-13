@@ -1,4 +1,12 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RichTextValue } from '../value';
 import { RichEditor, type RichEditorProps } from './index';
@@ -21,7 +29,10 @@ const mount = (props: Partial<RichEditorProps> = {}) =>
 const editor = () =>
   screen.findByLabelText('', { selector: '[aria-labelledby]' });
 
-afterEach(cleanup);
+afterEach(() => {
+  vi.useRealTimers();
+  cleanup();
+});
 
 describe('RichEditor frame props', () => {
   it('shows the toolbar and an editable text box by default', async () => {
@@ -64,6 +75,25 @@ describe('RichEditor frame props', () => {
     expect((await editor()).className).toContain('max-h-60');
     framed.unmount();
     mount({ layout: 'body' });
-    expect((await editor()).className).toContain('min-h-56');
+    const body = (await editor()).className;
+    expect(body).toContain('min-h-56');
+    expect(body).toContain('max-h-[min(70vh,640px)]');
+    expect(body).toContain('overflow-y-auto');
+    expect(body).not.toContain('max-h-60');
+    expect(body).not.toMatch(/overflow-y-visible|overscroll-/);
+  });
+});
+
+describe('RichEditor toolbar tooltips', () => {
+  it('opens after the half second the rest of the admin uses, with the name and the keycap', async () => {
+    const user = userEvent.setup();
+    mount();
+    await editor();
+    const tip = () => document.querySelector('[data-slot="tooltip-content"]');
+    await user.hover(screen.getByRole('button', { name: 'Bold' }));
+    expect(tip()).toBeNull();
+    await waitFor(() => expect(tip()).not.toBeNull());
+    expect(tip()).toHaveTextContent('Bold');
+    expect(tip()?.querySelector('kbd')).not.toBeNull();
   });
 });

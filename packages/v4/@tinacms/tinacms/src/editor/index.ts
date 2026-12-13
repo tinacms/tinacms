@@ -12,9 +12,10 @@ export {
   useIsFormDirty,
 } from '../form/form-store';
 export {
-  MediaBrowser,
-  type MediaBrowserProps,
-} from '../plugins/media-manager/media-browser';
+  type MediaPicker,
+  type MediaPickerRequest,
+  useMediaPicker,
+} from './media-picker';
 export type { SaveHandler, StaleDraftActions } from './context';
 export {
   Field,
@@ -57,6 +58,7 @@ export {
   useActivation,
   useInvalidFieldCount,
   useInvalidFieldCounts,
+  useExpansion,
   useIsOpenLevel,
   useListItems,
   useOpenLevel,
@@ -68,6 +70,7 @@ export {
   useDocumentPath,
   useStaleDraft,
   useFieldActivation,
+  useFieldActive,
   useFieldAddress,
   useFieldErrors,
   useFieldFrame,

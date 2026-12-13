@@ -1,4 +1,20 @@
-import { useFormStore } from '../form/form-store';
+import { IDLE_SAVE_ALL, useFormStore } from '../form/form-store';
 
-export const simulateReload = () =>
-  useFormStore.setState({ userId: undefined, forms: {}, active: null });
+export const simulateReload = () => {
+  useFormStore.setState({
+    userId: undefined,
+    forms: {},
+    waiting: {},
+    held: {},
+    unstored: {},
+    failures: {},
+    swapFailures: {},
+    hidden: {},
+    promptDown: {},
+    active: null,
+    collections: {},
+    revealOnOpen: {},
+    savePending: {},
+    saveAll: IDLE_SAVE_ALL,
+  });
+};

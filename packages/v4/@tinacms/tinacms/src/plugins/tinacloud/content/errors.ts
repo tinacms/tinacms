@@ -15,6 +15,7 @@ const GRAPHQL_ERROR_CODES = new Map<string | undefined, ContentErrorCode>([
   ['BRANCH_NOT_FOUND', 'branch-not-found'],
   ['NOT_INDEXED', 'not-indexed'],
   ['VALIDATION', 'validation'],
+  ['CONFLICT', 'conflict'],
 ]);
 
 const fromGraphQLError = (cause: TinaCloudGraphQLError): ContentError => {

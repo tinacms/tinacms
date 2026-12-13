@@ -1,7 +1,7 @@
 import { defineClientPlugin } from '../../../client';
 import { digestDocument, ingestDocument } from '../../../core/form/ingest';
 import type { TinaDocument } from '../../../core/schema/types';
-import { validateFieldTree } from '../../../core/validation';
+import { joinAddress, validateFieldTree } from '../../../core/validation';
 import {
   asObjectFieldSchema,
   isPlainObject,
@@ -17,7 +17,7 @@ export default defineClientPlugin({
       layout: 'block',
       labelable: false,
       drillable: true,
-      // An explicit `display` wins at every depth; unset leaves the depth rule.
+      // An explicit `display` wins above level 3. From level 3 an object always drills in.
       drillsIn: (node) => {
         const { display } = asObjectFieldSchema(node);
         return display === undefined ? undefined : display === 'drillIn';
@@ -49,7 +49,7 @@ export default defineClientPlugin({
             subfield,
             descriptor,
             object[subfield.name],
-            `${address}.${subfield.name}`,
+            joinAddress(address, subfield.name),
             registry,
             { ...scope, siblings: object }
           )

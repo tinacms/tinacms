@@ -28,6 +28,8 @@ export interface ObjectFieldViewProps
   invalidCount?: number;
   disabled?: boolean;
   readOnly?: boolean;
+  /** The page is pointing at this field: draw it like focus. */
+  active?: boolean;
   /** The object is the open form level: its fields show in place, with no frame of its own. */
   inPlace?: boolean;
   onHeaderFocus?: FocusEventHandler<HTMLButtonElement>;
@@ -59,17 +61,18 @@ function InPlaceLook(props: LookProps) {
 }
 
 function DrillInLook(props: LookProps) {
-  const { label, name, required, summary, invalidCount, disabled, readOnly } =
+  const { label, name, required, summary, invalidCount, disabled, active } =
     props;
   return (
     <Frame {...props}>
       <DrillInCard
+        data-active={active ? '' : undefined}
+        className='data-active:border-ring data-active:shadow-focus-ring disabled:data-active:border-border disabled:data-active:shadow-none'
         label={typeof label === 'string' ? label : (name ?? '')}
         required={required}
         summary={summary ?? NOT_SET}
         invalidCount={invalidCount}
         disabled={disabled}
-        readOnly={readOnly}
         onOpen={props.onDrillIn ?? noop}
       />
     </Frame>
@@ -77,15 +80,7 @@ function DrillInLook(props: LookProps) {
 }
 
 function CollapsibleLook(props: LookProps) {
-  const {
-    label,
-    labelId,
-    required,
-    summary,
-    invalidCount,
-    disabled,
-    readOnly,
-  } = props;
+  const { label, labelId, required, summary, invalidCount, disabled } = props;
   return (
     <Frame {...props}>
       <CollapsibleSection
@@ -97,7 +92,6 @@ function CollapsibleLook(props: LookProps) {
         open={props.open ?? false}
         onOpenChange={props.onOpenChange ?? noop}
         disabled={disabled}
-        readOnly={readOnly}
         onHeaderFocus={props.onHeaderFocus}
       >
         <div role='group' aria-labelledby={labelId}>

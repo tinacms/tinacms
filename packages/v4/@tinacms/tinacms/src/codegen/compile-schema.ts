@@ -2,19 +2,26 @@ import type { ResolvedConfig, TinaSchema } from '../config';
 import { fieldConflictError, overridesFieldKey } from '../core/field/registry';
 import { hookProvidersOf } from '../core/form/hooks';
 import { invariant } from '../core/invariant';
+import { capabilityProvider } from '../core/mount';
 import { composeOverridableRegistry } from '../core/overridable-registry';
+import { SEARCH_INDEX_HOOK } from '../core/search/index-contract';
 import { isRecord } from '../utils/is-record';
 import { scalarItemOf } from '../core/schema/children';
 import type { FieldProvision, PluginManifest } from '../core/plugin';
-import type {
-  CollectionSchema,
-  FieldSchema,
-  TemplateSchema,
+import {
+  ALLOWED_ACTION_NAMES,
+  HELP_KEY_NAMES,
+  HELP_URL_PATTERN,
+  type CollectionSchema,
+  type FieldSchema,
+  type TemplateSchema,
 } from '../core/schema/types';
 import {
   overridesValidatorKey,
   validatorConflictError,
 } from '../core/validator/registry';
+import { RICH_TEXT_FIELD_TYPE } from '../plugins/fields/rich-text/rich-text-field.type';
+import { STRING_FIELD_TYPE } from '../plugins/fields/string/string-field.schema';
 import { ARRAY_FIELD_TYPE } from '../plugins/fields/array/array-field.schema';
 import {
   isObjectDisplay,
@@ -168,6 +175,75 @@ const assertNoDroppedOptions = (collections: CollectionSchema[]): void => {
   }
 };
 
+const assertAllowedActionNames = (collections: CollectionSchema[]): void => {
+  for (const collection of collections) {
+    for (const key of Object.keys(collection.allowedActions ?? {})) {
+      invariant(
+        ALLOWED_ACTION_NAMES.some((name) => name === key),
+        'schema-unknown-allowed-action',
+        `Collection "${collection.name}" sets allowedActions.${key}, which v4 does not have. Use ${ALLOWED_ACTION_NAMES.join(', ')}.`
+      );
+    }
+  }
+};
+
+const assertHiddenIsBoolean = (collections: CollectionSchema[]): void => {
+  for (const collection of collections) {
+    const hidden: unknown = collection.hidden;
+    invariant(
+      hidden === undefined || typeof hidden === 'boolean',
+      'schema-collection-hidden-not-boolean',
+      `Collection "${collection.name}" sets "hidden" to ${JSON.stringify(hidden)}. "hidden" takes true or false.`
+    );
+  }
+};
+
+const assertHelpIsALink = (collections: CollectionSchema[]): void => {
+  for (const collection of collections) {
+    const help: unknown = collection.help;
+    if (help === undefined) continue;
+    invariant(
+      isRecord(help),
+      'schema-collection-help-invalid',
+      `Collection "${collection.name}" sets "help" to ${JSON.stringify(help)}. "help" takes { url, label? }, with a url that starts with "https://" or "http://".`
+    );
+    for (const key of Object.keys(help)) {
+      invariant(
+        HELP_KEY_NAMES.some((name) => name === key),
+        'schema-collection-help-unknown-key',
+        `Collection "${collection.name}" sets "${key}" inside "help", which v4 does not have. "help" takes ${HELP_KEY_NAMES.map((name) => `"${name}"`).join(' and ')}.`
+      );
+    }
+    const url: unknown = help.url;
+    invariant(
+      typeof url === 'string' && HELP_URL_PATTERN.test(url),
+      'schema-collection-help-url',
+      `Collection "${collection.name}" sets "url" to ${JSON.stringify(url)} inside "help". A url is a non-empty string that starts with "https://" or "http://".`
+    );
+    const label: unknown = help.label;
+    invariant(
+      label === undefined || typeof label === 'string',
+      'schema-collection-help-label',
+      `Collection "${collection.name}" sets "label" to ${JSON.stringify(label)} inside "help". A label is a short string, or nothing.`
+    );
+  }
+};
+
+// A v3 migrator copies the issue's outdated `ui: { help: … }` wording; the
+// dropped-option walk reads field nodes only, so collections need their own guard.
+// A spread v3 collection carries `ui: undefined`; `undefined` means unset, as
+// for every other collection option.
+const assertNoCollectionUi = (collections: CollectionSchema[]): void => {
+  for (const collection of collections) {
+    const ui: unknown = 'ui' in collection ? collection.ui : undefined;
+    invariant(
+      ui === undefined,
+      'schema-collection-ui',
+      `Collection "${collection.name}" sets "ui", which v4 does not have. Put collection options such as description, hidden and help at the top level of the collection.`
+    );
+  }
+};
+
 const isArrayNode = (node: Record<string, unknown>): boolean =>
   node.type === ARRAY_FIELD_TYPE;
 
@@ -227,8 +303,65 @@ const assertTemplatesArrayOptions = (collections: CollectionSchema[]): void => {
   }
 };
 
+const SEARCHABLE_FIELD_TYPES: readonly string[] = [
+  STRING_FIELD_TYPE,
+  RICH_TEXT_FIELD_TYPE,
+];
+
+// Checks the `fields` of the plugin that wins `search`, so a typo fails here and
+// not as a silent gap in the index (ADR-021 §5).
+const assertSearchFields = (config: ResolvedConfig): void => {
+  const provider = capabilityProvider(config.plugins, 'search');
+  if (!provider?.search) return;
+  const { fields } = provider.search;
+  for (const [collectionName, weights] of Object.entries(fields)) {
+    const collection = config.schema.collections.find(
+      ({ name }) => name === collectionName
+    );
+    invariant(
+      collection,
+      'search-unknown-collection',
+      `The search plugin "${provider.name}" lists the collection "${collectionName}" in \`fields\`, but the schema has no such collection.`
+    );
+    for (const [fieldName, weight] of Object.entries(weights)) {
+      const where = `The search plugin "${provider.name}" lists the field "${fieldName}" of collection "${collectionName}"`;
+      const field = collection.fields.find(({ name }) => name === fieldName);
+      invariant(
+        field,
+        'search-unknown-field',
+        `${where}, but the collection has no top-level field with that name.`
+      );
+      invariant(
+        SEARCHABLE_FIELD_TYPES.includes(field.type),
+        'search-field-type',
+        `${where}, but its type is "${field.type}". Search reads "string" and "rich-text" fields only.`
+      );
+      invariant(
+        Number.isFinite(weight) && weight > 0,
+        'search-field-weight',
+        `${where} with the weight ${String(weight)}. A weight is a finite number above 0.`
+      );
+    }
+  }
+  for (const collection of config.schema.collections) {
+    const listsIndexHook = (collection.hooks ?? []).some(
+      ({ name }) => name === SEARCH_INDEX_HOOK
+    );
+    invariant(
+      !listsIndexHook || Object.hasOwn(fields, collection.name),
+      'search-collection-not-configured',
+      `The collection "${collection.name}" lists \`searchIndex()\` in \`hooks\`, but the search plugin "${provider.name}" has no \`fields\` for it.`
+    );
+  }
+};
+
 export const compileSchema = (config: ResolvedConfig): TinaLock => {
+  assertSearchFields(config);
   assertNoDroppedOptions(config.schema.collections);
+  assertAllowedActionNames(config.schema.collections);
+  assertHiddenIsBoolean(config.schema.collections);
+  assertHelpIsALink(config.schema.collections);
+  assertNoCollectionUi(config.schema.collections);
   assertScalarItemsAreVisible(config.schema.collections);
   assertTemplatesArrayOptions(config.schema.collections);
   assertObjectDisplays(config.schema.collections);

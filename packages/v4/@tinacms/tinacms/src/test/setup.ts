@@ -1,8 +1,9 @@
 import '@testing-library/jest-dom';
 import { configure } from '@testing-library/dom';
-import { beforeEach } from 'vitest';
+import { toast } from '@tinacms/ui/components/toast';
+import { afterAll, afterEach, beforeEach } from 'vitest';
 import { resolveClientSegments } from '../core/plugin';
-import { useFormStore } from '../form/form-store';
+import { IDLE_SAVE_ALL, useFormStore } from '../form/form-store';
 import { corePlugins } from '../plugins/fields';
 
 // TinaProvider renders null until its boot resolves each plugin's client() thunk —
@@ -33,9 +34,47 @@ beforeEach(() => {
   useFormStore.getState().setBranch(undefined);
   useFormStore.setState({
     userId: undefined,
+    userEpoch: 0,
+    branchEpoch: 0,
     forms: {},
     saves: {},
+    savesRunning: 0,
+    waiting: {},
+    held: {},
+    unstored: {},
+    failures: {},
+    swapFailures: {},
+    hidden: {},
+    promptDown: {},
     active: null,
+    collections: {},
+    revealOnOpen: {},
+    savePending: {},
+    saveAll: IDLE_SAVE_ALL,
   });
   localStorage.clear();
+  toast.dismiss();
+});
+
+afterEach(async () => {
+  const { flushPendingToastDismissals } = await import(
+    '../admin/document-form'
+  );
+  flushPendingToastDismissals();
+});
+
+// Sonner removes a closed toast 200 ms later, with a timer it never clears. A test
+// file that ends inside that window lets the timer fire after its environment is
+// gone, and vitest exits 1 on `window is not defined`.
+const TOAST_REMOVAL_MS = 250;
+
+let toastShown = false;
+new MutationObserver(() => {
+  if (document.querySelector('[data-sonner-toast]')) toastShown = true;
+}).observe(document.body, { childList: true, subtree: true });
+
+afterAll(async () => {
+  if (toastShown) {
+    await new Promise((resolve) => setTimeout(resolve, TOAST_REMOVAL_MS));
+  }
 });

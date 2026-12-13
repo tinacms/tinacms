@@ -4,6 +4,7 @@ import type { Value } from '@udecode/plate';
 import { Plate, PlateContent, usePlateEditor } from '@udecode/plate/react';
 import React from 'react';
 import { describe, expect, it } from 'vitest';
+import { ToolbarProvider } from '../toolbar/toolbar-provider';
 import { createEditorPlugins } from '../plugins/editor-plugins';
 import { Components } from '../plugins/ui/components';
 
@@ -21,9 +22,11 @@ type HarnessEditor = ReturnType<typeof usePlateEditor>;
 
 const Harness = ({
   value,
+  readOnly,
   onEditorReady,
 }: {
   value: Value;
+  readOnly?: boolean;
   onEditorReady: (editor: HarnessEditor) => void;
 }) => {
   const editor = usePlateEditor({
@@ -35,18 +38,24 @@ const Harness = ({
   onEditorReady(editor);
 
   return (
-    <Plate editor={editor}>
-      <PlateContent />
-    </Plate>
+    <ToolbarProvider templates={[]} overrides={undefined}>
+      <Plate editor={editor}>
+        <PlateContent readOnly={readOnly} />
+      </Plate>
+    </ToolbarProvider>
   );
 };
 
-const renderList = (value: Value): { editor: HarnessEditor } => {
+const renderList = (
+  value: Value,
+  readOnly = false
+): { editor: HarnessEditor } => {
   let editor: HarnessEditor | undefined;
 
   render(
     <Harness
       value={value}
+      readOnly={readOnly}
       onEditorReady={(next) => {
         editor = next;
       }}
@@ -94,6 +103,15 @@ describe('a task list item', () => {
     await user.click(screen.getByRole('checkbox', { name: 'call mum' }));
 
     await waitFor(() => expect(firstItem(editor).checked).toBe(false));
+  });
+
+  it('keeps a box unticked while the editor is read-only', async () => {
+    const user = userEvent.setup();
+    const { editor } = renderList(list(item('call mum', false)), true);
+
+    await user.click(screen.getByRole('checkbox', { name: 'call mum' }));
+
+    expect(firstItem(editor).checked).toBe(false);
   });
 });
 

@@ -16,6 +16,7 @@ export {
 export {
   AuthError,
   type AuthErrorCode,
+  type AuthPluginSlice,
   type AuthSlice,
   type AuthUser,
   toUserId,
@@ -27,8 +28,15 @@ export {
   type ContentFieldErrors,
   type ContentProvider,
   type ContentSlice,
+  type DocumentConnection,
   type DocumentEntry,
+  type DocumentReferrer,
   type DocumentSummary,
+  type FolderSummary,
+  type ListQuery,
+  type ListSort,
+  type RenameFolderResult,
+  type RenameResult,
 } from './core/content/contract';
 export {
   type MediaFeatures,
@@ -41,10 +49,23 @@ export {
   type MediaErrorCode,
   type MediaSlice,
   type MediaStatus,
+  type MediaUploadOptions,
   type MediaUrlOptions,
   type ResolveMediaUrl,
 } from './core/media/contract';
 export { resolveMediaUrl } from './core/media/resolve-media-url';
+export {
+  SearchError,
+  type SearchErrorCode,
+  type SearchHit,
+  type SearchProvider,
+  type SearchQuery,
+  type SearchRef,
+} from './core/search/contract';
+export {
+  defineSearchPlugin,
+  searchIndex,
+} from './plugins/search/search.plugin';
 export type { AdminScreen, AdminScreenProps } from './core/screen/contract';
 export {
   type Capability,

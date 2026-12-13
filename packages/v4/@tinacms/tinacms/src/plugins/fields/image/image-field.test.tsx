@@ -1,7 +1,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ReactNode } from 'react';
+import { type ReactNode, use } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { asResolvedConfig } from '../../../config';
 import type { ContentProvider } from '../../../core/content/contract';
@@ -23,6 +23,8 @@ import type {
   TinaDocument,
 } from '../../../core/schema/types';
 import { validateField } from '../../../core/validation';
+import { FormScopeContext } from '../../../editor/context';
+import type { FormViewStore } from '../../../editor/form-view-state';
 import { FormProvider, TinaProvider, useActiveField } from '../../../editor';
 import { toFormId, useFormStore } from '../../../form/form-store';
 import { t } from '../../../index';
@@ -33,6 +35,7 @@ import { LabelledFields } from '../../../test/labelled-fields';
 import arrayFieldPlugin from '../array/array-field.plugin';
 import stringFieldPlugin from '../string/string-field.plugin';
 import imageFieldPlugin from './image-field.plugin';
+import { connectionOf } from '../../../test/connection';
 
 const DOCUMENT_PATH = 'content/posts/hello.mdx';
 const HERO = 'posts/hero.jpg';
@@ -56,7 +59,7 @@ const [heroNode, coverNode] = collection.fields;
 
 const contentPlugin = (): PluginManifest => {
   const provider: ContentProvider = {
-    list: vi.fn(async () => []),
+    list: vi.fn(async () => connectionOf([])),
     get: vi.fn(async () => null),
     update: vi.fn(async (_collection, path, value) => ({
       path,
@@ -136,17 +139,29 @@ const renderField = (
 const fieldGroup = (name: string) =>
   screen.findByRole('group', { name: new RegExp(`^${name}\\b`) });
 
+// The field's messages sit beside its group, inside the field's row. The page
+// also holds the upload list's polite status, so a warning is read from the row.
+const rowOf = (group: HTMLElement) => {
+  const row = group.closest<HTMLElement>('[data-slot="field-wrapper"]');
+  if (!row) throw new Error('The group is not inside a field row');
+  return within(row);
+};
+
 const imageFile = (name = 'new.png') =>
   new File(['image'], name, { type: 'image/png' });
 
 const pickFromLibrary = async (group: HTMLElement, button: string) => {
   await userEvent.click(within(group).getByRole('button', { name: button }));
-  const dialog = await screen.findByRole('dialog', { name: 'Choose an image' });
+  const picker = await screen.findByRole('region', {
+    name: /^Choose (an image|images)$/,
+  });
   await userEvent.click(
-    await within(dialog).findByRole('button', { name: 'photo.jpg' })
+    await within(picker).findByRole('button', { name: 'photo.jpg' })
   );
   await userEvent.click(
-    await within(dialog).findByRole('button', { name: 'Insert' })
+    await within(picker).findByRole('button', {
+      name: /^(Choose image|Add image)$/,
+    })
   );
 };
 
@@ -181,6 +196,19 @@ describe('ImageField rendering', () => {
       within(group).getByRole('button', { name: 'Choose from Media' })
     ).toBeVisible();
     expect(within(group).queryByRole('img')).not.toBeInTheDocument();
+  });
+
+  it('says uploads wait while a save runs', async () => {
+    renderField({});
+    const group = await fieldGroup('Hero');
+    act(() =>
+      useFormStore
+        .getState()
+        .setSavePhase(toFormId(DOCUMENT_PATH), { phase: 'saving' })
+    );
+    expect(
+      within(group).getByText('Saving. You can upload when it finishes.')
+    ).toBeVisible();
   });
 
   it('still offers Choose from Media when the media provider is read-only', async () => {
@@ -238,7 +266,7 @@ describe('ImageField uploading', () => {
       },
     });
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'notes.pdf: Invalid file type'
+      'Only images can go in this field.'
     );
     expect(media.upload).not.toHaveBeenCalled();
     expect(valueOf('hero')).toBeNull();
@@ -315,7 +343,7 @@ describe('ImageField removing', () => {
     await userEvent.click(
       within(group).getByRole('button', { name: 'Replace hero.jpg' })
     );
-    await screen.findByRole('dialog', { name: 'Choose an image' });
+    await screen.findByRole('region', { name: 'Choose an image' });
     await userEvent.keyboard('{Escape}');
     expect(valueOf('hero')).toBe(HERO);
     expect(
@@ -329,6 +357,11 @@ describe('ImageField removing', () => {
     fireEvent.drop(group, {
       dataTransfer: { files: [new File(['%PDF'], 'notes.pdf')] },
     });
+    await userEvent.click(
+      within(
+        await screen.findByRole('alertdialog', { name: 'Replace hero.jpg?' })
+      ).getByRole('button', { name: 'Replace' })
+    );
     expect(await screen.findByRole('alert')).toBeVisible();
     await userEvent.click(
       within(group).getByRole('button', { name: 'Remove hero.jpg' })
@@ -366,7 +399,18 @@ describe('ImageField missing images', () => {
       `/uploads/${HERO}?w=400&h=400&retry=1`
     );
     fireEvent.load(image);
-    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(rowOf(group).queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('captions a missing image "File not found", not its name', async () => {
+    renderField({ hero: 'posts/deleted.jpg' });
+    const group = await fieldGroup('Hero');
+    vi.useFakeTimers();
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await failToLoad(group, 'deleted.jpg');
+    }
+    fireEvent.error(within(group).getByAltText('deleted.jpg'));
+    expect(within(group).getByText('File not found')).toBeVisible();
   });
 
   it('marks a stored path whose image never loads, and keeps it', async () => {
@@ -375,11 +419,11 @@ describe('ImageField missing images', () => {
     vi.useFakeTimers();
     for (let attempt = 0; attempt < 3; attempt++) {
       await failToLoad(group, 'deleted.jpg');
-      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+      expect(rowOf(group).queryByRole('status')).not.toBeInTheDocument();
     }
     fireEvent.error(within(group).getByAltText('deleted.jpg'));
-    expect(screen.getByRole('status')).toHaveTextContent(
-      'deleted.jpg is missing from Media'
+    expect(rowOf(group).getByRole('status')).toHaveTextContent(
+      'This image is no longer in Media'
     );
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(
@@ -407,15 +451,15 @@ describe('ImageField missing images', () => {
       await failToLoad(group, 'photo.jpg');
     }
     fireEvent.error(within(group).getByAltText('photo.jpg'));
-    expect(screen.getByRole('status')).toHaveTextContent(
-      'photo.jpg is missing from Media'
+    expect(rowOf(group).getByRole('status')).toHaveTextContent(
+      'This image is no longer in Media'
     );
     vi.useRealTimers();
     await pickFromLibrary(group, 'Replace photo.jpg');
     const image = within(group).getByAltText('photo.jpg');
     fireEvent.load(image);
     expect(image).toBeVisible();
-    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(rowOf(group).queryByRole('status')).not.toBeInTheDocument();
   });
 });
 
@@ -569,7 +613,7 @@ describe('ImageField gallery', () => {
     await userEvent.click(
       within(group).getByRole('button', { name: 'Add images' })
     );
-    await screen.findByRole('dialog', { name: 'Choose an image' });
+    await screen.findByRole('region', { name: 'Choose images' });
     await userEvent.keyboard('{Escape}');
     expect(valueOf('images')).toEqual(['a/one.jpg']);
     await pickFromLibrary(group, 'Add images');
@@ -608,13 +652,21 @@ describe('ImageField gallery', () => {
     ).toHaveFocus();
   });
 
-  it('allows the same image twice', async () => {
-    renderGallery(['a/one.jpg']);
+  it('does not offer an image the gallery already holds', async () => {
+    renderGallery(['a/one.jpg', 'photo.jpg']);
     const group = await gallery();
-    await pickFromLibrary(group, 'Add images');
-    await pickFromLibrary(group, 'Replace one.jpg');
-    expect(valueOf('images')).toEqual(['photo.jpg', 'photo.jpg']);
-    expect(within(group).getAllByRole('figure')).toHaveLength(2);
+    await userEvent.click(
+      within(group).getByRole('button', { name: 'Add images' })
+    );
+    const picker = await screen.findByRole('region', { name: 'Choose images' });
+    const held = await within(picker).findByRole('button', {
+      name: 'photo.jpg, Already added',
+    });
+    await userEvent.click(held);
+    expect(
+      within(picker).getByRole('button', { name: 'Add image' })
+    ).toBeDisabled();
+    expect(valueOf('images')).toEqual(['a/one.jpg', 'photo.jpg']);
   });
 
   it('moves a tile by arrow key, keeps focus on it and announces it', async () => {
@@ -635,6 +687,47 @@ describe('ImageField gallery', () => {
     expect(
       within(group).getByText('Moved three.jpg to position 2 of 3')
     ).toBeInTheDocument();
+  });
+
+  describe('while the error summary lists a tile', () => {
+    let view: FormViewStore | undefined;
+    const Probe = () => {
+      view = use(FormScopeContext)?.view;
+      return null;
+    };
+    const blockedAddresses = () =>
+      view?.getState().errorSummary.blocked.map((entry) => entry.address);
+
+    it('follows a tile that moves', async () => {
+      renderField(
+        { images: ['a/one.jpg', 'b/two.jpg', 'c/three.jpg'] },
+        createMedia(),
+        galleryCollection,
+        <Probe />
+      );
+      const group = await gallery();
+      view?.getState().block(['images.2']);
+      within(group)
+        .getByRole('button', { name: 'Move Image 3: three.jpg' })
+        .focus();
+      await userEvent.keyboard('{ArrowLeft}');
+      expect(blockedAddresses()).toEqual(['images.1']);
+    });
+
+    it('shifts for a removed tile before it', async () => {
+      renderField(
+        { images: ['a/one.jpg', 'b/two.jpg', 'c/three.jpg'] },
+        createMedia(),
+        galleryCollection,
+        <Probe />
+      );
+      const group = await gallery();
+      view?.getState().block(['images.2']);
+      await userEvent.click(
+        within(group).getByRole('button', { name: 'Remove one.jpg' })
+      );
+      expect(blockedAddresses()).toEqual(['images.1']);
+    });
   });
 
   describe('dragging a tile', () => {

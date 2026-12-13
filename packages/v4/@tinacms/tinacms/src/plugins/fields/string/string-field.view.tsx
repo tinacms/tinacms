@@ -21,11 +21,15 @@ export type StringFieldViewProps = Pick<
   value: string;
   onChange?: (value: string) => void;
   onBlur?: () => void;
+  /** One message from outside the form, such as a name already taken. It shows with the field's errors. */
+  error?: string;
   placeholder?: string;
   multiline?: boolean;
   mono?: boolean;
   disabled?: boolean;
   readOnly?: boolean;
+  /** The page is pointing at this field: draw it like focus. */
+  active?: boolean;
   ref?: (box: HTMLInputElement | HTMLTextAreaElement | null) => void;
 };
 
@@ -38,15 +42,17 @@ export function StringFieldView({
   value,
   onChange,
   onBlur,
+  error,
   placeholder,
   multiline = false,
   mono = false,
   disabled = false,
   readOnly = false,
+  active = false,
   ref,
   ...frame
 }: StringFieldViewProps) {
-  const errors = frame.errors ?? [];
+  const errors = [...(frame.errors ?? []), ...(error ? [error] : [])];
   const control = {
     id,
     value,
@@ -56,6 +62,7 @@ export function StringFieldView({
     mono,
     required: frame.required,
     onBlur,
+    'data-active': active ? '' : undefined,
     'aria-invalid': errors.length > 0 || undefined,
     'aria-describedby': frame.help ? frame.helpId : undefined,
     onChange: (event: { target: { value: string } }) =>
@@ -63,7 +70,7 @@ export function StringFieldView({
   };
 
   return (
-    <FieldWrapper {...frame} disabled={disabled}>
+    <FieldWrapper {...frame} errors={errors} disabled={disabled}>
       {multiline ? (
         <Textarea {...control} ref={ref} className='disabled:opacity-100' />
       ) : (

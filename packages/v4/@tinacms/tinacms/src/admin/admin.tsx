@@ -1,240 +1,108 @@
 import type { QueryClient } from '@tanstack/react-query';
-import { Icon } from '@tinacms/ui/components/icon';
+import type { BreadcrumbStep } from '@tinacms/ui/components/breadcrumb';
+import { EmptyState } from '@tinacms/ui/components/empty-state';
+import { DropdownMenuItem } from '@tinacms/ui/components/dropdown-menu';
 import { PanelHeader } from '@tinacms/ui/components/panel-header';
+import { TooltipProvider } from '@tinacms/ui/components/tooltip';
 import {
   Sidebar,
-  SidebarContent,
-  SidebarFooter,
-  SidebarGroup,
-  SidebarGroupLabel,
   SidebarInset,
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
   SidebarProvider,
 } from '@tinacms/ui/components/sidebar';
 import { Skeleton } from '@tinacms/ui/components/skeleton';
 import { Toaster } from '@tinacms/ui/components/sonner';
+import { cn } from '@tinacms/ui/lib/utils';
+import { useKeyboardOpen } from '@tinacms/ui/hooks/use-keyboard-open';
+import { useNoFieldZoom } from './use-no-field-zoom';
+import { toast } from '@tinacms/ui/components/toast';
 import {
   type CSSProperties,
   type ReactNode,
   startTransition,
   use,
+  useCallback,
   useEffect,
-  useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
 import { HashRouter } from 'react-router-dom';
 import type { ResolvedConfig } from '../config';
+import type { AdminRoute } from './routing';
+import { FormScopeContext, type FormScope } from '../editor/context';
 import type { CollectionSchema } from '../core/schema/types';
 import type { AdminScreen } from '../core/screen/contract';
-import type {
-  GlobalNavEntry,
-  GlobalNavSection,
-  NavTarget,
-} from '../core/slot/contract';
-import { useCollectionDocuments, useDocument } from '../editor/content-queries';
-import { FormScopeContext } from '../editor/context';
-import { usePreviewConnection } from '../editor/preview-connection';
+import { folderOfDocument } from '../editor/collection-documents';
+import { useCurrentBranch, useDocument } from '../editor/content-queries';
+import type { DocumentRef, ReferenceStep } from '../editor/preview-connection';
+import { toFormId, useFormStore, useHasNewDocument } from '../form/form-store';
+import { documentTitle } from './document-title';
 import { TinaProvider } from '../editor/provider';
-import { toFormId } from '../form/form-store';
 import { AuthGate } from './auth-gate';
-import { DocumentForm } from './document-form';
+import { DocumentForm, useLevelTrail } from './document-form';
+import { useSaveShortcut } from './save-shortcut';
+import { DocumentErrorPane } from './error-summary';
+import { MediaPickerHost } from '../plugins/media-manager/media-picker-host';
 import { DocumentScope } from './document-scope';
-import { NavDocumentStatus } from './nav-document-status';
+import { CollectionsNavigator, MediaPanel, useTreeFolders } from './navigator';
+import { CollectionTable } from './collection-table/collection-table';
+import { CollectionsIndex } from './collections-index/collections-index';
+import { AdminRail, HOME_SCREEN, MEDIA_SCREEN } from './rail';
+import { MediaPaneShellContext } from './media-pane-shell';
 import { AdminErrorBoundary } from './error-boundary';
 import { useAdminScreens, useGlobalNav, useTinaSchema } from './hooks';
-import { type AdminRoute, COLLECTIONS_ROUTE } from './routing';
+import { COLLECTIONS_ROUTE, HOME_ROUTE } from './routing';
 import { useBranchSync } from '../editor/branch';
+import { UploadHost } from '../editor/uploads/upload-host';
 import {
   ShellSaveProgress,
   ShellStatusBar,
   ShellTopBar,
   useLongSave,
 } from './shell-bars';
+import { copyPath } from './copy-path';
+import { useKeptEditsNotice } from './use-kept-edits-notice';
 import { useAdminRoute } from './use-admin-route';
-import { useFormColumnWidth } from './use-form-column-width';
+import type { PreviewConnectionOptions } from '../editor/preview-connection';
+import {
+  DESKTOP_FORM_COLUMN,
+  NAVIGATOR_COLUMN,
+  TABLET_FORM_COLUMN,
+  useColumnWidth,
+} from './use-form-column-width';
+import { type DocumentView, OneViewContext } from './one-view';
+import { Button } from '@tinacms/ui/components/button';
+import { NoPreview, PreviewSlot } from './preview-slot';
+import { useTier } from '@tinacms/ui/hooks/use-tier';
 import { useUnsavedChangesGuard } from './use-unsaved-changes-guard';
 
-const SHELL_WIDTH = { '--sidebar-width': '18rem' } as CSSProperties;
+// About ten seconds of frames to wait for the document entry of a slow collection.
+const OVERLAY_FOCUS_FRAMES = 600;
 
-const DOCS_URL = 'https://tina.io/docs';
-
-// The open entry: pressed grey, semibold words, orange icon, never an orange fill.
-const ENTRY_CLASS =
-  'data-active:bg-pressed data-active:font-semibold data-active:text-foreground data-active:[&_svg]:text-primary';
+const SHELL_WIDTH = { '--sidebar-width': '15rem' } as CSSProperties;
 
 // Sits between the Top bar and the Status bar instead of the full viewport.
-const BETWEEN_BARS = 'top-11 bottom-7 h-auto';
+const BETWEEN_BARS = 'top-14 bottom-7 h-auto';
 
-const documentName = (path: string) => path.split('/').at(-1) ?? path;
+// A refused or missing clipboard says so, because the menu row promises a copy.
+function copyFilePath(path: string) {
+  void copyPath(path).then((copied) => {
+    if (!copied) toast({ tone: 'error', title: 'Couldn’t copy the file path' });
+  });
+}
 
 function Placeholder({ children }: { children: ReactNode }) {
   return <p className='p-4 text-sm text-muted-foreground'>{children}</p>;
 }
 
-function CollectionMenu({
-  collections,
-  activeName,
-  navigate,
+function MediaPaneSlot({
+  screen,
+  segments,
 }: {
-  collections: CollectionSchema[];
-  activeName?: string;
-  navigate: (route: AdminRoute) => void;
+  screen: AdminScreen;
+  segments: string[];
 }) {
-  return (
-    <SidebarMenu aria-label='Collections'>
-      {collections.map((collection) => (
-        <SidebarMenuItem key={collection.name}>
-          <SidebarMenuButton
-            isActive={collection.name === activeName}
-            aria-label={collection.label ?? collection.name}
-            className={ENTRY_CLASS}
-            onClick={() =>
-              navigate({ view: 'collection', collection: collection.name })
-            }
-          >
-            <Icon glyph='folder' size={16} />
-            <span>{collection.label ?? collection.name}</span>
-          </SidebarMenuButton>
-        </SidebarMenuItem>
-      ))}
-    </SidebarMenu>
-  );
-}
-
-function DocumentMenu({
-  collection,
-  activePath,
-  navigate,
-}: {
-  collection: CollectionSchema;
-  activePath?: string;
-  navigate: (route: AdminRoute) => void;
-}) {
-  const { documents, isLoading, error } = useCollectionDocuments(
-    collection.name
-  );
-  const label = collection.label ?? collection.name;
-  if (error) {
-    return (
-      <p className='px-2 py-1.5 text-sm text-destructive'>
-        Could not load {label}. {error.message}
-      </p>
-    );
-  }
-  if (isLoading) {
-    return (
-      <p className='px-2 py-1.5 text-sm text-muted-foreground'>Loading…</p>
-    );
-  }
-  if (documents.length === 0) {
-    return (
-      <p className='px-2 py-1.5 text-sm text-muted-foreground'>
-        No documents yet.
-      </p>
-    );
-  }
-  return (
-    <SidebarMenu aria-label={`${label} documents`}>
-      {documents.map(({ path }) => (
-        <SidebarMenuItem key={path}>
-          <SidebarMenuButton
-            isActive={path === activePath}
-            aria-label={documentName(path)}
-            className={ENTRY_CLASS}
-            onClick={() =>
-              navigate({ view: 'document', collection: collection.name, path })
-            }
-          >
-            <Icon glyph='doc' size={16} />
-            <span className='flex-1 truncate'>{documentName(path)}</span>
-            <NavDocumentStatus formId={toFormId(path)} />
-          </SidebarMenuButton>
-        </SidebarMenuItem>
-      ))}
-    </SidebarMenu>
-  );
-}
-
-function GlobalNavMenu({
-  entries,
-  activeScreen,
-  navigate,
-  label,
-  labelledBy,
-}: {
-  entries: GlobalNavEntry[];
-  activeScreen?: string;
-  navigate: (route: AdminRoute) => void;
-  label?: string;
-  labelledBy?: string;
-}) {
-  const open = (target: NavTarget) => {
-    if (target.kind === 'screen') {
-      navigate({ view: 'screen', screen: target.screen, segments: [] });
-    } else if (target.kind === 'action') {
-      target.run();
-    }
-  };
-  return (
-    <SidebarMenu aria-label={label} aria-labelledby={labelledBy}>
-      {entries.map(({ label, icon: NavIcon, target }, index) => (
-        <SidebarMenuItem key={`${index}:${label}`}>
-          <SidebarMenuButton
-            isActive={
-              target.kind === 'screen' && target.screen === activeScreen
-            }
-            className={ENTRY_CLASS}
-            render={
-              target.kind === 'url' ? (
-                <a
-                  href={target.href}
-                  target='_blank'
-                  rel='noopener noreferrer'
-                />
-              ) : undefined
-            }
-            onClick={() => open(target)}
-          >
-            <NavIcon className='size-4' />
-            <span>{label}</span>
-          </SidebarMenuButton>
-        </SidebarMenuItem>
-      ))}
-    </SidebarMenu>
-  );
-}
-
-function GlobalNav({
-  sections,
-  activeScreen,
-  navigate,
-}: {
-  sections: GlobalNavSection[];
-  activeScreen?: string;
-  navigate: (route: AdminRoute) => void;
-}) {
-  const labelPrefix = useId();
-  const firstUngrouped = sections.findIndex(({ group }) => !group);
-  return sections.map(({ group, entries }, index) => {
-    const labelId = group ? `${labelPrefix}-${index}` : undefined;
-    return (
-      <SidebarGroup key={group ? `group:${group.id}` : `entries:${index}`}>
-        {group ? (
-          <SidebarGroupLabel id={labelId}>{group.label}</SidebarGroupLabel>
-        ) : null}
-        <GlobalNavMenu
-          entries={entries}
-          activeScreen={activeScreen}
-          navigate={navigate}
-          label={index === firstUngrouped ? 'Global navigation' : undefined}
-          labelledBy={labelId}
-        />
-      </SidebarGroup>
-    );
-  });
+  return <screen.component key={screen.name} segments={segments} />;
 }
 
 function ScreenOutlet({
@@ -266,25 +134,39 @@ function ScreenOutlet({
   );
 }
 
-function PreviewFrame({ src }: { src: string }) {
-  const iframeRef = useRef<HTMLIFrameElement>(null);
-  usePreviewConnection(iframeRef);
+// Home has no panel header and no Close: there is nowhere to close to. The
+// frame scrolls the screen and adds no padding, as the general outlet does.
+function HomeOutlet({
+  screen,
+  segments,
+}: {
+  screen: AdminScreen | undefined;
+  segments: string[];
+}) {
   return (
-    <iframe
-      ref={iframeRef}
-      src={src}
-      title='Preview'
-      className='size-full border-none'
-    />
+    <SidebarInset className='min-w-0'>
+      {screen ? (
+        <div data-slot='home-frame' className='min-h-0 flex-1 overflow-y-auto'>
+          <screen.component segments={segments} />
+        </div>
+      ) : (
+        <Placeholder>Pick a place from the sidebar.</Placeholder>
+      )}
+    </SidebarInset>
   );
 }
 
-function PreviewSlot({ preview }: { preview?: ReactNode }) {
-  if (!use(FormScopeContext)) {
-    return <Placeholder>Select a document to edit.</Placeholder>;
-  }
-  if (typeof preview === 'string') return <PreviewFrame src={preview} />;
-  return <>{preview ?? <Placeholder>No preview configured.</Placeholder>}</>;
+function PreviewNodeSlot({ preview }: { preview?: ReactNode }) {
+  const hasForm = use(FormScopeContext) !== null;
+  return (
+    <div data-preview-slot='' className='relative min-w-0 flex-1'>
+      {hasForm ? (
+        (preview ?? <NoPreview />)
+      ) : (
+        <Placeholder>Select a document to edit.</Placeholder>
+      )}
+    </div>
+  );
 }
 
 function FormColumnSkeleton() {
@@ -298,16 +180,249 @@ function FormColumnSkeleton() {
   );
 }
 
+function FormColumnFrame({
+  children,
+  hidden = false,
+}: {
+  children: ReactNode;
+  hidden?: boolean;
+}) {
+  const tier = useTier();
+  const oneView = use(OneViewContext).active;
+  const { width, isResizing, handleProps } = useColumnWidth(
+    tier === 'desktop' ? DESKTOP_FORM_COLUMN : TABLET_FORM_COLUMN
+  );
+  // One view and a hidden column keep the form mounted: the frame stays in the page, its
+  // box does not draw.
+  return (
+    <>
+      <aside
+        aria-label='Document form'
+        data-form-column=''
+        className={cn(
+          'flex min-w-0 shrink-0 flex-col overflow-hidden border-r border-border',
+          hidden ? 'hidden' : oneView ? 'contents' : null
+        )}
+        style={oneView || hidden ? undefined : { width }}
+      >
+        {children}
+      </aside>
+
+      <div
+        className={cn(
+          'relative -ml-1 z-10 w-2 shrink-0 cursor-col-resize touch-none select-none focus-visible:outline-none touch:after:absolute touch:after:inset-y-0 touch:after:-inset-x-4 touch:after:content-[""]',
+          (hidden || oneView) && 'hidden'
+        )}
+        {...handleProps}
+      />
+
+      {isResizing ? (
+        <div className='fixed inset-0 z-50 cursor-col-resize' />
+      ) : null}
+    </>
+  );
+}
+
+/** The Collections column beside the preview: fixed at desktop, dragged on a tablet, full width on a phone. */
+function NavigatorFrame({
+  children,
+  hidden = false,
+}: {
+  children: ReactNode;
+  hidden?: boolean;
+}) {
+  const tier = useTier();
+  const { width, isResizing, handleProps } = useColumnWidth({
+    ...NAVIGATOR_COLUMN,
+  });
+  return (
+    <>
+      <div
+        className={cn(
+          'flex min-w-0 shrink-0',
+          tier === 'desktop' ? 'w-110' : null,
+          tier === 'phone' ? 'flex-1' : null,
+          hidden && 'below-desktop:hidden'
+        )}
+        style={tier === 'tablet' ? { width } : undefined}
+      >
+        {children}
+      </div>
+      <div
+        {...handleProps}
+        aria-label='Resize the Collections column'
+        className={cn(
+          'relative -ml-1 z-10 w-2 shrink-0 cursor-col-resize touch-none select-none focus-visible:outline-none touch:after:absolute touch:after:inset-y-0 touch:after:-inset-x-4 touch:after:content-[""]',
+          tier !== 'tablet' && 'hidden'
+        )}
+      />
+      {isResizing ? (
+        <div className='fixed inset-0 z-50 cursor-col-resize' />
+      ) : null}
+    </>
+  );
+}
+
+/** Where Back from a document lands: the table of the folder that holds it. */
+const folderRouteOf = (
+  collection: CollectionSchema,
+  documentPath: string | undefined
+): AdminRoute => {
+  const folder =
+    documentPath === undefined
+      ? ''
+      : folderOfDocument(collection, documentPath);
+  return folder === ''
+    ? { view: 'collection', collection: collection.name, maximised: true }
+    : { view: 'folder', collection: collection.name, folder };
+};
+
+const collectionLabel = (collection: CollectionSchema) =>
+  collection.label ?? collection.name;
+
+function FormHead({
+  openPath,
+  collection,
+  collections,
+  step,
+  navigate,
+}: {
+  openPath: string | undefined;
+  collection: CollectionSchema;
+  collections: CollectionSchema[];
+  step: ReferenceStep | null;
+  navigate: (route: AdminRoute) => void;
+}) {
+  const scope = use(FormScopeContext);
+  const values = useFormStore((state) =>
+    scope ? state.forms[scope.formId]?.values : undefined
+  );
+  const fromValues = useFormStore((state) =>
+    step ? state.forms[toFormId(step.from.path)]?.values : undefined
+  );
+  const expandable = collection.fields.some(
+    (field) => field.type === 'object' || field.type === 'array'
+  );
+  const trailCollection =
+    (step && collections.find((c) => c.name === step.from.collection)) ||
+    collection;
+  const base: BreadcrumbStep[] = [
+    { label: 'Collections', onClick: () => navigate(COLLECTIONS_ROUTE) },
+    {
+      label: collectionLabel(trailCollection),
+      onClick: () =>
+        navigate(
+          folderRouteOf(trailCollection, step ? step.from.path : openPath)
+        ),
+    },
+    ...(step
+      ? [
+          {
+            label: documentTitle(step.from.path, fromValues),
+            onClick: () =>
+              navigate({
+                view: 'document',
+                collection: step.from.collection,
+                path: step.from.path,
+              }),
+          },
+        ]
+      : []),
+  ];
+  return scope ? (
+    <ScopedFormHead
+      scope={scope}
+      base={base}
+      title={documentTitle(openPath ?? '', values)}
+      expandable={expandable}
+      openPath={openPath}
+    />
+  ) : (
+    <PanelHeader
+      trail={base}
+      heading={openPath ? documentTitle(openPath, undefined) : 'Document'}
+    />
+  );
+}
+
+function ScopedFormHead({
+  scope,
+  base,
+  title,
+  expandable,
+  openPath,
+}: {
+  scope: FormScope;
+  base: BreadcrumbStep[];
+  title: string;
+  expandable: boolean;
+  openPath: string | undefined;
+}) {
+  const levels = useLevelTrail(scope);
+  const oneView = use(OneViewContext);
+  const trail =
+    levels.heading === null
+      ? base
+      : [
+          ...base,
+          {
+            label: title,
+            onClick: levels.closeAll,
+            invalid: levels.documentInvalid,
+          },
+          ...levels.parents,
+        ];
+  return (
+    <PanelHeader
+      data-form-part='head'
+      trail={trail}
+      heading={levels.heading ?? title}
+      maximised={oneView.active}
+      onMaximise={
+        oneView.canMaximise ? () => oneView.toggleMaximise('form') : undefined
+      }
+      maximiseLabels={['Maximise form', 'Restore form']}
+      menuLabel='Form actions'
+      menu={
+        openPath === undefined ? undefined : (
+          <>
+            <DropdownMenuItem onClick={() => copyFilePath(openPath)}>
+              Copy file path
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={!expandable}
+              onClick={() => scope.view.getState().setExpansion(true)}
+            >
+              Expand all
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={!expandable}
+              onClick={() => scope.view.getState().setExpansion(false)}
+            >
+              Collapse all
+            </DropdownMenuItem>
+          </>
+        )
+      }
+    />
+  );
+}
+
 function FormColumn({
   openPath,
   collection,
-  onBack,
+  collections,
+  step,
+  navigate,
+  hidden = false,
 }: {
+  hidden?: boolean;
   openPath?: string;
   collection?: CollectionSchema;
-  onBack: () => void;
+  collections: CollectionSchema[];
+  step: ReferenceStep | null;
+  navigate: (route: AdminRoute) => void;
 }) {
-  const { width, isResizing, handleProps } = useFormColumnWidth();
   const scope = use(FormScopeContext);
   const seedKey = scope?.seedKey;
 
@@ -319,45 +434,75 @@ function FormColumn({
     startTransition(() => setMountedSeedKey(seedKey));
   }, [seedKey, mountedSeedKey]);
 
+  const oneView = use(OneViewContext).active;
   return (
-    <>
-      <aside
-        aria-label='Document form'
-        className='flex min-w-0 shrink-0 flex-col overflow-y-auto border-r border-border'
-        style={{ width }}
-      >
-        {collection ? (
-          <PanelHeader
-            backLabel={collection.label ?? collection.name}
-            backTitle='Back to the collection'
-            onBack={onBack}
-          />
+    <FormColumnFrame hidden={hidden}>
+      {collection ? (
+        <FormHead
+          openPath={openPath}
+          collection={collection}
+          collections={collections}
+          step={step}
+          navigate={navigate}
+        />
+      ) : (
+        <PanelHeader heading='Document' />
+      )}
+      <div className={oneView ? 'contents' : 'flex min-h-0 flex-1 flex-col'}>
+        {openPath === undefined ? (
+          <p className='p-4 text-sm text-muted-foreground'>
+            Select a document to edit
+          </p>
+        ) : null}
+        {mountedSeedKey === seedKey ? (
+          <DocumentForm key={seedKey} />
         ) : (
-          <PanelHeader heading='Document' />
-        )}
-        <div className='p-4'>
-          {openPath === undefined ? (
-            <p className='mb-2 text-sm text-muted-foreground'>
-              Select a document to edit
-            </p>
-          ) : null}
-          {mountedSeedKey === seedKey ? (
-            <DocumentForm key={seedKey} />
-          ) : (
+          <div className='p-4'>
             <FormColumnSkeleton />
-          )}
-        </div>
-      </aside>
+          </div>
+        )}
+      </div>
+    </FormColumnFrame>
+  );
+}
 
-      <div
-        className='-ml-1 z-10 w-2 shrink-0 cursor-col-resize touch-none select-none focus-visible:outline-none'
-        {...handleProps}
-      />
+function NothingToEditColumn({
+  onOpenCollections,
+}: {
+  onOpenCollections: () => void;
+}) {
+  return (
+    <FormColumnFrame>
+      <PanelHeader trail={[]} heading='Nothing to edit on this page' />
+      <div className='p-4'>
+        <EmptyState
+          variant='block'
+          text='This page isn’t drawn from a document. Click a part of it that is, or find one in Collections.'
+          actionLabel='Open Collections'
+          onAction={onOpenCollections}
+        />
+      </div>
+    </FormColumnFrame>
+  );
+}
 
-      {isResizing ? (
-        <div className='fixed inset-0 z-50 cursor-col-resize' />
-      ) : null}
-    </>
+function NothingToEditBar({
+  onOpenCollections,
+}: {
+  onOpenCollections: () => void;
+}) {
+  return (
+    <div
+      data-slot='nothing-to-edit-bar'
+      className='flex h-14 flex-none items-center gap-2 border-t border-border bg-card px-3'
+    >
+      <span className='min-w-0 flex-1 truncate text-sm'>
+        Nothing to edit here
+      </span>
+      <Button variant='outline' size='sm' onClick={onOpenCollections}>
+        Open Collections
+      </Button>
+    </div>
   );
 }
 
@@ -368,39 +513,131 @@ export interface TinaAdminProps {
 }
 
 export function TinaAdmin({ config, preview, queryClient }: TinaAdminProps) {
+  const tier = useTier();
+  useNoFieldZoom();
+  // Portalled content (dialogs, menus, sheets) sits outside the wrapper, so <html> carries the
+  // breakpoint too and the `phone:` variants reach it.
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    const before = root.dataset.breakpoint;
+    root.dataset.breakpoint = tier;
+    return () => {
+      if (before === undefined) delete root.dataset.breakpoint;
+      else root.dataset.breakpoint = before;
+    };
+  }, [tier]);
   return (
-    <AdminErrorBoundary>
-      <TinaProvider config={config} queryClient={queryClient}>
-        <HashRouter>
-          <AuthGate>
-            <AdminShell preview={preview} projectName={config.projectName} />
-          </AuthGate>
-        </HashRouter>
-        <ShellToaster />
-      </TinaProvider>
-    </AdminErrorBoundary>
+    <div data-breakpoint={tier} className='contents'>
+      <AdminErrorBoundary>
+        <TinaProvider config={config} queryClient={queryClient}>
+          <TooltipProvider>
+            <HashRouter>
+              <AuthGate>
+                <AdminShell
+                  preview={preview}
+                  projectName={config.projectName}
+                />
+              </AuthGate>
+            </HashRouter>
+            <ShellToaster />
+          </TooltipProvider>
+        </TinaProvider>
+      </AdminErrorBoundary>
+    </div>
   );
 }
 
 // Toasts sit above the Save progress card while it shows.
 const TOAST_OFFSET_ABOVE_CARD = { bottom: '8rem' };
+// Toasts clear the form bar when one would sit under them.
+const TOAST_OFFSET_ABOVE_BAR = { bottom: '7rem' };
+// Elsewhere toasts sit 16px above the 28px Status bar.
+const TOAST_OFFSET_LOW = { bottom: '44px' };
+// The widest toast (the Resume prompt with its buttons inline) and the Toaster's
+// right inset decide whether a toast can reach the form bar.
+const TOAST_WIDEST_PX = 480;
+const TOAST_RIGHT_PX = 24;
+// Below the dialog layer, so a Confirm dims the toasts behind it.
+const TOAST_LAYER = { zIndex: 40 };
+// With the on-screen keyboard open the toast would cover the field being typed in.
+const TOAST_HIDDEN = { ...TOAST_LAYER, visibility: 'hidden' } as const;
+
+// The Toaster renders outside the shell, so it reads the form bar from the page.
+function useFormBarUnderToast(): boolean {
+  const [under, setUnder] = useState(false);
+  useEffect(() => {
+    const measure = () => {
+      const bar = document.querySelector('[data-slot=form-bar]');
+      setUnder(
+        bar !== null &&
+          bar.getBoundingClientRect().right >
+            window.innerWidth - TOAST_RIGHT_PX - TOAST_WIDEST_PX
+      );
+    };
+    const observer = new ResizeObserver(measure);
+    // Collapsing the sidebar moves the form bar without resizing it, so the
+    // sidebar's gap is watched too.
+    let watched: (Element | null)[] = [];
+    const watch = () => {
+      const next = [
+        document.querySelector('[data-slot=form-bar]'),
+        document.querySelector('[data-slot=sidebar-gap]'),
+      ];
+      if (next.every((element, index) => element === watched[index])) return;
+      observer.disconnect();
+      watched = next;
+      for (const element of next) {
+        if (element) observer.observe(element);
+      }
+      measure();
+    };
+    watch();
+    // The form bar mounts and unmounts with the open document.
+    const mutations = new MutationObserver(watch);
+    mutations.observe(document.body, { childList: true, subtree: true });
+    window.addEventListener('resize', measure);
+    return () => {
+      observer.disconnect();
+      mutations.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, []);
+  return under;
+}
 
 function ShellToaster() {
   const cardShowing = useLongSave();
-  return <Toaster offset={cardShowing ? TOAST_OFFSET_ABOVE_CARD : undefined} />;
+  const keyboardOpen = useKeyboardOpen();
+  const barUnder = useFormBarUnderToast();
+  const offset = cardShowing
+    ? TOAST_OFFSET_ABOVE_CARD
+    : barUnder
+      ? TOAST_OFFSET_ABOVE_BAR
+      : TOAST_OFFSET_LOW;
+  return (
+    <Toaster
+      offset={offset}
+      mobileOffset={offset}
+      style={keyboardOpen ? TOAST_HIDDEN : TOAST_LAYER}
+    />
+  );
 }
 
 function MissingPanel({
   title,
   onClose,
+  hideBelowLg = false,
   children,
 }: {
   title: string;
   onClose: () => void;
+  hideBelowLg?: boolean;
   children: ReactNode;
 }) {
   return (
-    <SidebarInset className='min-w-0'>
+    <SidebarInset
+      className={hideBelowLg ? 'min-w-0 below-desktop:hidden' : 'min-w-0'}
+    >
       <PanelHeader heading={title} closeLabel='Close' onClose={onClose} />
       <div className='min-h-0 flex-1 overflow-y-auto'>
         <Placeholder>{children}</Placeholder>
@@ -418,20 +655,97 @@ function AdminShell({
 }) {
   useUnsavedChangesGuard();
   useBranchSync();
+  useSaveShortcut();
   const schema = useTinaSchema();
   const screens = useAdminScreens();
   const globalNav = useGlobalNav();
   const { route, navigate } = useAdminRoute();
+  const branch = useCurrentBranch();
+  const tier = useTier();
+  const phone = tier === 'phone';
+  const [view, setView] = useState<DocumentView>('form');
+
+  // A reference step belongs to the document it opened. Any other navigation drops it.
+  const [stepState, setStepState] = useState<{
+    step: ReferenceStep;
+    target: string;
+  } | null>(null);
+  const reachedStep = useRef(false);
+  const openDocument = useCallback(
+    (target: DocumentRef, step: ReferenceStep | null) => {
+      if (step) {
+        reachedStep.current = false;
+        setStepState({ step, target: target.path });
+      } else if (stepState?.target === target.path) {
+        setStepState(null);
+      }
+      setView('form');
+      navigate({
+        view: 'document',
+        collection: target.collection,
+        path: target.path,
+      });
+    },
+    [navigate, stepState]
+  );
+
+  const isMediaRoute =
+    route.view === 'media' ||
+    (route.view === 'screen' && route.screen === MEDIA_SCREEN);
+
+  // The main area keeps the last route that was not Media; a deep link to Media shows Home.
+  const [lastMain, setLastMain] = useState<AdminRoute>(HOME_ROUTE);
+  useEffect(() => {
+    if (!isMediaRoute) setLastMain(route);
+  }, [route, isMediaRoute]);
+  const mainRoute = isMediaRoute ? lastMain : route;
+
+  const [desktopMaximised, setMaximised] = useState(false);
+  const maximised = desktopMaximised || tier !== 'desktop';
+  const treeFolders = useTreeFolders();
+  useEffect(() => {
+    if (!isMediaRoute) setMaximised(false);
+  }, [isMediaRoute]);
 
   const activeCollectionName =
-    route.view === 'collection' || route.view === 'document'
-      ? route.collection
+    mainRoute.view === 'collection' ||
+    mainRoute.view === 'folder' ||
+    mainRoute.view === 'document'
+      ? mainRoute.collection
       : undefined;
   const collection = schema.collections.find(
     (candidate) => candidate.name === activeCollectionName
   );
-  const openPath = route.view === 'document' ? route.path : undefined;
-  const activeScreen = route.view === 'screen' ? route : undefined;
+  const openPath = mainRoute.view === 'document' ? mainRoute.path : undefined;
+  const activeStep =
+    stepState && stepState.target === openPath ? stepState.step : null;
+  useKeptEditsNotice(mainRoute, navigate, activeStep);
+  // Leaving the step's document by any route drops the step. The route moves
+  // after the state that asked for it, so the step is dropped only once the
+  // document it belongs to has been shown.
+  useEffect(() => {
+    if (!stepState) return;
+    if (stepState.target === openPath) {
+      reachedStep.current = true;
+    } else if (reachedStep.current) {
+      setStepState(null);
+    }
+  }, [stepState, openPath]);
+  const homeScreen = screens.find(({ name }) => name === HOME_SCREEN);
+  // `#/screens/home` draws Home as `#/` does. With Home removed, it falls to
+  // the general outlet, which says that no screen has that name.
+  const homeSegments =
+    mainRoute.view === 'home'
+      ? []
+      : mainRoute.view === 'screen' &&
+          mainRoute.screen === HOME_SCREEN &&
+          homeScreen
+        ? mainRoute.segments
+        : undefined;
+  const activeScreen =
+    mainRoute.view === 'screen' && homeSegments === undefined
+      ? mainRoute
+      : undefined;
   const isStaleCollectionRoute =
     activeCollectionName !== undefined && collection === undefined;
 
@@ -442,130 +756,550 @@ function AdminShell({
     isLoading: isLoadingOpenDocument,
     error: openDocumentError,
   } = useDocument(collection?.name, openPath);
+  const holdsNewDocument = useHasNewDocument(
+    openPath ? toFormId(openPath) : undefined
+  );
   const isStaleDocumentRoute =
     collection !== undefined &&
     openPath !== undefined &&
     !isLoadingOpenDocument &&
     openDocumentError === null &&
-    openEntry === null;
+    openEntry === null &&
+    !holdsNewDocument;
 
   const goToCollections = () => navigate(COLLECTIONS_ROUTE);
+  const goHome = () => navigate(HOME_ROUTE);
+  const hasMediaScreen = screens.some(({ name }) => name === MEDIA_SCREEN);
+  const mediaScreen = screens.find(({ name }) => name === MEDIA_SCREEN);
+  const mediaSegments = route.view === 'screen' ? route.segments : [];
+  const closeMedia = () => navigate(lastMain);
+
+  // The navigator keeps the last opened document selected after Back.
+  const [lastOpen, setLastOpen] = useState<{
+    collection: string;
+    path: string;
+  } | null>(null);
+  useEffect(() => {
+    if (route.view === 'document') {
+      setLastOpen({ collection: route.collection, path: route.path });
+    }
+  }, [route]);
+  const selectedPath =
+    openPath ??
+    (lastOpen && lastOpen.collection === activeCollectionName
+      ? lastOpen.path
+      : undefined);
+  const tableFolder =
+    mainRoute.view === 'folder'
+      ? mainRoute.folder
+      : mainRoute.view === 'collection' && mainRoute.maximised
+        ? ''
+        : undefined;
+  const showTable = collection !== undefined && tableFolder !== undefined;
+  const showIndex = mainRoute.view === 'collections' && !!mainRoute.maximised;
+  const mainShowsNavigator =
+    (mainRoute.view === 'collections' && !showIndex) ||
+    (mainRoute.view === 'collection' && !showTable) ||
+    (mainRoute.view === 'folder' && !showTable) ||
+    (mainRoute.view === 'document' && collection === undefined);
+  const showNavigator = !isMediaRoute && mainShowsNavigator;
+  const overlay =
+    mainRoute.view === 'document' &&
+    mainRoute.navigator === true &&
+    collection !== undefined;
+  const showOverlay = overlay && !isMediaRoute;
+  const documentFailed = openPath !== undefined && openDocumentError !== null;
+  const showsPreviewRoute =
+    !activeScreen &&
+    !homeSegments &&
+    !showIndex &&
+    !showTable &&
+    !isStaleCollectionRoute &&
+    !isStaleDocumentRoute &&
+    !documentFailed;
+  // Beside the navigator the Home screen takes the pane. The frame stays mounted, hidden.
+  const previewVisible =
+    showsPreviewRoute &&
+    !(mainShowsNavigator && homeScreen) &&
+    !(showOverlay && phone);
+  const showsPreview = previewVisible && !(isMediaRoute && maximised);
+  const [previewMounted, setPreviewMounted] = useState(false);
+  useEffect(() => {
+    if (showsPreviewRoute) setPreviewMounted(true);
+  }, [showsPreviewRoute]);
+
+  // A page click or any move off the preview brings the form back. `focus` says the
+  // change came from a control, so focus follows it to the other toggle.
+  const [expansion, setExpansion] = useState({ on: false, focus: false });
+  const previewExpanded = expansion.on;
+  const setPreviewExpanded = useCallback((on: boolean, focus = true) => {
+    setExpansion((current) => (current.on === on ? current : { on, focus }));
+  }, []);
+  useEffect(() => {
+    if (!previewVisible || isMediaRoute || tier !== 'desktop') {
+      setPreviewExpanded(false, false);
+    }
+  }, [previewVisible, isMediaRoute, tier, setPreviewExpanded]);
+  useEffect(() => {
+    if (!previewExpanded) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (
+        event.target instanceof Element &&
+        event.target.closest(
+          '[role=menu],[role=dialog],[role=alertdialog],[data-slot=save-progress]'
+        )
+      ) {
+        return;
+      }
+      setPreviewExpanded(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [previewExpanded, setPreviewExpanded]);
+
+  // A tablet enters one view with Maximise; a phone is always in one view. Crossing from a
+  // phone to a tablet keeps one view. Desktop shows the split.
+  const [tabletMaximised, setTabletMaximised] = useState(false);
+  const previousTier = useRef(tier);
+  useEffect(() => {
+    const before = previousTier.current;
+    previousTier.current = tier;
+    if (tier === 'desktop') setTabletMaximised(false);
+    else if (tier === 'tablet' && before === 'phone' && !showOverlay) {
+      setTabletMaximised(true);
+    }
+  }, [tier]);
+  const documentOpen = mainRoute.view === 'document' && previewVisible;
+  // The Collections column beside the preview is the split, never one view.
+  const oneViewActive =
+    documentOpen &&
+    (phone || (tier === 'tablet' && tabletMaximised && !showOverlay));
+  useEffect(() => {
+    if (!previewVisible || isMediaRoute) setTabletMaximised(false);
+  }, [previewVisible, isMediaRoute]);
+  const overlayWasShown = useRef(false);
+  useEffect(() => {
+    if (showOverlay && !overlayWasShown.current && tier === 'tablet') {
+      setTabletMaximised(false);
+    }
+    overlayWasShown.current = showOverlay;
+  }, [showOverlay, tier]);
+  useEffect(() => {
+    setView('form');
+  }, [openPath]);
+
+  const documentRoute = (): AdminRoute =>
+    mainRoute.view === 'document'
+      ? {
+          view: 'document',
+          collection: mainRoute.collection,
+          path: mainRoute.path,
+        }
+      : mainRoute;
+  const [formFocusRequest, setFormFocusRequest] = useState(0);
+  const [previewAsked, setPreviewAsked] = useState(false);
+  const [formMaximiseSerial, setFormMaximiseSerial] = useState(0);
+  const toggleMaximise = useCallback(
+    (from: DocumentView) => {
+      // Entering from the preview keeps focus on the toolbar's button, as the form header is
+      // hidden in the preview view. Restoring puts focus on the form header's button.
+      setPreviewAsked(from === 'preview' && !tabletMaximised);
+      if (tabletMaximised) {
+        setTabletMaximised(false);
+        setFormFocusRequest((n) => n + 1);
+        return;
+      }
+      if (from === 'preview' && mainRoute.view === 'document') {
+        if (mainRoute.navigator) {
+          navigate({
+            view: 'document',
+            collection: mainRoute.collection,
+            path: mainRoute.path,
+          });
+        }
+      }
+      setView(from);
+      setTabletMaximised(true);
+      if (from === 'form') {
+        setFormFocusRequest((n) => n + 1);
+        setFormMaximiseSerial((n) => n + 1);
+      }
+    },
+    [tabletMaximised, mainRoute, navigate]
+  );
+  useEffect(() => {
+    if (formFocusRequest === 0) return;
+    document
+      .querySelector<HTMLElement>(
+        '[data-form-part=head] button[aria-label$=" form"]'
+      )
+      ?.focus();
+  }, [formFocusRequest]);
+  useEffect(() => {
+    if (!(tier === 'tablet' && tabletMaximised)) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (
+        event.target instanceof Element &&
+        event.target.closest(
+          '[role=menu],[role=dialog],[role=alertdialog],[data-slot=save-progress]'
+        )
+      ) {
+        return;
+      }
+      setTabletMaximised(false);
+      setFormFocusRequest((n) => n + 1);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [tier, tabletMaximised]);
+  const oneView = {
+    active: oneViewActive,
+    view,
+    setView,
+    canMaximise: tier === 'tablet' && documentOpen,
+    toggleMaximise,
+  };
+
+  // The Collections column over a document keeps its own moves local, so the form stays mounted.
+  const [navigatorRoute, setNavigatorRoute] = useState<AdminRoute | null>(null);
+  useEffect(() => {
+    if (!overlay) setNavigatorRoute(null);
+  }, [overlay]);
+  const overlayNavigate = useCallback(
+    (target: AdminRoute) => {
+      const local =
+        target.view === 'collection' ||
+        target.view === 'folder' ||
+        (target.view === 'collections' && !target.maximised);
+      if (local) setNavigatorRoute(target);
+      else navigate(target);
+    },
+    [navigate]
+  );
+  const closeOverlay = () => {
+    setView('form');
+    navigate(documentRoute());
+  };
+  // Focus goes to the navigator on open and back to the field that had it on close.
+  const formFocus = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const onFocusIn = (event: FocusEvent) => {
+      if (
+        event.target instanceof HTMLElement &&
+        event.target.closest('[data-form-column]')
+      ) {
+        formFocus.current = event.target;
+      }
+    };
+    document.addEventListener('focusin', onFocusIn);
+    return () => document.removeEventListener('focusin', onFocusIn);
+  }, []);
+  const wasOverlay = useRef(false);
+  useEffect(() => {
+    if (showOverlay) {
+      wasOverlay.current = true;
+      // The side nav sheet hands focus back to its menu button as it leaves, and the
+      // document entry draws once its collection loads: the first control takes focus
+      // at once and the entry takes it when it draws, unless the user moved it first.
+      let frame = 0;
+      let waited = 0;
+      let placed: HTMLElement | undefined;
+      let userMoved = false;
+      // Any press or key after the overlay opens outside the leaving sheet means the user took focus.
+      const onInput = (event: Event) => {
+        if (
+          !(event.target instanceof Element) ||
+          !event.target.closest('[data-slot=sidebar]')
+        ) {
+          userMoved = true;
+        }
+      };
+      document.addEventListener('pointerdown', onInput, true);
+      document.addEventListener('keydown', onInput, true);
+      const place = () => {
+        waited += 1;
+        if (document.querySelector('[data-slot=sidebar][data-mobile=true]')) {
+          frame = requestAnimationFrame(place);
+          return;
+        }
+        if (userMoved || document.activeElement instanceof HTMLIFrameElement) {
+          return;
+        }
+        const pane = document.querySelector('[aria-label=Navigator]');
+        const current = pane?.querySelector<HTMLElement>('[aria-current=page]');
+        if (current) {
+          current.focus();
+          return;
+        }
+        if (!placed) {
+          placed = pane?.querySelector<HTMLElement>('button') ?? undefined;
+          placed?.focus();
+        }
+        if (waited <= OVERLAY_FOCUS_FRAMES) {
+          frame = requestAnimationFrame(place);
+        }
+      };
+      frame = requestAnimationFrame(place);
+      return () => {
+        cancelAnimationFrame(frame);
+        document.removeEventListener('pointerdown', onInput, true);
+        document.removeEventListener('keydown', onInput, true);
+      };
+    }
+    if (!wasOverlay.current || overlay) return;
+    wasOverlay.current = false;
+    const frame = requestAnimationFrame(() => {
+      const back = formFocus.current;
+      (back?.isConnected
+        ? back
+        : document.querySelector<HTMLElement>(
+            '[data-form-part=head] button, [data-form-part=fields] input'
+          )
+      )?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [showOverlay, overlay]);
+
+  const connection: PreviewConnectionOptions = {
+    open:
+      collection && openPath
+        ? { collection: collection.name, path: openPath }
+        : null,
+    step: activeStep,
+    showsPreview,
+    onPage: mainRoute.view === 'page',
+    onOpen: openDocument,
+    onNothingToEdit: () => navigate({ view: 'page' }),
+    onActivate: () => {
+      setPreviewExpanded(false, false);
+      setView('form');
+    },
+  };
+
+  const maximiseNavigator = () =>
+    navigate(
+      collection
+        ? { view: 'collection', collection: collection.name, maximised: true }
+        : { view: 'collections', maximised: true }
+    );
+  const goToFolderOf = (documentPath: string) =>
+    collection
+      ? navigate(folderRouteOf(collection, documentPath))
+      : goToCollections();
+
+  const navigatorOwnsScreen = showNavigator && phone && !isStaleCollectionRoute;
+  const preview_phonePage = phone && mainRoute.view === 'page';
+  const expandedOnPreview =
+    tier === 'tablet' ? tabletMaximised : previewExpanded;
 
   return (
-    <SidebarProvider
-      style={SHELL_WIDTH}
-      className='h-svh min-h-0 flex-col overflow-hidden'
-    >
-      <ShellTopBar projectName={projectName} />
+    <OneViewContext value={oneView}>
+      <SidebarProvider
+        style={SHELL_WIDTH}
+        className='h-svh min-h-0 flex-col overflow-hidden'
+      >
+        <ShellTopBar projectName={projectName} />
+        <UploadHost primary />
 
-      <div className='flex min-h-0 flex-1'>
-        <Sidebar
-          aria-label='Content'
-          role='navigation'
-          collapsible='icon'
-          className={BETWEEN_BARS}
+        <div
+          className={cn(
+            'flex min-h-0 flex-1',
+            previewExpanded && '[&>:not([data-main-region])]:hidden'
+          )}
         >
-          <SidebarContent>
-            <SidebarGroup>
-              <SidebarGroupLabel>Collections</SidebarGroupLabel>
-              <CollectionMenu
-                collections={schema.collections}
-                activeName={collection?.name}
-                navigate={navigate}
-              />
-            </SidebarGroup>
-
-            {isStaleCollectionRoute ? (
-              <Placeholder>
-                No collection named “{activeCollectionName}”.
-              </Placeholder>
-            ) : null}
-
-            {collection ? (
-              <SidebarGroup>
-                <SidebarGroupLabel>
-                  {collection.label ?? collection.name}
-                </SidebarGroupLabel>
-                <DocumentMenu
-                  collection={collection}
-                  activePath={openPath}
-                  navigate={navigate}
-                />
-              </SidebarGroup>
-            ) : null}
-
-            <GlobalNav
-              sections={globalNav}
-              activeScreen={activeScreen?.screen}
+          <Sidebar
+            aria-label='Content'
+            role='navigation'
+            collapsible='icon'
+            className={BETWEEN_BARS}
+          >
+            <AdminRail
+              route={route}
               navigate={navigate}
+              sections={globalNav}
+              hasMediaScreen={hasMediaScreen}
             />
-          </SidebarContent>
+          </Sidebar>
 
-          <SidebarFooter>
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  render={
-                    <a
-                      href={DOCS_URL}
-                      target='_blank'
-                      rel='noopener noreferrer'
-                    />
-                  }
-                >
-                  <Icon glyph='info' size={16} />
-                  <span>Help &amp; docs</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </SidebarFooter>
-        </Sidebar>
+          {isMediaRoute ? (
+            mediaScreen ? (
+              <MediaPaneShellContext
+                value={{
+                  maximised,
+                  toggleMaximise: () => setMaximised((current) => !current),
+                  close: closeMedia,
+                }}
+              >
+                <MediaPaneSlot screen={mediaScreen} segments={mediaSegments} />
+              </MediaPaneShellContext>
+            ) : (
+              <NavigatorFrame>
+                <MediaPanel onClose={closeMedia} />
+              </NavigatorFrame>
+            )
+          ) : null}
 
-        {activeScreen ? (
-          <ScreenOutlet
-            name={activeScreen.screen}
-            screen={screens.find(
-              (candidate) => candidate.name === activeScreen.screen
-            )}
-            segments={activeScreen.segments}
-            onClose={goToCollections}
-          />
-        ) : isStaleDocumentRoute ? (
-          <MissingPanel title='Document not found' onClose={goToCollections}>
-            No document named “{openPath}”.
-          </MissingPanel>
-        ) : openPath !== undefined && openDocumentError !== null ? (
-          <MissingPanel title='Cannot open document' onClose={goToCollections}>
-            <span role='alert'>
-              Cannot read “{openPath}”. {openDocumentError.message}
-            </span>
-          </MissingPanel>
-        ) : (
-          <DocumentScope collection={collection} path={openPath}>
-            <SidebarInset className='min-w-0 flex-row'>
-              <FormColumn
-                openPath={openPath}
-                collection={collection}
-                onBack={() =>
-                  collection
-                    ? navigate({
-                        view: 'collection',
-                        collection: collection.name,
-                      })
-                    : goToCollections()
-                }
+          {showNavigator ? (
+            <NavigatorFrame hidden={isStaleCollectionRoute}>
+              <CollectionsNavigator
+                collections={schema.collections}
+                selectedPath={selectedPath}
+                route={route}
+                navigate={navigate}
+                onClose={goHome}
+                onMaximise={phone ? undefined : maximiseNavigator}
+                treeFolders={treeFolders}
               />
+            </NavigatorFrame>
+          ) : null}
 
-              <div className='min-w-0 flex-1'>
-                <PreviewSlot preview={preview} />
-              </div>
-            </SidebarInset>
-          </DocumentScope>
-        )}
-      </div>
+          {showOverlay ? (
+            <NavigatorFrame>
+              <CollectionsNavigator
+                collections={schema.collections}
+                selectedPath={openPath}
+                route={navigatorRoute ?? documentRoute()}
+                navigate={overlayNavigate}
+                onClose={closeOverlay}
+                onMaximise={phone ? undefined : maximiseNavigator}
+                treeFolders={treeFolders}
+              />
+            </NavigatorFrame>
+          ) : null}
 
-      <ShellStatusBar />
-      <ShellSaveProgress />
-    </SidebarProvider>
+          <div
+            data-main-region=''
+            className={
+              isMediaRoute
+                ? maximised
+                  ? 'hidden'
+                  : 'contents'
+                : navigatorOwnsScreen
+                  ? 'hidden'
+                  : 'contents'
+            }
+          >
+            {activeScreen ? (
+              <ScreenOutlet
+                name={activeScreen.screen}
+                screen={screens.find(
+                  (candidate) => candidate.name === activeScreen.screen
+                )}
+                segments={activeScreen.segments}
+                onClose={goHome}
+              />
+            ) : homeSegments ? (
+              <HomeOutlet screen={homeScreen} segments={homeSegments} />
+            ) : isStaleCollectionRoute ? (
+              <MissingPanel title='Collection not found' onClose={goHome}>
+                No collection named “{activeCollectionName}”.
+              </MissingPanel>
+            ) : showIndex ? (
+              <SidebarInset className='min-w-0'>
+                <CollectionsIndex />
+              </SidebarInset>
+            ) : showTable ? (
+              <SidebarInset className='min-w-0'>
+                <CollectionTable
+                  key={`${branch ?? ''}/${collection.name}/${tableFolder}`}
+                  collection={collection.name}
+                  folder={tableFolder}
+                  onRestore={(folder) =>
+                    treeFolders.reveal(collection.name, folder)
+                  }
+                />
+              </SidebarInset>
+            ) : isStaleDocumentRoute ? (
+              <MissingPanel title='Document not found' onClose={goHome}>
+                No document named “{openPath}”.
+              </MissingPanel>
+            ) : openPath !== undefined && openDocumentError !== null ? (
+              <MissingPanel title='Cannot open document' onClose={goHome}>
+                <span role='alert'>
+                  Cannot read “{openPath}”. {openDocumentError.message}
+                </span>
+              </MissingPanel>
+            ) : mainShowsNavigator && homeScreen ? (
+              <HomeOutlet screen={homeScreen} segments={[]} />
+            ) : null}
+
+            {showsPreviewRoute || previewMounted ? (
+              <SidebarInset
+                data-one-view={oneViewActive ? view : undefined}
+                className={cn(
+                  previewVisible ? 'relative min-w-0 flex-row' : 'hidden',
+                  (oneViewActive || preview_phonePage) && 'flex-col',
+                  oneViewActive &&
+                    'data-[one-view=preview]:[&_[data-form-part]]:hidden data-[one-view=form]:[&>[data-preview-slot]]:hidden',
+                  previewExpanded && '[&>:not([data-preview-slot])]:hidden'
+                )}
+              >
+                {mainRoute.view === 'document' ? (
+                  <DocumentScope
+                    collection={collection}
+                    path={openPath}
+                    onDiscardNew={() =>
+                      openPath ? goToFolderOf(openPath) : undefined
+                    }
+                  >
+                    <FormColumn
+                      hidden={showOverlay}
+                      openPath={openPath}
+                      collection={collection}
+                      collections={schema.collections}
+                      step={activeStep}
+                      navigate={navigate}
+                    />
+                    <DocumentErrorPane />
+                    <MediaPickerHost
+                      primary
+                      suspended={
+                        previewExpanded ||
+                        (tier === 'tablet' &&
+                          tabletMaximised &&
+                          view === 'preview')
+                      }
+                      closeSignal={formMaximiseSerial}
+                      paneOpen={isMediaRoute}
+                      onClosePane={closeMedia}
+                    />
+                    {typeof preview === 'string' ? null : (
+                      <PreviewNodeSlot preview={preview} />
+                    )}
+                  </DocumentScope>
+                ) : mainRoute.view === 'page' && !phone ? (
+                  <NothingToEditColumn onOpenCollections={goToCollections} />
+                ) : null}
+                {typeof preview === 'string' ? (
+                  <PreviewSlot
+                    src={preview}
+                    connection={connection}
+                    expanded={expandedOnPreview}
+                    moveFocus={
+                      tier === 'tablet' ? previewAsked : expansion.focus
+                    }
+                    onExpandedChange={
+                      tier === 'tablet'
+                        ? () => toggleMaximise('preview')
+                        : setPreviewExpanded
+                    }
+                  />
+                ) : mainRoute.view === 'document' ? null : (
+                  <PreviewNodeSlot preview={preview} />
+                )}
+                {preview_phonePage ? (
+                  <NothingToEditBar onOpenCollections={goToCollections} />
+                ) : null}
+              </SidebarInset>
+            ) : null}
+          </div>
+        </div>
+
+        <ShellStatusBar />
+        <ShellSaveProgress />
+      </SidebarProvider>
+    </OneViewContext>
   );
 }

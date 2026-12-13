@@ -20,8 +20,12 @@ export type DatetimeFieldViewProps = Pick<
   /** The input string, `YYYY-MM-DDTHH:mm`; `''` when empty or partly typed. */
   value: string;
   onChange?: (value: string) => void;
+  onBlur?: () => void;
+  placeholder?: string;
   disabled?: boolean;
   readOnly?: boolean;
+  /** The page is pointing at this field: draw it like focus. */
+  active?: boolean;
   ref?: Ref<HTMLInputElement>;
 };
 
@@ -34,8 +38,11 @@ export function DatetimeFieldView({
   id,
   value,
   onChange,
+  onBlur,
+  placeholder,
   disabled = false,
   readOnly = false,
+  active = false,
   ref,
   ...frame
 }: DatetimeFieldViewProps) {
@@ -49,9 +56,12 @@ export function DatetimeFieldView({
           id={id}
           type='datetime-local'
           value={value}
+          placeholder={placeholder}
+          onBlur={onBlur}
           required={frame.required}
           disabled={disabled}
           readOnly={readOnly}
+          data-active={active ? '' : undefined}
           data-empty={value === '' ? '' : undefined}
           aria-invalid={frame.errors?.length ? true : undefined}
           aria-describedby={frame.help ? frame.helpId : undefined}

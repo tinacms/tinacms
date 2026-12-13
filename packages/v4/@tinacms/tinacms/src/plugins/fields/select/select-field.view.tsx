@@ -16,7 +16,7 @@ export interface SelectFieldViewItem {
   label: string;
   /** Greyed and not pickable. */
   disabled?: boolean;
-  /** Shown as the option's tooltip. */
+  /** Shown beside the option's label in the list. */
   hint?: string;
 }
 
@@ -39,6 +39,8 @@ export type SelectFieldViewProps = Pick<
   placeholder?: string;
   disabled?: boolean;
   readOnly?: boolean;
+  /** The page is pointing at this field: draw it like focus. */
+  active?: boolean;
   ref?: Ref<HTMLButtonElement>;
 };
 
@@ -57,6 +59,7 @@ export function SelectFieldView({
   placeholder = 'Select...',
   disabled = false,
   readOnly = false,
+  active = false,
   ref,
   ...frame
 }: SelectFieldViewProps) {
@@ -76,6 +79,7 @@ export function SelectFieldView({
         <SelectTrigger
           ref={ref}
           id={id}
+          data-active={active ? '' : undefined}
           className='w-full disabled:opacity-100'
           aria-invalid={frame.errors?.length ? true : undefined}
           aria-describedby={frame.help ? frame.helpId : undefined}
@@ -88,9 +92,13 @@ export function SelectFieldView({
               key={row.value}
               value={row.value}
               disabled={row.disabled}
-              title={row.hint}
             >
-              {row.label}
+              <span className='min-w-0 truncate'>{row.label}</span>
+              {row.hint ? (
+                <span className='ml-auto text-xs text-muted-foreground'>
+                  {row.hint}
+                </span>
+              ) : null}
             </SelectItem>
           ))}
         </SelectContent>

@@ -1,7 +1,14 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   AlertDialog,
@@ -39,6 +46,7 @@ import { Toast, toast } from '@tinacms/ui/components/toast';
 import {
   Tooltip,
   TooltipContent,
+  TooltipProvider,
   TooltipTrigger,
 } from '@tinacms/ui/components/tooltip';
 
@@ -98,6 +106,16 @@ const overlays: Array<{
 ];
 
 describe.each(overlays)('$name', ({ role, render: renderOverlay }) => {
+  it('marks itself modal, so Cmd/Ctrl+S in the Admin saves nothing behind it', async () => {
+    const user = userEvent.setup();
+    render(renderOverlay(<Input aria-label='Branch name' />));
+    await user.click(screen.getByRole('button', { name: 'Open' }));
+    const overlay = await screen.findByRole(role, { name: 'Create a branch' });
+    expect(
+      overlay.matches('[role=dialog][aria-modal=true],[role=alertdialog]')
+    ).toBe(true);
+  });
+
   it('moves focus in, keeps Tab inside, and returns focus on Escape', async () => {
     const user = userEvent.setup();
     render(
@@ -147,7 +165,7 @@ function renderMenu(onDiscard = vi.fn()) {
 }
 
 describe('DropdownMenu', () => {
-  it('moves with the arrow keys, wraps round, and a greyed item does nothing', async () => {
+  it('moves with the arrow keys, wraps round, and skips a greyed item', async () => {
     const user = userEvent.setup();
     renderMenu();
     screen.getByRole('button', { name: 'Document actions' }).focus();
@@ -157,17 +175,25 @@ describe('DropdownMenu', () => {
       expect(screen.getByRole('menuitem', { name: /Duplicate/ })).toHaveFocus()
     );
     await user.keyboard('{ArrowDown}');
-    const rename = screen.getByRole('menuitem', { name: /Rename/ });
-    expect(rename).toHaveFocus();
-    expect(rename).toHaveAttribute('aria-disabled', 'true');
-    await user.keyboard('{Enter}');
-    expect(screen.getByRole('menu')).toBeInTheDocument();
+    expect(
+      screen.getByRole('menuitemcheckbox', { name: /Show uncommitted only/ })
+    ).toHaveFocus();
+    expect(screen.getByRole('menuitem', { name: /Rename/ })).toHaveAttribute(
+      'aria-disabled',
+      'true'
+    );
+    await user.keyboard('{ArrowUp}');
+    expect(screen.getByRole('menuitem', { name: /Duplicate/ })).toHaveFocus();
     await user.keyboard('{End}');
     expect(
       screen.getByRole('menuitem', { name: 'Discard unsaved edits' })
     ).toHaveFocus();
     await user.keyboard('{ArrowDown}');
     expect(screen.getByRole('menuitem', { name: /Duplicate/ })).toHaveFocus();
+    await user.keyboard('{ArrowUp}');
+    expect(
+      screen.getByRole('menuitem', { name: 'Discard unsaved edits' })
+    ).toHaveFocus();
   });
 
   it('picks with Enter and closes', async () => {
@@ -226,8 +252,70 @@ describe('Tooltip', () => {
   });
 });
 
-describe('Toast', () => {
+describe('Tooltip, light', () => {
   afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const bubble = () => document.querySelector('[data-slot="tooltip-content"]');
+
+  it('draws the bubble on the light popover fill', async () => {
+    const user = userEvent.setup();
+    render(
+      <Tooltip>
+        <TooltipTrigger
+          render={<Button variant='icon' icon='search' aria-label='Search' />}
+        />
+        <TooltipContent>Search</TooltipContent>
+      </Tooltip>
+    );
+    await user.tab();
+    await waitFor(() => expect(bubble()).not.toBeNull());
+    expect(bubble()).toHaveClass('bg-popover');
+    expect(bubble()?.className).not.toContain('inv-');
+  });
+
+  it('waits half a second on hover before it shows', async () => {
+    render(
+      <TooltipProvider>
+        <Tooltip>
+          <TooltipTrigger
+            render={<Button variant='icon' icon='search' aria-label='Search' />}
+          />
+          <TooltipContent>Search</TooltipContent>
+        </Tooltip>
+      </TooltipProvider>
+    );
+    vi.useFakeTimers();
+    const trigger = screen.getByRole('button', { name: 'Search' });
+    act(() => {
+      fireEvent.pointerEnter(trigger);
+      fireEvent.pointerMove(trigger);
+      fireEvent.mouseEnter(trigger);
+      fireEvent.mouseMove(trigger);
+    });
+    await act(() => vi.advanceTimersByTimeAsync(499));
+    expect(bubble()).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(bubble()).not.toBeNull();
+  });
+});
+
+describe('Toast', () => {
+  // sonner captures the pointer on press, which happy-dom does not implement.
+  const capture = Element.prototype.setPointerCapture;
+  beforeEach(() => {
+    Element.prototype.setPointerCapture = () => {};
+  });
+  // sonner unmounts a closed toast on a timer; let it run before the file's DOM goes away.
+  afterEach(async () => {
+    act(() => {
+      toast.dismiss();
+    });
+    await waitFor(() =>
+      expect(document.querySelectorAll('[data-sonner-toast]')).toHaveLength(0)
+    );
+    Element.prototype.setPointerCapture = capture;
     vi.useRealTimers();
   });
 
@@ -294,5 +382,92 @@ describe('Toast', () => {
     });
     await waitFor(() => expect(screen.queryByText('Changes saved')).toBeNull());
     expect(onDismiss).toHaveBeenCalledOnce();
+  });
+
+  it('runs onEnd once when the person presses Dismiss, never when code dismisses it', async () => {
+    const user = userEvent.setup();
+    const pressed = vi.fn();
+    const closedByCode = vi.fn();
+    render(<Toaster />);
+    act(() => {
+      toast({ id: 'a', tone: 'error', title: 'Pressed', onEnd: pressed });
+      toast({ id: 'b', tone: 'error', title: 'By code', onEnd: closedByCode });
+    });
+    const card = (await screen.findByText('Pressed')).closest(
+      '[data-slot=toast]'
+    ) as HTMLElement;
+    await user.click(within(card).getByRole('button', { name: 'Dismiss' }));
+    act(() => {
+      toast.dismiss('b');
+    });
+    await waitFor(() => expect(screen.queryByText('By code')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('Pressed')).toBeNull());
+    expect(pressed).toHaveBeenCalledOnce();
+    expect(closedByCode).not.toHaveBeenCalled();
+  });
+
+  it('runs no onEnd when a toast closes by itself or code closes every toast', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const timedOut = vi.fn();
+    const all = vi.fn();
+    render(<Toaster />);
+    act(() => {
+      toast({
+        tone: 'success',
+        title: 'Short',
+        duration: 1000,
+        onEnd: timedOut,
+      });
+    });
+    await screen.findByText('Short');
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    await waitFor(() => expect(screen.queryByText('Short')).toBeNull());
+    expect(timedOut).not.toHaveBeenCalled();
+    act(() => {
+      toast({ tone: 'error', title: 'Kept', onEnd: all });
+    });
+    await screen.findByText('Kept');
+    act(() => {
+      toast.dismiss();
+    });
+    await waitFor(() => expect(screen.queryByText('Kept')).toBeNull());
+    expect(all).not.toHaveBeenCalled();
+  });
+
+  it('runs onEnd for a swipe on a toast shown again under an id code just closed', async () => {
+    const swiped = vi.fn();
+    render(<Toaster />);
+    act(() => {
+      toast({ id: 'again', tone: 'error', title: 'First' });
+    });
+    await screen.findByText('First');
+    act(() => {
+      toast.dismiss('again');
+      toast({ id: 'again', tone: 'error', title: 'Second', onEnd: swiped });
+    });
+    const item = (await screen.findByText('Second')).closest(
+      '[data-sonner-toast]'
+    ) as HTMLElement;
+    fireEvent.pointerDown(item, { clientX: 0, clientY: 0, button: 0 });
+    fireEvent.pointerMove(item, { clientX: 10, clientY: 0, button: 0 });
+    fireEvent.pointerMove(item, { clientX: 200, clientY: 0, button: 0 });
+    fireEvent.pointerUp(item, { clientX: 200, clientY: 0, button: 0 });
+    await waitFor(() => expect(swiped).toHaveBeenCalledOnce());
+  });
+
+  it('runs onEnd when the person swipes a toast away', async () => {
+    const swiped = vi.fn();
+    render(<Toaster />);
+    act(() => {
+      toast({ tone: 'error', title: 'Swiped', onEnd: swiped });
+    });
+    const item = (await screen.findByText('Swiped')).closest(
+      '[data-sonner-toast]'
+    ) as HTMLElement;
+    fireEvent.pointerDown(item, { clientX: 0, clientY: 0, button: 0 });
+    fireEvent.pointerMove(item, { clientX: 10, clientY: 0, button: 0 });
+    fireEvent.pointerMove(item, { clientX: 200, clientY: 0, button: 0 });
+    fireEvent.pointerUp(item, { clientX: 200, clientY: 0, button: 0 });
+    await waitFor(() => expect(swiped).toHaveBeenCalledOnce());
   });
 });

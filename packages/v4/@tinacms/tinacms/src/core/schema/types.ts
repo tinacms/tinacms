@@ -37,6 +37,10 @@ export interface BaseFieldSchema {
   description?: string;
   defaultValue?: Exclude<JsonValue, null>;
   hidden?: boolean;
+  /** The field shows its value and cannot be edited. It also drops out of the Tab order. */
+  disabled?: boolean;
+  /** The field shows its value, takes focus and cannot be edited. */
+  readOnly?: boolean;
   validators?: ValidatorRef[];
 }
 
@@ -76,6 +80,43 @@ export const formatForPath = (
   );
 };
 
+/** Each switch defaults to true. A false switch hides the action and the server refuses it. */
+export interface AllowedActions {
+  /** False also hides Duplicate, and the server refuses every create. */
+  canCreate?: boolean;
+  canDelete?: boolean;
+  /** Counts only when `canCreate` is on. The server cannot tell a Duplicate from a create, so only the UI reads it. */
+  canDuplicate?: boolean;
+  canCreateFolder?: boolean;
+  canCreateNestedFolder?: boolean;
+}
+
+export const ALLOWED_ACTION_NAMES = [
+  'canCreate',
+  'canDelete',
+  'canDuplicate',
+  'canCreateFolder',
+  'canCreateNestedFolder',
+] as const satisfies readonly (keyof AllowedActions)[];
+
+export interface CollectionHelp {
+  /** Must start with `https://` or `http://`. The build fails on anything else. */
+  url: string;
+  /**
+   * Names the link for its tooltip and its accessible name. The Admin UI
+   * shows "Open help" when `label` is unset or blank.
+   */
+  label?: string;
+}
+
+export const HELP_KEY_NAMES = [
+  'url',
+  'label',
+] as const satisfies readonly (keyof CollectionHelp)[];
+
+/** The one scheme rule a help url must match, shared by the codegen assertion and the Admin UI's runtime guard. */
+export const HELP_URL_PATTERN = /^https?:\/\/\S/i;
+
 export interface CollectionSchema {
   name: string;
   label?: string;
@@ -83,6 +124,25 @@ export interface CollectionSchema {
   format: CollectionFormat | CollectionFormat[];
   fields: FieldSchema[];
   hooks?: HookRef[];
+  allowedActions?: AllowedActions;
+  /** Shown above the collection's table by a later change. */
+  description?: string;
+  /**
+   * True leaves the collection out of the Admin UI lists (ADR-032). Its
+   * documents still open by URL, save and resolve through the API.
+   * This is not access control.
+   */
+  hidden?: boolean;
+  /**
+   * A (?) link in the collection's header bar, to the team's own
+   * documentation (ADR-032). The build fails on a url that does not start
+   * with `https://` or `http://`, or on a key other than `url` and `label`.
+   */
+  help?: CollectionHelp;
 }
+
+/** True when the Admin UI lists the collection. */
+export const isListedCollection = (collection: CollectionSchema): boolean =>
+  collection.hidden !== true;
 
 export type TinaDocument = Record<string, unknown>;

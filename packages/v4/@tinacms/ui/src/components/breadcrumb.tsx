@@ -7,6 +7,7 @@ import {
   useRef,
 } from 'react';
 
+import { Badge } from '@tinacms/ui/components/badge';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -20,10 +21,14 @@ import { cn } from '@tinacms/ui/lib/utils';
 type BreadcrumbStep = {
   label: string;
   onClick?: () => void;
+  /** A link to the step, for a step that is a page of its own. `onClick` wins when both are set. */
+  href?: string;
   /** Marks this step as the current page. Otherwise the last step is, unless it has `onClick`. */
   current?: boolean;
   /** The open document's file, shown on hover. */
   file?: string;
+  /** This level holds an invalid field: a red dot after the step. */
+  invalid?: boolean;
 };
 
 type BreadcrumbSize = 'md' | 'sm';
@@ -45,11 +50,17 @@ function foldPath<T>(
   };
 }
 
+function Marks({ invalid }: { invalid?: boolean }) {
+  return invalid ? (
+    <Badge kind='dot' tone='error' srLabel=', has errors' />
+  ) : null;
+}
+
 const stepVariants = cva(['block truncate', quietControl], {
   variants: {
     size: {
-      md: 'max-w-60 px-1.5 py-1 text-base',
-      sm: 'max-w-50 px-1 py-0.5 text-sm',
+      md: 'max-w-60 px-1.5 py-1 text-base touch:min-h-touch',
+      sm: 'max-w-50 px-1 py-0.5 text-sm touch:min-h-touch',
     },
     current: {
       true: 'cursor-default font-medium text-foreground hover:bg-transparent',
@@ -65,7 +76,9 @@ const foldVariants = cva(
     quietControl,
   ],
   {
-    variants: { size: { md: 'size-7', sm: 'size-6' } },
+    variants: {
+      size: { md: 'size-7 touch:size-touch', sm: 'size-6 touch:size-touch' },
+    },
     defaultVariants: { size: 'md' },
   }
 );
@@ -73,6 +86,8 @@ const foldVariants = cva(
 type FoldItem = {
   label: string;
   onClick?: () => void;
+  /** A link for a folded step that is a page of its own. `onClick` wins when both are set. */
+  href?: string;
   /** Shown after the label, such as an error dot. */
   marks?: ReactNode;
 };
@@ -105,13 +120,31 @@ function BreadcrumbFold({
       <DropdownMenuContent aria-label={label} className='w-60'>
         {items.map((item, index) => (
           // Two levels can share a name, so the position is the key.
-          <DropdownMenuItem key={index} icon='folder' onClick={item.onClick}>
+          <DropdownMenuItem
+            key={index}
+            icon='folder'
+            onClick={item.onClick}
+            render={
+              item.href && !item.onClick ? <a href={item.href} /> : undefined
+            }
+          >
             {item.label}
             {item.marks}
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+function StepLabel({ step }: { step: BreadcrumbStep }) {
+  return step.invalid ? (
+    <>
+      <span className='min-w-0 truncate'>{step.label}</span>
+      <Marks invalid />
+    </>
+  ) : (
+    step.label
   );
 }
 
@@ -132,10 +165,26 @@ function Step({
         aria-current='page'
         tabIndex={-1}
         title={step.file}
-        className={stepVariants({ size, current: true })}
+        className={cn(
+          stepVariants({ size, current: true }),
+          step.invalid && 'inline-flex items-center gap-1.5'
+        )}
       >
-        {step.label}
+        <StepLabel step={step} />
       </span>
+    );
+  }
+  if (!onClick && step.href) {
+    return (
+      <a
+        href={step.href}
+        className={cn(
+          stepVariants({ size }),
+          step.invalid && 'inline-flex items-center gap-1.5'
+        )}
+      >
+        <StepLabel step={step} />
+      </a>
     );
   }
   if (!onClick) {
@@ -143,16 +192,24 @@ function Step({
       <span
         className={cn(
           stepVariants({ size }),
-          'cursor-default hover:bg-transparent hover:text-slate-600'
+          'cursor-default hover:bg-transparent hover:text-slate-600',
+          step.invalid && 'inline-flex items-center gap-1.5'
         )}
       >
-        {step.label}
+        <StepLabel step={step} />
       </span>
     );
   }
   return (
-    <button type='button' onClick={onClick} className={stepVariants({ size })}>
-      {step.label}
+    <button
+      type='button'
+      onClick={onClick}
+      className={cn(
+        stepVariants({ size }),
+        step.invalid && 'inline-flex items-center gap-1.5'
+      )}
+    >
+      <StepLabel step={step} />
     </button>
   );
 }
@@ -161,6 +218,8 @@ type BreadcrumbProps = Omit<ComponentProps<'nav'>, 'children'> & {
   /** Top first. The separators are drawn for you. */
   items: readonly BreadcrumbStep[];
   size?: BreadcrumbSize;
+  /** A path with more steps keeps the first and the last two, and folds the rest. Defaults to 3. */
+  max?: number;
 };
 
 /**
@@ -170,11 +229,12 @@ type BreadcrumbProps = Omit<ComponentProps<'nav'>, 'children'> & {
 function Breadcrumb({
   items,
   size = 'md',
+  max,
   'aria-label': label = 'Breadcrumb',
   className,
   ...props
 }: BreadcrumbProps) {
-  const { shown, hidden } = foldPath(items);
+  const { shown, hidden } = foldPath(items, max);
   const pinned = items.some((step) => step.current === true);
 
   // A pressed step often turns into the current page, a span, so its button and focus go away.
@@ -232,7 +292,9 @@ function Breadcrumb({
                   size={size}
                   items={hidden.map((item) => ({
                     label: item.label,
+                    href: item.href,
                     onClick: press(item.onClick),
+                    marks: <Marks invalid={item.invalid} />,
                   }))}
                 />
               ) : (

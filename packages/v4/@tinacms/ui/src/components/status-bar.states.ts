@@ -19,7 +19,7 @@ export const statusBarStates: {
   {
     name: 'branch, saving',
     props: { branch: 'feature/news', state: 'saving' },
-    words: 'Saving…',
+    words: 'Saving. You can switch branch and upload when it finishes.',
   },
   {
     name: 'protected branch, saved',
@@ -30,6 +30,11 @@ export const statusBarStates: {
     name: 'branch, failed',
     props: { branch: 'feature/news', state: 'failed' },
     words: 'Save failed',
+  },
+  {
+    name: 'local, edits kept in this browser, with dot',
+    props: { local: true, state: 'unsaved' },
+    words: 'Unsaved edits kept in this browser',
   },
   { name: 'no branches, idle', props: { state: 'idle' }, words: 'No changes' },
 ];

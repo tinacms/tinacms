@@ -6,7 +6,14 @@ import {
   defineServerHook,
 } from '../core/form/hooks';
 import { definePlugin } from '../core/plugin';
-import type { FieldSchema } from '../core/schema/types';
+import {
+  defineSearchPlugin,
+  searchIndex,
+} from '../plugins/search/search.plugin';
+import type { SearchFields } from '../core/search/index-contract';
+import type { CollectionSchema, FieldSchema } from '../core/schema/types';
+import { HELP_URL_PATTERN } from '../core/schema/types';
+import { tinaCloud } from '../plugins/tinacloud/tinacloud.plugin';
 import { LOCK_VERSION, checkLock, compileSchema } from './compile-schema';
 
 const fieldPlugin = (type: string, contractVersion: number) =>
@@ -509,6 +516,201 @@ describe('compileSchema dropped v3 options', () => {
   });
 });
 
+describe('compileSchema collection actions', () => {
+  const configFor = (extra: object) =>
+    asResolvedConfig({
+      plugins: [fieldPlugin('string', 1)],
+      schema: {
+        collections: [
+          {
+            name: 'post',
+            path: 'content/posts',
+            format: 'md',
+            fields: [{ name: 'title', type: 'string' }],
+            ...extra,
+          },
+        ],
+      },
+    });
+
+  it('carries allowedActions and description into the lock', () => {
+    const allowedActions = {
+      canCreate: true,
+      canDelete: false,
+      canDuplicate: false,
+      canCreateFolder: true,
+      canCreateNestedFolder: false,
+    };
+    const lock = compileSchema(
+      configFor({ allowedActions, description: 'All posts.' })
+    );
+    expect(lock.schema.collections[0]).toMatchObject({
+      allowedActions,
+      description: 'All posts.',
+    });
+  });
+
+  it('refuses an allowedActions key v4 does not have', () => {
+    expect(() =>
+      compileSchema(configFor({ allowedActions: { delete: false } }))
+    ).toThrow(/allowedActions\.delete, which v4 does not have/);
+  });
+
+  it('carries hidden into the lock, and adds no key when it is unset', () => {
+    expect(
+      compileSchema(configFor({ hidden: true })).schema.collections[0]
+    ).toMatchObject({ hidden: true });
+    expect(
+      compileSchema(configFor({ hidden: false })).schema.collections[0]
+    ).toMatchObject({ hidden: false });
+    expect(
+      compileSchema(configFor({})).schema.collections[0]
+    ).not.toHaveProperty('hidden');
+  });
+
+  it('refuses a hidden that is not true or false', () => {
+    const fromJs: Partial<CollectionSchema> = {
+      // @ts-expect-error hidden takes true or false
+      hidden: 'yes',
+    };
+    expect(() => compileSchema(configFor(fromJs))).toThrow(
+      'schema-collection-hidden-not-boolean: Collection "post" sets "hidden" to "yes". "hidden" takes true or false.'
+    );
+    expect(() => compileSchema(configFor({ hidden: 1 }))).toThrow(
+      /^schema-collection-hidden-not-boolean: Collection "post" sets "hidden" to 1\./
+    );
+  });
+});
+
+describe('compileSchema collection help', () => {
+  const configFor = (extra: object) =>
+    asResolvedConfig({
+      plugins: [fieldPlugin('string', 1)],
+      schema: {
+        collections: [
+          {
+            name: 'post',
+            path: 'content/posts',
+            format: 'md',
+            fields: [{ name: 'title', type: 'string' }],
+            ...extra,
+          },
+        ],
+      },
+    });
+
+  it('carries help into the lock exactly as written, and adds no key when it is unset', () => {
+    const help = {
+      url: 'https://wiki.example.com/posts',
+      label: 'How to write posts',
+    };
+    expect(
+      compileSchema(configFor({ help })).schema.collections[0]
+    ).toMatchObject({ help });
+    expect(
+      compileSchema(configFor({ help: { url: 'HTTPS://WIKI.EXAMPLE.COM' } }))
+        .schema.collections[0]
+    ).toMatchObject({ help: { url: 'HTTPS://WIKI.EXAMPLE.COM' } });
+    expect(
+      compileSchema(configFor({})).schema.collections[0]
+    ).not.toHaveProperty('help');
+  });
+
+  it('refuses every invalid help, naming the collection and the value', () => {
+    const cases: [unknown, RegExp][] = [
+      [
+        'https://wiki.example.com',
+        /sets "help" to "https:\/\/wiki\.example\.com"\. "help" takes \{ url, label\? \}/,
+      ],
+      [{ label: 'Docs' }, /sets "url" to undefined inside "help"/],
+      [{ url: 1 }, /sets "url" to 1 inside "help"/],
+      [{ url: '' }, /sets "url" to "" inside "help"/],
+      [{ url: '   ' }, /sets "url" to "   " inside "help"/],
+      [
+        { url: 'example.com/docs' },
+        /sets "url" to "example\.com\/docs" inside "help"\. A url is a non-empty string that starts with "https:\/\/" or "http:\/\/"/,
+      ],
+      [
+        { url: 'javascript:alert(1)' },
+        /sets "url" to "javascript:alert\(1\)" inside "help"/,
+      ],
+      [{ url: 'https://' }, /sets "url" to "https:\/\/" inside "help"/],
+      [{ url: 'http://' }, /sets "url" to "http:\/\/" inside "help"/],
+      [
+        { url: 'https://wiki.example.com', label: 1 },
+        /sets "label" to 1 inside "help"/,
+      ],
+      [
+        { url: 'https://wiki.example.com', labl: 'Docs' },
+        /sets "labl" inside "help", which v4 does not have/,
+      ],
+    ];
+    for (const [help, message] of cases) {
+      expect(() => compileSchema(configFor({ help }))).toThrow(message);
+    }
+  });
+
+  it('accepts exactly the urls the shared HELP_URL_PATTERN accepts', () => {
+    const urls: unknown[] = [
+      'https://wiki.example.com',
+      'http://wiki.example.com',
+      'HTTPS://wiki.example.com',
+      'wiki.example.com',
+      'javascript:alert(1)',
+      'https://',
+      '',
+      '   ',
+      42,
+      null,
+    ];
+    for (const url of urls) {
+      const config = configFor({ help: { url, label: 'Docs' } });
+      if (typeof url === 'string' && HELP_URL_PATTERN.test(url)) {
+        expect(() => compileSchema(config)).not.toThrow();
+      } else {
+        expect(() => compileSchema(config)).toThrow(
+          'schema-collection-help-url'
+        );
+      }
+    }
+  });
+
+  it('refuses a ui key on the collection, pointing at the top level', () => {
+    expect(() =>
+      compileSchema(
+        configFor({ ui: { help: { url: 'https://wiki.example.com' } } })
+      )
+    ).toThrow(
+      /Collection "post" sets "ui", which v4 does not have\. Put collection options such as description, hidden and help at the top level/
+    );
+  });
+
+  it('treats a ui key set to undefined as unset, like help and hidden', () => {
+    expect(() => compileSchema(configFor({ ui: undefined }))).not.toThrow();
+  });
+
+  it('checks a lock compiled without ui against a config carrying ui: undefined as current', () => {
+    expect(
+      checkLock(compileSchema(configFor({})), configFor({ ui: undefined }))
+        .status
+    ).toBe('current');
+  });
+
+  it('reports a lock that lacks help as stale once a collection gains help', () => {
+    const withHelp = configFor({ help: { url: 'https://wiki.example.com' } });
+    expect(checkLock(compileSchema(configFor({})), withHelp).status).toBe(
+      'stale'
+    );
+    expect(checkLock(compileSchema(withHelp), withHelp)).toEqual({
+      status: 'current',
+    });
+    const without = configFor({});
+    expect(checkLock(compileSchema(without), without)).toEqual({
+      status: 'current',
+    });
+  });
+});
+
 describe('compileSchema array options', () => {
   const plugins = [fieldPlugin('string', 1), fieldPlugin('array', 1)];
   const blocks = (extra: object): FieldSchema[] => [
@@ -615,5 +817,202 @@ describe('compileSchema array options', () => {
     const [template] = lock.schema.collections[0].fields[0].templates;
     expect(template).not.toHaveProperty('itemLabel');
     expect(lock.schema.collections[0].fields[0]).not.toHaveProperty('picker');
+  });
+});
+
+describe('compileSchema tinaCloud() search fields', () => {
+  const withTinaCloud = (
+    fields: SearchFields,
+    hooks: { name: string }[] = []
+  ): ResolvedConfig =>
+    asResolvedConfig({
+      plugins: [
+        fieldPlugin('string', 1),
+        tinaCloud({ clientId: 'abc', search: { fields } }),
+      ],
+      schema: {
+        collections: [
+          {
+            name: 'post',
+            path: 'content/posts',
+            format: 'md',
+            hooks,
+            fields: [{ name: 'title', type: 'string' }],
+          },
+        ],
+      },
+    });
+
+  it('names tina:tinacloud for an unknown field', () => {
+    expect(() => compileSchema(withTinaCloud({ post: { nope: 1 } }))).toThrow(
+      /tina:tinacloud.*"nope".*"post"/
+    );
+  });
+
+  it('refuses searchIndex() on a collection tinaCloud() does not list', () => {
+    expect(() => compileSchema(withTinaCloud({}, [searchIndex()]))).toThrow(
+      /"post".*searchIndex/
+    );
+  });
+
+  it('refuses searchIndex() on a listed collection, as no plugin registers the hook', () => {
+    expect(() =>
+      compileSchema(withTinaCloud({ post: { title: 1 } }, [searchIndex()]))
+    ).toThrow(/form hook "searchIndex"/);
+  });
+});
+
+describe('compileSchema search fields', () => {
+  const searchable = (fields: SearchFields) =>
+    defineSearchPlugin({
+      name: 'test:search',
+      fields,
+      server: () => import('../test/in-memory-search.server'),
+    });
+  const fieldTypes = [
+    'string',
+    'rich-text',
+    'boolean',
+    'image',
+    'reference',
+    'object',
+    'select',
+    'datetime',
+    'number',
+    'array',
+  ];
+  const withSearch = (
+    fields: SearchFields,
+    hooks: { name: string }[] = []
+  ): ResolvedConfig =>
+    asResolvedConfig({
+      plugins: [
+        ...fieldTypes.map((type) => fieldPlugin(type, 1)),
+        searchable(fields),
+      ],
+      schema: {
+        collections: [
+          {
+            name: 'post',
+            path: 'content/posts',
+            format: 'md',
+            hooks,
+            fields: fieldTypes.map((type) => ({ name: `${type}Field`, type })),
+          },
+        ],
+      },
+    });
+
+  it('accepts string and rich-text fields', () => {
+    expect(() =>
+      compileSchema(
+        withSearch({ post: { stringField: 3, ['rich-textField']: 1 } })
+      )
+    ).not.toThrow();
+  });
+
+  it('names the plugin and the collection for an unknown collection', () => {
+    expect(() => compileSchema(withSearch({ blog: { title: 1 } }))).toThrow(
+      /test:search.*"blog"/
+    );
+  });
+
+  it('names the field for an unknown field', () => {
+    expect(() => compileSchema(withSearch({ post: { nope: 1 } }))).toThrow(
+      /test:search.*"nope".*"post"/
+    );
+  });
+
+  it.each(
+    fieldTypes.filter((type) => type !== 'string' && type !== 'rich-text')
+  )('refuses a %s field', (type) => {
+    expect(() =>
+      compileSchema(withSearch({ post: { [`${type}Field`]: 1 } }))
+    ).toThrow(new RegExp(`"${type}Field".*"post".*"${type}"`));
+  });
+
+  it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY])(
+    'refuses the weight %s',
+    (weight) => {
+      expect(() =>
+        compileSchema(withSearch({ post: { stringField: weight } }))
+      ).toThrow(/"stringField".*"post"/);
+    }
+  );
+
+  it('refuses a collection that lists searchIndex() without fields', () => {
+    expect(() => compileSchema(withSearch({}, [searchIndex()]))).toThrow(
+      /"post".*searchIndex/
+    );
+  });
+
+  it('allows fields for a collection that does not list searchIndex()', () => {
+    expect(() =>
+      compileSchema(withSearch({ post: { stringField: 1 } }))
+    ).not.toThrow();
+  });
+
+  it('writes a lock identical to the same project without the search plugin', () => {
+    const plain = asResolvedConfig({
+      ...withSearch({ post: { stringField: 1 } }),
+      plugins: fieldTypes.map((type) => fieldPlugin(type, 1)),
+    });
+    expect(
+      JSON.stringify(compileSchema(withSearch({ post: { stringField: 1 } })))
+    ).toBe(JSON.stringify(compileSchema(plain)));
+  });
+
+  it.each([
+    ['loser then winner', false],
+    ['winner then loser', true],
+  ])(
+    'checks only the fields of a defineSearchPlugin that overrides another (%s)',
+    (_order, reversed) => {
+      const base = withSearch({});
+      const plugins = (winnerFields: SearchFields) => {
+        const search = [
+          searchable({ missing: { title: 1 } }),
+          defineSearchPlugin({
+            name: 'test:winner',
+            fields: winnerFields,
+            server: () => import('../test/in-memory-search.server'),
+            overrides: [{ capability: 'search' }],
+          }),
+        ];
+        return [
+          ...fieldTypes.map((type) => fieldPlugin(type, 1)),
+          ...(reversed ? search.reverse() : search),
+        ];
+      };
+      expect(() =>
+        compileSchema(
+          asResolvedConfig({
+            ...base,
+            plugins: plugins({ post: { stringField: 1 } }),
+          })
+        )
+      ).not.toThrow();
+      expect(() =>
+        compileSchema(
+          asResolvedConfig({ ...base, plugins: plugins({ post: { nope: 1 } }) })
+        )
+      ).toThrow(/test:winner.*"nope"/);
+    }
+  );
+
+  it('does not check the fields of a plugin that lost search to an override', () => {
+    const config = asResolvedConfig({
+      ...withSearch({}),
+      plugins: [
+        ...fieldTypes.map((type) => fieldPlugin(type, 1)),
+        searchable({ missing: { title: 1 } }),
+        definePlugin({
+          name: 'test:winner',
+          provides: ['search'],
+          overrides: [{ capability: 'search' }],
+        }),
+      ],
+    });
+    expect(() => compileSchema(config)).not.toThrow();
   });
 });
