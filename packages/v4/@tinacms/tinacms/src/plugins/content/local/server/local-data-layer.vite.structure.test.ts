@@ -18,6 +18,7 @@ import { defineServerPlugin } from '../../../../server';
 import { t } from '../../../fields';
 import coreValidatorsPlugin from '../../../validators/core-validators.plugin';
 import { localContentPlugin } from '../local-content.plugin';
+import { createLocalDataLayer } from '@tinacms/tinacms/local-data-layer';
 import { tinaLocalDataLayerVitePlugin } from './local-data-layer.vite';
 
 vi.mock('../graphql/graphql-pipeline', () => ({
@@ -272,6 +273,60 @@ describe('permissions per operation', () => {
     expect(
       (await content(routes, operations.createFolder.body, 'saver')).status
     ).toBe(403);
+  });
+});
+
+describe('referrers through the content endpoint', () => {
+  const LINKED: CollectionSchema = {
+    ...POSTS,
+    fields: [
+      ...POSTS.fields,
+      t.reference({ name: 'related', collections: ['posts'] }),
+    ],
+  };
+  const ask = {
+    op: 'referrers',
+    collection: 'posts',
+    path: 'content/posts/a.mdx',
+  };
+
+  beforeEach(() =>
+    fs.writeFile(
+      path.join(rootDir, 'content/posts/b.mdx'),
+      '---\ntitle: B\nrelated: content/posts/a.mdx\n---\n'
+    )
+  );
+
+  it('answers with what a server-side LocalDataLayer returns', async () => {
+    const direct = await createLocalDataLayer({
+      rootDir,
+      collections: [LINKED],
+    }).referrers('posts', 'content/posts/a.mdx');
+    expect(direct).toEqual([
+      { collection: 'posts', path: 'content/posts/b.mdx', title: 'B' },
+    ]);
+    const res = await content(mount([], [LINKED]), ask);
+    expect([res.status, res.body]).toEqual([200, direct]);
+  });
+
+  it('gates referrers as it gates get', async () => {
+    const gated = mount([authPlugin(true)], [LINKED]);
+    const get = { op: 'get', collection: 'posts', path: 'content/posts/a.mdx' };
+    for (const body of [get, ask]) {
+      expect((await content(gated, body)).status).toBe(401);
+      expect((await content(gated, body, 'viewer')).status).toBe(200);
+      expect((await content(mount([], [LINKED]), body)).status).toBe(200);
+    }
+  });
+
+  it('refuses a referrers request with no path as it refuses get', async () => {
+    const routes = mount([], [LINKED]);
+    const refusal = async (op: string) => {
+      const res = await content(routes, { op, collection: 'posts' });
+      return [res.status, res.body.error.code];
+    };
+    expect(await refusal('referrers')).toEqual(await refusal('get'));
+    expect((await refusal('referrers'))[0]).toBe(400);
   });
 });
 

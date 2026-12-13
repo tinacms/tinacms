@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import type { BranchMode } from '../core/branch/contract';
 import type { SaveSummary } from '../form/form-store';
 import { shortStatusWords, statusWords } from './status-words';
 
 type Row = {
   summary: SaveSummary;
-  local?: boolean;
+  mode?: BranchMode;
   long: string;
   short: string;
 };
@@ -13,7 +14,7 @@ const rows: Row[] = [
   { summary: { state: 'idle' }, long: 'No changes', short: 'No changes' },
   {
     summary: { state: 'idle' },
-    local: true,
+    mode: 'local',
     long: 'No saves yet this session',
     short: 'No saves yet',
   },
@@ -37,7 +38,28 @@ const rows: Row[] = [
     long: 'Unsaved changes',
     short: 'Unsaved',
   },
-  { summary: { state: 'saving' }, long: 'Saving…', short: 'Saving…' },
+  {
+    summary: { state: 'saving' },
+    long: 'Saving. You can switch branch and upload when it finishes.',
+    short: 'Saving…',
+  },
+  {
+    summary: { state: 'saving', toNewBranch: true },
+    long: 'Saving to a new branch',
+    short: 'Saving…',
+  },
+  {
+    summary: { state: 'saving' },
+    mode: 'local',
+    long: 'Saving…',
+    short: 'Saving…',
+  },
+  {
+    summary: { state: 'saving' },
+    mode: undefined,
+    long: 'Saving…',
+    short: 'Saving…',
+  },
   {
     summary: { state: 'saving', runIndex: 2, runTotal: 5 },
     long: 'Saving 2 of 5…',
@@ -79,8 +101,8 @@ const rows: Row[] = [
 
 describe('status words', () => {
   it.each(rows)('$summary gives the long and short words', (row) => {
-    const local = row.local ?? false;
-    expect(statusWords(row.summary, local)).toBe(row.long);
-    expect(shortStatusWords(row.summary, local)).toBe(row.short);
+    const mode = 'mode' in row ? row.mode : 'branches';
+    expect(statusWords(row.summary, mode)).toBe(row.long);
+    expect(shortStatusWords(row.summary, mode)).toBe(row.short);
   });
 });

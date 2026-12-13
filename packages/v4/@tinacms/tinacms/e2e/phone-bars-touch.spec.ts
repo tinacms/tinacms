@@ -31,7 +31,7 @@ const viewSwitch = (page: Page) =>
 const title = (page: Page) => page.getByRole('textbox', { name: /^Title/ });
 const saveButton = (page: Page) =>
   formBar(page).getByRole('button', {
-    name: /^(Save|Save to branch|Save to new branch|\d+\+? errors?|Resolve.*)$/,
+    name: /^(Save|Saving|Save to branch|Save to new branch|\d+\+? errors?|Resolve.*)$/,
   });
 const rail = (page: Page, name: string) =>
   page.locator(`[data-rail-row][aria-label="${name}"]`);

@@ -315,7 +315,7 @@ describe('TinaCloud content slice', () => {
     });
   });
 
-  it('updates a document and returns the saved values', async () => {
+  it('updates a document and returns the saved values with their title', async () => {
     const fetchMock = stubTinaCloud({ data: { updateDocument: hello } });
     expect(
       await content().update('post', 'content/posts/hello.mdx', {
@@ -323,6 +323,7 @@ describe('TinaCloud content slice', () => {
       })
     ).toEqual({
       path: 'content/posts/hello.mdx',
+      title: 'Hello',
       document: { title: 'Hello' },
     });
     expect(contentCalls(fetchMock)[0].variables).toEqual({
@@ -366,6 +367,19 @@ describe('TinaCloud content slice', () => {
       },
       { name: 'main', protected: true, pullRequestUrl: undefined },
     ]);
+  });
+
+  it('creates a branch through the client', async () => {
+    const fetchMock = stubTinaCloud({ ref: 'refs/heads/cms/x' });
+    const made = await content().branches?.create({
+      name: 'cms/x',
+      from: 'main',
+    });
+    made?.ready.catch(() => {});
+    expect(made?.name).toBe('cms/x');
+    expect(
+      fetchMock.mock.calls.some(([url]) => url.endsWith('/create_branch'))
+    ).toBe(true);
   });
 
   it('reports a failed save as a ContentError', async () => {

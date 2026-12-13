@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { ContentSaveInput } from '../core/content/contract';
+import {
+  ContentError,
+  type ContentSaveInput,
+  ProviderRefusalError,
+} from '../core/content/contract';
 import { defineHook, defineHooksPlugin } from '../core/form/hooks';
 import { definePlugin } from '../core/plugin';
 import type { HookRef } from '../core/schema/types';
@@ -718,6 +722,28 @@ describe('createRpcHandler content saves with server hooks', () => {
       );
     return { save, update, getSession, handler };
   };
+
+  it.each([
+    ['ContentError', () => new ContentError('conflict', 'db row 7 changed')],
+    [
+      'ProviderRefusalError',
+      () => new ProviderRefusalError('conflict', 'db row 7 changed'),
+    ],
+  ])(
+    'answers a provider’s %s conflict from update with 409 and the fixed message',
+    async (_name, conflict) => {
+      const { save, update } = saving([]);
+      update.mockRejectedValueOnce(conflict());
+      const response = await save({ title: 'x' });
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual({
+        error: {
+          code: 'conflict',
+          message: 'Someone else saved this document first.',
+        },
+      });
+    }
+  );
 
   it('runs two server beforeSave hooks in the collection order, each on the previous output', async () => {
     const { save, update } = saving([

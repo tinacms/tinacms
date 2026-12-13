@@ -159,6 +159,27 @@ describe('content slice', () => {
     });
   });
 
+  it('reads a 409 conflict refusal of a save into a ContentError with the conflict code', async () => {
+    const harness = await createSliceHarness(null);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json(
+          {
+            error: {
+              code: 'conflict',
+              message: 'Someone else saved this document first.',
+            },
+          },
+          { status: 409 }
+        )
+      )
+    );
+    await expect(
+      harness.slice().update('post', 'content/posts/hello.mdx', {})
+    ).rejects.toMatchObject({ name: 'ContentError', code: 'conflict' });
+  });
+
   it('reads a validation refusal of a save into a ContentError with its field errors', async () => {
     const harness = await createSliceHarness(null);
     vi.stubGlobal(
