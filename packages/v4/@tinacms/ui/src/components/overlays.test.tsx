@@ -106,6 +106,16 @@ const overlays: Array<{
 ];
 
 describe.each(overlays)('$name', ({ role, render: renderOverlay }) => {
+  it('marks itself modal, so Cmd/Ctrl+S in the Admin saves nothing behind it', async () => {
+    const user = userEvent.setup();
+    render(renderOverlay(<Input aria-label='Branch name' />));
+    await user.click(screen.getByRole('button', { name: 'Open' }));
+    const overlay = await screen.findByRole(role, { name: 'Create a branch' });
+    expect(
+      overlay.matches('[role=dialog][aria-modal=true],[role=alertdialog]')
+    ).toBe(true);
+  });
+
   it('moves focus in, keeps Tab inside, and returns focus on Escape', async () => {
     const user = userEvent.setup();
     render(

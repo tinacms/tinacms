@@ -37,6 +37,7 @@ export const CONTENT_ERROR_MESSAGES = {
   'invalid-path': 'That name is not allowed.',
   'folder-not-owned':
     'This folder holds files that this collection does not manage, so it cannot be renamed or deleted here.',
+  conflict: 'Someone else saved this document first.',
 } satisfies Record<string, string>;
 
 // The refusals whose message the server writes for the editor.
@@ -299,6 +300,7 @@ const PROVIDER_REFUSAL_CODES = [
   'name-taken',
   'invalid-path',
   'folder-not-owned',
+  'conflict',
 ] as const satisfies readonly ContentErrorCode[];
 
 export type ProviderRefusalCode = (typeof PROVIDER_REFUSAL_CODES)[number];
@@ -331,6 +333,22 @@ export const isProviderRefusalError = (
     return 'code' in value && isProviderRefusalCode(value.code);
   }
   return false;
+};
+
+/**
+ * Whether a failure says someone else saved the document first. It matches a
+ * `ContentError` by shape too, so a provider built against another copy of the
+ * package still reaches the conflict flow.
+ */
+export const isConflictFailure = (value: unknown): value is Error => {
+  if (value instanceof ContentError) return value.code === 'conflict';
+  if (isProviderRefusalError(value)) return value.code === 'conflict';
+  if (!(value instanceof Error)) return false;
+  return (
+    value.name === 'ContentError' &&
+    'code' in value &&
+    value.code === 'conflict'
+  );
 };
 
 export const DEFAULT_CONTENT_URL = '/api/tina/content';
