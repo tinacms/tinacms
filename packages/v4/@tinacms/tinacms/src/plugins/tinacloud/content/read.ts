@@ -21,7 +21,7 @@ const collectionFolderOf = (path: string, relativePath: string): string =>
     ? path.slice(0, -(relativePath.length + 1))
     : '';
 
-const titleOf = (values: Record<string, unknown>): string | undefined =>
+export const titleOf = (values: Record<string, unknown>): string | undefined =>
   typeof values.title === 'string' && values.title !== ''
     ? values.title
     : undefined;

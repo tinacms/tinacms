@@ -8,7 +8,7 @@ import { currentBranchOf } from '../../../core/branch/contract';
 import type { SliceSet, TinaStoreState } from '../../../core/plugin';
 import { type TinaCloudClientOptions, createTinaCloudClient } from '../client';
 import { toContentError } from './errors';
-import { listDocuments, readDocument } from './read';
+import { listDocuments, readDocument, titleOf } from './read';
 import { updateDocument } from './request';
 
 // Branch is operational data the Data Layer owns (ADR-019, ADR-024), so with
