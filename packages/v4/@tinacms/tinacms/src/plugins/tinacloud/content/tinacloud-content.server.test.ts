@@ -322,14 +322,29 @@ describe('tinaCloud() content/create on the site server', () => {
 
   it('refuses a create in a collection that disallows new documents', async () => {
     const fetchMock = stubCreate('editor', false);
+    const seen = vi.fn();
+    const probe = defineHook('createProbe', {
+      server: async () => ({
+        default: defineServerHook(() => ({
+          beforeSave: (document) => {
+            seen();
+            return document;
+          },
+        })),
+      }),
+    });
     const restricted = createRpcHandler({
-      plugins: [tinaCloud({ clientId: 'abc' })],
+      plugins: [
+        tinaCloud({ clientId: 'abc' }),
+        defineHooksPlugin('test:create-probe', [probe]),
+      ],
       schema: {
         collections: [
           {
             name: 'post',
             format: 'mdx',
             fields: [],
+            hooks: [probe()],
             allowedActions: { canCreate: false },
           },
         ],
@@ -339,6 +354,7 @@ describe('tinaCloud() content/create on the site server', () => {
 
     expect(response.status).toBe(403);
     expect((await response.json()).error.code).toBe('forbidden');
+    expect(seen).not.toHaveBeenCalled();
     expect(createsOf(fetchMock)).toEqual([]);
   });
 

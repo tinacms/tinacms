@@ -8,7 +8,6 @@ import { bearerTokenOf } from '../core/auth/bearer';
 import {
   CONTENT_CREATE_PERMISSION,
   CONTENT_SAVE_PERMISSION,
-  type ContentSaveInput,
   ProviderRefusalError,
 } from '../core/content/contract';
 import {
@@ -548,21 +547,25 @@ const wrapContentSave = (
   const savingOp = (
     op: ServerOp,
     permission: string,
-    beforeWrite?: (input: ContentSaveInput) => void
+    refuse?: (input: unknown) => void
   ) => {
     const save = createServerSave({
       ...saveConfig,
-      write: (input) => {
-        beforeWrite?.(input);
-        return invokeOp(op, input);
-      },
+      write: (input) => invokeOp(op, input),
     });
     return requiringPermissions(
       [permission, ...opMeta(op).permissions],
-      async (input: unknown) => save(input, requestContext().session)
+      async (input: unknown) => {
+        refuse?.(input);
+        return save(input, requestContext().session);
+      }
     );
   };
-  const refuseDisallowedCreate = ({ collection }: ContentSaveInput) => {
+  const refuseDisallowedCreate = (input: unknown) => {
+    const collection =
+      typeof input === 'object' && input !== null && 'collection' in input
+        ? input.collection
+        : undefined;
     const schema = saveConfig.collections?.find(
       ({ name }) => name === collection
     );

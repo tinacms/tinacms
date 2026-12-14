@@ -49,7 +49,7 @@ const setupRefusalOf = (route: RouteContext): Response | null => {
     return mcpError(
       500,
       'mcp-needs-https',
-      `The server sees the MCP URL as ${route.url.href}, but MCP sign-in needs https. Make the proxy pass the https scheme to the adapter.`
+      `The server sees the MCP URL as ${route.url.href}, but MCP sign-in needs https. Pass the public https origin of the site to mcpPlugin({ publicUrl }), or make the proxy pass the https scheme to the adapter.`
     );
   }
   return null;
