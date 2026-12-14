@@ -8,6 +8,8 @@ import { bearerTokenOf } from '../core/auth/bearer';
 import {
   CONTENT_CREATE_PERMISSION,
   CONTENT_SAVE_PERMISSION,
+  type ContentSaveInput,
+  ProviderRefusalError,
 } from '../core/content/contract';
 import {
   type ServerHookRegistry,
@@ -543,15 +545,33 @@ const wrapContentSave = (
   contentProvider: PluginManifest | undefined,
   saveConfig: Omit<ServerSaveConfig, 'write'>
 ): void => {
-  const savingOp = (op: ServerOp, permission: string) => {
+  const savingOp = (
+    op: ServerOp,
+    permission: string,
+    beforeWrite?: (input: ContentSaveInput) => void
+  ) => {
     const save = createServerSave({
       ...saveConfig,
-      write: (input) => invokeOp(op, input),
+      write: (input) => {
+        beforeWrite?.(input);
+        return invokeOp(op, input);
+      },
     });
     return requiringPermissions(
       [permission, ...opMeta(op).permissions],
       async (input: unknown) => save(input, requestContext().session)
     );
+  };
+  const refuseDisallowedCreate = ({ collection }: ContentSaveInput) => {
+    const schema = saveConfig.collections?.find(
+      ({ name }) => name === collection
+    );
+    if (schema?.allowedActions?.canCreate === false) {
+      throw new ProviderRefusalError(
+        'forbidden',
+        `Collection "${collection}" does not allow new documents.`
+      );
+    }
   };
   for (const [namespace, segment] of segmentsByNamespace) {
     if (!segment.manifest.provides.includes('content')) continue;
@@ -574,7 +594,13 @@ const wrapContentSave = (
         ...segment.ops,
         update: savingOp(update, CONTENT_SAVE_PERMISSION),
         ...(typeof create === 'function'
-          ? { create: savingOp(create, CONTENT_CREATE_PERMISSION) }
+          ? {
+              create: savingOp(
+                create,
+                CONTENT_CREATE_PERMISSION,
+                refuseDisallowedCreate
+              ),
+            }
           : {}),
       },
     });

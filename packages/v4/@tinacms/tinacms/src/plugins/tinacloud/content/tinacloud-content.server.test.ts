@@ -320,6 +320,28 @@ describe('tinaCloud() content/create on the site server', () => {
     expect(createsOf(fetchMock)).toEqual([]);
   });
 
+  it('refuses a create in a collection that disallows new documents', async () => {
+    const fetchMock = stubCreate('editor', false);
+    const restricted = createRpcHandler({
+      plugins: [tinaCloud({ clientId: 'abc' })],
+      schema: {
+        collections: [
+          {
+            name: 'post',
+            format: 'mdx',
+            fields: [],
+            allowedActions: { canCreate: false },
+          },
+        ],
+      },
+    });
+    const response = await restricted(createRequest());
+
+    expect(response.status).toBe(403);
+    expect((await response.json()).error.code).toBe('forbidden');
+    expect(createsOf(fetchMock)).toEqual([]);
+  });
+
   it('needs a session', async () => {
     const fetchMock = stubCreate('editor', false);
     const response = await handler(
