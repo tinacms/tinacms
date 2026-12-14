@@ -112,8 +112,12 @@ const serveMetadata = (route: RouteContext, request: Request): Response => {
 /** The `mcp` route (ADR-007): Protected Resource Metadata, the 401, and stateless MCP. */
 export const handleMcpRequest = async (
   request: Request,
-  route: RouteContext
+  hostRoute: RouteContext,
+  publicOrigin?: string
 ): Promise<Response> => {
+  const route = publicOrigin
+    ? { ...hostRoute, url: new URL(hostRoute.url.pathname, publicOrigin) }
+    : hostRoute;
   const setupRefusal = setupRefusalOf(route);
   if (setupRefusal) return setupRefusal;
 

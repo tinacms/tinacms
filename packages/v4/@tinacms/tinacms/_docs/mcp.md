@@ -171,9 +171,18 @@ The route builds the MCP URL from the URL of the request. It does not read
 host that is not loopback answers every MCP request with
 `500 mcp-needs-https`. The message names the URL that the server saw.
 
-The Express adapter takes the scheme from the socket. Behind a proxy that
-ends TLS, it sees `http:`, so MCP refuses. Use an adapter whose framework
-gives the `https` URL (Next, Astro, Hono), or end TLS in the Node process.
+Behind a proxy that ends TLS, the server sees `http:`. State the public
+origin of the site with `publicUrl`:
+
+```ts
+mcpPlugin({ publicUrl: 'https://site.example' })
+```
+
+The metadata `resource`, the `WWW-Authenticate` URL, the HTTPS check and the
+Origin check all use that origin. `publicUrl` takes an origin only. A path, a
+query or a fragment is a setup error. Without it, an adapter whose framework
+gives the `https` URL (Next, Astro, Hono) works, or end TLS in the Node
+process.
 
 ## TinaCloud status
 
@@ -187,6 +196,10 @@ Sign-in to MCP on TinaCloud works only after TinaCloud does three things:
 
 Until then, AuthKit refuses the client at sign-in, or the site answers
 `401 invalid_token`.
+
+TinaCloud accepts the token of an assistant only when WorkOS issued it for
+the MCP address that the site registered. The contract is in
+https://github.com/tinacms/tinacloud/issues/4759.
 
 When it works:
 

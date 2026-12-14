@@ -231,10 +231,15 @@ const schema: TinaSchema = {
 
 const handlerWith = (
   plugins: PluginManifest[] = [authPlugin(), contentPlugin()],
-  extra: { schema?: TinaSchema } = {}
+  extra: { schema?: TinaSchema; publicUrl?: string } = {}
 ) =>
   createRpcHandler({
-    plugins: [...plugins, coreValidatorsPlugin, hooksPlugin, mcpPlugin()],
+    plugins: [
+      ...plugins,
+      coreValidatorsPlugin,
+      hooksPlugin,
+      mcpPlugin({ publicUrl: extra.publicUrl }),
+    ],
     schema: extra.schema ?? schema,
   });
 
@@ -363,6 +368,62 @@ describe('the MCP route: setup refusals', () => {
     expect(String(log.mock.calls[0]?.[1])).toMatch(
       /tina-mcp.*content|content.*tina-mcp/
     );
+  });
+});
+
+describe('the MCP route: publicUrl', () => {
+  const PROXIED = 'http://localhost:3000/api/tina/mcp';
+  const handler = handlerWith(undefined, {
+    publicUrl: 'https://site.example/',
+  });
+
+  it('names the public MCP URL in the metadata and the 401', async () => {
+    const metadata = await handler(
+      new Request(`${PROXIED}/.well-known/oauth-protected-resource`)
+    );
+    expect((await metadata.json()).resource).toBe(MCP_URL);
+    const unauthenticated = await handler(
+      mcpRequest(PROXIED, { method: 'tools/list' })
+    );
+    expect(unauthenticated.status).toBe(401);
+    expect(unauthenticated.headers.get('www-authenticate')).toBe(
+      `Bearer resource_metadata="${METADATA_URL}"`
+    );
+  });
+
+  it('serves a non-loopback http URL, and holds the Origin to the public origin', async () => {
+    const proxied = 'http://internal.example:8080/api/tina/mcp';
+    const served = await handler(
+      mcpRequest(
+        proxied,
+        { method: 'tools/list' },
+        { token: 'editor-token', headers: { origin: 'https://site.example' } }
+      )
+    );
+    expect(served.status).toBe(200);
+    const internal = mcpRequest(
+      proxied,
+      { method: 'tools/list' },
+      { token: 'editor-token' }
+    );
+    const headers = new Map([
+      ...internal.headers,
+      ['origin', 'http://internal.example:8080'],
+    ]);
+    Object.defineProperty(internal, 'headers', {
+      value: { get: (name: string) => headers.get(name.toLowerCase()) ?? null },
+    });
+    expect((await handler(internal)).status).toBe(403);
+  });
+
+  it('takes an origin only', () => {
+    for (const publicUrl of [
+      'https://site.example/api',
+      'site.example',
+      'https://site.example/?x=1',
+    ]) {
+      expect(() => mcpPlugin({ publicUrl })).toThrow(/mcp-public-url-invalid/);
+    }
   });
 });
 
