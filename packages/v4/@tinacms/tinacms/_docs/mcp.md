@@ -185,8 +185,8 @@ Until then, AuthKit refuses the client at sign-in, or the site answers
 
 When it works:
 
-- `create_document` is not available on TinaCloud yet. It answers
-  `unsupported`. Create the document in the admin, then edit it over MCP.
+- `create_document` runs as the editor. A path that already has a document
+  answers `name-taken`.
 - With no `branch`, a write goes to the project's default branch. An
   editorial workflow that only the admin UI enforces does not apply.
 

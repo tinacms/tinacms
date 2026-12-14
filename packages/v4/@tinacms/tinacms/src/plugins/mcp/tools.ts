@@ -12,7 +12,6 @@ import {
   hasValidator,
 } from '../../core/schema/types';
 import { isRpcError } from '../../rpc/proxy';
-import { TINACLOUD_PLUGIN_NAME } from '../tinacloud/name';
 import type { McpContentOps } from './content-ops';
 import {
   DocumentBusyError,
@@ -55,17 +54,11 @@ const failureResult = (failure: ToolFailure): CallToolResult => ({
   isError: true,
 });
 
-const unsupportedMessage = (op: string, route: RouteContext): string =>
-  op === 'create' && route.contentProvider === TINACLOUD_PLUGIN_NAME
-    ? 'Creating documents over MCP is not available on TinaCloud yet. Create the document in the admin, then edit it here.'
-    : `This content provider does not support \`content/${op}\` over MCP.`;
+const unsupportedMessage = (op: string): string =>
+  `This content provider does not support \`content/${op}\` over MCP.`;
 
 // An op that no plugin mounts answers 404. A missing document answers 422.
-const callOp = async <T>(
-  op: string,
-  route: RouteContext,
-  call: () => Promise<T>
-): Promise<T> => {
+const callOp = async <T>(op: string, call: () => Promise<T>): Promise<T> => {
   try {
     return await call();
   } catch (cause) {
@@ -74,7 +67,7 @@ const callOp = async <T>(
       cause.status === 404 &&
       cause.code === 'not-found'
     ) {
-      throw new ToolError('unsupported', unsupportedMessage(op, route));
+      throw new ToolError('unsupported', unsupportedMessage(op));
     }
     throw cause;
   }
@@ -267,7 +260,7 @@ export const registerContentTools = (
             `limit must be a whole number from 1 to ${MAX_LIST_LIMIT}.`
           );
         }
-        const page = await callOp('list', route, () =>
+        const page = await callOp('list', () =>
           content.list({
             collection,
             query: {
@@ -306,7 +299,7 @@ export const registerContentTools = (
     ({ collection, path, branch }) =>
       runTool('get_document', async () => {
         collectionNamed(route, collection);
-        const entry = await callOp('get', route, () =>
+        const entry = await callOp('get', () =>
           content.get({ collection, path, ...branchInput(branch) })
         );
         if (!entry) {
@@ -336,13 +329,13 @@ export const registerContentTools = (
         // The read and the write of one document run one call at a time (D6),
         // so two parallel calls cannot lose an edit in this server process.
         return queueByDocument(documentKeyOf(collection, path), async () => {
-          const saved = await callOp('get', route, () =>
+          const saved = await callOp('get', () =>
             content.get({ collection, path, ...branchInput(branch) })
           );
           if (!saved) {
             throw new ToolError('not-found', `No document at "${path}".`);
           }
-          const { entry, hookWarnings } = await callOp('update', route, () =>
+          const { entry, hookWarnings } = await callOp('update', () =>
             content.update({
               collection,
               path,
@@ -370,7 +363,7 @@ export const registerContentTools = (
     ({ collection, path, value, branch }) =>
       runTool('create_document', async () => {
         collectionNamed(route, collection);
-        const { entry, hookWarnings } = await callOp('create', route, () =>
+        const { entry, hookWarnings } = await callOp('create', () =>
           content.create({ collection, path, value, ...branchInput(branch) })
         );
         return { path: entry.path, hookWarnings };

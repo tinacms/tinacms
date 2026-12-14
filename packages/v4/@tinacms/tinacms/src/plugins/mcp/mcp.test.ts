@@ -992,6 +992,9 @@ describe('the content op shapes', () => {
     expectTypeOf<Parameters<Ops['update']>[0]>().toEqualTypeOf<
       Parameters<TinaCloudContentServer['update']>[0]
     >();
+    expectTypeOf<Parameters<Ops['create']>[0]>().toEqualTypeOf<
+      Parameters<TinaCloudContentServer['create']>[0]
+    >();
   });
 });
 

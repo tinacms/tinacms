@@ -394,7 +394,7 @@ const doc = await caller.server.content.get({ collection: 'post', path: 'hello.m
 uses. It calls ops through the host's own dispatch, with the request's bearer
 token. Each call runs the same checks as an RPC request from the admin: the
 session, the plugin-level `requires` permission and the op permissions. A
-`content/update` runs the validators and the server save hooks. A failure
+`content/update` or `content/create` runs the validators and the server save hooks. A failure
 throws the same `RpcError`. Do not check permissions by hand.
 
 `route.auth` tells the route what `as()` does on this host:

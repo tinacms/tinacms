@@ -1,4 +1,6 @@
 import {
+  CONTENT_ERROR_MESSAGES,
+  ContentError,
   type ContentSaveInput,
   type DocumentConnection,
   type DocumentEntry,
@@ -15,7 +17,7 @@ import { type TinaCloudOptions, createTinaCloudClient } from '../client';
 import { TINACLOUD_PLUGIN_NAME } from '../name';
 import { toContentError } from './errors';
 import { listDocuments, readDocument } from './read';
-import { updateDocument } from './request';
+import { createDocument, updateDocument } from './request';
 
 const asProviderRefusal = (cause: unknown): unknown => {
   if (isProviderRefusalError(cause)) return cause;
@@ -94,6 +96,26 @@ export const createTinaCloudContentServer = (options: TinaCloudOptions) => {
       const document = await refusingKnownFailures(() =>
         updateDocument(editorClient(), target, collection, path, value)
       );
+      return { path: document._sys.path, document: document._values };
+    },
+    create: async ({ collection, path, value, branch }: ContentSaveInput) => {
+      const target = await resolveBranch(branch);
+      const client = editorClient();
+      const document = await refusingKnownFailures(async () => {
+        const existing = await readDocument(
+          client,
+          async () => target,
+          collection,
+          path
+        );
+        if (existing) {
+          throw new ContentError(
+            'name-taken',
+            CONTENT_ERROR_MESSAGES['name-taken']
+          );
+        }
+        return createDocument(client, target, collection, path, value);
+      });
       return { path: document._sys.path, document: document._values };
     },
   } satisfies ServerSegment;

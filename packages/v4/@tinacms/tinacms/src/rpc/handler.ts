@@ -5,7 +5,10 @@
 
 import type { TinaSchema } from '../config';
 import { bearerTokenOf } from '../core/auth/bearer';
-import { CONTENT_SAVE_PERMISSION } from '../core/content/contract';
+import {
+  CONTENT_CREATE_PERMISSION,
+  CONTENT_SAVE_PERMISSION,
+} from '../core/content/contract';
 import {
   type ServerHookRegistry,
   type ServerSaveConfig,
@@ -531,20 +534,30 @@ const claimSearchIndexProvider = (
   return claimed;
 };
 
-// The hooks live in the content provider's own `update` op, so every namespace that
-// mounts it runs them: a plugin that provides several singletons mounts at each. A
-// plugin that provides content but lost it to an override keeps no `update`, `get`
-// or `list`.
+// The hooks live in the content provider's own `update` and `create` ops, so every
+// namespace that mounts them runs them: a plugin that provides several singletons
+// mounts at each. A plugin that provides content but lost it to an override keeps no
+// `update`, `create`, `get` or `list`.
 const wrapContentSave = (
   segmentsByNamespace: Map<string, ResolvedServerSegment>,
   contentProvider: PluginManifest | undefined,
   saveConfig: Omit<ServerSaveConfig, 'write'>
 ): void => {
+  const savingOp = (op: ServerOp, permission: string) => {
+    const save = createServerSave({
+      ...saveConfig,
+      write: (input) => invokeOp(op, input),
+    });
+    return requiringPermissions(
+      [permission, ...opMeta(op).permissions],
+      async (input: unknown) => save(input, requestContext().session)
+    );
+  };
   for (const [namespace, segment] of segmentsByNamespace) {
     if (!segment.manifest.provides.includes('content')) continue;
-    const { update, get, list, ...otherOps } = segment.ops;
+    const { update, create, get, list, ...otherOps } = segment.ops;
     if (segment.manifest !== contentProvider) {
-      if (update || get || list) {
+      if (update || create || get || list) {
         segmentsByNamespace.set(namespace, { ...segment, ops: otherOps });
       }
       continue;
@@ -555,18 +568,14 @@ const wrapContentSave = (
       segmentsByNamespace.set(namespace, { ...segment, ops: routableOps });
       continue;
     }
-    const save = createServerSave({
-      ...saveConfig,
-      write: (input) => invokeOp(update, input),
-    });
     segmentsByNamespace.set(namespace, {
       ...segment,
       ops: {
         ...segment.ops,
-        update: requiringPermissions(
-          [CONTENT_SAVE_PERMISSION, ...opMeta(update).permissions],
-          async (input: unknown) => save(input, requestContext().session)
-        ),
+        update: savingOp(update, CONTENT_SAVE_PERMISSION),
+        ...(typeof create === 'function'
+          ? { create: savingOp(create, CONTENT_CREATE_PERMISSION) }
+          : {}),
       },
     });
   }
