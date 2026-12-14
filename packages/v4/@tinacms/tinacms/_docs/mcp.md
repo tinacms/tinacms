@@ -41,13 +41,18 @@ When you mount the handler away from `/api/tina`, set `rpcUrl` in
 
 ## Connect Claude Code
 
-```bash
-claude mcp add --transport http tina https://<site>/api/tina/mcp
-```
+1. Add the server:
 
-On first use, Claude Code reads the site's metadata and opens the sign-in
-page of the auth provider in the browser. The editor signs in with their
-normal account. Claude Code then gets a token for this site's MCP URL.
+   ```bash
+   claude mcp add --transport http tina https://<site>/api/tina/mcp
+   ```
+
+2. In Claude Code, run `/mcp` and choose **Authenticate** for `tina`.
+3. Sign in with your Tina account in the browser page that opens.
+4. Check it: ask Claude Code to list the collections of the site.
+
+On TinaCloud, the site URL needs its "MCP address" setting turned on in the
+TinaCloud project settings.
 
 ## The tools
 
