@@ -20,14 +20,14 @@ export type MdxField = Parameters<typeof parseMDX>[1];
 // Reading keeps the plain shape, so such an embed still opens.
 type V3Field = FieldSchema & { list?: boolean };
 
-const holdsUnwritableList = (node: FieldSchema): boolean =>
+const declaresUnwritableList = (node: FieldSchema): boolean =>
   (node.type === ARRAY_FIELD_TYPE &&
     (node.templates !== undefined ||
       scalarItemOf(node)?.type === RICH_TEXT_FIELD_TYPE)) ||
-  (fieldsOf(node)?.some(holdsUnwritableList) ?? false);
+  (fieldsOf(node)?.some(declaresUnwritableList) ?? false);
 
 const asV3Field = (node: FieldSchema, forWrite: boolean): V3Field => {
-  if (forWrite && holdsUnwritableList(node))
+  if (forWrite && declaresUnwritableList(node))
     return { ...node, type: ARRAY_FIELD_TYPE };
   if (node.type === SELECT_FIELD_TYPE)
     return { ...node, type: STRING_FIELD_TYPE };
