@@ -21,9 +21,9 @@ const signedIn = params.get('account') === '1';
 // `fail=branches` makes that read fail. `fail=branch-gone` deletes the branch
 // on the first save, so the save fails with `branch-not-found`. `create=ok|fail|failonce|failonce-unready|slow|unready`
 // adds `branches.create`: it makes the branch, fails, fails the first time only (then never gets ready), takes 2s to get ready, or never gets ready.
-// `save=ok|fail|slow|failonce|aftersave|slowafter` adds `branches.saveToNewBranch`, unlike `slow=1` and `fail=`, which act on reads:
-// it saves after 1s, fails at the write, saves after 8s, fails the first time only, saves and then fails afterSave,
-// or saves after 1s with an afterSave that takes 8s.
+// `save=ok|fail|slow|landed|failonce|aftersave|slowafter` adds `branches.saveToNewBranch`, unlike `slow=1` and `fail=`, which act on reads:
+// it saves after 1s, fails at the write, saves after 8s, writes at once but answers after 8s (a reload then finds the branch made),
+// fails the first time only, saves and then fails afterSave, or saves after 1s with an afterSave that takes 8s.
 // `protected=1&save=ok` is the Save to new branch route.
 const documentCount = Number(params.get('docs') ?? 0);
 const withDates = params.get('dates') !== '0';
@@ -57,7 +57,7 @@ const branchOf = (state: { branch?: Record<string, unknown> }) => {
 const extraBranches = Number(params.get('many') ?? 0);
 const madeBranches: string[] = readKept<string[]>('made', []);
 const made = (name: string) => {
-  madeBranches.push(name);
+  if (!madeBranches.includes(name)) madeBranches.push(name);
   keep('made', madeBranches);
 };
 let failedOnce = false;
@@ -221,8 +221,15 @@ const content = definePlugin({
                   path: string;
                   value: Record<string, unknown>;
                 }) => {
+                  if (saveMode === 'landed') {
+                    made(name);
+                    save(`${name} ${path}`, value);
+                  }
                   await new Promise((resolve) =>
-                    setTimeout(resolve, saveMode === 'slow' ? 8000 : 1000)
+                    setTimeout(
+                      resolve,
+                      saveMode === 'slow' || saveMode === 'landed' ? 8000 : 1000
+                    )
                   );
                   if (
                     saveMode === 'fail' ||

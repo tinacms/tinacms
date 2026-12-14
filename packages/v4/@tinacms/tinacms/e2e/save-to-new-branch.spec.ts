@@ -330,6 +330,46 @@ test('warns on reload mid-save, and after it shows no card and keeps the edits u
   ).toContainText('Unsaved');
 });
 
+test('after a reload during the write that the server finished anyway, shows no card, keeps the edits unsaved and refuses the made branch name', async ({
+  page,
+}) => {
+  await page.goto(TWO('landed', 'post-01'));
+  const title = page.getByRole('textbox', { name: /^Title/ });
+  await title.click();
+  await title.pressSequentially('!');
+  await confirmBranch(page);
+  const card = page.getByRole('region', { name: 'Save progress' });
+  await expect(card.getByRole('listitem').nth(1)).toHaveAttribute(
+    'data-state',
+    'running',
+    { timeout: 5000 }
+  );
+  page.once('dialog', (dialog) => void dialog.accept());
+  await page.reload();
+  await expect(title).toBeVisible();
+  await expect(card).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: /^Branch: feature\/news/ })
+  ).toBeVisible();
+  await page
+    .locator('[data-slot=toast]')
+    .getByRole('button', { name: 'Resume' })
+    .click();
+  await expect(title).toHaveValue(/!/);
+  await expect(
+    page.getByRole('contentinfo', { name: 'Status bar' })
+  ).toContainText('Unsaved');
+  await page
+    .locator('[data-slot=form-bar]')
+    .getByRole('button', { name: /^Save to (new )?branch/ })
+    .click();
+  const dialog = page.getByRole('dialog', { name: 'Save to a new branch' });
+  const name = dialog.getByRole('textbox', { name: /New branch name/ });
+  await expect(name).not.toHaveValue('docs/post-01-edits');
+  await name.fill('docs/post-01-edits');
+  await expect(dialog).toContainText('already exists');
+});
+
 test('after a reload during the last step, lands on the new branch with the saved content and the edits typed during the save unsaved', async ({
   page,
 }) => {
