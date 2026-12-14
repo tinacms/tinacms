@@ -871,6 +871,47 @@ describe('the MCP tools on createRpcHandler', () => {
     expect(writes).not.toHaveBeenCalled();
   });
 
+  it('lets an editor without write permission read, and refuses create and update with nothing written', async () => {
+    const creating = definePlugin({
+      name: 'test-creating-content',
+      provides: ['content'],
+      server: async () => ({
+        default: defineServerPlugin({
+          ...contentServer,
+          create: async ({ path, value }: ContentSaveInput) => {
+            writes(path, value);
+            files.set(path, value);
+            return { path, document: value };
+          },
+        }),
+      }),
+    });
+    const client = tools('viewer-token', handlerWith([authPlugin(), creating]));
+    for (const [name, args] of [
+      ['list_collections', {}],
+      ['list_documents', { collection: 'post' }],
+      ['get_document', { collection: 'post', path: 'content/posts/a.md' }],
+    ] as const) {
+      expect((await client.callTool(name, args)).isError).toBe(false);
+    }
+    expect(
+      await client.callTool('create_document', {
+        collection: 'post',
+        path: 'content/posts/new.md',
+        value: { title: 'N' },
+      })
+    ).toMatchObject({ isError: true, value: { code: 'forbidden' } });
+    expect(
+      await client.callTool('update_document', {
+        collection: 'post',
+        path: 'content/posts/a.md',
+        values: { summary: 'x' },
+      })
+    ).toMatchObject({ isError: true, value: { code: 'forbidden' } });
+    expect(writes).not.toHaveBeenCalled();
+    expect(files.has('content/posts/new.md')).toBe(false);
+  });
+
   it('holds the content provider requires permission for every op', async () => {
     const handler = handlerWith([authPlugin(), contentPlugin('content:read')]);
     const viewer = tools('viewer-token', handler);
