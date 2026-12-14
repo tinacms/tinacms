@@ -754,10 +754,15 @@ export const tinaLocalDataLayerVitePlugin = (
   // provider: another provider's server ops run only on the RPC handler.
   const serveRoute: Connect.NextHandleFunction = async (req, res, next) => {
     if (!routeServer) return next();
-    const url = new URL(
-      req.originalUrl ?? req.url ?? '/',
-      `http://${req.headers.host ?? 'localhost'}`
-    );
+    let url: URL;
+    try {
+      url = new URL(
+        req.originalUrl ?? req.url ?? '/',
+        `http://${req.headers.host ?? 'localhost'}`
+      );
+    } catch {
+      return next();
+    }
     const name = routeServer.routeNameOf(new Request(url));
     if (!name) return next();
     if (!isLoopbackHost(req.headers.host)) {

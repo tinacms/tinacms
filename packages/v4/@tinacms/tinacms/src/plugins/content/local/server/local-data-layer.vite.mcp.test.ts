@@ -336,6 +336,25 @@ describe('the MCP route on the local Data Layer with no auth plugin', () => {
     expect(response.status).toBe(403);
   });
 
+  it('ignores malformed request paths in the MCP route', async () => {
+    const url = await startVite([localContentPlugin()]);
+    const { port } = new URL(url);
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    const status = await new Promise<number | undefined>((resolve, reject) => {
+      http
+        .get({ host: '127.0.0.1', port, path: '//' }, (incoming) => {
+          incoming.resume();
+          resolve(incoming.statusCode);
+        })
+        .on('error', reject);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    process.off('unhandledRejection', unhandled);
+    expect(status).toBeDefined();
+    expect(unhandled).not.toHaveBeenCalled();
+  });
+
   it('refuses a foreign Origin with 403', async () => {
     const url = await startVite([localContentPlugin()]);
     const response = await send(mcpRequest(url, { method: 'tools/list' }), {
