@@ -17,6 +17,7 @@ import React, { useEffect, useState } from 'react';
 import { TinaAdminApi } from '../admin/api';
 import {
   Client,
+  isSessionCheckUnavailable,
   LocalSearchClient,
   TinaCloudAuthProvider,
   TinaCMSSearchClient,
@@ -26,7 +27,7 @@ import { BranchSwitchedEvent } from '../lib/posthog/posthog';
 import { captureEvent } from '../lib/posthog/posthogProvider';
 import { CreateClientProps, createClient } from '../utils';
 import { ModalBuilder } from './AuthModal';
-import { AuthenticationCancelledError } from './authenticate';
+import { AUTH_REDIRECTING, AuthenticationCancelledError } from './authenticate';
 import loginLlama from './tina-login.png';
 import {
   type AuthRedirectParams,
@@ -37,6 +38,24 @@ type ModalNames = null | 'authenticate' | 'error';
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+const REDIRECT_TIMEOUT_MS = 15_000;
+
+// Resolves on a bfcache restore (Back), or by timeout because a stopped navigation fires no event.
+function redirectAbandoned() {
+  return new Promise<void>((resolve) => {
+    const settle = () => {
+      clearTimeout(timer);
+      window.removeEventListener('pageshow', onPageShow);
+      resolve();
+    };
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) settle();
+    };
+    const timer = setTimeout(settle, REDIRECT_TIMEOUT_MS);
+    window.addEventListener('pageshow', onPageShow);
+  });
 }
 
 export interface TinaCloudMediaStoreClass {
@@ -56,6 +75,15 @@ export interface TinaCloudAuthWallProps {
 
 const SESSION_EXPIRED_MESSAGE =
   'Your session has ended. Please sign in again to continue editing.';
+
+const sessionCheckError = (e: unknown) =>
+  isSessionCheckUnavailable(e)
+    ? {
+        title: 'Connection Error:',
+        message: 'TinaCloud could not check your session. Please try again.',
+        retryable: true,
+      }
+    : { title: 'Unexpected Error:', message: `${e}` };
 
 const AuthWallInner = ({
   children,
@@ -82,8 +110,9 @@ const AuthWallInner = ({
 
   const [activeModal, setActiveModal] = useState<ModalNames>(null);
   const [errorMessage, setErrorMessage] = useState<
-    { title: string; message: string } | undefined
+    { title: string; message: string; retryable?: boolean } | undefined
   >();
+  const [sessionCheck, setSessionCheck] = useState(0);
   const [showChildren, setShowChildren] = useState<boolean>(false);
   const [authProps, setAuthProps] = useState<{
     username: string;
@@ -125,6 +154,10 @@ const AuthWallInner = ({
               if (!mounted) return;
               if (isAuthorized) {
                 const user = await client.authProvider.getUser();
+                if (!user) {
+                  setActiveModal('authenticate');
+                  return;
+                }
                 client.user = user;
                 if (user.passwordChangeRequired) {
                   window.location.hash = '#/screens/change_password';
@@ -142,7 +175,7 @@ const AuthWallInner = ({
             .catch((e) => {
               if (!mounted) return;
               console.error(e);
-              setErrorMessage({ title: 'Unexpected Error:', message: `${e}` });
+              setErrorMessage(sessionCheckError(e));
               setActiveModal('error');
             });
         } else {
@@ -155,19 +188,46 @@ const AuthWallInner = ({
       .catch((e) => {
         if (!mounted) return;
         console.error(e);
-        setErrorMessage({ title: 'Unexpected Error:', message: `${e}` });
+        setErrorMessage(sessionCheckError(e));
         setActiveModal('error');
       });
     return () => {
       mounted = false;
     };
-  }, [authenticated]);
+  }, [authenticated, sessionCheck]);
 
   const onAuthenticated = async () => {
     setAuthenticated(true);
     setSessionExpired(false);
     setActiveModal(null);
     cms.events.dispatch({ type: 'cms:login' });
+  };
+
+  const signInAgain = async () => {
+    try {
+      setActiveModal(null);
+      setErrorMessage(undefined);
+      const { authProvider } = client;
+      await authProvider.logout();
+      if (typeof client?.onLogout === 'function') {
+        await client.onLogout();
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+      window.location.href = new URL(window.location.href).pathname;
+    } catch (e) {
+      console.error(e);
+      setActiveModal('error');
+      setErrorMessage({
+        title: 'Unexpected Error:',
+        message: `${e}`,
+      });
+    }
+  };
+
+  const retrySessionCheck = async () => {
+    setActiveModal(null);
+    setErrorMessage(undefined);
+    setSessionCheck((n) => n + 1);
   };
 
   const otherModalActions = getModalActions
@@ -186,6 +246,10 @@ const AuthWallInner = ({
       const token = await client.authProvider.authenticate(
         loginScreenProps || authProps
       );
+      if (token === AUTH_REDIRECTING) {
+        await redirectAbandoned();
+        return;
+      }
       if (typeof client?.onLogin === 'function') {
         await client?.onLogin({ token });
       }
@@ -322,33 +386,22 @@ const AuthWallInner = ({
           message={errorMessage.title}
           error={errorMessage.message}
           close={close}
-          actions={[
-            ...otherModalActions,
-            {
-              name: 'Retry',
-              action: async () => {
-                try {
-                  setActiveModal(null);
-                  setErrorMessage(undefined);
-                  const { authProvider } = client;
-                  await authProvider.logout();
-                  if (typeof client?.onLogout === 'function') {
-                    await client.onLogout();
-                    await new Promise((resolve) => setTimeout(resolve, 500));
-                  }
-                  window.location.href = new URL(window.location.href).pathname;
-                } catch (e) {
-                  console.error(e);
-                  setActiveModal('error');
-                  setErrorMessage({
-                    title: 'Unexpected Error:',
-                    message: `${e}`,
-                  });
-                }
-              },
-              primary: true,
-            },
-          ]}
+          actions={
+            errorMessage.retryable
+              ? [
+                  ...otherModalActions,
+                  {
+                    name: 'Sign in again',
+                    action: signInAgain,
+                    primary: false,
+                  },
+                  { name: 'Retry', action: retrySessionCheck, primary: true },
+                ]
+              : [
+                  ...otherModalActions,
+                  { name: 'Retry', action: signInAgain, primary: true },
+                ]
+          }
         />
       )}
       {showChildren
@@ -485,8 +538,18 @@ export const TinaCloudProvider = (
     code: urlParams.get('code'),
     state: urlParams.get('state'),
     error: urlParams.get('error'),
+    onLogin: async (token) => {
+      if (typeof client.onLogin === 'function') {
+        await client.onLogin({ token });
+      }
+    },
   };
-  const authRedirect = useTinaAuthRedirect(authRedirectParams, isTinaCloudAuth);
+  const authRedirect = useTinaAuthRedirect(
+    authRedirectParams,
+    isTinaCloudAuth,
+    client.authProvider instanceof TinaCloudAuthProvider &&
+      client.authProvider.bindsTokens
+  );
   const isAuthRedirect = authRedirect.status === 'pending';
   const authRedirectError =
     authRedirect.status === 'failed' ? authRedirect.message : undefined;

@@ -10,8 +10,8 @@ export interface SaveFailureWords {
   text: string;
   /** A local disk failure offers Retry and Dismiss, and has no close button. */
   disk: boolean;
-  /** The toast's main action. */
-  action: string;
+  /** The toast's main action. A failure that a retry cannot fix has none. */
+  action?: string;
   /** False when saving again cannot succeed until the editor changes something. */
   retry: boolean;
 }
@@ -32,7 +32,9 @@ const failure = (
 });
 
 // The words the editor reads, from a fixed set keyed by the reason. Text the
-// server or a provider wrote never reaches the screen; the caller logs it.
+// server or a provider wrote never reaches the screen; the caller logs it. The
+// one exception is a hook's `reject(message)`, which is written for the editor
+// (ADR-028 §5).
 export function saveFailureWords(
   cause: unknown,
   defaultBranch?: string
@@ -111,7 +113,12 @@ export function saveFailureWords(
           'Your copy is kept. Discard it, then duplicate again with another name.'
         );
       case 'hook-rejected':
-        return failure('A save hook rejected this save.');
+        return {
+          title: `Couldn't save. ${cause.message}`,
+          text: 'Your edits are kept.',
+          disk: false,
+          retry: false,
+        };
       case 'conflict':
         return failure('Someone else saved this document first.');
       default:
