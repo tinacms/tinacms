@@ -144,7 +144,7 @@ a "New" badge. The badge stays until you leave the folder, change the branch
 or reload the page. A search hides a New file that does not match.
 
 While a save runs, Upload is off, and the pane says "Saving. You can upload
-once it finishes." The pane refuses a drop with the same words. Files that
+when it finishes." The pane refuses a drop with the same words. Files that
 already upload continue. Files that wait start when the save ends.
 
 On a protected branch, Upload is off, and the pane says "main is protected.

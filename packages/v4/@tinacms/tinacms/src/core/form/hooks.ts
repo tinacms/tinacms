@@ -207,24 +207,31 @@ export const runBeforeSave = async <Scope>(
   return current;
 };
 
-export const runAfterSave = async <Scope>(
-  hooks: readonly SaveHooks<Scope>[],
+/**
+ * Runs every `afterSave` hook and reports the ones that threw, with their
+ * causes in the same order. A hook that threw does not stop the next one.
+ * A hook starts only while `proceed` returns true; the rest are `unstarted`.
+ */
+export const runAfterSaveHooks = async <Scope, Hooks extends SaveHooks<Scope>>(
+  hooks: readonly Hooks[],
   document: TinaDocument,
-  scope: Scope
-): Promise<void> => {
-  const failures: unknown[] = [];
-  for (const hook of hooks) {
+  scope: Scope,
+  proceed: () => boolean = () => true
+): Promise<{ failed: Hooks[]; causes: unknown[]; unstarted: Hooks[] }> => {
+  const failed: Hooks[] = [];
+  const causes: unknown[] = [];
+  for (const [index, hook] of hooks.entries()) {
+    if (!proceed()) {
+      return { failed, causes, unstarted: hooks.slice(index) };
+    }
     try {
       await hook.afterSave?.(document, scope);
     } catch (cause) {
-      failures.push(cause);
+      failed.push(hook);
+      causes.push(cause);
     }
   }
-  if (failures.length === 0) return;
-  for (const cause of failures.slice(1)) {
-    console.error('[tinacms] afterSave hook failed:', cause);
-  }
-  throw failures[0];
+  return { failed, causes, unstarted: [] };
 };
 
 export const runOnChange = (

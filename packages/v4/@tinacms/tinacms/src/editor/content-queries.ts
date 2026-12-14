@@ -1,4 +1,5 @@
 import {
+  hashKey,
   skipToken,
   useMutation,
   useQueries,
@@ -21,10 +22,16 @@ import {
 import { invariant } from '../core/invariant';
 import { fieldsOf, scalarItemOf } from '../core/schema/children';
 import type { FieldSchema, TinaDocument } from '../core/schema/types';
+import { takeScopeTicket, useFormStore } from '../form/form-store';
 import { RpcError } from '../rpc/proxy';
 import { type SavedDocument, TinaRuntimeContext } from './context';
 import { isMissingRouteError } from './rpc-errors';
-import { useContentSlice, useRpcClient, useTinaStore } from './hooks';
+import {
+  useContentSlice,
+  useOptionalContentSlice,
+  useRpcClient,
+  useTinaStore,
+} from './hooks';
 
 // The branch is the last element, so `all()` still prefixes every key. A key
 // built without a branch names the default branch.
@@ -260,12 +267,16 @@ export const useSaveDocument = (): DocumentSave => {
       }
       return content.update(input.collection, input.path, input.value);
     },
-    onMutate: () => currentBranchOf(runtime.store.getState()),
+    onMutate: () => ({
+      branch: currentBranchOf(runtime.store.getState()),
+      ticket: takeScopeTicket(),
+    }),
     onSuccess: (
       { document, hookWarnings, ...summary },
       { collection },
-      branch
+      { branch, ticket }
     ) => {
+      if (ticket.user !== useFormStore.getState().userEpoch) return;
       queryClient.setQueryData<DocumentSummary[]>(
         contentKeys.list(collection, branch),
         (cached) => (cached ? upsertByPath(cached, summary) : undefined)
@@ -288,4 +299,68 @@ export const useSaveDocument = (): DocumentSave => {
 export const useInvalidateContent = (): (() => Promise<void>) => {
   const queryClient = useQueryClient();
   return () => queryClient.invalidateQueries({ queryKey: contentKeys.all() });
+};
+
+/**
+ * Reads a document from the provider again, past the cache, on the current
+ * branch. A fresh entry goes into the cache, so an open document shows it. A
+ * failed read leaves the cache as it was, so the open document stays on screen.
+ * A read that `stale` says is no longer wanted writes nothing and resolves null.
+ */
+export const useRereadDocument = (): ((
+  collection: string,
+  path: string,
+  stale?: () => boolean
+) => Promise<DocumentEntry | null>) => {
+  const runtime = use(TinaRuntimeContext);
+  const content = useOptionalContentSlice();
+  const queryClient = useQueryClient();
+  return async (collection, path, stale = () => false) => {
+    invariant(
+      runtime && content,
+      'reread-document-outside-provider',
+      'useRereadDocument must be used within a TinaProvider with content'
+    );
+    const branch = currentBranchOf(runtime.store.getState());
+    const queryKey = contentKeys.document(collection, path, branch);
+    // A read already running would land after this one. It is left to end, not
+    // cancelled, because other callers (the preview) wait on it too. It is
+    // waited for unless it has paused for the network by then. Any other read
+    // that lands before this one ends is newer, and stays.
+    const cache = queryClient.getQueryCache();
+    const running = cache.find({ queryKey, exact: true });
+    const older =
+      running?.state.fetchStatus === 'fetching' ? running : undefined;
+    let olderLanded = false;
+    older?.promise.then(
+      () => {
+        olderLanded = true;
+      },
+      () => {}
+    );
+    let landed = 0;
+    const stop = cache.subscribe((event) => {
+      if (
+        event.type === 'updated' &&
+        event.action.type === 'success' &&
+        event.query.queryHash === hashKey(queryKey)
+      ) {
+        landed += 1;
+      }
+    });
+    try {
+      const entry = await content.get(collection, path);
+      if (older && older.state.fetchStatus === 'fetching') {
+        await older.promise.catch(() => {});
+      }
+      if (stale()) return null;
+      if (landed > (olderLanded ? 1 : 0)) {
+        return queryClient.getQueryData<DocumentEntry | null>(queryKey) ?? null;
+      }
+      queryClient.setQueryData(queryKey, entry);
+      return entry;
+    } finally {
+      stop();
+    }
+  };
 };

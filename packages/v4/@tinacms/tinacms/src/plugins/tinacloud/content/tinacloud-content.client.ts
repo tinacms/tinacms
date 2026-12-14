@@ -29,6 +29,8 @@ export const createTinaCloudContentSlice =
     const content = {
       branches: {
         list: () => client.listBranches(),
+        create: ({ name, from }: { name: string; from: string }) =>
+          client.createBranch({ name, from }),
         defaultBranch: async () => (await client.getProject()).defaultBranch,
       },
       get: (collection, path) => readDocument(client, branch, collection, path),
@@ -51,7 +53,12 @@ export const createTinaCloudContentSlice =
             path,
             value
           );
-          return { path: document._sys.path, document: document._values };
+          const title = titleOf(document._values);
+          return {
+            path: document._sys.path,
+            ...(title === undefined ? {} : { title }),
+            document: document._values,
+          };
         } catch (cause) {
           throw toContentError(cause);
         }

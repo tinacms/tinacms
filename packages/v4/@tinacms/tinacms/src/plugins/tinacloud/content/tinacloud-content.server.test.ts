@@ -101,6 +101,27 @@ describe('tinaCloud() content/update on the site server', () => {
     });
   });
 
+  it('passes a conflict of the TinaCloud write through as 409 with the fixed message', async () => {
+    stubTinaCloud(() =>
+      Response.json({
+        errors: [
+          {
+            message: 'tinacloud says: row 7 changed',
+            extensions: { code: 'CONFLICT' },
+          },
+        ],
+      })
+    );
+    const response = await handler(saveRequest({ title: 'hi' }));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      error: {
+        code: 'conflict',
+        message: 'Someone else saved this document first.',
+      },
+    });
+  });
+
   it('hands the hook the default branch when the save names none', async () => {
     stubTinaCloud();
     const seen = vi.fn();

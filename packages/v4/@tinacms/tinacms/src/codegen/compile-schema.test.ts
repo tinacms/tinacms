@@ -12,6 +12,7 @@ import {
 } from '../plugins/search/search.plugin';
 import type { SearchFields } from '../core/search/index-contract';
 import type { CollectionSchema, FieldSchema } from '../core/schema/types';
+import { HELP_URL_PATTERN } from '../core/schema/types';
 import { tinaCloud } from '../plugins/tinacloud/tinacloud.plugin';
 import { LOCK_VERSION, checkLock, compileSchema } from './compile-schema';
 
@@ -578,6 +579,135 @@ describe('compileSchema collection actions', () => {
     expect(() => compileSchema(configFor({ hidden: 1 }))).toThrow(
       /^schema-collection-hidden-not-boolean: Collection "post" sets "hidden" to 1\./
     );
+  });
+});
+
+describe('compileSchema collection help', () => {
+  const configFor = (extra: object) =>
+    asResolvedConfig({
+      plugins: [fieldPlugin('string', 1)],
+      schema: {
+        collections: [
+          {
+            name: 'post',
+            path: 'content/posts',
+            format: 'md',
+            fields: [{ name: 'title', type: 'string' }],
+            ...extra,
+          },
+        ],
+      },
+    });
+
+  it('carries help into the lock exactly as written, and adds no key when it is unset', () => {
+    const help = {
+      url: 'https://wiki.example.com/posts',
+      label: 'How to write posts',
+    };
+    expect(
+      compileSchema(configFor({ help })).schema.collections[0]
+    ).toMatchObject({ help });
+    expect(
+      compileSchema(configFor({ help: { url: 'HTTPS://WIKI.EXAMPLE.COM' } }))
+        .schema.collections[0]
+    ).toMatchObject({ help: { url: 'HTTPS://WIKI.EXAMPLE.COM' } });
+    expect(
+      compileSchema(configFor({})).schema.collections[0]
+    ).not.toHaveProperty('help');
+  });
+
+  it('refuses every invalid help, naming the collection and the value', () => {
+    const cases: [unknown, RegExp][] = [
+      [
+        'https://wiki.example.com',
+        /sets "help" to "https:\/\/wiki\.example\.com"\. "help" takes \{ url, label\? \}/,
+      ],
+      [{ label: 'Docs' }, /sets "url" to undefined inside "help"/],
+      [{ url: 1 }, /sets "url" to 1 inside "help"/],
+      [{ url: '' }, /sets "url" to "" inside "help"/],
+      [{ url: '   ' }, /sets "url" to "   " inside "help"/],
+      [
+        { url: 'example.com/docs' },
+        /sets "url" to "example\.com\/docs" inside "help"\. A url is a non-empty string that starts with "https:\/\/" or "http:\/\/"/,
+      ],
+      [
+        { url: 'javascript:alert(1)' },
+        /sets "url" to "javascript:alert\(1\)" inside "help"/,
+      ],
+      [{ url: 'https://' }, /sets "url" to "https:\/\/" inside "help"/],
+      [{ url: 'http://' }, /sets "url" to "http:\/\/" inside "help"/],
+      [
+        { url: 'https://wiki.example.com', label: 1 },
+        /sets "label" to 1 inside "help"/,
+      ],
+      [
+        { url: 'https://wiki.example.com', labl: 'Docs' },
+        /sets "labl" inside "help", which v4 does not have/,
+      ],
+    ];
+    for (const [help, message] of cases) {
+      expect(() => compileSchema(configFor({ help }))).toThrow(message);
+    }
+  });
+
+  it('accepts exactly the urls the shared HELP_URL_PATTERN accepts', () => {
+    const urls: unknown[] = [
+      'https://wiki.example.com',
+      'http://wiki.example.com',
+      'HTTPS://wiki.example.com',
+      'wiki.example.com',
+      'javascript:alert(1)',
+      'https://',
+      '',
+      '   ',
+      42,
+      null,
+    ];
+    for (const url of urls) {
+      const config = configFor({ help: { url, label: 'Docs' } });
+      if (typeof url === 'string' && HELP_URL_PATTERN.test(url)) {
+        expect(() => compileSchema(config)).not.toThrow();
+      } else {
+        expect(() => compileSchema(config)).toThrow(
+          'schema-collection-help-url'
+        );
+      }
+    }
+  });
+
+  it('refuses a ui key on the collection, pointing at the top level', () => {
+    expect(() =>
+      compileSchema(
+        configFor({ ui: { help: { url: 'https://wiki.example.com' } } })
+      )
+    ).toThrow(
+      /Collection "post" sets "ui", which v4 does not have\. Put collection options such as description, hidden and help at the top level/
+    );
+  });
+
+  it('treats a ui key set to undefined as unset, like help and hidden', () => {
+    expect(() => compileSchema(configFor({ ui: undefined }))).not.toThrow();
+  });
+
+  it('checks a lock compiled without ui against a config carrying ui: undefined as current', () => {
+    expect(
+      checkLock(compileSchema(configFor({})), configFor({ ui: undefined }))
+        .status
+    ).toBe('current');
+  });
+
+  it('reports a lock that lacks help as stale once a collection gains help', () => {
+    const withHelp = configFor({ help: { url: 'https://wiki.example.com' } });
+    expect(checkLock(compileSchema(configFor({})), withHelp).status).toBe(
+      'stale'
+    );
+    expect(checkLock(compileSchema(withHelp), withHelp)).toEqual({
+      status: 'current',
+    });
+    const without = configFor({});
+    expect(checkLock(compileSchema(without), without)).toEqual({
+      status: 'current',
+    });
   });
 });
 
