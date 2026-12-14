@@ -1,3 +1,4 @@
+import { TokenObject } from '@tinacms/schema-tools';
 import { useEffect, useRef, useState } from 'react';
 import { AUTH_TOKEN_KEY, PKCE_STORAGE_KEY } from './authenticate';
 import {
@@ -17,6 +18,7 @@ export interface AuthRedirectParams {
   code: string | null;
   state: string | null;
   error: string | null;
+  onLogin?: (token: TokenObject) => Promise<void>;
 }
 
 export type AuthRedirectStatus =
@@ -39,7 +41,17 @@ class TokenExchangeError extends Error {
   }
 }
 
+class OnLoginError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause));
+    this.name = 'OnLoginError';
+  }
+}
+
 const failureMessage = (err: unknown): string => {
+  if (err instanceof OnLoginError) {
+    return err.message || LOGIN_FAILED_MESSAGE;
+  }
   if (err instanceof TokenExchangeError && err.status === 403) {
     return NO_PROJECT_ACCESS_MESSAGE;
   }
@@ -58,7 +70,7 @@ export const useTinaAuthRedirect = (
   enabled = true,
   bindTokens = false
 ): AuthRedirectStatus => {
-  const { code, state, error } = params;
+  const { code, state, error, onLogin } = params;
   const [result, setResult] = useState<AuthRedirectStatus>(() =>
     enabled && (error || (code && state))
       ? { status: 'pending' }
@@ -221,13 +233,23 @@ export const useTinaAuthRedirect = (
             throw e;
           }
         };
+
+        localStorage.removeItem(PKCE_STORAGE_KEY);
+        window.history.replaceState({}, '', window.location.pathname);
+        // the session is stored only after onLogin, so a reload while it is
+        // pending lands back on the login screen
+        try {
+          await onLogin?.({
+            access_token: data.access_token,
+            refresh_token: data.refresh_token,
+          });
+        } catch (e) {
+          throw new OnLoginError(e);
+        }
         await withSessionLock(client_id, store, store);
         if (!bound && keyPair) {
           void discardSigningKey(client_id);
         }
-
-        localStorage.removeItem(PKCE_STORAGE_KEY);
-        window.history.replaceState({}, '', window.location.pathname);
         window.location.reload();
       })
       .catch((err) => {
