@@ -61,7 +61,7 @@ import {
   createMdxBlockPlugin,
   createMdxInlinePlugin,
 } from './create-mdx-plugins';
-import { TextColorPlugin } from './text-color-plugin';
+import { COLOR_MARK_KEYS, TextColorPlugin } from './text-color-plugin';
 import { TableCellSingleBlockPlugin } from './table-cell-single-block-plugin';
 import { FloatingToolbarPlugin } from './ui/floating-toolbar-plugin';
 
@@ -102,9 +102,6 @@ export const viewPlugins: any[] = [
 const CorrectNodeBehaviorPlugin = createSlatePlugin({
   key: 'WITH_CORRECT_NODE_BEHAVIOR',
 });
-
-/** Leaf props cleared when Enter starts a new block from a coloured run. */
-const COLOR_MARK_KEYS = ['highlight', 'highlightColor', 'textColor'];
 
 /**
  * Plain Enter at the end of highlighted or coloured text starts the new

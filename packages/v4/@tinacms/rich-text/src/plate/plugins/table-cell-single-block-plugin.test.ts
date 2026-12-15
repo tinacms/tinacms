@@ -169,6 +169,25 @@ describe('a table cell never holds more than the one block the serializer writes
     ]);
   });
 
+  it('Enter after coloured text starts the next line without the colour', () => {
+    const colours = { textColor: '#CC4141', highlight: true };
+    const editor = editorInCell({
+      leaves: [{ text: 'Price', bold: true, ...colours }],
+    });
+    editor.tf.insertBreak();
+    editor.tf.insertText('X');
+
+    expect(cellBlocks(editor)).toEqual([
+      expect.objectContaining({
+        children: [
+          { text: 'Price', bold: true, ...colours },
+          { text: '\n' },
+          { text: 'X', bold: true },
+        ],
+      }),
+    ]);
+  });
+
   it('Enter with a selection across two cells clears them in place', () => {
     const editor = editorInCell({ offset: 2 });
     editor.tf.select({

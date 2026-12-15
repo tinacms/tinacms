@@ -11,11 +11,14 @@ import {
   BaseTableCellPlugin,
 } from '@udecode/plate-table';
 import { createPlatePlugin } from '@udecode/plate/react';
+import { COLOR_MARK_KEYS } from './text-color-plugin';
 
 export const CELL_TYPES: readonly string[] = [
   BaseTableCellPlugin.key,
   BaseTableCellHeaderPlugin.key,
 ];
+
+const MARKS_ENDED_BY_ENTER = [BaseCodePlugin.key, ...COLOR_MARK_KEYS];
 
 const marksOf = ({ text: _text, type: _type, id: _id, ...marks }: TText) =>
   marks;
@@ -72,8 +75,8 @@ export const TableCellSingleBlockPlugin = createPlatePlugin({
             editor.tf.select({ path: after, offset: 0 });
             if (hasMarks(following, marks)) return;
           }
-          const { [BaseCodePlugin.key]: _code, ...marksToKeep } = marks;
-          editor.marks = marksToKeep;
+          for (const key of MARKS_ENDED_BY_ENTER) delete marks[key];
+          editor.marks = marks;
         },
 
         insertSoftBreak() {
