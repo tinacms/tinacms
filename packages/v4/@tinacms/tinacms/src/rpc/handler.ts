@@ -571,7 +571,7 @@ const wrapContentSave = (
     const schema = saveConfig.collections?.find(
       ({ name }) => name === collection
     );
-    if (schema?.allowedActions?.canCreate === false) {
+    if (!schema || schema.allowedActions?.canCreate === false) {
       throw new ProviderRefusalError(
         'forbidden',
         `Collection "${collection}" does not allow new documents.`
@@ -587,17 +587,14 @@ const wrapContentSave = (
       }
       continue;
     }
-    if (!update) continue;
-    if (typeof update !== 'function') {
-      const { update: _notAnOp, ...routableOps } = segment.ops;
-      segmentsByNamespace.set(namespace, { ...segment, ops: routableOps });
-      continue;
-    }
+    const { update: _update, create: _create, ...routableOps } = segment.ops;
     segmentsByNamespace.set(namespace, {
       ...segment,
       ops: {
-        ...segment.ops,
-        update: savingOp(update, CONTENT_SAVE_PERMISSION),
+        ...routableOps,
+        ...(typeof update === 'function'
+          ? { update: savingOp(update, CONTENT_SAVE_PERMISSION) }
+          : {}),
         ...(typeof create === 'function'
           ? {
               create: savingOp(
