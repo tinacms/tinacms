@@ -7,6 +7,7 @@ import {
   type FieldRegistry,
   resolveFieldPlugins,
 } from '../../../core/field/registry';
+import { isAbsentObject } from '../../../core/form/absent';
 import { digestDocument, ingestDocument } from '../../../core/form/ingest';
 import type {
   CollectionSchema,
@@ -156,7 +157,11 @@ describe('ObjectField rendering', () => {
     ).toBeInTheDocument();
     expect(valueOf('seo')).toBe('Home');
     await userEvent.click(screen.getByRole('button', { name: 'Clear' }));
-    expect(valueOf('seo')).toBeNull();
+    expect(isAbsentObject(valueOf('seo'))).toBe(true);
+    const registry = await resolveRegistry();
+    expect(
+      digestDocument({ seo: valueOf('seo') }, [seoNode], { registry })
+    ).toEqual({});
     expect(await screen.findByLabelText(/^Title\b/)).toBeInTheDocument();
   });
 
@@ -260,26 +265,23 @@ describe('ObjectField ingest and digest', () => {
     const registry = await resolveRegistry();
     const stored = { seo: { title: 'Home', views: 10 } };
     const ingested = ingestDocument(stored, collection.fields, { registry });
-    expect(ingested).toEqual({
-      seo: { title: 'Home', views: '10' },
-      meta: null,
-      blocks: null,
-      layout: null,
-    });
+    expect(ingested.seo).toEqual({ title: 'Home', views: '10' });
+    expect(isAbsentObject(ingested.meta)).toBe(true);
+    expect(ingested.blocks).toBeNull();
+    expect(isAbsentObject(ingested.layout)).toBe(true);
     expect(digestDocument(ingested, collection.fields, { registry })).toEqual(
       stored
     );
   });
 
-  it('holds an absent object as null and digests it as absent', async () => {
+  it('holds an absent object as an absent skeleton and digests it as absent', async () => {
     const registry = await resolveRegistry();
     const ingested = ingestDocument({}, collection.fields, { registry });
-    expect(ingested).toEqual({
-      seo: null,
-      meta: null,
-      blocks: null,
-      layout: null,
-    });
+    expect(isAbsentObject(ingested.seo)).toBe(true);
+    expect(isAbsentObject(ingested.meta)).toBe(true);
+    expect(isAbsentObject((ingested.meta as TinaDocument).social)).toBe(true);
+    expect(ingested.blocks).toBeNull();
+    expect(isAbsentObject(ingested.layout)).toBe(true);
     expect(digestDocument(ingested, collection.fields, { registry })).toEqual(
       {}
     );
@@ -287,14 +289,31 @@ describe('ObjectField ingest and digest', () => {
 
   it('reads null as an empty object', async () => {
     const registry = await resolveRegistry();
-    expect(
-      ingestDocument({ meta: null }, collection.fields, { registry })
-    ).toEqual({
-      seo: null,
-      meta: { social: null },
-      blocks: null,
-      layout: null,
+    const ingested = ingestDocument({ meta: null }, collection.fields, {
+      registry,
     });
+    expect(isAbsentObject(ingested.seo)).toBe(true);
+    expect(isAbsentObject(ingested.meta)).toBe(false);
+    expect(isAbsentObject((ingested.meta as TinaDocument).social)).toBe(true);
+    expect(ingested.blocks).toBeNull();
+    expect(isAbsentObject(ingested.layout)).toBe(true);
+    expect(digestDocument(ingested, collection.fields, { registry })).toEqual({
+      meta: {},
+    });
+  });
+
+  it('falls back to defaultValue ?? null for field descriptors without absentValue', () => {
+    const customRegistry = new Map([
+      ['withDefault', { Component: () => null, defaultValue: 'fallback' }],
+      ['withoutDefault', { Component: () => null }],
+    ]) as FieldRegistry;
+    const customFields: FieldSchema[] = [
+      { name: 'a', type: 'withDefault' },
+      { name: 'b', type: 'withoutDefault' },
+    ];
+    expect(
+      ingestDocument({}, customFields, { registry: customRegistry })
+    ).toEqual({ a: 'fallback', b: null });
   });
 
   it('keeps stored content that is not an object unchanged', async () => {
@@ -316,12 +335,10 @@ describe('ObjectField composed with array', () => {
     const registry = await resolveRegistry();
     const stored = { blocks: [{ hero: { height: 10 } }] };
     const ingested = ingestDocument(stored, collection.fields, { registry });
-    expect(ingested).toEqual({
-      seo: null,
-      meta: null,
-      blocks: [{ hero: { height: '10' } }],
-      layout: null,
-    });
+    expect(ingested.blocks).toEqual([{ hero: { height: '10' } }]);
+    expect(isAbsentObject(ingested.seo)).toBe(true);
+    expect(isAbsentObject(ingested.meta)).toBe(true);
+    expect(isAbsentObject(ingested.layout)).toBe(true);
     expect(digestDocument(ingested, collection.fields, { registry })).toEqual(
       stored
     );
@@ -333,12 +350,10 @@ describe('ObjectField composed with array', () => {
       layout: { rows: [{ label: 'top' }, { label: 'bottom' }] },
     };
     const ingested = ingestDocument(stored, collection.fields, { registry });
-    expect(ingested).toEqual({
-      seo: null,
-      meta: null,
-      blocks: null,
-      ...stored,
-    });
+    expect(ingested.layout).toEqual(stored.layout);
+    expect(isAbsentObject(ingested.seo)).toBe(true);
+    expect(isAbsentObject(ingested.meta)).toBe(true);
+    expect(ingested.blocks).toBeNull();
     expect(digestDocument(ingested, collection.fields, { registry })).toEqual(
       stored
     );

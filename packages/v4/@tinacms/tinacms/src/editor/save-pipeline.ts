@@ -2,11 +2,20 @@ import type { FieldAddress } from '../core/field/address';
 import { toFieldAddress } from '../core/field/address';
 import type { ValidatorRegistry } from '../core/field/contract';
 import type { FieldRegistry } from '../core/field/registry';
+import {
+  normalizeSubmittedForAdoption,
+  withoutStoredSentinels,
+  writesBetween,
+} from '../core/form/absent';
 import { runAfterSaveHooks, runBeforeSave } from '../core/form/hooks';
 import type { FormHooks } from '../core/form/hooks';
 import { digestDocument, ingestDocument } from '../core/form/ingest';
 import { ContentError } from '../core/content/contract';
-import type { CollectionSchema, TinaDocument } from '../core/schema/types';
+import type {
+  CollectionSchema,
+  FieldSchema,
+  TinaDocument,
+} from '../core/schema/types';
 import {
   type FieldErrors,
   type FormId,
@@ -77,6 +86,8 @@ const adoptSavedValues = (
   submitted: FormValues,
   mirrored: FormValues,
   saved: FormValues,
+  fields: FieldSchema[],
+  registry: FieldRegistry,
   setValue: (address: FieldAddress, value: unknown) => void
 ): (Adopted & { rewritten: boolean }) | null => {
   const store = useFormStore.getState();
@@ -90,16 +101,48 @@ const adoptSavedValues = (
           !open.equal(address, open.values[address], mirrored[address])
       )
   );
+  const fieldByName = new Map(fields.map((field) => [field.name, field]));
+  const stored: FormValues = {};
+  // An object the save stored is no longer absent. Only the changed paths are
+  // written: a whole-list write re-keys its items and closes every open card.
+  const writePaths = (
+    address: FieldAddress,
+    current: unknown,
+    next: unknown
+  ) => {
+    for (const write of writesBetween(address, current, next)) {
+      setValue(write.address, write.value);
+    }
+  };
   let rewritten = false;
   for (const address of Object.keys(saved).map(toFieldAddress)) {
-    if (typed.has(address)) continue;
+    if (typed.has(address)) {
+      const current = open.values[address];
+      const kept = withoutStoredSentinels(current, saved[address]);
+      if (kept !== current) {
+        writePaths(address, current, kept);
+        stored[address] = kept;
+      }
+      continue;
+    }
     store.setFieldValue(formId, address, saved[address]);
-    if (!open.equal(address, submitted[address], saved[address])) {
+    const sent = normalizeSubmittedForAdoption(
+      submitted[address],
+      saved[address],
+      fieldByName.get(address),
+      registry
+    );
+    if (!open.equal(address, sent, saved[address])) {
       setValue(address, saved[address]);
       rewritten = true;
+      continue;
+    }
+    if (sent !== submitted[address]) {
+      writePaths(address, submitted[address], sent);
+      stored[address] = saved[address];
     }
   }
-  store.markSaved(formId, saved);
+  store.markSaved(formId, saved, stored);
   return {
     typed: typed.size > 0,
     values: useFormStore.getState().forms[formId]?.values ?? saved,
@@ -521,6 +564,8 @@ export function saveDocument(
           toFormValues(
             ingestDocument(savedDocument, collection.fields, context)
           ),
+          collection.fields,
+          registry,
           (address, value) => bindings()?.setValue(address, value)
         );
       if (adopted) report(adopted);

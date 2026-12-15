@@ -237,3 +237,51 @@ describe('defineConfig schema validation', () => {
     ).toThrow(/collections` must be an array/);
   });
 });
+
+describe('reserved internal field names', () => {
+  const reservedSchema = (name: string) => ({
+    collections: [
+      {
+        name: 'page',
+        label: 'Pages',
+        format: 'mdx' as const,
+        fields: [
+          t.string({ name: 'title', label: 'Title' }),
+          t.object({
+            name: 'seo',
+            fields: [t.string({ name, label: 'Reserved' })],
+          }),
+          t.array({
+            name: 'items',
+            fields: [t.string({ name, label: 'Reserved' })],
+          }),
+          t.richText({
+            name: 'body',
+            templates: [
+              {
+                name: 'Callout',
+                label: 'Callout',
+                key: 'callout',
+                fields: [{ name, type: 'string' }],
+              },
+            ],
+          }),
+        ],
+      },
+    ],
+  });
+
+  it.each(['__tina_absent__', '_template'])(
+    'rejects a field named %s, nested and inside a template',
+    (name) => {
+      expect(() =>
+        defineConfig({
+          plugins: [contentPlugin, mediaPlugin],
+          schema: reservedSchema(name),
+        })
+      ).toThrow(
+        new RegExp(`The field "${name}" in "page" uses a reserved name`)
+      );
+    }
+  );
+});

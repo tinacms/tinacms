@@ -184,7 +184,7 @@ const keepDraft = (path: string) =>
   localStorage.setItem(
     draftKey(toFormId(path)),
     JSON.stringify({
-      version: 2,
+      version: 3,
       values: { title: 'Kept' },
       baseline: { title: path },
     })
@@ -1176,7 +1176,7 @@ describe('Branch panel', () => {
     localStorage.setItem(
       draftKey(toFormId(path), undefined, branch),
       JSON.stringify({
-        version: 2,
+        version: 3,
         values: { title: 'Kept' },
         baseline: { title: path },
       })
@@ -1551,7 +1551,7 @@ describe('Branch panel', () => {
         'feature/news'
       ),
       JSON.stringify({
-        version: 2,
+        version: 3,
         values: { title: 'Kept' },
         baseline: { title: 'content/posts/breaking.mdx' },
       })

@@ -1193,7 +1193,7 @@ describe('a stored draft that is resumed while blocked', () => {
     localStorage.setItem(
       draftKey(toFormId(PATH)),
       JSON.stringify({
-        version: 2,
+        version: 3,
         values: {
           title: 'Mine',
           seo: { metaTitle: 'Meta' },

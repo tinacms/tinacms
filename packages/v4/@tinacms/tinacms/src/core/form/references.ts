@@ -4,6 +4,7 @@ import type {
   FieldSchema,
   TinaDocument,
 } from '../schema/types';
+import { ABSENT_OBJECT_KEY, isAbsentObject } from './absent';
 
 export interface ReferenceTarget {
   collection: string;
@@ -69,6 +70,18 @@ export type ReferenceResolver = (
   target: ReferenceTarget
 ) => TinaDocument | undefined;
 
+const sanitizeResolvedDocument = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(sanitizeResolvedDocument);
+  if (!isDocument(value) || value instanceof Date) return value;
+  const out: TinaDocument = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (key === ABSENT_OBJECT_KEY && entry === true) continue;
+    if (isAbsentObject(entry)) continue;
+    out[key] = sanitizeResolvedDocument(entry);
+  }
+  return out;
+};
+
 // The preview renders the site's own shape, where a reference reads as the
 // document it points at and an unset field is absent. An unresolved target
 // keeps its path, so the site sees the same value it would for a reference that
@@ -79,10 +92,16 @@ export const resolveReferences = (
   collections: CollectionSchema[],
   resolve: ReferenceResolver
 ): TinaDocument => {
+  const resolveTarget = (target: ReferenceTarget): TinaDocument | undefined => {
+    const referenced = resolve(target);
+    return referenced
+      ? (sanitizeResolvedDocument(referenced) as TinaDocument)
+      : undefined;
+  };
   const resolveNested = (nested: NestedValue): unknown => {
     if ('field' in nested) {
       const target = targetOf(nested.field, nested.value, collections);
-      return (target ? resolve(target) : undefined) ?? nested.value;
+      return (target ? resolveTarget(target) : undefined) ?? nested.value;
     }
     return isDocument(nested.value)
       ? walk(nested.value, nested.fields)
@@ -90,15 +109,16 @@ export const resolveReferences = (
   };
   const walk = (document: TinaDocument, nodes: FieldSchema[]): TinaDocument => {
     const resolved: TinaDocument = { ...document };
+    delete resolved[ABSENT_OBJECT_KEY];
     for (const node of nodes) {
       const value = document[node.name];
-      if (value === null) {
+      if (value === null || isAbsentObject(value)) {
         delete resolved[node.name];
         continue;
       }
       const target = targetOf(node, value, collections);
       if (target) {
-        const referenced = resolve(target);
+        const referenced = resolveTarget(target);
         if (referenced) resolved[node.name] = referenced;
         continue;
       }

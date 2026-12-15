@@ -68,7 +68,11 @@ The client segment (`object-field.client.tsx`) takes the `object` key:
 defineClientPlugin({
   field: {
     Component: ObjectField,
-    // No defaultValue — an absent object starts as null and is not saved.
+    // absentValue seeds an absent-object skeleton (subfields set to null)
+    // so nested paths never read as undefined, while untouched absent objects
+    // are omitted on save.
+    absentValue,
+    isEmpty,
     metadata: { layout: 'block', labelable: false },
     schema: objectSchema,
     parse, serialize,       // recurse into nested fields — see below
@@ -85,7 +89,9 @@ defineClientPlugin({
 ## Validation
 
 `objectSchema(node)` checks the value's own shape only — it must be an object.
-`required` adds a floor: the object must hold at least one key.
+`required` adds a floor: the object must hold at least one key. A value that
+is not an object satisfies `required`, whatever it holds, because the object's
+`isEmpty` answers `false` for any non-object value.
 
 | Config | Rule | Message |
 |---|---|---|
@@ -130,7 +136,8 @@ A hand-edited file can hold a value that is not an object, such as
 The schema rejects it with `<label> must be a group of fields`, and
 `validateChildren` checks no nested fields. The component shows the raw value
 read-only (`plugins/fields/uneditable-value.tsx`), with a Clear button that
-sets the field to `null`.
+resets the field to an untouched absent-object skeleton (so nested subfields
+show empty and the key is omitted on save).
 
 ## Display
 
