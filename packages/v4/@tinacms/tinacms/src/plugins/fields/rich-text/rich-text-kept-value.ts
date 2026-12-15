@@ -17,7 +17,7 @@ const STORED_NULL: RichTextValue & { storedNull: true } = Object.freeze({
 });
 
 // The length test stops a save from dropping text that code added to the value.
-const isStoredNull = (value: unknown): boolean =>
+export const isStoredNull = (value: unknown): boolean =>
   isRecord(value) &&
   value.storedNull === true &&
   Array.isArray(value.children) &&

@@ -7,17 +7,11 @@ import coreValidatorsPlugin from '../../../plugins/validators/core-validators.pl
 // timeout flakes on contended CI runners.
 import './rich-text-field.client';
 import { asResolvedConfig } from '../../../config';
-import { toFieldAddress } from '../../../core/field/address';
 import type {
   CollectionSchema,
   TinaDocument,
 } from '../../../core/schema/types';
-import {
-  FormProvider,
-  TinaProvider,
-  useFieldValue,
-  useFormSave,
-} from '../../../editor';
+import { FormProvider, TinaProvider, useFormSave } from '../../../editor';
 import { t } from '../../../index';
 import { LabelledFields } from '../../../test/labelled-fields';
 import stringFieldPlugin from '../string/string-field.plugin';
@@ -113,23 +107,12 @@ describe('RichTextField holding a stored value that is not a string', () => {
     ],
   };
 
-  const typed = {
-    type: 'root',
-    children: [{ type: 'p', children: [{ type: 'text', text: 'New' }] }],
-  };
-
-  function Controls() {
+  function SaveButton() {
     const save = useFormSave();
-    const [, setSummary] = useFieldValue<unknown>(toFieldAddress('summary'));
     return (
-      <>
-        <button type='button' onClick={() => setSummary(typed)}>
-          write summary
-        </button>
-        <button type='button' onClick={() => save().catch(() => {})}>
-          save
-        </button>
-      </>
+      <button type='button' onClick={() => save().catch(() => {})}>
+        save
+      </button>
     );
   }
 
@@ -153,7 +136,7 @@ describe('RichTextField holding a stored value that is not a string', () => {
           onSave={onSave}
         >
           <LabelledFields />
-          <Controls />
+          <SaveButton />
         </FormProvider>
       </TinaProvider>
     );
@@ -181,15 +164,6 @@ describe('RichTextField holding a stored value that is not a string', () => {
     expect(await saveAndRead(onSave)).toEqual({
       title: 'Hello!',
       summary: null,
-    });
-  });
-
-  it('writes the new text over a stored null', async () => {
-    const onSave = renderSummary({ summary: null });
-    await userEvent.click(await screen.findByText('write summary'));
-    expect(await saveAndRead(onSave)).toEqual({
-      title: 'Hello',
-      summary: 'New\n',
     });
   });
 

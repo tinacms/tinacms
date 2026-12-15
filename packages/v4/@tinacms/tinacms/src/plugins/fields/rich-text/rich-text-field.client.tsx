@@ -7,7 +7,7 @@ import {
   richTextSchema,
 } from './rich-text-field.schema';
 import { RichTextField } from './rich-text-field.ui';
-import { keepStored, storedOf } from './rich-text-kept-value';
+import { isStoredNull, keepStored, storedOf } from './rich-text-kept-value';
 
 export default defineClientPlugin({
   field: {
@@ -27,6 +27,8 @@ export default defineClientPlugin({
       if (!isRichTextValue(richText)) return value;
       return codecFor(node, context).serialize(richText, node);
     },
-    isEqual: writesSameSource,
+    isEqual: (a, b, node, context) =>
+      isStoredNull(a) === isStoredNull(b) &&
+      writesSameSource(a, b, node, context),
   },
 });

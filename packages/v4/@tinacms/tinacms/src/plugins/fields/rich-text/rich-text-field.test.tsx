@@ -212,6 +212,20 @@ describe('RichTextField equality', () => {
     expect((await isEqual())(undefined, ast('', registry))).toBe(false);
     expect((await isEqual())(undefined, undefined)).toBe(true);
   });
+
+  it('reads a stored null and an empty text as two states', async () => {
+    const registry = await resolveRegistry();
+    const { body: storedNull } = ingestDocument(
+      { body: null },
+      collection.fields,
+      { registry }
+    );
+    const emptied = ast('', registry);
+    const equal = await isEqual();
+    expect(equal(emptied, storedNull)).toBe(false);
+    expect(equal(storedNull, emptied)).toBe(false);
+    expect(equal(storedNull, structuredClone(storedNull))).toBe(true);
+  });
 });
 
 describe('RichTextField validation', () => {
