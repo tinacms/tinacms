@@ -158,6 +158,7 @@ const vanishingHooks = defineHooksPlugin('test:vanish', [
 ]);
 let vite: ViteDevServer | undefined;
 let server: http.Server | https.Server | undefined;
+let serverCert: https.ServerOptions['cert'];
 
 beforeEach(async () => {
   rootDir = await fs.mkdtemp(path.join(tmpdir(), 'tina-vite-mcp-'));
@@ -187,6 +188,7 @@ afterEach(async () => {
   await new Promise((resolve) => server?.close(resolve));
   await vite?.close();
   server = undefined;
+  serverCert = undefined;
   vite = undefined;
   await fs.rm(rootDir, { recursive: true, force: true });
 });
@@ -222,6 +224,7 @@ const startVite = async (
     ? https.createServer(tls, vite.middlewares)
     : http.createServer(vite.middlewares);
   server = listening;
+  serverCert = tls?.cert;
   await new Promise<void>((resolve) =>
     listening.listen(0, '127.0.0.1', resolve)
   );
@@ -240,7 +243,8 @@ const send = (
       const transport = url.protocol === 'https:' ? https : http;
       const outgoing = transport.request(
         {
-          rejectUnauthorized: false,
+          ca: serverCert,
+          servername: 'localhost',
           host: '127.0.0.1',
           port: url.port,
           path: `${url.pathname}${url.search}`,
@@ -610,6 +614,8 @@ describe('the MCP route on the local Data Layer with an auth plugin', () => {
           '1',
           '-subj',
           '/CN=localhost',
+          '-addext',
+          'subjectAltName=DNS:localhost',
           '-keyout',
           path.join(certDir, 'key.pem'),
           '-out',
