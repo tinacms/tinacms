@@ -28,7 +28,11 @@ import type {
 } from '../core/branch/contract';
 import { AuthError, toUserId } from '../core/auth/contract';
 import { BranchCreateError, currentBranchOf } from '../core/branch/contract';
-import { ContentError, type DocumentEntry } from '../core/content/contract';
+import {
+  ContentError,
+  type DocumentEntry,
+  ProviderRefusalError,
+} from '../core/content/contract';
 import { toFieldAddress } from '../core/field/address';
 import { definePlugin } from '../core/plugin';
 import { CONTENT_STALE_TIME } from '../editor/content-queries';
@@ -2152,6 +2156,19 @@ describe('Save to new branch', () => {
     [
       'clears it once the server refuses',
       new ContentError('write-refused'),
+      false,
+    ],
+    [
+      'clears it once the provider refuses',
+      new ProviderRefusalError('name-taken', 'That name is taken.'),
+      false,
+    ],
+    [
+      'clears it once a ContentError of another package copy refuses',
+      Object.assign(new Error('Refused'), {
+        name: 'ContentError',
+        code: 'write-refused',
+      }),
       false,
     ],
     [

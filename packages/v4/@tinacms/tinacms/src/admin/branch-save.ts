@@ -2,7 +2,7 @@ import { toast } from '@tinacms/ui/components/toast';
 import { takenBy } from '@tinacms/ui/lib/branch-name';
 import { create } from 'zustand';
 import { branchSliceOf } from '../core/branch/contract';
-import { ContentError } from '../core/content/contract';
+import { isProviderRefusalError } from '../core/content/contract';
 import type { TinaDocument } from '../core/schema/types';
 import { resolveFormHooks } from '../core/form/hooks';
 import type { SavedDocument, TinaRuntime } from '../editor/context';
@@ -341,8 +341,12 @@ export function setBranchSaveCollapsed(collapsed: boolean): void {
 
 // A reload rejects the pending request before the page goes, so only an answer from the server ends the marker.
 const serverAnswered = (cause: unknown): boolean => {
-  if (cause instanceof ContentError) return cause.code !== 'network';
-  return false;
+  if (isProviderRefusalError(cause)) return true;
+  if (!(cause instanceof Error)) return false;
+  // By name, as `isConflictFailure` does, for a provider built against another copy of the package.
+  return (
+    cause.name === 'ContentError' && 'code' in cause && cause.code !== 'network'
+  );
 };
 
 async function sendToNewBranch(
