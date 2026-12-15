@@ -626,8 +626,9 @@ const resolvedKeysOf = (
  * Where the field at `address` sits after the form's values changed from
  * `before` to `after`. A child that only a descriptor resolves (a rich-text
  * anchor, ADR-009 §5) can change its key when a save reads the document back;
- * it is followed by its place among its siblings. `undefined` when the field
- * is gone.
+ * it is followed by its place among its siblings, but only while the number of
+ * siblings is unchanged. `undefined` when the field is gone or its place can
+ * no longer be told.
  */
 export const followAddress = (
   address: string,
@@ -652,12 +653,11 @@ export const followAddress = (
     } else if (owner && /^\d+$/.test(segment)) {
       owner = scalarItemOf(owner) ?? owner;
     } else if (step && owner && !/^\d+$/.test(segment)) {
-      const was = resolvedKeysOf(owner, before(oldParent), registry).find(
-        (child) => child.key === segment
-      );
-      const now = resolvedKeysOf(owner, after(newParent), registry).find(
-        (child) => child.order === was?.order
-      );
+      const wasChildren = resolvedKeysOf(owner, before(oldParent), registry);
+      const nowChildren = resolvedKeysOf(owner, after(newParent), registry);
+      if (wasChildren.length !== nowChildren.length) return undefined;
+      const was = wasChildren.find((child) => child.key === segment);
+      const now = nowChildren.find((child) => child.order === was?.order);
       if (!was || !now) return undefined;
       next = now.key;
     }

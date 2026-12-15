@@ -1299,9 +1299,10 @@ function FormFields({ scope }: { scope: FormScope }) {
         )}
       >
         {/* A level reusing the last level's controllers would register its
-            address with that level's value (react-hook-form). */}
+            address with that level's value (react-hook-form). A save that
+            rewrote the values remounts it, as the same address can hold other values. */}
         <FieldNode
-          key={current.address}
+          key={`${current.address}~${scope.fieldReseeds}`}
           address={current.address}
           node={current.node}
         />

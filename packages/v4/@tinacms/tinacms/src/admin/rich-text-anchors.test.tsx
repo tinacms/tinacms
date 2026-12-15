@@ -567,6 +567,124 @@ describe('an embed opens as the next form level', () => {
   });
 });
 
+const THREE = ['one', 'two', 'three']
+  .map((title) => `<Cta title="${title}" link="${title}-link" />\n`)
+  .join('\n');
+
+const renderRewriting = (rewrite: (body: string) => string) => {
+  const writes: TinaDocument[] = [];
+  render(
+    <TinaProvider
+      config={asResolvedConfig({
+        plugins: [
+          objectFieldPlugin,
+          arrayFieldPlugin,
+          stringFieldPlugin,
+          richTextFieldPlugin,
+          coreValidatorsPlugin,
+          observer,
+        ],
+        schema: { collections: [collection] },
+      })}
+    >
+      <FormProvider
+        collection={collection}
+        path={PATH}
+        document={{ ...DOCUMENT, body: THREE }}
+        onSave={(value) => {
+          writes.push(value);
+          return {
+            path: PATH,
+            document: { ...value, body: rewrite(String(value.body)) },
+          };
+        }}
+      >
+        <LevelHead />
+        <DocumentForm />
+        <Activate address='body.anchor-0' />
+        <Activate address='body.anchor-1' />
+      </FormProvider>
+    </TinaProvider>
+  );
+  return writes;
+};
+
+describe('a save that rewrites the body under an open embed', () => {
+  it('closes the level when the save removes an embed, and the next embed survives the next save', async () => {
+    const user = userEvent.setup();
+    const writes = renderRewriting((body) =>
+      body.replace(/<Cta title="one".*\n/, '')
+    );
+    await user.click(
+      await screen.findByRole('button', { name: 'Open body.anchor-0' })
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText(/^Title\b/)).toHaveValue('one')
+    );
+    await user.type(screen.getByLabelText(/^Link\b/), '!');
+    await user.click(screen.getByRole('button', { name: /^Save/ }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('textbox', { name: 'Link' })
+      ).not.toBeInTheDocument()
+    );
+    await user.type(await screen.findByLabelText(/^Title\b/), '?');
+    await user.click(screen.getByRole('button', { name: /^Save/ }));
+    await waitFor(() => expect(writes).toHaveLength(2));
+    expect(String(writes[1].body)).toContain(
+      '<Cta title="two" link="two-link" />'
+    );
+    expect(String(writes[1].body)).toContain(
+      '<Cta title="three" link="three-link" />'
+    );
+  });
+
+  it('shows the real values of an embed a rewrite swapped into the open position', async () => {
+    const user = userEvent.setup();
+    const writes = renderRewriting((body) =>
+      body.replace(/(<Cta title="one".*\n)\n(<Cta title="two".*\n)/, '$2\n$1')
+    );
+    await user.click(
+      await screen.findByRole('button', { name: 'Open body.anchor-0' })
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText(/^Title\b/)).toHaveValue('one')
+    );
+    await user.type(screen.getByLabelText(/^Link\b/), '!');
+    await user.click(screen.getByRole('button', { name: /^Save/ }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    await waitFor(() =>
+      expect(screen.getByLabelText(/^Title\b/)).toHaveValue('two')
+    );
+    expect(screen.getByLabelText(/^Link\b/)).toHaveValue('two-link');
+    await user.type(screen.getByLabelText(/^Link\b/), '!');
+    await user.click(screen.getByRole('button', { name: /^Save/ }));
+    await waitFor(() => expect(writes).toHaveLength(2));
+    expect(String(writes[1].body)).toContain(
+      '<Cta title="one" link="one-link!" />'
+    );
+    expect(String(writes[1].body)).toContain(
+      '<Cta title="two" link="two-link!" />'
+    );
+  });
+
+  it('keeps the level, its input and the typed text through a save that rewrites nothing', async () => {
+    const user = userEvent.setup();
+    const writes = renderRewriting((body) => body);
+    await user.click(
+      await screen.findByRole('button', { name: 'Open body.anchor-1' })
+    );
+    const link = await screen.findByLabelText(/^Link\b/);
+    await user.type(link, '!');
+    await user.click(screen.getByRole('button', { name: /^Save/ }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getByLabelText(/^Link\b/)).toBe(link);
+    expect(link).toHaveValue('two-link!');
+  });
+});
+
 describe('an invalid embed', () => {
   it('blocks Save, and its error row opens the embed with the field', async () => {
     const user = userEvent.setup();
