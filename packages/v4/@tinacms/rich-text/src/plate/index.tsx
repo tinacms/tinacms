@@ -1,4 +1,4 @@
-import type { Value } from '@udecode/plate';
+import type { SlateEditor } from '@udecode/plate';
 import { Plate } from '@udecode/plate/react';
 import React from 'react';
 import type { RichTextValue } from '../value';
@@ -76,18 +76,23 @@ export const RichEditor = ({
     components: Components(),
   });
 
+  const reportValue = ({ editor }: { editor: SlateEditor }) =>
+    input.onChange({
+      type: 'root',
+      children: editor.children.map(normalizeLinksInCodeBlocks),
+    });
+
   return (
     <div inert={disabled || undefined} aria-disabled={disabled || undefined}>
       <Plate
         editor={editor}
         readOnly={readOnly || disabled}
-        onValueChange={({ value }) => {
-          const normalized = (value as Value).map(normalizeLinksInCodeBlocks);
-
-          input.onChange({
-            type: 'root',
-            children: normalized,
-          });
+        onValueChange={reportValue}
+        onSelectionChange={(change: { editor: SlateEditor }) => {
+          const { operations } = change.editor;
+          if (operations.some(({ type }) => type !== 'set_selection')) {
+            reportValue(change);
+          }
         }}
       >
         <EditorContainer>
