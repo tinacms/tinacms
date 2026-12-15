@@ -492,6 +492,56 @@ describe('tinaCloud() content/get and content/list on the site server', () => {
     }
   );
 
+  it('gives a read a deadline, and a write none', async () => {
+    const fetchMock = stubReads();
+    await read('content/get', {
+      collection: 'post',
+      path: 'content/posts/a.mdx',
+    });
+    await handler(saveRequest({ title: 'hi' }));
+    const bodyOf = ([, init]: (typeof fetchMock.mock.calls)[number]) =>
+      String(init?.body);
+    const contentRead = contentCalls(fetchMock).find((call) =>
+      bodyOf(call).includes('document(')
+    );
+    const contentWrite = fetchMock.mock.calls.find((call) =>
+      bodyOf(call).includes('updateDocument')
+    );
+    expect(contentRead?.[1]?.signal).toBeDefined();
+    expect(contentWrite?.[1]?.signal).toBeUndefined();
+  });
+
+  it('ends a read whose body stalls instead of holding the call', async () => {
+    const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => realTimeout(20));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === `${TINACLOUD_IDENTITY_URL}/v2/apps/abc`) {
+          return Response.json({ role: 'editor', defaultBranch: 'main' });
+        }
+        if (url.startsWith(TINACLOUD_IDENTITY_URL)) {
+          return tinaCloudIdentity(url);
+        }
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              init?.signal?.addEventListener('abort', () =>
+                controller.error(init.signal?.reason)
+              );
+            },
+          })
+        );
+      })
+    );
+    const response = await read('content/get', {
+      collection: 'post',
+      path: 'content/posts/a.mdx',
+    });
+    expect(response.status).not.toBe(200);
+    vi.restoreAllMocks();
+  });
+
   it('answers content/get for a missing path with null', async () => {
     stubReads();
     const response = await read('content/get', {

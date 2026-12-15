@@ -61,6 +61,59 @@ describe('authedFetch', () => {
     }
   );
 
+  describe('with a requestTimeoutMs', () => {
+    const stalledBody = (init?: RequestInit) =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            init?.signal?.addEventListener('abort', () =>
+              controller.error(init.signal?.reason)
+            );
+          },
+        })
+      );
+
+    it('ends a request whose reply body stalls past the deadline', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (_url: string, init?: RequestInit) => stalledBody(init))
+      );
+      const deadlined = createTinaCloudClient({
+        clientId: 'abc',
+        getToken: async () => 'secret',
+        requestTimeoutMs: 20,
+      });
+      await expect(
+        deadlined.authedFetch('https://x.test/a')
+      ).rejects.toMatchObject({
+        message: 'The TinaCloud request did not finish.',
+        timedOut: true,
+      });
+    });
+
+    it('keeps the caller signal alongside the deadline', async () => {
+      const fetchMock = stubFetch(json({ ok: 1 }));
+      const caller = new AbortController();
+      const deadlined = createTinaCloudClient({
+        clientId: 'abc',
+        getToken: async () => 'secret',
+        requestTimeoutMs: 60_000,
+      });
+      await deadlined.authedFetch('https://x.test/a', { signal: caller.signal });
+      const sent = fetchMock.mock.calls[0][1]?.signal;
+      expect(sent).toBeDefined();
+      expect(sent?.aborted).toBe(false);
+      caller.abort();
+      expect(sent?.aborted).toBe(true);
+    });
+
+    it('sends no signal when none is set', async () => {
+      const fetchMock = stubFetch(json({ ok: 1 }));
+      await client().authedFetch('https://x.test/a');
+      expect(fetchMock.mock.calls[0][1]?.signal).toBeUndefined();
+    });
+  });
+
   it('sends X-API-KEY and no Authorization with credential api-key (AC27)', async () => {
     const fetchMock = stubFetch(json({ ok: 1 }));
     const apiKeyClient = createTinaCloudClient({

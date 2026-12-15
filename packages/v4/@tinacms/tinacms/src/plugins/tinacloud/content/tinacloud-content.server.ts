@@ -36,10 +36,14 @@ const refusingKnownFailures = async <T>(run: () => Promise<T>): Promise<T> => {
   }
 };
 
+// The deadline of the other server-side TinaCloud calls, and under the document
+// queue's wait, so a stalled read frees the queue before the next call gives up.
+const READ_TIMEOUT_MS = 10_000;
+
 // A browser bundle can reach this module through the lazy `server` segment, so
 // it imports no node module.
 export const createTinaCloudContentServer = (options: TinaCloudOptions) => {
-  const editorClient = () => {
+  const editorClient = (requestTimeoutMs?: number) => {
     const context = requestContext();
     invariant(
       context.authProvider === TINACLOUD_PLUGIN_NAME,
@@ -49,11 +53,13 @@ export const createTinaCloudContentServer = (options: TinaCloudOptions) => {
     return createTinaCloudClient({
       ...options,
       getToken: () => bearerTokenOf(context.request),
+      requestTimeoutMs,
     });
   };
+  const readerClient = () => editorClient(READ_TIMEOUT_MS);
   const branchOf = async (branch: string | undefined): Promise<string> => {
     if (branch) return branch;
-    const { defaultBranch } = await editorClient().getProject();
+    const { defaultBranch } = await readerClient().getProject();
     if (!defaultBranch) {
       throw new Error('The TinaCloud project has no default branch.');
     }
@@ -72,7 +78,7 @@ export const createTinaCloudContentServer = (options: TinaCloudOptions) => {
       path: string;
       branch?: string;
     }): Promise<DocumentEntry | null> => {
-      const client = editorClient();
+      const client = readerClient();
       return refusingKnownFailures(() =>
         readDocument(client, () => branchOf(branch), collection, path)
       );
@@ -86,7 +92,7 @@ export const createTinaCloudContentServer = (options: TinaCloudOptions) => {
       query?: ListQuery;
       branch?: string;
     }): Promise<DocumentConnection> => {
-      const client = editorClient();
+      const client = readerClient();
       return refusingKnownFailures(() =>
         listDocuments(client, () => branchOf(branch), collection, query)
       );
@@ -101,9 +107,10 @@ export const createTinaCloudContentServer = (options: TinaCloudOptions) => {
     create: async ({ collection, path, value, branch }: ContentSaveInput) => {
       const target = await resolveBranch(branch);
       const client = editorClient();
+      const reader = readerClient();
       const document = await refusingKnownFailures(async () => {
         const existing = await readDocument(
-          client,
+          reader,
           async () => target,
           collection,
           path
