@@ -2172,6 +2172,11 @@ describe('Save to new branch', () => {
       false,
     ],
     [
+      'keeps it when the provider refuses for a lost connection',
+      new ProviderRefusalError('network', 'The connection was lost.'),
+      true,
+    ],
+    [
       'keeps it when the connection ends with no answer',
       new ContentError('network'),
       true,

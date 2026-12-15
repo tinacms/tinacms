@@ -341,12 +341,10 @@ export function setBranchSaveCollapsed(collapsed: boolean): void {
 
 // A reload rejects the pending request before the page goes, so only an answer from the server ends the marker.
 const serverAnswered = (cause: unknown): boolean => {
-  if (isProviderRefusalError(cause)) return true;
-  if (!(cause instanceof Error)) return false;
+  if (!(cause instanceof Error) || !('code' in cause)) return false;
   // By name, as `isConflictFailure` does, for a provider built against another copy of the package.
-  return (
-    cause.name === 'ContentError' && 'code' in cause && cause.code !== 'network'
-  );
+  const typed = isProviderRefusalError(cause) || cause.name === 'ContentError';
+  return typed && cause.code !== 'network';
 };
 
 async function sendToNewBranch(
