@@ -99,7 +99,9 @@ describe('authedFetch', () => {
         getToken: async () => 'secret',
         requestTimeoutMs: 60_000,
       });
-      await deadlined.authedFetch('https://x.test/a', { signal: caller.signal });
+      await deadlined.authedFetch('https://x.test/a', {
+        signal: caller.signal,
+      });
       const sent = fetchMock.mock.calls[0][1]?.signal;
       expect(sent).toBeDefined();
       expect(sent?.aborted).toBe(false);

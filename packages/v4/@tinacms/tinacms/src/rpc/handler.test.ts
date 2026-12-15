@@ -1010,11 +1010,8 @@ describe('createRpcHandler content saves with server hooks', () => {
         update,
       });
       expect(
-        (
-          await handler(
-            post('/content/create', { token: 'admin-token', body })
-          )
-        ).status
+        (await handler(post('/content/create', { token: 'admin-token', body })))
+          .status
       ).toBe(404);
       expect(
         (

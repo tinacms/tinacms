@@ -102,7 +102,8 @@ export const createRpcHandler = ({
   schema,
 }: RpcHandlerConfig): RpcHandler => {
   let runtimePromise: Promise<ComposedServer> | null = null;
-  const pinnedMount = rpcUrl === undefined ? undefined : mountSegmentsOf(rpcUrl);
+  const pinnedMount =
+    rpcUrl === undefined ? undefined : mountSegmentsOf(rpcUrl);
   const routeNames = routeNamesOf(plugins);
   // The composition and the teardown of this handler run in one sequence. destroy()
   // clears the cache before its onDestroy hooks finish, so a request arriving during a
