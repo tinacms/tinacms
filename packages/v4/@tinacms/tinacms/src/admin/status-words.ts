@@ -1,15 +1,28 @@
+import type { BranchMode } from '../core/branch/contract';
 import type { SaveFailureReason, SaveSummary } from '../form/form-store';
 
 const FAILURE_WORDS: Record<SaveFailureReason, string> = {
   conflict: 'Save failed: someone else saved first',
   'branch-gone': 'Save failed: branch no longer exists',
+  'after-save': 'Save failed',
+  refused: 'Save failed',
 };
 
 const savedWords = (saved: number, warnings: boolean | undefined) =>
   `Saved ${saved} ${saved === 1 ? 'document' : 'documents'}${warnings ? ' with warnings' : ''}`;
 
-/** The Status bar's words for a save summary. Local files say so when nothing has saved. */
-export function statusWords(summary: SaveSummary, local: boolean): string {
+const shortSavedWords = (saved: number, warnings: boolean | undefined) =>
+  warnings ? 'Saved, with warnings' : `Saved ${saved}`;
+
+/**
+ * The Status bar's words for a save summary. Local files say so when nothing
+ * has saved; only a branch switcher gets the words about switching branch.
+ */
+export function statusWords(
+  summary: SaveSummary,
+  mode: BranchMode | undefined
+): string {
+  const local = mode === 'local';
   switch (summary.state) {
     case 'idle':
       if (summary.runSaved) {
@@ -23,6 +36,10 @@ export function statusWords(summary: SaveSummary, local: boolean): string {
       if (summary.runIndex !== undefined) {
         return `Saving ${summary.runIndex} of ${summary.runTotal}…`;
       }
+      if (summary.toNewBranch) return 'Saving to a new branch';
+      if (mode === 'branches') {
+        return 'Saving. You can switch branch and upload when it finishes.';
+      }
       return 'Saving…';
     case 'saved':
       if (summary.runSaved) {
@@ -34,5 +51,38 @@ export function statusWords(summary: SaveSummary, local: boolean): string {
         return `Save failed: ${summary.runFailed} of ${summary.runTried} documents`;
       }
       return summary.reason ? FAILURE_WORDS[summary.reason] : 'Save failed';
+  }
+}
+
+/** The phone's Status bar words: the same branches as `statusWords`, without the reason or the document name. */
+export function shortStatusWords(
+  summary: SaveSummary,
+  mode: BranchMode | undefined
+): string {
+  const local = mode === 'local';
+  switch (summary.state) {
+    case 'idle':
+      if (summary.runSaved) {
+        return shortSavedWords(summary.runSaved, summary.runWarnings);
+      }
+      if (summary.kept) return 'Kept in this browser';
+      return local ? 'No saves yet' : 'No changes';
+    case 'unsaved':
+      return 'Unsaved';
+    case 'saving':
+      if (summary.runIndex !== undefined) {
+        return `Saving ${summary.runIndex} of ${summary.runTotal}…`;
+      }
+      return 'Saving…';
+    case 'saved':
+      if (summary.runSaved) {
+        return shortSavedWords(summary.runSaved, summary.runWarnings);
+      }
+      return 'Saved';
+    case 'failed':
+      if (summary.runFailed !== undefined) {
+        return `${summary.runFailed} of ${summary.runTried} failed`;
+      }
+      return 'Save failed';
   }
 }

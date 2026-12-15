@@ -20,6 +20,7 @@ import { useFieldValue, useFormId } from '../editor/hooks';
 import { toFieldAddress } from '../core/field/address';
 import { toFormId, useFormStore } from '../form/form-store';
 import { required } from '../plugins/fields';
+import imageFieldPlugin from '../plugins/fields/image/image-field.plugin';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import homePlugin from '../plugins/home/home.plugin';
 import coreValidatorsPlugin from '../plugins/validators/core-validators.plugin';
@@ -481,12 +482,11 @@ describe('TinaAdmin', () => {
     renderAdmin('about:blank');
     const frame = await screen.findByTitle('Preview');
     const bar = screen.getByRole('group', { name: 'Preview toolbar' });
-    // The test window is 1024px wide, a tablet: the device sizes sit in the actions menu.
     await user.click(
-      within(bar).getByRole('button', { name: 'Preview actions' })
-    );
-    await user.click(
-      await screen.findByRole('menuitemcheckbox', { name: /^Tablet/ })
+      within(within(bar).getByRole('group', { name: 'Device size' })).getByRole(
+        'button',
+        { name: /^Tablet/ }
+      )
     );
     expect(screen.getByTitle('Preview')).toBe(frame);
     await user.click(
@@ -1856,7 +1856,7 @@ describe('TinaAdmin rail', () => {
 
   it('closes the phone rail sheet when a row is chosen', async () => {
     vi.stubGlobal('matchMedia', (query: string) => ({
-      matches: true,
+      matches: !/min-width/.test(query),
       media: query,
       addEventListener: () => {},
       removeEventListener: () => {},
@@ -1865,7 +1865,7 @@ describe('TinaAdmin rail', () => {
       const user = userEvent.setup();
       renderAdmin();
       await user.click(
-        await screen.findByRole('button', { name: 'Toggle Sidebar' })
+        await screen.findByRole('button', { name: 'Open side nav' })
       );
       const sheet = await waitFor(() => {
         const found = document.querySelector<HTMLElement>('[data-mobile=true]');
@@ -2128,5 +2128,188 @@ describe('Toast tooltips', () => {
     expect(tip()).toBeNull();
     await act(() => vi.advanceTimersByTimeAsync(1));
     expect(tip()).toHaveTextContent('Dismiss');
+  });
+});
+
+describe('TinaAdmin below desktop', () => {
+  const DOCUMENT = '#/collections/post/content%2Fposts%2Fhello.mdx';
+
+  const stubWidth = (width: number) =>
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: width >= Number(/min-width: (\d+)px/.exec(query)?.[1] ?? 0),
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('on a tablet, Maximise form shows one view with the View switch, and Escape restores the split', async () => {
+    stubWidth(900);
+    window.location.hash = DOCUMENT;
+    const user = userEvent.setup();
+    renderAdmin('about:blank');
+    await user.click(
+      await screen.findByRole('button', { name: 'Maximise form' })
+    );
+    expect(screen.getByRole('group', { name: 'View' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Restore form' })).toHaveFocus();
+    await user.keyboard('{Escape}');
+    await waitFor(() =>
+      expect(screen.queryByRole('group', { name: 'View' })).toBeNull()
+    );
+    expect(screen.getByRole('button', { name: 'Maximise form' })).toHaveFocus();
+  });
+
+  it('on a tablet, Maximise preview then Restore preview focuses Maximise form', async () => {
+    stubWidth(900);
+    window.location.hash = DOCUMENT;
+    const user = userEvent.setup();
+    renderAdmin('about:blank');
+    await user.click(
+      await screen.findByRole('button', { name: 'Maximise preview' })
+    );
+    await user.click(screen.getByRole('button', { name: 'Restore preview' }));
+    expect(screen.getByRole('button', { name: 'Maximise form' })).toHaveFocus();
+  });
+
+  describe('with the media picker open', () => {
+    const mediaStub = definePlugin({
+      name: 'test:media-stub',
+      provides: ['media'],
+      client: async () => ({
+        default: {
+          slice: () => ({
+            list: async () => ({ items: [] }),
+            upload: async (file: File) => file.name,
+            delete: async () => {},
+            resolveUrl: (path: string) => path,
+          }),
+        },
+      }),
+    });
+    const withImage = asResolvedConfig({
+      ...config,
+      plugins: [...config.plugins, imageFieldPlugin, mediaStub],
+      schema: {
+        collections: [
+          {
+            name: 'post',
+            label: 'Posts',
+            path: 'content/posts',
+            format: 'mdx',
+            fields: [
+              { name: 'title', label: 'Title', type: 'string' },
+              { name: 'banner', label: 'Banner', type: 'image' },
+            ],
+          },
+        ],
+      },
+    });
+    const openOnTablet = async () => {
+      stubWidth(900);
+      window.location.hash = DOCUMENT;
+      const user = userEvent.setup();
+      render(
+        <TinaAdmin
+          config={withImage}
+          queryClient={
+            new QueryClient({ defaultOptions: { queries: { retry: false } } })
+          }
+          preview='about:blank'
+        />
+      );
+      return user;
+    };
+    const openPicker = async (user: User) => {
+      await user.click(
+        await screen.findByRole('button', { name: /Choose from Media/ })
+      );
+      return screen.findByRole('region', { name: /^Choose / });
+    };
+
+    it('Maximise preview closes the picker and focuses Restore preview', async () => {
+      const user = await openOnTablet();
+      await openPicker(user);
+      await user.click(
+        screen.getByRole('button', { name: 'Maximise preview' })
+      );
+      await waitFor(() =>
+        expect(screen.queryByRole('region', { name: /^Choose / })).toBeNull()
+      );
+      expect(
+        screen.getByRole('button', { name: 'Restore preview' })
+      ).toHaveFocus();
+    });
+
+    it('Maximise form closes the picker', async () => {
+      const user = await openOnTablet();
+      await openPicker(user);
+      await user.click(screen.getByRole('button', { name: 'Maximise form' }));
+      await screen.findByRole('button', { name: 'Restore form' });
+      await waitFor(() =>
+        expect(screen.queryByRole('region', { name: /^Choose / })).toBeNull()
+      );
+    });
+
+    it('a picker opened while the form is maximised stays open', async () => {
+      const user = await openOnTablet();
+      await user.click(
+        await screen.findByRole('button', { name: 'Maximise form' })
+      );
+      await openPicker(user);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(screen.getByRole('region', { name: /^Choose / })).toBeVisible();
+    });
+  });
+
+  it('on a phone, a document opens on Form and the View switch shows the preview', async () => {
+    stubWidth(390);
+    window.location.hash = DOCUMENT;
+    const user = userEvent.setup();
+    renderAdmin('about:blank');
+    const view = await screen.findByRole('group', { name: 'View' });
+    expect(within(view).getByRole('button', { name: 'Form' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    await user.click(within(view).getByRole('button', { name: 'Preview' }));
+    expect(
+      within(view).getByRole('button', { name: 'Preview' })
+    ).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTitle('Preview')).toBeInTheDocument();
+  });
+
+  it('on a phone, the page route shows the foot bar that opens Collections', async () => {
+    stubWidth(390);
+    window.location.hash = '#/page';
+    const user = userEvent.setup();
+    renderAdmin('about:blank');
+    expect(await screen.findByText('Nothing to edit here')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Open Collections' }));
+    expect(window.location.hash).toBe('#/collections');
+  });
+
+  it('on a tablet, ?nav shows the Collections column and Close returns to the document', async () => {
+    stubWidth(900);
+    window.location.hash = `${DOCUMENT}?nav`;
+    const user = userEvent.setup();
+    renderAdmin('about:blank');
+    const navigator = await screen.findByRole('complementary', {
+      name: 'Navigator',
+    });
+    await user.click(within(navigator).getByRole('button', { name: 'Close' }));
+    expect(window.location.hash).toBe(DOCUMENT);
+  });
+
+  it('with ?nav, a collection group keeps the document route', async () => {
+    stubWidth(900);
+    window.location.hash = `${DOCUMENT}?nav`;
+    const user = userEvent.setup();
+    renderAdmin('about:blank');
+    const navigator = await screen.findByRole('complementary', {
+      name: 'Navigator',
+    });
+    await user.click(within(navigator).getByRole('button', { name: 'Pages' }));
+    expect(window.location.hash).toBe(`${DOCUMENT}?nav`);
   });
 });

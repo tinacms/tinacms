@@ -30,6 +30,8 @@ export interface TinaRuntime {
   validators: ValidatorRegistry;
   hooks: FormHookRegistry;
   serverHooks: ReadonlySet<string>;
+  // The validator names that the core validators plugin does not win (ADR-028 §3).
+  customValidators: ReadonlySet<string>;
   rpcUrl: string;
   store: StoreApi<TinaStoreState>;
   schema: TinaSchema;
@@ -54,8 +56,11 @@ export interface FormScope extends FormHookScope {
   staleDraft: StaleDraftActions | null;
 }
 
-/** Why a draft waits: kept since the last visit, the file changed since, or a leftover of an earlier Resume. */
-export type WaitingCause = 'kept' | 'changed' | 'leftover';
+/**
+ * Why a draft waits: kept since the last visit, the file changed since, a
+ * leftover of an earlier Resume, or someone else saved the document first.
+ */
+export type WaitingCause = 'kept' | 'changed' | 'leftover' | 'conflict';
 
 export interface StaleDraftActions {
   cause: WaitingCause;

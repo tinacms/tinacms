@@ -1,7 +1,7 @@
 import { defineClientPlugin } from '../../../client';
-import { digestDocument, ingestDocument } from '../../../core/form/ingest';
+import { digestObject, ingestObject } from '../../../core/form/ingest';
 import type { TinaDocument } from '../../../core/schema/types';
-import { validateFieldTree } from '../../../core/validation';
+import { joinAddress, validateFieldTree } from '../../../core/validation';
 import {
   asObjectFieldSchema,
   isPlainObject,
@@ -29,12 +29,12 @@ export default defineClientPlugin({
     parse: (stored: unknown, node, context) => {
       const value = stored ?? {};
       if (!isPlainObject(value)) return value;
-      return ingestDocument(value, asObjectFieldSchema(node).fields, context);
+      return ingestObject(value, asObjectFieldSchema(node).fields, context);
     },
     serialize: (value: unknown, node, context) => {
       if (!isPlainObject(value)) return value;
       const field = asObjectFieldSchema(node);
-      return digestDocument(value, field.fields, context);
+      return digestObject(value, field.fields, context);
     },
     validateChildren: (value: unknown, node, address, registry, scope) => {
       const object = value ?? {};
@@ -49,7 +49,7 @@ export default defineClientPlugin({
             subfield,
             descriptor,
             object[subfield.name],
-            `${address}.${subfield.name}`,
+            joinAddress(address, subfield.name),
             registry,
             { ...scope, siblings: object }
           )
