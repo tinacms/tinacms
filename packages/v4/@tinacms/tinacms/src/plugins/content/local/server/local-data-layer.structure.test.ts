@@ -90,6 +90,17 @@ afterEach(async () => {
 });
 
 describe('create', () => {
+  it('returns the summary that list gives for the new document', async () => {
+    const layer = layerWith();
+    const { document, ...summary } = await layer.create(
+      'post',
+      'content/posts/new.md',
+      { title: 'New' }
+    );
+    expect(summary.title).toBe('New');
+    expect(nodesOf(await layer.list('post'))).toContainEqual(summary);
+  });
+
   it('writes a new document and refuses a path that exists, leaving it unchanged', async () => {
     const layer = layerWith();
     const entry = await layer.create('post', 'content/posts/new.md', {

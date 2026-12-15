@@ -160,8 +160,8 @@ catalog:
     cmdk: ^1.0.4
     color-string: ^1.9.1
     cors: ^2.8.5
-    cross-spawn: ^7.0.6
-    dompurify: ^3.4.17
+    cross-spawn: ^7.1.1
+    dompurify: ^3.5.0
     dotenv: ^16.4.7
     esbuild: ^0.28.1
     estree-util-is-identifier-name: 2.1.0
@@ -178,7 +178,7 @@ catalog:
     highlight.js: ^11.11.1
     identity-obj-proxy: ^3.0.0
     is-hotkey: ^0.2.0
-    isomorphic-git: ^1.29.0
+    isomorphic-git: ^1.38.8
     jest: ^29.7.0
     jest-diff: ^29.7.0
     jest-matcher-utils: ^29.7.0
@@ -206,7 +206,7 @@ catalog:
     micromark-util-symbol: 1.0.1
     micromark-util-types: 1.1.0
     micromatch: 4.0.8
-    minimatch: ^5.1.9
+    minimatch: ^6.2.2
     monaco-editor: 0.31.0
     mongodb-level: ^0.0.4
     multer: 2.5.0
@@ -216,7 +216,7 @@ catalog:
     parse-entities: 4.0.1
     picomatch: ^4.0.2
     picomatch-browser: 2.2.6
-    postcss: ^8.5.27
+    postcss: ^8.5.30
     postcss-import: ^14.1.0
     postcss-nesting: ^10.2.0
     prism-react-renderer: ^2.4.1

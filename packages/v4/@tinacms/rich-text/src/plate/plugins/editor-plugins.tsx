@@ -174,7 +174,7 @@ export const createEditorPlugins = ({
   IndentListPlugin,
   HorizontalRulePlugin,
   NodeIdPlugin,
-  TablePlugin,
+  TablePlugin.configure({ options: { disableMerge: true } }),
   SlashPlugin,
   TrailingBlockPlugin,
   TableCellSingleBlockPlugin,
