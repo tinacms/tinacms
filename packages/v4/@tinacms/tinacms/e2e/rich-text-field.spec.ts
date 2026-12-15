@@ -737,23 +737,64 @@ test.describe('a new line in a table cell', () => {
   test.describe.configure({ mode: 'serial' });
 
   const SECOND_POST = path.join(CONTENT_DIR, 'second-post.mdx');
-  const CASES = [
+  const CASES: {
+    name: string;
+    cell: string;
+    caret: string;
+    shortcut?: string;
+    lead?: string;
+    typed: string;
+    saved: string;
+  }[] = [
     {
       name: 'plain text',
       cell: 'test 1',
       caret: '[data-slate-string]',
+      typed: '(incl. GST)',
       saved: '| test 1&#xA;(incl. GST) |',
     },
     {
       name: 'inline code before bold',
       cell: 'test 1 `Price`**bold**',
       caret: 'code [data-slate-string]',
+      typed: '(incl. GST)',
       saved: '| test 1 `Price`&#xA;(incl. GST)**bold** |',
+    },
+    {
+      name: 'turning code on',
+      cell: 'test 1',
+      caret: '[data-slate-string]',
+      shortcut: 'ControlOrMeta+e',
+      typed: '(incl. GST)',
+      saved: '| test 1&#xA;(incl. GST) |',
+    },
+    {
+      name: 'bold text',
+      cell: 'test 1 **Price**',
+      caret: 'strong [data-slate-string]',
+      typed: '',
+      saved: '| test 1 **Price**&#xA; |',
+    },
+    {
+      name: 'an open backtick that the next line closes',
+      cell: 'test 1',
+      caret: '[data-slate-string]',
+      lead: ' `npm i',
+      typed: 'npm t`',
+      saved: '| test 1 `npm i`&#xA;`npm t` |',
     },
   ];
 
   for (const key of ['Enter', 'Shift+Enter']) {
-    for (const { name, cell, caret, saved } of CASES) {
+    for (const {
+      name,
+      cell,
+      caret,
+      shortcut,
+      lead = '',
+      typed,
+      saved,
+    } of CASES) {
       test(`${key} after ${name}, then save and reload, keeps every typed character`, async ({
         page,
       }) => {
@@ -773,16 +814,18 @@ test.describe('a new line in a table cell', () => {
         await page.mouse.click(box.x + box.width - 1, box.y + box.height / 2);
         await page.keyboard.press('ArrowLeft');
         await page.keyboard.press('ArrowRight');
+        if (shortcut) await page.keyboard.press(shortcut);
+        await page.keyboard.type(lead);
         await page.keyboard.press(key);
         await expect(text).toBeInViewport();
-        await page.keyboard.type('(incl. GST)');
+        await page.keyboard.type(typed);
         await saveButton(page).click();
         await expect(status(page)).toHaveText('Saved');
 
         await page.reload();
         await expect(
           body(page).locator('td', { hasText: 'test 1' })
-        ).toContainText('(incl. GST)');
+        ).toContainText(typed.replace('`', ''));
         await expect(fs.readFile(SECOND_POST, 'utf8')).resolves.toContain(
           saved
         );

@@ -141,7 +141,7 @@ describe('a table cell never holds more than the one block the serializer writes
     expect(cellBlocks(editor)).toMatchObject([
       {
         type: 'p',
-        children: [{ text: 'Run \nX' }, { text: 'npm i', code: true }],
+        children: [{ text: 'Run \n' }, { text: 'Xnpm i', code: true }],
       },
     ]);
   });

@@ -2827,6 +2827,9 @@ importers:
       '@testing-library/user-event':
         specifier: 'catalog:'
         version: 14.6.1(@testing-library/dom@10.4.1)
+      '@tinacms/mdx':
+        specifier: workspace:*
+        version: link:../../../@tinacms/mdx
       '@tinacms/scripts':
         specifier: workspace:*
         version: link:../../../@tinacms/scripts

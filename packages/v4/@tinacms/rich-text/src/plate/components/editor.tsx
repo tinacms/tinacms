@@ -9,6 +9,7 @@ import { cn } from '@tinacms/ui/lib/utils';
 import { PlateContainer, PlateContent } from '@udecode/plate/react';
 import { cva } from 'class-variance-authority';
 import scrollIntoView from 'scroll-into-view-if-needed';
+import { CELL_TYPES } from '../plugins/table-cell-single-block-plugin';
 
 const scrollCaretIntoView: NonNullable<
   PlateContentProps['scrollSelectionIntoView']
@@ -17,11 +18,17 @@ const scrollCaretIntoView: NonNullable<
   const leaf = domRange.startContainer.parentElement;
   if (!leaf) return;
   const caret = domRange.getBoundingClientRect();
-  const hasBox =
-    caret.width !== 0 || caret.height !== 0 || caret.x !== 0 || caret.y !== 0;
-  if (hasBox) leaf.getBoundingClientRect = () => caret;
+  const isBoxlessCellCaret =
+    editor.api.some({ match: { type: CELL_TYPES } }) &&
+    caret.width === 0 &&
+    caret.height === 0 &&
+    caret.x === 0 &&
+    caret.y === 0;
+  // Make the leaf report the caret's box, as slate-react does, so the scroll goes to the caret.
+  if (!isBoxlessCellCaret) leaf.getBoundingClientRect = () => caret;
   scrollIntoView(leaf, { scrollMode: 'if-needed' });
-  if (hasBox) Reflect.deleteProperty(leaf, 'getBoundingClientRect');
+  if (!isBoxlessCellCaret)
+    Reflect.deleteProperty(leaf, 'getBoundingClientRect');
 };
 
 const editorContainerVariants = cva(
