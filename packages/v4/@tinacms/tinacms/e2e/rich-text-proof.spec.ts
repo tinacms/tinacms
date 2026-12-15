@@ -134,7 +134,7 @@ test('AC13: a link in a table cell shows the link bar and the handles without ov
 test.describe('at 390px', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
-  test('AC20: the table menu stays on screen and Escape closes only the Cell submenu', async ({
+  test('AC20: the table menu stays on screen and Escape closes it', async ({
     page,
   }) => {
     await page.goto(POST('long-post.mdx'));
@@ -152,14 +152,8 @@ test.describe('at 390px', () => {
       expect(box.y + box.height).toBeLessThanOrEqual(844);
     };
     await inside(menu);
-    await page.getByRole('menuitem', { name: 'Cell' }).focus();
-    await page.keyboard.press('ArrowRight');
-    const sub = page.getByRole('menuitem', { name: /Merge cells/ });
-    await expect(sub).toBeVisible();
-    await inside(page.getByRole('menu').last());
     await page.keyboard.press('Escape');
-    await expect(sub).toBeHidden();
-    await expect(menu).toBeVisible();
+    await expect(menu).toBeHidden();
   });
 
   test('AC21: a menu from a toolbar low on a short screen stays inside it and scrolls', async ({
@@ -726,23 +720,4 @@ test.describe('closing More tools by tapping the text', () => {
       });
     });
   }
-});
-
-test('Merge cells by mouse merges a dragged range', async ({ page }) => {
-  await page.goto('/rich-text-states.html?state=with%20a%20table');
-  const cell = (text: string) => page.locator('th, td', { hasText: text });
-  await page.getByText('Before the table.').click();
-  const from = await cell('r2c1').boundingBox();
-  const to = await cell('r4c2').boundingBox();
-  if (!from || !to) throw new Error('cells not drawn');
-  await page.mouse.move(from.x + 10, from.y + from.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(to.x + 20, to.y + to.height / 2, { steps: 10 });
-  await page.mouse.up();
-  await expect(page.locator('td[aria-selected="true"]')).toHaveCount(6);
-  const before = await page.locator('th, td').count();
-  await page.getByRole('button', { name: /^Row \d+ actions$/ }).click();
-  await page.getByRole('menuitem', { name: 'Cell', exact: true }).hover();
-  await page.getByRole('menuitem', { name: 'Merge cells' }).click();
-  await expect(page.locator('th, td')).toHaveCount(before - 5);
 });

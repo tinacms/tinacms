@@ -75,6 +75,10 @@ The stored string says whether it carries a zone, and the field obeys it:
 | No zone | `2024-05-01T09:30` | the wall clock it spells |
 | Date only | `2024-05-01` | that date at midnight |
 
+An unquoted YAML date (`date: 2024-05-01`) is a date only too. The markdown
+adapter reads it as the `YYYY-MM-DD` it spells, and writes it back unquoted. An
+unquoted YAML timestamp with a time stays an instant, midnight UTC included.
+
 The field never changes whether a value carries a zone. A zone-qualified value
 goes back as UTC, so a touch cannot move the instant. A value with no zone
 stays without one, because the field cannot know which zone another writer

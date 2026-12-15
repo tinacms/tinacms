@@ -806,7 +806,7 @@ describe('row actions', () => {
     await openMenu(user, 'Beta');
     await user.click(await screen.findByRole('menuitem', { name: 'Delete' }));
     const dialog = await screen.findByRole('alertdialog', {
-      name: 'Delete “beta.md”?',
+      name: 'Delete “Beta”?',
     });
     expect(await within(dialog).findByText('Ref 9')).toBeInTheDocument();
     expect(within(dialog).queryByText('Ref 10')).toBeNull();
@@ -814,6 +814,40 @@ describe('row actions', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
     expect(await screen.findByText('Deleted beta.md')).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByText('Beta')).toBeNull());
+  });
+
+  it('names the document by its title and its file in the delete confirm', async () => {
+    renderTable();
+    const dialog = await openDeleteFor(userEvent.setup(), 'Beta');
+    expect(dialog).toHaveAccessibleName('Delete “Beta”?');
+    expect(dialog).toHaveAccessibleDescription(/This deletes beta\.md\./);
+  });
+
+  it('shows each referrer with its path, so two with the same title differ', async () => {
+    world.referrers = [
+      { collection: 'post', path: `${ROOT}/one.md`, title: 'Same title' },
+      { collection: 'post', path: `${ROOT}/two.md`, title: 'Same title' },
+    ];
+    renderTable();
+    const dialog = await openDeleteFor(userEvent.setup(), 'Beta');
+    await within(dialog).findAllByText('Same title');
+    const items = within(within(dialog).getByRole('list')).getAllByRole(
+      'listitem'
+    );
+    expect(items.map((item) => item.textContent)).toEqual([
+      `Same title${ROOT}/one.md`,
+      `Same title${ROOT}/two.md`,
+    ]);
+  });
+
+  it('shows the path alone for a referrer with no title', async () => {
+    world.referrers = [{ collection: 'post', path: `${ROOT}/untitled.md` }];
+    renderTable();
+    const dialog = await openDeleteFor(userEvent.setup(), 'Beta');
+    const list = await within(dialog).findByRole('list');
+    expect(within(list).getByRole('listitem')).toHaveTextContent(
+      new RegExp(`^${ROOT}/untitled\\.md$`)
+    );
   });
 
   it('keeps the Deleted toast when deleting the last row of the last page drops the table back a page', async () => {

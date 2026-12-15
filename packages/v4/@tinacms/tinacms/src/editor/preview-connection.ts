@@ -78,6 +78,7 @@ interface Persistent {
   follower: Follower;
   warned: Set<string>;
   click: number;
+  follow: number;
   lastOutline: string | null;
   frame: number | null;
   /** A `focusout` happened, so the next frame checks whether focus left the form. */
@@ -462,11 +463,14 @@ function createHandlers(deps: Deps) {
   };
 
   const followOpen = async (path: string) => {
+    const token = ++persistent.follow;
+    const click = persistent.click;
     if (open?.path === path && !step) return;
     const ref = refOf(path);
     if (!ref) return;
     const ready = ensureDocument(ref);
     if (ready !== true && !(await ready)) return;
+    if (token !== persistent.follow || click !== persistent.click) return;
     options.onOpen?.(ref, null);
   };
 
@@ -549,6 +553,7 @@ function createHandlers(deps: Deps) {
         } else if (data.url !== undefined) {
           follower().clear(data.url);
         }
+        if (follower().main() === null) persistent.follow += 1;
         publishAll();
         sendOutline(true);
       } else if (isActivateMessage(data)) {
@@ -631,6 +636,7 @@ export function usePreviewConnection(
     }),
     warned: new Set(),
     click: 0,
+    follow: 0,
     lastOutline: null,
     frame: null,
     heard: false,
@@ -678,6 +684,7 @@ export function usePreviewConnection(
   const showing = options.showsPreview ?? true;
   useLayoutEffect(() => {
     persistent.follower.setShowing(showing);
+    if (!showing) persistent.follow += 1;
   }, [persistent, showing]);
 
   const openPath = options.open?.path;

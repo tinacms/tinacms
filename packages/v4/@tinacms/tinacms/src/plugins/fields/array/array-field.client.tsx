@@ -1,5 +1,5 @@
 import { defineClientPlugin } from '../../../client';
-import { digestDocument, ingestDocument } from '../../../core/form/ingest';
+import { digestObject, ingestObject } from '../../../core/form/ingest';
 import { TEMPLATE_KEY, nestedValuesOf } from '../../../core/schema/children';
 import { isRecord } from '../../../utils/is-record';
 import type { FieldSchema, TinaDocument } from '../../../core/schema/types';
@@ -10,13 +10,10 @@ import {
   asArrayFieldSchema,
   isItem,
   isScalarArray,
-  isTemplatesArray,
   itemFieldsOf,
 } from './array-field.schema';
 import { ArrayDrillIn, ArrayField } from './array-field.ui';
 
-// Ingest and digest drop `_template`, so put it back first to keep the stored
-// key order.
 const convertItems = (
   field: ObjectArrayFieldSchema,
   items: unknown[],
@@ -25,11 +22,7 @@ const convertItems = (
   items.map((item) => {
     if (!isItem(item)) return item;
     const fields = itemFieldsOf(field, item);
-    if (!fields) return { ...item };
-    const values = convert(item, fields);
-    return isTemplatesArray(field)
-      ? { [TEMPLATE_KEY]: item[TEMPLATE_KEY], ...values }
-      : values;
+    return fields ? convert(item, fields) : { ...item };
   });
 
 const describeKeptItem = (
@@ -77,7 +70,7 @@ export default defineClientPlugin({
       }
       warnKeptItems(field, stored);
       return convertItems(field, stored, (item, fields) =>
-        ingestDocument(item, fields, context)
+        ingestObject(item, fields, context)
       );
     },
     serialize: (value: unknown, node, context) => {
@@ -91,7 +84,7 @@ export default defineClientPlugin({
         });
       }
       return convertItems(field, value, (item, fields) =>
-        digestDocument(item, fields, context)
+        digestObject(item, fields, context)
       );
     },
     isEqual: (a, b) => isEmptyList(a) && isEmptyList(b),
