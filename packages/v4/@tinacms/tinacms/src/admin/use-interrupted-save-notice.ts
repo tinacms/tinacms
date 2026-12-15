@@ -8,6 +8,9 @@ import { blockedReason } from './shell-bars';
 
 const TOAST_ID = 'interrupted-branch-save';
 
+/** How long after it started a cut-off save may still make its branch. */
+const MAY_STILL_LAND_MS = 15 * 60 * 1000;
+
 /**
  * After a reload that cut off a save to a new branch, offers a switch to that branch once the
  * branch list shows it. The server may have finished the save, so the words only say it may have.
@@ -24,8 +27,9 @@ export function useInterruptedSaveNotice(): void {
     const marker = readSaveMarker();
     // A marker newer than this page load belongs to a save running in it.
     if (!slice || !marker || marker.startedAt >= performance.timeOrigin) return;
-    clearSaveMarker();
     const listed = slice.list.includes(marker.name);
+    if (!listed && Date.now() - marker.startedAt < MAY_STILL_LAND_MS) return;
+    clearSaveMarker();
     if (!listed || marker.name === (slice.current ?? slice.fallback)) return;
     toast({
       id: TOAST_ID,

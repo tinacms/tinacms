@@ -128,7 +128,18 @@ describe('the notice after a reload', () => {
     expect(shown).toHaveBeenCalledTimes(1);
   });
 
-  it('shows nothing and drops the marker when the branch is not in the list', () => {
+  it('keeps the marker while the branch may still appear, then shows on the load that lists it', () => {
+    const recent = { ...marker, startedAt: performance.timeOrigin - 1 };
+    writeSaveMarker(recent);
+    load({ list: ['main'] });
+    expect(shown).not.toHaveBeenCalled();
+    expect(readSaveMarker()).toEqual(recent);
+    load();
+    expect(shown).toHaveBeenCalledTimes(1);
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+  });
+
+  it('shows nothing and drops an old marker when the branch is not in the list', () => {
     writeSaveMarker(marker);
     load({ list: ['main'] });
     expect(shown).not.toHaveBeenCalled();
