@@ -162,6 +162,11 @@ const readRequestBody = (req: Connect.IncomingMessage): Promise<string> =>
     req.on('error', reject);
   });
 
+// Only the connection says which scheme the client used: a proxy header is the
+// client's to forge, and `mcpPlugin({ publicUrl })` names a proxied origin.
+const schemeOf = (req: Connect.IncomingMessage): 'http' | 'https' =>
+  'encrypted' in req.socket && req.socket.encrypted === true ? 'https' : 'http';
+
 const sessionRequestOf = (req: Connect.IncomingMessage): Request => {
   const headers = new Headers();
   for (const [name, value] of Object.entries(req.headers)) {
@@ -758,7 +763,7 @@ export const tinaLocalDataLayerVitePlugin = (
     try {
       url = new URL(
         req.originalUrl ?? req.url ?? '/',
-        `http://${req.headers.host ?? 'localhost'}`
+        `${schemeOf(req)}://${req.headers.host ?? 'localhost'}`
       );
     } catch {
       return next();

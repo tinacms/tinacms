@@ -1,5 +1,7 @@
 import { promises as fs } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import http from 'node:http';
+import https from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -155,7 +157,7 @@ const vanishingHooks = defineHooksPlugin('test:vanish', [
   }),
 ]);
 let vite: ViteDevServer | undefined;
-let server: http.Server | undefined;
+let server: http.Server | https.Server | undefined;
 
 beforeEach(async () => {
   rootDir = await fs.mkdtemp(path.join(tmpdir(), 'tina-vite-mcp-'));
@@ -190,7 +192,10 @@ afterEach(async () => {
 });
 
 // A real Vite dev server, so the middlewares run as `vite dev` runs them.
-const startVite = async (plugins: PluginManifest[]): Promise<string> => {
+const startVite = async (
+  plugins: PluginManifest[],
+  tls?: https.ServerOptions
+): Promise<string> => {
   vite = await createServer({
     root: rootDir,
     configFile: false,
@@ -213,12 +218,14 @@ const startVite = async (plugins: PluginManifest[]): Promise<string> => {
       }),
     ],
   });
-  const listening = http.createServer(vite.middlewares);
+  const listening = tls
+    ? https.createServer(tls, vite.middlewares)
+    : http.createServer(vite.middlewares);
   server = listening;
   await new Promise<void>((resolve) =>
     listening.listen(0, '127.0.0.1', resolve)
   );
-  return `http://localhost:${(listening.address() as AddressInfo).port}/api/tina/mcp`;
+  return `${tls ? 'https' : 'http'}://localhost:${(listening.address() as AddressInfo).port}/api/tina/mcp`;
 };
 
 // Sends over a real socket. happy-dom's fetch drops forbidden headers, so
@@ -230,8 +237,10 @@ const send = (
   new Promise((resolve, reject) => {
     void request.arrayBuffer().then((body) => {
       const url = new URL(request.url);
-      const outgoing = http.request(
+      const transport = url.protocol === 'https:' ? https : http;
+      const outgoing = transport.request(
         {
+          rejectUnauthorized: false,
           host: '127.0.0.1',
           port: url.port,
           path: `${url.pathname}${url.search}`,
@@ -584,6 +593,42 @@ describe('the MCP route on the local Data Layer with an auth plugin', () => {
     expect(refused.headers.get('www-authenticate')).toContain(
       'error="invalid_token"'
     );
+  });
+
+  it('names the https URL of the MCP route when the Vite server uses TLS', async () => {
+    const certDir = await fs.mkdtemp(path.join(tmpdir(), 'tina-vite-tls-'));
+    try {
+      execFileSync(
+        'openssl',
+        [
+          'req',
+          '-x509',
+          '-newkey',
+          'rsa:2048',
+          '-nodes',
+          '-days',
+          '1',
+          '-subj',
+          '/CN=localhost',
+          '-keyout',
+          path.join(certDir, 'key.pem'),
+          '-out',
+          path.join(certDir, 'cert.pem'),
+        ],
+        { stdio: 'ignore' }
+      );
+      const url = await startVite([authPlugin, localContentPlugin()], {
+        key: await fs.readFile(path.join(certDir, 'key.pem')),
+        cert: await fs.readFile(path.join(certDir, 'cert.pem')),
+      });
+      const response = await send(mcpRequest(url, { method: 'tools/list' }));
+      expect(response.status).toBe(401);
+      expect(response.headers.get('www-authenticate')).toContain(
+        `resource_metadata="${url}/.well-known/oauth-protected-resource"`
+      );
+    } finally {
+      await fs.rm(certDir, { recursive: true, force: true });
+    }
   });
 
   it('gates each tool as the HTTP routes gate the same session', async () => {
