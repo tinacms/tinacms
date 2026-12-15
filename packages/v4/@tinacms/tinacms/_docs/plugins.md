@@ -359,17 +359,18 @@ defineServerPlugin({
   one handler for each name under the reserved `routes` key. A name with no
   handler, a handler with no name, or a handler not wrapped in
   `publicRoute()` fails when the handler composes.
-- A route mounts at `<rpcUrl>/<name>` (`/api/tina/<name>` by default). It
-  receives every request at that path or below it, with any method and any
-  body.
+- A route mounts at `<rpcUrl>/<name>`. Without an `rpcUrl`, the handler matches
+  the last path segment that names a route, under any prefix, as it matches an
+  op. The route receives every request at that path or below it, with any
+  method and any body.
 - A route name is one path segment: letters, digits, `-`, `.`, `_` and `~`
   (the unreserved characters of a URL, RFC 3986). It cannot be empty, `.` or
   `..`. Any other name fails compose with `route-name-invalid`.
 - A route name must not equal a capability, the name of a plugin that mounts
   ops, or `session`. Two plugins with the same route name are a conflict.
 - A plugin that lists routes needs the schema on the handler:
-  `mountHandler(config)`. Without it, compose fails with
-  `route-needs-schema`.
+  `mountHandler(config)`. Without it, a request to a
+  route answers `500` with `route-needs-schema`, and the other requests work.
 
 `publicRoute` comes from `@tinacms/tinacms/server`, with the types
 `RouteHandler`, `RouteContext`, `RouteCaller` and `RouteAuth`. A route has no
