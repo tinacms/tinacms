@@ -154,3 +154,40 @@ describe('a brace in an embed’s rich-text prop', () => {
     ).toContain('a &#x7B;b&#x7D; c');
   });
 });
+
+/** A template with `match` reads its start as a shortcode; text that only looks like one must not. */
+describe('text that looks like a shortcode', () => {
+  const withShortcode: RichTextField = {
+    name: 'body',
+    type: 'rich-text',
+    templates: [
+      {
+        name: 'gist',
+        match: { start: '{%', end: '%}' },
+        fields: [{ type: 'string', name: '_value' }],
+      },
+    ],
+  };
+  const typed = '{% gist "x" %}';
+
+  it('saves and reopens as text', () => {
+    const markdown = serializeMDX(
+      { type: 'root', children: [p(text(typed))] } as Plate.RootElement,
+      withShortcode,
+      passthrough
+    ) as string;
+    const reopened = parseMDX(markdown, withShortcode, passthrough) as any;
+
+    expect(reopened.children[0].type).toBe('p');
+    expect(textsOf(reopened)).toEqual([typed]);
+  });
+
+  it('still reads a written shortcode as one', () => {
+    const reopened = parseMDX(`${typed}\n`, withShortcode, passthrough) as any;
+
+    expect(reopened.children[0]).toMatchObject({
+      name: 'gist',
+      props: { _value: 'x' },
+    });
+  });
+});
