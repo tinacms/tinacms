@@ -64,7 +64,7 @@ import {
   serverRuntimeStorage,
 } from '../server/runtime-storage';
 import { errorResponse, toErrorResponse } from './error-response';
-import { DEFAULT_RPC_URL, createRpcClient } from './proxy';
+import { createRpcClient } from './proxy';
 import {
   SESSION_NAMESPACE,
   SESSION_PERMISSIONS_OP,
@@ -102,7 +102,7 @@ export const createRpcHandler = ({
   schema,
 }: RpcHandlerConfig): RpcHandler => {
   let runtimePromise: Promise<ComposedServer> | null = null;
-  const mount = mountSegmentsOf(rpcUrl ?? DEFAULT_RPC_URL);
+  const pinnedMount = rpcUrl === undefined ? undefined : mountSegmentsOf(rpcUrl);
   const routeNames = routeNamesOf(plugins);
   // The composition and the teardown of this handler run in one sequence. destroy()
   // clears the cache before its onDestroy hooks finish, so a request arriving during a
@@ -144,8 +144,9 @@ export const createRpcHandler = ({
   const handler = async (request: Request): Promise<Response> => {
     // A server segment route matches on the manifests alone (ADR-007), so a
     // request to an unknown path still composes nothing.
-    const routeName = routeNameOf(request, mount, routeNames);
-    if (routeName) {
+    const matched = routeMatchOf(request, pinnedMount, routeNames);
+    if (matched) {
+      const { name: routeName, mount } = matched;
       const composed = await composedServer();
       if (composed instanceof Response) return composed;
       const routeHandler = composed.routes.get(routeName);
@@ -894,21 +895,34 @@ const routeNamesOf = (plugins: PluginManifest[]): ReadonlySet<string> =>
   new Set(plugins.flatMap((plugin) => plugin.routes ?? []));
 
 // Whole path segments only: `<mount>/mcp`, `<mount>/mcp/` and `<mount>/mcp/x`
-// match `mcp`, and `<mount>/mcpx` does not.
+// match `mcp`, and `<mount>/mcpx` does not. Without a pinned mount the route is the
+// last segment that names a route, as an op's route is the last two segments, and
+// the mount is whatever precedes it.
+const routeMatchOf = (
+  request: Request,
+  pinnedMount: readonly string[] | undefined,
+  routeNames: ReadonlySet<string>
+): { name: string; mount: readonly string[] } | undefined => {
+  if (routeNames.size === 0) return undefined;
+  const segments = new URL(request.url).pathname.split('/').filter(Boolean);
+  if (pinnedMount) {
+    if (segments.length <= pinnedMount.length) return undefined;
+    if (pinnedMount.some((segment, index) => segments[index] !== segment)) {
+      return undefined;
+    }
+    const name = segments[pinnedMount.length];
+    return routeNames.has(name) ? { name, mount: pinnedMount } : undefined;
+  }
+  const index = segments.findLastIndex((segment) => routeNames.has(segment));
+  if (index < 0) return undefined;
+  return { name: segments[index], mount: segments.slice(0, index) };
+};
+
 const routeNameOf = (
   request: Request,
   mount: readonly string[],
   routeNames: ReadonlySet<string>
-): string | undefined => {
-  if (routeNames.size === 0) return undefined;
-  const segments = new URL(request.url).pathname.split('/').filter(Boolean);
-  if (segments.length <= mount.length) return undefined;
-  if (mount.some((segment, index) => segments[index] !== segment)) {
-    return undefined;
-  }
-  const name = segments[mount.length];
-  return routeNames.has(name) ? name : undefined;
-};
+): string | undefined => routeMatchOf(request, mount, routeNames)?.name;
 
 const authorizationServerOf = (plugins: PluginManifest[]): string | undefined =>
   capabilityProvider(plugins, AUTH_CAPABILITY)?.auth?.authorizationServer;

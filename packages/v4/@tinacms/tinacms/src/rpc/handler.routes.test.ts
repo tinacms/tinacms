@@ -187,6 +187,39 @@ describe('server segment routes on createRpcHandler', () => {
     ).toBe(405);
   });
 
+  it('matches the route under any prefix when no rpcUrl is set, and hands it that mount', async () => {
+    const urls: string[] = [];
+    const handler = createRpcHandler({
+      plugins: [
+        routePlugin('route-plugin', async (_request, route) => {
+          urls.push(route.url.href);
+          return new Response('route', { status: 299 });
+        }),
+      ],
+      schema,
+    });
+    for (const path of ['/cms/api/x', '/cms/api/x/', '/cms/api/x/a/b']) {
+      expect((await handler(request(path, { method: 'GET' }))).status).toBe(
+        299
+      );
+    }
+    expect(new Set(urls)).toEqual(new Set(['http://tina.local/cms/api/x']));
+    expect(
+      (await handler(request('/cms/api/xy', { method: 'GET' }))).status
+    ).toBe(405);
+  });
+
+  it('keeps a pinned rpcUrl exact', async () => {
+    const handler = createRpcHandler({
+      plugins: [routePlugin('route-plugin')],
+      schema,
+      rpcUrl: '/cms/rpc',
+    });
+    expect(
+      (await handler(request('/other/cms/rpc/x', { method: 'GET' }))).status
+    ).toBe(405);
+  });
+
   it('answers an unknown GET with 405 and composes nothing', async () => {
     const server = vi.fn(async () => ({
       default: defineServerPlugin({ routes: { x: publicRoute(echoRoute) } }),
