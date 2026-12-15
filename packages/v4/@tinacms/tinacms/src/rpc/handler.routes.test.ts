@@ -282,14 +282,28 @@ describe('server segment routes on createRpcHandler', () => {
     expect(String(log.mock.calls[0]?.[1])).toMatch(logged);
   });
 
-  it('fails to compose a route plugin with no schema, and says to pass it', async () => {
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const handler = createRpcHandler({ plugins: [routePlugin('needs')] });
+  it('answers a route request with no schema 500, and still serves ops', async () => {
+    const handler = createRpcHandler({
+      plugins: [authPlugin, toolsPlugin, routePlugin('needs')],
+    });
     const response = await handler(request('/api/tina/x', { method: 'GET' }));
     expect(response.status).toBe(500);
-    expect(String(log.mock.calls[0]?.[1])).toMatch(
-      /route-needs-schema|"x".*mountHandler/
+    expect(await response.json()).toEqual({
+      error: {
+        code: 'route-needs-schema',
+        message: 'Pass the config schema to mountHandler.',
+      },
+    });
+    const op = await handler(
+      request('/api/tina/tools/ping', {
+        method: 'POST',
+        token: 'editor-token',
+        headers: { 'content-type': 'application/json' },
+        body: '{"value":"a"}',
+      })
     );
+    expect(op.status).toBe(200);
+    expect(seen).toEqual([]);
   });
 
   it.each([

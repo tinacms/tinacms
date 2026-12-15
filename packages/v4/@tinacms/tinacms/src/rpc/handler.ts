@@ -147,6 +147,13 @@ export const createRpcHandler = ({
     const matched = routeMatchOf(request, pinnedMount, routeNames);
     if (matched) {
       const { name: routeName, mount } = matched;
+      if (!schema) {
+        return errorResponse(
+          500,
+          'route-needs-schema',
+          'Pass the config schema to mountHandler.'
+        );
+      }
       const composed = await composedServer();
       if (composed instanceof Response) return composed;
       const routeHandler = composed.routes.get(routeName);
@@ -271,12 +278,6 @@ const composeServerRuntime = async (
     'rpc-server-hooks-no-schema',
     'A plugin registers a server hook or a custom validator, but the RPC handler has no `schema`. ' +
       'Pass the config schema to mountHandler so a save runs the validators and the hooks its collection lists.'
-  );
-  invariant(
-    routes.size === 0 || schema,
-    'route-needs-schema',
-    `A plugin mounts the route ${[...routes.keys()].map((name) => `"${name}"`).join(', ')}, but the RPC handler has no \`schema\`. ` +
-      'Pass the config schema to mountHandler.'
   );
   wrapContentSave(
     composed.segmentsByNamespace,
