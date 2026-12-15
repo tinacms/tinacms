@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { composeConfig, defineConfig } from './config';
 import { definePlugin } from './core/plugin';
-import type { FieldSchema } from './core/schema/types';
+import type { CollectionSchema, FieldSchema } from './core/schema/types';
 import { corePlugins, t } from './plugins/fields';
 
 const contentPlugin = definePlugin({
@@ -235,5 +235,108 @@ describe('defineConfig schema validation', () => {
     expect(() =>
       defineConfig({ plugins: [contentPlugin], schema: badSchema })
     ).toThrow(/collections` must be an array/);
+  });
+});
+
+describe('defineConfig collection templates', () => {
+  const body = { name: 'body', type: 'rich-text', isBody: true };
+  const templated = (
+    templates: unknown,
+    extra: Record<string, unknown> = {}
+  ): { collections: CollectionSchema[] } => ({
+    collections: [
+      { name: 'doc', format: 'mdx', templates, ...extra } as CollectionSchema,
+    ],
+  });
+  const configOf = (schema: { collections: CollectionSchema[] }) =>
+    defineConfig({ plugins: [contentPlugin], schema });
+
+  it('accepts templates with a shared body name and one label twice', () => {
+    expect(() =>
+      configOf(
+        templated([
+          { name: 'a', label: 'Same', fields: [t.string({ name: 'x' }), body] },
+          { name: 'b', label: 'Same', fields: [body] },
+          { name: 'c', fields: [t.string({ name: 'y' })] },
+        ])
+      )
+    ).not.toThrow();
+  });
+
+  it('refuses both fields and templates, and neither, naming the collection', () => {
+    expect(() =>
+      configOf(templated([{ name: 'a', fields: [] }], { fields: [] }))
+    ).toThrow(/Collection "doc" sets both/);
+    expect(() =>
+      configOf({
+        collections: [{ name: 'doc', format: 'md' } as CollectionSchema],
+      })
+    ).toThrow(/Collection "doc" sets neither/);
+  });
+
+  it('types refuse both and neither', () => {
+    // @ts-expect-error a collection takes `fields` or `templates`, not both
+    const _both: CollectionSchema = {
+      name: 'doc',
+      format: 'md',
+      fields: [],
+      templates: [],
+    };
+    // @ts-expect-error a collection needs `fields` or `templates`
+    const _neither: CollectionSchema = { name: 'doc', format: 'md' };
+    expect([_both, _neither]).toHaveLength(2);
+  });
+
+  it.each([
+    ['an empty templates list', [], /Collection "doc" has an empty/],
+    [
+      'a template with no name',
+      [{ fields: [] }],
+      /template of collection "doc" has no/,
+    ],
+    [
+      'two templates with one name',
+      [
+        { name: 'a', fields: [] },
+        { name: 'a', fields: [] },
+      ],
+      /Collection "doc" has two templates named "a"/,
+    ],
+    [
+      'a field named _template',
+      [{ name: 'a', fields: [t.string({ name: '_template' })] }],
+      /Template "a" of collection "doc" has a field named "_template"/,
+    ],
+    [
+      'two isBody fields in one template',
+      [{ name: 'a', fields: [body, { ...body, name: 'other' }] }],
+      /Template "a" of collection "doc" has more than one `isBody`/,
+    ],
+    [
+      'isBody fields with different names',
+      [
+        { name: 'a', fields: [body] },
+        { name: 'b', fields: [{ ...body, name: 'text' }] },
+      ],
+      /templates of collection "doc" name their `isBody` field differently/,
+    ],
+    [
+      'a non-body field with the body name',
+      [
+        { name: 'a', fields: [body] },
+        { name: 'b', fields: [t.string({ name: 'body' })] },
+      ],
+      /Template "b" of collection "doc" has a field named "body" that is not `isBody`/,
+    ],
+  ])('refuses %s', (_label, templates, message) => {
+    expect(() => configOf(templated(templates))).toThrow(message);
+  });
+
+  it('sees a field type used only inside a template', () => {
+    expect(() =>
+      configOf(
+        templated([{ name: 'a', fields: [{ name: 'p', type: 'image' }] }])
+      )
+    ).toThrow(/`image` fields need a media plugin/);
   });
 });

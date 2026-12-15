@@ -245,6 +245,7 @@ describe('content slice', () => {
     await harness.slice().list('post');
     expect(Object.keys(harness.slice())).toEqual([
       'local',
+      'templateSaves',
       'list',
       'get',
       'update',

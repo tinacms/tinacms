@@ -6,7 +6,7 @@ import { DocumentForm } from '../../../admin/document-form';
 import { asResolvedConfig } from '../../../config';
 import { toFieldAddress } from '../../../core/field/address';
 import { useFormStore } from '../../../form/form-store';
-import type { CollectionSchema } from '../../../core/schema/types';
+import type { DocumentShape } from '../../../core/schema/types';
 import { FormProvider, TinaProvider, useActiveField } from '../../../editor';
 import { t } from '../../../index';
 import { LevelHead } from '../../../test/level-head';
@@ -37,7 +37,7 @@ const blocks = (name: string) =>
     ],
   });
 
-const collection: CollectionSchema = {
+const collection: DocumentShape = {
   name: 'page',
   label: 'Pages',
   format: 'mdx',
@@ -314,7 +314,7 @@ describe.each([
   });
 });
 
-const rowsCollection: CollectionSchema = {
+const rowsCollection: DocumentShape = {
   name: 'sheet',
   label: 'Sheets',
   format: 'json',

@@ -26,7 +26,7 @@ const foot = async (sheet: Locator) => {
 };
 
 /** AC1: a foot sheet at the screen's foot, at least half the screen, with handle, x and focus inside. */
-const expectFootSheet = async (page: Page) => {
+const expectFootSheet = async (page: Page, closeName = 'Close') => {
   const sheet = page.locator(SHEET);
   await expect(sheet).toBeVisible();
   await settle(page);
@@ -37,7 +37,7 @@ const expectFootSheet = async (page: Page) => {
     sheet.getByRole('button', { name: 'Close sheet' })
   ).toBeVisible();
   await expect(
-    sheet.getByRole('button', { name: 'Close', exact: true })
+    sheet.getByRole('button', { name: closeName, exact: true })
   ).toBeVisible();
   expect(
     await sheet.evaluate((el) => el.contains(document.activeElement))
@@ -96,7 +96,7 @@ test.describe('dialogs as foot sheets on a phone', () => {
   test('the collection table rename dialog', async ({ page }) => {
     await page.goto(POSTS_FOLDER);
     await openRowMenu(page, 'Getting started', 'Rename');
-    const sheet = await expectFootSheet(page);
+    const sheet = await expectFootSheet(page, 'Close dialog');
     await expect(
       sheet.getByRole('textbox', { name: 'File name' })
     ).toBeVisible();
@@ -109,7 +109,7 @@ test.describe('dialogs as foot sheets on a phone', () => {
   }) => {
     await page.goto(POSTS_FOLDER);
     await openRowMenu(page, 'Getting started', 'Rename');
-    const sheet = await expectFootSheet(page);
+    const sheet = await expectFootSheet(page, 'Close dialog');
     await fakeKeyboard(page, KEYBOARD);
     await expect.poll(() => foot(sheet)).toBe(SCREEN.height - KEYBOARD);
     await expect(
@@ -119,7 +119,7 @@ test.describe('dialogs as foot sheets on a phone', () => {
       sheet.getByRole('button', { name: 'Cancel' })
     ).toBeInViewport();
     await expect(
-      sheet.getByRole('button', { name: 'Rename' })
+      sheet.getByRole('button', { name: 'Rename document' })
     ).toBeInViewport();
     await fakeKeyboard(page, 0);
     await expect.poll(() => foot(sheet)).toBe(SCREEN.height);

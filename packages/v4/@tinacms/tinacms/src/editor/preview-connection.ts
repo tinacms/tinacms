@@ -9,7 +9,12 @@ import {
   resolveReferences,
 } from '../core/form/references';
 import { invariant } from '../core/invariant';
-import type { CollectionSchema, TinaDocument } from '../core/schema/types';
+import { documentShapeOf, TEMPLATE_KEY } from '../core/schema/children';
+import type {
+  CollectionSchema,
+  DocumentShape,
+  TinaDocument,
+} from '../core/schema/types';
 import {
   type FormId,
   type FormStore,
@@ -145,6 +150,15 @@ function createHandlers(deps: Deps) {
     );
   };
 
+  const shapeFor = (
+    path: string,
+    values: FormValues | undefined
+  ): DocumentShape | undefined => {
+    const collection = collectionFor(path);
+    if (!(collection && values)) return undefined;
+    return documentShapeOf(collection, documentOf(values)[TEMPLATE_KEY]);
+  };
+
   const warnOnce = (key: string, message: string) => {
     if (persistent.warned.has(key)) return;
     persistent.warned.add(key);
@@ -163,7 +177,7 @@ function createHandlers(deps: Deps) {
   };
 
   const resolved = (
-    collection: CollectionSchema,
+    collection: DocumentShape,
     values: FormValues
   ): TinaDocument =>
     resolveReferences(
@@ -173,7 +187,7 @@ function createHandlers(deps: Deps) {
       resolveReference
     );
 
-  const warmReferences = (collection: CollectionSchema, values: FormValues) => {
+  const warmReferences = (collection: DocumentShape, values: FormValues) => {
     if (!content) return;
     for (const reference of collectReferences(
       documentOf(values),
@@ -210,8 +224,8 @@ function createHandlers(deps: Deps) {
   };
 
   const publish = (path: string, documentName: string | undefined) => {
-    const collection = collectionFor(path);
     const scope = forms()[toFormId(path)];
+    const collection = shapeFor(path, scope?.values);
     if (!(collection && scope)) return;
     post(valuesMessage(resolved(collection, scope.values), documentName));
     warmReferences(collection, scope.values);
@@ -232,8 +246,8 @@ function createHandlers(deps: Deps) {
         : [];
     const shown = new Set(paths);
     for (const path of paths) {
-      const collection = collectionFor(path);
       const values = forms()[toFormId(path)]?.values;
+      const collection = shapeFor(path, values);
       if (!(collection && values)) continue;
       for (const reference of collectReferences(
         documentOf(values),
@@ -295,8 +309,8 @@ function createHandlers(deps: Deps) {
       mark = { address: `${crossing}.${entry.address}` };
     }
     if (!mark) return null;
-    const collection = collectionFor(path);
     const values = forms()[toFormId(path)]?.values;
+    const collection = shapeFor(path, values);
     const label =
       collection && values
         ? fieldsAlong(entry.address, collection.fields, (address) =>
@@ -488,8 +502,8 @@ function createHandlers(deps: Deps) {
     const clickedReady = ensureDocument(clicked);
     if (clickedReady !== true && !(await clickedReady)) return;
     if (token !== persistent.click) return;
-    const collection = collectionFor(clicked.path);
     const values = valuesOf(clicked);
+    const collection = shapeFor(clicked.path, values);
     if (!(collection && values)) return;
     const crossing = findCrossing(
       address,

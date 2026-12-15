@@ -7,7 +7,11 @@ import type { BranchInfo } from '../core/branch/contract';
 import { currentBranchOf } from '../core/branch/contract';
 import type { DocumentEntry, DocumentSummary } from '../core/content/contract';
 import { type PluginManifest, definePlugin } from '../core/plugin';
-import type { CollectionSchema, TinaDocument } from '../core/schema/types';
+import type {
+  CollectionBase,
+  CollectionSchema,
+  TinaDocument,
+} from '../core/schema/types';
 import type { AdminScreenProps } from '../core/screen/contract';
 import { draftKey } from '../form/drafts';
 import { toFormId } from '../form/form-store';
@@ -22,7 +26,7 @@ type Mode = 'local' | 'branches' | 'none';
 
 const collection = (
   name: string,
-  extra: Partial<CollectionSchema> = {}
+  extra: Partial<CollectionBase> = {}
 ): CollectionSchema => ({
   name,
   path: `content/${name}s`,

@@ -6,7 +6,7 @@ import { capabilityProvider } from '../core/mount';
 import { composeOverridableRegistry } from '../core/overridable-registry';
 import { SEARCH_INDEX_HOOK } from '../core/search/index-contract';
 import { isRecord } from '../utils/is-record';
-import { scalarItemOf } from '../core/schema/children';
+import { fieldsetsOf, scalarItemOf } from '../core/schema/children';
 import type { FieldProvision, PluginManifest } from '../core/plugin';
 import {
   ALLOWED_ACTION_NAMES,
@@ -87,7 +87,9 @@ const fieldTypesIn = (fields: FieldSchema[]): string[] =>
 
 const usedFieldTypes = (collections: CollectionSchema[]): string[] => [
   ...new Set(
-    collections.flatMap((collection) => fieldTypesIn(collection.fields))
+    collections.flatMap((collection) =>
+      fieldsetsOf(collection).flatMap(fieldTypesIn)
+    )
   ),
 ];
 
@@ -102,7 +104,9 @@ const validatorNamesIn = (fields: FieldSchema[]): string[] =>
 
 const usedValidators = (collections: CollectionSchema[]): string[] => [
   ...new Set(
-    collections.flatMap((collection) => validatorNamesIn(collection.fields))
+    collections.flatMap((collection) =>
+      fieldsetsOf(collection).flatMap(validatorNamesIn)
+    )
   ),
 ];
 
@@ -150,6 +154,10 @@ const nodesIn = (fields: unknown[] = []): Record<string, unknown>[] =>
     ];
   });
 
+const nodesInCollection = (
+  collection: CollectionSchema
+): Record<string, unknown>[] => fieldsetsOf(collection).flatMap(nodesIn);
+
 const templatesOf = (
   node: Record<string, unknown>
 ): Record<string, unknown>[] =>
@@ -157,7 +165,7 @@ const templatesOf = (
 
 const assertNoDroppedOptions = (collections: CollectionSchema[]): void => {
   for (const collection of collections) {
-    for (const node of nodesIn(collection.fields)) {
+    for (const node of nodesInCollection(collection)) {
       const owners = [
         { kind: 'field', owner: node },
         ...templatesOf(node).map((owner) => ({ kind: 'template', owner })),
@@ -250,7 +258,7 @@ const isArrayNode = (node: Record<string, unknown>): boolean =>
 // Each `of` item row would repeat the help text, or show a row with no editor.
 const assertScalarItemsAreVisible = (collections: CollectionSchema[]): void => {
   for (const collection of collections) {
-    for (const node of nodesIn(collection.fields)) {
+    for (const node of nodesInCollection(collection)) {
       if (!isArrayNode(node) || !isRecord(node.of)) continue;
       for (const option of ['hidden', 'description']) {
         invariant(
@@ -267,7 +275,7 @@ const PICKERS = ['list', 'grid'];
 
 const assertObjectDisplays = (collections: CollectionSchema[]): void => {
   for (const collection of collections) {
-    for (const node of nodesIn(collection.fields)) {
+    for (const node of nodesInCollection(collection)) {
       if (node.type !== OBJECT_FIELD_TYPE || !('display' in node)) continue;
       if (node.display === undefined) continue;
       invariant(
@@ -281,7 +289,7 @@ const assertObjectDisplays = (collections: CollectionSchema[]): void => {
 
 const assertTemplatesArrayOptions = (collections: CollectionSchema[]): void => {
   for (const collection of collections) {
-    for (const node of nodesIn(collection.fields)) {
+    for (const node of nodesInCollection(collection)) {
       if (!isArrayNode(node)) continue;
       const where = `The array "${String(node.name)}" in collection "${collection.name}"`;
       if (Array.isArray(node.templates)) {
@@ -325,17 +333,21 @@ const assertSearchFields = (config: ResolvedConfig): void => {
     );
     for (const [fieldName, weight] of Object.entries(weights)) {
       const where = `The search plugin "${provider.name}" lists the field "${fieldName}" of collection "${collectionName}"`;
-      const field = collection.fields.find(({ name }) => name === fieldName);
+      const matches = fieldsetsOf(collection).flatMap((fields) =>
+        fields.filter(({ name }) => name === fieldName)
+      );
       invariant(
-        field,
+        matches.length > 0,
         'search-unknown-field',
         `${where}, but the collection has no top-level field with that name.`
       );
-      invariant(
-        SEARCHABLE_FIELD_TYPES.includes(field.type),
-        'search-field-type',
-        `${where}, but its type is "${field.type}". Search reads "string" and "rich-text" fields only.`
-      );
+      for (const field of matches) {
+        invariant(
+          SEARCHABLE_FIELD_TYPES.includes(field.type),
+          'search-field-type',
+          `${where}, but its type is "${field.type}". Search reads "string" and "rich-text" fields only.`
+        );
+      }
       invariant(
         Number.isFinite(weight) && weight > 0,
         'search-field-weight',

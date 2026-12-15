@@ -71,6 +71,10 @@ export const FORMAT_EXTENSIONS: Record<CollectionFormat, string> = {
   yaml: '.yaml',
 };
 
+export const collectionFormats = (
+  format: CollectionBase['format']
+): CollectionFormat[] => (Array.isArray(format) ? format : [format]);
+
 export const formatForPath = (
   documentPath: string
 ): CollectionFormat | undefined => {
@@ -117,15 +121,14 @@ export const HELP_KEY_NAMES = [
 /** The one scheme rule a help url must match, shared by the codegen assertion and the Admin UI's runtime guard. */
 export const HELP_URL_PATTERN = /^https?:\/\/\S/i;
 
-export interface CollectionSchema {
+export interface CollectionBase {
   name: string;
   label?: string;
   path?: string;
   format: CollectionFormat | CollectionFormat[];
-  fields: FieldSchema[];
   hooks?: HookRef[];
   allowedActions?: AllowedActions;
-  /** Shown above the collection's table by a later change. */
+  /** Shown above the collection's table at its top level. */
   description?: string;
   /**
    * True leaves the collection out of the Admin UI lists (ADR-032). Its
@@ -140,6 +143,18 @@ export interface CollectionSchema {
    */
   help?: CollectionHelp;
 }
+
+export type CollectionSchema = CollectionBase &
+  (
+    | { fields: FieldSchema[]; templates?: undefined }
+    | { templates: TemplateSchema[]; fields?: undefined }
+  );
+
+export type DocumentShape = CollectionBase & {
+  fields: FieldSchema[];
+  template?: string;
+  templates?: undefined;
+};
 
 /** True when the Admin UI lists the collection. */
 export const isListedCollection = (collection: CollectionSchema): boolean =>

@@ -430,7 +430,7 @@ describe('PanelHeader', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 
-  it('puts the action right after the title by default, and before the menu, Maximise and close with actionAt end', async () => {
+  it('puts the action right after the title by default, and before Maximise, the menu and close with actionAt end', async () => {
     const user = userEvent.setup();
     const header = (actionAt?: 'start' | 'end') => (
       <PanelHeader
@@ -457,9 +457,9 @@ describe('PanelHeader', () => {
     const action = screen.getByRole('button', { name: 'Upload' });
     expect(title.nextElementSibling).not.toBe(action);
     expect(action.nextElementSibling).toBe(
-      screen.getByRole('button', { name: 'Media actions' })
+      screen.getByRole('button', { name: 'Maximise' })
     );
-    for (const name of ['Upload', 'Media actions', 'Maximise', 'Close']) {
+    for (const name of ['Upload', 'Maximise', 'Media actions', 'Close']) {
       await user.tab();
       expect(screen.getByRole('button', { name })).toHaveFocus();
     }

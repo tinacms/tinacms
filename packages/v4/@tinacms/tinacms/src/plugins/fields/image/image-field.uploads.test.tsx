@@ -22,10 +22,7 @@ import {
   type MediaUploadOptions,
 } from '../../../core/media/contract';
 import { definePlugin } from '../../../core/plugin';
-import type {
-  CollectionSchema,
-  TinaDocument,
-} from '../../../core/schema/types';
+import type { DocumentShape, TinaDocument } from '../../../core/schema/types';
 import {
   FormProvider,
   TinaProvider,
@@ -167,7 +164,7 @@ const contentPlugin = definePlugin({
   }),
 });
 
-const flat: CollectionSchema = {
+const flat: DocumentShape = {
   name: 'post',
   label: 'Posts',
   format: 'mdx',
@@ -205,7 +202,7 @@ function Document({
   document,
   keepForm,
 }: {
-  schema: CollectionSchema;
+  schema: DocumentShape;
   document: TinaDocument | undefined;
   keepForm: boolean;
 }) {
@@ -232,7 +229,7 @@ function Document({
 }
 
 const host = (
-  schema: CollectionSchema,
+  schema: DocumentShape,
   document?: TinaDocument,
   beside?: ReactNode,
   keepForm = false
@@ -259,10 +256,8 @@ const host = (
   </TinaProvider>
 );
 
-const renderField = (
-  document?: TinaDocument,
-  schema: CollectionSchema = flat
-) => render(host(schema, document));
+const renderField = (document?: TinaDocument, schema: DocumentShape = flat) =>
+  render(host(schema, document));
 
 const fieldGroup = (name: string) =>
   screen.findByRole('group', { name: new RegExp(`^${name}\\b`) });
@@ -503,7 +498,7 @@ describe('a file dropped on an empty image field', () => {
 });
 
 describe('a file that lands after the editor moved on', () => {
-  const levelled: CollectionSchema = {
+  const levelled: DocumentShape = {
     name: 'post',
     label: 'Posts',
     format: 'mdx',
@@ -1427,7 +1422,7 @@ describe('a drop the image field turns away', () => {
   });
 
   it('takes no drop on a read-only field, and still shows its value', async () => {
-    const locked: CollectionSchema = {
+    const locked: DocumentShape = {
       ...flat,
       fields: [
         t.image({ name: 'hero', label: 'Hero', readOnly: true }),
@@ -1448,7 +1443,7 @@ describe('a drop the image field turns away', () => {
   });
 
   it('keeps a required field invalid while a file is dragged over it', async () => {
-    const needed: CollectionSchema = {
+    const needed: DocumentShape = {
       ...flat,
       fields: [
         t.image({ name: 'hero', label: 'Hero', validators: [required()] }),
@@ -1474,7 +1469,7 @@ describe('a drop the image field turns away', () => {
 describe('an image field inside other fields', () => {
   const NESTED: {
     name: string;
-    schema: CollectionSchema;
+    schema: DocumentShape;
     document: TinaDocument;
     open: string[];
     root: string;
@@ -1558,7 +1553,7 @@ describe('an image field inside other fields', () => {
     }
   );
 
-  const authors: CollectionSchema = {
+  const authors: DocumentShape = {
     name: 'post',
     label: 'Posts',
     format: 'mdx',

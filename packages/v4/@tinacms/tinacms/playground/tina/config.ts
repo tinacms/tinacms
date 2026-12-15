@@ -255,6 +255,47 @@ export const seoDefaultsCollection = {
   ],
 } satisfies CollectionSchema;
 
+export const templatesCollection = {
+  name: 'templates',
+  label: 'Templates',
+  path: 'content/templates',
+  description: 'One collection whose documents use different templates.',
+  format: 'mdx',
+  templates: [
+    {
+      name: 'article',
+      label: 'Article',
+      fields: [
+        t.string({ name: 'title', label: 'Title', validators: [required()] }),
+        t.string({ name: 'summary', label: 'Summary' }),
+        t.richText({ name: 'body', label: 'Body', isBody: true }),
+      ],
+    },
+    {
+      name: 'announcement',
+      label: 'Announcement',
+      fields: [
+        t.string({ name: 'headline', label: 'Headline' }),
+        t.boolean({ name: 'pinned', label: 'Pinned' }),
+      ],
+    },
+  ],
+} satisfies CollectionSchema;
+
+export const manyTemplatesCollection = {
+  name: 'variants',
+  label: 'Variants',
+  path: 'content/variants',
+  description:
+    'Twelve templates, so the New document template list scrolls on a phone.',
+  format: 'mdx',
+  templates: Array.from({ length: 12 }, (_, index) => ({
+    name: `variant${index + 1}`,
+    label: `Variant ${index + 1}`,
+    fields: [t.string({ name: 'title', label: 'Title' })],
+  })),
+} satisfies CollectionSchema;
+
 export default defineConfig({
   plugins: [
     localContentPlugin(),
@@ -272,6 +313,8 @@ export default defineConfig({
       manyRequiredCollection,
       lockableCollection,
       seoDefaultsCollection,
+      templatesCollection,
+      manyTemplatesCollection,
     ],
   },
 });

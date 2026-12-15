@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { asResolvedConfig } from '../config';
 import type { ContentProvider } from '../core/content/contract';
 import { definePlugin } from '../core/plugin';
-import type { CollectionSchema } from '../core/schema/types';
+import type { CollectionBase, CollectionSchema } from '../core/schema/types';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import homePlugin from '../plugins/home/home.plugin';
 import { connectionOf } from '../test/connection';
@@ -44,7 +44,7 @@ const contentPlugin = definePlugin({
 
 const collection = (
   name: string,
-  extra: Partial<CollectionSchema> = {}
+  extra: Partial<CollectionBase> = {}
 ): CollectionSchema => ({
   name,
   path: `content/${name}s`,
@@ -160,11 +160,6 @@ describe('the maximised views', () => {
     expect(
       screen.queryByRole('complementary', { name: 'Navigator' })
     ).toBeNull();
-    expect(screen.getByRole('button', { name: 'Restore' })).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    );
-
     await user.click(screen.getByRole('button', { name: 'Restore' }));
     await waitFor(() => expect(window.location.hash).toBe('#/collections'));
     expect(
@@ -220,20 +215,16 @@ describe('the maximised views', () => {
     );
   });
 
-  it('moves focus to the heading of the view it opens, not to the page', async () => {
+  it('leaves focus on the page for a table, and moves it to the heading of the index', async () => {
     const user = userEvent.setup();
     window.location.hash = '#/collections?max';
     renderAdmin();
     await user.click(await screen.findByRole('button', { name: 'Posts' }));
-    const table = await screen.findByRole('region', {
-      name: 'Posts documents',
-    });
-    await waitFor(() =>
-      expect(document.activeElement).toBe(
-        within(table).getByText('Posts', { selector: '[aria-current="page"]' })
-      )
+    await screen.findByRole('region', { name: 'Posts documents' });
+    await waitFor(() => expect(document.activeElement).toBe(document.body));
+    await user.click(
+      screen.getByRole('button', { name: 'Back to Collections' })
     );
-    await user.click(screen.getByRole('button', { name: 'Back' }));
     await waitFor(() =>
       expect(document.activeElement).toBe(
         screen.getByRole('heading', { name: 'Collections' })

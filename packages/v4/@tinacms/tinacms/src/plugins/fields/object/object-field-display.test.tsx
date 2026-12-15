@@ -7,7 +7,7 @@ import type { FieldDescriptor } from '../../../core/field/contract';
 import { drillsInAt } from '../../../editor/form-view-state';
 import { toFieldAddress } from '../../../core/field/address';
 import type {
-  CollectionSchema,
+  DocumentShape,
   FieldSchema,
   TinaDocument,
 } from '../../../core/schema/types';
@@ -35,7 +35,7 @@ const leaf = () => t.string({ name: 'note', label: 'Note' });
 const collectionWith = (
   deepDisplay?: ObjectDisplay,
   topDisplay?: ObjectDisplay
-): CollectionSchema => ({
+): DocumentShape => ({
   name: 'page',
   label: 'Pages',
   format: 'mdx',
@@ -78,7 +78,7 @@ function Activate({ address }: { address: string }) {
 }
 
 const renderForm = (
-  collection: CollectionSchema,
+  collection: DocumentShape,
   document: TinaDocument = {
     seo: { title: 'Home', mid: { deep: { note: 'n' } } },
   },

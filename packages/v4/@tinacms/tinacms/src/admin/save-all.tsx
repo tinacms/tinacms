@@ -9,8 +9,16 @@ import { Save } from 'lucide-react';
 import { type ReactNode, use, useId, useRef, useState } from 'react';
 import { ContentError } from '../core/content/contract';
 import { resolveFormHooks } from '../core/form/hooks';
-import { fieldsOf } from '../core/schema/children';
-import type { CollectionSchema, FieldSchema } from '../core/schema/types';
+import {
+  documentShapeOf,
+  fieldsOf,
+  TEMPLATE_KEY,
+} from '../core/schema/children';
+import type {
+  CollectionSchema,
+  DocumentShape,
+  FieldSchema,
+} from '../core/schema/types';
 import { useBranchView } from '../editor/branch';
 import { TinaRuntimeContext } from '../editor/context';
 import { useSaveDocument } from '../editor/content-queries';
@@ -41,6 +49,7 @@ import {
   useSaveAllState,
 } from '../form/form-store';
 import { formatAdminRoute } from './routing';
+import { revealForm } from './one-view';
 import { saveFailureWords } from './save-failure';
 import { dismissSaveFailedToast } from './document-form';
 import { statusWords } from './status-words';
@@ -60,7 +69,7 @@ const documentName = (formId: FormId) => formId.split('/').at(-1) ?? formId;
 
 // The label of the deepest field the address names. A list index has no label of its own.
 const labelAt = (
-  collection: CollectionSchema,
+  collection: DocumentShape,
   address: string
 ): string | undefined => {
   let level: FieldSchema[] | undefined = collection.fields;
@@ -84,7 +93,11 @@ const firstInvalidField = (
     Object.entries(isEdited(form) ? form.errors : {})[0] ?? [];
   const message = messages?.[0];
   if (!address || !message) return 'Some fields are not valid';
-  return `${labelAt(collection, address) ?? address}: ${message}`;
+  const shape = documentShapeOf(
+    collection,
+    isEdited(form) ? form.values[TEMPLATE_KEY] : undefined
+  );
+  return `${(shape && labelAt(shape, address)) ?? address}: ${message}`;
 };
 
 const failureOf = (
@@ -117,7 +130,7 @@ const failureOf = (
   if (cause instanceof ContentError) {
     const stop = STOPPING_CODES.includes(cause.code);
     const words =
-      cause.code === 'not-found'
+      cause.code === 'not-found' || cause.code === 'invalid-template'
         ? cause.message
         : saveFailureWords(cause).title;
     return { result: { status: 'failed', words }, stop };
@@ -301,7 +314,10 @@ function SaveResults() {
                 {result.status !== 'saved' && collection ? (
                   <a
                     className='text-primary underline'
-                    onClick={() => setOpen(false)}
+                    onClick={() => {
+                      setOpen(false);
+                      revealForm();
+                    }}
                     href={formatAdminRoute({
                       view: 'document',
                       collection,

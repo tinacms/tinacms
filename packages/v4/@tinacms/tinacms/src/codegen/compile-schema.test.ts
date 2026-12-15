@@ -1016,3 +1016,102 @@ describe('compileSchema search fields', () => {
     expect(() => compileSchema(config)).not.toThrow();
   });
 });
+
+describe('compileSchema collection templates', () => {
+  const plugins = [
+    fieldPlugin('string', 1),
+    fieldPlugin('rich-text', 1),
+    fieldPlugin('number', 4),
+    fieldPlugin('boolean', 1),
+  ];
+  const withTemplates = (
+    templates: { name: string; fields: FieldSchema[] }[],
+    extra: Pick<ResolvedConfig, 'plugins'>['plugins'] = []
+  ): ResolvedConfig =>
+    asResolvedConfig({
+      plugins: [...plugins, ...extra],
+      schema: {
+        collections: [
+          { name: 'doc', path: 'content/docs', format: 'mdx', templates },
+        ],
+      },
+    });
+
+  it('writes the templates to the lock verbatim and pins a type only a template uses', () => {
+    const templates = [
+      { name: 'a', fields: [{ name: 'title', type: 'string' }] },
+      { name: 'b', fields: [{ name: 'count', type: 'number' }] },
+    ];
+    const lock = compileSchema(withTemplates(templates));
+    expect(lock.schema.collections[0]).toMatchObject({ templates });
+    expect(lock.primitives).toEqual({ number: 4, string: 1 });
+  });
+
+  it('refuses an unknown field type, a dropped option and an unknown validator inside a template', () => {
+    expect(() =>
+      compileSchema(
+        withTemplates([{ name: 'a', fields: [{ name: 'x', type: 'image' }] }])
+      )
+    ).toThrow(/uses the field type "image"/);
+    expect(() =>
+      compileSchema(
+        withTemplates([
+          {
+            name: 'a',
+            fields: [{ name: 'x', type: 'string', ui: {} } as FieldSchema],
+          },
+        ])
+      )
+    ).toThrow(/field "x" in collection "doc" sets "ui"/);
+    expect(() =>
+      compileSchema(
+        withTemplates([
+          {
+            name: 'a',
+            fields: [
+              { name: 'x', type: 'string', validators: [{ name: 'nope' }] },
+            ],
+          },
+        ])
+      )
+    ).toThrow(/nope/);
+  });
+
+  describe('search fields', () => {
+    const search = (fields: SearchFields) => [
+      defineSearchPlugin({
+        name: 'test:search',
+        fields,
+        server: () => import('../test/in-memory-search.server'),
+      }),
+    ];
+    const templates = [
+      { name: 'a', fields: [{ name: 'title', type: 'string' }] },
+      {
+        name: 'b',
+        fields: [
+          { name: 'title', type: 'boolean' },
+          { name: 'summary', type: 'string' },
+        ],
+      },
+    ];
+
+    it('accepts a field that one template has', () => {
+      expect(() =>
+        compileSchema(withTemplates(templates, search({ doc: { summary: 1 } })))
+      ).not.toThrow();
+    });
+
+    it('refuses a field that no template has', () => {
+      expect(() =>
+        compileSchema(withTemplates(templates, search({ doc: { nope: 1 } })))
+      ).toThrow(/"nope" of collection "doc"/);
+    });
+
+    it('checks the type in every template that has the field', () => {
+      expect(() =>
+        compileSchema(withTemplates(templates, search({ doc: { title: 1 } })))
+      ).toThrow(/"title" of collection "doc".*"boolean"/);
+    });
+  });
+});

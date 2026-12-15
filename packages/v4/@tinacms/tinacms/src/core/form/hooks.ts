@@ -16,12 +16,12 @@ import {
   type ResolvedSegment,
   definePlugin,
 } from '../plugin';
-import type { CollectionSchema, HookRef, TinaDocument } from '../schema/types';
+import type { DocumentShape, HookRef, TinaDocument } from '../schema/types';
 
 export interface FormHookScope {
   formId: FormId;
   path: string;
-  collection: CollectionSchema;
+  collection: DocumentShape;
 }
 
 export interface FieldEdit {
@@ -50,7 +50,7 @@ export type FormHookRegistry = ReadonlyMap<string, FormHookFactory>;
 // writes to, or undefined on a Data Layer that has no branches.
 export interface ServerHookScope {
   path: string;
-  collection: CollectionSchema;
+  collection: DocumentShape;
   session: Session | null;
   branch?: string;
 }

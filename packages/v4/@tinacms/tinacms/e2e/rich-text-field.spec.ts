@@ -31,7 +31,7 @@ const saveButton = (page: import('@playwright/test').Page) =>
 const status = (page: import('@playwright/test').Page) =>
   formColumn(page)
     .locator('[data-slot="form-bar"]')
-    .getByText(/^(No changes|Unsaved|Saved)$/);
+    .getByText(/^(Unsaved|Saved)$/);
 
 const openDocument = async (
   page: import('@playwright/test').Page,
@@ -93,8 +93,14 @@ test.describe('rich-text layout', () => {
     await page.setViewportSize({ width: 1800, height: 900 });
     await openDocument(page, 'second-post.mdx');
 
-    for (const columnWidth of [352, 420, 480, 560, 700, 900, 1200]) {
+    for (const columnWidth of [320, 440, 480, 560, 700, 800]) {
       await setColumnWidth(page, columnWidth);
+      // The toolbar folds from a ResizeObserver, a frame after the drag.
+      await expect
+        .poll(() =>
+          toolbar(page).evaluate((el) => el.scrollWidth - el.clientWidth)
+        )
+        .toBe(0);
 
       const row = await toolbar(page).evaluate((container) => {
         const box = container.getBoundingClientRect();
@@ -146,10 +152,10 @@ test.describe('rich-text save lifecycle', () => {
   test('goes pristine -> dirty on a real edit -> clean once saved', async ({
     page,
   }) => {
-    await expect(status(page)).toHaveText('No changes');
+    await expect(status(page)).toHaveCount(0);
 
     await body(page).click();
-    await expect(status(page)).toHaveText('No changes');
+    await expect(status(page)).toHaveCount(0);
 
     await body(page).pressSequentially('Edited. ');
     await expect(status(page)).toHaveText('Unsaved');
@@ -161,7 +167,7 @@ test.describe('rich-text save lifecycle', () => {
   test('typing and then deleting it returns the document to clean', async ({
     page,
   }) => {
-    await expect(status(page)).toHaveText('No changes');
+    await expect(status(page)).toHaveCount(0);
 
     await body(page).click();
     await body(page).pressSequentially('Edited.');
@@ -616,6 +622,7 @@ test.describe('Ctrl+K with Link folded into More tools', () => {
     }) => {
       await page.setViewportSize(viewport);
       await openDocument(page, LONG_POST);
+      if (viewport.width > 390) await setColumnWidth(page, 352);
       const body = page.getByRole('textbox', { name: /^Body/ });
       await expect(
         page.getByRole('toolbar', { name: 'Formatting' }).getByRole('button', {

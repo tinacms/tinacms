@@ -78,7 +78,7 @@ test('Cmd/Ctrl+S with the search dialog open saves nothing, and the browser dial
 
   expect(await savePrevented(page)).toBe(true);
   await page.keyboard.press('Escape');
-  await expect(statusBar(page)).toContainText('Unsaved changes');
+  await expect(statusBar(page)).toContainText('Unsaved');
   expect(sent).toHaveLength(0);
 });
 
@@ -166,7 +166,7 @@ test('Cmd/Ctrl+S inside the preview iframe stays the browser’s and saves nothi
   await page.keyboard.press('ControlOrMeta+s');
   await page.waitForTimeout(500);
   expect(sent).toHaveLength(0);
-  await expect(statusBar(page)).toContainText('Unsaved changes');
+  await expect(statusBar(page)).toContainText('Unsaved');
   await expect(title(page)).toHaveValue(/!$/);
 });
 
