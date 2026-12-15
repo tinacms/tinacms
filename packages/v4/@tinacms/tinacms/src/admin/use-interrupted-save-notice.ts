@@ -3,7 +3,7 @@ import { use, useEffect } from 'react';
 import { branchSliceOf } from '../core/branch/contract';
 import { TinaRuntimeContext } from '../editor/context';
 import { useTinaStore } from '../editor/hooks';
-import { clearSaveMarker, readSaveMarker } from './branch-save-marker';
+import { clearSaveMarker, readLeftSaveMarker } from './branch-save-marker';
 import { blockedReason } from './shell-bars';
 
 const TOAST_ID = 'interrupted-branch-save';
@@ -24,9 +24,8 @@ export function useInterruptedSaveNotice(): void {
   useEffect(() => {
     if (!ready || !runtime) return;
     const slice = branchSliceOf(runtime.store.getState());
-    const marker = readSaveMarker();
-    // A marker newer than this page load belongs to a save running in it.
-    if (!slice || !marker || marker.startedAt >= performance.timeOrigin) return;
+    const marker = readLeftSaveMarker();
+    if (!slice || !marker) return;
     const listed = slice.list.includes(marker.name);
     if (!listed && Date.now() - marker.startedAt < MAY_STILL_LAND_MS) return;
     clearSaveMarker();
@@ -35,7 +34,7 @@ export function useInterruptedSaveNotice(): void {
       id: TOAST_ID,
       tone: 'info',
       title: `Your save to ${marker.name} may have finished`,
-      text: 'The page reloaded while it ran.',
+      text: 'The page reloaded before the server answered.',
       duration: Number.POSITIVE_INFINITY,
       action: {
         label: 'Switch',

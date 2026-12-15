@@ -2,6 +2,7 @@ import { toast } from '@tinacms/ui/components/toast';
 import { takenBy } from '@tinacms/ui/lib/branch-name';
 import { create } from 'zustand';
 import { branchSliceOf } from '../core/branch/contract';
+import { ContentError } from '../core/content/contract';
 import type { TinaDocument } from '../core/schema/types';
 import { resolveFormHooks } from '../core/form/hooks';
 import type { SavedDocument, TinaRuntime } from '../editor/context';
@@ -338,6 +339,12 @@ export function setBranchSaveCollapsed(collapsed: boolean): void {
   if (record) patch(record.run, { collapsed });
 }
 
+// A reload rejects the pending request before the page goes, so only an answer from the server ends the marker.
+const serverAnswered = (cause: unknown): boolean => {
+  if (cause instanceof ContentError) return cause.code !== 'network';
+  return false;
+};
+
 async function sendToNewBranch(
   runtime: TinaRuntime,
   run: number,
@@ -369,15 +376,18 @@ async function sendToNewBranch(
           startedAt: Date.now(),
         });
         try {
-          return await action({
+          const entry = await action({
             name: record.name,
             from: record.from,
             collection: record.collection,
             path: record.path,
             value,
           });
-        } finally {
           clearSaveMarker();
+          return entry;
+        } catch (cause) {
+          if (serverAnswered(cause)) clearSaveMarker();
+          throw cause;
         }
       },
       onStage: (stage) => {

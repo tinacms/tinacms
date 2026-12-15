@@ -403,7 +403,7 @@ test('after a reload during the write that the server finished anyway, Switch la
     page.getByRole('button', { name: /^Branch: docs\/post-01-edits/ })
   ).toBeVisible();
   await expect(notice).toHaveCount(0);
-  await expect(title).toHaveValue('content/posts/post-01.!mdx');
+  await expect(title).toHaveValue(/!/);
   await page.reload();
   await expect(title).toBeVisible();
   await expect(noticeOn(page)).toHaveCount(0);

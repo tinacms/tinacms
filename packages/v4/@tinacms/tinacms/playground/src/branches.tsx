@@ -225,11 +225,9 @@ const content = definePlugin({
                     made(name);
                     save(`${name} ${path}`, value);
                   }
-                  await new Promise((resolve) =>
-                    setTimeout(
-                      resolve,
-                      saveMode === 'slow' || saveMode === 'landed' ? 8000 : 1000
-                    )
+                  // A real request, because a reload rejects one and leaves a timer alone.
+                  await fetch(
+                    `/slow.html?ms=${saveMode === 'slow' || saveMode === 'landed' ? 8000 : 1000}`
                   );
                   if (
                     saveMode === 'fail' ||

@@ -2147,16 +2147,33 @@ describe('Save to new branch', () => {
     );
   });
 
-  it.each(['resolves', 'rejects'] as const)(
-    'keeps a marker of the request in session storage while it runs and clears it once it %s',
-    async (how) => {
+  it.each([
+    ['clears it once the request resolves', undefined, false],
+    [
+      'clears it once the server refuses',
+      new ContentError('write-refused'),
+      false,
+    ],
+    [
+      'keeps it when the connection ends with no answer',
+      new ContentError('network'),
+      true,
+    ],
+    [
+      'keeps it when a reload ends the request',
+      new TypeError('Failed to fetch'),
+      true,
+    ],
+  ])(
+    'writes a marker of the request in session storage while it runs and %s',
+    async (_label, cause, kept) => {
       const request = withAction();
       const end = { resolve: () => {}, reject: () => {} };
       request.mockImplementationOnce(
         ({ path, value }) =>
           new Promise((resolve, reject) => {
             end.resolve = () => resolve({ path, document: value });
-            end.reject = () => reject(new Error('offline'));
+            end.reject = () => reject(cause);
           })
       );
       const { user, dialog } = await openProtectedDialog();
@@ -2169,10 +2186,13 @@ describe('Save to new branch', () => {
         collection: 'post',
         path: 'content/posts/hello.mdx',
       });
-      await act(async () => (how === 'resolves' ? end.resolve() : end.reject()));
+      await act(async () => (cause ? end.reject() : end.resolve()));
       await waitFor(() =>
-        expect(sessionStorage.getItem('tinacms:branch-save')).toBeNull()
+        expect(
+          screen.getByRole('region', { name: 'Save progress' })
+        ).not.toHaveTextContent('Saving')
       );
+      expect(sessionStorage.getItem('tinacms:branch-save') !== null).toBe(kept);
     }
   );
 

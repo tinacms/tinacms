@@ -6,7 +6,7 @@ import { type TinaRuntime, TinaRuntimeContext } from '../editor/context';
 import { createTinaStore } from '../store/create-store';
 import {
   clearSaveMarker,
-  readSaveMarker,
+  readLeftSaveMarker,
   type SaveMarker,
   writeSaveMarker,
 } from './branch-save-marker';
@@ -27,6 +27,8 @@ const marker: SaveMarker = {
   startedAt: 0,
 };
 const switchTo = vi.fn();
+const leave = (left: SaveMarker) =>
+  sessionStorage.setItem(KEY, JSON.stringify(left));
 
 const load = (slice: Partial<BranchSlice> = {}) => {
   const store = createTinaStore([]);
@@ -55,16 +57,20 @@ beforeEach(() => {
   shown.mockClear();
   switchTo.mockClear();
   blocked.reason = undefined;
-  sessionStorage.clear();
+  clearSaveMarker();
 });
 afterEach(() => vi.unstubAllGlobals());
 
 describe('the save marker', () => {
-  it('round-trips and clears', () => {
+  it('is left for the next page, not for the one that wrote it, and clears', () => {
     writeSaveMarker(marker);
-    expect(readSaveMarker()).toEqual(marker);
+    expect(JSON.parse(sessionStorage.getItem(KEY) ?? 'null')).toEqual(marker);
+    expect(readLeftSaveMarker()).toBeUndefined();
     clearSaveMarker();
-    expect(readSaveMarker()).toBeUndefined();
+    leave(marker);
+    expect(readLeftSaveMarker()).toEqual(marker);
+    clearSaveMarker();
+    expect(readLeftSaveMarker()).toBeUndefined();
   });
 
   it.each([
@@ -75,7 +81,7 @@ describe('the save marker', () => {
     ['a wrong type', JSON.stringify({ ...marker, startedAt: 'now' })],
   ])('reads %s as no marker and removes it', (_label, raw) => {
     sessionStorage.setItem(KEY, raw);
-    expect(readSaveMarker()).toBeUndefined();
+    expect(readLeftSaveMarker()).toBeUndefined();
     expect(sessionStorage.getItem(KEY)).toBeNull();
   });
 
@@ -89,7 +95,7 @@ describe('the save marker', () => {
       removeItem: fail,
     });
     expect(() => writeSaveMarker(marker)).not.toThrow();
-    expect(readSaveMarker()).toBeUndefined();
+    expect(readLeftSaveMarker()).toBeUndefined();
     expect(() => clearSaveMarker()).not.toThrow();
     expect(() => load()).not.toThrow();
     expect(shown).not.toHaveBeenCalled();
@@ -98,7 +104,7 @@ describe('the save marker', () => {
 
 describe('the notice after a reload', () => {
   it('says the save may have finished and switches to the branch, without claiming success', () => {
-    writeSaveMarker(marker);
+    leave(marker);
     load();
     const [toastCall] = shown.mock.calls[0];
     expect(toastCall.title).toBe(
@@ -112,63 +118,63 @@ describe('the notice after a reload', () => {
   });
 
   it('shows once, not again when the branch changes', () => {
-    writeSaveMarker(marker);
+    leave(marker);
     const update = load();
     update({ current: 'other' });
     expect(shown).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the marker and shows nothing while the list loads or after it fails, then shows once it is ready', () => {
-    writeSaveMarker(marker);
+    leave(marker);
     const update = load({ listState: 'loading', list: [] });
     update({ listState: 'failed', list: [] });
     expect(shown).not.toHaveBeenCalled();
-    expect(readSaveMarker()).toEqual(marker);
+    expect(readLeftSaveMarker()).toEqual(marker);
     update({ listState: 'ready' });
     expect(shown).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the marker while the branch may still appear, then shows on the load that lists it', () => {
-    const recent = { ...marker, startedAt: performance.timeOrigin - 1 };
-    writeSaveMarker(recent);
+    const recent = { ...marker, startedAt: Date.now() };
+    leave(recent);
     load({ list: ['main'] });
     expect(shown).not.toHaveBeenCalled();
-    expect(readSaveMarker()).toEqual(recent);
+    expect(readLeftSaveMarker()).toEqual(recent);
     load();
     expect(shown).toHaveBeenCalledTimes(1);
     expect(sessionStorage.getItem(KEY)).toBeNull();
   });
 
   it('shows nothing and drops an old marker when the branch is not in the list', () => {
-    writeSaveMarker(marker);
+    leave(marker);
     load({ list: ['main'] });
     expect(shown).not.toHaveBeenCalled();
     expect(sessionStorage.getItem(KEY)).toBeNull();
   });
 
   it('shows nothing and drops the marker when the editor is already on that branch', () => {
-    writeSaveMarker(marker);
+    leave(marker);
     load({ current: marker.name });
     expect(shown).not.toHaveBeenCalled();
     expect(sessionStorage.getItem(KEY)).toBeNull();
   });
 
   it('ignores a marker from a save running in this page', () => {
-    writeSaveMarker({ ...marker, startedAt: performance.timeOrigin + 1 });
+    writeSaveMarker(marker);
     load();
     expect(shown).not.toHaveBeenCalled();
-    expect(readSaveMarker()).not.toBeUndefined();
+    expect(sessionStorage.getItem(KEY)).not.toBeNull();
   });
 
   it('shows nothing without a marker or in Local files', () => {
     load();
-    writeSaveMarker(marker);
+    leave(marker);
     load({ mode: 'local' });
     expect(shown).not.toHaveBeenCalled();
   });
 
   it('refuses the switch with the shell reason while edits or a save block it, and keeps the notice', () => {
-    writeSaveMarker(marker);
+    leave(marker);
     load();
     blocked.reason = 'Save or discard your changes first';
     shown.mock.calls[0][0].action.onClick();
