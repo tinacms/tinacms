@@ -881,3 +881,27 @@ test.describe('a pasted web page with a card selected', () => {
     expect(after.slice(-2)).toEqual(['one', 'two']);
   });
 });
+
+test.describe('a body copied and pasted over itself', () => {
+  test('keeps Edit working on its embed', async ({ page }) => {
+    await page.goto(POST('embeds.mdx'));
+    await body(page).getByText('A body with').click();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.waitForTimeout(200);
+    await page.keyboard.press('ControlOrMeta+c');
+    await page.keyboard.press('ControlOrMeta+v');
+    await page.waitForTimeout(500);
+    const card = body(page).getByRole('button', {
+      name: /^Call to action embed/,
+    });
+    await expect(card).toHaveCount(1);
+    await card.click();
+    await page
+      .getByRole('toolbar', { name: 'Call to action' })
+      .getByRole('button', { name: /^Edit/ })
+      .click();
+    await expect(
+      formColumn(page).getByRole('textbox', { name: /^Label/ })
+    ).toHaveValue('Read the guide');
+  });
+});

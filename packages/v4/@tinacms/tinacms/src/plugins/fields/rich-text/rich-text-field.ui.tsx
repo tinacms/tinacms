@@ -70,6 +70,7 @@ export function RichTextField() {
     (next: RichTextValue) => {
       const root = writeRoot(next, current(), field);
       if (
+        liveAnchorKeys(root).join() === liveAnchorKeys(current()).join() &&
         writesSameSource(root, lastValue.current, field, {
           documentPath,
           registry,
