@@ -31,6 +31,7 @@ import { BranchCreateError, currentBranchOf } from '../core/branch/contract';
 import { ContentError, type DocumentEntry } from '../core/content/contract';
 import { toFieldAddress } from '../core/field/address';
 import { definePlugin } from '../core/plugin';
+import { CONTENT_STALE_TIME } from '../editor/content-queries';
 import { TinaRuntimeContext } from '../editor/context';
 import { draftKey, readDraft, readWaitingDrafts } from '../form/drafts';
 import { resetToastClocks } from './document-form';
@@ -291,7 +292,12 @@ const duplicateScreenPlugin = definePlugin({
   }),
 });
 
-const renderAdmin = (projectName?: string) =>
+const renderAdmin = (
+  projectName?: string,
+  queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+) =>
   render(
     <TinaAdmin
       config={asResolvedConfig({
@@ -327,9 +333,7 @@ const renderAdmin = (projectName?: string) =>
           ],
         },
       })}
-      queryClient={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
+      queryClient={queryClient}
     />
   );
 
@@ -5563,6 +5567,47 @@ describe('saving state transitions', () => {
         )
       ).toBeVisible();
       errors.mockRestore();
+    });
+  });
+
+  describe('a background refresh that fails', () => {
+    it('keeps a loaded document on screen with its unsaved edits and a working Save', async () => {
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      useUnprotectedBranch();
+      window.location.hash = helloHash;
+      const user = userEvent.setup();
+      renderAdmin(undefined, queryClient);
+      await user.type(await screen.findByLabelText(/^Title\b/), '!');
+      failGet = true;
+      const realNow = Date.now.bind(Date);
+      const clock = vi
+        .spyOn(Date, 'now')
+        .mockImplementation(() => realNow() + CONTENT_STALE_TIME + 1);
+      onTestFinished(() => clock.mockRestore());
+      act(() => {
+        window.dispatchEvent(new Event('visibilitychange'));
+      });
+      await waitFor(() =>
+        expect(
+          queryClient
+            .getQueryCache()
+            .findAll()
+            .some(
+              ({ state }) =>
+                state.status === 'error' && state.data !== undefined
+            )
+        ).toBe(true)
+      );
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(
+        screen.queryByRole('heading', { name: 'Cannot open document' })
+      ).toBeNull();
+      expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Hello!');
+      await user.click(saveButton());
+      await waitFor(() => expect(updates).toHaveLength(1));
+      expect(updates[0]?.value.title).toBe('Hello!');
     });
   });
 

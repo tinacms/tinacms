@@ -1,45 +1,28 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import type React from 'react';
 
-import { setCellBackground } from '@udecode/plate-table';
-import {
-  TablePlugin,
-  useTableBordersDropdownMenuContentState,
-  useTableMergeState,
-} from '@udecode/plate-table/react';
-import { useEditorPlugin, usePluginOption } from '@udecode/plate/react';
+import { TablePlugin } from '@udecode/plate-table/react';
+import { useEditorPlugin } from '@udecode/plate/react';
 import {
   ArrowDown,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
-  Combine,
-  EraserIcon,
-  Grid2X2Icon,
-  PaintBucketIcon,
-  SquareStackIcon,
   Trash2Icon,
-  Ungroup,
   XIcon,
 } from 'lucide-react';
 
 import {
-  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
 } from '../dropdown-menu';
 import type { ActiveTableCell } from './table-active-cell';
 
-const subContentClass =
+const menuContentClass =
   'max-h-(--radix-dropdown-menu-content-available-height) w-max min-w-44 overflow-y-auto! [&_[role=menuitem]]:whitespace-nowrap [&_[role=menuitem]_svg]:size-4 [&_[role=menuitem]_svg]:shrink-0';
-
-const menuContentClass = subContentClass;
 
 // The menu renders inside the table's React tree, so a press in it would reach the table's
 // own mouse-down handler, which collapses a cell range before the action runs.
@@ -52,40 +35,6 @@ const destructiveClass =
   'text-destructive focus:bg-status-failed-subtle focus:text-destructive';
 
 type Axis = 'row' | 'column';
-
-function MenuSub({
-  icon,
-  label,
-  children,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  children: React.ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  const triggerRef = useRef<HTMLDivElement>(null);
-
-  return (
-    <DropdownMenuSub open={open} onOpenChange={setOpen}>
-      <DropdownMenuSubTrigger ref={triggerRef}>
-        {icon}
-        <span className='ml-2'>{label}</span>
-      </DropdownMenuSubTrigger>
-      <DropdownMenuSubContent
-        collisionPadding={8}
-        onMouseDown={keepSelection}
-        className={subContentClass}
-        onEscapeKeyDown={(event) => {
-          event.preventDefault();
-          setOpen(false);
-          triggerRef.current?.focus();
-        }}
-      >
-        {children}
-      </DropdownMenuSubContent>
-    </DropdownMenuSub>
-  );
-}
 
 export function TableActionsMenuContent({
   axis,
@@ -151,10 +100,6 @@ export function TableActionsMenuContent({
         </DropdownMenuItem>
       </DropdownMenuGroup>
       <DropdownMenuSeparator />
-      <MenuSub icon={<SquareStackIcon className='size-4' />} label='Cell'>
-        <CellActions />
-      </MenuSub>
-      <DropdownMenuSeparator />
       <DropdownMenuItem
         className={destructiveClass}
         onSelect={run(() => tf.remove.table())}
@@ -163,95 +108,5 @@ export function TableActionsMenuContent({
         <span className='ml-2'>Delete table</span>
       </DropdownMenuItem>
     </DropdownMenuContent>
-  );
-}
-
-function CellActions() {
-  const { editor, tf } = useEditorPlugin(TablePlugin);
-  const { canMerge, canSplit } = useTableMergeState();
-  const selectedCells = usePluginOption(TablePlugin, 'selectedCells');
-
-  return (
-    <>
-      <DropdownMenuItem
-        disabled={!canMerge}
-        onSelect={() => {
-          tf.table.merge();
-          editor.tf.focus();
-        }}
-      >
-        <Combine />
-        <span className='ml-2'>Merge cells</span>
-      </DropdownMenuItem>
-      <DropdownMenuItem
-        disabled={!canSplit}
-        onSelect={() => {
-          tf.table.split();
-          editor.tf.focus();
-        }}
-      >
-        <Ungroup />
-        <span className='ml-2'>Split cell</span>
-      </DropdownMenuItem>
-      <MenuSub
-        icon={<PaintBucketIcon className='size-4' />}
-        label='Background color'
-      >
-        <DropdownMenuItem
-          onSelect={() => {
-            setCellBackground(editor, {
-              color: null,
-              selectedCells: selectedCells ?? [],
-            });
-            editor.tf.focus();
-          }}
-        >
-          <EraserIcon />
-          <span className='ml-2'>Clear</span>
-        </DropdownMenuItem>
-      </MenuSub>
-      <MenuSub icon={<Grid2X2Icon className='size-4' />} label='Cell borders'>
-        <BorderItems />
-      </MenuSub>
-    </>
-  );
-}
-
-function BorderItems() {
-  const {
-    getOnSelectTableBorder,
-    hasBottomBorder,
-    hasLeftBorder,
-    hasNoBorders,
-    hasOuterBorders,
-    hasRightBorder,
-    hasTopBorder,
-  } = useTableBordersDropdownMenuContentState();
-
-  const items: [
-    string,
-    boolean,
-    Parameters<typeof getOnSelectTableBorder>[0],
-  ][] = [
-    ['Top Border', hasTopBorder, 'top'],
-    ['Right Border', hasRightBorder, 'right'],
-    ['Bottom Border', hasBottomBorder, 'bottom'],
-    ['Left Border', hasLeftBorder, 'left'],
-    ['No Border', hasNoBorders, 'none'],
-    ['Outside Borders', hasOuterBorders, 'outer'],
-  ];
-
-  return (
-    <>
-      {items.map(([label, checked, border]) => (
-        <DropdownMenuCheckboxItem
-          key={border}
-          checked={checked}
-          onCheckedChange={getOnSelectTableBorder(border)}
-        >
-          {label}
-        </DropdownMenuCheckboxItem>
-      ))}
-    </>
   );
 }

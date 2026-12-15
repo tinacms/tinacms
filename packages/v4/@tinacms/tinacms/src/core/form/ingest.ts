@@ -40,3 +40,25 @@ export const digestDocument = (
   }
   return reconstructedDocument;
 };
+
+export const ingestObject = (
+  stored: TinaDocument,
+  fields: FieldSchema[],
+  context: FieldTransformContext
+): TinaDocument => ({
+  ...stored,
+  ...ingestDocument(stored, fields, context),
+});
+
+export const digestObject = (
+  values: TinaDocument,
+  fields: FieldSchema[],
+  context: FieldTransformContext
+): TinaDocument => {
+  const digested = digestDocument(values, fields, context);
+  const declared = new Set(fields.map((node) => node.name));
+  const kept = Object.entries(values).filter(
+    ([key]) => !declared.has(key) || key in digested
+  );
+  return { ...Object.fromEntries(kept), ...digested };
+};
