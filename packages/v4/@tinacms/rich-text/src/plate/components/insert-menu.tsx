@@ -29,24 +29,31 @@ const TEMPLATE_COUNT_NEEDING_FILTER = 10;
 // The picker focuses the editor when it closes, and the browser then puts its
 // caret at the start of the text. Slate draws its own selection only after a
 // render, so a key typed at once would land at the start: the caret moves now.
+// A press in the text places its own caret, so it ends the wait. Returns what
+// ends it early.
 const keepSelectionOnReturn = (editor: PlateEditor, saved: TRange | null) => {
   const root = editor.api.toDOMNode(editor);
-  root?.addEventListener(
-    'focus',
-    () => {
-      const range = editor.selection ?? saved;
-      if (!range) return;
-      const dom = editor.api.toDOMRange(range);
-      const selection = root.ownerDocument.getSelection();
-      if (dom && selection) {
-        selection.removeAllRanges();
-        selection.addRange(dom);
-      }
-      editor.tf.deselect();
-      editor.tf.select(range);
-    },
-    { once: true }
-  );
+  if (!root) return () => {};
+  const stop = () => {
+    root.removeEventListener('focus', restore);
+    root.removeEventListener('pointerdown', stop, true);
+  };
+  const restore = () => {
+    stop();
+    const range = editor.selection ?? saved;
+    if (!range) return;
+    const dom = editor.api.toDOMRange(range);
+    const selection = root.ownerDocument.getSelection();
+    if (dom && selection) {
+      selection.removeAllRanges();
+      selection.addRange(dom);
+    }
+    editor.tf.deselect();
+    editor.tf.select(range);
+  };
+  root.addEventListener('focus', restore);
+  root.addEventListener('pointerdown', stop, true);
+  return stop;
 };
 
 export function InsertMenu({
@@ -66,9 +73,11 @@ export function InsertMenu({
   // The pending Image pick owns this RangeRef, so it follows the body's edits
   // while the picker is open. Reopening the menu does not touch it.
   const pendingPick = React.useRef<RangeRef | null>(null);
+  const stopReturn = React.useRef<(() => void) | null>(null);
   React.useEffect(
     () => () => {
       pendingPick.current?.unref();
+      stopReturn.current?.();
     },
     []
   );
@@ -147,7 +156,8 @@ export function InsertMenu({
                     const pick = at ? editor.api.rangeRef(at) : null;
                     pendingPick.current = pick;
                     pickerOpened.current = true;
-                    keepSelectionOnReturn(editor, at);
+                    stopReturn.current?.();
+                    stopReturn.current = keepSelectionOnReturn(editor, at);
                     requestImage?.((url) => {
                       insertPicture(editor, url, pick?.current ?? null);
                       pick?.unref();

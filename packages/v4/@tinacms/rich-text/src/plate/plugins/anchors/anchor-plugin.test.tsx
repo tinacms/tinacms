@@ -1258,6 +1258,69 @@ describe('Insert › Image', () => {
     expect(screen.getByLabelText('Title')).toHaveFocus();
   });
 
+  describe('when the picker returns focus to the text', () => {
+    const moveCaretUnread = (editor: () => PlateEditor, to: Point) => {
+      const unread = (event: Event) => event.stopImmediatePropagation();
+      window.addEventListener('selectionchange', unread, true);
+      try {
+        const [node, offset] = editor().api.toDOMPoint(to);
+        document.getSelection()?.collapse(node, offset);
+      } finally {
+        window.removeEventListener('selectionchange', unread, true);
+      }
+    };
+    const caretAt = (offset: number): Point => ({ path: [0, 0], offset });
+    const reopenAndReturn = async (
+      user: ReturnType<typeof userEvent.setup>,
+      pressInText: boolean,
+      picks = 1
+    ) => {
+      const pickImage = vi.fn();
+      const { editor } = renderAnchorEditor({ value: lineValue, pickImage });
+      act(() => editor().tf.select(caretAt(5)));
+      for (let pick = 0; pick < picks; pick++) {
+        await user.click(await openImage(user));
+      }
+      const body = screen.getByRole('textbox', { name: 'Body' });
+      if (pressInText) fireEvent.pointerDown(body);
+      moveCaretUnread(editor, caretAt(2));
+      fireEvent.focus(body);
+      return editor;
+    };
+
+    it('puts the caret back where it was when Insert opened', async () => {
+      const editor = await reopenAndReturn(userEvent.setup(), false);
+
+      expect(document.getSelection()?.anchorOffset).toBe(5);
+      expect(editor().selection?.anchor.offset).toBe(5);
+    });
+
+    it('leaves the caret a press in the text placed while the picker was open', async () => {
+      await reopenAndReturn(userEvent.setup(), true);
+
+      expect(document.getSelection()?.anchorOffset).toBe(2);
+    });
+
+    it('waits on one focus at a time when Insert › Image is picked again with the first picker cancelled', async () => {
+      const user = userEvent.setup();
+      const { editor } = renderAnchorEditor({
+        value: lineValue,
+        pickImage: vi.fn(),
+      });
+      act(() => editor().tf.select(caretAt(5)));
+      const body = screen.getByRole('textbox', { name: 'Body' });
+      const added = vi.spyOn(body, 'addEventListener');
+      const removed = vi.spyOn(body, 'removeEventListener');
+
+      await user.click(await openImage(user));
+      await user.click(await openImage(user));
+
+      const focusCalls = (spy: typeof added) =>
+        spy.mock.calls.filter(([type]) => type === 'focus').length;
+      expect(focusCalls(added) - focusCalls(removed)).toBe(1);
+    });
+  });
+
   it('puts the picture in its own paragraph after a selected picture', async () => {
     const user = userEvent.setup();
     const picker = choosing('/uploads/photo.png');
