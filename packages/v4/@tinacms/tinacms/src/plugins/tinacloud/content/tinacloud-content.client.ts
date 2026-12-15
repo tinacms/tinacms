@@ -123,7 +123,12 @@ export const createTinaCloudContentSlice =
             path,
             value
           );
-          return { path: document._sys.path, document: document._values };
+          const title = titleOf(document._values);
+          return {
+            path: document._sys.path,
+            ...(title === undefined ? {} : { title }),
+            document: document._values,
+          };
         } catch (cause) {
           throw toContentError(cause);
         }
