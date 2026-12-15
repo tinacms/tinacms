@@ -30,6 +30,7 @@ import {
   takeScopeTicket,
   useFormStore,
 } from '../form/form-store';
+import { clearSaveMarker, writeSaveMarker } from './branch-save-marker';
 import { firstInvalidField } from './first-invalid-field';
 import { saveFailureWords } from './save-failure';
 
@@ -360,14 +361,25 @@ async function sendToNewBranch(
     await saveDocument(target, () => readFormBindings(record.formId), {
       ticket,
       toNewBranch: true,
-      write: (value) =>
-        action({
+      write: async (value) => {
+        writeSaveMarker({
           name: record.name,
-          from: record.from,
           collection: record.collection,
           path: record.path,
-          value,
-        }),
+          startedAt: Date.now(),
+        });
+        try {
+          return await action({
+            name: record.name,
+            from: record.from,
+            collection: record.collection,
+            path: record.path,
+            value,
+          });
+        } finally {
+          clearSaveMarker();
+        }
+      },
       onStage: (stage) => {
         if (stage === 'write') reach(2);
       },

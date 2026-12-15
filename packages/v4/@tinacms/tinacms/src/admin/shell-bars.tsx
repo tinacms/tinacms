@@ -67,7 +67,7 @@ const waitsOnCreate = (message: string) =>
   message.startsWith('Wait for ') && message !== SAVING_REASON;
 
 /** Why no branch action may run now: unsaved edits, or a save still running (its afterSave included). */
-const blockedReason = (): string | undefined => {
+export const blockedReason = (): string | undefined => {
   if (readSaveRunning()) return SAVING_REASON;
   if (readAnyFormDirty()) return DIRTY_REASON;
   return undefined;

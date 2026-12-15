@@ -330,10 +330,14 @@ test('warns on reload mid-save, and after it shows no card and keeps the edits u
   ).toContainText('Unsaved');
 });
 
-test('after a reload during the write that the server finished anyway, shows no card, keeps the edits unsaved and refuses the made branch name', async ({
-  page,
-}) => {
-  await page.goto(TWO('landed', 'post-01'));
+const NOTICE = 'Your save to docs/post-01-edits may have finished';
+
+const noticeOn = (page: Page) =>
+  page.locator('[data-slot=toast]', { hasText: NOTICE });
+
+// Types an edit, starts the save to docs/post-01-edits and reloads once the write step runs.
+const reloadDuringWrite = async (page: Page, save: string) => {
+  await page.goto(TWO(save, 'post-01'));
   const title = page.getByRole('textbox', { name: /^Title/ });
   await title.click();
   await title.pressSequentially('!');
@@ -348,9 +352,19 @@ test('after a reload during the write that the server finished anyway, shows no 
   await page.reload();
   await expect(title).toBeVisible();
   await expect(card).toHaveCount(0);
+  return { title, card };
+};
+
+test('after a reload during the write that the server finished anyway, says the save may have finished, keeps the edits unsaved and refuses the made branch name', async ({
+  page,
+}) => {
+  const { title } = await reloadDuringWrite(page, 'landed');
   await expect(
     page.getByRole('button', { name: /^Branch: feature\/news/ })
   ).toBeVisible();
+  const notice = noticeOn(page);
+  await expect(notice).toBeVisible();
+  await expect(notice).not.toContainText(/saved to|succeeded/i);
   await page
     .locator('[data-slot=toast]')
     .getByRole('button', { name: 'Resume' })
@@ -359,6 +373,15 @@ test('after a reload during the write that the server finished anyway, shows no 
   await expect(
     page.getByRole('contentinfo', { name: 'Status bar' })
   ).toContainText('Unsaved');
+  await notice.getByRole('button', { name: 'Switch' }).click();
+  await expect(
+    page
+      .locator('[data-slot=toast]')
+      .filter({ hasText: 'Save or discard your changes first' })
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: /^Branch: feature\/news/ })
+  ).toBeVisible();
   await page
     .locator('[data-slot=form-bar]')
     .getByRole('button', { name: /^Save to (new )?branch/ })
@@ -368,6 +391,58 @@ test('after a reload during the write that the server finished anyway, shows no 
   await expect(name).not.toHaveValue('docs/post-01-edits');
   await name.fill('docs/post-01-edits');
   await expect(dialog).toContainText('already exists');
+});
+
+test('after a reload during the write that the server finished anyway, Switch lands on the new branch with the saved content', async ({
+  page,
+}) => {
+  const { title } = await reloadDuringWrite(page, 'landed');
+  const notice = noticeOn(page);
+  await notice.getByRole('button', { name: 'Switch' }).click();
+  await expect(
+    page.getByRole('button', { name: /^Branch: docs\/post-01-edits/ })
+  ).toBeVisible();
+  await expect(notice).toHaveCount(0);
+  await expect(title).toHaveValue('content/posts/post-01.!mdx');
+  await page.reload();
+  await expect(title).toBeVisible();
+  await expect(noticeOn(page)).toHaveCount(0);
+});
+
+test('after a reload during a write the server never finished, shows no notice', async ({
+  page,
+}) => {
+  await reloadDuringWrite(page, 'slow');
+  await expect(
+    page.getByRole('button', { name: /^Branch: feature\/news/ })
+  ).toBeVisible();
+  await expect(
+    page.locator('[data-slot=toast]').getByRole('button', { name: 'Resume' })
+  ).toBeVisible();
+  // The notice, when due, comes as soon as the branch list is read.
+  await page.waitForTimeout(1000);
+  await expect(noticeOn(page)).toHaveCount(0);
+});
+
+test('after a reload once the request failed, shows no notice', async ({
+  page,
+}) => {
+  await page.goto(TWO('fail', 'post-01'));
+  const title = page.getByRole('textbox', { name: /^Title/ });
+  await title.click();
+  await title.pressSequentially('!');
+  await confirmBranch(page);
+  await expect(
+    page.getByRole('region', { name: 'Save progress' })
+  ).toContainText('Couldn’t finish saving', { timeout: 5000 });
+  await page.reload();
+  await expect(title).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: /^Branch: feature\/news/ })
+  ).toBeVisible();
+  // The notice, when due, comes as soon as the branch list is read.
+  await page.waitForTimeout(1000);
+  await expect(noticeOn(page)).toHaveCount(0);
 });
 
 test('after a reload during the last step, lands on the new branch with the saved content and the edits typed during the save unsaved', async ({

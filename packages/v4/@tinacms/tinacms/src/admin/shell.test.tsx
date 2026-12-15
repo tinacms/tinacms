@@ -415,6 +415,7 @@ beforeEach(() => {
   beforeSaveCalls = 0;
   failBeforeSave = false;
   stampBeforeSave = false;
+  sessionStorage.clear();
   window.location.hash = '';
 });
 
@@ -2145,6 +2146,35 @@ describe('Save to new branch', () => {
       ).toBeEnabled()
     );
   });
+
+  it.each(['resolves', 'rejects'] as const)(
+    'keeps a marker of the request in session storage while it runs and clears it once it %s',
+    async (how) => {
+      const request = withAction();
+      const end = { resolve: () => {}, reject: () => {} };
+      request.mockImplementationOnce(
+        ({ path, value }) =>
+          new Promise((resolve, reject) => {
+            end.resolve = () => resolve({ path, document: value });
+            end.reject = () => reject(new Error('offline'));
+          })
+      );
+      const { user, dialog } = await openProtectedDialog();
+      await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(request).toHaveBeenCalledOnce());
+      expect(
+        JSON.parse(sessionStorage.getItem('tinacms:branch-save') ?? 'null')
+      ).toMatchObject({
+        name: 'docs/hello-edits',
+        collection: 'post',
+        path: 'content/posts/hello.mdx',
+      });
+      await act(async () => (how === 'resolves' ? end.resolve() : end.reject()));
+      await waitFor(() =>
+        expect(sessionStorage.getItem('tinacms:branch-save')).toBeNull()
+      );
+    }
+  );
 
   it('keeps Save and the branch button busy on the new branch until the save’s afterSave ends', async () => {
     const action = withAction();
