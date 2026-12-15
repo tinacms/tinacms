@@ -7,6 +7,7 @@ import {
   richTextSchema,
 } from './rich-text-field.schema';
 import { RichTextField } from './rich-text-field.ui';
+import { keepStored, storedOf } from './rich-text-kept-value';
 
 export default defineClientPlugin({
   field: {
@@ -16,11 +17,12 @@ export default defineClientPlugin({
     schema: richTextSchema,
     isEmpty: isRichTextEmpty,
     parse: (stored, node, context) => {
-      const source = stored ?? '';
-      if (typeof source !== 'string') return stored;
-      return codecFor(node, context).parse(source, node);
+      if (typeof stored !== 'string') return keepStored(stored);
+      return codecFor(node, context).parse(stored, node);
     },
     serialize: (value, node, context) => {
+      const kept = storedOf(value);
+      if (kept) return kept.stored;
       const richText = value ?? EMPTY_RICH_TEXT;
       if (!isRichTextValue(richText)) return value;
       return codecFor(node, context).serialize(richText, node);

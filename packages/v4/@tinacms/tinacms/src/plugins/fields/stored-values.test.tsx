@@ -80,6 +80,7 @@ const STORED_VALUES: [string, unknown][] = [
   ['a number list', [1, 2]],
   ['false', false],
   ['infinity', Number.POSITIVE_INFINITY],
+  ['a rich-text tree', { type: 'root', children: [] }],
 ];
 
 const CASES = FIELDS.flatMap((field) =>
@@ -156,6 +157,11 @@ describe('Clear on a stored value of the wrong shape', () => {
     ['an array', list({}), 'bad'],
     ['an object', group({}), 'bad'],
     ['a rich-text field', t.richText({ name: 'field', label: 'Field' }), [1]],
+    [
+      'a rich-text field holding a rich-text tree',
+      t.richText({ name: 'field', label: 'Field' }),
+      { type: 'root', children: [] },
+    ],
     ['a read-only array', list({ readOnly: true }), 'bad'],
     ['a disabled array', list({ disabled: true }), 'bad'],
     ['a read-only object', group({ readOnly: true }), 'bad'],
@@ -234,21 +240,6 @@ describe('Save on a number or datetime field holding a value of the wrong type',
   });
 });
 
-describe('Save on a rich-text field holding a value that is not a string', () => {
-  it.each(STORED_VALUES.filter(([, value]) => typeof value !== 'string'))(
-    'keeps %s as it was stored',
-    async (_kind, value) => {
-      const registry = await resolveFieldPlugins(corePlugins);
-      const field = t.richText({ name: 'field', label: 'Field' });
-      const context = { registry, documentPath: 'content/posts/hello.mdx' };
-      const ingested = ingestDocument({ field: value }, [field], context);
-      expect(digestDocument(ingested, [field], context)).toEqual({
-        field: value,
-      });
-    }
-  );
-});
-
 describe('Validation of an editable number field holding a non-number', () => {
   it.each([
     ['true', true],
@@ -293,16 +284,28 @@ describe('Ingest then digest of an untouched document', () => {
     ],
   ];
 
-  const withDefaults = ({ type, value }: (typeof CASES)[number]) =>
-    type === 'object' && isRecord(value) ? { name: '', ...value } : value;
+  const expectedOf = ({ type, value }: (typeof CASES)[number]) => {
+    if (type === 'object' && isRecord(value)) return { name: '', ...value };
+    // The markdown codec ends a source with a line feed.
+    if (type === 'rich-text' && typeof value === 'string') return `${value}\n`;
+    return value;
+  };
 
-  const ROUND_TRIPS = CASES.flatMap((entry) =>
+  // The other field types read a stored `null` as an absent value.
+  const NULL_RICH_TEXT = {
+    type: 'rich-text',
+    field: t.richText({ name: 'field', label: 'Field' }),
+    kind: 'null',
+    value: null,
+  };
+
+  const ROUND_TRIPS = [...CASES, NULL_RICH_TEXT].flatMap((entry) =>
     positions.map(([where, fieldsAt, documentAt]) => ({
       ...entry,
       where,
       fields: fieldsAt(entry.field),
       document: documentAt(entry.value),
-      expected: documentAt(withDefaults(entry)),
+      expected: documentAt(expectedOf(entry)),
     }))
   );
 

@@ -18,6 +18,7 @@ import {
   isRichTextValue,
 } from './rich-text-field.schema';
 import { RichTextFieldView } from './rich-text-field.view';
+import { isKeptValue } from './rich-text-kept-value';
 
 export function RichTextField() {
   const [value] = useFieldValue<unknown>(useFieldAddress());
@@ -26,6 +27,7 @@ export function RichTextField() {
   ) : (
     <UneditableValue
       problem='This value is not rich text, so it cannot be edited here.'
+      stored={isKeptValue(value) ? value.stored : undefined}
       cleared={null}
     />
   );
