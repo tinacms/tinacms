@@ -112,3 +112,45 @@ describe('content that already loads', () => {
     expect(save(load(markdown).children)).toBe(markdown);
   });
 });
+
+/**
+ * A rich-text prop other than `children` is written inside JSX, where a backslash does not escape a
+ * brace, so there each brace is written as a character reference.
+ */
+describe('a brace in an embed’s rich-text prop', () => {
+  const withNote: RichTextField = {
+    name: 'body',
+    type: 'rich-text',
+    templates: [
+      {
+        name: 'Callout',
+        fields: [{ type: 'rich-text', name: 'note' }],
+      },
+    ],
+  };
+  const root = (...children: unknown[]) =>
+    ({ type: 'root', children }) as Plate.RootElement;
+  const embed = (name: string, value: string) => ({
+    type: 'mdxJsxFlowElement',
+    name,
+    props: { note: root(p(text(value))) },
+    children: [text('')],
+  });
+  const saveAndReopen = (children: unknown[]) => {
+    const markdown = serializeMDX(root(...children), withNote, passthrough);
+    return parseMDX(markdown as string, withNote, passthrough) as any;
+  };
+
+  it.each(BRACES)('saves and reopens %j', (value) => {
+    const reopened = saveAndReopen([embed('Callout', value)]);
+
+    expect(reopened.children[0].type).toBe('mdxJsxFlowElement');
+    expect(textsOf(reopened.children[0].props.note)).toEqual([value]);
+  });
+
+  it('is written as a character reference', () => {
+    expect(
+      serializeMDX(root(embed('Callout', 'a {b} c')), withNote, passthrough)
+    ).toContain('a &#x7B;b&#x7D; c');
+  });
+});

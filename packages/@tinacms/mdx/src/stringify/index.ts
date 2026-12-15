@@ -36,7 +36,8 @@ declare module 'mdast' {
 export const serializeMDX = (
   value: Plate.RootElement,
   field: RichTextField,
-  imageCallback: (url: string) => string
+  imageCallback: (url: string) => string,
+  options: { insideJsx?: boolean } = {}
 ): string | Plate.RootElement | undefined => {
   if (field.parser?.type === 'markdown') {
     return stringifyMDXNext(value, field, imageCallback);
@@ -59,7 +60,7 @@ export const serializeMDX = (
   const tree = normalizeMarkWhitespace(
     rootElement(value, field, imageCallback)
   );
-  const res = toTinaMarkdown(tree, field);
+  const res = toTinaMarkdown(tree, field, options);
   const templatesWithMatchers = field.templates?.filter(
     (template) => template.match
   );
@@ -83,7 +84,21 @@ export type Pattern = {
   type: 'block' | 'leaf';
 };
 
-export const toTinaMarkdown = (tree: Md.Root, field: RichTextField) => {
+const OPEN_BRACE = '\uE000';
+const CLOSE_BRACE = '\uE001';
+
+/**
+ * Inside JSX a backslash does not escape a brace, so text there writes each brace as a character
+ * reference, which JSX and markdown both read back as the brace.
+ */
+const braceReferences = (value: string) =>
+  value.replace(/\uE000/g, '&#x7B;').replace(/\uE001/g, '&#x7D;');
+
+export const toTinaMarkdown = (
+  tree: Md.Root,
+  field: RichTextField,
+  { insideJsx = false }: { insideJsx?: boolean } = {}
+) => {
   const patterns: Pattern[] = [];
   field.templates?.forEach((template) => {
     if (typeof template === 'string') {
@@ -135,6 +150,15 @@ export const toTinaMarkdown = (tree: Md.Root, field: RichTextField) => {
           return true;
         });
       }
+    }
+    if (insideJsx) {
+      const braced = {
+        ...node,
+        value: node.value.replace(/[{}]/g, (brace: string) =>
+          brace === '{' ? OPEN_BRACE : CLOSE_BRACE
+        ),
+      };
+      return braceReferences(text(braced, parent, context, safeOptions));
     }
     return text(node, parent, context, safeOptions);
   };
