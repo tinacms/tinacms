@@ -44,6 +44,7 @@
 		"directory": "packages/@tinacms/schema-tools"
 	},
 	"dependencies": {
+		"picomatch": "catalog:",
 		"picomatch-browser": "catalog:",
 		"url-pattern": "catalog:",
 		"zod": "catalog:"
