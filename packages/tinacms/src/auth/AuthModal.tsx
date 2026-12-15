@@ -84,6 +84,8 @@ export const AsyncButton = ({ name, primary, action, busy }: ButtonProps) => {
       onClick={onClick}
       busy={isBusy}
       disabled={isBusy}
+      aria-busy={isBusy}
+      aria-label={isBusy ? `${name}, in progress` : undefined}
     >
       {name}
     </Button>
