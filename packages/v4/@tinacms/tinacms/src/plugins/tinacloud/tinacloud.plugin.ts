@@ -2,7 +2,10 @@ import { invariant } from '../../core/invariant';
 import { type PluginManifest, definePlugin } from '../../core/plugin';
 import type { SearchFields } from '../../core/search/index-contract';
 import { searchWiring } from '../search/search.plugin';
-import type { TinaCloudOptions } from './client';
+import {
+  TINACLOUD_AUTHORIZATION_SERVER_URL,
+  type TinaCloudOptions,
+} from './client';
 import { mediaUrl } from './media/read';
 import { TINACLOUD_PLUGIN_NAME } from './name';
 
@@ -43,6 +46,7 @@ export const tinaCloud = (options: TinaCloudPluginOptions): PluginManifest => {
       ? ['media', 'auth', 'content', 'search']
       : ['media', 'auth', 'content'],
     ...(search && { search: search.search }),
+    auth: { authorizationServer: TINACLOUD_AUTHORIZATION_SERVER_URL },
     // The site has no store, so it reads from the media branch.
     media: {
       resolveUrl: (path, size) =>

@@ -88,6 +88,7 @@ export type {
   ValidatorRef,
 } from './core/schema/types';
 export { localContentPlugin } from './plugins/content/local/local-content.plugin';
+export { mcpPlugin } from './plugins/mcp/mcp.plugin';
 export { localMediaPlugin } from './plugins/media/local/local-media.plugin';
 export { mediaManagerPlugin } from './plugins/media-manager/media-manager.plugin';
 export type {
