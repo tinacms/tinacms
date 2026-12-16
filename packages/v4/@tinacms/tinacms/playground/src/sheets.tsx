@@ -26,8 +26,7 @@ import { createRoot } from 'react-dom/client';
 import './index.css';
 
 // Bare overlays for the e2e tests. `?case=branch` shows "Save to a new branch" and counts what
-// its callbacks hear (`name=` pre-fills it, `saving=1` holds it busy); `?case=sheet&side=` shows a
-// sheet.
+// its callbacks hear (`name=` pre-fills it); `?case=sheet&side=` shows a sheet.
 const params = new URLSearchParams(location.search);
 const side = params.get('side');
 
@@ -42,7 +41,6 @@ function Branch() {
         branch='main'
         document='Hello'
         defaultName={params.get('name') ?? ''}
-        saving={params.get('saving') === '1'}
         onSave={() => {}}
         onCancel={() => setCalls((c) => ({ ...c, cancel: c.cancel + 1 }))}
         onOpenChange={() => setCalls((c) => ({ ...c, open: c.open + 1 }))}
