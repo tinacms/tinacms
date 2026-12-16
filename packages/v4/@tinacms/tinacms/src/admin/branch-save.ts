@@ -397,8 +397,14 @@ async function sendToNewBranch(
       },
       afterWrite: () => {
         reach(3);
+        const slice = branchSliceOf(runtime.store.getState());
+        if (slice && !slice.list.includes(record.name)) {
+          runtime.store.setState((state) => ({
+            branch: { ...state.branch, list: [...slice.list, record.name] },
+          }));
+        }
         useFormStore.getState().setBranch(record.name, [record.formId]);
-        branchSliceOf(runtime.store.getState())?.switchTo(record.name);
+        slice?.switchTo(record.name);
       },
     });
     end({ state: 'done' });

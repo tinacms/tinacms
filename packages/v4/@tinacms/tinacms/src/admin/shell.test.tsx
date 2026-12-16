@@ -2365,6 +2365,37 @@ describe('Save to new branch', () => {
     expect(updates).toHaveLength(0);
   });
 
+  it('lists the new branch, so the editor can switch back to it after leaving', async () => {
+    withAction();
+    const { user, dialog } = await openProtectedDialog();
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(switchCalls).toEqual(['docs/hello-edits']));
+    const listOf = async () => {
+      await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+      return screen.findByRole('dialog', { name: 'Branches' });
+    };
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: /^Branch: docs\/hello-edits/ })
+      ).toBeEnabled()
+    );
+    let branches = await listOf();
+    await user.click(
+      await within(branches).findByRole('button', { name: /^other/ })
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: /^Branch:/ })
+      ).toHaveTextContent('other')
+    );
+    branches = await listOf();
+    expect(
+      await within(branches).findAllByRole('button', {
+        name: /^docs\/hello-edits/,
+      })
+    ).toHaveLength(1);
+  });
+
   it('retries only the afterSave hook on the new branch, with no second branch and no second action call', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     failAfterSave = true;
