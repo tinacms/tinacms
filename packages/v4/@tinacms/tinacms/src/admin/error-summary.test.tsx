@@ -62,6 +62,24 @@ const codeIsOk = definePlugin({
   }),
 });
 
+// A site's own compound field: it validates its part and has no resolveChild.
+const placePlugin = definePlugin({
+  name: 'test:field:place',
+  provides: ['field'],
+  field: { type: 'place', contractVersion: 1 },
+  client: async () => ({
+    default: defineClientPlugin({
+      field: {
+        Component: () => null,
+        validateChildren: (value: unknown, _node, address) =>
+          (value as { lat?: string } | undefined)?.lat === ''
+            ? { [`${address}.lat`]: ['Latitude is required.'] }
+            : {},
+      },
+    }),
+  }),
+});
+
 const contentPlugin = definePlugin({
   name: 'test:content',
   provides: ['content'],
@@ -94,6 +112,7 @@ const config = asResolvedConfig({
   plugins: [
     contentPlugin,
     codeIsOk,
+    placePlugin,
     stringFieldPlugin,
     objectFieldPlugin,
     arrayFieldPlugin,
@@ -216,6 +235,7 @@ const config = asResolvedConfig({
             label: 'Quiet',
             validators: [required(' ')],
           }),
+          { name: 'place', label: 'Place', type: 'place' },
         ],
       },
     ],
@@ -246,6 +266,7 @@ beforeEach(() => {
     panel: [{ title: 'x' }, { title: 'y' }],
     profile: { handle: 'h', code: 'ok' },
     quiet: 'x',
+    place: { lat: '1' },
   };
   window.location.hash = `#/collections/note/${encodeURIComponent(PATH)}`;
   useFormStore.setState({ forms: {} });
@@ -464,6 +485,29 @@ describe('a Save that finds invalid fields', () => {
     } finally {
       release();
     }
+  });
+
+  it('keeps a custom compound field’s own error listed while another error is fixed', async () => {
+    document = { ...document, place: { lat: '' } };
+    const user = userEvent.setup();
+    renderAdmin();
+    await user.clear(await titleInput());
+    await user.click(await saveButton());
+    expect(
+      await screen.findByRole('button', { name: 'Resolve 2 errors' })
+    ).toBeVisible();
+    await fixFieldOf(user, /^Title/);
+    const pane = await errorsPane();
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Resolve 1 error' })
+      ).toBeVisible()
+    );
+    expect(within(pane).getByText('Latitude is required.')).toBeVisible();
+    expect(
+      globalThis.document.querySelector('[data-slot=error-announcement]')
+        ?.textContent
+    ).toBe('Title fixed. 1 error left.');
   });
 
   it('tucks the pane on Esc, shows an edge tab and brings the pane back from it', async () => {

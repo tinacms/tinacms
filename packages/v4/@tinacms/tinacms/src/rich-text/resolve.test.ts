@@ -79,7 +79,18 @@ describe('urls', () => {
       node({ type: 'img', url: 'javascript:alert(1)', alt: 'x' }),
       none
     );
-    expect((instruction as any).props.src).not.toContain('javascript');
+    expect(String((instruction as any).props.src ?? '')).not.toContain(
+      'javascript'
+    );
+  });
+
+  it('gives an image with no url no src', () => {
+    const instruction = resolveRichTextNode(
+      node({ type: 'img', url: '', alt: 'x' }),
+      none
+    );
+    expect(instruction).toMatchObject({ kind: 'element', tag: 'img' });
+    expect(instruction).not.toHaveProperty('props.src');
   });
 
   it('hands the raw node to a supplied component and lets it decide', () => {
