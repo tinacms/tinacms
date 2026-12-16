@@ -1,5 +1,6 @@
 // Flags a PR that changes a published package's dependencies with no changeset: it would
 // merge with no version bump and no release, so the change never reaches npm. Fails open.
+// Also flags a changeset that names a package we don't release: it can stop every release.
 import { execSync } from 'node:child_process';
 import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -18,11 +19,6 @@ try {
   changed = git(`git diff --name-only ${base}...HEAD`).split('\n').filter(Boolean);
 } catch {
   skip(`cannot diff against "${base}". A shallow clone needs fetch-depth: 0.`);
-}
-
-if (changed.some((f) => /^\.changeset\/.+\.md$/.test(f))) {
-  console.log('A changeset is present. Nothing to check.');
-  process.exit(0);
 }
 
 let ignore = [];
@@ -57,6 +53,37 @@ const walk = (dir, depth = 0) => {
   }
 };
 walk('packages');
+
+const changesets = changed.filter((f) => /^\.changeset\/.+\.md$/.test(f));
+
+const packagesNamedIn = (file) => {
+  const [, frontmatter = ''] = readFileSync(file, 'utf8').split(/^---\s*$/m);
+  return [...frontmatter.matchAll(/^\s*(['"]?)([^'":\s]+)\1\s*:/gm)].map((m) => m[2]);
+};
+
+const unreleased = changesets
+  .filter((file) => existsSync(file)) // a PR can also delete a changeset
+  .flatMap((file) =>
+    packagesNamedIn(file)
+      .filter((name) => !published.has(name))
+      .map((name) => `  - ${file} names ${name}`),
+  );
+
+if (unreleased.length > 0) {
+  console.error(
+    `This PR has a changeset for a package we don't release:\n` +
+      unreleased.join('\n') +
+      `\n\nOnce merged, it can stop every package from publishing. Remove that package from the\n` +
+      `changeset, or delete the changeset if it names nothing else. v4 packages (packages/v4)\n` +
+      `get no changeset until v4 is released.`,
+  );
+  process.exit(1);
+}
+
+if (changesets.length > 0) {
+  console.log('A changeset is present. Nothing else to check.');
+  process.exit(0);
+}
 
 const affected = new Set();
 
