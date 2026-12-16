@@ -2849,9 +2849,7 @@ describe('Save to new branch', () => {
     await waitFor(() =>
       expect(card).toHaveTextContent('Couldn’t finish saving')
     );
-    expect(card).toHaveTextContent(
-      'Nothing is lost. Your edits are still here.'
-    );
+    expect(card).toHaveTextContent('Your edits are still here.');
     expect(card).toHaveTextContent("Couldn't save. Something went wrong.");
     expect(within(card).getAllByRole('listitem')[1]).toHaveTextContent(
       'Save to docs/hello-edits'

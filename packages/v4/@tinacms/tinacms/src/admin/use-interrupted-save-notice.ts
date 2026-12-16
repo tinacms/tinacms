@@ -34,7 +34,6 @@ export function useInterruptedSaveNotice(): void {
       id: TOAST_ID,
       tone: 'info',
       title: `Your save to ${marker.name} may have finished`,
-      text: 'The page reloaded before the server answered.',
       duration: Number.POSITIVE_INFINITY,
       action: {
         label: 'Switch',

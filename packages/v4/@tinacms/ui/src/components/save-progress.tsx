@@ -319,9 +319,7 @@ function SaveProgressCard({
               {failed ? (failure.title ?? 'Couldn’t finish saving') : title}
             </span>
             <span className='text-muted-foreground [overflow-wrap:anywhere]'>
-              {failed
-                ? 'Nothing is lost. Your edits are still here.'
-                : subtitle}
+              {failed ? 'Your edits are still here.' : subtitle}
             </span>
           </div>
         )}
@@ -358,9 +356,7 @@ function SaveProgressCard({
       </div>
       {shut ? null : <Steps steps={steps} failure={failure} />}
       {shut || failed ? null : (
-        <p className='m-0 text-muted-foreground'>
-          You can keep editing. New edits go in your next save.
-        </p>
+        <p className='m-0 text-muted-foreground'>You can keep editing.</p>
       )}
     </section>
   );
