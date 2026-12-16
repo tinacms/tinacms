@@ -24,6 +24,24 @@ export default definePlugin({
 
 `auth` is **singleton**: one provider per project. Almost every other plugin `dependsOn: ['auth']` because the RPC transport needs it.
 
+### Third-party clients: `auth.authorizationServer`
+
+A client outside the Admin UI, such as an MCP client, gets its own token from the provider's OAuth 2.1 authorization server. A provider that supports this sets `auth.authorizationServer` on its manifest to the issuer URL of that server (ADR-023 §8, in `tinacmsv4-docs`):
+
+```ts
+definePlugin({
+  name: 'tinacloud',
+  provides: ['auth', 'content', 'media'],
+  auth: { authorizationServer: 'https://auth.tina.io' },
+})
+```
+
+- A route that serves such a client names this URL in its OAuth Protected Resource Metadata (RFC 9728).
+- The client sends its token as `Authorization: Bearer`. The provider's `getSession` verifies it, as for any other request.
+- The provider's `getSession` must accept only a token whose audience is a resource registered for this project. Tina core does no token check of its own.
+- A provider without the field does not support third-party clients. The MCP route answers `503 mcp-auth-unsupported`.
+- The field is public. It is not a secret, so it may sit in `tina/config.ts`.
+
 ## What the auth capability supplies
 
 ```ts

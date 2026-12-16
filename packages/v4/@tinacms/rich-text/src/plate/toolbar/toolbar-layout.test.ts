@@ -44,8 +44,9 @@ describe('resolveToolbarLayout', () => {
     expect(layout.moreFormatting).toEqual([]);
   });
 
-  it('draws no Insert whose only item is Image', () => {
+  it('draws no Insert whose only item is a disabled Image', () => {
     expect(resolveToolbarLayout(['image'], 0).showInsert).toBe(false);
+    expect(resolveToolbarLayout(['image'], 0, true).showInsert).toBe(true);
   });
 
   it('ignores an unknown key and draws nothing for an empty list', () => {

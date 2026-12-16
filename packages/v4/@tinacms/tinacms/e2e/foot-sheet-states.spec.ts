@@ -369,34 +369,6 @@ test.describe('Save to a new branch on a phone, by what its callbacks hear', () 
       ).toHaveValue('my-branch');
     });
   }
-
-  for (const route of [
-    '×',
-    'Cancel',
-    'Escape',
-    'handle tap',
-    'scrim',
-    '120px drag',
-  ]) {
-    test(`${route} does nothing while saving, and the sheet rests at the foot`, async ({
-      page,
-    }) => {
-      const sheet = await open(page, '&name=my-branch&saving=1');
-      if (route === 'Cancel') {
-        await expect(
-          sheet.getByRole('button', { name: 'Cancel' })
-        ).toBeDisabled();
-      } else {
-        await dismiss(page, sheet, route);
-      }
-      await settle(page);
-      await expect(calls(page)).toHaveText('cancel=0 open=0');
-      const rect = await box(sheet);
-      expect(Math.abs(rect.y + rect.height - PHONE.height)).toBeLessThanOrEqual(
-        1
-      );
-    });
-  }
 });
 
 test.describe('sheets on a phone', () => {

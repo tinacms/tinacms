@@ -113,6 +113,51 @@
             "name": "body",
             "label": "Body",
             "isBody": true,
+            "templates": [
+              {
+                "name": "Cta",
+                "label": "Call to action",
+                "key": "cta",
+                "defaultItem": {
+                  "label": "Get started"
+                },
+                "fields": [
+                  {
+                    "name": "label",
+                    "label": "Label",
+                    "validators": [
+                      {
+                        "name": "required"
+                      }
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "name": "href",
+                    "label": "Link",
+                    "type": "string"
+                  },
+                  {
+                    "name": "icon",
+                    "label": "Icon",
+                    "type": "image"
+                  }
+                ]
+              },
+              {
+                "name": "Badge",
+                "label": "Badge",
+                "key": "badge",
+                "inline": true,
+                "fields": [
+                  {
+                    "name": "text",
+                    "label": "Text",
+                    "type": "string"
+                  }
+                ]
+              }
+            ],
             "type": "rich-text"
           }
         ],

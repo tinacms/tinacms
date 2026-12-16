@@ -29,6 +29,7 @@ import { localContentPlugin } from '../content/local/local-content.plugin';
 import { mediaManagerPlugin } from '../media-manager/media-manager.plugin';
 import {
   TINACLOUD_ASSETS_URL,
+  TINACLOUD_AUTHORIZATION_SERVER_URL,
   TINACLOUD_CONTENT_URL,
   TINACLOUD_IDENTITY_URL,
 } from './client';
@@ -120,6 +121,12 @@ describe('tinaCloud()', () => {
     const plugin = tinaCloud({ clientId: 'abc' });
     expect(plugin.provides).toEqual(['media', 'auth', 'content']);
     expect(plugin.server).toBeTypeOf('function');
+  });
+
+  it("names TinaCloud's authorization server for clients outside the Admin UI", () => {
+    expect(tinaCloud({ clientId: 'abc' }).auth).toEqual({
+      authorizationServer: TINACLOUD_AUTHORIZATION_SERVER_URL,
+    });
   });
 
   it('fails at boot next to another content plugin', () => {

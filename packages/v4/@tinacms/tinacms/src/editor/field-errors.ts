@@ -1,5 +1,6 @@
 import { type FieldValues, set } from 'react-hook-form';
 import { fieldsetOf, fieldsOf, scalarItemOf } from '../core/schema/children';
+import type { FieldRegistry } from '../core/field/registry';
 import type { FieldSchema } from '../core/schema/types';
 
 export interface FieldErrorEntry {
@@ -86,23 +87,35 @@ export const countFailingFields = (addresses: readonly string[]): number =>
 const orderKey = (
   address: string,
   fields: readonly FieldSchema[],
-  valueAt: (address: string) => unknown
+  valueAt: (address: string) => unknown,
+  registry?: Pick<FieldRegistry, 'get'>
 ): number[] => {
   const key: number[] = [];
   let siblings: readonly FieldSchema[] | undefined = fields;
   let node: FieldSchema | undefined;
   let path = '';
   for (const segment of address.split('.')) {
+    const parentPath = path;
     path = path ? `${path}.${segment}` : segment;
     if (/^\d+$/.test(segment)) {
       key.push(Number(segment));
-      siblings =
-        node && !scalarItemOf(node)
-          ? fieldsetOf(node, valueAt(path))
-          : undefined;
+      const scalar = node && scalarItemOf(node);
+      siblings = node && !scalar ? fieldsetOf(node, valueAt(path)) : undefined;
+      if (scalar) node = scalar;
       continue;
     }
     const index = siblings?.findIndex((field) => field.name === segment) ?? -1;
+    const resolved =
+      index < 0 && node && parentPath
+        ? registry
+            ?.get(node.type)
+            ?.resolveChild?.(valueAt(parentPath), node, segment, registry)
+        : undefined;
+    if (resolved) {
+      key.push(resolved.order);
+      siblings = resolved.fields;
+      continue;
+    }
     key.push(index);
     node = index >= 0 ? siblings?.[index] : undefined;
     siblings = node ? fieldsOf(node) : undefined;
@@ -113,10 +126,14 @@ const orderKey = (
 export const inDocumentOrder = <T extends { address: string }>(
   entries: readonly T[],
   fields: readonly FieldSchema[],
-  valueAt: (address: string) => unknown
+  valueAt: (address: string) => unknown,
+  registry?: Pick<FieldRegistry, 'get'>
 ): T[] =>
   entries
-    .map((entry) => ({ entry, key: orderKey(entry.address, fields, valueAt) }))
+    .map((entry) => ({
+      entry,
+      key: orderKey(entry.address, fields, valueAt, registry),
+    }))
     .sort((a, b) => {
       const length = Math.min(a.key.length, b.key.length);
       for (let i = 0; i < length; i++) {

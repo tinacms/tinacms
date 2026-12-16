@@ -34,15 +34,20 @@ function DrillInCard({
   disabled = false,
   onOpen,
   className,
+  'aria-describedby': describedBy,
   ...props
 }: DrillInCardProps) {
   const descriptionId = useId();
+  const described =
+    [describedBy, invalidCount > 0 ? descriptionId : undefined]
+      .filter((id) => id !== undefined)
+      .join(' ') || undefined;
   return (
     <button
       type='button'
       data-slot='drill-in-card'
       aria-label={`Open ${label}`}
-      aria-describedby={invalidCount > 0 ? descriptionId : undefined}
+      aria-describedby={described}
       disabled={disabled}
       onClick={() => {
         if (!disabled) onOpen();

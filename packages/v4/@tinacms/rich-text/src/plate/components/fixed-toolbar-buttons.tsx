@@ -12,6 +12,7 @@ import {
   NumberedListPlugin,
 } from '@udecode/plate-list/react';
 import React from 'react';
+import { useEditorContext } from '../editor-context';
 import { useResize } from '../hooks/use-resize';
 import {
   type InLineTool,
@@ -103,6 +104,7 @@ export default function FixedToolbarButtons({
   const ref = React.useRef<HTMLDivElement>(null);
   const [width, setWidth] = React.useState(Number.POSITIVE_INFINITY);
   const { overrides, templates } = useToolbarContext();
+  const imageAvailable = useEditorContext().requestImage !== undefined;
   const coarse = useTouch();
   const { isBlocked, inCodeBlock } = useToolBlocked();
   useEditorState();
@@ -121,8 +123,13 @@ export default function FixedToolbarButtons({
   }, [linkShortcut, moreQuiet, setMoreOpen]);
 
   const layout = React.useMemo(
-    () => resolveToolbarLayout(overrides?.toolbar, templates.length),
-    [overrides?.toolbar, templates.length]
+    () =>
+      resolveToolbarLayout(
+        overrides?.toolbar,
+        templates.length,
+        imageAvailable
+      ),
+    [overrides?.toolbar, templates.length, imageAvailable]
   );
 
   useResize(ref, (entry) => setWidth(entry.contentRect.width));

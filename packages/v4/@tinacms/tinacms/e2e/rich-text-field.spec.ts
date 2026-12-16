@@ -199,6 +199,44 @@ const openItems = async (page: import('@playwright/test').Page) => {
   await expect(page.getByRole('textbox', { name: /^Text/ })).toHaveCount(2);
 };
 
+test.describe('a rich-text field that holds null in the file', () => {
+  test.describe.configure({ mode: 'serial' });
+  const FILE = path.join(CONTENT_DIR, '../pages/stored-null.mdx');
+  const summary = (page: import('@playwright/test').Page) =>
+    page.getByRole('textbox', { name: /^Summary/ });
+
+  test.beforeEach(async ({ page }) => {
+    await fs.writeFile(FILE, '---\ntitle: Stored null\nsummary: null\n---\n');
+    await page.goto(
+      `/#/collections/page/${encodeURIComponent('content/pages/stored-null.mdx')}`
+    );
+    await summary(page).click();
+    await expect(status(page)).toHaveText('No changes');
+    await page.keyboard.type('New');
+    await expect(status(page)).toHaveText('Unsaved');
+  });
+
+  test.afterEach(() => fs.rm(FILE, { force: true }));
+
+  test('saves the text typed over it', async ({ page }) => {
+    await saveButton(page).click();
+    await expect(status(page)).toHaveText('Saved');
+    expect(await fs.readFile(FILE, 'utf8')).toContain('summary: |\n  New\n');
+  });
+
+  test('keeps the edit, and saves an empty text, once the typed text is deleted', async ({
+    page,
+  }) => {
+    for (const _ of 'New') await page.keyboard.press('Backspace');
+    await expect(summary(page)).not.toContainText('N');
+    await expect(status(page)).toHaveText('Unsaved');
+
+    await saveButton(page).click();
+    await expect(status(page)).toHaveText('Saved');
+    expect(await fs.readFile(FILE, 'utf8')).toContain("summary: ''\n");
+  });
+});
+
 const scrollForm = (
   page: import('@playwright/test').Page,
   top: number | 'end'
