@@ -61,12 +61,6 @@ export const saveToBranchDialogStates: {
       'Branch names can’t have spaces. Use dashes instead, such as docs/new-page.',
   },
   {
-    name: 'saving',
-    props: { ...base, reason: 'deleted', saving: true },
-    title: 'main was deleted',
-    action: 'Saving',
-  },
-  {
     name: 'no action',
     props: { ...base, canSave: false },
     title: 'Save to a new branch',

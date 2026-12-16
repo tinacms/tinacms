@@ -1,6 +1,7 @@
 import type { RichTextValue } from '@tinacms/rich-text';
 import { describe, expect, it } from 'vitest';
 import { t } from '../../../index';
+import { keepStored } from './rich-text-kept-value';
 import { writeRoot } from './root-writer';
 
 const body = t.richText({
@@ -32,6 +33,11 @@ const tree = (...keys: string[]): RichTextValue => ({
 });
 
 describe('the root writer', () => {
+  it('drops the stored-null mark when an edit replaces it', () => {
+    const current = keepStored(null) as RichTextValue;
+    expect(writeRoot(tree(), current, body)).toEqual(tree());
+  });
+
   it('seeds a new embed from defaultItem, then each empty field default', () => {
     const root = writeRoot(tree('k1'), tree(), body);
     expect(root.k1).toEqual({

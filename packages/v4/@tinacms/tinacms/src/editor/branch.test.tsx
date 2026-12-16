@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { describe, expect, it } from 'vitest';
-import type { BranchInfo } from '../core/branch/contract';
+import { describe, expect, it, vi } from 'vitest';
+import type { BranchInfo, BranchSource } from '../core/branch/contract';
 import { createTinaStore } from '../store/create-store';
 import { useBranchSync, useBranchView } from './branch';
 import { type TinaRuntime, TinaRuntimeContext } from './context';
@@ -9,7 +9,10 @@ import { connectionOf } from '../test/connection';
 
 const NEWS_PR = 'https://github.com/acme/site/pull/12';
 
-const renderBranchView = (branches: BranchInfo[]) => {
+const renderBranchView = (
+  branches: BranchInfo[],
+  source: Partial<BranchSource> = {}
+) => {
   const store = createTinaStore([]);
   store.setState({
     content: {
@@ -19,6 +22,7 @@ const renderBranchView = (branches: BranchInfo[]) => {
       branches: {
         list: async () => branches,
         defaultBranch: async () => 'main',
+        ...source,
       },
     },
   });
@@ -77,6 +81,52 @@ describe('useBranchView pullRequestUrl', () => {
     );
     expect(result.current?.name).toBe('main');
     expect(result.current?.pullRequestUrl).toBeUndefined();
+  });
+});
+
+describe('useBranchSync saveToNewBranch', () => {
+  it("copies the provider's action onto the branch slice", async () => {
+    const entry = { path: 'a.md', document: { title: 'A' } };
+    const saveToNewBranch = vi.fn(async () => entry);
+    const { result } = renderBranchView([{ name: 'main' }], {
+      saveToNewBranch,
+    });
+    await waitFor(() => expect(result.current?.listState).toBe('ready'));
+    const request = {
+      name: 'docs/a',
+      from: 'main',
+      collection: 'post',
+      path: 'a.md',
+      value: { title: 'A' },
+    };
+    await expect(result.current?.saveToNewBranch?.(request)).resolves.toBe(
+      entry
+    );
+    expect(saveToNewBranch).toHaveBeenCalledWith(request);
+  });
+
+  it('drops it when the provider refills the slice without one', async () => {
+    const { result, store } = renderBranchView([{ name: 'main' }], {
+      saveToNewBranch: vi.fn(async () => ({ path: 'a.md', document: {} })),
+    });
+    await waitFor(() => expect(result.current?.saveToNewBranch).toBeDefined());
+    act(() =>
+      store.setState((state) => ({
+        content: {
+          ...state.content,
+          branches: { list: async () => [], defaultBranch: async () => 'main' },
+        },
+      }))
+    );
+    await waitFor(() =>
+      expect(result.current?.saveToNewBranch).toBeUndefined()
+    );
+  });
+
+  it('leaves it undefined when the provider offers none', async () => {
+    const { result } = renderBranchView([{ name: 'main' }]);
+    await waitFor(() => expect(result.current?.listState).toBe('ready'));
+    expect(result.current?.saveToNewBranch).toBeUndefined();
   });
 });
 
