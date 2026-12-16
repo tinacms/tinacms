@@ -1451,6 +1451,17 @@ export const useSaveRunning = (): boolean => useFormStore(saveRunning);
 /** `useSaveRunning` for code that runs outside a render. */
 export const readSaveRunning = (): boolean => saveRunning(readFormStore());
 
+const saveOrSaveAllRunning = (state: FormStore): boolean =>
+  saveRunning(state) || state.saveAll.running !== null;
+
+/** Whether any save runs, Save All between two documents included. */
+export const useSaveOrSaveAllRunning = (): boolean =>
+  useFormStore(saveOrSaveAllRunning);
+
+/** `useSaveOrSaveAllRunning` for code that runs outside a render. */
+export const readSaveOrSaveAllRunning = (): boolean =>
+  saveOrSaveAllRunning(readFormStore());
+
 export interface FormSaveState {
   saving: boolean;
   /** Also true between a press of Save and the end of what it started. */

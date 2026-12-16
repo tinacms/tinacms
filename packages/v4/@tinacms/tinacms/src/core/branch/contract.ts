@@ -27,6 +27,8 @@ export interface BranchSource {
     name: string;
     from: string;
   }): Promise<{ name: string; ready?: Promise<void> }>;
+  /** The branch slice's `saveToNewBranch`: one all-or-nothing request that makes the branch and writes the document. */
+  saveToNewBranch?: BranchSlice['saveToNewBranch'];
 }
 
 /**
@@ -90,8 +92,10 @@ export interface BranchSlice {
   create?: (name: string, from: string) => void;
   /**
    * Makes branch `name` from `from` (the default branch when undefined) and
-   * writes `value` to it in one request. All or nothing: when it rejects, no
-   * branch exists. Absent until a provider offers it.
+   * writes `value` to it in one request. All or nothing: when the server refuses,
+   * no branch exists. A request that ended with no answer rejects with the code
+   * `network` or a plain error, because the server may still finish the save.
+   * Absent until a provider offers it.
    */
   saveToNewBranch?: (request: {
     name: string;
