@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom';
 import { configure } from '@testing-library/dom';
 import { toast } from '@tinacms/ui/components/toast';
+import { Node as HappyNode, PropertySymbol } from 'happy-dom';
 import { afterAll, afterEach, beforeEach } from 'vitest';
 import { resolveClientSegments } from '../core/plugin';
 import { useBranchSaveStore } from '../admin/branch-save';
@@ -14,6 +15,15 @@ await resolveClientSegments(corePlugins);
 
 // Backstop. No test that renders <TinaProvider> should need the headroom.
 configure({ asyncUtilTimeout: 5000 });
+
+// happy-dom 15 holds an observer's callback in a WeakRef alone, so a garbage collection mid-test
+// silences every MutationObserver. Fixed in happy-dom 21, so delete this on that upgrade.
+const observerCallbacks = new WeakMap<object, unknown>();
+const observeMutations = HappyNode.prototype[PropertySymbol.observeMutations];
+HappyNode.prototype[PropertySymbol.observeMutations] = function (listener) {
+  observerCallbacks.set(listener, listener.callback.deref());
+  observeMutations.call(this, listener);
+};
 
 // react-aria restores HTMLElement.prototype.focus by assignment on `beforeunload`.
 // A render turns that property into a getter-only accessor, so the restore throws.
