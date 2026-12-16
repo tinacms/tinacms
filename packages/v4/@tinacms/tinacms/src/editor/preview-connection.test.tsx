@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Component, type ReactNode, type RefObject, useRef } from 'react';
+import { Component, type ReactNode, type RefObject, use, useRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { asResolvedConfig } from '../config';
 import type { ContentProvider } from '../core/content/contract';
@@ -9,7 +9,9 @@ import { definePlugin } from '../core/plugin';
 import type { CollectionSchema, TinaDocument } from '../core/schema/types';
 import { toFormId, useFormStore } from '../form/form-store';
 import { t } from '../index';
+import objectFieldPlugin from '../plugins/fields/object/object-field.plugin';
 import referenceFieldPlugin from '../plugins/fields/reference/reference-field.plugin';
+import richTextFieldPlugin from '../plugins/fields/rich-text/rich-text-field.plugin';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import coreValidatorsPlugin from '../plugins/validators/core-validators.plugin';
 import {
@@ -19,6 +21,8 @@ import {
   valuesMessage,
 } from '../preview/protocol';
 import { LabelledFields } from '../test/labelled-fields';
+import { FormScopeContext } from './context';
+import { itemLevel } from './form-view-state';
 import { FormProvider, TinaProvider } from './index';
 import {
   type PreviewConnectionOptions,
@@ -553,4 +557,83 @@ describe('usePreviewConnection with a read-only field', () => {
       expect(input).toHaveAttribute(attribute);
     }
   );
+});
+
+describe('usePreviewConnection with rich-text embeds', () => {
+  const withEmbeds: CollectionSchema = {
+    name: 'post',
+    path: 'content/posts',
+    format: 'mdx',
+    fields: [
+      t.richText({
+        name: 'body',
+        label: 'Body',
+        templates: [
+          {
+            name: 'Cta',
+            label: 'Call to action',
+            key: 'cta',
+            fields: [t.string({ name: 'title', label: 'Title' })],
+          },
+        ],
+      }),
+    ],
+  };
+
+  function OpenEmbed() {
+    const scope = use(FormScopeContext);
+    return (
+      <button
+        type='button'
+        onClick={() =>
+          scope?.view
+            .getState()
+            .openLevel(
+              itemLevel('body.anchor-0', 'Call to action', [
+                t.string({ name: 'title', label: 'Title' }),
+              ])
+            )
+        }
+      >
+        Open embed
+      </button>
+    );
+  }
+
+  it('posts an edit made in an embed level as the node props, with no anchor keys', async () => {
+    const user = userEvent.setup();
+    const iframe = fakeIframe();
+    render(
+      <TinaProvider
+        config={asResolvedConfig({
+          plugins: [
+            objectFieldPlugin,
+            richTextFieldPlugin,
+            stringFieldPlugin,
+            coreValidatorsPlugin,
+          ],
+          schema: { collections: [withEmbeds] },
+        })}
+      >
+        <FormProvider
+          collection={withEmbeds}
+          path={path}
+          document={{ body: '<Cta title="Old" />\n' }}
+        >
+          <LabelledFields />
+          <OpenEmbed />
+          <Connection iframeRef={iframe.ref} />
+        </FormProvider>
+      </TinaProvider>
+    );
+    await user.click(await screen.findByRole('button', { name: 'Open embed' }));
+    const title = await screen.findByLabelText(/^Title\b/);
+    hear(iframe);
+    iframe.postMessage.mockClear();
+
+    await user.type(title, '!');
+    const posted = JSON.stringify(iframe.postMessage.mock.lastCall?.[0]);
+    expect(posted).toContain('"props":{"title":"Old!"}');
+    expect(posted).not.toContain('anchor');
+  });
 });

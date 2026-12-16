@@ -108,6 +108,14 @@ export interface ValidationScope {
   values?: TinaDocument;
 }
 
+/** A child below a field that its `fields` cannot name, as a form level. */
+export interface ResolvedChild {
+  label: string;
+  fields: FieldSchema[];
+  /** Where the child sits among its siblings, for document order. */
+  order: number;
+}
+
 export interface FieldDescriptor<TValue = unknown, TStored = unknown> {
   Component: ComponentType;
   /** Draws a list of this field type in place of one row per item. */
@@ -138,6 +146,23 @@ export interface FieldDescriptor<TValue = unknown, TStored = unknown> {
     node: FieldSchema,
     context: FieldTransformContext
   ) => boolean;
+  /**
+   * Resolves the segment below this field into a level, for a field whose
+   * value holds children its schema does not name (ADR-009 §5 anchors).
+   * `undefined` when the segment names no live child.
+   */
+  resolveChild?: (
+    value: TValue,
+    node: FieldSchema,
+    segment: string,
+    registry?: Pick<FieldRegistry, 'get'>
+  ) => ResolvedChild | undefined;
+  /** The value the preview reads, when the form value holds more than the document does. */
+  toDocumentValue?: (
+    value: TValue,
+    node: FieldSchema,
+    context: FieldTransformContext
+  ) => unknown;
   // A compound field validates its own item fields and returns their
   // messages as address -> messages. Key them off `address`, not `node.name`
   // — a nested compound field is not addressed by its bare name.

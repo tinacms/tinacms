@@ -46,6 +46,8 @@ export interface FormScope extends FormHookScope {
   // Changes with `seedKey`, and also when a save writes values back, so an
   // uncontrolled widget redraws without a remount of the whole form.
   fieldSeedKey: string;
+  // Counts the saves that wrote values back, and nothing else.
+  fieldReseeds: number;
   reseedFields: () => void;
   // Lives above the form fields, so a remount of the fields keeps it.
   saveFailure: string | null;
