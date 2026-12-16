@@ -512,7 +512,7 @@ function SaveButton() {
     const shownOn = currentToastScope();
     if (isBranchGoneError(cause)) goneToasts.add(failedToastId);
     else goneToasts.delete(failedToastId);
-    const { title, text, disk, action } = saveFailureWords(
+    const { title, text, disk, action, retry } = saveFailureWords(
       cause,
       view?.defaultBranch
     );
@@ -531,6 +531,10 @@ function SaveButton() {
               label: action,
               onClick: () => {
                 leaveToaster();
+                if (!retry) {
+                  closeFailureToast();
+                  return;
+                }
                 const live = liveRetries.get(failedToastId);
                 if (
                   goneToasts.has(failedToastId) &&
@@ -1192,7 +1196,8 @@ function ActiveFieldLevels({ scope }: { scope: FormScope }) {
       address,
       collection.fields,
       (path) => getValues(path),
-      (step) => levelDrillsIn(registry.get(step.node.type), step)
+      (step) => levelDrillsIn(registry.get(step.node.type), step),
+      registry
     );
     const top = openLevels.at(-1)?.address;
     const sameLevels =
@@ -1229,6 +1234,7 @@ export function useLevelTrail(scope: FormScope): {
   closeAll: () => void;
 } {
   const errors = useFormErrors(scope.formId);
+  const registry = useFieldRegistry();
   const values = useFormStore((state) => state.forms[scope.formId]?.values);
   const view = useStore(scope.view);
   const { closeLevelsAbove } = scope.view.getState();
@@ -1246,7 +1252,8 @@ export function useLevelTrail(scope: FormScope): {
   const along = fieldsAlong(
     current.address,
     scope.collection.fields,
-    (address) => (values ? get(values, address) : undefined)
+    (address) => (values ? get(values, address) : undefined),
+    registry
   );
   const parents = along.slice(0, -1).map((step) => {
     const keep = view.openLevels.filter(
@@ -1271,6 +1278,7 @@ export function useLevelTrail(scope: FormScope): {
 function FormFields({ scope }: { scope: FormScope }) {
   const current = useStore(scope.view, (state) => state.openLevels.at(-1));
   const { getValues } = useFormContext();
+  const registry = useFieldRegistry();
   if (!current) {
     return (
       <FormLevel pinHeaders>
@@ -1283,9 +1291,21 @@ function FormFields({ scope }: { scope: FormScope }) {
   return (
     <OpenLevelFrame>
       <FieldLockContext
-        value={lockAbove(current.address, scope.collection.fields, getValues)}
+        value={lockAbove(
+          current.address,
+          scope.collection.fields,
+          getValues,
+          registry
+        )}
       >
-        <FieldNode address={current.address} node={current.node} />
+        {/* A level reusing the last level's controllers would register its
+            address with that level's value (react-hook-form). A save that
+            rewrote the values remounts it, as the same address can hold other values. */}
+        <FieldNode
+          key={`${current.address}~${scope.fieldReseeds}`}
+          address={current.address}
+          node={current.node}
+        />
       </FieldLockContext>
     </OpenLevelFrame>
   );

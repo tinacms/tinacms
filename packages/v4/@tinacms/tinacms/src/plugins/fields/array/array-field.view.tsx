@@ -74,7 +74,15 @@ export interface ArrayItemView {
 export interface ArrayFieldViewProps
   extends Pick<
     FieldWrapperProps,
-    'label' | 'labelId' | 'required' | 'errors' | 'help' | 'helpId'
+    | 'label'
+    | 'labelId'
+    | 'required'
+    | 'errors'
+    | 'warnings'
+    | 'note'
+    | 'noteId'
+    | 'help'
+    | 'helpId'
   > {
   items: ArrayItemView[];
   /** The grey words on a card with nothing to show. */
@@ -333,6 +341,9 @@ export function ArrayFieldView({
   errors,
   help,
   helpId,
+  warnings,
+  note,
+  noteId,
   items,
   itemPlaceholder = 'Empty item',
   disabled,
@@ -400,6 +411,9 @@ export function ArrayFieldView({
       labelId={labelId}
       required={required}
       errors={errors}
+      warnings={warnings}
+      note={note}
+      noteId={noteId}
       help={help}
       helpId={helpId}
       disabled={disabled}
@@ -454,7 +468,15 @@ export function ArrayFieldView({
 export interface ArrayDrillInViewProps
   extends Pick<
     FieldWrapperProps,
-    'label' | 'labelId' | 'required' | 'errors' | 'help' | 'helpId'
+    | 'label'
+    | 'labelId'
+    | 'required'
+    | 'errors'
+    | 'warnings'
+    | 'note'
+    | 'noteId'
+    | 'help'
+    | 'helpId'
   > {
   /** The field name. It names the card when `label` is not text. */
   name?: string;
@@ -481,6 +503,9 @@ export function ArrayDrillInView({
   errors,
   help,
   helpId,
+  warnings,
+  note,
+  noteId,
   count,
   invalidCount,
   disabled,
@@ -488,8 +513,18 @@ export function ArrayDrillInView({
   active,
   onDrillIn,
 }: ArrayDrillInViewProps) {
+  const describedBy = [help ? helpId : undefined, note ? noteId : undefined]
+    .filter((id) => id !== undefined)
+    .join(' ');
   return (
-    <FieldWrapper errors={errors} help={help} helpId={helpId}>
+    <FieldWrapper
+      errors={errors}
+      warnings={warnings}
+      note={note}
+      noteId={noteId}
+      help={help}
+      helpId={helpId}
+    >
       <DrillInCard
         data-active={active ? '' : undefined}
         className='data-active:border-ring data-active:shadow-focus-ring disabled:data-active:border-border disabled:data-active:shadow-none'
@@ -498,6 +533,7 @@ export function ArrayDrillInView({
         summary={countWords(count)}
         invalidCount={invalidCount}
         disabled={disabled}
+        aria-describedby={describedBy || undefined}
         onOpen={onDrillIn ?? (() => {})}
       />
     </FieldWrapper>

@@ -191,9 +191,43 @@ becomes a raw `html` node. The list reaches the parser through the `node`
 argument of `parse`, and it reaches the embed components through
 `EditorContext`, which `rich-text-field.ui.tsx` provides.
 
-Editing the props of an embed needs the object field, which does not exist yet
-(see the next section). The embeds parse, render, and serialize now, so an
-embed's props survive an open-and-save.
+### Anchors (ADR-009 §5)
+
+Each embed and each picture is an anchor. The tree holds a node with an
+`anchor` key and no data. The data lives in the same form value, under that
+key, beside `children`:
+
+```ts
+{ type: 'root', children: [/* … { type: 'mdxJsxFlowElement', name: 'Cta', anchor: 'anchor-0' } … */],
+  'anchor-0': { label: 'Read the guide' } }
+```
+
+- `parse` gives each anchor a key from document order (`anchor-0`, `anchor-1`, …)
+  and moves its data into the key's entry (`anchors.ts`, `splitAnchors`). Two
+  parses of one source give the same keys. Rich text inside an embed splits too.
+- `serialize`, `isEqual` and the preview fold each live entry back into its node
+  (`foldAnchors`). They drop an orphan entry: an entry whose anchor is not in the
+  tree. Keys therefore never make two equal documents differ, and an unchanged
+  document writes back byte-identical.
+- The editor mints a random key for an inserted or pasted anchor, in the same
+  Undo step. The key avoids every key in the form value, orphans included, so a
+  new anchor never takes a removed anchor's values. A paste takes the values it
+  carries. Only a cut and paste inside the same field keeps its key and its
+  entry.
+- An MDX embed whose template the field lacks parses as an unknown embed that
+  keeps its source (`unknown-embeds.ts`). A node that carries a source is an
+  unknown embed in every field, even one that has the template. It does not
+  open, no validation reads it, and a paste keeps it. `foldAnchors` writes the
+  source back unchanged, in `.mdx` and `.md` fields, before the codec runs.
+- The field is the one writer of the root (`root-writer.ts`). It keeps every
+  entry, so Undo of a removal brings the anchor back with its values. A new
+  embed starts from its template's `defaultItem`, then each field's
+  `defaultValue`.
+
+The descriptor declares `resolveChild`, so `<field>.<key>` opens as a form level
+with the template's fields, or with the picture's Image, Caption and Alt fields.
+It declares `validateChildren`, so an embed's fields block Save, and
+`toDocumentValue`, so the preview reads the folded document.
 
 The markdown codec keeps the content of a document through an open-and-save
 with no edits. It keeps the checked state of a GFM task list, and it keeps the
@@ -206,14 +240,11 @@ stays in the file, but a user cannot see it or change it in the editor.
 ## The parts that the port does not include
 
 The editor is the editor of v3 (84 files in `plate/`). The port drops two
-files that nothing imports. Four parts are stubs, because v4 does not have
-the necessary capabilities now:
+files that nothing imports. One part is a stub, because v4 does not have the
+necessary capability now:
 
 | Stub | It waits for | Effect now |
 |---|---|---|
-| `nested-form.tsx` | The object field (`plugins/fields/object/`) | The CMS parses, renders, and serializes the embeds. Their side panel is not available, thus a document loses no data when a user opens it. |
-| The Image row of Insert (`insert-menu.tsx`) | The media capability (`plugins/media/`) | The CMS renders and serializes the image nodes that exist. A user cannot insert a new image. |
-| The field definitions of `create-img-plugin` | The image field | An author edits the URL of an embed as a plain string. |
 | Raw mode | A raw markdown editor | v4 has no editor to switch to, so the toolbar button and the button on the parse-error card are hidden instead of dead. `EditorContext` keeps the `setRawMode` shape for when one exists. |
 
 v3 selected a widget for each field with `component`. v4 finds the widget from
@@ -269,8 +300,8 @@ points `react` and `react-dom` to the types in this package.
 - **Framed** (a field without `isBody`): the text stops growing at `max-h-60`
   and scrolls beneath a toolbar that stays put. At the end of its scroll, the
   wheel moves the form.
-- **Read-only**: the toolbar is hidden, the fill is muted, and the text, the
-  embed menu, the embed label and the Enter hotkey do nothing.
+- **Read-only**: the toolbar is hidden and the fill is muted. The text does
+  nothing. A card opens its fields read-only, and no bar offers Remove.
 - **Disabled**: read-only plus `inert` and `aria-disabled`, so the toolbar is
   still drawn but takes no focus, pointer or tooltip.
 - **Body** (`isBody: true`): the same frame, visible label and messages as

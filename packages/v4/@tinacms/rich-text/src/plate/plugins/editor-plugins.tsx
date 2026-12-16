@@ -46,6 +46,7 @@ import { all, createLowlight } from 'lowlight';
 import React from 'react';
 import { LinkFloatingToolbar } from '../components/plate-ui/link-floating-toolbar';
 import { isUrl } from '../transforms/is-url';
+import { AnchorPlugin } from './anchors/anchor-plugin';
 import { getAutoformatBlocks } from './core/autoformat/autoformat-block';
 import { autoformatLists } from './core/autoformat/autoformat-lists';
 import { autoformatMarks } from './core/autoformat/autoformat-marks';
@@ -153,6 +154,7 @@ export interface CreateEditorPluginsOptions {
 export const createEditorPlugins = ({
   headingLevels,
 }: CreateEditorPluginsOptions = {}): any[] => [
+  AnchorPlugin,
   createMdxBlockPlugin,
   createMdxInlinePlugin,
   createImgPlugin,
