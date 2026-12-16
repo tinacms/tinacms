@@ -24,7 +24,11 @@ import { createRpcHandler } from '../../rpc/handler';
 import { defineServerPlugin } from '../../server';
 import { createTinaStore } from '../../store/create-store';
 import { testAuthPlugin } from '../../test/test-auth-plugin';
-import { stubLoginPopup, tinaCloudUser } from '../../test/tinacloud-login';
+import {
+  returnFromTinaCloud,
+  tinaCloudIdentity,
+  tinaCloudUser,
+} from '../../test/tinacloud-login';
 import { localContentPlugin } from '../content/local/local-content.plugin';
 import { mediaManagerPlugin } from '../media-manager/media-manager.plugin';
 import {
@@ -42,10 +46,8 @@ const stubTinaCloud = (
     mediaBranch: 'main',
   }
 ) => {
-  const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
-    if (url.endsWith('/v2/auth/config')) {
-      return Response.json({ workosEnabled: false });
-    }
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith('/oauth/token')) return tinaCloudIdentity(url, {}, init);
     if (url.endsWith('/currentUser')) return Response.json(tinaCloudUser);
     if (url.startsWith(TINACLOUD_IDENTITY_URL)) return Response.json(project);
     if (url.startsWith(TINACLOUD_CONTENT_URL)) {
@@ -94,11 +96,11 @@ const boot = async (
 };
 
 const bootSignedIn = async () => {
+  returnFromTinaCloud('code=the-code&state=the-state');
   const booted = await boot();
-  const { complete } = stubLoginPopup();
-  const login = booted.result.current.auth?.login();
-  complete();
-  await act(() => login);
+  await vi.waitFor(() =>
+    expect(booted.result.current.auth?.status).toBe('signed-in')
+  );
   return {
     store: booted.store,
     media: booted.result.current.media,
@@ -112,6 +114,8 @@ const listUrls = (fetchMock: ReturnType<typeof stubTinaCloud>) =>
     .filter((url) => url.startsWith(TINACLOUD_ASSETS_URL));
 
 afterEach(() => {
+  sessionStorage.clear();
+  window.history.replaceState(null, '', '/');
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -239,9 +243,7 @@ describe('tinaCloud()', () => {
       .catch((cause: unknown) => cause);
     expect(failure).toBeInstanceOf(MediaError);
     expect(failure).toMatchObject({ code: 'unauthorized' });
-    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
-      `${TINACLOUD_IDENTITY_URL}/v2/auth/config`,
-    ]);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("sends the auth slice's token on media requests after sign-in", async () => {
@@ -291,32 +293,43 @@ describe('tinaCloud()', () => {
   it('gates the admin until the editor signs in to TinaCloud', async () => {
     stubTinaCloud();
     const user = userEvent.setup();
-    const { complete } = stubLoginPopup();
+    const assign = vi
+      .spyOn(window.location, 'assign')
+      .mockImplementation(() => {});
     window.location.hash = '#/collections';
-    render(
-      <TinaAdmin
-        config={asResolvedConfig({
-          plugins: [tinaCloud({ clientId: 'abc' })],
-          schema: {
-            collections: [
-              {
-                name: 'post',
-                label: 'Posts',
-                path: 'content/posts',
-                format: 'mdx',
-                fields: [],
-              },
-            ],
-          },
-        })}
-        queryClient={
-          new QueryClient({ defaultOptions: { queries: { retry: false } } })
-        }
-      />
-    );
+    const renderAdmin = () =>
+      render(
+        <TinaAdmin
+          config={asResolvedConfig({
+            plugins: [tinaCloud({ clientId: 'abc' })],
+            schema: {
+              collections: [
+                {
+                  name: 'post',
+                  label: 'Posts',
+                  path: 'content/posts',
+                  format: 'mdx',
+                  fields: [],
+                },
+              ],
+            },
+          })}
+          queryClient={
+            new QueryClient({ defaultOptions: { queries: { retry: false } } })
+          }
+        />
+      );
 
+    const gated = renderAdmin();
     await user.click(await screen.findByRole('button', { name: 'Sign in' }));
-    act(() => complete());
+    await vi.waitFor(() => expect(assign).toHaveBeenCalled());
+    gated.unmount();
+
+    const pending = JSON.parse(
+      sessionStorage.getItem('tinacms-tinacloud-pkce') ?? '{}'
+    );
+    returnFromTinaCloud(`code=the-code&state=${pending.state}`, pending);
+    renderAdmin();
     await user.click(await screen.findByRole('button', { name: 'Account' }));
     expect(
       await screen.findByRole('menu', { name: 'Account' })

@@ -120,11 +120,10 @@ describe('TinaCloudAuthProvider getUser', () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
     const user = await provider.getUser();
-    await provider.getUser();
 
     expect(user).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(warnSpy).not.toHaveBeenCalled();
   });
 
   it('fetches currentUser with the stored token', async () => {
