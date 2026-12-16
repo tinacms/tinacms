@@ -94,6 +94,21 @@ describe('check-changeset', () => {
     expect(runCheck().status).toBe(0);
   });
 
+  it('passes a changeset with a YAML comment in its front matter', () => {
+    write(
+      '.changeset/new.md',
+      `---\n#note: release context\n'tinacms': patch\n---\n\nfix\n`
+    );
+    expect(runCheck().status).toBe(0);
+  });
+
+  it('fails a v4 changeset whose filename is not ASCII', () => {
+    write('.changeset/é.md', `---\n'@tinacms/tinacms': minor\n---\n\nv4\n`);
+    const { status, stderr } = runCheck();
+    expect(status).toBe(1);
+    expect(stderr).toContain('names @tinacms/tinacms');
+  });
+
   it('passes a PR that deletes a changeset naming a v4 package', () => {
     fs.rmSync(path.join(repo, '.changeset/on-main.md'));
     expect(runCheck().status).toBe(0);

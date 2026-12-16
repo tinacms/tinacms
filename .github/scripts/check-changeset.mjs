@@ -16,7 +16,7 @@ const skip = (why) => {
 
 let changed;
 try {
-  changed = git(`git diff --name-only ${base}...HEAD`).split('\n').filter(Boolean);
+  changed = git(`git diff --name-only -z ${base}...HEAD`).split('\0').filter(Boolean);
 } catch {
   skip(`cannot diff against "${base}". A shallow clone needs fetch-depth: 0.`);
 }
@@ -58,7 +58,7 @@ const changesets = changed.filter((f) => /^\.changeset\/.+\.md$/.test(f));
 
 const packagesNamedIn = (file) => {
   const [, frontmatter = ''] = readFileSync(file, 'utf8').split(/^---\s*$/m);
-  return [...frontmatter.matchAll(/^\s*(['"]?)([^'":\s]+)\1\s*:/gm)].map((m) => m[2]);
+  return [...frontmatter.matchAll(/^\s*(['"]?)([^'":\s#][^'":\s]*)\1\s*:/gm)].map((m) => m[2]);
 };
 
 const unreleased = changesets
