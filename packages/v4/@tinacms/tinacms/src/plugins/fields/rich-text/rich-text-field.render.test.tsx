@@ -1,15 +1,20 @@
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
 import coreValidatorsPlugin from '../../../plugins/validators/core-validators.plugin';
 // Warm the Plate editor chain at module scope. Boot dynamically imports the
 // rich-text client, and paying its transform cost inside a test's async
 // timeout flakes on contended CI runners.
 import './rich-text-field.client';
 import { asResolvedConfig } from '../../../config';
-import type { CollectionSchema } from '../../../core/schema/types';
-import { FormProvider, TinaProvider } from '../../../editor';
+import type {
+  CollectionSchema,
+  TinaDocument,
+} from '../../../core/schema/types';
+import { FormProvider, TinaProvider, useFormSave } from '../../../editor';
 import { t } from '../../../index';
 import { LabelledFields } from '../../../test/labelled-fields';
+import stringFieldPlugin from '../string/string-field.plugin';
 import richTextFieldPlugin from './rich-text-field.plugin';
 
 const NO_COLLECTIONS = { collections: [] };
@@ -119,5 +124,100 @@ describe('RichTextField rendering', () => {
     const editable = await screen.findByLabelText(/^Note\b/);
     expect(editable).toHaveAccessibleDescription(note);
     expect(screen.getByText(note)).toBeVisible();
+  });
+});
+
+describe('RichTextField holding a stored value that is not a string', () => {
+  const withSummary: CollectionSchema = {
+    name: 'post',
+    label: 'Posts',
+    format: 'mdx',
+    fields: [
+      t.string({ name: 'title', label: 'Title' }),
+      t.richText({ name: 'summary', label: 'Summary' }),
+    ],
+  };
+
+  function SaveButton() {
+    const save = useFormSave();
+    return (
+      <button type='button' onClick={() => save().catch(() => {})}>
+        save
+      </button>
+    );
+  }
+
+  const renderSummary = (stored: TinaDocument) => {
+    const onSave = vi.fn<(values: TinaDocument) => void>();
+    render(
+      <TinaProvider
+        config={asResolvedConfig({
+          plugins: [
+            stringFieldPlugin,
+            richTextFieldPlugin,
+            coreValidatorsPlugin,
+          ],
+          schema: NO_COLLECTIONS,
+        })}
+      >
+        <FormProvider
+          collection={withSummary}
+          path='content/posts/summary.mdx'
+          document={{ title: 'Hello', ...stored }}
+          onSave={onSave}
+        >
+          <LabelledFields />
+          <SaveButton />
+        </FormProvider>
+      </TinaProvider>
+    );
+    return onSave;
+  };
+
+  const saveAndRead = async (
+    onSave: ReturnType<typeof renderSummary>
+  ): Promise<TinaDocument> => {
+    await userEvent.click(screen.getByText('save'));
+    await waitFor(() => expect(onSave).toHaveBeenCalled());
+    return onSave.mock.calls[0][0];
+  };
+
+  const editTitle = async () =>
+    userEvent.type(await screen.findByLabelText(/^Title\b/), '!');
+
+  it('opens a stored null in the editor and keeps it when another field changes', async () => {
+    const onSave = renderSummary({ summary: null });
+    await editTitle();
+    expect(screen.getByLabelText(/^Summary\b/)).toHaveAttribute(
+      'role',
+      'textbox'
+    );
+    expect(await saveAndRead(onSave)).toEqual({
+      title: 'Hello!',
+      summary: null,
+    });
+  });
+
+  it('shows a stored rich-text tree as it is in the file, and blocks the save', async () => {
+    const onSave = renderSummary({ summary: { type: 'root', children: [] } });
+    await editTitle();
+    const stored = screen.getByRole('group', { name: /^Summary\b/ });
+    expect(JSON.parse(stored.querySelector('pre')?.textContent ?? '')).toEqual({
+      type: 'root',
+      children: [],
+    });
+    await userEvent.click(screen.getByText('save'));
+    expect(await screen.findByText('Summary must be rich text')).toBeVisible();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it('opens the editor and drops the value after Clear', async () => {
+    const onSave = renderSummary({ summary: { type: 'root', children: [] } });
+    await userEvent.click(await screen.findByRole('button', { name: 'Clear' }));
+    expect(await screen.findByLabelText(/^Summary\b/)).toHaveAttribute(
+      'role',
+      'textbox'
+    );
+    expect(await saveAndRead(onSave)).toEqual({ title: 'Hello' });
   });
 });

@@ -176,11 +176,27 @@ import { TinaMarkdown } from '@tinacms/tinacms/adapters/react';
 If `@tinacms/mdx` cannot parse the markdown, it does not throw an error. It
 gives one `invalid_markdown` node, so the editor can still show the source text.
 
-This validation reports; it does not protect. A save does not run the resolver —
-`useFormSave` digests the values and calls `onSave` directly — so the value
-reaches the disk whether or not it passes. What keeps that safe is the
-serializer: for an `invalid_markdown` node it writes the original source back,
+A save validates first, so a value that fails stops the save. The serializer is a
+second guard: for an `invalid_markdown` node it writes the original source back,
 not a blank body. `rich-text-field.test.tsx` covers that round trip.
+
+### A stored value that is not a string
+
+A hand-edited file can hold a value that is not markdown source. ADR-012 says a
+document must never fail to open, and a save must not change a value that the
+author did not edit. `parse` marks such a value, and `serialize` reads the mark
+and writes the stored value back (`rich-text-kept-value.ts`).
+
+| Stored value | In the form | On save, with no edit |
+|---|---|---|
+| No key | The `defaultValue`. With none in the config, an empty AST. | The default, as markdown |
+| `null` | An empty AST with a `storedNull` mark. The editor opens. | `null` |
+| Any other value, such as a list, or an object with the shape of an AST | `{ type: 'kept-stored-value', stored }` | The stored value |
+
+An edit replaces the AST, thus it also removes the `storedNull` mark. The schema
+rejects a kept value with `<label> must be rich text`, and the component shows
+the raw value read-only (`plugins/fields/uneditable-value.tsx`). The Clear button
+sets the field to `null`, and the save then drops the key.
 
 ## Embeds
 
