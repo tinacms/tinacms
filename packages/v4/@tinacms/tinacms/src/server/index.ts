@@ -4,7 +4,7 @@
 
 import type { AuthTransportHooks, Session } from '../core/auth/contract';
 import { invariant } from '../core/invariant';
-import { publicOp, tagOp } from './op-meta';
+import { publicOp, publicRoute, tagOp } from './op-meta';
 import { serverRuntimeStorage } from './runtime-storage';
 import type {
   ResolvedServerSegment,
@@ -13,7 +13,13 @@ import type {
 } from '../core/plugin';
 
 export { toUserId, type UserId } from '../core/auth/contract';
-export { publicOp };
+export { publicOp, publicRoute };
+export type {
+  RouteAuth,
+  RouteCaller,
+  RouteContext,
+  RouteHandler,
+} from '../core/route/contract';
 export { type RequestContext, requestContext } from './request-context';
 export {
   defineServerHook,

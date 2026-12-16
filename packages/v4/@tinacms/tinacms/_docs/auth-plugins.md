@@ -52,6 +52,33 @@ built-in map. `*` passes through as `*`.
 On the signed-in slice, `can(permission)` reads this answer, so a custom
 `rolePermissions` decides which actions the admin shows.
 
+### Third-party clients: `auth.authorizationServer`
+
+A client outside the admin, such as an MCP client, gets its own token from
+the OAuth 2.1 authorization server of the provider. It does not take the
+editor's token from the admin. A provider that supports this sets
+`auth.authorizationServer` on its manifest to the issuer URL of that server:
+
+```ts
+definePlugin({
+  name: 'tinacloud',
+  provides: ['auth', 'content', 'media'],
+  auth: { authorizationServer: 'https://auth.tina.io' },
+});
+```
+
+- A route that serves such a client, such as the MCP route
+  ([mcp.md](./mcp.md)), names this URL in its OAuth Protected Resource
+  Metadata (RFC 9728).
+- The client sends its token as `Authorization: Bearer`. The `getSession` of
+  the provider verifies it, as for every other request.
+- The `getSession` of the provider must accept only a token whose audience is
+  a resource registered for this project. Tina core does no token check of
+  its own, because a provider token can be opaque.
+- A provider without the field does not support third-party clients. The MCP
+  route answers `503 mcp-auth-unsupported`.
+- The field is public. It is not a secret, so it can be in `tina/config.ts`.
+
 ## The client half
 
 The plugin mounts a slice at `store.auth`. The slice is an `AuthSlice`:
@@ -192,6 +219,10 @@ way. An account that is not verified, or that TinaCloud refuses, gets no
 session. When TinaCloud cannot be reached, `getSession` throws, so the
 request fails closed. `tinaCloud()` has no `rolePermissions`, so the built-in
 defaults apply.
+
+The manifest of `tinaCloud()` sets `auth.authorizationServer` to the TinaCloud
+AuthKit URL, so MCP clients sign in through TinaCloud. Refer to
+[mcp.md](./mcp.md#tinacloud-status) for what works today.
 
 Because `tinaCloud()` has a server segment, requests to the site's own server
 carry the TinaCloud token. For now that is the token of the whole TinaCloud

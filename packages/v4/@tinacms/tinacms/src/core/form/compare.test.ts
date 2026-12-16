@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest';
+import { t } from '../../index';
+import arrayFieldPlugin from '../../plugins/fields/array/array-field.plugin';
+import objectFieldPlugin from '../../plugins/fields/object/object-field.plugin';
+import richTextFieldPlugin from '../../plugins/fields/rich-text/rich-text-field.plugin';
+import stringFieldPlugin from '../../plugins/fields/string/string-field.plugin';
 import { toFieldAddress } from '../field/address';
 import type { FieldDescriptor } from '../field/contract';
-import type { FieldRegistry } from '../field/registry';
+import { type FieldRegistry, resolveFieldPlugins } from '../field/registry';
 import type { FieldSchema } from '../schema/types';
 import { fieldEqualityFor } from './compare';
+import { ingestDocument } from './ingest';
 
 const title = toFieldAddress('title');
 const body = toFieldAddress('body');
@@ -62,4 +68,97 @@ describe('fieldEqualityFor', () => {
     expect(equal(unknown, 'same', 'same')).toBe(true);
     expect(equal(unknown, 'same', 'other')).toBe(false);
   });
+
+  it('compares a compound field by what it writes, and a scalar field as structure', () => {
+    const toNumber: FieldDescriptor = {
+      Component: () => null,
+      serialize: (value) => (typeof value === 'string' ? Number(value) : value),
+    };
+    const stats = {
+      name: 'stats',
+      type: 'object',
+      fields: [{ name: 'count', type: 'number' }],
+    };
+    const equal = fieldEqualityFor([{ name: 'count', type: 'number' }, stats], {
+      registry: registryWith({
+        number: toNumber,
+        object: {
+          Component: () => null,
+          serialize: (value) => ({
+            count: Number((value as { count: string }).count),
+          }),
+        },
+      }),
+    });
+    expect(equal(toFieldAddress('count'), '05', '5')).toBe(false);
+    expect(
+      equal(toFieldAddress('stats'), { count: '05' }, { count: '5' })
+    ).toBe(true);
+  });
+});
+
+describe('fieldEqualityFor with real field plugins', () => {
+  const cta = {
+    name: 'Cta',
+    label: 'Call to action',
+    key: 'cta',
+    fields: [t.string({ name: 'title', label: 'Title' })],
+  };
+  const lists: Record<string, FieldSchema> = {
+    'a list of items with rich text': t.array({
+      name: 'items',
+      label: 'Items',
+      fields: [t.richText({ name: 'text', label: 'Text', templates: [cta] })],
+    }),
+    'a list of rich text': {
+      name: 'items',
+      label: 'Items',
+      type: 'array',
+      of: { name: 'text', label: 'Text', type: 'rich-text' },
+    } as FieldSchema,
+    'a list of templates with rich text': t.array({
+      name: 'items',
+      label: 'Items',
+      templates: [
+        {
+          name: 'Note',
+          label: 'Note',
+          fields: [
+            t.richText({ name: 'text', label: 'Text', templates: [cta] }),
+          ],
+        },
+      ],
+    }),
+  };
+
+  it.each(Object.entries(lists))(
+    'treats %s as unchanged when an undone embed leaves an orphan entry',
+    async (_name, list) => {
+      const registry = await resolveFieldPlugins([
+        stringFieldPlugin,
+        objectFieldPlugin,
+        arrayFieldPlugin,
+        richTextFieldPlugin,
+      ]);
+      const context = { registry, documentPath: 'a.mdx' };
+      const hello = 'Hello\n';
+      const stored = {
+        items: [
+          list === lists['a list of rich text']
+            ? hello
+            : { text: hello, _template: 'Note' },
+        ],
+      };
+      const saved = ingestDocument(stored, [list], context);
+      const withOrphan = structuredClone(saved);
+      const [item] = withOrphan.items as Record<string, unknown>[];
+      const rich = item.type === 'root' ? item : (item.text as typeof item);
+      rich['anchor-orphan'] = { title: 'Gone' };
+
+      const equal = fieldEqualityFor([list], context);
+      expect(
+        equal(toFieldAddress('items'), withOrphan.items, saved.items)
+      ).toBe(true);
+    }
+  );
 });

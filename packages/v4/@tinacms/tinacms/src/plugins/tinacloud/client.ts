@@ -10,6 +10,7 @@ export const TINACLOUD_CONTENT_URL = 'https://content.tinajs.io';
 export const TINACLOUD_CDN_URL = 'https://assets.tina.io';
 
 export const TINACLOUD_IDENTITY_URL = 'https://identity.tinajs.io';
+export const TINACLOUD_AUTHORIZATION_SERVER_URL = 'https://auth.tina.io';
 
 export const TINACLOUD_APP_URL = 'https://app.tina.io';
 
@@ -83,6 +84,8 @@ export interface TinaCloudClientOptions extends TinaCloudOptions {
   indexTimeoutMs?: number;
   /** How long the create request may take before it is abandoned. Default one minute. */
   createTimeoutMs?: number;
+  /** A deadline for each request, covering the reply body. Omitted: no deadline. */
+  requestTimeoutMs?: number;
 }
 
 const bodyMessage = (body: unknown): string | undefined => {
@@ -156,6 +159,15 @@ const markHandled = (promise: Promise<unknown>): void => {
   promise.catch(() => undefined);
 };
 
+const signalWithDeadline = (
+  signal: AbortSignal | null | undefined,
+  timeoutMs: number | undefined
+): AbortSignal | null | undefined => {
+  if (timeoutMs === undefined) return signal;
+  const deadline = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([signal, deadline]) : deadline;
+};
+
 const sleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -184,7 +196,11 @@ export const createTinaCloudClient = (options: TinaCloudClientOptions) => {
     let response: Response;
     try {
       onSend?.();
-      response = await fetch(url, { ...init, headers });
+      response = await fetch(url, {
+        ...init,
+        headers,
+        signal: signalWithDeadline(init.signal, options.requestTimeoutMs),
+      });
     } catch (cause) {
       throw new TinaCloudError(
         `The request to TinaCloud failed: ${causeMessage(cause)}`,

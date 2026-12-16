@@ -812,6 +812,8 @@ test.describe('a new line in a table cell', () => {
         const box = await text.boundingBox();
         if (!box) throw new Error('not drawn');
         await page.mouse.click(box.x + box.width - 1, box.y + box.height / 2);
+        // Slate reads a clicked caret on a 100ms throttle.
+        await page.waitForTimeout(200);
         await page.keyboard.press('ArrowLeft');
         await page.keyboard.press('ArrowRight');
         if (shortcut) await page.keyboard.press(shortcut);
