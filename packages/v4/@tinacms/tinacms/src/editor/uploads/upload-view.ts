@@ -71,6 +71,16 @@ export type UploadButtonLook =
   | { mode: 'done'; count: number }
   | { mode: 'failed'; count: number };
 
+/** The one-line bar for a batch while Media is closed (#7630). */
+export interface UploadBar {
+  tone: 'run' | 'fail';
+  words: string;
+  /** "2 of 3" for a batch, "40%" for one file once the provider reports progress. */
+  detail?: string;
+  /** 0 to 100, for the ring. */
+  percent: number;
+}
+
 /** The batch as plain data, for the Save progress widget (#7630). */
 export interface UploadBatchView {
   /** The count of files in the list. */
@@ -83,6 +93,8 @@ export interface UploadBatchView {
   tone: 'run' | 'fail' | 'ok';
   rows: UploadRow[];
   button: UploadButtonLook;
+  /** The bar for the corner, or null when none shows. */
+  bar: UploadBar | null;
   mediaOpen: boolean;
 }
 
@@ -211,19 +223,50 @@ const buttonOf = (input: UploadViewInput): UploadButtonLook => {
   return { mode: 'idle' };
 };
 
+const barDetailOf = (files: readonly UploadFileState[]): string | undefined => {
+  const [only] = files;
+  if (files.length > 1) return `${atOf(files)} of ${files.length}`;
+  if (only === undefined || only.fraction === null) return undefined;
+  return `${shownPercent(only.fraction)}%`;
+};
+
+const barOf = (input: UploadViewInput, head: string): UploadBar | null => {
+  const { files } = input;
+  if (input.mediaOpen) return null;
+  const live = files.filter(isLive);
+  if (live.length > 0) {
+    // The save has its own card while it holds every unfinished file.
+    if (input.saving && live.every((file) => file.status === 'waiting')) {
+      return null;
+    }
+    return {
+      tone: 'run',
+      words: head,
+      detail: barDetailOf(files),
+      percent: batchPercent(files),
+    };
+  }
+  if (buttonOf(input).mode === 'failed') {
+    return { tone: 'fail', words: head, percent: 0 };
+  }
+  return null;
+};
+
 /** The upload list as the Upload button, its popover and the Save progress widget read it. */
 export const uploadViewOf = (input: UploadViewInput): UploadBatchView => {
   const { files } = input;
   const live = files.some(isLive);
   const failed = files.some((file) => file.status === 'failed');
+  const head = files.length === 0 ? '' : headOf(files, input.saving);
   return {
     files: files.length,
     at: files.length === 0 ? 0 : atOf(files),
     progress: batchPercent(files),
-    head: files.length === 0 ? '' : headOf(files, input.saving),
+    head,
     tone: live ? 'run' : failed ? 'fail' : 'ok',
     rows: files.map((file) => rowOf(file, input)),
     button: buttonOf(input),
+    bar: barOf(input, head),
     mediaOpen: input.mediaOpen,
   };
 };

@@ -1005,7 +1005,7 @@ describe('save state', () => {
     );
     expect(
       card ?? document.querySelector('[data-slot=save-progress]')
-    ).toHaveAttribute('data-placement', 'corner');
+    ).toHaveAttribute('data-placement', 'stack');
     act(() => releaseUpdate?.());
     await waitFor(() =>
       expect(document.querySelector('[data-slot=save-progress]')).toBeNull()
@@ -3369,7 +3369,7 @@ describe('Save to new branch', () => {
       const measure = vi
         .spyOn(Element.prototype, 'getBoundingClientRect')
         .mockImplementation(function (this: Element) {
-          const top = this.matches('[data-slot=save-progress]')
+          const top = this.matches('[data-slot=corner-stack]')
             ? window.innerHeight - 140
             : 0;
           return { top } as DOMRect;
