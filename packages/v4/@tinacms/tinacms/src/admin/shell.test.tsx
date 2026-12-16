@@ -2396,6 +2396,29 @@ describe('Save to new branch', () => {
     ).toHaveLength(1);
   });
 
+  it('shows the kept afterSave toast when another save closes the failed card', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    failAfterSave = true;
+    withAction();
+    const { user, dialog } = await openProtectedDialog();
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await within(await findCard()).findByRole('button', { name: 'Retry save' });
+    expect(toastShown()).toBeNull();
+    act(() =>
+      useFormStore
+        .getState()
+        .setSavePhase(toFormId('content/posts/other.mdx'), { phase: 'saving' })
+    );
+    await waitFor(() => expect(progressCard()).toBeNull());
+    expect(
+      await screen.findByText(
+        'The document was saved. An afterSave hook failed.'
+      )
+    ).toBeVisible();
+    expect(screen.getAllByRole('button', { name: 'Retry' })).toHaveLength(1);
+    errors.mockRestore();
+  });
+
   it('retries only the afterSave hook on the new branch, with no second branch and no second action call', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     failAfterSave = true;

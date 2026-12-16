@@ -598,7 +598,7 @@ function SaveButton() {
     }
     const timer = setTimeout(show, wait);
     return () => clearTimeout(timer);
-  }, [formId, branchName]);
+  }, [formId, branchName, heldByCard]);
 
   // Query the provider again. The cached branch list can be out of date.
   const readBranchNames = (): Promise<string[] | undefined> =>
