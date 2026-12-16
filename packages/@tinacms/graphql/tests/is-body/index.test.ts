@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { it, expect } from 'vitest';
 import config from './tina/config';
 import { setup, format, assertDoc } from '../util';
@@ -8,5 +10,6 @@ it('has the expected output and writes the expected string', async () => {
   const result = await get();
   await expect(format(result)).toMatchFileSnapshot('node.json');
   await put(assertDoc(result).data.document._values);
-  await expect(input).toMatchFileSnapshot('out.md');
+  const written = await readFile(path.join(__dirname, 'out.md'), 'utf8');
+  expect(written.trim()).toBe(input.trim());
 });
