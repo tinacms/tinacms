@@ -19,16 +19,34 @@ import { FormScopeContext } from '../../../editor/context';
 import { useOptionalMediaSlice } from '../../../editor/hooks';
 import { useMediaPicker, useOwnedPicker } from '../../../editor/media-picker';
 import { useParentLabel } from '../image/image-picker';
+import { UneditableValue } from '../uneditable-value';
 import { liveAnchorKeys, resolveAnchor } from './anchors';
 import { PicturePreview } from './picture-preview';
 import { writeRoot } from './root-writer';
 import { withInsertableTemplates, writesSameSource } from './rich-text-codecs';
-import type { RichTextFieldSchema } from './rich-text-field.schema';
+import {
+  type RichTextFieldSchema,
+  isRichTextValue,
+} from './rich-text-field.schema';
 import { RichTextFieldView } from './rich-text-field.view';
+import { isKeptValue } from './rich-text-kept-value';
 
 const EMPTY_KEYS: readonly string[] = [];
 
 export function RichTextField() {
+  const [value] = useFieldValue<unknown>(useFieldAddress());
+  return value == null || isRichTextValue(value) ? (
+    <RichTextEditor />
+  ) : (
+    <UneditableValue
+      problem='This value is not rich text, so it cannot be edited here.'
+      stored={isKeptValue(value) ? value.stored : undefined}
+      cleared={null}
+    />
+  );
+}
+
+function RichTextEditor() {
   const address = useFieldAddress();
   const seedKey = useFormSeedKey();
   const field = useFieldSchema<RichTextFieldSchema>();

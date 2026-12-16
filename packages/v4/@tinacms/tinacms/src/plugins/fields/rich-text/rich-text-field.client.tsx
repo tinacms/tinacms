@@ -1,5 +1,5 @@
 import { defineClientPlugin } from '../../../client';
-import { EMPTY_RICH_TEXT, type RichTextValue } from './rich-text-codec';
+import { EMPTY_RICH_TEXT } from './rich-text-codec';
 import { joinAddress, validateFieldTree } from '../../../core/validation';
 import { isRecord } from '../../../utils/is-record';
 import {
@@ -20,6 +20,7 @@ import {
   richTextSchema,
 } from './rich-text-field.schema';
 import { RichTextField } from './rich-text-field.ui';
+import { isStoredNull, keepStored, storedOf } from './rich-text-kept-value';
 
 export default defineClientPlugin({
   field: {
@@ -28,23 +29,29 @@ export default defineClientPlugin({
     metadata: { layout: 'block', labelable: false },
     schema: richTextSchema,
     isEmpty: isRichTextEmpty,
-    parse: (stored, node, context) =>
-      splitAnchors(
-        codecFor(node, context).parse(
-          typeof stored === 'string' ? stored : '',
-          node
-        ),
+    parse: (stored, node, context) => {
+      if (typeof stored !== 'string') return keepStored(stored);
+      return splitAnchors(
+        codecFor(node, context).parse(stored, node),
         node,
         context
-      ),
-    serialize: (value, node, context) =>
-      serializeRichText(
-        value == null ? EMPTY_RICH_TEXT : (value as RichTextValue),
+      );
+    },
+    serialize: (value, node, context) => {
+      const kept = storedOf(value);
+      if (kept) return kept.stored;
+      const richText = value ?? EMPTY_RICH_TEXT;
+      if (!isRichTextValue(richText)) return value;
+      return serializeRichText(
+        richText,
         codecFor(node, context),
         node,
         context
-      ),
-    isEqual: writesSameSource,
+      );
+    },
+    isEqual: (a, b, node, context) =>
+      isStoredNull(a) === isStoredNull(b) &&
+      writesSameSource(a, b, node, context),
     resolveChild: resolveAnchor,
     toDocumentValue: (value, node, context) =>
       isRichTextValue(value) ? foldAnchors(value, node, context) : value,

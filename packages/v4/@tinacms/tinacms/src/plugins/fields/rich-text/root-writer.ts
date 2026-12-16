@@ -14,6 +14,7 @@ import {
   templateNamed,
   withoutUnwritableLists,
 } from './anchors';
+import { isStoredNull } from './rich-text-kept-value';
 
 // Slate freezes its nodes, and the editor may hand over a frozen carried value.
 const unfrozen = (data: AnchorData): AnchorData => structuredClone(data);
@@ -49,7 +50,9 @@ export const writeRoot = (
   node: FieldSchema
 ): RichTextValue => {
   const root: RichTextValue = { type: 'root', children: next.children };
-  for (const key of entryKeysOf(current)) root[key] = current[key];
+  if (!isStoredNull(current)) {
+    for (const key of entryKeysOf(current)) root[key] = current[key];
+  }
   for (const anchor of anchorsIn(next)) {
     const key = anchorKeyOf(anchor);
     if (key === undefined || key in root) continue;

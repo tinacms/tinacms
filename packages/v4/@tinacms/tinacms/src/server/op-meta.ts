@@ -1,5 +1,6 @@
 import { invariant } from '../core/invariant';
 import type { ServerOp } from '../core/plugin';
+import type { RouteHandler } from '../core/route/contract';
 
 // Op-level authorization marks (ADR-008): bare handlers are protected by default;
 // `publicOp` is the only unauthenticated opt-out (greppable); `protectedOp` names the
@@ -46,3 +47,22 @@ export const requiringPermissions = <TOp extends ServerOp>(
 
 export const opMeta = (handler: ServerOp): OpMeta =>
   (handler as TaggedOp)[OP_META] ?? { permissions: [] };
+
+const PUBLIC_ROUTE = Symbol.for('tinacms.public-route');
+
+interface TaggedRoute {
+  [PUBLIC_ROUTE]?: true;
+}
+
+// Every server segment route must pass through this (ADR-007, ADR-008 §1), so
+// `grep publicRoute` lists every route outside Capability RPC.
+export const publicRoute = (handler: RouteHandler): RouteHandler => {
+  const wrapped: RouteHandler & TaggedRoute = (request, route) =>
+    handler(request, route);
+  wrapped[PUBLIC_ROUTE] = true;
+  return wrapped;
+};
+
+export const isPublicRoute = (handler: unknown): handler is RouteHandler =>
+  typeof handler === 'function' &&
+  (handler as TaggedRoute)[PUBLIC_ROUTE] === true;
