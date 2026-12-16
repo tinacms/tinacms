@@ -1,7 +1,9 @@
 export { RichEditor, type RichEditorProps } from './plate';
 export {
+  type AnchorInfo,
   EditorContext,
   type EditorContextValue,
+  type PicturePreview,
   useEditorContext,
 } from './plate/editor-context';
 export type { RichEditorField } from './plate/editor-field';
