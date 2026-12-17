@@ -27,7 +27,7 @@ import { BranchSwitchedEvent } from '../lib/posthog/posthog';
 import { captureEvent } from '../lib/posthog/posthogProvider';
 import { CreateClientProps, createClient } from '../utils';
 import { ModalBuilder } from './AuthModal';
-import { AUTH_REDIRECTING, AuthenticationCancelledError } from './authenticate';
+import { AUTH_REDIRECTING } from './authenticate';
 import loginLlama from './tina-login.png';
 import {
   type AuthRedirectParams,
@@ -255,10 +255,7 @@ const AuthWallInner = ({
       }
       return onAuthenticated();
     } catch (e: any) {
-      if (
-        e instanceof AuthenticationCancelledError ||
-        isErrorNamed(e, 'AuthenticationCancelledError')
-      ) {
+      if (isErrorNamed(e, 'AuthenticationCancelledError')) {
         return;
       }
       console.error(e);

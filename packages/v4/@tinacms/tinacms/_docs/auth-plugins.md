@@ -183,18 +183,13 @@ with no login.
 `media` and `content` from one plugin, and optionally `search`
 (see [search-plugins.md](./search-plugins.md#tinacloud)).
 
-- `login()` signs in the way `https://identity.tinajs.io/v2/auth/config`
-  says, as v3 does:
-  - With `workosEnabled` off, it opens the TinaCloud sign-in popup at
-    `https://app.tina.io/signin`. The slice accepts the tokens only from a
-    message that the popup posts from the `https://app.tina.io` origin.
-  - With `workosEnabled` on, it redirects to
-    `https://identity.tinajs.io/v2/auth/tinacms` with a PKCE challenge. When
-    the browser returns with a `code` and the `state` this tab sent, the slice
-    exchanges the code at `/oauth/token` and restores the admin URL. The
-    verifier stays in `sessionStorage` for the round trip; the tokens do not.
-    A sign-in that fails on the way back sets `signed-out` with an `error`,
-    which the sign-in screen shows.
+- `login()` redirects the browser to
+  `https://identity.tinajs.io/v2/auth/tinacms` with a PKCE challenge. The
+  verifier stays in `sessionStorage` for the round trip; the tokens do not.
+  When the browser returns with a `code` and the `state` this tab sent, the
+  slice exchanges the code at `/oauth/token` and restores the admin URL. A
+  sign-in that fails on the way back sets `signed-out` with an `error`, which
+  the sign-in screen shows. `login()` never settles, because the page leaves.
 - The slice reads the user from
   `https://identity.tinajs.io/v2/apps/{clientId}/currentUser`, and their role
   in the project from `https://identity.tinajs.io/v2/apps/{clientId}`. A
