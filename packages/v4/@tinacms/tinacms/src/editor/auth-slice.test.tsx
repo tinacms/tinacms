@@ -15,7 +15,10 @@ import { createGlobalNav } from '../core/slot/global-nav';
 import { createValidatorRegistry } from '../core/validator/registry';
 import { createTinaStore } from '../store/create-store';
 import { testAuthPlugin } from '../test/test-auth-plugin';
-import { stubLoginPopup, tinaCloudIdentity } from '../test/tinacloud-login';
+import {
+  returnFromTinaCloud,
+  tinaCloudIdentity,
+} from '../test/tinacloud-login';
 import { tinaCloud } from '../plugins/tinacloud/tinacloud.plugin';
 import { type TinaRuntime, TinaRuntimeContext } from './context';
 import { useOptionalAuthSlice, useRpcClient } from './hooks';
@@ -38,6 +41,8 @@ const bootRuntime = async (plugins: PluginManifest[]): Promise<TinaRuntime> => {
 };
 
 afterEach(() => {
+  sessionStorage.clear();
+  window.history.replaceState(null, '', '/');
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -175,15 +180,17 @@ describe('useRpcClient', () => {
   it('sends the TinaCloud token to the site', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (url: string) => tinaCloudIdentity(url))
+      vi.fn(async (url: string, init?: RequestInit) =>
+        tinaCloudIdentity(url, {}, init)
+      )
     );
+    returnFromTinaCloud();
     const { result, authorizations } = await boot([
       tinaCloud({ clientId: 'abc' }),
     ]);
-    const { complete } = stubLoginPopup();
-    const login = result.current.auth?.login();
-    complete();
-    await act(() => login);
+    await vi.waitFor(() =>
+      expect(result.current.auth?.status).toBe('signed-in')
+    );
     await result.current.rpc.search.query();
     expect(result.current.auth?.status).toBe('signed-in');
     expect(authorizations).toEqual(['Bearer id-token']);

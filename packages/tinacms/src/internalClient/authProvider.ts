@@ -8,11 +8,7 @@ import {
   isSessionCheckUnavailableError,
   SessionCheckUnavailableError,
 } from '@toolkit/core/session-expired';
-import {
-  AUTH_REDIRECTING,
-  AUTH_TOKEN_KEY,
-  authenticate,
-} from '../auth/authenticate';
+import { AUTH_TOKEN_KEY, authenticate } from '../auth/authenticate';
 import {
   canBindTokens,
   createProof,
@@ -267,7 +263,6 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
   identityApiUrl: string;
   frontendUrl: string;
   token: TokenObject; // used with memory storage
-  hasWarnedNoSession = false;
   setToken: (_token: StoredTokens | null) => void;
   getToken: () => Promise<TokenObject>;
   private readStoredToken?: () => StoredTokens | null;
@@ -365,18 +360,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     }
   }
   async authenticate() {
-    const result = await authenticate(
-      this.clientId,
-      this.identityApiUrl,
-      this.frontendUrl
-    );
-    if (result === AUTH_REDIRECTING) {
-      return result;
-    }
-    if (result) {
-      this.setToken(result);
-      return result;
-    }
+    return authenticate(this.clientId, this.identityApiUrl);
   }
   async getUser() {
     if (!this.clientId) {
@@ -387,12 +371,6 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
 
     try {
       if (!(await this.getAccessToken())) {
-        if (!this.hasWarnedNoSession) {
-          this.hasWarnedNoSession = true;
-          console.warn(
-            'TinaCMS: no TinaCloud session found. If login fails, check the console inside the login popup window for the underlying error.'
-          );
-        }
         return null;
       }
       const fetchUser = async () => {

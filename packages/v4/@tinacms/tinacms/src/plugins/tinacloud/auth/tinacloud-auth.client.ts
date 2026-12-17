@@ -1,23 +1,13 @@
 import { AuthError, type AuthSlice } from '../../../core/auth/contract';
 import { invariant } from '../../../core/invariant';
 import type { SliceSet } from '../../../core/plugin';
-import { isRecord } from '../../../utils/is-record';
+import { TINACLOUD_IDENTITY_URL, type TinaCloudOptions } from '../client';
 import {
-  TINACLOUD_APP_URL,
-  TINACLOUD_IDENTITY_URL,
-  type TinaCloudOptions,
-} from '../client';
-import {
-  TINACLOUD_LOGIN_EVENT,
-  type TinaCloudLoginMessage,
-  authConfigSchema,
   codeResponseSchema,
   jwtPayloadSchema,
-  loginMessageSchema,
   refreshResponseSchema,
 } from './tinacloud-auth-types';
 import { fetchProjectIdentity, send } from './identity';
-import { openCenteredPopup, waitForPopupMessage } from './popup';
 import {
   type RedirectResult,
   clearPendingRedirect,
@@ -26,10 +16,6 @@ import {
 } from './redirect';
 
 const REFRESH_MARGIN_SECONDS = 120;
-
-const POPUP_WIDTH = 1000;
-
-const POPUP_HEIGHT = 700;
 
 interface TinaCloudTokens {
   bearer: string;
@@ -101,28 +87,6 @@ const refreshTokens = async (
   return toTokens(access_token, id_token, refresh_token ?? tokens.refreshToken);
 };
 
-// TinaCloud signs in through WorkOS once this is on, and only by redirect.
-const fetchWorkosEnabled = async (): Promise<boolean> => {
-  const { response, body } = await send(
-    `${TINACLOUD_IDENTITY_URL}/v2/auth/config`,
-    {}
-  );
-  if (!response.ok) {
-    throw new AuthError(
-      'network',
-      `TinaCloud responded with ${response.status}.`
-    );
-  }
-  const parsed = authConfigSchema.safeParse(body);
-  if (!parsed.success) {
-    throw new AuthError(
-      'invalid-response',
-      'TinaCloud returned the auth config in an unknown format.'
-    );
-  }
-  return parsed.data.workosEnabled;
-};
-
 const exchangeCode = async (
   clientId: string,
   { code, verifier, redirectUri }: RedirectResult
@@ -162,23 +126,6 @@ const exchangeCode = async (
   }
   const { access_token, id_token, refresh_token } = parsed.data;
   return toTokens(access_token, id_token, refresh_token);
-};
-
-const openLoginPopup = async (
-  clientId: string
-): Promise<TinaCloudLoginMessage> => {
-  const url = new URL('/signin', TINACLOUD_APP_URL);
-  url.search = new URLSearchParams({
-    clientId,
-    origin: window.location.origin,
-  }).toString();
-  const popup = openCenteredPopup(url, POPUP_WIDTH, POPUP_HEIGHT);
-  return waitForPopupMessage(popup, {
-    origin: new URL(TINACLOUD_APP_URL).origin,
-    isCandidate: (data) =>
-      isRecord(data) && data.source === TINACLOUD_LOGIN_EVENT,
-    schema: loginMessageSchema,
-  });
 };
 
 // StrictMode boots the admin twice, and the code TinaCloud returns works once,
@@ -274,35 +221,10 @@ export const createTinaCloudAuth = ({ clientId }: TinaCloudOptions) => {
     set?.({ status: 'signed-in', user: identity.user, roles: identity.roles });
   };
 
-  // Fetched ahead of the click, so the popup opens within its user gesture.
-  let workosEnabled: boolean | undefined;
-  let fetchingWorkosEnabled: Promise<boolean> | undefined;
-  const prefetchWorkosEnabled = () => {
-    fetchingWorkosEnabled ??= fetchWorkosEnabled().then(
-      (enabled) => {
-        workosEnabled = enabled;
-        return enabled;
-      },
-      (cause) => {
-        fetchingWorkosEnabled = undefined;
-        throw cause;
-      }
-    );
-    return fetchingWorkosEnabled;
-  };
-
   const login = async () => {
-    const signOutsAtStart = signOuts;
-    if (workosEnabled ?? (await prefetchWorkosEnabled())) {
-      await startRedirectSignIn(clientId);
-      // The page is leaving for TinaCloud; settling would re-enable the button.
-      await new Promise<never>(() => {});
-    }
-    const message = await openLoginPopup(clientId);
-    await signInWith(
-      toTokens(message.access_token, message.id_token, message.refresh_token),
-      signOutsAtStart
-    );
+    await startRedirectSignIn(clientId);
+    // The page is leaving for TinaCloud; settling would re-enable the button.
+    await new Promise<never>(() => {});
   };
 
   const finishRedirectSignIn = async (exchange: Promise<TinaCloudTokens>) => {
@@ -330,7 +252,6 @@ export const createTinaCloudAuth = ({ clientId }: TinaCloudOptions) => {
   const slice = (sliceSet: SliceSet): AuthSlice => {
     set = sliceSet;
     mounted = true;
-    void prefetchWorkosEnabled().catch(() => {});
     const redirect = redirectTokens(clientId);
     if (redirect) void finishRedirectSignIn(redirect);
     return {

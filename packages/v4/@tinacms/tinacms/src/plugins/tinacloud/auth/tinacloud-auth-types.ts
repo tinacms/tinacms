@@ -2,17 +2,6 @@ import { z } from 'zod';
 import { type AuthUser, toUserId } from '../../../core/auth/contract';
 import { TINACLOUD_IDENTITY_URL } from '../client';
 
-export const TINACLOUD_LOGIN_EVENT = 'tinaCloudLogin';
-
-export const loginMessageSchema = z.object({
-  source: z.literal(TINACLOUD_LOGIN_EVENT),
-  access_token: z.string().min(1),
-  id_token: z.string().min(1).optional(),
-  refresh_token: z.string().min(1),
-});
-
-export type TinaCloudLoginMessage = z.infer<typeof loginMessageSchema>;
-
 export const refreshResponseSchema = z.object({
   access_token: z.string().min(1),
   id_token: z.string().min(1).optional(),
@@ -22,8 +11,6 @@ export const refreshResponseSchema = z.object({
 export const codeResponseSchema = refreshResponseSchema.required({
   refresh_token: true,
 });
-
-export const authConfigSchema = z.object({ workosEnabled: z.boolean() });
 
 export const jwtPayloadSchema = z.object({ exp: z.number() });
 
