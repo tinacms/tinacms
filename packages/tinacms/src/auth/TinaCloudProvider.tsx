@@ -179,9 +179,24 @@ const AuthWallInner = ({
               setActiveModal('error');
             });
         } else {
-          // FIXME: might be some sort of race-condition when loading styles
-          sleep(500).then(() => {
-            setActiveModal('authenticate');
+          const { authProvider } = client;
+          const trySilent =
+            isTinaCloud &&
+            loginStrategy === 'Redirect' &&
+            !sessionExpired &&
+            authProvider instanceof TinaCloudAuthProvider
+              ? authProvider.authenticateSilently().catch((e) => {
+                  console.error(e);
+                  return null;
+                })
+              : Promise.resolve(null);
+          trySilent.then(async (silent) => {
+            if (silent === AUTH_REDIRECTING) {
+              await redirectAbandoned();
+            }
+            // FIXME: might be some sort of race-condition when loading styles
+            await sleep(500);
+            if (mounted) setActiveModal('authenticate');
           });
         }
       })

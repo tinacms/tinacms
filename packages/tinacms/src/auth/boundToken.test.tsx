@@ -13,7 +13,11 @@ import {
   vi,
 } from 'vitest';
 import { TinaCloudAuthProvider } from '../internalClient/authProvider';
-import { AUTH_TOKEN_KEY, PKCE_STORAGE_KEY } from './authenticate';
+import {
+  AUTH_TOKEN_KEY,
+  PKCE_STORAGE_KEY,
+  SILENT_ATTEMPT_KEY_PREFIX,
+} from './authenticate';
 import {
   createProof,
   deleteKeyPair,
@@ -1618,6 +1622,8 @@ describe('TinaCloudAuthProvider with a bound token', () => {
   });
 
   it('clears a bound token whose key is gone and shows the Log in modal', async () => {
+    // the tab has already made its one silent attempt
+    sessionStorage.setItem(SILENT_ATTEMPT_KEY_PREFIX + CLIENT_ID, '1');
     storeBound('tcr1.bound-0');
     const fetchMock = boundIdentity('tcr1.bound-0');
     vi.stubGlobal('fetch', fetchMock);
