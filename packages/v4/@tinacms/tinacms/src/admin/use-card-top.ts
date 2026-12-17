@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-/** The height from the viewport bottom up to the Save progress card's top, or null when no card shows. */
+/** The height from the viewport bottom up to the corner stack's top, or null when no card or bar shows. */
 export function useCardTop(): number | null {
   const [top, setTop] = useState<number | null>(null);
   useEffect(() => {
@@ -12,10 +12,10 @@ export function useCardTop(): number | null {
           : null
       );
     const resizes = new ResizeObserver(measure);
-    // A class change moves the card above or below the form bar without resizing it.
+    // A class change moves the stack above or below the form bar without resizing it.
     const moves = new MutationObserver(measure);
     const watch = () => {
-      const next = document.querySelector('[data-slot=save-progress]');
+      const next = document.querySelector('[data-slot=corner-stack]');
       if (next === card) return;
       resizes.disconnect();
       moves.disconnect();
