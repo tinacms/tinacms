@@ -816,7 +816,7 @@ function AdminShell({
       if (
         event.target instanceof Element &&
         event.target.closest(
-          '[role=menu],[role=dialog],[role=alertdialog],[data-slot=save-progress]'
+          '[role=menu],[role=dialog],[role=alertdialog],[data-slot=save-progress],[data-slot=upload-bar]'
         )
       ) {
         return;
@@ -912,7 +912,7 @@ function AdminShell({
       if (
         event.target instanceof Element &&
         event.target.closest(
-          '[role=menu],[role=dialog],[role=alertdialog],[data-slot=save-progress]'
+          '[role=menu],[role=dialog],[role=alertdialog],[data-slot=save-progress],[data-slot=upload-bar]'
         )
       ) {
         return;

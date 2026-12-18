@@ -16,11 +16,12 @@ import { branchSwitcherStates } from './branch-switcher.states';
 import {
   SaveProgress,
   SaveProgressCard,
+  UploadBar,
 } from '@tinacms/ui/components/save-progress';
 import type { CreateFailure } from '@tinacms/ui/lib/create-failure';
 import { SaveToBranchDialog } from '@tinacms/ui/components/save-to-branch-dialog';
 import { saveToBranchDialogStates } from './save-to-branch-dialog.states';
-import { saveProgressStates } from './save-progress.states';
+import { saveProgressStates, uploadBarStates } from './save-progress.states';
 import { statusBarStates } from './status-bar.states';
 import { StatusBar } from '@tinacms/ui/components/status-bar';
 import { TopBar } from '@tinacms/ui/components/top-bar';
@@ -779,6 +780,55 @@ describe('Save progress card', () => {
     expect(screen.getByText('Edited since this save')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Save again' }));
     expect(onSaveAgain).toHaveBeenCalledOnce();
+  });
+});
+
+describe('Uploads bar states', () => {
+  it.each(uploadBarStates)('renders $name', ({ props }) => {
+    render(<UploadBar {...props} />);
+    const bar = screen.getByRole('region', { name: 'Uploads' });
+    expect(bar).toHaveAttribute('data-placement', props.placement ?? 'corner');
+    expect(bar).toHaveTextContent(props.words);
+    expect(within(bar).queryByRole('status')).toBeNull();
+    expect(within(bar).queryByRole('alert')).toBeNull();
+    expect(bar.contains(document.activeElement)).toBe(false);
+  });
+
+  it('shows the ring with the progress for a running batch, and no expand button', () => {
+    render(
+      <UploadBar words='Uploading 3 files' detail='2 of 3' percent={50} />
+    );
+    const bar = screen.getByRole('region', { name: 'Uploads' });
+    expect(bar).toHaveTextContent('Uploading 3 files2 of 3');
+    expect(bar).toHaveStyle({ '--upload-done': '50' });
+    expect(bar).toHaveAttribute('data-tone', 'run');
+    expect(bar.querySelector('circle.stroke-primary')).not.toBeNull();
+    expect(within(bar).queryByRole('button')).toBeNull();
+  });
+
+  it('shows no detail when none is given', () => {
+    render(<UploadBar words='Uploading cat.png' />);
+    expect(screen.getByRole('region', { name: 'Uploads' })).toHaveTextContent(
+      /^Uploading cat\.png$/
+    );
+  });
+
+  it('swaps the ring for the error icon on a failure, and Dismiss calls back', async () => {
+    const user = userEvent.setup();
+    const onDismiss = vi.fn();
+    render(
+      <UploadBar
+        failed
+        words="1 of 3 files couldn't upload"
+        onDismiss={onDismiss}
+      />
+    );
+    const bar = screen.getByRole('region', { name: 'Uploads' });
+    expect(bar).toHaveAttribute('data-tone', 'fail');
+    expect(bar.querySelector('circle.stroke-primary')).toBeNull();
+    expect(bar.querySelector('svg')).not.toBeNull();
+    await user.click(within(bar).getByRole('button', { name: 'Dismiss' }));
+    expect(onDismiss).toHaveBeenCalledOnce();
   });
 });
 

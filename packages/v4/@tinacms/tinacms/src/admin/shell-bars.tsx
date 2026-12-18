@@ -30,6 +30,8 @@ import { ShellBranchSave, useBranchSaveShows } from './branch-save-card';
 import { shortStatusWords, statusWords } from './status-words';
 import { SearchControl } from './search';
 import { useOptionalContentSlice } from '../editor/hooks';
+import { useUploadView } from '../editor/uploads/use-uploads';
+import { CornerStack, ShellUploadBar } from './corner-stack';
 
 // A save shorter than this finishes before the card would flash.
 const SAVE_PROGRESS_DELAY_MS = 1000;
@@ -497,8 +499,20 @@ export function ShellStatusBar() {
   return <StatusBar state={state}>{words}</StatusBar>;
 }
 
+/** The corner stack: the Uploads bar above the save card, whichever of them show. */
 export function ShellSaveProgress() {
   const long = useLongSave();
-  if (useBranchSaveShows()) return <ShellBranchSave />;
-  return long ? <SaveProgress /> : null;
+  const branchSave = useBranchSaveShows();
+  const { bar } = useUploadView();
+  if (!bar && !branchSave && !long) return null;
+  return (
+    <CornerStack>
+      {bar ? <ShellUploadBar bar={bar} /> : null}
+      {branchSave ? (
+        <ShellBranchSave />
+      ) : long ? (
+        <SaveProgress placement='stack' />
+      ) : null}
+    </CornerStack>
+  );
 }
