@@ -511,8 +511,8 @@ catalogs:
       specifier: 4.0.1
       version: 4.0.1
     picomatch:
-      specifier: ^4.0.2
-      version: 4.0.3
+      specifier: ^4.0.4
+      version: 4.0.4
     picomatch-browser:
       specifier: 2.2.6
       version: 2.2.6
@@ -683,7 +683,7 @@ importers:
         version: 18.3.7(@types/react@18.3.27)
       picomatch:
         specifier: 'catalog:'
-        version: 4.0.3
+        version: 4.0.4
       turbo:
         specifier: 'catalog:'
         version: 2.9.18
