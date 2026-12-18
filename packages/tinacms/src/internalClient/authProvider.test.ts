@@ -1,4 +1,9 @@
-import { TokenObject } from '../auth/authenticate';
+import {
+  AUTH_REDIRECTING,
+  LOGGED_OUT_KEY_PREFIX,
+  SILENT_ATTEMPT_KEY_PREFIX,
+  TokenObject,
+} from '../auth/authenticate';
 import {
   isSessionCheckUnavailableError,
   SessionCheckUnavailableError,
@@ -1283,5 +1288,45 @@ describe('TinaCloudAuthProvider transient refresh failures', () => {
     if (!outcome.ok) {
       expect(isTokenRefreshUnavailableError(outcome.error)).toBe(true);
     }
+  });
+});
+
+describe('TinaCloudAuthProvider silent sign-in', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it('redirects once per tab with prompt=none, then skips', async () => {
+    const provider = buildProvider('LOCAL_STORAGE');
+    expect(await provider.authenticateSilently()).toBe(AUTH_REDIRECTING);
+    expect(
+      sessionStorage.getItem(SILENT_ATTEMPT_KEY_PREFIX + 'client-id')
+    ).toBe('1');
+    expect(await buildProvider('LOCAL_STORAGE').authenticateSilently()).toBe(
+      null
+    );
+  });
+
+  it('records a logout for every storage mode and skips afterwards', async () => {
+    for (const mode of ['MEMORY', 'LOCAL_STORAGE'] as const) {
+      localStorage.clear();
+      sessionStorage.clear();
+      const provider = buildProvider(mode);
+      await provider.logout();
+      expect(localStorage.getItem(LOGGED_OUT_KEY_PREFIX + 'client-id')).toBe(
+        '1'
+      );
+      expect(await provider.authenticateSilently()).toBe(null);
+    }
+  });
+
+  it('a normal authenticate clears the logout marker', async () => {
+    const provider = buildProvider();
+    await provider.logout();
+    await provider.authenticate();
+    expect(
+      localStorage.getItem(LOGGED_OUT_KEY_PREFIX + 'client-id')
+    ).toBeNull();
   });
 });

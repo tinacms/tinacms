@@ -357,3 +357,183 @@ describe('TinaCloudProvider login modal', () => {
     );
   });
 });
+
+describe('TinaCloudProvider silent sign-in', () => {
+  const makeTinaCloudCms = (
+    overrides: { isAuthenticated?: boolean; strategy?: string } = {}
+  ) => {
+    const { cms, authProvider: mock } = makeCms(async () => undefined);
+    const provider = new TinaCloudAuthProvider({
+      clientId: 'client-id',
+      identityApiUrl: 'https://api.example.com',
+      frontendUrl: 'https://app.example.com',
+    });
+    vi.spyOn(provider, 'isAuthenticated').mockResolvedValue(
+      overrides.isAuthenticated ?? false
+    );
+    if (overrides.strategy) {
+      vi.spyOn(provider, 'getLoginStrategy').mockReturnValue(
+        overrides.strategy as any
+      );
+    }
+    cms.api.tina.authProvider = provider;
+    return { cms, provider, mock };
+  };
+
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    sessionStorage.clear();
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    sessionStorage.clear();
+    localStorage.clear();
+    window.history.replaceState({}, '', '/');
+  });
+
+  it('tries one silent sign-in before showing the modal', async () => {
+    const { cms, provider } = makeTinaCloudCms();
+    const silent = vi
+      .spyOn(provider, 'authenticateSilently')
+      .mockResolvedValue(AUTH_REDIRECTING);
+    renderWithCms(cms);
+
+    await waitFor(() => expect(silent).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 700));
+    });
+    expect(loginButton()).toBeNull();
+  });
+
+  it('shows the modal when the silent navigation is abandoned', async () => {
+    const { cms, provider } = makeTinaCloudCms();
+    vi.spyOn(provider, 'authenticateSilently').mockResolvedValue(
+      AUTH_REDIRECTING
+    );
+    renderWithCms(cms);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 100));
+    });
+
+    await act(async () => {
+      const e = new Event('pageshow') as PageTransitionEvent;
+      Object.defineProperty(e, 'persisted', { value: true });
+      window.dispatchEvent(e);
+    });
+
+    expect(await screen.findByRole('button', { name: 'Log in' })).toBeTruthy();
+  });
+
+  it('a second load in the same tab does not redirect again', async () => {
+    const first = makeTinaCloudCms();
+    const firstSilent = vi.spyOn(first.provider, 'authenticateSilently');
+    const view = renderWithCms(first.cms);
+    await waitFor(() => expect(firstSilent).toHaveBeenCalledTimes(1));
+    expect(await firstSilent.mock.results[0].value).toBe(AUTH_REDIRECTING);
+    view.unmount();
+
+    const second = makeTinaCloudCms();
+    const secondSilent = vi.spyOn(second.provider, 'authenticateSilently');
+    renderWithCms(second.cms);
+
+    expect(await screen.findByRole('button', { name: 'Log in' })).toBeTruthy();
+    expect(await secondSilent.mock.results[0].value).toBeNull();
+  });
+
+  it('reopening after a logout does not redirect', async () => {
+    const first = makeTinaCloudCms();
+    await first.provider.logout();
+    sessionStorage.clear();
+    const silent = vi.spyOn(first.provider, 'authenticateSilently');
+    renderWithCms(first.cms);
+
+    expect(await screen.findByRole('button', { name: 'Log in' })).toBeTruthy();
+    expect(await silent.mock.results[0].value).toBeNull();
+  });
+
+  it('shows the plain modal when the page returns with login_required', async () => {
+    const { cms, provider } = makeTinaCloudCms();
+    const silent = vi.spyOn(provider, 'authenticateSilently');
+    localStorage.setItem(
+      PKCE_STORAGE_KEY,
+      JSON.stringify({ state: 's', client_id: 'client-id' })
+    );
+    window.history.pushState({}, '', '/?error=login_required&state=s');
+    renderWithCms(cms);
+
+    expect(await screen.findByRole('button', { name: 'Log in' })).toBeTruthy();
+    expect(screen.queryByText(/could not log you in/i)).toBeNull();
+    expect(window.location.search).toBe('');
+    expect(localStorage.getItem(PKCE_STORAGE_KEY)).toBeNull();
+    // the URL result and the tab marker both hold the attempt back
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 700));
+    });
+    for (const r of silent.mock.results) expect(await r.value).toBeNull();
+  });
+
+  it("keeps today's message for any other error", async () => {
+    const { cms } = makeTinaCloudCms();
+    window.history.pushState({}, '', '/?error=access_denied&state=s');
+    renderWithCms(cms);
+
+    expect(await screen.findByText(/could not log you in/i)).toBeTruthy();
+  });
+
+  it('does not try a silent sign-in for a session that expired mid-edit', async () => {
+    const { cms, provider } = makeTinaCloudCms({ isAuthenticated: true });
+    vi.spyOn(provider, 'isAuthorized').mockResolvedValue(true);
+    vi.spyOn(provider, 'getUser').mockResolvedValue({ id: 'u' } as any);
+    const silent = vi.spyOn(provider, 'authenticateSilently');
+    renderWithCms(cms);
+    await screen.findByText('children');
+
+    vi.spyOn(provider, 'isAuthenticated').mockResolvedValue(false);
+    await act(async () => {
+      cms.events.dispatch({ type: 'cms:session-expired' });
+    });
+
+    expect(await screen.findByText(/session has ended/i)).toBeTruthy();
+    expect(silent).not.toHaveBeenCalled();
+  });
+
+  it('leaves a non-Redirect strategy alone', async () => {
+    const { cms, provider } = makeTinaCloudCms({
+      strategy: 'UsernamePassword',
+    });
+    const silent = vi.spyOn(provider, 'authenticateSilently');
+    renderWithCms(cms);
+
+    await screen.findByText(/Username/);
+    expect(silent).not.toHaveBeenCalled();
+  });
+
+  it('leaves local mode and custom providers alone', async () => {
+    const local = makeCms(async () => undefined);
+    local.cms.api.tina.isLocalMode = true;
+    renderWithCms(local.cms);
+    await screen.findByRole('button', { name: 'Enter Edit Mode' });
+    cleanup();
+
+    const custom = makeCms(async () => undefined);
+    (custom.authProvider as any).authenticateSilently = vi.fn();
+    renderWithCms(custom.cms);
+    await screen.findByRole('button', { name: 'Log in' });
+    expect(
+      (custom.authProvider as any).authenticateSilently
+    ).not.toHaveBeenCalled();
+  });
+
+  it('shows the modal when the silent attempt throws', async () => {
+    const { cms, provider } = makeTinaCloudCms();
+    vi.spyOn(provider, 'authenticateSilently').mockRejectedValue(
+      new Error('boom')
+    );
+    renderWithCms(cms);
+
+    expect(await screen.findByRole('button', { name: 'Log in' })).toBeTruthy();
+  });
+});
