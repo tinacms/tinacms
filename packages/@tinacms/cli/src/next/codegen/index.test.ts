@@ -1,25 +1,45 @@
-jest.mock('fs-extra', () => ({
-  ensureFile: jest.fn().mockResolvedValue(undefined),
-  outputFile: jest.fn().mockResolvedValue(undefined),
-  existsSync: jest.fn().mockReturnValue(false),
-  unlinkSync: jest.fn(),
-  stat: jest.fn().mockResolvedValue({ size: 0 }),
-}));
-jest.mock(
+import {
+  type Mock,
+  type MockInstance,
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
+
+vi.mock('fs-extra', () => {
+  const mod = {
+    ensureFile: vi.fn().mockResolvedValue(undefined),
+    outputFile: vi.fn().mockResolvedValue(undefined),
+    existsSync: vi.fn().mockReturnValue(false),
+    unlinkSync: vi.fn(),
+    stat: vi.fn().mockResolvedValue({ size: 0 }),
+  };
+
+  return {
+    ...mod,
+    default: mod,
+  };
+});
+vi.mock(
   '@tinacms/graphql',
-  () => ({ mapUserFields: jest.fn().mockReturnValue([]) }),
+  () => ({ mapUserFields: vi.fn().mockReturnValue([]) }),
   { virtual: true }
 );
-jest.mock('./codegen', () => ({
-  generateTypes: jest.fn().mockResolvedValue(''),
+vi.mock('./codegen', () => ({
+  generateTypes: vi.fn().mockResolvedValue(''),
 }));
-jest.mock('esbuild', () => ({
-  transform: jest.fn().mockResolvedValue({ code: '' }),
+vi.mock('esbuild', () => ({
+  transform: vi.fn().mockResolvedValue({ code: '' }),
 }));
 
 import path from 'path';
 import { Codegen } from './index';
 import * as stripModule from './stripSearchTokenFromConfig';
+import * as __mock_fsextra from 'fs-extra';
+import * as __mock_esbuild from 'esbuild';
 
 describe('Codegen.genClient', () => {
   function makeInstance(isTs: boolean): Codegen {
@@ -180,11 +200,11 @@ describe('Codegen.genDatabaseClient', () => {
 });
 
 describe('Codegen.execute integration', () => {
-  let spy: jest.SpyInstance;
+  let spy: MockInstance;
   const SAFE_RESULT = { branch: 'main', token: 'tok' };
 
   beforeAll(() => {
-    spy = jest
+    spy = vi
       .spyOn(stripModule, 'stripSearchTokenFromConfig')
       .mockReturnValue(SAFE_RESULT);
   });
@@ -264,12 +284,12 @@ describe('Codegen.execute integration', () => {
 
   it('writes _schema.json with the stripped config', async () => {
     const codegen = stubCodegen();
-    const fs = jest.requireMock('fs-extra');
-    (fs.outputFile as jest.Mock).mockClear();
+    const fs = __mock_fsextra as any;
+    (fs.outputFile as Mock).mockClear();
 
     await codegen.execute();
 
-    const schemaWriteCall = (fs.outputFile as jest.Mock).mock.calls.find(
+    const schemaWriteCall = (fs.outputFile as Mock).mock.calls.find(
       ([filePath]: [string]) => filePath.endsWith('_schema.json')
     );
     expect(schemaWriteCall).toBeDefined();
@@ -281,13 +301,13 @@ describe('Codegen.execute integration', () => {
 
   it('writes each generated config file exactly once (never duplicates to a content repo path)', async () => {
     const codegen = stubCodegen();
-    const fs = jest.requireMock('fs-extra');
-    (fs.outputFile as jest.Mock).mockClear();
+    const fs = __mock_fsextra as any;
+    (fs.outputFile as Mock).mockClear();
 
     await codegen.execute();
 
     for (const fileName of ['_schema.json', '_graphql.json', '_lookup.json']) {
-      const calls = (fs.outputFile as jest.Mock).mock.calls.filter(
+      const calls = (fs.outputFile as Mock).mock.calls.filter(
         ([filePath]: [string]) => filePath.endsWith(fileName)
       );
       expect(calls).toHaveLength(1);
@@ -303,15 +323,15 @@ describe('Codegen.execute integration', () => {
     // Node native ESM users (#6062) with no `./types.js` to resolve. The
     // generated client now imports `"./types.js"` unconditionally, so
     // `types.js` must be co-resident with `types.ts` on disk in TS mode.
-    const fs = jest.requireMock('fs-extra');
-    const esbuild = jest.requireMock('esbuild');
-    (fs.outputFile as jest.Mock).mockClear();
-    (fs.unlinkSync as jest.Mock).mockClear();
-    (fs.existsSync as jest.Mock).mockReturnValue(true);
-    (esbuild.transform as jest.Mock).mockClear();
-    (esbuild.transform as jest.Mock).mockResolvedValue({ code: '/*js*/' });
+    const fs = __mock_fsextra as any;
+    const esbuild = __mock_esbuild as any;
+    (fs.outputFile as Mock).mockClear();
+    (fs.unlinkSync as Mock).mockClear();
+    (fs.existsSync as Mock).mockReturnValue(true);
+    (esbuild.transform as Mock).mockClear();
+    (esbuild.transform as Mock).mockResolvedValue({ code: '/*js*/' });
 
-    const genTypesSpy = jest
+    const genTypesSpy = vi
       .spyOn(Codegen.prototype, 'genTypes')
       .mockResolvedValue({
         codeString: '/*ts source*/',
@@ -334,7 +354,7 @@ describe('Codegen.execute integration', () => {
 
       await codegen.execute();
 
-      const writtenPaths = (fs.outputFile as jest.Mock).mock.calls.map(
+      const writtenPaths = (fs.outputFile as Mock).mock.calls.map(
         (c: any[]) => c[0]
       );
       expect(writtenPaths).toContain(cm.generatedTypesTSFilePath);
@@ -345,7 +365,7 @@ describe('Codegen.execute integration', () => {
         loader: 'ts',
       });
 
-      const unlinkedPaths = (fs.unlinkSync as jest.Mock).mock.calls.map(
+      const unlinkedPaths = (fs.unlinkSync as Mock).mock.calls.map(
         (c: any[]) => c[0]
       );
       expect(unlinkedPaths).not.toContain(cm.generatedTypesJSFilePath);
@@ -353,7 +373,7 @@ describe('Codegen.execute integration', () => {
       expect(unlinkedPaths).toContain(cm.generatedTypesDFilePath);
     } finally {
       genTypesSpy.mockRestore();
-      (fs.existsSync as jest.Mock).mockReturnValue(false);
+      (fs.existsSync as Mock).mockReturnValue(false);
     }
   });
 
@@ -366,13 +386,13 @@ describe('Codegen.execute integration', () => {
     (codegen.configManager as any).hasSeparateContentRoot = () => true;
     (codegen.configManager as any).contentRootPath = '/fake-content-root';
 
-    const fs = jest.requireMock('fs-extra');
-    (fs.outputFile as jest.Mock).mockClear();
+    const fs = __mock_fsextra as any;
+    (fs.outputFile as Mock).mockClear();
 
     await codegen.execute();
 
     for (const fileName of ['_schema.json', '_graphql.json', '_lookup.json']) {
-      const calls = (fs.outputFile as jest.Mock).mock.calls.filter(
+      const calls = (fs.outputFile as Mock).mock.calls.filter(
         ([filePath]: [string]) => filePath.endsWith(fileName)
       );
       expect(calls).toHaveLength(1);

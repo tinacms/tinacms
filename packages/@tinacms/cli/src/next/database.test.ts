@@ -1,15 +1,16 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { once } from 'events';
 import { type AddressInfo, Server, connect } from 'net';
 import { createDBServer } from './database';
 
-jest.mock('../logger', () => ({
-  logger: { warn: jest.fn() },
+vi.mock('../logger', () => ({
+  logger: { warn: vi.fn() },
 }));
 
 // config-manager uses import.meta.url, which jest's CommonJS runtime can't load.
-jest.mock('./config-manager', () => ({}));
+vi.mock('./config-manager', () => ({}));
 
-jest.mock('@tinacms/graphql', () => ({}), { virtual: true });
+vi.mock('@tinacms/graphql', () => ({}), { virtual: true });
 
 const close = (server: Server) =>
   new Promise((resolve) => server.close(resolve));
@@ -20,7 +21,7 @@ describe('createDBServer', () => {
   const servers: Server[] = [];
 
   afterEach(async () => {
-    jest.restoreAllMocks();
+    vi.restoreAllMocks();
     await Promise.all(servers.splice(0).map(close));
   });
 
@@ -46,7 +47,7 @@ describe('createDBServer', () => {
   });
 
   it('rejects with the cause of any other listen failure', async () => {
-    jest.spyOn(Server.prototype, 'listen').mockImplementation(function (
+    vi.spyOn(Server.prototype, 'listen').mockImplementation(function (
       this: Server
     ) {
       process.nextTick(() =>

@@ -1,3 +1,4 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import path from 'path';
 import fs from 'fs-extra';
 import { Readable } from 'stream';
@@ -286,7 +287,7 @@ describe('MediaModel (Vite dev server)', () => {
     it('keeps matches from readable folders when a nested folder cannot be read', async () => {
       await seed();
       const realReaddir = fs.readdir;
-      const spy = jest
+      const spy = vi
         .spyOn(fs, 'readdir')
         .mockImplementation((dirPath: any, ...rest: any[]) =>
           typeof dirPath === 'string' && dirPath.endsWith('nested')
@@ -508,7 +509,7 @@ describe('MediaModel (Vite dev server)', () => {
       await fs.writeFile(path.join(mediaDir, 'photo.jpg'), 'bytes');
       const model = new MediaModel(config);
       const realMove = fs.move;
-      const move = jest.spyOn(fs, 'move');
+      const move = vi.spyOn(fs, 'move');
       // staging move succeeds, the move onto the new casing fails, and the
       // restore falls through to the real implementation
       move.mockImplementationOnce(realMove).mockImplementationOnce(async () => {
@@ -530,7 +531,7 @@ describe('MediaModel (Vite dev server)', () => {
       await fs.writeFile(path.join(mediaDir, 'photo.jpg'), 'bytes');
       const model = new MediaModel(config);
       const realMove = fs.move;
-      const move = jest.spyOn(fs, 'move');
+      const move = vi.spyOn(fs, 'move');
       // stage succeeds, the move onto the new casing fails, and so does the
       // attempt to put the file back
       move
@@ -559,7 +560,7 @@ describe('MediaModel (Vite dev server)', () => {
     it('maps a racing destination write to NAME_COLLISION', async () => {
       await fs.writeFile(path.join(mediaDir, 'old.txt'), 'a');
       const model = new MediaModel(config);
-      const move = jest.spyOn(fs, 'move').mockImplementationOnce(async () => {
+      const move = vi.spyOn(fs, 'move').mockImplementationOnce(async () => {
         // what fs-extra raises when overwrite is false and dest appeared
         throw new Error('dest already exists.');
       });

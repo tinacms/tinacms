@@ -1,3 +1,4 @@
+import { describe, expect, it } from 'vitest';
 import type { Config } from '@tinacms/schema-tools';
 import {
   EXTERNAL_BASELINE,

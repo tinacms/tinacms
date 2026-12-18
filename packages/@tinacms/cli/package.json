@@ -35,24 +35,22 @@
         "@types/express": "catalog:",
         "@types/figlet": "catalog:",
         "@types/fs-extra": "^11.0.4",
-        "@types/jest": "26.0.4",
         "@types/js-yaml": "^4.0.9",
         "@types/listr": "catalog:",
         "@types/multer": "catalog:",
         "@types/node": "^22.13.1",
         "@types/progress": "catalog:",
         "@types/prompts": "catalog:",
-        "jest": "catalog:",
         "mongodb-level": "catalog:",
         "sqlite-level": "catalog:",
-        "ts-jest": "catalog:"
+        "vitest": "catalog:"
     },
     "scripts": {
         "build": "tinacms-scripts build",
-        "test": "jest --passWithNoTests",
-        "test:adapters": "NODE_OPTIONS='--experimental-vm-modules' jest --config jest.adapter-matrix.config.js --runTestsByPath src/next/adapter-matrix.adapter-test.ts",
+        "test": "vitest run --passWithNoTests",
+        "test:adapters": "vitest run --config vitest.adapter-matrix.config.ts src/next/adapter-matrix.adapter-test.ts",
         "types": "pnpm tsc",
-        "test-watch": "jest  --passWithNoTests --watch",
+        "test-watch": "vitest --passWithNoTests",
         "tinacms": "MONOREPO_DEV=true node ./bin/tinacms"
     },
     "dependencies": {

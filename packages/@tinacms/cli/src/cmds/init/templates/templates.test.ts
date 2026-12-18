@@ -1,7 +1,9 @@
 // chalk v5 is ESM-only; jest's CJS runtime can't load it. The prompt modules
 // only use it to colour text, so a stub that answers every call and property
 // with itself, and reads as an empty string, is enough to let them load.
-jest.mock('chalk', () => {
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('chalk', () => {
   const chalk: any = new Proxy(() => chalk, {
     get: (_, prop) => (prop === Symbol.toPrimitive ? () => '' : chalk),
     apply: () => chalk,
@@ -113,7 +115,10 @@ describe('generateConfig', () => {
 });
 
 describe('nextApiRouteTemplate', () => {
-  const env = (usingSrc: boolean) => ({ usingSrc }) as any;
+  const env = (usingSrc: boolean) =>
+    ({
+      usingSrc,
+    }) as any;
 
   it('writes the Auth.js route under pages/', () => {
     expectGolden(

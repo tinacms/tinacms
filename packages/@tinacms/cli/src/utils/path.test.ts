@@ -1,4 +1,15 @@
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 import path from 'path';
+
 /// <reference types="node" />
 import type { stripNativeTrailingSlash as StripFn } from './path';
 import type { PathTraversalError as PathTraversalErrorType } from './path';
@@ -11,19 +22,22 @@ import type { PathTraversalError as PathTraversalErrorType } from './path';
 describe('stripNativeTrailingSlash under Windows', () => {
   let stripNativeTrailingSlash: typeof StripFn;
 
-  beforeAll(() => {
-    const winPath = require('path').win32;
-    jest.doMock('path', () => ({
-      __esModule: true,
-      default: winPath,
-    }));
+  beforeAll(async () => {
+    vi.doMock('path', async (importOriginal) => {
+      const winPath = (await importOriginal<typeof import('path')>()).win32;
+      return {
+        __esModule: true,
+        default: winPath,
+      };
+    });
 
-    stripNativeTrailingSlash = require('./path').stripNativeTrailingSlash;
+    stripNativeTrailingSlash = (await import('./path'))
+      .stripNativeTrailingSlash;
   });
 
   afterAll(() => {
-    jest.resetModules();
-    jest.unmock('path');
+    vi.resetModules();
+    vi.doUnmock('path');
   });
 
   it('strips single trailing backslash "\\"', () => {
@@ -52,18 +66,21 @@ describe('stripNativeTrailingSlash under Windows', () => {
 describe('stripNativeTrailingSlash under POSIX/UNIX', () => {
   let stripNativeTrailingSlash: typeof StripFn;
 
-  beforeAll(() => {
-    const posixPath = require('path').posix;
-    jest.doMock('path', () => ({
-      __esModule: true,
-      default: posixPath,
-    }));
-    stripNativeTrailingSlash = require('./path').stripNativeTrailingSlash;
+  beforeAll(async () => {
+    vi.doMock('path', async (importOriginal) => {
+      const posixPath = (await importOriginal<typeof import('path')>()).posix;
+      return {
+        __esModule: true,
+        default: posixPath,
+      };
+    });
+    stripNativeTrailingSlash = (await import('./path'))
+      .stripNativeTrailingSlash;
   });
 
   afterAll(() => {
-    jest.resetModules();
-    jest.unmock('path');
+    vi.resetModules();
+    vi.doUnmock('path');
   });
 
   it('strips single trailing forward slash "/"', () => {
@@ -95,8 +112,8 @@ describe('assertPathWithinBase (symlink traversal)', () => {
   let tmpDir: string;
   let outsideDir: string;
 
-  beforeAll(() => {
-    const mod = require('./path');
+  beforeAll(async () => {
+    const mod = await import('./path');
     assertPathWithinBase = mod.assertPathWithinBase;
     PathTraversalError = mod.PathTraversalError;
   });
@@ -149,8 +166,8 @@ describe('assertPathWithinBase', () => {
   let assertPathWithinBase: typeof import('./path').assertPathWithinBase;
   let PathTraversalError: typeof import('./path').PathTraversalError;
 
-  beforeAll(() => {
-    const mod = require('./path');
+  beforeAll(async () => {
+    const mod = await import('./path');
     assertPathWithinBase = mod.assertPathWithinBase;
     PathTraversalError = mod.PathTraversalError;
   });
@@ -285,7 +302,7 @@ describe('assertPathWithinBase', () => {
     it('includes the attempted path in the error message', () => {
       try {
         assertPathWithinBase('../../../etc/passwd', baseDir);
-        fail('Expected PathTraversalError');
+        expect.fail('Expected PathTraversalError');
       } catch (error) {
         expect(error).toBeInstanceOf(PathTraversalError);
         expect((error as PathTraversalErrorType).message).toContain(

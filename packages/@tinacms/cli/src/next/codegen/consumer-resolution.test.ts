@@ -10,6 +10,8 @@
 // It also esbuild-transforms the fixture to JS and asserts Node ESM can
 // load it — the failure mode that originally produced #6062.
 
+import { describe, expect, it } from 'vitest';
+
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

@@ -16,15 +16,17 @@
 // the resolve-content-root.test.ts file uses (chalk v5 is ESM-only and can't
 // be loaded under jest's CommonJS runtime).
 
-jest.mock('../logger', () => ({
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+
+vi.mock('../logger', () => ({
   logger: {
-    info: jest.fn(),
-    warn: jest.fn(),
-    error: jest.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
   },
 }));
 
-jest.mock('chalk', () => {
+vi.mock('chalk', () => {
   const identity = (s: string) => s;
   return {
     __esModule: true,

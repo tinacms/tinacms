@@ -1,3 +1,4 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fetchRemoteGraphqlSchema } from './fetch-remote-graphql-schema';
 
 const stubResponse = ({
@@ -36,7 +37,7 @@ describe('fetchRemoteGraphqlSchema', () => {
 
   it('returns the schema and version headers on a successful response', async () => {
     const schema = { __schema: { types: [] } };
-    globalThis.fetch = jest
+    globalThis.fetch = vi
       .fn()
       .mockResolvedValue(
         stubResponse({ body: { data: schema } })
@@ -50,7 +51,7 @@ describe('fetchRemoteGraphqlSchema', () => {
   });
 
   it('throws the server error message when the response contains GraphQL errors', async () => {
-    globalThis.fetch = jest.fn().mockResolvedValue(
+    globalThis.fetch = vi.fn().mockResolvedValue(
       stubResponse({
         body: {
           errors: [
@@ -71,7 +72,7 @@ describe('fetchRemoteGraphqlSchema', () => {
   });
 
   it('includes the status code when a non-2xx response contains GraphQL errors', async () => {
-    globalThis.fetch = jest.fn().mockResolvedValue(
+    globalThis.fetch = vi.fn().mockResolvedValue(
       stubResponse({
         status: 400,
         statusText: 'Bad Request',
@@ -88,7 +89,7 @@ describe('fetchRemoteGraphqlSchema', () => {
 
   it('returns the schema when a successful response carries both data and errors', async () => {
     const schema = { __schema: { types: [] } };
-    globalThis.fetch = jest.fn().mockResolvedValue(
+    globalThis.fetch = vi.fn().mockResolvedValue(
       stubResponse({
         body: {
           data: schema,
@@ -102,7 +103,7 @@ describe('fetchRemoteGraphqlSchema', () => {
   });
 
   it('throws the server error when a non-2xx response carries both data and errors', async () => {
-    globalThis.fetch = jest.fn().mockResolvedValue(
+    globalThis.fetch = vi.fn().mockResolvedValue(
       stubResponse({
         status: 500,
         statusText: 'Internal Server Error',
@@ -121,7 +122,7 @@ describe('fetchRemoteGraphqlSchema', () => {
   });
 
   it('throws with the status code on a non-2xx response without GraphQL errors', async () => {
-    globalThis.fetch = jest.fn().mockResolvedValue(
+    globalThis.fetch = vi.fn().mockResolvedValue(
       stubResponse({
         status: 502,
         statusText: 'Bad Gateway',
@@ -137,7 +138,7 @@ describe('fetchRemoteGraphqlSchema', () => {
   });
 
   it('adds the credentials hint and server message on an unauthorized response', async () => {
-    globalThis.fetch = jest.fn().mockResolvedValue(
+    globalThis.fetch = vi.fn().mockResolvedValue(
       stubResponse({
         status: 401,
         statusText: 'Unauthorized',
@@ -156,7 +157,7 @@ describe('fetchRemoteGraphqlSchema', () => {
   });
 
   it('resolves with no schema on a successful response without data', async () => {
-    globalThis.fetch = jest
+    globalThis.fetch = vi
       .fn()
       .mockResolvedValue(stubResponse({ body: {} })) as unknown as typeof fetch;
 
@@ -165,7 +166,7 @@ describe('fetchRemoteGraphqlSchema', () => {
   });
 
   it('hints at a stale lock file when the root input types are empty', async () => {
-    globalThis.fetch = jest.fn().mockResolvedValue(
+    globalThis.fetch = vi.fn().mockResolvedValue(
       stubResponse({
         body: {
           errors: [
@@ -188,7 +189,7 @@ describe('fetchRemoteGraphqlSchema', () => {
   });
 
   it('does not hint at a stale lock file for a per-template validation error', async () => {
-    globalThis.fetch = jest.fn().mockResolvedValue(
+    globalThis.fetch = vi.fn().mockResolvedValue(
       stubResponse({
         body: {
           errors: [
@@ -207,7 +208,7 @@ describe('fetchRemoteGraphqlSchema', () => {
   });
 
   it('throws with the status code when a non-2xx response body is not JSON', async () => {
-    globalThis.fetch = jest.fn().mockResolvedValue(
+    globalThis.fetch = vi.fn().mockResolvedValue(
       stubResponse({
         status: 502,
         statusText: 'Bad Gateway',
@@ -223,7 +224,7 @@ describe('fetchRemoteGraphqlSchema', () => {
   });
 
   it('throws when a successful response body is not JSON', async () => {
-    globalThis.fetch = jest
+    globalThis.fetch = vi
       .fn()
       .mockResolvedValue(
         stubResponse({ unparseable: true })
@@ -237,7 +238,7 @@ describe('fetchRemoteGraphqlSchema', () => {
   });
 
   it('keeps the server error readable when entries are not GraphQL shaped', async () => {
-    globalThis.fetch = jest
+    globalThis.fetch = vi
       .fn()
       .mockResolvedValue(
         stubResponse({ body: { errors: ['Rate limited'] } })
@@ -251,7 +252,7 @@ describe('fetchRemoteGraphqlSchema', () => {
   });
 
   it('falls back to the serialized entry when an error has no message', async () => {
-    globalThis.fetch = jest
+    globalThis.fetch = vi
       .fn()
       .mockResolvedValue(
         stubResponse({ body: { errors: [{ code: 'X' }] } })
@@ -265,7 +266,7 @@ describe('fetchRemoteGraphqlSchema', () => {
   });
 
   it('still fires the stale lock hint when other entries are malformed', async () => {
-    globalThis.fetch = jest.fn().mockResolvedValue(
+    globalThis.fetch = vi.fn().mockResolvedValue(
       stubResponse({
         body: {
           errors: [

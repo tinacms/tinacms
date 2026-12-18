@@ -1,3 +1,4 @@
+import { describe, expect, it } from 'vitest';
 import * as esbuild from 'esbuild';
 import { formatConfigBuildError } from './config-build-error';
 
