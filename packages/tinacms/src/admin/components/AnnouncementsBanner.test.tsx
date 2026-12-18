@@ -47,11 +47,14 @@ const createCMS = (getAnnouncements: ReturnType<typeof vi.fn>) => {
   return cms;
 };
 
-const renderBanner = (getAnnouncements: ReturnType<typeof vi.fn>) => {
+const renderBanner = (
+  getAnnouncements: ReturnType<typeof vi.fn>,
+  className?: string
+) => {
   const cms = createCMS(getAnnouncements);
   return render(
     <TinaCMSProvider cms={cms}>
-      <AnnouncementsBanner />
+      <AnnouncementsBanner className={className} />
     </TinaCMSProvider>
   );
 };
@@ -66,6 +69,25 @@ describe('AnnouncementsBanner', () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+  });
+
+  it('keeps the default padding without a className', async () => {
+    const { container } = renderBanner(
+      vi.fn().mockResolvedValue([announcement()])
+    );
+    await screen.findByText('New version available');
+    expect((container.firstChild as HTMLElement).className).toContain('px-6');
+  });
+
+  it('lets a className override the default padding', async () => {
+    const { container } = renderBanner(
+      vi.fn().mockResolvedValue([announcement()]),
+      'px-0'
+    );
+    await screen.findByText('New version available');
+    const wrapper = container.firstChild as HTMLElement;
+    expect(wrapper.className).toContain('px-0');
+    expect(wrapper.className).not.toContain('px-6');
   });
 
   it('renders nothing before the fetch resolves', () => {

@@ -1,5 +1,6 @@
 import { useCMS } from '@tinacms/toolkit';
 import { Callout } from '@toolkit/react-sidebar/components/callout';
+import { cn } from '@utils/cn';
 import React from 'react';
 import pkg from '../../../package.json';
 import type { Announcement } from '../../internalClient';
@@ -123,7 +124,7 @@ const severityToCalloutStyle: Record<string, 'info' | 'warning' | 'error'> = {
   critical: 'error',
 };
 
-export const AnnouncementsBanner = () => {
+export const AnnouncementsBanner = ({ className }: { className?: string }) => {
   const { announcements, dismissed, dismiss } = useAnnouncements();
 
   if (!announcements || announcements.length === 0) return null;
@@ -135,7 +136,7 @@ export const AnnouncementsBanner = () => {
   if (visible.length === 0) return null;
 
   return (
-    <div className='px-6 py-2 space-y-2'>
+    <div className={cn('px-6 py-2 space-y-2', className)}>
       {visible.map((a) => (
         <Callout
           key={a.id}
@@ -148,7 +149,7 @@ export const AnnouncementsBanner = () => {
               {a.severity !== 'critical' ? (
                 <button
                   onClick={() => dismiss(a.id)}
-                  className='flex-shrink-0 text-gray-400 hover:text-gray-600 text-lg leading-none'
+                  className='flex-shrink-0 text-gray-600 hover:text-gray-900 text-lg leading-none'
                   aria-label='Dismiss'
                 >
                   &times;
@@ -165,7 +166,7 @@ export const AnnouncementsBanner = () => {
               )}
             </div>
             {a.body && <div className='mt-1'>{a.body}</div>}
-            <div className='mt-1 text-xs opacity-60'>
+            <div className='mt-1 text-xs text-gray-600'>
               Your version: {pkg.version}
               {a.versionRange ? ` \u00B7 Targets: ${a.versionRange}` : ''}
             </div>
