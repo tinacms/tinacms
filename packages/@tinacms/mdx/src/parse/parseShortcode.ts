@@ -25,7 +25,8 @@ export function parseShortcode(
     match.name || template.name
   }[\\s]*${match.end}`;
 
-  const regex = `${match.start}\\s*${match.name || template.name}[\\s]+${
+  // A start escaped with a backslash is text the editor typed, not a shortcode.
+  const regex = `(?<!\\\\)${match.start}\\s*${match.name || template.name}[\\s]+${
     unkeyedAttributes ? '[\'"]?(.*?)[\'"]?' : '(.*?)'
   }[\\s]*${match.end}${hasChildren ? endRegex : ''}`;
 
