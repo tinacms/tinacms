@@ -66,7 +66,8 @@
     "is-hotkey": "catalog:",
     "lowlight": "catalog:",
     "lucide-react": "catalog:",
-    "mermaid": "catalog:"
+    "mermaid": "catalog:",
+    "scroll-into-view-if-needed": "catalog:"
   },
   "peerDependencies": {
     "react": "^19.2.0",
@@ -77,6 +78,7 @@
     "@testing-library/jest-dom": "catalog:",
     "@testing-library/react": "catalog:",
     "@testing-library/user-event": "catalog:",
+    "@tinacms/mdx": "workspace:*",
     "@tinacms/scripts": "workspace:*",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
