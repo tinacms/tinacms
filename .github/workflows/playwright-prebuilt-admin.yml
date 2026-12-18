@@ -45,6 +45,13 @@ jobs:
         run: npx playwright test
         env:
           CI: true
+      - name: Show prebuilt-admin results in the job summary
+        if: ${{ !cancelled() && hashFiles('playwright/prebuilt-admin/playwright-test-results.json') != '' }}
+        continue-on-error: true
+        uses: Mattbusel/throng/actions/test-summary@5fc62f88f474d9072680c1f35a4ecf9566f3611a
+        with:
+          report: playwright/prebuilt-admin/playwright-test-results.json
+          token: ''
       - name: Upload traces and test results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
