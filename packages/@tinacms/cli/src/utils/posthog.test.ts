@@ -1,3 +1,12 @@
+import {
+  type MockInstance,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 import { PostHog } from 'posthog-node';
 import {
   generateSessionId,
@@ -21,10 +30,10 @@ describe('generateSessionId', () => {
 describe('initializePostHog', () => {
   const realFetch = globalThis.fetch;
   const originalTinaDev = process.env.TINA_DEV;
-  let warnSpy: jest.SpyInstance;
+  let warnSpy: MockInstance;
 
   beforeEach(() => {
-    warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   });
 
   afterEach(() => {
@@ -39,7 +48,7 @@ describe('initializePostHog', () => {
 
   it('returns null when TINA_DEV=true and never hits the network', async () => {
     process.env.TINA_DEV = 'true';
-    const fetchMock = jest.fn();
+    const fetchMock = vi.fn();
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     expect(await initializePostHog('https://x')).toBeNull();
@@ -53,7 +62,7 @@ describe('initializePostHog', () => {
 
   it('returns null when the config endpoint returns no api_key', async () => {
     delete process.env.TINA_DEV;
-    globalThis.fetch = jest.fn().mockResolvedValue({
+    globalThis.fetch = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({}),
     }) as unknown as typeof fetch;
@@ -63,7 +72,7 @@ describe('initializePostHog', () => {
 
   it('returns null on a network failure (graceful degradation)', async () => {
     delete process.env.TINA_DEV;
-    globalThis.fetch = jest
+    globalThis.fetch = vi
       .fn()
       .mockRejectedValue(new Error('ENOTFOUND')) as unknown as typeof fetch;
 
@@ -72,7 +81,7 @@ describe('initializePostHog', () => {
 
   it('returns a PostHog instance when an api_key comes back', async () => {
     delete process.env.TINA_DEV;
-    globalThis.fetch = jest.fn().mockResolvedValue({
+    globalThis.fetch = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
         api_key: 'phc_test',
@@ -87,10 +96,10 @@ describe('initializePostHog', () => {
 });
 
 describe('postHogCapture', () => {
-  let errorSpy: jest.SpyInstance;
+  let errorSpy: MockInstance;
 
   beforeEach(() => {
-    errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   });
 
   afterEach(() => {
@@ -104,7 +113,7 @@ describe('postHogCapture', () => {
   });
 
   it('calls client.capture with the given distinctId and event name', () => {
-    const capture = jest.fn();
+    const capture = vi.fn();
     const client = { capture } as unknown as PostHog;
 
     postHogCapture(client, 'user-123', 'tinacms-cli-build-invoke', {
@@ -118,7 +127,7 @@ describe('postHogCapture', () => {
   });
 
   it('appends system: tinacms/cli to properties', () => {
-    const capture = jest.fn();
+    const capture = vi.fn();
     const client = { capture } as unknown as PostHog;
 
     postHogCapture(client, 'd', 'e', { hasLocalOption: true });
@@ -131,7 +140,7 @@ describe('postHogCapture', () => {
   });
 
   it('marks events as anonymous so no person profile is created', () => {
-    const capture = jest.fn();
+    const capture = vi.fn();
     const client = { capture } as unknown as PostHog;
 
     postHogCapture(client, 'd', 'e', {});
@@ -141,7 +150,7 @@ describe('postHogCapture', () => {
   });
 
   it('swallows errors thrown by client.capture so telemetry never breaks the CLI', () => {
-    const capture = jest.fn().mockImplementation(() => {
+    const capture = vi.fn().mockImplementation(() => {
       throw new Error('boom');
     });
     const client = { capture } as unknown as PostHog;

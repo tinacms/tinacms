@@ -1,15 +1,31 @@
+import {
+  type MockInstance,
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 import path from 'node:path';
 
 // Stub heavy dependencies before importing the module under test.
-jest.mock('fs-extra', () => ({
-  pathExists: jest.fn().mockResolvedValue(false),
-  outputFile: jest.fn().mockResolvedValue(undefined),
-}));
-jest.mock('@vitejs/plugin-react', () => ({
+vi.mock('fs-extra', () => {
+  const mod = {
+    pathExists: vi.fn().mockResolvedValue(false),
+    outputFile: vi.fn().mockResolvedValue(undefined),
+  };
+
+  return {
+    ...mod,
+    default: mod,
+  };
+});
+vi.mock('@vitejs/plugin-react', () => ({
   __esModule: true,
   default: () => ({ name: 'mock-react' }),
 }));
-jest.mock('./tailwind', () => ({
+vi.mock('./tailwind', () => ({
   tinaTailwind: () => ({ name: 'mock-tailwind' }),
 }));
 
@@ -107,10 +123,10 @@ describe('getBasePath', () => {
 });
 
 describe('createConfig', () => {
-  let spy: jest.SpyInstance;
+  let spy: MockInstance;
 
   beforeAll(() => {
-    spy = jest
+    spy = vi
       .spyOn(filterPublicEnvModule, 'filterPublicEnv')
       .mockReturnValue(FAKE_PUBLIC_ENV);
   });

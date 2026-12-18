@@ -1,3 +1,4 @@
+import { type Mock, beforeEach, describe, expect, it, vi } from 'vitest';
 import { devServerEndPointsPlugin } from './plugins';
 
 /**
@@ -10,25 +11,35 @@ import { devServerEndPointsPlugin } from './plugins';
  */
 
 // jest.mock factories may only reference vars prefixed with `mock`.
-const mockHandlePost = jest.fn(async (_req: any, res: any) => {
-  res.statusCode = 200;
-  res.end(JSON.stringify({ success: true }));
-});
-const mockHandleDelete = jest.fn(async (_req: any, res: any) => {
-  res.statusCode = 200;
-  res.end(JSON.stringify({ ok: true }));
-});
-const mockHandleList = jest.fn();
-const mockHandleRename = jest.fn(async (_req: any, res: any) => {
-  res.statusCode = 200;
-  res.end(JSON.stringify({ success: true }));
-});
-const mockSearchPut = jest.fn(async (_req: any, res: any) => {
-  res.statusCode = 200;
-  res.end('{}');
-});
+const { mockHandlePost } = vi.hoisted(() => ({
+  mockHandlePost: vi.fn(async (_req: any, res: any) => {
+    res.statusCode = 200;
+    res.end(JSON.stringify({ success: true }));
+  }),
+}));
+const { mockHandleDelete } = vi.hoisted(() => ({
+  mockHandleDelete: vi.fn(async (_req: any, res: any) => {
+    res.statusCode = 200;
+    res.end(JSON.stringify({ ok: true }));
+  }),
+}));
+const { mockHandleList } = vi.hoisted(() => ({
+  mockHandleList: vi.fn(),
+}));
+const { mockHandleRename } = vi.hoisted(() => ({
+  mockHandleRename: vi.fn(async (_req: any, res: any) => {
+    res.statusCode = 200;
+    res.end(JSON.stringify({ success: true }));
+  }),
+}));
+const { mockSearchPut } = vi.hoisted(() => ({
+  mockSearchPut: vi.fn(async (_req: any, res: any) => {
+    res.statusCode = 200;
+    res.end('{}');
+  }),
+}));
 
-jest.mock('../commands/dev-command/server/media', () => ({
+vi.mock('../commands/dev-command/server/media', () => ({
   createMediaRouter: () => ({
     handlePost: mockHandlePost,
     handleDelete: mockHandleDelete,
@@ -39,26 +50,26 @@ jest.mock('../commands/dev-command/server/media', () => ({
 }));
 
 // Vite is ESM-only, and jest's module registry cannot load it.
-jest.mock('vite', () => ({ transformWithEsbuild: jest.fn() }));
+vi.mock('vite', () => ({ transformWithEsbuild: vi.fn() }));
 
-jest.mock('../commands/dev-command/server/searchIndex', () => ({
+vi.mock('../commands/dev-command/server/searchIndex', () => ({
   createSearchIndexRouter: () => ({
     put: mockSearchPut,
-    get: jest.fn(),
-    del: jest.fn(),
+    get: vi.fn(),
+    del: vi.fn(),
   }),
 }));
 
 // `virtual` because @tinacms/graphql isn't resolvable here without a build.
-jest.mock(
+vi.mock(
   '@tinacms/graphql',
-  () => ({ resolve: jest.fn(async () => ({ data: {} })) }),
+  () => ({ resolve: vi.fn(async () => ({ data: {} })) }),
   { virtual: true }
 );
 
 // Reference to the mocked resolver (same module instance plugins.ts uses).
 import { resolve as gqlResolve } from '@tinacms/graphql';
-const mockGqlResolve = gqlResolve as unknown as jest.Mock;
+const mockGqlResolve = gqlResolve as unknown as Mock;
 
 type FakeRes = {
   statusCode: number;
@@ -79,6 +90,7 @@ const makeRes = (): FakeRes => ({
 const makeConfigManager = (allowedOrigins?: (string | RegExp)[]) =>
   ({
     rootPath: '/tmp/project-root',
+
     config: {
       media: { tina: { publicFolder: 'public', mediaRoot: 'uploads' } },
       server: { allowedOrigins },
@@ -114,13 +126,13 @@ const invoke = async (
   }
 ) => {
   const res = makeRes();
-  const next = jest.fn();
+  const next = vi.fn();
   await mw({ method: 'GET', headers: {}, ...req }, res, next);
   return { res, next };
 };
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  vi.clearAllMocks();
 });
 
 describe('devServerEndPointsPlugin cross-origin gate', () => {

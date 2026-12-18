@@ -1,3 +1,4 @@
+import { describe, expect, it } from 'vitest';
 import type { Loader } from 'esbuild';
 import { buildDatabaseEsbuildConfig } from './build-database-esbuild-config';
 

@@ -1,3 +1,4 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fetchSchemaSha } from './fetch-schema-sha';
 
 const stubResponse = ({
@@ -32,7 +33,7 @@ describe('fetchSchemaSha', () => {
   });
 
   it('returns the parsed body and does not allow a cached response', async () => {
-    const fetchMock = jest
+    const fetchMock = vi
       .fn()
       .mockResolvedValue(stubResponse({ body: { tinaSchema: 'abc123' } }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
@@ -47,7 +48,7 @@ describe('fetchSchemaSha', () => {
   });
 
   it('throws the server error message when the response contains errors', async () => {
-    globalThis.fetch = jest.fn().mockResolvedValue(
+    globalThis.fetch = vi.fn().mockResolvedValue(
       stubResponse({
         body: { errors: [{ message: 'Branch not indexed.' }] },
       })
@@ -59,7 +60,7 @@ describe('fetchSchemaSha', () => {
   });
 
   it('includes the status code when a non-2xx response contains errors', async () => {
-    globalThis.fetch = jest.fn().mockResolvedValue(
+    globalThis.fetch = vi.fn().mockResolvedValue(
       stubResponse({
         status: 400,
         statusText: 'Bad Request',
@@ -73,7 +74,7 @@ describe('fetchSchemaSha', () => {
   });
 
   it('surfaces the server message on a non-2xx response without errors', async () => {
-    globalThis.fetch = jest.fn().mockResolvedValue(
+    globalThis.fetch = vi.fn().mockResolvedValue(
       stubResponse({
         status: 502,
         statusText: 'Bad Gateway',
@@ -91,7 +92,7 @@ describe('fetchSchemaSha', () => {
   });
 
   it('adds the credentials hint on an unauthorized response', async () => {
-    globalThis.fetch = jest.fn().mockResolvedValue(
+    globalThis.fetch = vi.fn().mockResolvedValue(
       stubResponse({
         status: 401,
         statusText: 'Unauthorized',
@@ -105,7 +106,7 @@ describe('fetchSchemaSha', () => {
   });
 
   it('resolves without a sha on a successful response that has none', async () => {
-    globalThis.fetch = jest
+    globalThis.fetch = vi
       .fn()
       .mockResolvedValue(stubResponse({ body: {} })) as unknown as typeof fetch;
 
@@ -114,7 +115,7 @@ describe('fetchSchemaSha', () => {
   });
 
   it('throws with the status code when a non-2xx response body is not JSON', async () => {
-    globalThis.fetch = jest.fn().mockResolvedValue(
+    globalThis.fetch = vi.fn().mockResolvedValue(
       stubResponse({
         status: 502,
         statusText: 'Bad Gateway',
@@ -128,7 +129,7 @@ describe('fetchSchemaSha', () => {
   });
 
   it('throws when a successful response body is not JSON', async () => {
-    globalThis.fetch = jest
+    globalThis.fetch = vi
       .fn()
       .mockResolvedValue(
         stubResponse({ unparseable: true })
@@ -140,7 +141,7 @@ describe('fetchSchemaSha', () => {
   });
 
   it('keeps the server error readable when entries are not object shaped', async () => {
-    globalThis.fetch = jest
+    globalThis.fetch = vi
       .fn()
       .mockResolvedValue(
         stubResponse({ body: { errors: ['Rate limited'] } })

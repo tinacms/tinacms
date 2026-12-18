@@ -1,18 +1,27 @@
-jest.mock('fs-extra', () => ({
-  pathExists: jest.fn(),
-}));
+import { type Mocked, beforeEach, describe, expect, it, vi } from 'vitest';
 
-jest.mock('../logger', () => ({
+vi.mock('fs-extra', () => {
+  const mod = {
+    pathExists: vi.fn(),
+  };
+
+  return {
+    ...mod,
+    default: mod,
+  };
+});
+
+vi.mock('../logger', () => ({
   logger: {
-    info: jest.fn(),
-    warn: jest.fn(),
-    error: jest.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
   },
 }));
 
 // chalk v5 is ESM-only; jest's CJS runtime can't load it. We only use it for
 // coloring log output, so identity functions are a faithful stand-in for tests.
-jest.mock('chalk', () => {
+vi.mock('chalk', () => {
   const identity = (s: string) => s;
   return {
     __esModule: true,
@@ -27,8 +36,8 @@ import * as fs from 'fs-extra';
 import { resolveContentRootPath } from './resolve-content-root';
 import { logger } from '../logger';
 
-const mockFs = fs as jest.Mocked<typeof fs>;
-const mockLogger = logger as jest.Mocked<typeof logger>;
+const mockFs = fs as Mocked<typeof fs>;
+const mockLogger = logger as Mocked<typeof logger>;
 
 const baseParams = {
   rootPath: '/fake/project',

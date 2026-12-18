@@ -1,3 +1,4 @@
+import { describe, expect, it } from 'vitest';
 import { isHostExposed } from './host';
 
 describe('isHostExposed', () => {

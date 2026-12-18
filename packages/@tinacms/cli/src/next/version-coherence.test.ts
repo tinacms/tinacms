@@ -1,3 +1,4 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { execFileSync } from 'child_process';
 import { createRequire } from 'module';
 import os from 'os';

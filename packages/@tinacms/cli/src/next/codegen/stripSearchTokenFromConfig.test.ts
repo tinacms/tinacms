@@ -1,3 +1,4 @@
+import { describe, expect, it } from 'vitest';
 import { stripSearchTokenFromConfig } from './stripSearchTokenFromConfig';
 
 describe('stripSearchTokenFromConfig', () => {

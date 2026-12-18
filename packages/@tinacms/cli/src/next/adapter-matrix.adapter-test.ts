@@ -7,6 +7,8 @@
 // Keep fixtures/cache under the CLI package so externalized deps resolve via
 // normal Node module lookup.
 
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+
 import * as path from 'path';
 import type { Server } from 'net';
 import { fileURLToPath } from 'url';

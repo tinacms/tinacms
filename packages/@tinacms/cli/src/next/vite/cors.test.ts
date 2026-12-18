@@ -1,3 +1,4 @@
+import { describe, expect, it } from 'vitest';
 import { buildCorsOriginCheck, isOriginAllowed } from './cors';
 
 describe('buildCorsOriginCheck', () => {

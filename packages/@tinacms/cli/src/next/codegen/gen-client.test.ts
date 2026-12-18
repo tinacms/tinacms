@@ -1,22 +1,31 @@
 // The client is written by string interpolation, so every value in it has to
 // land as a JS literal. The branch name is the one the site owner controls least.
-jest.mock('fs-extra', () => ({
-  ensureFile: jest.fn().mockResolvedValue(undefined),
-  outputFile: jest.fn().mockResolvedValue(undefined),
-  existsSync: jest.fn().mockReturnValue(false),
-  unlinkSync: jest.fn(),
-  stat: jest.fn().mockResolvedValue({ size: 0 }),
-}));
-jest.mock(
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('fs-extra', () => {
+  const mod = {
+    ensureFile: vi.fn().mockResolvedValue(undefined),
+    outputFile: vi.fn().mockResolvedValue(undefined),
+    existsSync: vi.fn().mockReturnValue(false),
+    unlinkSync: vi.fn(),
+    stat: vi.fn().mockResolvedValue({ size: 0 }),
+  };
+
+  return {
+    ...mod,
+    default: mod,
+  };
+});
+vi.mock(
   '@tinacms/graphql',
-  () => ({ mapUserFields: jest.fn().mockReturnValue([]) }),
+  () => ({ mapUserFields: vi.fn().mockReturnValue([]) }),
   { virtual: true }
 );
-jest.mock('./codegen', () => ({
-  generateTypes: jest.fn().mockResolvedValue(''),
+vi.mock('./codegen', () => ({
+  generateTypes: vi.fn().mockResolvedValue(''),
 }));
-jest.mock('esbuild', () => ({
-  transform: jest.fn().mockResolvedValue({ code: '' }),
+vi.mock('esbuild', () => ({
+  transform: vi.fn().mockResolvedValue({ code: '' }),
 }));
 
 import { AddGeneratedClientFunc } from './codegen/plugin';

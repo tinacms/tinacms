@@ -1,4 +1,14 @@
-jest.mock('chalk', () => {
+import {
+  type MockInstance,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
+
+vi.mock('chalk', () => {
   const identity = (s: string) => s;
   return {
     __esModule: true,
@@ -16,12 +26,12 @@ import { summary } from './index';
 
 describe('summary', () => {
   let out: string;
-  let write: jest.SpyInstance;
+  let write: MockInstance;
   const ci = process.env.CI;
 
   beforeEach(() => {
     out = '';
-    write = jest
+    write = vi
       .spyOn(process.stdout, 'write')
       .mockImplementation((chunk: string | Uint8Array) => {
         out += chunk.toString();

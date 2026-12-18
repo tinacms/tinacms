@@ -1,3 +1,4 @@
+import { describe, expect, it } from 'vitest';
 import { filterPublicEnv } from './filterPublicEnv';
 
 const MOCK_ENV: Record<string, string> = {
