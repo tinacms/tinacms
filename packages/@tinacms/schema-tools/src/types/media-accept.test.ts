@@ -1,3 +1,4 @@
+import { describe, expect, it } from 'vitest';
 import {
   MEDIA_EXTENSIONS,
   MEDIA_MIME_TYPES,

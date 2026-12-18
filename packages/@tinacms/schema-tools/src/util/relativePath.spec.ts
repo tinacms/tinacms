@@ -2,6 +2,8 @@
 
 */
 
+import { describe, expect, it } from 'vitest';
+
 import { isValidRelativePath } from './relativePath';
 
 describe('isValidRelativePath', () => {
