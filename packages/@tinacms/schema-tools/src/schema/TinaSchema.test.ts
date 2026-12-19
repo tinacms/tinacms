@@ -1,3 +1,4 @@
+import { describe, expect, it, vi } from 'vitest';
 import { Collection } from '../types';
 import { TinaSchema } from './TinaSchema';
 
@@ -388,7 +389,7 @@ describe('TinaSchema', () => {
           },
         ],
       });
-      const mockCb = jest.fn();
+      const mockCb = vi.fn();
       schema.walkFields(mockCb);
 
       expect(mockCb).toHaveBeenCalledTimes(1);
@@ -441,7 +442,7 @@ describe('TinaSchema', () => {
           },
         ],
       });
-      const mockCb = jest.fn();
+      const mockCb = vi.fn();
       schema.walkFields(mockCb);
 
       expect(mockCb).toHaveBeenCalledTimes(2);
@@ -553,7 +554,7 @@ describe('TinaSchema', () => {
           },
         ],
       });
-      const mockCb = jest.fn();
+      const mockCb = vi.fn();
       schema.walkFields(mockCb);
 
       expect(mockCb).toHaveBeenCalledTimes(3);
@@ -700,7 +701,7 @@ describe('TinaSchema', () => {
           },
         ],
       });
-      const mockCb = jest.fn();
+      const mockCb = vi.fn();
       schema.walkFields(mockCb);
 
       expect(mockCb).toHaveBeenCalledTimes(1);
@@ -765,7 +766,7 @@ describe('TinaSchema', () => {
           },
         ],
       });
-      const mockCb = jest.fn();
+      const mockCb = vi.fn();
       schema.walkFields(mockCb);
 
       expect(mockCb).toHaveBeenCalledTimes(2);
@@ -896,7 +897,7 @@ describe('TinaSchema', () => {
       const schema = new TinaSchema({
         collections: [],
       });
-      const mockCb = jest.fn();
+      const mockCb = vi.fn();
       schema.walkFields(mockCb);
 
       expect(mockCb).not.toHaveBeenCalled();
@@ -912,7 +913,7 @@ describe('TinaSchema', () => {
           },
         ],
       });
-      const mockCb = jest.fn();
+      const mockCb = vi.fn();
       schema.walkFields(mockCb);
 
       expect(mockCb).not.toHaveBeenCalled();

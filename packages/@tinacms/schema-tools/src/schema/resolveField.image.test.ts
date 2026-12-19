@@ -1,3 +1,4 @@
+import { describe, expect, it } from 'vitest';
 import type { TinaField } from '../types/index';
 import type { TinaSchema } from './TinaSchema';
 import { resolveField } from './resolveField';
