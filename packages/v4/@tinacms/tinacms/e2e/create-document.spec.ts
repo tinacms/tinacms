@@ -1,6 +1,6 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { type Page, expect, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 
 const POSTS = path.resolve('playground/content/posts');
 const TEMPLATES = path.resolve('playground/content/templates');
@@ -43,6 +43,81 @@ test('creates a post: nothing on disk until Save, then the file survives a reloa
     await expect(page.getByLabel(/^Title\b/)).toHaveValue(
       'Created in the browser'
     );
+  } finally {
+    await fs.rm(file, { force: true });
+  }
+});
+
+test('a saved new post appears in the table, the navigator and Recent documents without a reload', async ({
+  page,
+}) => {
+  const file = path.join(POSTS, 'e2e-listed.mdx');
+  try {
+    // Visit Home first so the collection lists are already cached before the create.
+    await page.goto('/#/');
+    const collections = page
+      .getByRole('main')
+      .getByRole('region', { name: /^Collections/ });
+    await collections
+      .getByRole('button', { name: 'Posts', exact: true })
+      .click();
+    await expect(page).toHaveURL(/#\/collections\/post\?max$/);
+
+    await page.getByRole('button', { name: 'New', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Document' }).click();
+    const dialog = page.getByRole('dialog', { name: /^New document in/ });
+    await dialog.getByRole('textbox', { name: 'File name' }).fill('e2e-listed');
+    await dialog.getByRole('button', { name: 'Create document' }).click();
+
+    await page
+      .getByRole('textbox', { name: /^Title\b/ })
+      .fill('Listed everywhere');
+    const save = page.getByRole('button', { name: 'Save', exact: true });
+    await save.click();
+    await expect
+      .poll(async () => {
+        try {
+          await fs.access(file);
+          return true;
+        } catch {
+          return false;
+        }
+      })
+      .toBe(true);
+    await expect(save).toBeDisabled();
+
+    await page
+      .getByRole('navigation', { name: 'Location' })
+      .getByRole('button', { name: 'Posts' })
+      .click();
+    const tableRow = page
+      .getByRole('region', { name: 'Posts documents' })
+      .getByRole('row', { name: /Listed everywhere/ });
+    await expect(tableRow).toBeVisible();
+    await expect(tableRow).not.toContainText('Unsaved');
+
+    await page.getByRole('button', { name: 'Restore' }).click();
+    const navigatorList = page
+      .getByRole('complementary', { name: 'Navigator' })
+      .getByRole('list', { name: 'Posts documents' });
+    await expect(
+      navigatorList.getByRole('button', {
+        name: 'e2e-listed.mdx',
+        exact: true,
+      })
+    ).toBeVisible();
+
+    await page
+      .getByRole('navigation', { name: 'Content' })
+      .getByRole('button', { name: 'Home' })
+      .click();
+    const recentRow = page
+      .getByRole('main')
+      .getByRole('region', { name: 'Recent documents' })
+      .getByRole('list', { name: 'Recent documents' })
+      .getByRole('button', { name: /^Listed everywhere/ });
+    await expect(recentRow).toBeVisible();
+    await expect(recentRow).not.toContainText('Unsaved');
   } finally {
     await fs.rm(file, { force: true });
   }

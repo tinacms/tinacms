@@ -3333,7 +3333,7 @@ describe('Save to new branch', () => {
       );
       await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
       expect(toastShown()).toBeNull();
-      expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible();
+      expect(within(statusBar()).getByText('Unsaved')).toBeVisible();
       await pressSave(user);
       await waitFor(() => expect(updates).toHaveLength(1));
       expect(updates[0]?.branch).toBe('docs/hello-edits');
