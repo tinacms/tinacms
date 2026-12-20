@@ -588,7 +588,7 @@ export class Builder {
         }
       });
     }
-    return selections;
+    return filterSelections(selections);
   };
 
   private _buildFieldNodeForFragments: (
@@ -898,9 +898,11 @@ export class Builder {
       );
     }
     const fields = templateInfo.template.fields;
-    const templateFields = await sequential(fields, async (field) => {
-      return this._buildDataField(field);
-    });
+    const templateFields = filterDefined(
+      await sequential(fields, async (field) => {
+        return this._buildDataField(field);
+      })
+    );
     return astBuilder.ObjectTypeDefinition({
       name: documentTypeName + suffix,
       interfaces: [
@@ -951,9 +953,11 @@ export class Builder {
       throw new Error('Auth collection user field cannot be a union');
     }
     const fields = templateInfo.template.fields;
-    const templateFields = await sequential(fields, async (field) => {
-      return this._buildDataField(field);
-    });
+    const templateFields = filterDefined(
+      await sequential(fields, async (field) => {
+        return this._buildDataField(field);
+      })
+    );
     return astBuilder.ObjectTypeDefinition({
       name: documentTypeName + suffix,
       interfaces: [
@@ -1021,9 +1025,11 @@ export class Builder {
   private _buildTemplateMutation = async (template: Template<true>) => {
     return astBuilder.InputObjectTypeDefinition({
       name: NAMER.dataMutationTypeName(template.namespace),
-      fields: await sequential(template.fields, (field) => {
-        return this._buildFieldMutation(field);
-      }),
+      fields: filterDefined(
+        await sequential(template.fields, (field) => {
+          return this._buildFieldMutation(field);
+        })
+      ),
     });
   };
 
@@ -1638,9 +1644,11 @@ Visit https://tina.io/docs/r/content-fields/#list-fields/ for more information
       name: NAMER.dataTypeName(namespace),
       interfaces: extraInterfaces || [],
       fields: [
-        ...(await sequential(fields, async (field) => {
-          return this._buildDataField(field);
-        })),
+        ...filterDefined(
+          await sequential(fields, async (field) => {
+            return this._buildDataField(field);
+          })
+        ),
         ...extraFields,
       ],
     });
@@ -1669,6 +1677,9 @@ const listArgs = [
     type: astBuilder.TYPES.String,
   }),
 ];
+
+const filterDefined = <T>(arr: (T | undefined)[]): T[] =>
+  arr.filter((item): item is T => item !== undefined);
 
 const filterSelections = (arr: any[]) => {
   return arr.filter(Boolean);

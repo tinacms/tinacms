@@ -25,6 +25,8 @@ describe('sequential', () => {
   });
 
   it('returns an empty array when items is undefined', async () => {
-    expect(await sequential(undefined, async (item: string) => item)).toEqual([]);
+    expect(await sequential(undefined, async (item: string) => item)).toEqual(
+      []
+    );
   });
 });
