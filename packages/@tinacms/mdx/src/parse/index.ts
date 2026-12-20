@@ -22,6 +22,7 @@ import {
   remarkToSlate,
   sanitizeUrl,
 } from './remarkToPlate';
+import { UnsupportedEmbedError } from './unsupported-embed';
 /**
  * ### Convert the MDXAST into an API-friendly format
  *
@@ -167,6 +168,7 @@ export const parseMDX = (
     return { type: 'root', children: [] };
   }
   let tree: Root | null;
+  let preprocessedString = value;
   try {
     switch (field.parser?.type) {
       case 'markdown':
@@ -178,7 +180,7 @@ export const parseMDX = (
         ) as Plate.RootElement;
     }
     const source = toLineFeeds(value);
-    let preprocessedString = source;
+    preprocessedString = source;
     const templatesWithMatchers = field.templates?.filter(
       (template) => template.match
     );
@@ -199,19 +201,50 @@ export const parseMDX = (
       return { type: 'root', children: [] };
     }
   } catch (e: any) {
-    if (e instanceof RichTextParseError) {
+    if (e instanceof RichTextParseError || e instanceof UnsupportedEmbedError) {
       return invalidMarkdown(e, value);
+    }
+    const offset = e.position?.start?.offset;
+    if (typeof offset === 'number' && e.ruleId === 'acorn') {
+      const message = nestedShortcodeError(preprocessedString, offset, field);
+      if (message)
+        return invalidMarkdown(new UnsupportedEmbedError(message), value);
     }
     return invalidMarkdown(new RichTextParseError(e.message), value);
   }
 };
 
+// MDX sees a shortcode declared only on a nested field as a JS expression.
+function nestedShortcodeError(
+  source: string,
+  offset: number,
+  field: RichTextField
+) {
+  for (const embed of field.templates ?? []) {
+    for (const child of embed.fields ?? []) {
+      if (child.type !== 'rich-text') continue;
+      for (const template of child.templates ?? []) {
+        if (!template.match) continue;
+        const { start, name = template.name } = template.match;
+        const index = source.lastIndexOf(start, offset);
+        if (index < 0 || index + start.length < offset) continue;
+        const shortcode = source.slice(index + start.length).trimStart();
+        if (shortcode.split(/\s/, 1)[0] === name) {
+          return `Cannot read the ${name} shortcode declared inside ${embed.name}.`;
+        }
+      }
+    }
+  }
+}
+
 export const invalidMarkdown = (
-  e: RichTextParseError,
+  e: RichTextParseError | UnsupportedEmbedError,
   value: string
 ): Plate.RootElement => {
   const extra: Record<string, unknown> = {};
-  if (e.position && Object.keys(e.position).length) {
+  if (e instanceof UnsupportedEmbedError) {
+    extra.editableSource = true;
+  } else if (e.position && Object.keys(e.position).length) {
     extra['position'] = e.position;
   }
   return {

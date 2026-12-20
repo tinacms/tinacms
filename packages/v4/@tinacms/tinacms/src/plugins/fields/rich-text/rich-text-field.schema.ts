@@ -57,8 +57,17 @@ export const isRichTextValue = (value: unknown): value is RichTextValue => {
   );
 };
 
-const isUnparsedMarkdown = (value: RichTextValue): boolean =>
-  value.children[0]?.type === INVALID_MARKDOWN_TYPE;
+export const editableSource = (value: RichTextValue) => {
+  const first = value.children[0];
+  if (
+    first?.type === INVALID_MARKDOWN_TYPE &&
+    first.editableSource === true &&
+    typeof first.value === 'string' &&
+    typeof first.message === 'string'
+  ) {
+    return { source: first.value, message: first.message };
+  }
+};
 
 const isBlankText = (node: unknown): boolean => {
   if (typeof node !== 'object' || node === null) return false;
@@ -79,12 +88,16 @@ const isBlankParagraph = (node: RichTextNode): boolean => {
  * typed in.
  */
 const hasContent = (value: RichTextValue): boolean =>
+  editableSource(value)?.source.trim().length !== 0 &&
   value.children.some((node) => !isBlankParagraph(node));
 
 // The shape of the value only. `required` is a validator the collection
 // attaches, and it reads `isEmpty` on this field's descriptor, because an
 // empty paragraph is an empty document.
-export const richTextSchema = (node: FieldSchema): ZodType =>
+export const richTextSchema = (
+  node: FieldSchema,
+  codec: RichTextCodec
+): ZodType =>
   z.preprocess(
     (value) => (value == null ? undefined : value),
     z
@@ -92,10 +105,16 @@ export const richTextSchema = (node: FieldSchema): ZodType =>
         isRichTextValue,
         `${labelOf(node)} must be rich text`
       )
-      .refine(
-        (value) => !isUnparsedMarkdown(value),
-        'Unable to parse rich-text'
-      )
+      .refine((value) => {
+        if (value.children[0]?.type !== INVALID_MARKDOWN_TYPE) return true;
+        const raw = editableSource(value);
+        if (!raw) return false;
+        const parsed = codec.parse(raw.source, node);
+        return (
+          parsed.children[0]?.type !== INVALID_MARKDOWN_TYPE ||
+          !!editableSource(parsed)
+        );
+      }, 'Unable to parse rich-text')
       .optional()
   );
 
