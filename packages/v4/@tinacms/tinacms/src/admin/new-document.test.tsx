@@ -24,8 +24,8 @@ import {
   type DocumentEntry,
 } from '../core/content/contract';
 import { definePlugin } from '../core/plugin';
-import { toFormId, useFormStore } from '../form/form-store';
 import { readDraft, writeDraft } from '../form/drafts';
+import { toFormId, useFormStore } from '../form/form-store';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import coreValidatorsPlugin from '../plugins/validators/core-validators.plugin';
 import {
@@ -389,7 +389,7 @@ describe('the table after a save and after Duplicate', () => {
       within(dialog).getByRole('button', { name: 'Duplicate document' })
     );
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(
-      'Use letters, numbers, dashes and dots.'
+      'That name is not allowed.'
     );
     expect(window.location.hash).toBe('#/collections/post?max');
 

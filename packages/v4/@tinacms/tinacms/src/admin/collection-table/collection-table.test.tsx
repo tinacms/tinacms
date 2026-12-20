@@ -761,7 +761,7 @@ describe('row actions', () => {
       within(dialog).getByRole('button', { name: 'Rename document' })
     );
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(
-      'Use letters, numbers, dashes and dots.'
+      'That name is not allowed.'
     );
   });
 

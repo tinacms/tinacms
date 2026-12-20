@@ -57,7 +57,8 @@ const plural = (count: number, one: string, many: string): string =>
 export type FocusTarget = () => HTMLElement | null | false;
 
 const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const NAME_PATTERN_MESSAGE = 'Use letters, numbers, dashes and dots.';
+const NAME_PATTERN_MESSAGE =
+  'Start with a letter or number. Use only letters, numbers, dashes, underscores and dots.';
 const NO_TEMPLATE_MESSAGE = 'Choose a template.';
 
 /** What the dialog shows under its box: a sentence, plus the documents that block it. */
@@ -65,13 +66,6 @@ interface Refusal {
   message: string;
   blockedBy: DocumentReferrer[];
 }
-
-const isNameRefusal = (cause: unknown): boolean => {
-  if (cause instanceof ContentError) {
-    return cause.code === 'name-taken' || cause.code === 'invalid-path';
-  }
-  return false;
-};
 
 const refusalOf = (cause: unknown): Refusal => {
   if (cause instanceof UnsavedReferrersError) {
@@ -142,6 +136,8 @@ interface NameDialogProps {
   initialName: string;
   /** Fixed text after the box, such as `.mdx`. */
   extension?: string;
+  /** Enforce the new-document name pattern. */
+  strictName?: boolean;
   /**
    * The templates of a collection that has them, by name and label. The dialog then asks for a
    * template above the name and passes its name to `onSubmit`.
@@ -161,6 +157,7 @@ function NameForm({
   confirmLabel,
   initialName,
   extension,
+  strictName = false,
   templates,
   onSubmit,
   onClose,
@@ -173,6 +170,7 @@ function NameForm({
   | 'confirmLabel'
   | 'initialName'
   | 'extension'
+  | 'strictName'
   | 'templates'
   | 'onSubmit'
   | 'onClose'
@@ -187,7 +185,6 @@ function NameForm({
   const [templateMessage, setTemplateMessage] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const [busy, setBusy] = useState(false);
-  const edits = useRef(0);
   const presses = useRef(0);
   const [shown, setShown] = useState(0);
   const error = refusal === null ? null : refusal.message;
@@ -205,7 +202,7 @@ function NameForm({
 
   const problemWith = (trimmed: string): string | null => {
     if (trimmed === '') return emptyMessage;
-    if (!NAME_PATTERN.test(trimmed)) return NAME_PATTERN_MESSAGE;
+    if (strictName && !NAME_PATTERN.test(trimmed)) return NAME_PATTERN_MESSAGE;
     const allowed = extension
       ? isValidFileName(`${trimmed}${extension}`, extension)
       : isValidName(trimmed);
@@ -227,16 +224,10 @@ function NameForm({
     }
     setTemplateMessage(null);
     setBusy(true);
-    const submittedAt = edits.current;
     try {
       await onSubmit(trimmed, template ?? undefined);
       onClose();
     } catch (cause) {
-      const nameChanged = submittedAt !== edits.current;
-      if (nameChanged && isNameRefusal(cause)) {
-        setBusy(false);
-        return;
-      }
       if (
         templates &&
         cause instanceof ContentError &&
@@ -258,13 +249,14 @@ function NameForm({
     >
       <div className='flex flex-col gap-5'>
         {templates ? (
-          <FieldWrapper label='Template' htmlFor={templateId}>
+          <FieldWrapper label='Template' htmlFor={templateId} disabled={busy}>
             <Select
               items={templates.map((each) => ({
                 value: each.name,
                 label: each.label,
               }))}
               value={template}
+              disabled={busy}
               onValueChange={(next) => {
                 setTemplate(next);
                 setTemplateMessage(null);
@@ -300,6 +292,7 @@ function NameForm({
           htmlFor={inputId}
           help={nameHelp}
           helpId={helpId}
+          disabled={busy}
         >
           <div className='flex items-center gap-1.5'>
             <Input
@@ -307,6 +300,7 @@ function NameForm({
               aria-label={labelHidden ? label : undefined}
               value={name}
               placeholder={placeholder}
+              disabled={busy}
               autoComplete='off'
               spellCheck={false}
               aria-invalid={error === null ? undefined : true}
@@ -318,7 +312,6 @@ function NameForm({
                   : errorId
               }
               onChange={(event) => {
-                edits.current += 1;
                 setName(event.target.value);
                 setRefusal(null);
               }}

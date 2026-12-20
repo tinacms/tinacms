@@ -1,12 +1,11 @@
 import { Badge } from '@tinacms/ui/components/badge';
-import { RowHint } from '../row-hint';
 import { Breadcrumb } from '@tinacms/ui/components/breadcrumb';
 import { Button, buttonVariants } from '@tinacms/ui/components/button';
 import {
+  DataTable,
   type DataTableCell,
   type DataTableColumn,
   type DataTableRow,
-  DataTable,
 } from '@tinacms/ui/components/data-table';
 import {
   DropdownMenu,
@@ -38,7 +37,6 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { ContentError, type ListQuery } from '../../core/content/contract';
 import { parentOf } from '../../core/content/names';
 import { HELP_URL_PATTERN } from '../../core/schema/types';
-import { isRecord } from '../../utils/is-record';
 import {
   directoryOf,
   extensionOfNewDocument,
@@ -55,9 +53,11 @@ import {
   useUnsavedFormIds,
 } from '../../form/form-store';
 import { exactTimeOf, relativeTimeOf } from '../../plugins/home/recent-rows';
+import { isRecord } from '../../utils/is-record';
+import { markJustCreated, markJustOpened } from '../created-document';
 import { useTinaSchema } from '../hooks';
 import { formatAdminRoute } from '../routing';
-import { markJustCreated, markJustOpened } from '../created-document';
+import { RowHint } from '../row-hint';
 import { useAdminRoute } from '../use-admin-route';
 import {
   DeleteDocumentDialog,
@@ -66,27 +66,27 @@ import {
   NameDialog,
 } from './dialogs';
 import {
+  buildRows,
+  countsOf,
+  countTextOf,
   DEFAULT_SERVER_SORT,
   DEFAULT_SORT,
   type DocumentRow,
   FILTER_DELAY_MS,
   type FolderRow,
-  PAGE_SIZE,
-  type SortKey,
-  type SortState,
-  type StatusView,
-  type TableRow,
-  buildRows,
-  countTextOf,
-  countsOf,
   fileOf,
   folderFileOf,
   hasEditTimes,
   joinFolder,
   namePartsOf,
   nextSort,
+  PAGE_SIZE,
   plural,
+  type SortKey,
+  type SortState,
+  type StatusView,
   serverSortOf,
+  type TableRow,
 } from './table-model';
 
 type Pending =
@@ -1036,6 +1036,7 @@ function CollectionTableBody({
           confirmLabel='Create document'
           initialName=''
           extension={extension}
+          strictName
           templates={choices}
           onSubmit={async (name, template) => {
             const path = [directory, `${name}${extension}`]

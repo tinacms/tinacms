@@ -28,6 +28,7 @@ const renderDialog = (
       emptyMessage='Enter a file name.'
       initialName=''
       extension='.mdx'
+      strictName
       templates={templates}
       onSubmit={onSubmit}
       onClose={() => {}}
@@ -142,7 +143,7 @@ describe('the Template select of the New document dialog', () => {
   });
 });
 
-describe('a refusal that arrives while the user keeps editing', () => {
+describe('while submission is pending', () => {
   const deferred = () => {
     let reject: (cause: unknown) => void = () => {};
     const promise = new Promise<void>((_, fail) => {
@@ -158,72 +159,54 @@ describe('a refusal that arrives while the user keeps editing', () => {
     const select = within(dialog).getByRole('combobox', { name: 'Template' });
     await user.click(select);
     await user.click(await screen.findByRole('option', { name: 'Article' }));
-    await user.type(
-      within(dialog).getByRole('textbox', { name: 'File name' }),
-      'doc'
-    );
+    const input = within(dialog).getByRole('textbox', { name: 'File name' });
+    await user.type(input, 'doc');
     await user.click(
       within(dialog).getByRole('button', { name: 'Create document' })
     );
-    return { user, dialog, select };
+    return { user, dialog, select, input };
   };
 
-  it('still shows a name-taken refusal after the template changes', async () => {
-    const pending = deferred();
-    const { user, dialog, select } = await startCreate(() => pending.promise);
-    await user.click(select);
-    await user.click(await screen.findByRole('option', { name: 'Event' }));
-    pending.reject(new ContentError('name-taken'));
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
-      'A document or folder with that name already exists.'
-    );
-  });
-
-  it('drops a name-taken refusal after the name changes', async () => {
-    const pending = deferred();
-    const { user, dialog } = await startCreate(() => pending.promise);
-    await user.type(
-      within(dialog).getByRole('textbox', { name: 'File name' }),
-      'x'
-    );
-    pending.reject(new ContentError('name-taken'));
-    await waitFor(() =>
-      expect(
-        within(dialog).getByRole('button', { name: 'Create document' })
-      ).toBeEnabled()
-    );
-    expect(within(dialog).queryByRole('alert')).toBeNull();
-  });
-
-  it('shows a failure that is not about the name, even after the name changes', async () => {
-    const pending = deferred();
-    const { user, dialog } = await startCreate(() => pending.promise);
-    await user.type(
-      within(dialog).getByRole('textbox', { name: 'File name' }),
-      'x'
-    );
-    pending.reject(new ContentError('draft-not-stored'));
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
-      'This browser cannot keep the new document.'
-    );
-  });
-
-  it('runs one create for a second press and disables Cancel meanwhile', async () => {
+  it('disables Template, File name and Cancel until the pending submission settles', async () => {
     const pending = deferred();
     const onSubmit = vi.fn(() => pending.promise);
-    const { user, dialog } = await startCreate(onSubmit);
+    const { user, dialog, select, input } = await startCreate(onSubmit);
+
+    expect(select).toBeDisabled();
+    expect(input).toBeDisabled();
+    expect(
+      within(dialog).getByRole('button', { name: 'Cancel' })
+    ).toBeDisabled();
+
+    await user.click(select);
+    expect(screen.queryByRole('listbox')).toBeNull();
+    await user.type(input, 'x');
+    expect(input).toHaveValue('doc');
     await user.click(
       within(dialog).getByRole('button', { name: 'Create document' })
     );
     expect(onSubmit).toHaveBeenCalledTimes(1);
+
+    pending.reject(new ContentError('name-taken'));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'A document or folder with that name already exists.'
+    );
+    await waitFor(() => expect(select).toBeEnabled());
+    expect(input).toBeEnabled();
     expect(
       within(dialog).getByRole('button', { name: 'Cancel' })
-    ).toBeDisabled();
-    pending.reject(new ContentError('name-taken'));
-    await waitFor(() =>
-      expect(
-        within(dialog).getByRole('button', { name: 'Cancel' })
-      ).toBeEnabled()
+    ).toBeEnabled();
+  });
+
+  it('re-enables both controls after a non-name failure so the editor can retry', async () => {
+    const pending = deferred();
+    const { dialog, select, input } = await startCreate(() => pending.promise);
+
+    pending.reject(new ContentError('draft-not-stored'));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'This browser cannot keep the new document.'
     );
+    await waitFor(() => expect(select).toBeEnabled());
+    expect(input).toBeEnabled();
   });
 });

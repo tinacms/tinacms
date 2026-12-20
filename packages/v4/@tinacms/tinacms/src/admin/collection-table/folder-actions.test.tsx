@@ -30,9 +30,9 @@ import {
 } from '../../core/content/contract';
 import { queryDocuments } from '../../core/content/list-query';
 import { nameOf } from '../../core/content/names';
+import type { FieldRegistry } from '../../core/field/registry';
 import type { TinaStoreState } from '../../core/plugin';
 import type { AllowedActions, CollectionSchema } from '../../core/schema/types';
-import type { FieldRegistry } from '../../core/field/registry';
 import { type TinaRuntime, TinaRuntimeContext } from '../../editor/context';
 import { readDraft, writeDraft } from '../../form/drafts';
 import { toFormId, useFormStore } from '../../form/form-store';
@@ -324,7 +324,7 @@ describe('folder rename and new folder', () => {
       within(dialog).getByRole('button', { name: 'Rename folder' })
     );
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(
-      'Use letters, numbers, dashes and dots.'
+      'That name is not allowed.'
     );
     expect(
       screen.getByRole('button', { name: 'guides/', hidden: true })
@@ -371,7 +371,7 @@ describe('folder rename and new folder', () => {
       within(dialog).getByRole('button', { name: 'Create folder' })
     );
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(
-      'Use letters, numbers, dashes and dots.'
+      'That name is not allowed.'
     );
     expect(world.emptyFolders).toEqual([]);
     expect(screen.getByRole('dialog')).toBeVisible();
@@ -593,12 +593,34 @@ describe('the keyboard', () => {
   });
 
   it.each([
-    ['a/b', 'Use letters, numbers, dashes and dots.'],
-    ['.hidden', 'Use letters, numbers, dashes and dots.'],
-    ['my post', 'Use letters, numbers, dashes and dots.'],
-    ['café', 'Use letters, numbers, dashes and dots.'],
-    ['Résumé', 'Use letters, numbers, dashes and dots.'],
-    ['_draft', 'Use letters, numbers, dashes and dots.'],
+    [
+      'a/b',
+      'Start with a letter or number. Use only letters, numbers, dashes, underscores and dots.',
+    ],
+    [
+      '.hidden',
+      'Start with a letter or number. Use only letters, numbers, dashes, underscores and dots.',
+    ],
+    [
+      '-draft',
+      'Start with a letter or number. Use only letters, numbers, dashes, underscores and dots.',
+    ],
+    [
+      'my post',
+      'Start with a letter or number. Use only letters, numbers, dashes, underscores and dots.',
+    ],
+    [
+      'café',
+      'Start with a letter or number. Use only letters, numbers, dashes, underscores and dots.',
+    ],
+    [
+      'Résumé',
+      'Start with a letter or number. Use only letters, numbers, dashes, underscores and dots.',
+    ],
+    [
+      '_draft',
+      'Start with a letter or number. Use only letters, numbers, dashes, underscores and dots.',
+    ],
     ['con', 'That name is not allowed.'],
     ['aux.notes', 'That name is not allowed.'],
     ['post.', 'That name is not allowed.'],
@@ -702,7 +724,7 @@ describe('the keyboard', () => {
     ).toBeEnabled();
   });
 
-  it('drops a late name-taken answer once the name has been edited', async () => {
+  it('disables the file name box while the name check is pending and re-enables it on refusal', async () => {
     const user = userEvent.setup();
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => {
@@ -718,14 +740,14 @@ describe('the keyboard', () => {
     await user.click(
       within(dialog).getByRole('button', { name: 'Create document' })
     );
+    expect(box).toBeDisabled();
     await user.type(box, '2');
+    expect(box).toHaveValue('alpha');
     release();
-    await waitFor(() =>
-      expect(
-        within(dialog).getByRole('button', { name: 'Create document' })
-      ).toBeEnabled()
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      /already exists/
     );
-    expect(within(dialog).queryByRole('alert')).toBeNull();
+    await waitFor(() => expect(box).toBeEnabled());
   });
 
   it('returns focus to the New button on Cancel and Escape', async () => {
@@ -1158,7 +1180,6 @@ afterAll(async () => {
 });
 
 describe('the words and the name rule of each name dialog', () => {
-  const PATTERN = 'Use letters, numbers, dashes and dots.';
   const SYSTEM = 'That name is not allowed.';
 
   const kinds = [
@@ -1214,7 +1235,7 @@ describe('the words and the name rule of each name dialog', () => {
   ];
 
   it.each(kinds)(
-    '$kind has the prototype words and refuses what the rule refuses',
+    '$kind has the prototype words and refuses names the file system rejects',
     async ({ open, title, description, box, confirm, empty }) => {
       const user = userEvent.setup();
       renderTable();
@@ -1232,9 +1253,9 @@ describe('the words and the name rule of each name dialog', () => {
       const input = within(dialog).getByRole('textbox', { name: box });
       for (const [name, message] of [
         ['', empty],
-        ['my post', PATTERN],
-        ['café', PATTERN],
-        ['_draft', PATTERN],
+        ['a/b', SYSTEM],
+        ['.hidden', SYSTEM],
+        ['..', SYSTEM],
         ['con', SYSTEM],
         ['post.', SYSTEM],
       ] as const) {
@@ -1271,18 +1292,94 @@ describe('the words and the name rule of each name dialog', () => {
     ).toBeInTheDocument();
   });
 
-  it('refuses an unchanged Rename of a file whose name has a space', async () => {
+  it('duplicates _index.md with its prefilled _index-copy name', async () => {
+    const user = userEvent.setup();
+    world.summaries = [doc('_index.md', 'Home')];
+    renderTable();
+    await openMenu(user, 'Home');
+    await pick(user, 'Duplicate');
+    const dialog = await screen.findByRole('dialog');
+    expect(
+      within(dialog).getByRole('textbox', { name: 'File name for the copy' })
+    ).toHaveValue('_index-copy');
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Duplicate document' })
+    );
+    await waitFor(() =>
+      expect(readDraft(toFormId(`${ROOT}/_index-copy.md`))?.new).toBe(true)
+    );
+  });
+
+  it('renames a file whose name has a space', async () => {
     const user = userEvent.setup();
     world.summaries = [doc('my post.md', 'Spaced')];
     renderTable();
     await openMenu(user, 'Spaced');
     await pick(user, 'Rename');
     const dialog = await screen.findByRole('dialog');
+    const input = within(dialog).getByRole('textbox', { name: 'File name' });
+    expect(input).toHaveValue('my post');
     await user.click(
       within(dialog).getByRole('button', { name: 'Rename document' })
     );
-    expect(within(dialog).getByRole('alert')).toHaveTextContent(PATTERN);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(world.renameCalls).toBe(0);
+
+    await openMenu(user, 'Spaced');
+    await pick(user, 'Rename');
+    const renameDialog = await screen.findByRole('dialog');
+    const renameInput = within(renameDialog).getByRole('textbox', {
+      name: 'File name',
+    });
+    await user.clear(renameInput);
+    await user.type(renameInput, 'my renamed post');
+    await user.click(
+      within(renameDialog).getByRole('button', { name: 'Rename document' })
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(world.renameCalls).toBe(1);
+    expect(
+      world.summaries.some(
+        (entry) => entry.path === `${ROOT}/my renamed post.md`
+      )
+    ).toBe(true);
+  });
+
+  it('lets New folder and Rename folder use names with spaces, leading underscores and accents', async () => {
+    const user = userEvent.setup();
+    renderTable();
+    await openNewMenu(user);
+    await pick(user, 'Folder');
+    const createDialog = await screen.findByRole('dialog', {
+      name: 'New folder in Posts',
+    });
+    await user.type(
+      within(createDialog).getByRole('textbox', { name: 'Folder name' }),
+      '_drafts café'
+    );
+    await user.click(
+      within(createDialog).getByRole('button', { name: 'Create folder' })
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(world.emptyFolders).toEqual(['_drafts café']);
+
+    await openMenu(user, 'guides');
+    await pick(user, 'Rename');
+    const renameDialog = await screen.findByRole('dialog', {
+      name: 'Rename “guides/”',
+    });
+    const input = within(renameDialog).getByRole('textbox', {
+      name: 'Folder name',
+    });
+    await user.clear(input);
+    await user.type(input, 'my guides');
+    await user.click(
+      within(renameDialog).getByRole('button', { name: 'Rename folder' })
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(
+      await screen.findByRole('button', { name: 'my guides/' })
+    ).toBeVisible();
   });
 });
 

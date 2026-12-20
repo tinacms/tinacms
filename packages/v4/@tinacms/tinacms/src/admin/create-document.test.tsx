@@ -22,11 +22,11 @@ import type { ContentProvider, DocumentEntry } from '../core/content/contract';
 import { definePlugin } from '../core/plugin';
 import { readDraft } from '../form/drafts';
 import { toFormId, useFormStore } from '../form/form-store';
-import { awaitsFirstView, markJustCreated } from './created-document';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import coreValidatorsPlugin from '../plugins/validators/core-validators.plugin';
 import { connectionOf } from '../test/connection';
 import { TinaAdmin } from './admin';
+import { awaitsFirstView, markJustCreated } from './created-document';
 
 const files = new Map<string, DocumentEntry>();
 const create = vi.fn<NonNullable<ContentProvider['create']>>();
@@ -594,6 +594,27 @@ describe('New document in a collection with templates', () => {
       { _template: 'article', headline: 'Big news' },
       'article'
     );
+  });
+
+  it('disables Template and File name while the name check is pending', async () => {
+    const user = userEvent.setup();
+    let release: () => void = () => {};
+    renderAdmin('#/collections/page?max');
+    const dialog = await startDialog(user);
+    await pickTemplate(user, dialog, 'Article');
+    const input = within(dialog).getByRole('textbox', { name: 'File name' });
+    await user.type(input, 'news');
+    getGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Create document' })
+    );
+    const select = within(dialog).getByRole('combobox', { name: 'Template' });
+    expect(select).toBeDisabled();
+    expect(input).toBeDisabled();
+    release();
+    expect(await screen.findByLabelText(/^Headline\b/)).toHaveValue('Big news');
   });
 });
 
