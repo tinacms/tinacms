@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CollectionSchema } from '../../../../core/schema/types';
 import { t } from '../../../fields';
 import { createGraphQLPipeline } from '../graphql/graphql-pipeline';
-import { type LocalDataLayer, createLocalDataLayer } from './local-data-layer';
+import { createLocalDataLayer, type LocalDataLayer } from './local-data-layer';
+import { tinaLocalDataLayerVitePlugin } from './local-data-layer.vite';
 
 vi.mock('../graphql/graphql-pipeline', () => ({
   createGraphQLPipeline: vi.fn(),
@@ -155,8 +156,55 @@ describe('update in a collection with templates', () => {
   });
 });
 
+describe('body-field validation when collections are supplied directly', () => {
+  const body = { name: 'body', type: 'rich-text', isBody: true };
+  const templated = (
+    templates: NonNullable<CollectionSchema['templates']>
+  ): CollectionSchema[] => [
+    { name: 'doc', path: 'content/docs', format: 'mdx', templates },
+  ];
+
+  it.each([
+    [
+      'a non-body field with the body name',
+      [
+        { name: 'article', fields: [t.string({ name: 'title' }), body] },
+        { name: 'note', fields: [t.string({ name: 'body' })] },
+      ],
+      /Template "note" of collection "doc" has a field named "body" that is not `isBody`/,
+    ],
+    [
+      'isBody fields with different names across templates',
+      [
+        { name: 'article', fields: [body] },
+        { name: 'note', fields: [{ ...body, name: 'prose' }] },
+      ],
+      /templates of collection "doc" name their `isBody` field differently/,
+    ],
+    [
+      'two isBody fields in one template',
+      [{ name: 'article', fields: [body, { ...body, name: 'prose' }] }],
+      /Template "article" of collection "doc" has more than one `isBody`/,
+    ],
+  ])(
+    'refuses %s in createLocalDataLayer and tinaLocalDataLayerVitePlugin',
+    (_label, templates, message) => {
+      const collections = templated(templates);
+      expect(() => createLocalDataLayer({ rootDir, collections })).toThrow(
+        message
+      );
+      expect(() =>
+        tinaLocalDataLayerVitePlugin({ rootDir, collections })
+      ).toThrow(message);
+    }
+  );
+});
+
 describe('reference scans in a collection with templates', () => {
+  let warn: ReturnType<typeof vi.spyOn>;
+
   beforeEach(async () => {
+    warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await write(
       'content/docs/ref.mdx',
       `---\n_template: article\ntitle: Ref\nauthor: ${ADA}\n---\n`
@@ -172,13 +220,31 @@ describe('reference scans in a collection with templates', () => {
     await write('content/docs/missing.mdx', `---\nauthor: ${ADA}\n---\n`);
   });
 
-  it('lists only documents whose own template has the reference field', async () => {
+  afterEach(() => warn.mockRestore());
+
+  it('lists only documents whose own template has the reference field and warns on uncheckable templates', async () => {
     expect(await layer.referrers('author', ADA)).toEqual([
       { collection: 'doc', path: 'content/docs/ref.mdx', title: 'Ref' },
     ]);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /Cannot check "content\/docs\/unknown\.mdx" for references: template "gone"/
+      )
+    );
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /Cannot check "content\/docs\/missing\.mdx" for references:.*_template/
+      )
+    );
+    expect(warn).not.toHaveBeenCalledWith(
+      expect.stringContaining('content/docs/plain-string.mdx')
+    );
+    expect(warn).not.toHaveBeenCalledWith(
+      expect.stringContaining('content/docs/ref.mdx')
+    );
   });
 
-  it('rewrites only those documents when the target is renamed', async () => {
+  it('rewrites only those documents when the target is renamed and warns on uncheckable templates', async () => {
     await layer.rename('author', ADA, 'content/authors/grace.md', {
       maySave: true,
     });
@@ -190,5 +256,18 @@ describe('reference scans in a collection with templates', () => {
         `author: ${ADA}`
       );
     }
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /Cannot check "content\/docs\/unknown\.mdx" for references: template "gone"/
+      )
+    );
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /Cannot check "content\/docs\/missing\.mdx" for references:.*_template/
+      )
+    );
+    expect(warn).not.toHaveBeenCalledWith(
+      expect.stringContaining('content/docs/plain-string.mdx')
+    );
   });
 });

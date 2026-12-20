@@ -2,6 +2,7 @@ import type { Brand } from './core/brand';
 import { invariant } from './core/invariant';
 import type { Capability, PluginManifest } from './core/plugin';
 import { validateCapabilityGraph } from './core/resolve';
+import { resolveTemplateBodyField } from './core/schema/body-field';
 import { fieldsetsOf, TEMPLATE_KEY } from './core/schema/children';
 import type { CollectionSchema, TemplateSchema } from './core/schema/types';
 import { corePlugins } from './plugins/fields';
@@ -100,9 +101,6 @@ const fieldTypesIn = (fields: FieldTree[]): string[] =>
     ),
   ]);
 
-const bodyNamesOf = (template: TemplateSchema): string[] =>
-  template.fields.filter((field) => field.isBody).map((field) => field.name);
-
 const assertTemplates = (collection: CollectionSchema, templates: unknown) => {
   const { name } = collection;
   invariant(
@@ -134,27 +132,8 @@ const assertTemplates = (collection: CollectionSchema, templates: unknown) => {
       'collection-template-reserved-field',
       `Template "${template.name}" of collection "${name}" has a field named "${TEMPLATE_KEY}". Tina uses that name to store the template.`
     );
-    invariant(
-      bodyNamesOf(template).length <= 1,
-      'collection-template-many-bodies',
-      `Template "${template.name}" of collection "${name}" has more than one \`isBody\` field. A template may have one.`
-    );
   }
-  const bodyNames = new Set(list.flatMap(bodyNamesOf));
-  invariant(
-    bodyNames.size <= 1,
-    'collection-template-body-names',
-    `The templates of collection "${name}" name their \`isBody\` field differently (${[...bodyNames].map((it) => `"${it}"`).join(', ')}). Use one name in every template that has a body.`
-  );
-  const [bodyName] = bodyNames;
-  const clash = list.find((template) =>
-    template.fields.some((field) => !field.isBody && field.name === bodyName)
-  );
-  invariant(
-    !clash,
-    'collection-template-body-name-taken',
-    `Template "${clash?.name}" of collection "${name}" has a field named "${bodyName}" that is not \`isBody\`. The collection's body field uses that name.`
-  );
+  resolveTemplateBodyField(name, list);
 };
 
 const assertCollectionShapes = (schema: TinaSchema) => {
