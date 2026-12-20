@@ -149,7 +149,9 @@ The properties of the descriptor:
   `parse(stored, node, context)` and `serialize(value, node, context)`. Use
   them when the conversion depends on the field's config — the `rich-text`
   field reads `templates` off the node to parse markdown. Ignore them when the
-  conversion is value-only, as `number` does.
+  conversion is value-only, as `number` does. Returning `undefined` from
+  `serialize` omits the document key or scalar list item. Explicit `null`
+  list items keep their positions relative to the remaining items.
 - `isEqual` — An optional custom equality check,
   `isEqual(a, b, node, context) => boolean`. The form calls it instead of
   structural equality when it decides whether a field's value changed

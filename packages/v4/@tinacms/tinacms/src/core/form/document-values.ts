@@ -1,46 +1,59 @@
+import { isRecord } from '../../utils/is-record';
 import type { FieldTransformContext } from '../field/contract';
 import { nestedValuesOf } from '../schema/children';
 import type { FieldSchema, TinaDocument } from '../schema/types';
-import { isRecord } from '../../utils/is-record';
+
+import { visibleObject } from './absent';
+
+type Audience = 'preview' | 'validation';
 
 const valueOf = (
   node: FieldSchema,
   value: unknown,
-  context: FieldTransformContext
+  context: FieldTransformContext,
+  audience: Audience
 ): unknown => {
   const toDocumentValue = context.registry.get(node.type)?.toDocumentValue;
-  if (toDocumentValue) return toDocumentValue(value, node, context);
+  if (audience === 'preview' && toDocumentValue)
+    return toDocumentValue(value, node, context);
   const nested = nestedValuesOf(node, value);
   if (nested.length === 0) return value;
   const mapNested = (item: unknown, fields: FieldSchema[]) =>
-    isRecord(item) ? documentValuesOf(item, fields, context) : item;
+    isRecord(item)
+      ? visibleObject(
+          documentValuesOf(item, fields, context, audience),
+          fields,
+          context.registry
+        )
+      : item;
   if (Array.isArray(value)) {
+    const entries = new Map(nested.map((entry) => [entry.index, entry]));
     return value.map((item, index) => {
-      const entry = nested.find((candidate) => candidate.index === index);
+      const entry = entries.get(index);
       if (!entry) return item;
       return 'fields' in entry
         ? mapNested(item, entry.fields)
-        : valueOf(entry.field, item, context);
+        : valueOf(entry.field, item, context, audience);
     });
   }
   const [entry] = nested;
   return entry && 'fields' in entry ? mapNested(value, entry.fields) : value;
 };
 
-/**
- * The document the form values stand for, at any depth: a field whose form
- * value holds more than the document does (`toDocumentValue`) gives its
- * document value. The preview reads this, never the raw form values.
- */
+// Both consumers omit internal object markers. Validators need the field's
+// editable value, while preview also folds rich-text anchors into the tree.
 export const documentValuesOf = (
   values: TinaDocument,
   fields: readonly FieldSchema[],
-  context: FieldTransformContext
+  context: FieldTransformContext,
+  audience: Audience = 'preview'
 ): TinaDocument => {
   const out: TinaDocument = { ...values };
   for (const node of fields) {
     if (!(node.name in values)) continue;
-    out[node.name] = valueOf(node, values[node.name], context);
+    const value = valueOf(node, values[node.name], context, audience);
+    if (value === undefined) delete out[node.name];
+    else out[node.name] = value;
   }
   return out;
 };

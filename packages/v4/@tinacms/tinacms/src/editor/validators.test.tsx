@@ -1,17 +1,22 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
+import { DocumentForm } from '../admin/document-form';
+import { DocumentErrorPane } from '../admin/error-summary';
 import { defineClientPlugin } from '../client';
 import { asResolvedConfig } from '../config';
+import { toFieldAddress } from '../core/field/address';
 import type { ValidatorFactory } from '../core/field/contract';
 import { definePlugin } from '../core/plugin';
 import type { CollectionSchema } from '../core/schema/types';
 import { t } from '../index';
 import { min } from '../plugins/fields';
+import arrayFieldPlugin from '../plugins/fields/array/array-field.plugin';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import coreValidatorsPlugin from '../plugins/validators/core-validators.plugin';
 import { LabelledFields } from '../test/labelled-fields';
-import { FormProvider, TinaProvider } from './index';
+import { useFieldErrors } from './hooks';
+import { FormProvider, TinaProvider, useFormId, useFormSave } from './index';
 
 const matches: ValidatorFactory =
   (pattern, message = 'Invalid format') =>
@@ -127,5 +132,91 @@ describe('field-level validators in the editor', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Must equal title'
     );
+  });
+});
+
+function SaveProbe() {
+  const save = useFormSave();
+  return (
+    <button type='button' onClick={() => save().catch(() => {})}>
+      probe-save
+    </button>
+  );
+}
+
+function ListErrorsProbe() {
+  const messages = useFieldErrors(toFieldAddress('items'));
+  return <span data-testid='list-errors'>{messages.join('|')}</span>;
+}
+
+describe('a list-level message while its items are edited', () => {
+  const listCollection: CollectionSchema = {
+    name: 'page',
+    label: 'Pages',
+    format: 'mdx',
+    fields: [
+      t.string({ name: 'title', label: 'Title' }),
+      t.array({
+        name: 'items',
+        label: 'Items',
+        validators: [min(2)],
+        fields: [t.string({ name: 'heading', label: 'Heading' })],
+      }),
+    ],
+  };
+
+  const renderListForm = (document: Record<string, unknown>) =>
+    render(
+      <TinaProvider
+        config={asResolvedConfig({
+          plugins: [stringFieldPlugin, arrayFieldPlugin, coreValidatorsPlugin],
+          schema: { collections: [] },
+        })}
+      >
+        <FormProvider
+          collection={listCollection}
+          path='content/pages/list.mdx'
+          document={document}
+        >
+          <DocumentForm />
+          <DocumentErrorPane />
+          <ListErrorsProbe />
+          <SaveProbe />
+        </FormProvider>
+      </TinaProvider>
+    );
+
+  it('keeps the list own message after a keystroke inside a list item', async () => {
+    renderListForm({ title: 'T', items: [{ heading: 'Only' }] });
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'probe-save' })
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('list-errors').textContent).toMatch(
+        /must be at least 2 items/
+      )
+    );
+    expect(
+      (await screen.findAllByText(/must be at least 2 items/)).length
+    ).toBeGreaterThan(0);
+    const card = screen
+      .getAllByRole('button', { expanded: false })
+      .find(
+        (button) =>
+          !/^(Actions for|Move|Add)/.test(
+            button.getAttribute('aria-label') ?? button.textContent ?? ''
+          )
+      );
+    if (card) await userEvent.click(card);
+    await userEvent.type(screen.getByRole('textbox', { name: 'Heading' }), '!');
+    // The list address never joins the re-trigger, so nothing re-validates
+    // the keystroke away from the message.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(screen.getByTestId('list-errors').textContent).toMatch(
+      /must be at least 2 items/
+    );
+    expect(
+      screen.getAllByText(/must be at least 2 items/).length
+    ).toBeGreaterThan(0);
   });
 });

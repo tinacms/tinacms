@@ -5,7 +5,7 @@ import type { FormId } from './form-store';
 
 const DRAFT_KEY_PREFIX = 'tina-drafts:';
 const USER_DRAFT_KEY_PREFIX = 'tina-drafts@';
-const DRAFT_VERSION = 2;
+const DRAFT_VERSION = 3;
 
 // `undefined` scopes drafts to a project with no auth plugin; `null` marks a
 // signed-out or loading session under an auth plugin, where drafts stay off.
@@ -69,7 +69,9 @@ const asDraft = (entry: unknown): StoredDraft | undefined => {
 };
 
 // Storage is untrusted: an entry from another version or in an unknown shape is
-// treated as no draft.
+// treated as no draft. Version 3 carries the absent-object sentinel, so a
+// version-2 draft is discarded on purpose, not migrated (ADR-026: the stored
+// shape changed, a stale draft must never write sentinel-less values back).
 const readJson = (key: string): Record<string, unknown> | undefined => {
   const raw = storage()?.getItem(key);
   if (raw == null) return undefined;

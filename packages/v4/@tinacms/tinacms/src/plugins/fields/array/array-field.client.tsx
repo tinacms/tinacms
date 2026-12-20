@@ -1,16 +1,16 @@
 import { defineClientPlugin } from '../../../client';
 import { digestObject, ingestObject } from '../../../core/form/ingest';
-import { TEMPLATE_KEY, nestedValuesOf } from '../../../core/schema/children';
-import { isRecord } from '../../../utils/is-record';
+import { nestedValuesOf, TEMPLATE_KEY } from '../../../core/schema/children';
 import type { FieldSchema, TinaDocument } from '../../../core/schema/types';
 import { joinAddress, validateFieldTree } from '../../../core/validation';
+import { isRecord } from '../../../utils/is-record';
 import {
-  type ObjectArrayFieldSchema,
   arraySchema,
   asArrayFieldSchema,
   isItem,
   isScalarArray,
   itemFieldsOf,
+  type ObjectArrayFieldSchema,
 } from './array-field.schema';
 import { ArrayDrillIn, ArrayField } from './array-field.ui';
 
@@ -78,10 +78,12 @@ export default defineClientPlugin({
       if (!Array.isArray(value)) return value;
       if (isScalarArray(field)) {
         const serialize = context.registry.get(field.of.type)?.serialize;
-        return value.map((item) => {
-          if (item == null) return null;
-          return serialize ? serialize(item, field.of, context) : item;
-        });
+        return value
+          .map((item) => {
+            if (item == null) return null;
+            return serialize ? serialize(item, field.of, context) : item;
+          })
+          .filter((item) => item !== undefined);
       }
       return convertItems(field, value, (item, fields) =>
         digestObject(item, fields, context)

@@ -6,17 +6,17 @@ import { asResolvedConfig, defineConfig } from '../config';
 import type { BranchInfo } from '../core/branch/contract';
 import { currentBranchOf } from '../core/branch/contract';
 import type { DocumentEntry, DocumentSummary } from '../core/content/contract';
-import { type PluginManifest, definePlugin } from '../core/plugin';
+import { definePlugin, type PluginManifest } from '../core/plugin';
 import type { CollectionSchema, TinaDocument } from '../core/schema/types';
 import type { AdminScreenProps } from '../core/screen/contract';
 import { draftKey } from '../form/drafts';
 import { toFormId } from '../form/form-store';
-import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import { corePlugins } from '../plugins/fields';
+import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import homePlugin from '../plugins/home/home.plugin';
+import { connectionOf } from '../test/connection';
 import { guardConsole } from '../test/console-guard';
 import { TinaAdmin } from './admin';
-import { connectionOf } from '../test/connection';
 
 type Mode = 'local' | 'branches' | 'none';
 
@@ -184,7 +184,7 @@ const keepDraft = (path: string) =>
   localStorage.setItem(
     draftKey(toFormId(path)),
     JSON.stringify({
-      version: 2,
+      version: 3,
       values: { title: 'Kept' },
       baseline: { title: path },
     })
@@ -1176,7 +1176,7 @@ describe('Branch panel', () => {
     localStorage.setItem(
       draftKey(toFormId(path), undefined, branch),
       JSON.stringify({
-        version: 2,
+        version: 3,
         values: { title: 'Kept' },
         baseline: { title: path },
       })
@@ -1551,7 +1551,7 @@ describe('Branch panel', () => {
         'feature/news'
       ),
       JSON.stringify({
-        version: 2,
+        version: 3,
         values: { title: 'Kept' },
         baseline: { title: 'content/posts/breaking.mdx' },
       })

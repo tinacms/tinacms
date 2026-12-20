@@ -1,5 +1,3 @@
-import { ImageIcon } from 'lucide-react';
-import { use, useEffect } from 'react';
 import { QueryClient } from '@tanstack/react-query';
 import {
   act,
@@ -9,8 +7,9 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
-import { returnToTree } from '../test/collection-tree';
 import userEvent from '@testing-library/user-event';
+import { ImageIcon } from 'lucide-react';
+import { use, useEffect } from 'react';
 import {
   afterEach,
   beforeEach,
@@ -21,12 +20,12 @@ import {
   vi,
 } from 'vitest';
 import { asResolvedConfig } from '../config';
+import { AuthError, toUserId } from '../core/auth/contract';
 import type {
   BranchInfo,
   BranchSlice,
   BranchSource,
 } from '../core/branch/contract';
-import { AuthError, toUserId } from '../core/auth/contract';
 import { BranchCreateError, currentBranchOf } from '../core/branch/contract';
 import {
   ContentError,
@@ -35,23 +34,24 @@ import {
 } from '../core/content/contract';
 import { toFieldAddress } from '../core/field/address';
 import { definePlugin } from '../core/plugin';
+import type { TinaDocument } from '../core/schema/types';
 import { CONTENT_STALE_TIME } from '../editor/content-queries';
 import { TinaRuntimeContext } from '../editor/context';
-import { draftKey, readDraft, readWaitingDrafts } from '../form/drafts';
-import { resetToastClocks } from './document-form';
-import { readAnyFormDirty, toFormId, useFormStore } from '../form/form-store';
 import {
   forgetKeptAfterSave,
   forgetKeptAfterSaves,
   hasKeptAfterSave,
 } from '../editor/save-pipeline';
-import type { TinaDocument } from '../core/schema/types';
+import { draftKey, readDraft, readWaitingDrafts } from '../form/drafts';
+import { readAnyFormDirty, toFormId, useFormStore } from '../form/form-store';
 import { required } from '../plugins/fields';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import homePlugin from '../plugins/home/home.plugin';
 import coreValidatorsPlugin from '../plugins/validators/core-validators.plugin';
-import { TinaAdmin } from './admin';
+import { returnToTree } from '../test/collection-tree';
 import { connectionOf } from '../test/connection';
+import { TinaAdmin } from './admin';
+import { resetToastClocks } from './document-form';
 
 type Mode = 'branches' | 'local' | 'none';
 
@@ -4283,7 +4283,7 @@ describe('branch switcher rows and creating a branch', () => {
     localStorage.setItem(
       draftKey(toFormId('content/posts/hello.mdx'), undefined, 'other'),
       JSON.stringify({
-        version: 2,
+        version: 3,
         values: { title: 'Kept' },
         baseline: { title: 'Hello' },
       })
@@ -4291,7 +4291,7 @@ describe('branch switcher rows and creating a branch', () => {
     localStorage.setItem(
       draftKey(toFormId('content/posts/breaking.mdx'), undefined, 'other'),
       JSON.stringify({
-        version: 2,
+        version: 3,
         values: { title: 'Kept' },
         baseline: { title: 'Breaking' },
       })
@@ -4495,7 +4495,7 @@ describe('branch switcher rows and creating a branch', () => {
     localStorage.setItem(
       draftKey(toFormId('content/posts/hello.mdx'), undefined, 'other'),
       JSON.stringify({
-        version: 2,
+        version: 3,
         values: { title: 'Kept' },
         baseline: { title: 'Hello' },
       })

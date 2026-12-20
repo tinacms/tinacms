@@ -2,26 +2,25 @@ import { QueryClient } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { asResolvedConfig } from '../../config';
+import type { ContentProvider } from '../../core/content/contract';
 import { resolveFieldPlugins } from '../../core/field/registry';
 import { digestDocument, ingestDocument } from '../../core/form/ingest';
-import type { ContentProvider } from '../../core/content/contract';
 import type { MediaProvider } from '../../core/media/contract';
-import { type PluginManifest, definePlugin } from '../../core/plugin';
+import { definePlugin, type PluginManifest } from '../../core/plugin';
 import type {
   CollectionSchema,
   FieldSchema,
   TinaDocument,
 } from '../../core/schema/types';
 import { FormProvider, TinaProvider } from '../../editor';
+import { connectionOf } from '../../test/connection';
 import { LabelledFields } from '../../test/labelled-fields';
 import { corePlugins, t } from '.';
-import { numberSchema } from './number/number-field.schema';
 import arrayFieldPlugin from './array/array-field.plugin';
+import { numberSchema } from './number/number-field.schema';
 import objectFieldPlugin from './object/object-field.plugin';
 import richTextFieldPlugin from './rich-text/rich-text-field.plugin';
 import stringFieldPlugin from './string/string-field.plugin';
-import { connectionOf } from '../../test/connection';
-import { isRecord } from '../../utils/is-record';
 
 const stubPlugin = (
   capability: 'content' | 'media',
@@ -285,7 +284,6 @@ describe('Ingest then digest of an untouched document', () => {
   ];
 
   const expectedOf = ({ type, value }: (typeof CASES)[number]) => {
-    if (type === 'object' && isRecord(value)) return { name: '', ...value };
     // The markdown codec ends a source with a line feed.
     if (type === 'rich-text' && typeof value === 'string') return `${value}\n`;
     return value;
