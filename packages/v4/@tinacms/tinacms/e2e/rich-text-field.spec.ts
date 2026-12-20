@@ -771,6 +771,109 @@ test.describe('the table fills the field and keeps Add a column outside its scro
   });
 });
 
+test.describe('a new line in a table cell', () => {
+  test.describe.configure({ mode: 'serial' });
+
+  const SECOND_POST = path.join(CONTENT_DIR, 'second-post.mdx');
+  const CASES: {
+    name: string;
+    cell: string;
+    caret: string;
+    shortcut?: string;
+    lead?: string;
+    typed: string;
+    saved: string;
+  }[] = [
+    {
+      name: 'plain text',
+      cell: 'test 1',
+      caret: '[data-slate-string]',
+      typed: '(incl. GST)',
+      saved: '| test 1&#xA;(incl. GST) |',
+    },
+    {
+      name: 'inline code before bold',
+      cell: 'test 1 `Price`**bold**',
+      caret: 'code [data-slate-string]',
+      typed: '(incl. GST)',
+      saved: '| test 1 `Price`&#xA;(incl. GST)**bold** |',
+    },
+    {
+      name: 'turning code on',
+      cell: 'test 1',
+      caret: '[data-slate-string]',
+      shortcut: 'ControlOrMeta+e',
+      typed: '(incl. GST)',
+      saved: '| test 1&#xA;(incl. GST) |',
+    },
+    {
+      name: 'bold text',
+      cell: 'test 1 **Price**',
+      caret: 'strong [data-slate-string]',
+      typed: '',
+      saved: '| test 1 **Price**&#xA; |',
+    },
+    {
+      name: 'an open backtick that the next line closes',
+      cell: 'test 1',
+      caret: '[data-slate-string]',
+      lead: ' `npm i',
+      typed: 'npm t`',
+      saved: '| test 1 `npm i`&#xA;`npm t` |',
+    },
+  ];
+
+  for (const key of ['Enter', 'Shift+Enter']) {
+    for (const {
+      name,
+      cell,
+      caret,
+      shortcut,
+      lead = '',
+      typed,
+      saved,
+    } of CASES) {
+      test(`${key} after ${name}, then save and reload, keeps every typed character`, async ({
+        page,
+      }) => {
+        const original = snapshot.get(SECOND_POST) ?? '';
+        await fs.writeFile(
+          SECOND_POST,
+          original.replace('| test 1 |', `| ${cell} |`)
+        );
+        await openDocument(page, 'second-post.mdx');
+        const text = body(page)
+          .locator('td', { hasText: 'test 1' })
+          .locator(caret)
+          .first();
+        await text.scrollIntoViewIfNeeded();
+        const box = await text.boundingBox();
+        if (!box) throw new Error('not drawn');
+        await page.mouse.click(box.x + box.width - 1, box.y + box.height / 2);
+        // Slate reads a clicked caret on a 100ms throttle.
+        await page.waitForTimeout(200);
+        await page.keyboard.press('ArrowLeft');
+        await page.keyboard.press('ArrowRight');
+        if (shortcut) await page.keyboard.press(shortcut);
+        await page.keyboard.type(lead);
+        await page.keyboard.press(key);
+        await expect(text).toBeInViewport();
+        await page.keyboard.type(typed);
+        await saveButton(page).click();
+        await expect(status(page)).toHaveText('Saved');
+
+        await page.reload();
+        await expect(
+          body(page).locator('td', { hasText: 'test 1' })
+        ).toContainText(typed.replace('`', ''));
+        await expect(fs.readFile(SECOND_POST, 'utf8')).resolves.toContain(
+          saved
+        );
+      });
+    }
+  }
+});
+
 test('the Link tool shows its tooltip with the Ctrl K keycap, like the other in-line tools', async ({
   page,
 }) => {
