@@ -1,5 +1,15 @@
 # tina-graphql
 
+## 4.1.2
+
+### Patch Changes
+
+- [#8170](https://github.com/tinacms/tinacms/pull/8170) [`922845a`](https://github.com/tinacms/tinacms/commit/922845aeaea4d2318ee893736107816863f22ff5) Thanks [@kulesy](https://github.com/kulesy)! - Bump `isomorphic-git` to ^1.38.8 in `@tinacms/graphql` and `minimatch` to ^11.0.10 in `@tinacms/cli`.
+
+- Updated dependencies []:
+  - @tinacms/mdx@2.4.2
+  - @tinacms/schema-tools@2.11.0
+
 ## 4.1.1
 
 ### Patch Changes

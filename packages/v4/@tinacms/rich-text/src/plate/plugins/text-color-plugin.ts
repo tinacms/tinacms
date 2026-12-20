@@ -8,3 +8,6 @@ export const TextColorPlugin = createPlatePlugin({
   key: 'textColor',
   node: { isLeaf: true },
 });
+
+/** Leaf props cleared when Enter starts a new line from a coloured run. */
+export const COLOR_MARK_KEYS = ['highlight', 'highlightColor', 'textColor'];

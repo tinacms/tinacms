@@ -73,6 +73,10 @@ type FieldWrapperProps = Omit<ComponentProps<'div'>, 'children'> & {
   errors?: string[];
   /** Messages that need a look but never block saving. */
   warnings?: string[];
+  /** A warning the control points at with `aria-describedby`, shown after `warnings`. */
+  note?: string;
+  /** The `id` of the note. */
+  noteId?: string;
   /** Fades the whole field. Turn the control off too. */
   disabled?: boolean;
   /** The preview is pointing at this field. Renders `data-active` for views to style; the control draws its own look. */
@@ -93,6 +97,8 @@ function FieldWrapper({
   helpId,
   errors = [],
   warnings = [],
+  note,
+  noteId,
   disabled = false,
   active = false,
   className,
@@ -132,6 +138,11 @@ function FieldWrapper({
           {text}
         </FieldMessage>
       ))}
+      {note ? (
+        <FieldMessage id={noteId} tone='warning'>
+          {note}
+        </FieldMessage>
+      ) : null}
     </div>
   );
 }

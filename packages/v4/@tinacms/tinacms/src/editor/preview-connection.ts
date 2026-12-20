@@ -4,10 +4,12 @@ import { get } from 'react-hook-form';
 import type { DocumentEntry } from '../core/content/contract';
 import { type FieldAddress, toFieldAddress } from '../core/field/address';
 import {
-  collectReferences,
   type ReferenceTarget,
+  collectReferences,
   resolveReferences,
 } from '../core/form/references';
+import type { FieldRegistry } from '../core/field/registry';
+import { documentValuesOf } from '../core/form/document-values';
 import { invariant } from '../core/invariant';
 import type { CollectionSchema, TinaDocument } from '../core/schema/types';
 import {
@@ -19,10 +21,10 @@ import {
   useFormStore,
 } from '../form/form-store';
 import {
+  type Mark,
   isActivateMessage,
   isDocumentsMessage,
   isReadyMessage,
-  type Mark,
   outlineMessage,
   valuesMessage,
 } from '../preview/protocol';
@@ -31,23 +33,27 @@ import {
   contentKeys,
   useCurrentBranch,
 } from './content-queries';
-import { fieldsAlong } from './form-view-state';
-import { useOptionalContentSlice, useSchemaCollections } from './hooks';
 import {
   CARD_SELECTOR,
-  cardAddressOf,
   FORM_ROOT_SELECTOR,
+  cardAddressOf,
   formIdOf,
   listOf,
 } from './outline-markup';
+import { fieldsAlong } from './form-view-state';
 import {
-  collectionOfPath,
+  useFieldRegistry,
+  useOptionalContentSlice,
+  useSchemaCollections,
+} from './hooks';
+import {
   type DocumentRef,
+  type ReferenceStep,
+  collectionOfPath,
   decidePlacement,
   findCrossing,
-  type ReferenceStep,
 } from './preview-activate';
-import { createFollower, type Follower } from './preview-follow';
+import { type Follower, createFollower } from './preview-follow';
 
 export type { DocumentRef, ReferenceStep } from './preview-activate';
 
@@ -78,6 +84,7 @@ interface Persistent {
   follower: Follower;
   warned: Set<string>;
   click: number;
+  follow: number;
   lastOutline: string | null;
   frame: number | null;
   /** A `focusout` happened, so the next frame checks whether focus left the form. */
@@ -94,14 +101,13 @@ type Deps = {
   iframeRef: RefObject<HTMLIFrameElement | null>;
   targetOrigin: string;
   collections: CollectionSchema[];
+  registry: FieldRegistry;
   content: ReturnType<typeof useOptionalContentSlice>;
   queryClient: QueryClient;
   branch: string | undefined;
   options: PreviewConnectionOptions;
   persistent: Persistent;
 };
-
-const documentOf = (values: FormValues): TinaDocument => toDocument(values);
 
 function originOf(url: string): string | undefined {
   try {
@@ -116,6 +122,7 @@ function createHandlers(deps: Deps) {
     iframeRef,
     targetOrigin,
     collections,
+    registry,
     content,
     queryClient,
     branch,
@@ -151,6 +158,19 @@ function createHandlers(deps: Deps) {
     console.warn(message);
   };
 
+  // The form holds rich-text anchor data beside the tree; the page reads the document.
+  const documentOf = (
+    values: FormValues,
+    collection: CollectionSchema | undefined,
+    path: string
+  ): TinaDocument =>
+    collection
+      ? documentValuesOf(toDocument(values), collection.fields, {
+          registry,
+          documentPath: path,
+        })
+      : toDocument(values);
+
   const cachedDocument = ({ collection, path }: ReferenceTarget) =>
     queryClient.getQueryData<DocumentEntry | null>(
       contentKeys.document(collection, path, branch)
@@ -159,34 +179,35 @@ function createHandlers(deps: Deps) {
   // A referenced document's live form wins over its saved copy.
   const resolveReference = (reference: ReferenceTarget) => {
     const live = forms()[toFormId(reference.path)];
-    if (!live) return cachedDocument(reference);
-    const collection = collections.find((c) => c.name === reference.collection);
-    const liveDoc = documentOf(live.values);
-    return collection
-      ? resolveReferences(
-          liveDoc,
-          collection.fields,
-          collections,
-          () => undefined
+    return live
+      ? documentOf(
+          live.values,
+          collections.find((each) => each.name === reference.collection),
+          reference.path
         )
-      : liveDoc;
+      : cachedDocument(reference);
   };
 
   const resolved = (
     collection: CollectionSchema,
-    values: FormValues
+    values: FormValues,
+    path: string
   ): TinaDocument =>
     resolveReferences(
-      documentOf(values),
+      documentOf(values, collection, path),
       collection.fields,
       collections,
       resolveReference
     );
 
-  const warmReferences = (collection: CollectionSchema, values: FormValues) => {
+  const warmReferences = (
+    collection: CollectionSchema,
+    values: FormValues,
+    path: string
+  ) => {
     if (!content) return;
     for (const reference of collectReferences(
-      documentOf(values),
+      documentOf(values, collection, path),
       collection.fields,
       collections
     )) {
@@ -223,8 +244,8 @@ function createHandlers(deps: Deps) {
     const collection = collectionFor(path);
     const scope = forms()[toFormId(path)];
     if (!(collection && scope)) return;
-    post(valuesMessage(resolved(collection, scope.values), documentName));
-    warmReferences(collection, scope.values);
+    post(valuesMessage(resolved(collection, scope.values, path), documentName));
+    warmReferences(collection, scope.values, path);
   };
 
   // The document an older page, which declares nothing, is fed.
@@ -246,7 +267,7 @@ function createHandlers(deps: Deps) {
       const values = forms()[toFormId(path)]?.values;
       if (!(collection && values)) continue;
       for (const reference of collectReferences(
-        documentOf(values),
+        documentOf(values, collection, path),
         collection.fields,
         collections
       )) {
@@ -309,8 +330,11 @@ function createHandlers(deps: Deps) {
     const values = forms()[toFormId(path)]?.values;
     const label =
       collection && values
-        ? fieldsAlong(entry.address, collection.fields, (address) =>
-            get(values, address)
+        ? fieldsAlong(
+            entry.address,
+            collection.fields,
+            (address) => get(values, address),
+            registry
           ).at(-1)?.label
         : undefined;
     return {
@@ -472,11 +496,14 @@ function createHandlers(deps: Deps) {
   };
 
   const followOpen = async (path: string) => {
+    const token = ++persistent.follow;
+    const click = persistent.click;
     if (open?.path === path && !step) return;
     const ref = refOf(path);
     if (!ref) return;
     const ready = ensureDocument(ref);
     if (ready !== true && !(await ready)) return;
+    if (token !== persistent.follow || click !== persistent.click) return;
     options.onOpen?.(ref, null);
   };
 
@@ -559,6 +586,7 @@ function createHandlers(deps: Deps) {
         } else if (data.url !== undefined) {
           follower().clear(data.url);
         }
+        if (follower().main() === null) persistent.follow += 1;
         publishAll();
         sendOutline(true);
       } else if (isActivateMessage(data)) {
@@ -628,6 +656,7 @@ export function usePreviewConnection(
     "targetOrigin must name the preview's origin — never '*'."
   );
   const collections = useSchemaCollections();
+  const registry = useFieldRegistry();
   const content = useOptionalContentSlice();
   const queryClient = useQueryClient();
   const branch = useCurrentBranch();
@@ -641,6 +670,7 @@ export function usePreviewConnection(
     }),
     warned: new Set(),
     click: 0,
+    follow: 0,
     lastOutline: null,
     frame: null,
     heard: false,
@@ -655,6 +685,7 @@ export function usePreviewConnection(
     iframeRef,
     targetOrigin,
     collections,
+    registry,
     content,
     queryClient,
     branch,
@@ -688,6 +719,7 @@ export function usePreviewConnection(
   const showing = options.showsPreview ?? true;
   useLayoutEffect(() => {
     persistent.follower.setShowing(showing);
+    if (!showing) persistent.follow += 1;
   }, [persistent, showing]);
 
   const openPath = options.open?.path;

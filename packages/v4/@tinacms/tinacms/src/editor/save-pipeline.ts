@@ -1,40 +1,36 @@
+import { ContentError } from '../core/content/contract';
 import type { FieldAddress } from '../core/field/address';
 import { toFieldAddress } from '../core/field/address';
 import type { ValidatorRegistry } from '../core/field/contract';
 import type { FieldRegistry } from '../core/field/registry';
 import {
-  normalizeSubmittedForAdoption,
+  captureListItems,
   withoutStoredSentinels,
   writesBetween,
 } from '../core/form/absent';
-import { runAfterSaveHooks, runBeforeSave } from '../core/form/hooks';
 import type { FormHooks } from '../core/form/hooks';
+import { runAfterSaveHooks, runBeforeSave } from '../core/form/hooks';
 import { digestDocument, ingestDocument } from '../core/form/ingest';
-import { ContentError } from '../core/content/contract';
-import type {
-  CollectionSchema,
-  FieldSchema,
-  TinaDocument,
-} from '../core/schema/types';
+import type { CollectionSchema, TinaDocument } from '../core/schema/types';
 import {
   type FieldErrors,
   type FormId,
   type FormValues,
+  formStatus,
+  isStaleTicket,
   type SavePhase,
   type ScopeTicket,
-  isStaleTicket,
   takeScopeTicket,
   toDocument,
-  formStatus,
   toFormValues,
   useFormStore,
   valuesEqual,
 } from '../form/form-store';
-import type { SaveHandler, SavedDocument } from './context';
-import type { FormViewStore } from './form-view-state';
+import type { SavedDocument, SaveHandler } from './context';
 import { type FormBindings } from './form-bindings';
-import { forgetServerErrors, holdServerErrors } from './server-errors';
+import type { FormViewStore } from './form-view-state';
 import { validateDocument } from './resolver';
+import { forgetServerErrors, holdServerErrors } from './server-errors';
 
 // Save refused because the document has validation errors. The form stays
 // dirty and every field keeps its messages (ADR-018 §2).
@@ -85,9 +81,9 @@ const adoptSavedValues = (
   formId: FormId,
   submitted: FormValues,
   mirrored: FormValues,
+  positions: ReturnType<typeof captureListItems>,
+  live: TinaDocument | undefined,
   saved: FormValues,
-  fields: FieldSchema[],
-  registry: FieldRegistry,
   setValue: (address: FieldAddress, value: unknown) => void
 ): (Adopted & { rewritten: boolean }) | null => {
   const store = useFormStore.getState();
@@ -101,7 +97,7 @@ const adoptSavedValues = (
           !open.equal(address, open.values[address], mirrored[address])
       )
   );
-  const fieldByName = new Map(fields.map((field) => [field.name, field]));
+
   const stored: FormValues = {};
   // An object the save stored is no longer absent. Only the changed paths are
   // written: a whole-list write re-keys its items and closes every open card.
@@ -118,7 +114,12 @@ const adoptSavedValues = (
   for (const address of Object.keys(saved).map(toFieldAddress)) {
     if (typed.has(address)) {
       const current = open.values[address];
-      const kept = withoutStoredSentinels(current, saved[address]);
+      const kept = withoutStoredSentinels(
+        current,
+        saved[address],
+        positions,
+        live?.[address]
+      );
       if (kept !== current) {
         writePaths(address, current, kept);
         stored[address] = kept;
@@ -126,11 +127,10 @@ const adoptSavedValues = (
       continue;
     }
     store.setFieldValue(formId, address, saved[address]);
-    const sent = normalizeSubmittedForAdoption(
+    const sent = withoutStoredSentinels(
       submitted[address],
       saved[address],
-      fieldByName.get(address),
-      registry
+      'submitted'
     );
     if (!open.equal(address, sent, saved[address])) {
       setValue(address, saved[address]);
@@ -226,7 +226,8 @@ export const currentToastScope = (): ToastScope => {
  */
 export function retryAfterSave(
   formId: FormId,
-  shownUnder: ToastScope
+  shownUnder: ToastScope,
+  toNewBranch = false
 ): Promise<void> | undefined {
   const now = currentToastScope();
   if (now.user !== shownUnder.user || now.branch !== shownUnder.branch) {
@@ -253,7 +254,7 @@ export function retryAfterSave(
       if (superseded()) throw new StaleSaveError();
       keptAfterSave.delete(key);
     },
-    false,
+    toNewBranch,
     {
       saved: () => settleRetry(formId, found),
       // A newer save that failed before its write keeps its words.
@@ -533,6 +534,7 @@ export function saveDocument(
       const values = current
         ? current.getValues()
         : toDocument(open?.values ?? {});
+      const positions = captureListItems(values);
       const submitted = structuredClone(toFormValues(values));
       const mirrored = structuredClone(open?.values ?? submitted);
       const sent = structuredClone(values);
@@ -561,19 +563,23 @@ export function saveDocument(
           formId,
           submitted,
           mirrored,
+          positions,
+          bindings()?.getValues(),
           toFormValues(
             ingestDocument(savedDocument, collection.fields, context)
           ),
-          collection.fields,
-          registry,
+
           (address, value) => bindings()?.setValue(address, value)
         );
       if (adopted) report(adopted);
       if (adopted?.rewritten) bindings()?.reseedFields();
       useFormStore.getState().clearFailedResult(formId);
-      afterWrite?.();
-      // The save's own branch switch does not make it stale.
-      ticket.branch = useFormStore.getState().branchEpoch;
+      try {
+        afterWrite?.();
+      } finally {
+        // The save's own branch switch does not make it stale, nor a throw after it.
+        ticket.branch = useFormStore.getState().branchEpoch;
+      }
       // A write that landed replaces the step kept for this branch. A save that
       // stopped before its write leaves it.
       keptAfterSave.delete(keptHere(formId));

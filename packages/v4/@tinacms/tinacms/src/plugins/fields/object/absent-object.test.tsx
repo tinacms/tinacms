@@ -10,7 +10,6 @@ import { resolveFieldPlugins } from '../../../core/field/registry';
 import {
   ABSENT_OBJECT_KEY,
   isAbsentObject,
-  normalizeSubmittedForAdoption,
   withoutStoredSentinels,
   writesBetween,
 } from '../../../core/form/absent';
@@ -902,6 +901,80 @@ describe('AC7 & AC8: live edit, save adoption, and dirty tracking', () => {
 });
 
 describe('AC9 & AC10: required object validation and list item error isolation', () => {
+  it('returns to clean when a missing string is typed and cleared in either item', async () => {
+    renderForm(itemsCollection(), twoItems);
+    await openItems();
+    for (const description of screen.getAllByLabelText(/^SEO description\b/)) {
+      await userEvent.type(description, 'x');
+      expect(statusOf()).toBe('dirty');
+      await userEvent.clear(description);
+      expect(statusOf()).toBe('clean');
+    }
+  });
+
+  it('exposes only visible objects to validators and omits cleared defaults', async () => {
+    const registry = await resolveFieldPlugins(corePlugins);
+    const fields = [
+      t.string({ name: 'title' }),
+      t.boolean({ name: 'flag' }),
+      t.richText({ name: 'body' }),
+    ];
+    const collection: CollectionSchema = {
+      ...itemsCollection(),
+      fields: [
+        t.object({ name: 'seo', fields, validators: [{ name: 'inspect' }] }),
+        t.object({ name: 'present', fields }),
+      ],
+    };
+    const values = ingestDocument(
+      { present: { title: 'Keep' } },
+      collection.fields,
+      { registry }
+    );
+    const cleared = {
+      title: '',
+      flag: false,
+      body: registry.get('rich-text')?.defaultValue,
+    };
+    const edited = {
+      seo: { ...(values.seo as TinaDocument), ...cleared },
+      present: {
+        ...(values.present as TinaDocument),
+        ...cleared,
+        title: 'Keep',
+      },
+    };
+    expect(digestDocument(edited, collection.fields, { registry })).toEqual({
+      present: { title: 'Keep' },
+    });
+    const inspect = vi.fn(() => null);
+    validateDocument(
+      collection,
+      registry,
+      new Map([['inspect', () => inspect]]),
+      edited
+    );
+    expect(inspect).toHaveBeenCalledWith(
+      undefined,
+      expect.objectContaining({
+        values: { present: { title: 'Keep' } },
+        siblings: { present: { title: 'Keep' } },
+      })
+    );
+  });
+
+  it('omits undefined scalar results and retains explicit nulls', async () => {
+    const registry = await resolveFieldPlugins(corePlugins);
+    registry.set('custom', {
+      Component: () => null,
+      serialize: (value) => (value === 'omit' ? undefined : value),
+    });
+    const tags = t.array({ name: 'tags', of: { name: 'tag', type: 'custom' } });
+    expect(
+      digestDocument({ tags: ['a', 'omit', null, 'b'] }, [tags], { registry })
+    ).toEqual({ tags: ['a', null, 'b'] });
+  });
+
   it('fails required on absent objects (top-level, nested, list) and passes once a subfield is set', async () => {
     const collection: CollectionSchema = {
       name: 'page',
@@ -1496,6 +1569,7 @@ describe('AC16: post-save drill-in stability and in-flight edit dirty tracking',
       // The file stated only `title`, so the unstated subfields hold `null`
       // (AC3: the save adds no keys the file never stated).
       expect(form?.values[toFieldAddress('seo')]).toEqual({
+        [ABSENT_OBJECT_KEY]: ['description', 'noIndex'],
         title: 'Hello',
         description: null,
         noIndex: null,
@@ -1504,31 +1578,8 @@ describe('AC16: post-save drill-in stability and in-flight edit dirty tracking',
     });
   });
 
-  it('handles custom plugins with defaultValue and detects server-created objects from untouched-absent', async () => {
-    const customPlugin = definePlugin({
-      name: 'test:field:customDefault',
-      provides: ['field'],
-      field: { type: 'customDefault', contractVersion: 1 },
-      client: async () => ({
-        default: {
-          field: {
-            Component: () => null,
-            defaultValue: 'fallback',
-          },
-        },
-      }),
-    });
-    const registry = await resolveFieldPlugins([...corePlugins, customPlugin]);
-    const seoField = t.object({
-      name: 'seo',
-      label: 'SEO',
-      fields: [
-        t.string({ name: 'title', label: 'Title' }),
-        { type: 'customDefault', name: 'badge', label: 'Badge' },
-      ],
-    });
-
-    // Edited-absent object: untouched customDefault null -> 'fallback' normalizes away
+  it('keeps server-supplied values distinct from bookkeeping changes', () => {
+    // A server-supplied default is a rewrite too.
     const submittedEdited = {
       [ABSENT_OBJECT_KEY]: true,
       title: 'Hi',
@@ -1536,23 +1587,13 @@ describe('AC16: post-save drill-in stability and in-flight edit dirty tracking',
     };
     const savedDefault = { title: 'Hi', badge: 'fallback' };
     expect(
-      normalizeSubmittedForAdoption(
-        submittedEdited,
-        savedDefault,
-        seoField,
-        registry
-      )
-    ).toEqual(savedDefault);
+      withoutStoredSentinels(submittedEdited, savedDefault, 'submitted')
+    ).toEqual({ title: 'Hi', badge: null });
 
     // Server setting a non-default customDefault value stays a genuine change
     const savedCustom = { title: 'Hi', badge: 'server-badge' };
     expect(
-      normalizeSubmittedForAdoption(
-        submittedEdited,
-        savedCustom,
-        seoField,
-        registry
-      )
+      withoutStoredSentinels(submittedEdited, savedCustom, 'submitted')
     ).toEqual({ title: 'Hi', badge: null });
 
     // Untouched-absent object populated by server ({}) stays a genuine change
@@ -1562,11 +1603,10 @@ describe('AC16: post-save drill-in stability and in-flight edit dirty tracking',
       badge: null,
     };
     expect(
-      normalizeSubmittedForAdoption(
+      withoutStoredSentinels(
         submittedUntouched,
         { title: '', badge: 'fallback' },
-        seoField,
-        registry
+        'submitted'
       )
     ).toBe(submittedUntouched);
   });
@@ -1622,6 +1662,9 @@ describe('AC17: array subfield inside an initially absent object', () => {
       await screen.findByRole('button', { name: 'Open Rows' })
     );
 
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(savedDocs).toEqual([{ items: [{}] }]));
+    savedDocs.length = 0;
     expect(screen.queryByText('Stale Row')).toBeNull();
     expect(screen.queryByLabelText(/^Row Label\b/)).toBeNull();
 
@@ -1996,7 +2039,11 @@ describe('Round 3: render, stated objects, required recovery, and reorder safety
       }),
     ];
     const ingested = ingestDocument({ seo: {} }, fields, { registry });
-    expect(ingested.seo).toEqual({ title: null, featured: null });
+    expect(ingested.seo).toEqual({
+      [ABSENT_OBJECT_KEY]: ['title', 'featured'],
+      title: null,
+      featured: null,
+    });
     expect(digestDocument(ingested, fields, { registry })).toEqual({
       seo: {},
     });
@@ -2068,6 +2115,32 @@ describe('Round 3: render, stated objects, required recovery, and reorder safety
       title: 'Required objects',
       items: [{ heading: 'Missing', seo: { title: 'Now present' } }],
     });
+  });
+
+  it('keeps a newly saved object when its item moves and its title is cleared during save', async () => {
+    const saved: TinaDocument[] = [];
+    let finish!: () => void;
+    renderForm(itemsCollection(), twoItems, {
+      useDocumentForm: true,
+      onSave: async (doc) => {
+        saved.push(doc);
+        if (saved.length === 1)
+          await new Promise<void>((resolve) => {
+            finish = resolve;
+          });
+      },
+    });
+    await openItems();
+    await userEvent.type(seoTitleAt(1), 'New');
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(finish).toBeDefined());
+    await userEvent.clear(seoTitleAt(1));
+    await chooseAction(1, 'Remove');
+    finish();
+    await waitFor(() => expect(statusOf()).toBe('dirty'));
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(saved).toHaveLength(2));
+    expect(saved[1].items).toEqual([{ heading: 'Second', seo: { title: '' } }]);
   });
 
   it('returns to clean after a save whose response arrives for a moved-on list (race pin)', async () => {
@@ -2317,13 +2390,6 @@ describe('a list changed while a save runs waits for the next save', () => {
   });
 
   it('reads a first save that changed nothing inside a list as no change', async () => {
-    const registry = await resolveFieldPlugins(corePlugins);
-    const items = itemsCollection().fields.find(
-      (field) => field.name === 'items'
-    );
-    // The edited-absent object strips its sentinel and aligns the untouched
-    // nulls that received their descriptor defaults; the untouched twin keeps
-    // its sentinel, so a server-populated object still counts as a change.
     const submitted = {
       items: [
         { heading: 'A', seo: absentSeo({ title: 'Hi' }) },
@@ -2342,9 +2408,7 @@ describe('a list changed while a save runs waits for the next save', () => {
         },
       ],
     };
-    expect(
-      normalizeSubmittedForAdoption(submitted, saved, items, registry)
-    ).toEqual({
+    expect(withoutStoredSentinels(submitted, saved, 'submitted')).toEqual({
       items: [
         {
           heading: 'A',

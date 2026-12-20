@@ -1,6 +1,7 @@
 import type { Resolver } from 'react-hook-form';
 import type { ValidatorRegistry } from '../core/field/contract';
 import type { FieldRegistry } from '../core/field/registry';
+import { documentValuesOf } from '../core/form/document-values';
 import type { CollectionSchema, TinaDocument } from '../core/schema/types';
 import { validateFieldTree } from '../core/validation';
 import type { FormId } from '../form/form-store';
@@ -11,8 +12,14 @@ export const validateDocument = (
   collection: CollectionSchema,
   registry: FieldRegistry,
   validators: ValidatorRegistry,
-  values: TinaDocument
+  raw: TinaDocument
 ): Record<string, string[]> => {
+  const values = documentValuesOf(
+    raw,
+    collection.fields,
+    { registry },
+    'validation'
+  );
   const flatErrors: Record<string, string[]> = {};
   const scope = { validators, siblings: values, values };
   for (const node of collection.fields) {

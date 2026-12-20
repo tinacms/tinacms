@@ -2,12 +2,7 @@ import { isPlainObject, isRecord } from '../../utils/is-record';
 import type { FieldAddress } from '../field/address';
 import { toFieldAddress } from '../field/address';
 import type { FieldRegistry } from '../field/registry';
-import {
-  ABSENT_OBJECT_KEY,
-  fieldsetOf,
-  scalarItemOf,
-  TEMPLATE_KEY,
-} from '../schema/children';
+import { ABSENT_OBJECT_KEY, TEMPLATE_KEY } from '../schema/children';
 import type { FieldSchema, TinaDocument } from '../schema/types';
 import { jsonEqual } from './deep-equal';
 
@@ -16,17 +11,49 @@ export { ABSENT_OBJECT_KEY };
 /**
  * True when `value` is an untouched absent-object skeleton: a plain object
  * carrying `ABSENT_OBJECT_KEY: true` whose every other property is `null`,
- * `undefined`, or recursively an untouched absent object.
+ * `undefined`, an empty list, or recursively an untouched absent object.
  */
 export const isAbsentObject = (value: unknown): value is TinaDocument => {
   if (!isRecord(value) || value[ABSENT_OBJECT_KEY] !== true) return false;
   for (const [key, entry] of Object.entries(value)) {
     if (key === ABSENT_OBJECT_KEY) continue;
-    if (entry == null) continue;
+    if (entry == null || (Array.isArray(entry) && entry.length === 0)) continue;
     if (isAbsentObject(entry)) continue;
     return false;
   }
   return true;
+};
+
+// A true marker means the whole object was absent. A list names only the
+// missing children of a stored object, so explicit empty values survive.
+export const visibleObject = (
+  value: TinaDocument,
+  fields: readonly FieldSchema[],
+  registry: FieldRegistry
+): TinaDocument | undefined => {
+  const marker = value[ABSENT_OBJECT_KEY];
+  if (marker === undefined) return value;
+  const out = { ...value };
+  delete out[ABSENT_OBJECT_KEY];
+  for (const field of fields) {
+    const key = field.name;
+    if (marker !== true && !(Array.isArray(marker) && marker.includes(key)))
+      continue;
+    const entry = value[key];
+    const descriptor = registry.get(field.type);
+    if (
+      entry == null ||
+      isAbsentObject(entry) ||
+      (Array.isArray(entry) && entry.length === 0) ||
+      (descriptor?.defaultValue !== undefined &&
+        (jsonEqual(entry, descriptor.defaultValue) ||
+          descriptor.isEqual?.(entry, descriptor.defaultValue, field, {
+            registry,
+          })))
+    )
+      delete out[key];
+  }
+  return marker === true && Object.keys(out).length === 0 ? undefined : out;
 };
 
 const hasTemplateMismatch = (
@@ -36,106 +63,58 @@ const hasTemplateMismatch = (
   (TEMPLATE_KEY in current || TEMPLATE_KEY in saved) &&
   current[TEMPLATE_KEY] !== saved[TEMPLATE_KEY];
 
-const normalizeRecord = (
-  submitted: unknown,
-  saved: unknown,
-  fields: FieldSchema[] | undefined,
-  registry: FieldRegistry
-): unknown => {
-  if (
-    !isPlainObject(submitted) ||
-    !isPlainObject(saved) ||
-    isAbsentObject(saved) ||
-    isAbsentObject(submitted) ||
-    hasTemplateMismatch(submitted, saved)
-  ) {
-    return submitted;
-  }
-  const editedFromAbsent = submitted[ABSENT_OBJECT_KEY] === true;
-  const fieldByName = new Map(
-    (fields ?? []).map((field) => [field.name, field])
-  );
-  let changed = false;
-  const out: Record<string, unknown> = {};
-  for (const [key, entry] of Object.entries(submitted)) {
-    if (key === ABSENT_OBJECT_KEY && entry === true) {
-      changed = true;
-      continue;
-    }
-    const subfield = fieldByName.get(key);
-    if (editedFromAbsent && entry === null && subfield) {
-      const defaultValue = registry.get(subfield.type)?.defaultValue;
-      if (defaultValue !== undefined && jsonEqual(saved[key], defaultValue)) {
-        out[key] = structuredClone(saved[key]);
-        changed = true;
-        continue;
-      }
-    }
-    const normalized = normalizeSubmittedForAdoption(
-      entry,
-      saved[key],
-      subfield,
-      registry
-    );
-    if (normalized !== entry) changed = true;
-    out[key] = normalized;
-  }
-  return changed ? out : submitted;
+// RHF keeps each item reference on moves and removes, but clones inserted
+// items. Capture positions before the write, while the list is still live.
+export const captureListItems = (values: TinaDocument) => {
+  const positions = new WeakMap<object, { index: number; length: number }>();
+  const visit = (value: unknown) => {
+    if (Array.isArray(value)) {
+      value.forEach((item, index) => {
+        if (isPlainObject(item))
+          positions.set(item, { index, length: value.length });
+        visit(item);
+      });
+    } else if (isPlainObject(value)) Object.values(value).forEach(visit);
+  };
+  visit(values);
+  return positions;
 };
 
-/**
- * `submitted` as the save stored it when the save changed nothing: an object
- * edited from absent loses `ABSENT_OBJECT_KEY`, and its untouched `null`
- * subfields take the descriptor default that re-ingest gave them. A change a
- * server or `beforeSave` made stays a difference: a filled object that was
- * absent and untouched, or a value on an untouched subfield that is not its
- * default. A list is walked per index only when both lengths agree.
- */
-export const normalizeSubmittedForAdoption = (
-  submitted: unknown,
-  saved: unknown,
-  node: FieldSchema | undefined,
-  registry: FieldRegistry
-): unknown => {
-  if (Array.isArray(submitted) && Array.isArray(saved)) {
-    if (submitted.length !== saved.length || (node && scalarItemOf(node))) {
-      return submitted;
-    }
-    let changed = false;
-    const next = submitted.map((entry, index) => {
-      const normalized = normalizeRecord(
-        entry,
-        saved[index],
-        node ? fieldsetOf(node, saved[index]) : undefined,
-        registry
-      );
-      if (normalized !== entry) changed = true;
-      return normalized;
-    });
-    return changed ? next : submitted;
-  }
-  return normalizeRecord(
-    submitted,
-    saved,
-    node ? fieldsetOf(node, saved) : undefined,
-    registry
-  );
-};
-
-/**
- * `current` without `ABSENT_OBJECT_KEY` on each object `saved` stored, for a
- * field the editor changed while the save ran. A list is left as it is: an
- * item changed during the save cannot be matched to its saved one, so its
- * objects stay absent until the next save.
- */
 export const withoutStoredSentinels = (
   current: unknown,
-  saved: unknown
+  saved: unknown,
+  positions?: ReturnType<typeof captureListItems> | 'submitted',
+  live: unknown = current
 ): unknown => {
+  if (
+    positions &&
+    Array.isArray(current) &&
+    Array.isArray(saved) &&
+    Array.isArray(live)
+  ) {
+    let changed = false;
+    const items = current.map((item, index) => {
+      const position =
+        positions === 'submitted'
+          ? { index, length: current.length }
+          : positions.get(live[index]);
+      if (!position || position.length !== saved.length) return item;
+      const next = withoutStoredSentinels(
+        item,
+        saved[position.index],
+        positions,
+        live[index]
+      );
+      if (next !== item) changed = true;
+      return next;
+    });
+    return changed ? items : current;
+  }
   if (
     !isPlainObject(current) ||
     !isPlainObject(saved) ||
     isAbsentObject(saved) ||
+    (positions === 'submitted' && isAbsentObject(current)) ||
     hasTemplateMismatch(current, saved)
   ) {
     return current;
@@ -143,11 +122,17 @@ export const withoutStoredSentinels = (
   let changed = false;
   const out: Record<string, unknown> = {};
   for (const [key, entry] of Object.entries(current)) {
-    if (key === ABSENT_OBJECT_KEY && entry === true) {
-      changed = true;
+    if (key === ABSENT_OBJECT_KEY) {
+      if (saved[key] !== undefined) out[key] = saved[key];
+      if (!jsonEqual(entry, saved[key])) changed = true;
       continue;
     }
-    const next = withoutStoredSentinels(entry, saved[key]);
+    const next = withoutStoredSentinels(
+      entry,
+      saved[key],
+      positions,
+      isPlainObject(live) ? live[key] : undefined
+    );
     if (next !== entry) changed = true;
     out[key] = next;
   }

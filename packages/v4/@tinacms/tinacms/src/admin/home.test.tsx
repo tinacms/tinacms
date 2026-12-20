@@ -6,17 +6,17 @@ import { asResolvedConfig, defineConfig } from '../config';
 import type { BranchInfo } from '../core/branch/contract';
 import { currentBranchOf } from '../core/branch/contract';
 import type { DocumentEntry, DocumentSummary } from '../core/content/contract';
-import { type PluginManifest, definePlugin } from '../core/plugin';
+import { definePlugin, type PluginManifest } from '../core/plugin';
 import type { CollectionSchema, TinaDocument } from '../core/schema/types';
 import type { AdminScreenProps } from '../core/screen/contract';
 import { draftKey } from '../form/drafts';
 import { toFormId } from '../form/form-store';
-import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import { corePlugins } from '../plugins/fields';
+import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import homePlugin from '../plugins/home/home.plugin';
+import { connectionOf } from '../test/connection';
 import { guardConsole } from '../test/console-guard';
 import { TinaAdmin } from './admin';
-import { connectionOf } from '../test/connection';
 
 type Mode = 'local' | 'branches' | 'none';
 

@@ -11,6 +11,7 @@ import type {
   SearchFields,
   SearchIndexProvider,
 } from './search/index-contract';
+import type { RouteHandler } from './route/contract';
 import type { AdminScreen } from './screen/contract';
 import type { SlotContributions } from './slot/contract';
 
@@ -129,6 +130,7 @@ export interface ServerSegment {
     | ServerOp
     | Record<string, ServerHookFactory>
     | Record<string, ValidatorFactory>
+    | Record<string, RouteHandler>
     | SearchIndexProvider;
   /**
    * One `ServerHookFactory` for each name the manifest declares in
@@ -149,6 +151,11 @@ export interface ServerSegment {
    * On a `search` provider: the index writes core calls in-process. Reserved: it is never routed as an op.
    */
   searchIndex?: SearchIndexProvider;
+  /**
+   * One `publicRoute()` handler for each name the manifest declares in
+   * `routes` (ADR-007). Reserved: it is never routed as an op.
+   */
+  routes?: Record<string, RouteHandler>;
 }
 
 export interface ResolvedServerSegment {
@@ -201,6 +208,12 @@ export interface SearchManifest {
   fields: SearchFields;
 }
 
+/** Set by a plugin that provides `auth` (ADR-023 §8). */
+export interface AuthManifest {
+  /** The issuer URL of the OAuth 2.1 server that gives tokens to clients outside the Admin UI. */
+  authorizationServer?: string;
+}
+
 export interface PluginManifestInput {
   name: string;
   provides?: Capability[];
@@ -228,6 +241,13 @@ export interface PluginManifestInput {
   media?: MediaManifest;
   /** Set by a plugin that provides `search`, so codegen checks the fields without loading plugin code. */
   search?: SearchManifest;
+  /** Set by a plugin that provides `auth`. */
+  auth?: AuthManifest;
+  /**
+   * The names of the HTTP routes this plugin mounts at `<rpcUrl>/<name>`
+   * (ADR-007). The server segment holds one `publicRoute()` handler for each.
+   */
+  routes?: string[];
   client?: () => Promise<{ default: ClientSegment }>;
   server?: () => Promise<{ default: ServerSegment }>;
   // TODO(ADR-008 §3): type `permissions` against codegen's Permission union once it lands.

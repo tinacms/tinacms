@@ -1,6 +1,6 @@
 {
   "name": "@tinacms/astro",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "type": "module",
   "main": "src/TinaMarkdown.astro",
   "types": "dist/index.d.ts",
@@ -136,9 +136,9 @@
   "devDependencies": {
     "@tinacms/scripts": "workspace:*",
     "@types/node": "^22.13.1",
-    "astro": "^7.2.8",
+    "astro": "^7.5.1",
     "typescript": "^5.7.3",
-    "vite": "^8.0.0",
+    "vite": "^8.3.8",
     "vitest": "catalog:"
   },
   "publishConfig": {

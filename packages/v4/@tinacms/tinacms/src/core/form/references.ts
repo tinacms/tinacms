@@ -75,7 +75,7 @@ const sanitizeResolvedDocument = (value: unknown): unknown => {
   if (!isDocument(value) || value instanceof Date) return value;
   const out: TinaDocument = {};
   for (const [key, entry] of Object.entries(value)) {
-    if (key === ABSENT_OBJECT_KEY && entry === true) continue;
+    if (key === ABSENT_OBJECT_KEY) continue;
     if (isAbsentObject(entry)) continue;
     out[key] = sanitizeResolvedDocument(entry);
   }

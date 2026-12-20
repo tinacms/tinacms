@@ -10,9 +10,12 @@ import { useFieldAddress, useFieldFrame, useFieldValue } from '../../editor';
  */
 export function UneditableValue({
   problem,
+  stored,
   cleared,
 }: {
   problem: string;
+  /** The value in the file, for a field whose form value wraps it. */
+  stored?: unknown;
   cleared: [] | TinaDocument | null;
 }) {
   const address = useFieldAddress();
@@ -27,7 +30,7 @@ export function UneditableValue({
         className='flex flex-col gap-2 rounded-sm border border-dashed p-2'
       >
         <span className='text-sm'>{problem}</span>
-        <StoredValue value={value} />
+        <StoredValue value={stored ?? value} />
         <Button
           type='button'
           variant='ghost'

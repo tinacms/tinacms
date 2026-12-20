@@ -6,7 +6,7 @@ import {
 } from '../core/content/contract';
 import { defineHook, defineHooksPlugin } from '../core/form/hooks';
 import { definePlugin } from '../core/plugin';
-import type { HookRef } from '../core/schema/types';
+import type { CollectionSchema, HookRef } from '../core/schema/types';
 import {
   type ServerFormHooks,
   type ServerOp,
@@ -949,6 +949,112 @@ describe('createRpcHandler content saves with server hooks', () => {
     const handler = guardedSave(publicOp(echoUpdate));
     const response = await handler(post('/content/update', { body: saveBody }));
     expect(response.status).toBe(401);
+  });
+
+  describe('a content provider with a create op', () => {
+    const createOnly = (
+      schema: { collections: CollectionSchema[] } | undefined,
+      extraOps: Record<string, ServerOp> = {}
+    ) => {
+      const create = vi.fn(async (input: ContentSaveInput) => ({
+        path: input.path,
+        document: input.value,
+      }));
+      const handler = createRpcHandler({
+        plugins: [
+          definePlugin({
+            name: 'test:cloud',
+            provides: ['content', 'auth'],
+            server: async () => ({
+              default: defineServerPlugin({
+                getSession: async (request: Request) => {
+                  const token = request.headers
+                    .get('authorization')
+                    ?.replace('Bearer ', '');
+                  return (token && sessionsByToken[token]) || null;
+                },
+                create,
+                ...extraOps,
+              }),
+            }),
+          }),
+        ],
+        schema,
+      });
+      return { handler, create };
+    };
+    const body = { collection: 'post', path: 'content/posts/a.mdx', value: {} };
+    const postSchema = {
+      collections: [{ name: 'post', format: 'mdx', fields: [] }],
+    } satisfies { collections: CollectionSchema[] };
+
+    it('checks content:create when the provider has no update', async () => {
+      const { handler, create } = createOnly(postSchema);
+      const refused = await handler(
+        post('/content/create', { token: 'author-token', body })
+      );
+      const allowed = await handler(
+        post('/content/create', { token: 'editor-token', body })
+      );
+      expect([refused.status, allowed.status]).toEqual([403, 200]);
+      expect(create).toHaveBeenCalledTimes(1);
+    });
+
+    it('routes no create that is not a function, and keeps a callable update wrapped', async () => {
+      const update = vi.fn(async (input: ContentSaveInput) => ({
+        path: input.path,
+        document: input.value,
+      }));
+      const { handler } = createOnly(postSchema, {
+        create: 'nope' as unknown as ServerOp,
+        update,
+      });
+      expect(
+        (await handler(post('/content/create', { token: 'admin-token', body })))
+          .status
+      ).toBe(404);
+      expect(
+        (
+          await handler(
+            post('/content/update', { token: 'author-token', body })
+          )
+        ).status
+      ).toBe(403);
+    });
+
+    it('refuses a create of a collection that does not allow it, before the op runs', async () => {
+      const { handler, create } = createOnly({
+        collections: [
+          {
+            name: 'post',
+            format: 'mdx',
+            fields: [],
+            allowedActions: { canCreate: false },
+          },
+        ],
+      });
+      const response = await handler(
+        post('/content/create', { token: 'admin-token', body })
+      );
+      expect(response.status).toBe(403);
+      expect((await response.json()).error.code).toBe('forbidden');
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['the handler has no schema', undefined],
+      ['the schema does not list the collection', { collections: [] }],
+    ])('refuses a create when %s', async (_name, schema) => {
+      const { handler, create } = createOnly(schema);
+      const response = await handler(
+        post('/content/create', { token: 'admin-token', body })
+      );
+      expect(response.status).toBe(403);
+      const error = (await response.json()).error;
+      expect(error.code).toBe('forbidden');
+      expect(error.message).not.toMatch(/schema/i);
+      expect(create).not.toHaveBeenCalled();
+    });
   });
 
   it('routes no update of a plugin that lost content to an override', async () => {

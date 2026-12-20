@@ -12,27 +12,27 @@ import { toast } from '@tinacms/ui/components/toast';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { asResolvedConfig } from '../config';
 import type { ContentProvider, DocumentEntry } from '../core/content/contract';
+import { toFieldAddress } from '../core/field/address';
 import { definePlugin } from '../core/plugin';
 import type { TinaDocument } from '../core/schema/types';
 import type { AdminScreenProps } from '../core/screen/contract';
-import { draftKey, readDraft, readWaitingDrafts } from '../form/drafts';
 import { useFieldValue, useFormId } from '../editor/hooks';
-import { toFieldAddress } from '../core/field/address';
+import { draftKey, readDraft, readWaitingDrafts } from '../form/drafts';
 import { toFormId, useFormStore } from '../form/form-store';
 import { required } from '../plugins/fields';
 import imageFieldPlugin from '../plugins/fields/image/image-field.plugin';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import homePlugin from '../plugins/home/home.plugin';
 import coreValidatorsPlugin from '../plugins/validators/core-validators.plugin';
-import { TinaAdmin } from './admin';
-import { useAdminRoute } from './use-admin-route';
-import { connectionOf } from '../test/connection';
 import {
   backToFolder,
   findCollectionTree,
   openCollectionTree,
   returnToTree,
 } from '../test/collection-tree';
+import { connectionOf } from '../test/connection';
+import { TinaAdmin } from './admin';
+import { useAdminRoute } from './use-admin-route';
 
 const saved: { path: string; value: TinaDocument }[] = [];
 

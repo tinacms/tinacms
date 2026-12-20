@@ -48,7 +48,7 @@ export const asObjectFieldSchema = (node: FieldSchema): ObjectFieldSchema => {
 };
 
 // The shape of the value only. `required` is a validator the collection
-// attaches, and an object with no keys is empty.
+// attaches, and a stored empty object is present.
 export { isPlainObject };
 
 /**

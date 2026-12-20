@@ -1,5 +1,22 @@
 # tinacms-cli
 
+## 4.0.7
+
+### Patch Changes
+
+- [#8170](https://github.com/tinacms/tinacms/pull/8170) [`922845a`](https://github.com/tinacms/tinacms/commit/922845aeaea4d2318ee893736107816863f22ff5) Thanks [@kulesy](https://github.com/kulesy)! - Bump `isomorphic-git` to ^1.38.8 in `@tinacms/graphql` and `minimatch` to ^11.0.10 in `@tinacms/cli`.
+
+- [#8127](https://github.com/tinacms/tinacms/pull/8127) [`e48d925`](https://github.com/tinacms/tinacms/commit/e48d9256c496c316600428666fa78d38f1f74820) Thanks [@Tyagiquamar](https://github.com/Tyagiquamar)! - Fix `tinacms build` generating `tina/__generated__/types.ts` with duplicate `*Filter` input and enum declarations. `@graphql-codegen/typescript-operations` v6 re-emits every input and enum its operations use, which collided with the declarations written by the `typescript` plugin in the same module and broke non-`tsc` consumers such as Babel-based docgen with `SyntaxError: Identifier '...' has already been declared`.
+
+- [#8179](https://github.com/tinacms/tinacms/pull/8179) [`d3bba5a`](https://github.com/tinacms/tinacms/commit/d3bba5a8e11bcc6fd85c58c0fb54fe17464387e9) Thanks [@KahaMason](https://github.com/KahaMason)! - Bump `vite` to ^7.3.8 in `@tinacms/cli` and ^6.4.6 in `@tinacms/scripts`.
+
+- Updated dependencies [[`922845a`](https://github.com/tinacms/tinacms/commit/922845aeaea4d2318ee893736107816863f22ff5), [`e188f34`](https://github.com/tinacms/tinacms/commit/e188f346563b87ff2ba3ebafbe95e16a7737d31b), [`bd74b86`](https://github.com/tinacms/tinacms/commit/bd74b863d83dfa624aef6cea626e1a29de6ac725), [`5bace2f`](https://github.com/tinacms/tinacms/commit/5bace2fa7fe74cb9c1bb79006c2246247a8baed5), [`68326c7`](https://github.com/tinacms/tinacms/commit/68326c71348a94795dc2090db0df0df06fc843b4)]:
+  - @tinacms/graphql@4.1.2
+  - tinacms@3.15.4
+  - @tinacms/metrics@2.1.4
+  - @tinacms/schema-tools@2.11.0
+  - @tinacms/search@1.2.26
+
 ## 4.0.6
 
 ### Patch Changes

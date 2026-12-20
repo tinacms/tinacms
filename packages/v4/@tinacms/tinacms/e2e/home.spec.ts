@@ -1,4 +1,4 @@
-import { type Locator, type Page, expect, test } from '@playwright/test';
+import { expect, type Locator, type Page, test } from '@playwright/test';
 
 const PR = encodeURIComponent('https://github.com/acme/site/pull/128');
 const LONG_BRANCH =

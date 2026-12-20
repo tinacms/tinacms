@@ -4,6 +4,20 @@
 
 TinaCMS is an open-source headless CMS with visual editing. This monorepo contains the core packages, CLI, admin app, and framework example apps.
 
+## Contributing
+
+Before preparing a pull request, follow the contribution process in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Pull Requests
+
+When creating a pull request, read `.github/pull_request_template.md` and use it as the PR body. `gh pr create --body` bypasses the template, so fill it in yourself:
+
+1. Keep every heading and bold label, in the template's order.
+2. Follow each `INSTRUCTIONS` comment, then replace it with your answer.
+3. Report only evidence and reviews that actually happened. Where something wasn't verified, say so.
+
+The body is ready when every section has an answer and no HTML comments remain.
+
 ## Security & Disclosure
 
 This repo has a public security policy at [`SECURITY.md`](SECURITY.md). Read it before touching code that could surface a vulnerability (auth, media routes, path handling, GraphQL resolvers, anything that accepts untrusted input).

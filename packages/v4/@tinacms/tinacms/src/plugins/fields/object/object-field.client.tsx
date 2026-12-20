@@ -1,6 +1,10 @@
 import { defineClientPlugin } from '../../../client';
-import { isAbsentObject } from '../../../core/form/absent';
-import { digestDocument, ingestDocument } from '../../../core/form/ingest';
+import {
+  ABSENT_OBJECT_KEY,
+  isAbsentObject,
+  visibleObject,
+} from '../../../core/form/absent';
+import { digestObject, ingestObject } from '../../../core/form/ingest';
 import { joinAddress, validateFieldTree } from '../../../core/validation';
 import {
   absentObjectValue,
@@ -25,33 +29,39 @@ export default defineClientPlugin({
       },
     },
     absentValue: absentObjectValue,
-    isEmpty: (value: unknown) => {
-      if (value == null) return true;
-      if (!isPlainObject(value)) return false;
-      if (isAbsentObject(value)) return true;
-      return Object.keys(value).length === 0;
-    },
+    isEmpty: (value: unknown) => value == null || isAbsentObject(value),
     schema: objectSchema,
     parse: (stored: unknown, node, context) => {
       const value = stored ?? {};
       if (!isPlainObject(value)) return value;
-      // Outside a new item's seed (ADR-029), unstated subfields hold `null`,
-      // so the digest writes back only the keys the file stated.
-      return ingestDocument(
-        value,
-        asObjectFieldSchema(node).fields,
-        context,
-        true
-      );
+      const { fields } = asObjectFieldSchema(node);
+      const parsed = ingestObject(value, fields, context, true);
+      const missing = fields
+        .filter((f) => {
+          const descriptor = context.registry.get(f.type);
+          return (
+            value[f.name] === undefined &&
+            parsed[f.name] === null &&
+            (descriptor?.defaultValue !== undefined ||
+              descriptor?.isEqual !== undefined)
+          );
+        })
+        .map((f) => f.name);
+      if (missing.length) parsed[ABSENT_OBJECT_KEY] = missing;
+      return parsed;
     },
     // serialize keeps a wrong-shape stored value as it is; the pre-save
     // schema check then blocks the save until the editor clears the value
     // (ADR-012: never throw on open).
     serialize: (value: unknown, node, context) => {
       if (!isPlainObject(value)) return value;
-      if (isAbsentObject(value)) return undefined;
-      const field = asObjectFieldSchema(node);
-      return digestDocument(value, field.fields, context);
+      const { fields } = asObjectFieldSchema(node);
+      const visible = visibleObject(value, fields, context.registry);
+      if (!visible) return undefined;
+      const stored = digestObject(visible, fields, context);
+      return value[ABSENT_OBJECT_KEY] === true && !Object.keys(stored).length
+        ? undefined
+        : stored;
     },
     validateChildren: (value: unknown, node, address, registry, scope) => {
       const object = value ?? {};

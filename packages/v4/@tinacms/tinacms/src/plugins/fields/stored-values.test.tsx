@@ -2,20 +2,25 @@ import { QueryClient } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { asResolvedConfig } from '../../config';
+import type { ContentProvider } from '../../core/content/contract';
 import { resolveFieldPlugins } from '../../core/field/registry';
 import { digestDocument, ingestDocument } from '../../core/form/ingest';
-import type { ContentProvider } from '../../core/content/contract';
 import type { MediaProvider } from '../../core/media/contract';
-import { type PluginManifest, definePlugin } from '../../core/plugin';
-import type { CollectionSchema, FieldSchema } from '../../core/schema/types';
+import { definePlugin, type PluginManifest } from '../../core/plugin';
+import type {
+  CollectionSchema,
+  FieldSchema,
+  TinaDocument,
+} from '../../core/schema/types';
 import { FormProvider, TinaProvider } from '../../editor';
+import { connectionOf } from '../../test/connection';
 import { LabelledFields } from '../../test/labelled-fields';
 import { corePlugins, t } from '.';
-import { numberSchema } from './number/number-field.schema';
 import arrayFieldPlugin from './array/array-field.plugin';
+import { numberSchema } from './number/number-field.schema';
 import objectFieldPlugin from './object/object-field.plugin';
+import richTextFieldPlugin from './rich-text/rich-text-field.plugin';
 import stringFieldPlugin from './string/string-field.plugin';
-import { connectionOf } from '../../test/connection';
 
 const stubPlugin = (
   capability: 'content' | 'media',
@@ -61,6 +66,7 @@ const FIELDS: FieldSchema[] = [
     label: 'Field',
     fields: [t.string({ name: 'name', label: 'Name' })],
   }),
+  t.richText({ name: 'field', label: 'Field' }),
 ];
 
 // A hand-edited content file can hold any YAML or JSON value in any field.
@@ -73,6 +79,7 @@ const STORED_VALUES: [string, unknown][] = [
   ['a number list', [1, 2]],
   ['false', false],
   ['infinity', Number.POSITIVE_INFINITY],
+  ['a rich-text tree', { type: 'root', children: [] }],
 ];
 
 const CASES = FIELDS.flatMap((field) =>
@@ -148,6 +155,12 @@ describe('Clear on a stored value of the wrong shape', () => {
   const CLEAR_CASES: [string, FieldSchema, unknown][] = [
     ['an array', list({}), 'bad'],
     ['an object', group({}), 'bad'],
+    ['a rich-text field', t.richText({ name: 'field', label: 'Field' }), [1]],
+    [
+      'a rich-text field holding a rich-text tree',
+      t.richText({ name: 'field', label: 'Field' }),
+      { type: 'root', children: [] },
+    ],
     ['a read-only array', list({ readOnly: true }), 'bad'],
     ['a disabled array', list({ disabled: true }), 'bad'],
     ['a read-only object', group({ readOnly: true }), 'bad'],
@@ -174,7 +187,12 @@ describe('Clear on a stored value of the wrong shape', () => {
     render(
       <TinaProvider
         config={asResolvedConfig({
-          plugins: [arrayFieldPlugin, objectFieldPlugin, stringFieldPlugin],
+          plugins: [
+            arrayFieldPlugin,
+            objectFieldPlugin,
+            richTextFieldPlugin,
+            stringFieldPlugin,
+          ],
           schema: { collections: [collection] },
         })}
       >
@@ -231,4 +249,72 @@ describe('Validation of an editable number field holding a non-number', () => {
     const schema = numberSchema(t.number({ name: 'rating', label: 'Rating' }));
     expect(schema.safeParse(value).success).toBe(false);
   });
+});
+
+describe('Ingest then digest of an untouched document', () => {
+  const positions: [
+    string,
+    (field: FieldSchema) => FieldSchema[],
+    (value: unknown) => TinaDocument,
+  ][] = [
+    ['at the top', (field) => [field], (value) => ({ field: value })],
+    [
+      'in an object',
+      (field) => [t.object({ name: 'group', label: 'Group', fields: [field] })],
+      (value) => ({ group: { note: 'kept', field: value } }),
+    ],
+    [
+      'in a list item',
+      (field) => [t.array({ name: 'list', label: 'List', fields: [field] })],
+      (value) => ({ list: [{ field: value, note: { kept: true } }] }),
+    ],
+    [
+      'in a block',
+      (field) => [
+        t.array({
+          name: 'list',
+          label: 'List',
+          templates: [{ name: 'card', label: 'Card', fields: [field] }],
+        }),
+      ],
+      (value) => ({
+        list: [{ _template: 'card', note: 'kept', field: value }],
+      }),
+    ],
+  ];
+
+  const expectedOf = ({ type, value }: (typeof CASES)[number]) => {
+    // The markdown codec ends a source with a line feed.
+    if (type === 'rich-text' && typeof value === 'string') return `${value}\n`;
+    return value;
+  };
+
+  // The other field types read a stored `null` as an absent value.
+  const NULL_RICH_TEXT = {
+    type: 'rich-text',
+    field: t.richText({ name: 'field', label: 'Field' }),
+    kind: 'null',
+    value: null,
+  };
+
+  const ROUND_TRIPS = [...CASES, NULL_RICH_TEXT].flatMap((entry) =>
+    positions.map(([where, fieldsAt, documentAt]) => ({
+      ...entry,
+      where,
+      fields: fieldsAt(entry.field),
+      document: documentAt(entry.value),
+      expected: documentAt(expectedOf(entry)),
+    }))
+  );
+
+  it.each(ROUND_TRIPS)(
+    '$type holding $kind $where returns the stored value',
+    async ({ fields, document, expected }) => {
+      const registry = await resolveFieldPlugins(corePlugins);
+      const ingested = ingestDocument(structuredClone(document), fields, {
+        registry,
+      });
+      expect(digestDocument(ingested, fields, { registry })).toEqual(expected);
+    }
+  );
 });

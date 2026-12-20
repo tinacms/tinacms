@@ -210,15 +210,13 @@ describe('ObjectField validation', () => {
     }
   });
 
-  it('rejects an empty value on a required object field', async () => {
+  it('distinguishes a missing required object from a stored empty object', async () => {
     const registry = await resolveRegistry();
     const descriptor = registry.get('object');
     expect(
       validateFieldWithCore(seoNode, descriptor, { title: 'Home' })
     ).toEqual([]);
-    expect(validateFieldWithCore(seoNode, descriptor, {})).toEqual([
-      'SEO is required',
-    ]);
+    expect(validateFieldWithCore(seoNode, descriptor, {})).toEqual([]);
     expect(validateFieldWithCore(seoNode, descriptor, undefined)).toEqual([
       'SEO is required',
     ]);

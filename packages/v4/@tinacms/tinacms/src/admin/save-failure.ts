@@ -1,4 +1,8 @@
 import { ContentError } from '../core/content/contract';
+import {
+  RichTextSerializeError,
+  UnwritableListError,
+} from '../plugins/fields/rich-text/rich-text-codec';
 import { AfterSaveHookError, FormValidationError } from '../editor/hooks';
 
 export interface SaveFailureWords {
@@ -6,8 +10,10 @@ export interface SaveFailureWords {
   text: string;
   /** A local disk failure offers Retry and Dismiss, and has no close button. */
   disk: boolean;
-  /** The toast's main action. */
-  action: string;
+  /** The toast's main action. A failure that a retry cannot fix has none. */
+  action?: string;
+  /** False when saving again cannot succeed until the editor changes something. */
+  retry: boolean;
 }
 
 const TRY_AGAIN = 'Your edits are kept. Try again in a few seconds.';
@@ -22,10 +28,13 @@ const failure = (
   text,
   disk,
   action,
+  retry: true,
 });
 
 // The words the editor reads, from a fixed set keyed by the reason. Text the
-// server or a provider wrote never reaches the screen; the caller logs it.
+// server or a provider wrote never reaches the screen; the caller logs it. The
+// one exception is a hook's `reject(message)`, which is written for the editor
+// (ADR-028 §5).
 export function saveFailureWords(
   cause: unknown,
   defaultBranch?: string
@@ -42,6 +51,32 @@ export function saveFailureWords(
       text: 'Check the browser console for the reason.',
       disk: false,
       action: 'Retry',
+      retry: true,
+    };
+  }
+  if (
+    cause instanceof RichTextSerializeError &&
+    cause.cause instanceof UnwritableListError
+  ) {
+    return {
+      ...failure(
+        `${cause.cause.field} in ${cause.cause.embed} can't be saved.`,
+        "That list can't be written in an embed. Remove the embed, then save again. Your edits are kept.",
+        false,
+        'Dismiss'
+      ),
+      retry: false,
+    };
+  }
+  if (cause instanceof RichTextSerializeError) {
+    return {
+      ...failure(
+        "A rich-text field holds content its file can't store.",
+        'For example, a list of blocks inside an embed. Remove it, then save again. Your edits are kept.',
+        false,
+        'Dismiss'
+      ),
+      retry: false,
     };
   }
   if (cause instanceof ContentError) {
@@ -78,7 +113,12 @@ export function saveFailureWords(
           'Your copy is kept. Discard it, then duplicate again with another name.'
         );
       case 'hook-rejected':
-        return failure('A save hook rejected this save.');
+        return {
+          title: `Couldn't save. ${cause.message}`,
+          text: 'Your edits are kept.',
+          disk: false,
+          retry: false,
+        };
       case 'conflict':
         return failure('Someone else saved this document first.');
       default:

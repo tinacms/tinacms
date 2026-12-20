@@ -89,12 +89,8 @@ defineClientPlugin({
 ## Validation
 
 `objectSchema(node)` checks the value's own shape only — it must be an object.
-`required` adds a floor: the object must hold at least one key. A value that
-is not an object satisfies `required`, whatever it holds, because the object's
-`isEmpty` answers `false` for any non-object value.
-
-| Config | Rule | Message |
-|---|---|---|
+A required object must be present. A stored `{}` counts as present, even
+when every child is unset. Validators see an absent object as missing.
 
 Each nested field's own rules run through `validateChildren(value, node,
 address, registry)`, which calls `validateFieldTree(subfield, descriptor,
@@ -117,13 +113,11 @@ field.
 
 ## Ingest and digest
 
-`parse` and `serialize` recurse: `parse` calls `ingestDocument(stored,
-field.fields, context)` (`core/form/ingest.ts`); `serialize` calls
-`digestDocument(value, field.fields, context)`. Both read the registry from
-`context.registry` (`FieldTransformContext`, `core/field/contract.ts`), which
-the form provider and the save path set. Thus a nested field with its own
-`parse`/`serialize` — a nested `number` field, for example — converts the same
-way it would at the top level.
+`ingestObject` and `digestObject` convert declared fields and preserve
+other stored keys. A missing child starts at `null` or its own absent value.
+Clearing an edit back to the field's empty default leaves a missing child
+out of the save. Explicitly stored empty strings, false values and empty
+lists survive. Opening a nested list alone does not create its parent.
 
 `parse` reads a `null` stored value as an empty object, the same way the
 `array` field reads `null` as an empty list.
@@ -187,7 +181,7 @@ editing for the same reason.
 - It renders each nested field with its own label and value.
 - It writes an edit to a nested field back through the store at its nested
   address.
-- It rejects an empty value on a required object field.
+- It rejects a missing required object and accepts a stored empty object.
 - It rejects an invalid nested field value, with the message at the nested
   field's own address.
 - It recurses into an object nested inside an object, with the message at the

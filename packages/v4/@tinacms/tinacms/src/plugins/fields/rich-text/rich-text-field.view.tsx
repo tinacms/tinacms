@@ -1,5 +1,9 @@
 import type { RichTextValue } from '@tinacms/rich-text';
-import { EditorContext, RichEditor } from '@tinacms/rich-text/editor';
+import {
+  EditorContext,
+  type EditorContextValue,
+  RichEditor,
+} from '@tinacms/rich-text/editor';
 import {
   FieldWrapper,
   type FieldWrapperProps,
@@ -16,6 +20,8 @@ export type RichTextFieldViewProps = Pick<
   | 'errors'
   | 'help'
   | 'helpId'
+  | 'note'
+  | 'noteId'
   | 'warnings'
 > & {
   id: string;
@@ -23,6 +29,16 @@ export type RichTextFieldViewProps = Pick<
   onChange?: (value: RichTextValue) => void;
   field: Pick<RichTextFieldSchema, 'templates' | 'overrides'>;
   onActivateEmbed?: (address: string) => void;
+  /** The host's side of the anchors: entries, error counts, opening a level and the picker. */
+  anchors?: Pick<
+    EditorContextValue,
+    | 'anchorInfo'
+    | 'reservedKeys'
+    | 'openAnchor'
+    | 'requestImage'
+    | 'returnTo'
+    | 'PicturePreview'
+  >;
   placeholder?: string;
   disabled?: boolean;
   readOnly?: boolean;
@@ -40,6 +56,7 @@ export function RichTextFieldView({
   onChange = noop,
   field,
   onActivateEmbed = noop,
+  anchors,
   placeholder = 'Start writing…',
   disabled = false,
   readOnly = false,
@@ -73,6 +90,7 @@ export function RichTextFieldView({
             rawMode: false,
             setRawMode: noop,
             onActivateField: onActivateEmbed,
+            ...anchors,
           }}
         >
           <RichEditor
@@ -80,7 +98,14 @@ export function RichTextFieldView({
             field={field}
             ariaLabelledBy={labelId}
             ariaInvalid={invalid}
-            ariaDescribedBy={frame.help ? frame.helpId : undefined}
+            ariaDescribedBy={
+              [
+                frame.help ? frame.helpId : undefined,
+                frame.note ? frame.noteId : undefined,
+              ]
+                .filter(Boolean)
+                .join(' ') || undefined
+            }
             placeholder={placeholder}
             readOnly={readOnly}
             disabled={disabled}

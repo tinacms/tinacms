@@ -46,6 +46,7 @@ import { all, createLowlight } from 'lowlight';
 import React from 'react';
 import { LinkFloatingToolbar } from '../components/plate-ui/link-floating-toolbar';
 import { isUrl } from '../transforms/is-url';
+import { AnchorPlugin } from './anchors/anchor-plugin';
 import { getAutoformatBlocks } from './core/autoformat/autoformat-block';
 import { autoformatLists } from './core/autoformat/autoformat-lists';
 import { autoformatMarks } from './core/autoformat/autoformat-marks';
@@ -61,7 +62,8 @@ import {
   createMdxBlockPlugin,
   createMdxInlinePlugin,
 } from './create-mdx-plugins';
-import { TextColorPlugin } from './text-color-plugin';
+import { COLOR_MARK_KEYS, TextColorPlugin } from './text-color-plugin';
+import { TableCellSingleBlockPlugin } from './table-cell-single-block-plugin';
 import { FloatingToolbarPlugin } from './ui/floating-toolbar-plugin';
 
 export const HANDLES_MDX = [
@@ -101,9 +103,6 @@ export const viewPlugins: any[] = [
 const CorrectNodeBehaviorPlugin = createSlatePlugin({
   key: 'WITH_CORRECT_NODE_BEHAVIOR',
 });
-
-/** Leaf props cleared when Enter starts a new block from a coloured run. */
-const COLOR_MARK_KEYS = ['highlight', 'highlightColor', 'textColor'];
 
 /**
  * Plain Enter at the end of highlighted or coloured text starts the new
@@ -153,6 +152,7 @@ export interface CreateEditorPluginsOptions {
 export const createEditorPlugins = ({
   headingLevels,
 }: CreateEditorPluginsOptions = {}): any[] => [
+  AnchorPlugin,
   createMdxBlockPlugin,
   createMdxInlinePlugin,
   createImgPlugin,
@@ -173,9 +173,10 @@ export const createEditorPlugins = ({
   IndentListPlugin,
   HorizontalRulePlugin,
   NodeIdPlugin,
-  TablePlugin,
+  TablePlugin.configure({ options: { disableMerge: true } }),
   SlashPlugin,
   TrailingBlockPlugin,
+  TableCellSingleBlockPlugin,
   createBreakPlugin,
   FloatingToolbarPlugin,
 
