@@ -126,10 +126,13 @@ const warnUnindexedFormats = (collections: CollectionSchema[]) => {
 type IndexedDocument = Record<string, unknown>;
 
 const normalizeCollectionPath = (value: string): string => {
-  const normalized = path.posix
-    .normalize(value.replace(/\\/g, '/'))
-    .replace(/^\/+|\/+$/g, '');
-  return normalized === '.' ? '' : normalized;
+  const normalized = path.posix.normalize(value.replace(/\\/g, '/'));
+  let start = 0;
+  let end = normalized.length;
+  while (start < end && normalized[start] === '/') start += 1;
+  while (end > start && normalized[end - 1] === '/') end -= 1;
+  const trimmed = normalized.slice(start, end);
+  return trimmed === '.' ? '' : trimmed;
 };
 
 const isPlaceholderPath = (filepath: string): boolean => {
