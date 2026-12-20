@@ -1,5 +1,11 @@
 # create-tina-app
 
+## 2.2.5
+
+### Patch Changes
+
+- [#7960](https://github.com/tinacms/tinacms/pull/7960) [`b3d1976`](https://github.com/tinacms/tinacms/commit/b3d19763a9910de79ae5fb01f15c314e818f4b4f) Thanks [@dependabot](https://github.com/apps/dependabot)! - Bump `systeminformation` from 5.33.15 to 5.33.16.
+
 ## 2.2.4
 
 ### Patch Changes

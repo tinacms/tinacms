@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { asResolvedConfig } from '../../../config';
 import {
   type FieldRegistry,
@@ -18,6 +18,7 @@ import {
   useFieldValue,
 } from '../../../editor';
 import { t } from '../../../index';
+import { formatAdapterFor } from '../../../plugins/content/local/adapters/format-adapters';
 import { required } from '../../../plugins/fields';
 import coreValidatorsPlugin from '../../../plugins/validators/core-validators.plugin';
 import { coreValidatorRegistry } from '../../../test/core-validators';
@@ -87,6 +88,11 @@ const localWallClock = (instant: string): string => {
 
 const CARRIES_A_ZONE = /(?:Z|[+-]\d{2}:\d{2})$/;
 
+const fromMarkdown = (frontmatter: string): TinaDocument =>
+  JSON.parse(
+    JSON.stringify(formatAdapterFor('md').parse(`---\n${frontmatter}\n---\n`))
+  );
+
 describe('DatetimeField rendering', () => {
   it('renders a stored instant as the local wall clock of the editor', async () => {
     renderPublished({ published: '2024-05-01T09:30:00.000Z' });
@@ -110,6 +116,43 @@ describe('DatetimeField rendering', () => {
       'Published'
     )) as HTMLInputElement;
     expect(input.value).toBe('2024-05-01T00:00');
+  });
+
+  describe.each(['America/New_York', 'Australia/Sydney'])('in %s', (zone) => {
+    const processZone = process.env.TZ;
+    beforeEach(() => {
+      process.env.TZ = zone;
+    });
+    afterEach(() => {
+      if (processZone === undefined) delete process.env.TZ;
+      else process.env.TZ = processZone;
+    });
+
+    it.each(['published: 2024-01-15', 'published: "2024-01-15"'])(
+      'renders `%s` from a markdown file as that day',
+      async (line) => {
+        renderPublished(fromMarkdown(line));
+        const input = (await screen.findByLabelText(
+          'Published'
+        )) as HTMLInputElement;
+        expect(input.value).toBe('2024-01-15T00:00');
+      }
+    );
+
+    it.each([
+      "published: '2024-01-15T00:00:00.000Z'",
+      'published: 2024-01-15T00:00:00Z',
+    ])(
+      'renders `%s` from a markdown file as its local wall clock',
+      async (line) => {
+        renderPublished(fromMarkdown(line));
+        const input = (await screen.findByLabelText(
+          'Published'
+        )) as HTMLInputElement;
+        expect(input.value).toBe(localWallClock('2024-01-15T00:00:00.000Z'));
+        expect(input.value).not.toBe('2024-01-15T00:00');
+      }
+    );
   });
 
   it('renders empty when the value is absent', async () => {

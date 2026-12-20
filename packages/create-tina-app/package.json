@@ -1,6 +1,6 @@
 {
     "name": "create-tina-app",
-    "version": "2.2.4",
+    "version": "2.2.5",
     "type": "module",
     "main": "dist/index.js",
     "files": [
@@ -53,7 +53,7 @@
         "ora": "catalog:",
         "posthog-node": "^5.17.2",
         "prompts": "catalog:",
-        "systeminformation": "^5.31.7",
+        "systeminformation": "^5.33.16",
         "tar": "catalog:"
     }
 }

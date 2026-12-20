@@ -16,11 +16,12 @@ import { branchSwitcherStates } from './branch-switcher.states';
 import {
   SaveProgress,
   SaveProgressCard,
+  UploadBar,
 } from '@tinacms/ui/components/save-progress';
 import type { CreateFailure } from '@tinacms/ui/lib/create-failure';
 import { SaveToBranchDialog } from '@tinacms/ui/components/save-to-branch-dialog';
 import { saveToBranchDialogStates } from './save-to-branch-dialog.states';
-import { saveProgressStates } from './save-progress.states';
+import { saveProgressStates, uploadBarStates } from './save-progress.states';
 import { statusBarStates } from './status-bar.states';
 import { StatusBar } from '@tinacms/ui/components/status-bar';
 import { TopBar } from '@tinacms/ui/components/top-bar';
@@ -601,35 +602,17 @@ describe('Save to branch dialog states', () => {
       );
       if (error)
         expect(within(dialog).getByRole('alert')).toHaveTextContent(error);
-      if (name === 'saving') {
-        expect(
-          within(dialog).getByRole('button', { name: 'Cancel' })
-        ).toBeDisabled();
-      }
     }
   );
 
-  it('ignores Enter and Escape while saving and when nothing can save', async () => {
+  it('ignores Enter when nothing can save', async () => {
     const user = userEvent.setup();
     const onSave = vi.fn();
-    const onOpenChange = vi.fn();
-    const { rerender } = render(
-      <SaveToBranchDialog
-        {...saveToBranchDialogStates[0].props}
-        saving
-        onSave={onSave}
-        onOpenChange={onOpenChange}
-      />
-    );
-    await user.keyboard('{Enter}{Escape}');
-    expect(onSave).not.toHaveBeenCalled();
-    expect(onOpenChange).not.toHaveBeenCalled();
-    rerender(
+    render(
       <SaveToBranchDialog
         {...saveToBranchDialogStates[0].props}
         canSave={false}
         onSave={onSave}
-        onOpenChange={onOpenChange}
       />
     );
     await user.keyboard('{Enter}');
@@ -701,23 +684,55 @@ describe('Save progress card', () => {
   it('collapses to one bar with the step number, from the button and from Escape, and expands again', async () => {
     const user = userEvent.setup();
     render(<SaveProgressCard steps={[...steps]} elapsed='0:06' />);
-    await user.click(
-      screen.getByRole('button', { name: 'Collapse save progress' })
-    );
+    const toggle = screen.getByRole('button', {
+      name: 'Save progress details',
+    });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await user.click(toggle);
     const card = screen.getByRole('region', { name: 'Save progress' });
     expect(card).toHaveTextContent('Save your edits · Step 2 of 3');
-    await user.click(
-      screen.getByRole('button', { name: 'Expand save progress' })
+    expect(card).toHaveTextContent('0:06');
+    // The step count never shrinks; only the step label truncates.
+    expect(screen.getByText(/Step 2 of 3/)).toHaveClass('flex-none');
+    expect(screen.getByRole('button', { name: 'Save progress details' })).toBe(
+      toggle
     );
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle).toHaveFocus();
+    await user.click(toggle);
     expect(screen.getAllByRole('listitem')).toHaveLength(3);
-    screen.getByRole('button', { name: 'Collapse save progress' }).focus();
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(toggle).toHaveFocus();
     await user.keyboard('{Escape}');
     expect(card).toHaveTextContent('Step 2 of 3');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle).toHaveFocus();
   });
 
-  it('names the failed step and retries from it', async () => {
+  it('leaves Escape alone outside the card and once it is collapsed', async () => {
+    const user = userEvent.setup();
+    const onCollapsedChange = vi.fn();
+    render(
+      <>
+        <Button>Outside</Button>
+        <SaveProgressCard
+          steps={[...steps]}
+          onCollapsedChange={onCollapsedChange}
+        />
+      </>
+    );
+    screen.getByRole('button', { name: 'Outside' }).focus();
+    await user.keyboard('{Escape}');
+    expect(onCollapsedChange).not.toHaveBeenCalled();
+    screen.getByRole('button', { name: 'Save progress details' }).focus();
+    await user.keyboard('{Escape}{Escape}');
+    expect(onCollapsedChange.mock.calls).toEqual([[true]]);
+  });
+
+  it('names the failed step, retries from it and dismisses', async () => {
     const user = userEvent.setup();
     const onRetry = vi.fn();
+    const onDismiss = vi.fn();
     render(
       <SaveProgressCard
         steps={[
@@ -725,12 +740,21 @@ describe('Save progress card', () => {
           { label: 'Save your edits', state: 'failed' },
           steps[2],
         ]}
-        failure={{ text: 'Your edits didn’t reach the new branch.', onRetry }}
+        failure={{
+          text: 'Your edits didn’t reach the new branch.',
+          onRetry,
+          onDismiss,
+        }}
       />
     );
     expect(screen.getByText('Couldn’t finish saving')).toBeVisible();
+    expect(
+      screen.queryByRole('button', { name: 'Save progress details' })
+    ).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Retry save' }));
     expect(onRetry).toHaveBeenCalledOnce();
+    await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(onDismiss).toHaveBeenCalledOnce();
   });
 
   it('shows the pull request, and Save again when edits came after the save', async () => {
@@ -756,6 +780,55 @@ describe('Save progress card', () => {
     expect(screen.getByText('Edited since this save')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Save again' }));
     expect(onSaveAgain).toHaveBeenCalledOnce();
+  });
+});
+
+describe('Uploads bar states', () => {
+  it.each(uploadBarStates)('renders $name', ({ props }) => {
+    render(<UploadBar {...props} />);
+    const bar = screen.getByRole('region', { name: 'Uploads' });
+    expect(bar).toHaveAttribute('data-placement', props.placement ?? 'corner');
+    expect(bar).toHaveTextContent(props.words);
+    expect(within(bar).queryByRole('status')).toBeNull();
+    expect(within(bar).queryByRole('alert')).toBeNull();
+    expect(bar.contains(document.activeElement)).toBe(false);
+  });
+
+  it('shows the ring with the progress for a running batch, and no expand button', () => {
+    render(
+      <UploadBar words='Uploading 3 files' detail='2 of 3' percent={50} />
+    );
+    const bar = screen.getByRole('region', { name: 'Uploads' });
+    expect(bar).toHaveTextContent('Uploading 3 files2 of 3');
+    expect(bar).toHaveStyle({ '--upload-done': '50' });
+    expect(bar).toHaveAttribute('data-tone', 'run');
+    expect(bar.querySelector('circle.stroke-primary')).not.toBeNull();
+    expect(within(bar).queryByRole('button')).toBeNull();
+  });
+
+  it('shows no detail when none is given', () => {
+    render(<UploadBar words='Uploading cat.png' />);
+    expect(screen.getByRole('region', { name: 'Uploads' })).toHaveTextContent(
+      /^Uploading cat\.png$/
+    );
+  });
+
+  it('swaps the ring for the error icon on a failure, and Dismiss calls back', async () => {
+    const user = userEvent.setup();
+    const onDismiss = vi.fn();
+    render(
+      <UploadBar
+        failed
+        words="1 of 3 files couldn't upload"
+        onDismiss={onDismiss}
+      />
+    );
+    const bar = screen.getByRole('region', { name: 'Uploads' });
+    expect(bar).toHaveAttribute('data-tone', 'fail');
+    expect(bar.querySelector('circle.stroke-primary')).toBeNull();
+    expect(bar.querySelector('svg')).not.toBeNull();
+    await user.click(within(bar).getByRole('button', { name: 'Dismiss' }));
+    expect(onDismiss).toHaveBeenCalledOnce();
   });
 });
 

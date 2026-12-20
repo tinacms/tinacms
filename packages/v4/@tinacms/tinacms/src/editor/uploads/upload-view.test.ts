@@ -164,3 +164,78 @@ describe('the upload list as data for the Save progress widget', () => {
     expect(view(files).button).toEqual({ mode: 'idle' });
   });
 });
+
+describe('the Uploads bar in the corner', () => {
+  const closed = { mediaOpen: false };
+
+  it('shows a batch with the ring percent and "N of M"', () => {
+    const batch = view(
+      [
+        file('a', { status: 'done', fraction: 1, savedAs: 'a.jpg' }),
+        file('b', { status: 'uploading', fraction: 0.5 }),
+        file('c'),
+      ],
+      closed
+    );
+    expect(batch.bar).toEqual({
+      tone: 'run',
+      words: 'Uploading 3 files',
+      detail: '2 of 3',
+      percent: 50,
+    });
+  });
+
+  it('shows one file by name with its percent, and no percent before the provider reports one', () => {
+    expect(
+      view([file('cat', { status: 'uploading', fraction: 0.4 })], closed).bar
+    ).toMatchObject({ words: 'Uploading cat.jpg', detail: '40%' });
+    expect(
+      view([file('cat', { status: 'uploading', fraction: null })], closed).bar
+    ).toEqual({ tone: 'run', words: 'Uploading cat.jpg', percent: 0 });
+  });
+
+  it('hides while Media is open', () => {
+    expect(
+      view([file('a', { status: 'uploading', fraction: 0.4 })], {
+        mediaOpen: true,
+      }).bar
+    ).toBeNull();
+  });
+
+  it('hides while a save holds every unfinished file, and shows once one has started', () => {
+    expect(view([file('a'), file('b')], { ...closed, saving: true }).bar).toBe(
+      null
+    );
+    expect(
+      view([file('a', { status: 'uploading', fraction: 0.2 }), file('b')], {
+        ...closed,
+        saving: true,
+      }).bar
+    ).toMatchObject({ tone: 'run' });
+  });
+
+  it('keeps an unseen failure with the head words, and drops it once seen or Media opens', () => {
+    const files = [
+      file('a', { status: 'done', fraction: 1, savedAs: 'a.jpg' }),
+      file('b', { status: 'failed', reason: 'Network down' }),
+      file('c', { status: 'done', fraction: 1, savedAs: 'c.jpg' }),
+    ];
+    expect(view(files, closed).bar).toEqual({
+      tone: 'fail',
+      words: "1 of 3 files couldn't upload",
+      percent: 0,
+    });
+    expect(view(files, { ...closed, seen: true }).bar).toBeNull();
+    expect(view(files, { mediaOpen: true }).bar).toBeNull();
+  });
+
+  it('goes away when a batch ends with no failure, settling or not', () => {
+    const files = [
+      file('a', { status: 'done', fraction: 1, savedAs: 'a.jpg' }),
+      file('b', { status: 'done', fraction: 1, savedAs: 'b.jpg' }),
+    ];
+    expect(view(files, closed).bar).toBeNull();
+    expect(view(files, { ...closed, settling: true }).bar).toBeNull();
+    expect(view([], closed).bar).toBeNull();
+  });
+});

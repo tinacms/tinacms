@@ -3,9 +3,11 @@ import { type RefObject, useEffect, useLayoutEffect, useRef } from 'react';
 import { get } from 'react-hook-form';
 import type { DocumentEntry } from '../core/content/contract';
 import { type FieldAddress, toFieldAddress } from '../core/field/address';
+import type { FieldRegistry } from '../core/field/registry';
+import { documentValuesOf } from '../core/form/document-values';
 import {
-  type ReferenceTarget,
   collectReferences,
+  type ReferenceTarget,
   resolveReferences,
 } from '../core/form/references';
 import { invariant } from '../core/invariant';
@@ -24,10 +26,10 @@ import {
   useFormStore,
 } from '../form/form-store';
 import {
-  type Mark,
   isActivateMessage,
   isDocumentsMessage,
   isReadyMessage,
+  type Mark,
   outlineMessage,
   valuesMessage,
 } from '../preview/protocol';
@@ -36,23 +38,27 @@ import {
   contentKeys,
   useCurrentBranch,
 } from './content-queries';
+import { fieldsAlong } from './form-view-state';
+import {
+  useFieldRegistry,
+  useOptionalContentSlice,
+  useSchemaCollections,
+} from './hooks';
 import {
   CARD_SELECTOR,
-  FORM_ROOT_SELECTOR,
   cardAddressOf,
+  FORM_ROOT_SELECTOR,
   formIdOf,
   listOf,
 } from './outline-markup';
-import { fieldsAlong } from './form-view-state';
-import { useOptionalContentSlice, useSchemaCollections } from './hooks';
 import {
-  type DocumentRef,
-  type ReferenceStep,
   collectionOfPath,
+  type DocumentRef,
   decidePlacement,
   findCrossing,
+  type ReferenceStep,
 } from './preview-activate';
-import { type Follower, createFollower } from './preview-follow';
+import { createFollower, type Follower } from './preview-follow';
 
 export type { DocumentRef, ReferenceStep } from './preview-activate';
 
@@ -83,6 +89,7 @@ interface Persistent {
   follower: Follower;
   warned: Set<string>;
   click: number;
+  follow: number;
   lastOutline: string | null;
   frame: number | null;
   /** A `focusout` happened, so the next frame checks whether focus left the form. */
@@ -99,14 +106,13 @@ type Deps = {
   iframeRef: RefObject<HTMLIFrameElement | null>;
   targetOrigin: string;
   collections: CollectionSchema[];
+  registry: FieldRegistry;
   content: ReturnType<typeof useOptionalContentSlice>;
   queryClient: QueryClient;
   branch: string | undefined;
   options: PreviewConnectionOptions;
   persistent: Persistent;
 };
-
-const documentOf = (values: FormValues): TinaDocument => toDocument(values);
 
 function originOf(url: string): string | undefined {
   try {
@@ -121,6 +127,7 @@ function createHandlers(deps: Deps) {
     iframeRef,
     targetOrigin,
     collections,
+    registry,
     content,
     queryClient,
     branch,
@@ -156,7 +163,7 @@ function createHandlers(deps: Deps) {
   ): DocumentShape | undefined => {
     const collection = collectionFor(path);
     if (!(collection && values)) return undefined;
-    return documentShapeOf(collection, documentOf(values)[TEMPLATE_KEY]);
+    return documentShapeOf(collection, toDocument(values)[TEMPLATE_KEY]);
   };
 
   const warnOnce = (key: string, message: string) => {
@@ -164,6 +171,19 @@ function createHandlers(deps: Deps) {
     persistent.warned.add(key);
     console.warn(message);
   };
+
+  // The form holds rich-text anchor data beside the tree; the page reads the document.
+  const documentOf = (
+    values: FormValues,
+    collection: DocumentShape | undefined,
+    path: string
+  ): TinaDocument =>
+    collection
+      ? documentValuesOf(toDocument(values), collection.fields, {
+          registry,
+          documentPath: path,
+        })
+      : toDocument(values);
 
   const cachedDocument = ({ collection, path }: ReferenceTarget) =>
     queryClient.getQueryData<DocumentEntry | null>(
@@ -173,24 +193,36 @@ function createHandlers(deps: Deps) {
   // A referenced document's live form wins over its saved copy.
   const resolveReference = (reference: ReferenceTarget) => {
     const live = forms()[toFormId(reference.path)];
-    return live ? documentOf(live.values) : cachedDocument(reference);
+    if (!live) return cachedDocument(reference);
+    const collection = collections.find(
+      (each) => each.name === reference.collection
+    );
+    const shape = collection
+      ? documentShapeOf(collection, toDocument(live.values)[TEMPLATE_KEY])
+      : undefined;
+    return documentOf(live.values, shape, reference.path);
   };
 
   const resolved = (
     collection: DocumentShape,
-    values: FormValues
+    values: FormValues,
+    path: string
   ): TinaDocument =>
     resolveReferences(
-      documentOf(values),
+      documentOf(values, collection, path),
       collection.fields,
       collections,
       resolveReference
     );
 
-  const warmReferences = (collection: DocumentShape, values: FormValues) => {
+  const warmReferences = (
+    collection: DocumentShape,
+    values: FormValues,
+    path: string
+  ) => {
     if (!content) return;
     for (const reference of collectReferences(
-      documentOf(values),
+      documentOf(values, collection, path),
       collection.fields,
       collections
     )) {
@@ -227,8 +259,8 @@ function createHandlers(deps: Deps) {
     const scope = forms()[toFormId(path)];
     const collection = shapeFor(path, scope?.values);
     if (!(collection && scope)) return;
-    post(valuesMessage(resolved(collection, scope.values), documentName));
-    warmReferences(collection, scope.values);
+    post(valuesMessage(resolved(collection, scope.values, path), documentName));
+    warmReferences(collection, scope.values, path);
   };
 
   // The document an older page, which declares nothing, is fed.
@@ -250,7 +282,7 @@ function createHandlers(deps: Deps) {
       const collection = shapeFor(path, values);
       if (!(collection && values)) continue;
       for (const reference of collectReferences(
-        documentOf(values),
+        documentOf(values, collection, path),
         collection.fields,
         collections
       )) {
@@ -313,8 +345,11 @@ function createHandlers(deps: Deps) {
     const collection = shapeFor(path, values);
     const label =
       collection && values
-        ? fieldsAlong(entry.address, collection.fields, (address) =>
-            get(values, address)
+        ? fieldsAlong(
+            entry.address,
+            collection.fields,
+            (address) => get(values, address),
+            registry
           ).at(-1)?.label
         : undefined;
     return {
@@ -476,11 +511,14 @@ function createHandlers(deps: Deps) {
   };
 
   const followOpen = async (path: string) => {
+    const token = ++persistent.follow;
+    const click = persistent.click;
     if (open?.path === path && !step) return;
     const ref = refOf(path);
     if (!ref) return;
     const ready = ensureDocument(ref);
     if (ready !== true && !(await ready)) return;
+    if (token !== persistent.follow || click !== persistent.click) return;
     options.onOpen?.(ref, null);
   };
 
@@ -563,6 +601,7 @@ function createHandlers(deps: Deps) {
         } else if (data.url !== undefined) {
           follower().clear(data.url);
         }
+        if (follower().main() === null) persistent.follow += 1;
         publishAll();
         sendOutline(true);
       } else if (isActivateMessage(data)) {
@@ -632,6 +671,7 @@ export function usePreviewConnection(
     "targetOrigin must name the preview's origin — never '*'."
   );
   const collections = useSchemaCollections();
+  const registry = useFieldRegistry();
   const content = useOptionalContentSlice();
   const queryClient = useQueryClient();
   const branch = useCurrentBranch();
@@ -645,6 +685,7 @@ export function usePreviewConnection(
     }),
     warned: new Set(),
     click: 0,
+    follow: 0,
     lastOutline: null,
     frame: null,
     heard: false,
@@ -659,6 +700,7 @@ export function usePreviewConnection(
     iframeRef,
     targetOrigin,
     collections,
+    registry,
     content,
     queryClient,
     branch,
@@ -692,6 +734,7 @@ export function usePreviewConnection(
   const showing = options.showsPreview ?? true;
   useLayoutEffect(() => {
     persistent.follower.setShowing(showing);
+    if (!showing) persistent.follow += 1;
   }, [persistent, showing]);
 
   const openPath = options.open?.path;

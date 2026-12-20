@@ -21,6 +21,19 @@ const importRichTextType = (types: string) =>
 /** codegen declares `Exact` but keeps it local; `types.ts` has always exported it. */
 const reexportExact = (types: string) => `${types}\nexport type { Exact };\n`;
 
+// typescript-operations v6 re-emits every input and enum its operations use,
+// which duplicates the declarations the typescript plugin already writes into
+// the same file. Pointing `importSchemaTypesFrom` at a sentinel path makes it
+// skip those declarations and reference them unqualified (`namespacedImportName:
+// ''`); the sentinel import it then prepends is stripped below.
+const SHARED_SCHEMA_TYPES_PATH = '~tinacms-generated-schema-types';
+const sharedSchemaTypesImportPattern = new RegExp(
+  `^import type \\* from '[^']*${SHARED_SCHEMA_TYPES_PATH.slice(1)}';?\\r?\\n?`,
+  'gm'
+);
+const stripSharedSchemaTypesImport = (types: string) =>
+  types.replace(sharedSchemaTypesImportPattern, '');
+
 export const generateTypes = async (
   schema: GraphQLSchema,
   queryPointers: string[],
@@ -50,7 +63,12 @@ export const generateTypes = async (
     },
     plugins: [
       { typescript: {} },
-      { typescriptOperations: {} },
+      {
+        typescriptOperations: {
+          importSchemaTypesFrom: SHARED_SCHEMA_TYPES_PATH,
+          namespacedImportName: '',
+        },
+      },
       {
         typescriptSdk: {},
       },
@@ -69,7 +87,7 @@ export const generateTypes = async (
       AddGeneratedClient: AddGeneratedClient(apiURL),
     },
   });
-  return reexportExact(importRichTextType(res));
+  return reexportExact(importRichTextType(stripSharedSchemaTypesImport(res)));
 };
 
 const loadGraphQLDocuments = async (pointers: string[]) => {

@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AuthError } from '../../../core/auth/contract';
 import type { SliceState } from '../../../core/plugin';
 import {
+  TINACLOUD_TOKEN_URL as TOKEN_URL,
+  grantOf,
   jwtExpiringIn,
   loginTokens,
-  postMessageFrom,
-  stubLoginPopup,
+  returnFromTinaCloud,
   tinaCloudIdentity,
   tinaCloudUser,
 } from '../../../test/tinacloud-login';
@@ -15,10 +15,6 @@ import { createTinaCloudAuth } from './tinacloud-auth.client';
 const CURRENT_USER_URL = `${TINACLOUD_IDENTITY_URL}/v2/apps/abc/currentUser`;
 
 const PROJECT_URL = `${TINACLOUD_IDENTITY_URL}/v2/apps/abc`;
-
-const AUTH_CONFIG_URL = `${TINACLOUD_IDENTITY_URL}/v2/auth/config`;
-
-const TOKEN_URL = `${TINACLOUD_IDENTITY_URL}/oauth/token`;
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status });
@@ -33,6 +29,29 @@ const stubFetch = (
   return fetchMock;
 };
 
+/**
+ * `/oauth/token` answers the first code exchange and later refreshes, so the
+ * grant decides: `exchange` answers the code and `refresh` answers a refresh.
+ */
+const stubTinaCloud = ({
+  exchange = loginTokens(),
+  refresh,
+  identity = {},
+  respond,
+}: {
+  exchange?: object;
+  refresh?: (init?: RequestInit) => Response | Promise<Response>;
+  identity?: { user?: object; role?: string };
+  respond?: (url: string) => Response | Promise<Response> | undefined;
+} = {}) =>
+  stubFetch(
+    (url, init) =>
+      respond?.(url) ??
+      (url === TOKEN_URL && grantOf(init) === 'refresh_token' && refresh
+        ? refresh(init)
+        : tinaCloudIdentity(url, { ...identity, tokens: exchange }, init))
+  );
+
 const boot = () => {
   const auth = createTinaCloudAuth({ clientId: 'abc' });
   const state: SliceState = {};
@@ -46,17 +65,17 @@ const boot = () => {
   return { slice, state, tinaCloudToken: slice.getToken };
 };
 
-const signIn = async (tokens = loginTokens()) => {
-  const { complete } = stubLoginPopup();
+/** Signs in as production does: the page returns from TinaCloud with a code, then boots. */
+const signIn = async (settled = 'signed-in') => {
+  returnFromTinaCloud();
   const booted = boot();
-  const login = booted.slice.login();
-  complete(tokens);
-  await login;
+  await vi.waitFor(() => expect(booted.state.status).toBe(settled));
   return booted;
 };
 
 beforeEach(() => {
-  stubFetch((url) => tinaCloudIdentity(url));
+  stubTinaCloud();
+  vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
 afterEach(() => {
@@ -74,22 +93,12 @@ describe('TinaCloud auth slice', () => {
     expect(await tinaCloudToken()).toBeUndefined();
   });
 
-  it('signs in through the TinaCloud popup and keeps the token in memory', async () => {
-    const fetchMock = stubFetch((url) => tinaCloudIdentity(url));
-    const { popup, open, complete } = stubLoginPopup();
-    const { slice, state, tinaCloudToken } = boot();
+  it('signs in and keeps the token in memory', async () => {
+    const fetchMock = stubTinaCloud();
+    const { state, tinaCloudToken } = await signIn();
 
-    const login = slice.login();
-    complete();
-    await login;
-
-    const [url] = open.mock.calls[0];
-    expect(String(url)).toBe(
-      `https://app.tina.io/signin?clientId=abc&origin=${encodeURIComponent(window.location.origin)}`
-    );
-    expect(popup.close).toHaveBeenCalled();
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
-      AUTH_CONFIG_URL,
+      TOKEN_URL,
       CURRENT_USER_URL,
       PROJECT_URL,
     ]);
@@ -106,60 +115,22 @@ describe('TinaCloud auth slice', () => {
     expect(await tinaCloudToken()).toBe('id-token');
   });
 
-  it('ignores messages from another origin or another window', async () => {
-    const fetchMock = stubFetch((url) => tinaCloudIdentity(url));
-    const { popup, opened, complete } = stubLoginPopup();
-    const { slice, state } = boot();
-
-    const login = slice.login();
-    await opened();
-    postMessageFrom(popup, loginTokens(), 'https://evil.example');
-    postMessageFrom(window, loginTokens());
-    postMessageFrom(popup, { ...loginTokens(), source: 'other' });
-    expect(popup.close).not.toHaveBeenCalled();
-    expect(fetchMock).toHaveBeenCalledOnce();
-
-    complete();
-    await login;
-    expect(state.status).toBe('signed-in');
-  });
-
-  it('rejects with unauthenticated when the editor closes the popup', async () => {
-    vi.useFakeTimers();
-    const { popup, opened } = stubLoginPopup();
-    const { slice, state } = boot();
-
-    const login = slice.login();
-    await opened();
-    const assertion = expect(login).rejects.toMatchObject({
-      code: 'unauthenticated',
-      detail: expect.stringContaining('closed'),
-    });
-    popup.closed = true;
-    await vi.advanceTimersByTimeAsync(500);
-    await assertion;
-    expect(state.status).toBe('signed-out');
-  });
-
-  it('rejects with popup-blocked when the browser blocks the popup', async () => {
-    vi.spyOn(window, 'open').mockReturnValue(null);
-    await expect(boot().slice.login()).rejects.toMatchObject({
-      code: 'popup-blocked',
-    });
-  });
-
   it('rejects tokens in an unknown format', async () => {
-    const { complete } = stubLoginPopup();
-    const login = boot().slice.login();
-    complete({ source: 'tinaCloudLogin', access_token: 42 });
-    await expect(login).rejects.toMatchObject({ code: 'invalid-response' });
+    stubTinaCloud({ exchange: { access_token: 42 } });
+    const { state } = await signIn('signed-out');
+    expect(state).toMatchObject({
+      status: 'signed-out',
+      error: { code: 'invalid-response' },
+    });
   });
 
   it('rejects an access token that is not a JWT', async () => {
-    const { complete } = stubLoginPopup();
-    const login = boot().slice.login();
-    complete({ ...loginTokens(), access_token: 'opaque' });
-    await expect(login).rejects.toMatchObject({ code: 'invalid-response' });
+    stubTinaCloud({ exchange: { ...loginTokens(), access_token: 'opaque' } });
+    const { state } = await signIn('signed-out');
+    expect(state).toMatchObject({
+      status: 'signed-out',
+      error: { code: 'invalid-response' },
+    });
   });
 
   it.each([
@@ -169,18 +140,12 @@ describe('TinaCloud auth slice', () => {
     ['network', () => json({}, 503)],
     ['invalid-response', () => json({ fullName: 'No Id' })],
     ['invalid-response', () => new Response('<html>')],
-  ])('maps a failed user lookup to %s', async (code, respond) => {
-    stubFetch((url) =>
-      url === AUTH_CONFIG_URL ? tinaCloudIdentity(url) : respond()
-    );
-    const { complete } = stubLoginPopup();
-    const { slice, state, tinaCloudToken } = boot();
-    const login = slice.login();
-    complete();
-    const failure = await login.catch((cause: unknown) => cause);
-    expect(failure).toBeInstanceOf(AuthError);
-    expect(failure).toMatchObject({ code });
-    expect(state.status).toBe('signed-out');
+  ])('maps a failed user lookup to %s', async (code, lookup) => {
+    stubTinaCloud({
+      respond: (url) => (url === CURRENT_USER_URL ? lookup() : undefined),
+    });
+    const { state, tinaCloudToken } = await signIn('signed-out');
+    expect(state).toMatchObject({ status: 'signed-out', error: { code } });
     expect(await tinaCloudToken()).toBeUndefined();
   });
 
@@ -191,14 +156,14 @@ describe('TinaCloud auth slice', () => {
     ['editor', 'editor'],
     ['user', 'editor'],
   ])('gives the project role "%s" the %s role', async (role, expected) => {
-    stubFetch((url) => tinaCloudIdentity(url, { role }));
+    stubTinaCloud({ identity: { role } });
     const { state } = await signIn();
     expect(state).toMatchObject({ status: 'signed-in', roles: [expected] });
   });
 
   it('signs in a user whose name and email TinaCloud sends empty', async () => {
     const user = { ...tinaCloudUser, fullName: '', email: '' };
-    stubFetch((url) => tinaCloudIdentity(url, { user }));
+    stubTinaCloud({ identity: { user } });
     const { state } = await signIn();
     expect(state).toMatchObject({
       status: 'signed-in',
@@ -207,45 +172,42 @@ describe('TinaCloud auth slice', () => {
   });
 
   it('fails a project lookup TinaCloud refuses, with no token kept', async () => {
-    stubFetch((url) =>
-      url === PROJECT_URL ? json({}, 403) : tinaCloudIdentity(url)
-    );
-    const { complete } = stubLoginPopup();
-    const { slice, state, tinaCloudToken } = boot();
-    const login = slice.login();
-    complete();
-    await expect(login).rejects.toMatchObject({ code: 'no-access' });
-    expect(state.status).toBe('signed-out');
+    stubTinaCloud({
+      respond: (url) => (url === PROJECT_URL ? json({}, 403) : undefined),
+    });
+    const { state, tinaCloudToken } = await signIn('signed-out');
+    expect(state).toMatchObject({
+      status: 'signed-out',
+      error: { code: 'no-access' },
+    });
     expect(await tinaCloudToken()).toBeUndefined();
   });
 
   it('sets forbidden, with no token, for an account that is not verified', async () => {
-    const fetchMock = stubFetch((url) =>
-      tinaCloudIdentity(url, { user: { ...tinaCloudUser, verified: false } })
-    );
-    const { complete } = stubLoginPopup();
-    const { slice, state, tinaCloudToken } = boot();
-    const login = slice.login();
-    complete();
-    await login;
+    const fetchMock = stubTinaCloud({
+      identity: { user: { ...tinaCloudUser, verified: false } },
+    });
+    const { state, tinaCloudToken } = await signIn('forbidden');
     expect(state).toMatchObject({ status: 'forbidden', user: { id: 'ada' } });
     expect(await tinaCloudToken()).toBeUndefined();
     expect(fetchMock).not.toHaveBeenCalledWith(PROJECT_URL, expect.anything());
   });
 
   it('refreshes the token once when it expires within two minutes', async () => {
-    const fetchMock = stubFetch((url) =>
-      url === TOKEN_URL
-        ? json({ access_token: jwtExpiringIn(3600), id_token: 'id-token-2' })
-        : tinaCloudIdentity(url)
-    );
-    const { tinaCloudToken } = await signIn(loginTokens(60));
+    const fetchMock = stubTinaCloud({
+      exchange: loginTokens(60),
+      refresh: () =>
+        json({ access_token: jwtExpiringIn(3600), id_token: 'id-token-2' }),
+    });
+    const { tinaCloudToken } = await signIn();
 
     expect(await Promise.all([tinaCloudToken(), tinaCloudToken()])).toEqual([
       'id-token-2',
       'id-token-2',
     ]);
-    const refreshes = fetchMock.mock.calls.filter(([url]) => url === TOKEN_URL);
+    const refreshes = fetchMock.mock.calls.filter(
+      ([url, init]) => url === TOKEN_URL && grantOf(init) === 'refresh_token'
+    );
     expect(refreshes).toHaveLength(1);
     expect(
       Object.fromEntries(new URLSearchParams(String(refreshes[0][1]?.body)))
@@ -256,24 +218,29 @@ describe('TinaCloud auth slice', () => {
     });
     expect(await tinaCloudToken()).toBe('id-token-2');
     expect(
-      fetchMock.mock.calls.filter(([url]) => url === TOKEN_URL)
+      fetchMock.mock.calls.filter(
+        ([url, init]) => url === TOKEN_URL && grantOf(init) === 'refresh_token'
+      )
     ).toHaveLength(1);
   });
 
   it('does not refresh a token that is far from expiry', async () => {
-    const fetchMock = stubFetch((url) => tinaCloudIdentity(url));
+    const fetchMock = stubTinaCloud();
     const { tinaCloudToken } = await signIn();
     expect(await tinaCloudToken()).toBe('id-token');
-    expect(fetchMock).not.toHaveBeenCalledWith(TOKEN_URL, expect.anything());
+    expect(
+      fetchMock.mock.calls.filter(
+        ([url, init]) => url === TOKEN_URL && grantOf(init) === 'refresh_token'
+      )
+    ).toHaveLength(0);
   });
 
   it('signs out with expired when TinaCloud refuses the refresh', async () => {
-    stubFetch((url) =>
-      url === TOKEN_URL
-        ? json({ error: 'invalid_grant' }, 400)
-        : tinaCloudIdentity(url)
-    );
-    const { state, tinaCloudToken } = await signIn(loginTokens(60));
+    stubTinaCloud({
+      exchange: loginTokens(60),
+      refresh: () => json({ error: 'invalid_grant' }, 400),
+    });
+    const { state, tinaCloudToken } = await signIn();
     await expect(tinaCloudToken()).rejects.toMatchObject({ code: 'expired' });
     expect(state).toMatchObject({ status: 'signed-out', user: null });
     expect(await tinaCloudToken()).toBeUndefined();
@@ -281,15 +248,17 @@ describe('TinaCloud auth slice', () => {
 
   it('keeps the session when the refresh cannot reach TinaCloud', async () => {
     let online = false;
-    stubFetch((url) => {
-      if (url !== TOKEN_URL) return tinaCloudIdentity(url);
-      if (!online) return Promise.reject(new TypeError('Failed to fetch'));
-      return json({
-        access_token: jwtExpiringIn(3600),
-        id_token: 'id-token-2',
-      });
+    stubTinaCloud({
+      exchange: loginTokens(60),
+      refresh: () => {
+        if (!online) return Promise.reject(new TypeError('Failed to fetch'));
+        return json({
+          access_token: jwtExpiringIn(3600),
+          id_token: 'id-token-2',
+        });
+      },
     });
-    const { state, tinaCloudToken } = await signIn(loginTokens(60));
+    const { state, tinaCloudToken } = await signIn();
     await expect(tinaCloudToken()).rejects.toMatchObject({ code: 'network' });
     expect(state.status).toBe('signed-in');
     online = true;
@@ -297,10 +266,11 @@ describe('TinaCloud auth slice', () => {
   });
 
   it('rejects refreshed tokens in an unknown format', async () => {
-    stubFetch((url) =>
-      url === TOKEN_URL ? json({ id_token: 'x' }) : tinaCloudIdentity(url)
-    );
-    const { tinaCloudToken } = await signIn(loginTokens(60));
+    stubTinaCloud({
+      exchange: loginTokens(60),
+      refresh: () => json({ id_token: 'x' }),
+    });
+    const { tinaCloudToken } = await signIn();
     await expect(tinaCloudToken()).rejects.toMatchObject({
       code: 'invalid-response',
     });
@@ -308,65 +278,74 @@ describe('TinaCloud auth slice', () => {
 
   it('falls back to the access token and keeps the refresh token when a refresh leaves them out', async () => {
     const accessToken = jwtExpiringIn(60, 'second');
-    const fetchMock = stubFetch((url) =>
-      url === TOKEN_URL
-        ? json({ access_token: accessToken })
-        : tinaCloudIdentity(url)
-    );
-    const { tinaCloudToken } = await signIn(loginTokens(60));
+    const fetchMock = stubTinaCloud({
+      exchange: loginTokens(60),
+      refresh: () => json({ access_token: accessToken }),
+    });
+    const { tinaCloudToken } = await signIn();
     expect(await tinaCloudToken()).toBe(accessToken);
     await tinaCloudToken();
-    const refreshes = fetchMock.mock.calls.filter(([url]) => url === TOKEN_URL);
+    const refreshes = fetchMock.mock.calls.filter(
+      ([url, init]) => url === TOKEN_URL && grantOf(init) === 'refresh_token'
+    );
     expect(
       new URLSearchParams(String(refreshes[1][1]?.body)).get('refresh_token')
     ).toBe('refresh-token');
   });
 
   it('keeps the session when TinaCloud rate-limits the refresh', async () => {
-    stubFetch((url) =>
-      url === TOKEN_URL ? json({}, 429) : tinaCloudIdentity(url)
-    );
-    const { state, tinaCloudToken } = await signIn(loginTokens(60));
+    stubTinaCloud({
+      exchange: loginTokens(60),
+      refresh: () => json({}, 429),
+    });
+    const { state, tinaCloudToken } = await signIn();
     await expect(tinaCloudToken()).rejects.toMatchObject({ code: 'network' });
     expect(state.status).toBe('signed-in');
   });
 
-  it('stays signed out when logout runs during a pending login', async () => {
+  it('stays signed out when logout runs during a pending sign-in', async () => {
     let finishLookup = (_response: Response) => {};
-    stubFetch((url) =>
-      url === CURRENT_USER_URL
-        ? new Promise<Response>((resolve) => {
-            finishLookup = resolve;
-          })
-        : tinaCloudIdentity(url)
-    );
-    const { complete } = stubLoginPopup();
+    stubTinaCloud({
+      respond: (url) =>
+        url === CURRENT_USER_URL
+          ? new Promise<Response>((resolve) => {
+              finishLookup = resolve;
+            })
+          : undefined,
+    });
+    returnFromTinaCloud();
     const { slice, state, tinaCloudToken } = boot();
-    const login = slice.login();
-    complete();
     await vi.waitFor(() =>
       expect(fetch).toHaveBeenCalledWith(CURRENT_USER_URL, expect.anything())
     );
     await slice.logout();
     finishLookup(json(tinaCloudUser));
-    await login;
+    await vi.waitFor(() =>
+      expect(fetch).toHaveBeenCalledWith(PROJECT_URL, expect.anything())
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(state.status).toBe('signed-out');
     expect(await tinaCloudToken()).toBeUndefined();
   });
 
   it('drops a refresh that lands after logout', async () => {
     let finishRefresh = (_response: Response) => {};
-    stubFetch((url) =>
-      url === TOKEN_URL
-        ? new Promise<Response>((resolve) => {
-            finishRefresh = resolve;
-          })
-        : tinaCloudIdentity(url)
-    );
-    const { slice, tinaCloudToken } = await signIn(loginTokens(60));
+    stubTinaCloud({
+      exchange: loginTokens(60),
+      refresh: () =>
+        new Promise<Response>((resolve) => {
+          finishRefresh = resolve;
+        }),
+    });
+    const { slice, tinaCloudToken } = await signIn();
     const pending = tinaCloudToken();
     await vi.waitFor(() =>
-      expect(fetch).toHaveBeenCalledWith(TOKEN_URL, expect.anything())
+      expect(fetch).toHaveBeenCalledWith(
+        TOKEN_URL,
+        expect.objectContaining({
+          body: expect.stringContaining('grant_type=refresh_token'),
+        })
+      )
     );
     await slice.logout();
     finishRefresh(
@@ -376,31 +355,7 @@ describe('TinaCloud auth slice', () => {
     expect(await tinaCloudToken()).toBeUndefined();
   });
 
-  it('uses the new session when an old refresh fails after a re-login', async () => {
-    let failRefresh = (_response: Response) => {};
-    stubFetch((url) =>
-      url === TOKEN_URL
-        ? new Promise<Response>((resolve) => {
-            failRefresh = resolve;
-          })
-        : tinaCloudIdentity(url)
-    );
-    const { slice, tinaCloudToken } = await signIn(loginTokens(60));
-    const pending = tinaCloudToken();
-    await vi.waitFor(() =>
-      expect(fetch).toHaveBeenCalledWith(TOKEN_URL, expect.anything())
-    );
-    await slice.logout();
-    const { complete } = stubLoginPopup();
-    const login = slice.login();
-    complete({ ...loginTokens(), id_token: 'id-token-2' });
-    await login;
-    failRefresh(json({ error: 'invalid_grant' }, 400));
-    expect(await pending).toBe('id-token-2');
-  });
-
   it('forgets the token on logout', async () => {
-    stubFetch((url) => tinaCloudIdentity(url));
     const { slice, state, tinaCloudToken } = await signIn();
     await slice.logout();
     expect(state).toMatchObject({ status: 'signed-out', user: null });
@@ -411,28 +366,11 @@ describe('TinaCloud auth slice', () => {
 describe('TinaCloud redirect sign-in', () => {
   const PKCE_KEY = 'tinacms-tinacloud-pkce';
 
-  const returnFromTinaCloud = (
-    query: string,
-    pending: Record<string, string> | null = {
-      clientId: 'abc',
-      verifier: 'the-verifier',
-      state: 'the-state',
-      search: '?site=1',
-      hash: '#/collections/posts',
-    }
-  ) => {
-    if (pending) sessionStorage.setItem(PKCE_KEY, JSON.stringify(pending));
-    window.history.replaceState(null, '', `/admin/?${query}`);
-  };
-
   const currentPath = () =>
     `${window.location.pathname}${window.location.search}${window.location.hash}`;
 
-  const signedInTokens = (accessToken = jwtExpiringIn(3600)) =>
-    json({ access_token: accessToken, refresh_token: 'refresh' });
-
-  it('redirects to the WorkOS sign-in instead of opening the popup', async () => {
-    stubFetch((url) => tinaCloudIdentity(url, { workosEnabled: true }));
+  it('redirects to the TinaCloud sign-in with no popup and no auth config request', async () => {
+    const fetchMock = stubTinaCloud();
     const open = vi.spyOn(window, 'open');
     const assign = vi
       .spyOn(window.location, 'assign')
@@ -443,6 +381,7 @@ describe('TinaCloud redirect sign-in', () => {
     await vi.waitFor(() => expect(assign).toHaveBeenCalled());
 
     expect(open).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
     const target = new URL(String(assign.mock.calls[0][0]));
     expect(target.origin + target.pathname).toBe(
       `${TINACLOUD_IDENTITY_URL}/v2/auth/tinacms`
@@ -473,9 +412,9 @@ describe('TinaCloud redirect sign-in', () => {
 
   it('signs in with the code TinaCloud returns, keeping no token in storage', async () => {
     const accessToken = jwtExpiringIn(3600);
-    const fetchMock = stubFetch((url) =>
-      url === TOKEN_URL ? signedInTokens(accessToken) : tinaCloudIdentity(url)
-    );
+    const fetchMock = stubTinaCloud({
+      exchange: { access_token: accessToken, refresh_token: 'refresh' },
+    });
     returnFromTinaCloud('code=the-code&state=the-state');
 
     const { state, tinaCloudToken } = boot();
@@ -500,9 +439,7 @@ describe('TinaCloud redirect sign-in', () => {
   });
 
   it('shares one code exchange when StrictMode boots the admin twice', async () => {
-    const fetchMock = stubFetch((url) =>
-      url === TOKEN_URL ? signedInTokens() : tinaCloudIdentity(url)
-    );
+    const fetchMock = stubTinaCloud();
     returnFromTinaCloud('code=the-code&state=the-state');
 
     const discarded = boot();
@@ -521,8 +458,7 @@ describe('TinaCloud redirect sign-in', () => {
     ['a state this tab did not send', 'code=the-code&state=forged'],
     ['an error', 'error=access_denied&state=the-state'],
   ])('shows why when the sign-in returns with %s', async (_case, query) => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    const fetchMock = stubFetch((url) => tinaCloudIdentity(url));
+    const fetchMock = stubTinaCloud();
     returnFromTinaCloud(query);
 
     const { state } = boot();
@@ -538,10 +474,9 @@ describe('TinaCloud redirect sign-in', () => {
   });
 
   it('shows why when TinaCloud refuses the code', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    stubFetch((url) =>
-      url === TOKEN_URL ? json({}, 401) : tinaCloudIdentity(url)
-    );
+    stubTinaCloud({
+      respond: (url) => (url === TOKEN_URL ? json({}, 401) : undefined),
+    });
     returnFromTinaCloud('code=the-code&state=the-state');
 
     const { state, tinaCloudToken } = boot();

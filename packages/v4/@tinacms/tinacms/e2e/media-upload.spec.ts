@@ -567,3 +567,34 @@ test('a name with no start part never gets an ellipsis in the upload list', asyn
   expect(look.parts).toBe(1);
   await expect(drawn.getByText('…', { exact: true })).toHaveCount(0);
 });
+
+test('a running batch shows as a bar in the corner while Media is closed and goes when Media opens', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/#/screens/media');
+  const pane = page.getByRole('complementary', { name: 'Media' });
+  await expect(pane.getByRole('button', { name: 'preview.svg' })).toBeVisible();
+  const release = await holdUploads(page);
+  await pane
+    .getByLabel('Choose files to upload')
+    .setInputFiles([svgFile('preview.svg'), svgFile('e2e-fresh.svg')]);
+  await expect(
+    pane.getByRole('button', { name: 'Uploading 1 of 2' })
+  ).toBeVisible();
+
+  const bar = page.getByRole('region', { name: 'Uploads' });
+  await expect(bar).toHaveCount(0);
+
+  await pane.getByRole('button', { name: 'Close' }).click();
+  await expect(pane).toBeHidden();
+  await expect(bar).toContainText('Uploading 2 files');
+  await expect(bar).toContainText('1 of 2');
+
+  await page.locator('[data-rail-row][aria-label="Media"]').click();
+  await expect(pane).toBeVisible();
+  await expect(bar).toHaveCount(0);
+
+  release();
+  await expect(pane.getByRole('button', { name: '2 uploaded' })).toBeVisible();
+});

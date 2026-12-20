@@ -45,7 +45,7 @@ const rows: Row[] = [
   },
   {
     summary: { state: 'saving', toNewBranch: true },
-    long: 'Saving to a new branch',
+    long: 'Saving to a new branch. Save, branches and uploads wait until it finishes.',
     short: 'Saving…',
   },
   {
@@ -100,6 +100,16 @@ const rows: Row[] = [
 ];
 
 describe('status words', () => {
+  it('names the branch a Save to new branch goes to', () => {
+    const summary = { state: 'saving', toNewBranch: true } as const;
+    expect(statusWords(summary, 'branches', 'docs/hello-edits')).toBe(
+      'Saving to docs/hello-edits. Save, branches and uploads wait until it finishes.'
+    );
+    expect(shortStatusWords(summary, 'branches', 'docs/hello-edits')).toBe(
+      'Saving to docs/hello-edits…'
+    );
+  });
+
   it.each(rows)('$summary gives the long and short words', (row) => {
     const mode = 'mode' in row ? row.mode : 'branches';
     expect(statusWords(row.summary, mode)).toBe(row.long);

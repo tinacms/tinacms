@@ -1,5 +1,18 @@
 # @tinacms/bridge
 
+## 0.4.0
+
+### Minor Changes
+
+- [#8017](https://github.com/tinacms/tinacms/pull/8017) [`47c17ff`](https://github.com/tinacms/tinacms/commit/47c17ffe683894216b6029a98cacb694281adc9d) Thanks [@abafdez](https://github.com/abafdez)! - Add server-side entry points so framework adapters share one implementation instead of keeping their own copies:
+  - `@tinacms/bridge/edit-mode`: `isEditMode`, `readCookie`, `EDIT_COOKIE`, `EDIT_COOKIE_HEADER`.
+  - `@tinacms/bridge/form-payload`: `CollectedForm`, `addForm`, `sortByPriority`, `renderFormPayload`, `renderPageFormPayloads`.
+  - `@tinacms/bridge/island`: `handleIslandRequest`, `assertValidIslands`, `isIslandName`, and the `IslandWrapper`, `IslandRender` and `IslandRequest` types. Adapters pass a `render` callback; the request checks, form payloads and response live here.
+  - `@tinacms/bridge/sanitize`: `sanitizeHref`, `sanitizeImageSrc`, `sanitizeCssColor`.
+  - `@tinacms/bridge/dev-server` (Node only): `BRIDGE_ROUTE`, `bridgeBundlePath`, `readBridgeBundle`, `serveBridge`.
+
+  The client bundle (`/admin/bridge.js`) is unchanged.
+
 ## 0.3.1
 
 ### Patch Changes
@@ -13,7 +26,6 @@
 - [#6843](https://github.com/tinacms/tinacms/pull/6843) [`0509095`](https://github.com/tinacms/tinacms/commit/0509095601fedc87f05a622e219e6414ef51a6b6) Thanks [@wicksipedia](https://github.com/wicksipedia)! - Support TinaCMS visual editing on statically-built Astro pages.
 
   Wrap editable regions in `<TinaIsland>` and visual editing now works under `output: 'static'` (and mixed static/SSR), provided the adapter can serve the one on-demand route `/tina-island/[name]`. Highlights:
-
   - **Static page support.** `<TinaIsland>` emits a tiny in-iframe bootstrap that fetches `/admin/bridge.js`; on init the bridge "primes" any page with island markers but no server-injected form payloads by calling the island endpoints, which now return the page's form payloads alongside region HTML.
   - **Bridge served as a static asset.** Dropped the injected `/_tina/bridge.js` route (some adapters 404'd it) in favour of serving `/admin/bridge.js` from a dev-only Vite plugin and emitting the bundle into the build client output — no source-tree writes. The `@tinacms/astro/bridge-route` subpath export is removed.
   - **Re-prime on soft navigation.** `refreshForms` now re-primes when it sees island markers without server-injected payloads, so Astro `ClientRouter` swaps work without a hard reload.
@@ -51,7 +63,6 @@
   ```
 
   The bridge submodules:
-
   - **`init()`** — top-level entry. Detects iframe embedding, registers all `[data-tina-form]` payloads with the admin (with retry, since the bridge boots faster than the admin's listener), wires data updates and click-to-focus.
   - **`refreshForms()`** — re-scans the DOM after soft navigations (Astro view transitions, Turbo, htmx). Posts `close` for forms that left and `open` for forms that appeared.
   - **`tinaField()`** — framework-free field-id helper, identical API to `tinacms/dist/react`'s export. Use on any element to make it click-to-edit.
@@ -70,7 +81,6 @@
   **Reference example: `examples/astro/visual-editing`**
 
   A new Astro 5 example that mirrors `examples/astro/kitchen-sink` field-for-field — same six collections (Tag, Author, Global, Post, Blog, Page), same shared content via `localContentPath`, same eight routes — but rendered with pure Astro components instead of React islands. Includes:
-
   - The **`@tinacms/astro` package's `TinaMarkdown`** — a vanilla Astro rich-text renderer that walks the Plate AST Tina returns, dispatches custom MDX components (NewsletterSignup, BlockQuote, DateTime, code blocks) by name to authored Astro components — the same `components` map shape as `TinaMarkdown` from `tinacms/dist/rich-text`, but emitting Astro markup
   - An island-refresh pattern: one dynamic endpoint at `src/pages/tina-island/[name].ts` backed by a registry in `src/lib/islands.ts`. The endpoint uses Astro's `experimental_AstroContainer` to render the matching component as a fragment-only response. Adding a new editable region is one entry in the registry
   - Multi-form pages: layout fetches global, route fetches its primary collection, both register independently — admin shows the right form based on which marked element you click
@@ -95,6 +105,5 @@
   A `__tina_edit` session cookie (SameSite=Strict, gated on `Sec-Fetch-Dest: iframe`) keeps the iframe in edit mode across in-iframe link clicks — without it, clicking a link inside the preview drops the `/admin/` Referer and the next request falls out of edit mode. Top-level visitors never get edit mode because the dest check fails before the cookie is consulted, so production HTML is unaffected.
 
   **Out of scope (follow-ups)**
-
   - Hugo / Eleventy adapters using the same bridge — the contract is framework-free, just needs an integration guide
   - TinaCloud overlay channel — not needed; the stateless POST protocol works against any backend

@@ -1109,6 +1109,7 @@ function CollectionTableBody({
         <DeleteDocumentDialog
           open={isOpen}
           path={row.path}
+          name={row.name}
           hasDraft={row.unsaved}
           referrersOf={actions.referrersOf}
           deleteDocument={actions.deleteDocument}

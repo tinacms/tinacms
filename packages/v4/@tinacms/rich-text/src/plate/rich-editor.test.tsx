@@ -7,9 +7,25 @@ import {
   waitFor,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { SlateEditor } from '@udecode/plate';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RichTextValue } from '../value';
+import type { useCreateEditor } from './hooks/use-create-editor';
 import { RichEditor, type RichEditorProps } from './index';
+
+const created = vi.hoisted((): { editor?: SlateEditor } => ({}));
+
+vi.mock('./hooks/use-create-editor', async (importOriginal) => {
+  const original =
+    await importOriginal<typeof import('./hooks/use-create-editor')>();
+  return {
+    useCreateEditor: (options: Parameters<typeof useCreateEditor>[0]) => {
+      const editor = original.useCreateEditor(options);
+      created.editor = editor ?? undefined;
+      return editor;
+    },
+  };
+});
 
 const value: RichTextValue = {
   type: 'root',
@@ -81,6 +97,32 @@ describe('RichEditor frame props', () => {
     expect(body).toContain('overflow-y-auto');
     expect(body).not.toContain('max-h-60');
     expect(body).not.toMatch(/overflow-y-visible|overscroll-/);
+  });
+});
+
+describe('RichEditor change events', () => {
+  const start = { path: [0, 0], offset: 0 };
+
+  it('reports an edit that moves the caret first', async () => {
+    const onChange = vi.fn();
+    mount({ input: { value, onChange } });
+    await editor();
+    await act(async () => {
+      created.editor?.tf.select(start);
+      created.editor?.tf.insertText('X');
+    });
+    expect(onChange).toHaveBeenCalledOnce();
+    expect(onChange.mock.lastCall?.[0]).toMatchObject({
+      children: [{ type: 'p', children: [{ text: 'XHello' }] }],
+    });
+  });
+
+  it('stays silent when only the caret moves', async () => {
+    const onChange = vi.fn();
+    mount({ input: { value, onChange } });
+    await editor();
+    await act(async () => created.editor?.tf.select(start));
+    expect(onChange).not.toHaveBeenCalled();
   });
 });
 

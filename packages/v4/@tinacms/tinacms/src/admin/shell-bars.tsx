@@ -25,15 +25,19 @@ import { useBranchEntries } from './use-branch-entries';
 import { useBranchView } from '../editor/branch';
 import { AccountMenu } from './account-menu';
 import { SaveAllControl } from './save-all';
+import { useBranchSaveStore } from './branch-save';
+import { ShellBranchSave, useBranchSaveShows } from './branch-save-card';
 import { shortStatusWords, statusWords } from './status-words';
 import { SearchControl } from './search';
 import { useOptionalContentSlice } from '../editor/hooks';
+import { useUploadView } from '../editor/uploads/use-uploads';
+import { CornerStack, ShellUploadBar } from './corner-stack';
 
 // A save shorter than this finishes before the card would flash.
 const SAVE_PROGRESS_DELAY_MS = 1000;
 
 /** True once a save has run for longer than the delay. */
-export function useLongSave(): boolean {
+function useLongSave(): boolean {
   const saving = useSaveSummary().state === 'saving';
   const [long, setLong] = useState(false);
   useEffect(() => {
@@ -65,7 +69,7 @@ const waitsOnCreate = (message: string) =>
   message.startsWith('Wait for ') && message !== SAVING_REASON;
 
 /** Why no branch action may run now: unsaved edits, or a save still running (its afterSave included). */
-const blockedReason = (): string | undefined => {
+export const blockedReason = (): string | undefined => {
   if (readSaveRunning()) return SAVING_REASON;
   if (readAnyFormDirty()) return DIRTY_REASON;
   return undefined;
@@ -465,9 +469,12 @@ export function ShellStatusBar() {
     summary.state === 'idle' && summary.kept ? 'unsaved' : summary.state;
   const phone = useTier() === 'phone';
   const local = branch?.mode === 'local';
+  const newBranch = useBranchSaveStore((state) =>
+    state.record?.state === 'running' ? state.record.name : undefined
+  );
   const words = phone
-    ? shortStatusWords(summary, branch?.mode)
-    : statusWords(summary, branch?.mode);
+    ? shortStatusWords(summary, branch?.mode, newBranch)
+    : statusWords(summary, branch?.mode, newBranch);
   if (local) {
     return (
       <StatusBar local state={state}>
@@ -492,6 +499,20 @@ export function ShellStatusBar() {
   return <StatusBar state={state}>{words}</StatusBar>;
 }
 
+/** The corner stack: the Uploads bar above the save card, whichever of them show. */
 export function ShellSaveProgress() {
-  return useLongSave() ? <SaveProgress /> : null;
+  const long = useLongSave();
+  const branchSave = useBranchSaveShows();
+  const { bar } = useUploadView();
+  if (!bar && !branchSave && !long) return null;
+  return (
+    <CornerStack>
+      {bar ? <ShellUploadBar bar={bar} /> : null}
+      {branchSave ? (
+        <ShellBranchSave />
+      ) : long ? (
+        <SaveProgress placement='stack' />
+      ) : null}
+    </CornerStack>
+  );
 }

@@ -9,16 +9,7 @@ import { Save } from 'lucide-react';
 import { type ReactNode, use, useId, useRef, useState } from 'react';
 import { ContentError } from '../core/content/contract';
 import { resolveFormHooks } from '../core/form/hooks';
-import {
-  documentShapeOf,
-  fieldsOf,
-  TEMPLATE_KEY,
-} from '../core/schema/children';
-import type {
-  CollectionSchema,
-  DocumentShape,
-  FieldSchema,
-} from '../core/schema/types';
+import type { CollectionSchema } from '../core/schema/types';
 import { useBranchView } from '../editor/branch';
 import { TinaRuntimeContext } from '../editor/context';
 import { useSaveDocument } from '../editor/content-queries';
@@ -49,6 +40,7 @@ import {
   useSaveAllState,
 } from '../form/form-store';
 import { formatAdminRoute } from './routing';
+import { firstInvalidField } from './first-invalid-field';
 import { revealForm } from './one-view';
 import { saveFailureWords } from './save-failure';
 import { dismissSaveFailedToast } from './document-form';
@@ -66,39 +58,6 @@ const STOPPING_CODES: readonly string[] = [
 ];
 
 const documentName = (formId: FormId) => formId.split('/').at(-1) ?? formId;
-
-// The label of the deepest field the address names. A list index has no label of its own.
-const labelAt = (
-  collection: DocumentShape,
-  address: string
-): string | undefined => {
-  let level: FieldSchema[] | undefined = collection.fields;
-  let label: string | undefined;
-  for (const segment of address.split('.')) {
-    if (/^\d+$/.test(segment)) continue;
-    const node = level?.find((field) => field.name === segment);
-    if (!node) break;
-    label = node.label ?? node.name;
-    level = fieldsOf(node);
-  }
-  return label;
-};
-
-const firstInvalidField = (
-  formId: FormId,
-  collection: CollectionSchema
-): string => {
-  const form = useFormStore.getState().forms[formId];
-  const [address, messages] =
-    Object.entries(isEdited(form) ? form.errors : {})[0] ?? [];
-  const message = messages?.[0];
-  if (!address || !message) return 'Some fields are not valid';
-  const shape = documentShapeOf(
-    collection,
-    isEdited(form) ? form.values[TEMPLATE_KEY] : undefined
-  );
-  return `${(shape && labelAt(shape, address)) ?? address}: ${message}`;
-};
 
 const failureOf = (
   cause: unknown,

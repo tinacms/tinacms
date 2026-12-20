@@ -2,6 +2,7 @@ import {
   createContext,
   type ReactNode,
   use,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -182,21 +183,14 @@ export function DocumentScope({
   }, [ghostDraft, collection, path]);
 
   const { save: saveDocument } = useSaveDocument();
-  const openDocument = (): {
-    collection: string;
-    path: string;
-    isNew: boolean;
-  } | null =>
-    collection && path ? { collection: collection.name, path, isNew } : null;
-  const saveRef = useRef({ target: openDocument(), saveDocument });
-  useEffect(() => {
-    saveRef.current = { target: openDocument(), saveDocument };
-  });
-  const save = useRef(async (value: TinaDocument) => {
-    const { target, saveDocument: latestSave } = saveRef.current;
-    if (!target) return;
-    return latestSave({ ...target, value });
-  }).current;
+  const collectionName = collection?.name;
+  const save = useCallback(
+    async (value: TinaDocument) => {
+      if (!(collectionName && path)) return;
+      return saveDocument({ collection: collectionName, path, isNew, value });
+    },
+    [collectionName, path, isNew, saveDocument]
+  );
 
   const opensNewDocument = holdsNewDocument && seededPath === path;
   const hasNotice = notice !== null;

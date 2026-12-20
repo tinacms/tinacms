@@ -160,6 +160,11 @@ export function useMediaSlice(): MediaSlice {
   return slice;
 }
 
+export function useOptionalMediaSlice(): MediaSlice | null {
+  const slice = useTinaStore((state) => state.media);
+  return slice && isMediaSlice(slice) ? slice : null;
+}
+
 export function useOptionalAuthSlice(): AuthSlice | null {
   const runtime = use(TinaRuntimeContext);
   invariant(
@@ -324,15 +329,14 @@ export function useFormCheck(): () => Promise<boolean> {
   );
 }
 
-// The admin's Save to new branch swaps the write step. Not exported from `editor/index.ts`.
-export function useFormSaveWith(): (steps?: SaveSteps) => Promise<void> {
+export function useFormSave(): () => Promise<void> {
   const registry = useFieldRegistry();
   const runtime = use(TinaRuntimeContext);
   const scope = useFormScope('form-save-outside-provider', 'useFormSave');
   const { formId, path, collection, onSave, hooks } = scope;
   const validators = runtime?.validators;
   return useCallback(
-    (steps = {}) =>
+    () =>
       saveDocument(
         {
           formId,
@@ -343,15 +347,10 @@ export function useFormSaveWith(): (steps?: SaveSteps) => Promise<void> {
           validators: validators ?? new Map(),
         },
         () => readFormBindings(formId),
-        { ...steps, write: steps.write ?? onSave }
+        { write: onSave }
       ),
     [formId, path, collection, hooks, registry, validators, onSave]
   );
-}
-
-export function useFormSave(): () => Promise<void> {
-  const saveWith = useFormSaveWith();
-  return useCallback(() => saveWith(), [saveWith]);
 }
 
 export function useFieldAddress(): FieldAddress {
@@ -400,7 +399,15 @@ export function useFieldFrame({
   warnings,
 }: FieldFrameOptions = {}): Pick<
   FieldWrapperProps,
-  'label' | 'htmlFor' | 'labelId' | 'required' | 'errors' | 'help' | 'helpId'
+  | 'label'
+  | 'htmlFor'
+  | 'labelId'
+  | 'required'
+  | 'errors'
+  | 'help'
+  | 'helpId'
+  | 'note'
+  | 'noteId'
 > & {
   warnings: string[];
   disabled: boolean;
@@ -436,6 +443,8 @@ export function useFieldFrame({
     required: hasValidator(node, 'required'),
     errors: [...shown],
     warnings: [...(warnings ?? [])],
+    note: node.disabledNote,
+    noteId: node.disabledNote ? `${address}-note` : undefined,
     help: node.description,
     helpId: node.description ? `${address}-help` : undefined,
     disabled: lock.disabled,

@@ -1,5 +1,23 @@
 # tinacms
 
+## 3.15.4
+
+### Patch Changes
+
+- [#8150](https://github.com/tinacms/tinacms/pull/8150) [`e188f34`](https://github.com/tinacms/tinacms/commit/e188f346563b87ff2ba3ebafbe95e16a7737d31b) Thanks [@harley-j](https://github.com/harley-j)! - The editor no longer keeps a refresh token that works on its own, or an access token, in localStorage when signed in to TinaCloud. The stored refresh token only works together with a signing key that stays in this browser and cannot be exported, so a copy of localStorage does not work anywhere else. It does not protect against script running on the editor page, which can still use the key while it runs there. Editing feels the same: after a reload the editor renews the session with one background request, without a redirect or a sign-in prompt. This takes effect once TinaCloud supports it; until then the editor behaves as before.
+
+- [#8149](https://github.com/tinacms/tinacms/pull/8149) [`bd74b86`](https://github.com/tinacms/tinacms/commit/bd74b863d83dfa624aef6cea626e1a29de6ac725) Thanks [@harley-j](https://github.com/harley-j)! - Editors are no longer signed out when TinaCloud is briefly unavailable during a session refresh. The editor now sends one refresh request at a time instead of one for every waiting request, and keeps using a session that is still valid while TinaCloud is unavailable. The error shown at load now offers **Retry**, which checks the session again, alongside **Sign in again**. Signing out while a refresh is in flight now stays signed out. A custom auth provider can throw the new `SessionCheckUnavailableError` from `getUser` or `isAuthenticated` to get the same **Retry** when it cannot reach its own service.
+
+- [#8105](https://github.com/tinacms/tinacms/pull/8105) [`5bace2f`](https://github.com/tinacms/tinacms/commit/5bace2fa7fe74cb9c1bb79006c2246247a8baed5) Thanks [@kulesy](https://github.com/kulesy)! - Keep the TinaCloud login modal open with the Log in button busy while the browser redirects to sign in. Before, the modal closed and came back with an idle button until the sign-in page loaded. The site's `onLogin` hook no longer runs before the redirect without a token. It now runs once after the redirect login with the real token, and if it throws, the login is dropped and the error shows in the modal. `TinaCloudAuthProvider.authenticate()` now resolves to an internal marker on the redirect path, where it used to resolve to `undefined`.
+
+- [#8176](https://github.com/tinacms/tinacms/pull/8176) [`68326c7`](https://github.com/tinacms/tinacms/commit/68326c71348a94795dc2090db0df0df06fc843b4) Thanks [@kulesy](https://github.com/kulesy)! - Remove the old TinaCloud login popup. Logging in to TinaCloud now goes straight to the TinaCloud sign-in page and back, with no request to check which login to use first.
+
+- Updated dependencies [[`47c17ff`](https://github.com/tinacms/tinacms/commit/47c17ffe683894216b6029a98cacb694281adc9d)]:
+  - @tinacms/bridge@0.4.0
+  - @tinacms/mdx@2.4.2
+  - @tinacms/schema-tools@2.11.0
+  - @tinacms/search@1.2.26
+
 ## 3.15.3
 
 ### Patch Changes

@@ -94,11 +94,14 @@ function DocumentList({
   const rest = referrers.length - shown.length;
   return (
     <>
-      <ul className='m-0 list-disc pl-5'>
+      <ul className='m-0 flex list-none flex-col gap-1.5 p-0'>
         {shown.map((referrer) => {
-          const name = referrer.title ? referrer.title : nameOf(referrer.path);
+          const name = referrer.title ? referrer.title : referrer.path;
           return (
-            <li key={`${referrer.collection}:${referrer.path}`}>
+            <li
+              key={`${referrer.collection}:${referrer.path}`}
+              className='flex min-w-0 flex-col'
+            >
               {onOpen ? (
                 <a
                   href={formatAdminRoute({
@@ -106,14 +109,17 @@ function DocumentList({
                     collection: referrer.collection,
                     path: referrer.path,
                   })}
-                  className='underline'
+                  className='truncate underline'
                   onClick={onOpen}
                 >
                   {name}
                 </a>
               ) : (
-                name
+                <span className='truncate text-foreground'>{name}</span>
               )}
+              {referrer.title ? (
+                <span className='truncate text-xs'>{referrer.path}</span>
+              ) : null}
             </li>
           );
         })}
@@ -457,6 +463,8 @@ function ReferrerNote({ state }: { state: ReferrerState }) {
 
 interface DeleteDocumentBodyProps {
   path: string;
+  /** The document's name for people, as the table shows it. */
+  name: string;
   hasDraft: boolean;
   referrersOf: (path: string) => Promise<ReferrerLookup>;
   deleteDocument: (path: string) => Promise<void>;
@@ -468,6 +476,7 @@ interface DeleteDocumentBodyProps {
 
 function DeleteDocumentBody({
   path,
+  name,
   hasDraft,
   referrersOf,
   deleteDocument,
@@ -512,10 +521,10 @@ function DeleteDocumentBody({
   return (
     <>
       <AlertDialogHeader>
-        <AlertDialogTitle>{`Delete “${fileName}”?`}</AlertDialogTitle>
+        <AlertDialogTitle>{`Delete “${name}”?`}</AlertDialogTitle>
         <AlertDialogDescription render={<div />}>
           <div className='flex flex-col gap-2'>
-            <p className='m-0'>This deletes the file. It cannot be undone.</p>
+            <p className='m-0'>{`This deletes ${fileName}. It cannot be undone.`}</p>
             <ReferrerNote state={state} />
             {hasDraft ? (
               <p className='m-0'>Your unsaved edits to it go too.</p>
