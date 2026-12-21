@@ -1,10 +1,12 @@
 import { defineClientPlugin } from '../../../client';
+import { ABSENT_OBJECT_KEY, visibleObject } from '../../../core/form/absent';
 import { digestObject, ingestObject } from '../../../core/form/ingest';
 import { nestedValuesOf, TEMPLATE_KEY } from '../../../core/schema/children';
 import type { FieldSchema, TinaDocument } from '../../../core/schema/types';
 import { joinAddress, validateFieldTree } from '../../../core/validation';
 import { isRecord } from '../../../utils/is-record';
 import {
+  ARRAY_FIELD_TYPE,
   arraySchema,
   asArrayFieldSchema,
   isItem,
@@ -69,9 +71,19 @@ export default defineClientPlugin({
         );
       }
       warnKeptItems(field, stored);
-      return convertItems(field, stored, (item, fields) =>
-        ingestObject(item, fields, context)
-      );
+      return convertItems(field, stored, (item, fields) => {
+        const parsed = ingestObject(item, fields, context);
+        // react-hook-form writes `[]` into a list that the form draws, so the
+        // item records the lists the file does not state.
+        const unstated = fields
+          .filter(
+            (child) =>
+              child.type === ARRAY_FIELD_TYPE && item[child.name] === undefined
+          )
+          .map((child) => child.name);
+        if (unstated.length > 0) parsed[ABSENT_OBJECT_KEY] = unstated;
+        return parsed;
+      });
     },
     serialize: (value: unknown, node, context) => {
       const field = asArrayFieldSchema(node);
@@ -86,7 +98,11 @@ export default defineClientPlugin({
           .filter((item) => item !== undefined);
       }
       return convertItems(field, value, (item, fields) =>
-        digestObject(item, fields, context)
+        digestObject(
+          visibleObject(item, fields, context.registry) ?? item,
+          fields,
+          context
+        )
       );
     },
     isEqual: (a, b) => isEmptyList(a) && isEmptyList(b),
