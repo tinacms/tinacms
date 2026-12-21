@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import {
   isWriteable,
   removeForeignLockFiles,
+  removeForeignPackageManager,
   setupProjectDirectory,
   updateProjectPackageName,
   updateProjectPackageVersion,
@@ -343,7 +344,7 @@ export async function run() {
   telemetryData['template'] = template.value;
 
   let themeChoice: string | undefined;
-  if (template.value === 'tina-docs') {
+  if (template.hasThemes) {
     if (opts.theme) {
       const validThemes = THEMES.map((t) => t.value);
       if (!validThemes.includes(opts.theme)) {
@@ -427,18 +428,20 @@ export async function run() {
   try {
     if (themeChoice) {
       telemetryData['theme'] = themeChoice;
-      // Add selected theme to content/settings/config.json
-      await updateThemeSettings(rootDir, themeChoice);
     }
 
     spinner.start('Downloading template...');
     await downloadTemplate(template, rootDir, spinner);
     await removeForeignLockFiles(rootDir, pkgManager as PackageManager);
+    if (themeChoice) {
+      await updateThemeSettings(rootDir, themeChoice);
+    }
     spinner.succeed();
 
     spinner.start('Updating project metadata...');
     updateProjectPackageName(rootDir, projectName);
     updateProjectPackageVersion(rootDir, '0.0.1');
+    removeForeignPackageManager(rootDir, pkgManager as PackageManager);
 
     // If user opted out of telemetry, set it in the tina config
     if (opts.noTelemetry) {

@@ -160,3 +160,14 @@ export async function removeForeignLockFiles(
     .flatMap(([, files]) => files);
   await Promise.all(foreign.map((file) => fs.remove(path.join(dir, file))));
 }
+
+export function removeForeignPackageManager(
+  dir: string,
+  pkgManager: PackageManager
+) {
+  const packageJsonPath = path.join(dir, 'package.json');
+  const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
+  if (packageJson.packageManager?.startsWith(`${pkgManager}@`)) return;
+  delete packageJson.packageManager;
+  fs.writeFileSync(packageJsonPath, JSON.stringify(packageJson, null, 2));
+}
