@@ -9,7 +9,15 @@ import {
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { toast } from '@tinacms/ui/components/toast';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest';
 import { asResolvedConfig } from '../config';
 import type { ContentProvider, DocumentEntry } from '../core/content/contract';
 import { toFieldAddress } from '../core/field/address';
@@ -1499,9 +1507,13 @@ describe('TinaAdmin draft recovery contract', () => {
     const retry = within(await screen.findByRole('alert')).getByRole('button', {
       name: 'Retry',
     });
+    // Only a quick return keeps the failure toast, so the test holds it open.
+    const dismiss = vi.spyOn(toast, 'dismiss').mockImplementation(() => '');
+    onTestFinished(() => dismiss.mockRestore());
     await returnToTree(user);
     await user.click(await screen.findByRole('button', { name: /hello\.mdx/ }));
     await user.type(await screen.findByLabelText(/^Title\b/), '?');
+    dismiss.mockRestore();
     await user.click(retry);
     await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
     expect(update.mock.calls[1][2]).toMatchObject({
