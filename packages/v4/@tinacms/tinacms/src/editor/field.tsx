@@ -4,17 +4,20 @@ import {
   type SyntheticEvent,
   use,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
 } from 'react';
 import type { FieldAddress } from '../core/field/address';
 import { toFieldAddress } from '../core/field/address';
 import type { FieldSchema } from '../core/schema/types';
+import { useFormContext } from 'react-hook-form';
 import { useStore } from 'zustand';
 import { centerInScroller } from '../utils/center-in-scroller';
-import { useFormStore } from '../form/form-store';
+import { type FormStore, useFormStore } from '../form/form-store';
+import { listDisplayOf } from '../plugins/fields/array/array-field.schema';
 import { DrillInField } from './drill-in-field';
-import { drillsInAt } from './form-view-state';
+import { drillsInAt, fieldsAlong } from './form-view-state';
 import {
   FieldActiveContext,
   FieldAddressContext,
@@ -32,6 +35,9 @@ export interface FieldNodeProps {
   address: FieldAddress;
   node: FieldSchema;
 }
+
+// The preview clicks a field has scrolled to.
+const revealed = new WeakSet<NonNullable<FormStore['active']>>();
 
 // Renders one resolved field node at an address. <Field> looks up a node in
 // `collection.fields` by name. A compound field (e.g. array) has no such
@@ -86,20 +92,44 @@ export function FieldNode({ address, node }: FieldNodeProps) {
     target?.setAttribute('aria-describedby', ids.join(' '));
   }, [address, node.description, node.disabledNote]);
 
+  const { getValues } = useFormContext();
+  const mountedInClosedCard = useEffectEvent((): boolean =>
+    fieldsAlong(address, scope.collection.fields, getValues).some(
+      (step) =>
+        step.address !== address && listDisplayOf(step.node) === 'collapsible'
+    )
+  );
+
   // A control that cannot take focus leaves the field off screen, so the frame centres itself.
   useEffect(() => {
     let pending = 0;
-    const unsubscribe = useFormStore.subscribe((state, previous) => {
-      const { active } = state;
-      if (active === previous.active) return;
-      if (active?.formId !== scope.formId || active.address !== address) return;
+    const isTarget = (active: FormStore['active']) =>
+      active?.formId === scope.formId && active.address === address;
+    const reveal = () => {
       cancelAnimationFrame(pending);
       pending = requestAnimationFrame(() => {
+        const { active } = useFormStore.getState();
+        if (active) revealed.add(active);
         const target = frame.current?.firstElementChild;
         if (!target || frame.current?.contains(document.activeElement)) return;
         centerInScroller(target);
       });
+    };
+    const unsubscribe = useFormStore.subscribe((state, previous) => {
+      if (state.active !== previous.active && isTarget(state.active)) reveal();
     });
+    // A collapsible card mounts its fields after the preview click that opens
+    // it, so the subscription misses that click. `revealed` stops a later
+    // remount from a second scroll.
+    const { active } = useFormStore.getState();
+    if (
+      active?.source === 'page' &&
+      isTarget(active) &&
+      !revealed.has(active) &&
+      mountedInClosedCard()
+    ) {
+      reveal();
+    }
     return () => {
       unsubscribe();
       cancelAnimationFrame(pending);

@@ -9,6 +9,7 @@ import {
   itemHeadingOf,
   scalarItemOf,
 } from '../core/schema/children';
+import { listDisplayOf } from '../plugins/fields/array/array-field.schema';
 import { OBJECT_FIELD_TYPE } from '../plugins/fields/object/object-field.schema';
 import type { FieldSchema } from '../core/schema/types';
 import type { FormId } from '../form/form-store';
@@ -23,8 +24,8 @@ export interface OpenLevel {
   node: FieldSchema;
   /** An item of a list: `node` is a stand-in object built from the item's fields. */
   item?: boolean;
-  /** A block of a Blocks field. It opens as its own level at any depth. */
-  block?: boolean;
+  /** The list the item belongs to. A rich-text embed has none. */
+  list?: FieldSchema;
 }
 
 export interface BlockedField {
@@ -438,14 +439,22 @@ const DRILL_DEPTH = 3;
 const fieldDepth = (address: string): number =>
   address.split('.').filter((part) => !/^\d+$/.test(part)).length;
 
-// An item's fields sit one level below the list, so an item opens as the next
-// form level where its fields would be at the drill depth.
-export const itemOpensNextLevel = (itemAddress: string): boolean =>
-  fieldDepth(itemAddress) + 1 >= DRILL_DEPTH;
+// The one place that decides whether a list item opens as the next form level.
+// With no `display`, a block does, and so does an item whose fields are at the
+// drill depth.
+export const itemOpensNextLevel = (
+  itemAddress: string,
+  list?: FieldSchema
+): boolean => {
+  const display = list && listDisplayOf(list);
+  if (display !== undefined) return display === 'drillIn';
+  return (
+    list?.templates !== undefined || fieldDepth(itemAddress) + 1 >= DRILL_DEPTH
+  );
+};
 
-// The one place that decides whether a field drills in. From level 3 down every
-// drillable field drills in, whatever its own answer. Above that, the plugin's
-// answer wins.
+// The one place that decides whether a field drills in. A `collapsible` list and
+// the plugin's answer win; with none, a drillable field drills in from level 3 down.
 export const drillsInAt = (
   descriptor: FieldDescriptor | undefined,
   node: FieldSchema,
@@ -453,8 +462,8 @@ export const drillsInAt = (
 ): boolean => {
   const metadata = descriptor?.metadata;
   if (metadata?.drillable !== true) return false;
-  if (fieldDepth(address) >= DRILL_DEPTH) return true;
-  return metadata.drillsIn?.(node) ?? false;
+  if (listDisplayOf(node) === 'collapsible') return false;
+  return metadata.drillsIn?.(node) ?? fieldDepth(address) >= DRILL_DEPTH;
 };
 
 export const levelDrillsIn = (
@@ -462,7 +471,7 @@ export const levelDrillsIn = (
   level: OpenLevel
 ): boolean =>
   level.item
-    ? level.block === true || itemOpensNextLevel(level.address)
+    ? itemOpensNextLevel(level.address, level.list)
     : drillsInAt(descriptor, level.node, level.address);
 
 // The stand-in node an open item level draws: an object of the item's fields.
@@ -471,7 +480,7 @@ export const itemLevel = (
   address: string,
   label: string,
   fields: readonly FieldSchema[],
-  block = false
+  list?: FieldSchema
 ): OpenLevel => {
   const node: FieldSchema & { fields: FieldSchema[] } = {
     type: OBJECT_FIELD_TYPE,
@@ -484,7 +493,7 @@ export const itemLevel = (
     label,
     node,
     item: true,
-    ...(block ? { block } : {}),
+    list,
   };
 };
 
@@ -548,7 +557,7 @@ export const fieldsAlong = (
             path,
             itemHeadingOf(node, item, Number(segment)),
             siblings,
-            node.templates !== undefined
+            node
           )
         );
       }

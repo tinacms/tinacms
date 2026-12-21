@@ -22,7 +22,6 @@ export default defineClientPlugin({
       layout: 'block',
       labelable: false,
       drillable: true,
-      // An explicit `display` wins above level 3. From level 3 an object always drills in.
       drillsIn: (node) => {
         const { display } = asObjectFieldSchema(node);
         return display === undefined ? undefined : display === 'drillIn';

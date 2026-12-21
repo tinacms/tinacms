@@ -14,6 +14,17 @@ export const ARRAY_FIELD_TYPE = 'array';
 
 const COMPOUND_TYPES: string[] = [ARRAY_FIELD_TYPE, OBJECT_FIELD_TYPE];
 
+export type ListDisplay = 'collapsible' | 'drillIn';
+
+export const LIST_DISPLAYS: readonly ListDisplay[] = ['collapsible', 'drillIn'];
+
+export const isListDisplay = (value: unknown): value is ListDisplay =>
+  LIST_DISPLAYS.some((display) => display === value);
+
+/** The `display` an object list or block list states. */
+export const listDisplayOf = (node: FieldSchema): ListDisplay | undefined =>
+  'display' in node && isListDisplay(node.display) ? node.display : undefined;
+
 interface ArrayFieldBase extends BaseFieldSchema {
   type: typeof ARRAY_FIELD_TYPE;
   /** The words on the Add button, such as "Add a tag". Defaults to "Add item", or "Add a block" on a Blocks field. */
@@ -33,6 +44,8 @@ export interface ArrayTemplateSchema extends TemplateSchema {
 
 export interface FieldsArrayFieldSchema extends ArrayFieldBase {
   fields: FieldSchema[];
+  /** How the items open. Unset, an item opens by its depth. */
+  display?: ListDisplay;
   defaultItem?: TinaDocument;
   itemLabel?: ItemLabel;
   templates?: never;
@@ -44,6 +57,8 @@ export type Picker = 'list' | 'grid';
 export interface TemplatesArrayFieldSchema extends ArrayFieldBase {
   templates: ArrayTemplateSchema[];
   picker?: Picker;
+  /** How the blocks open. Unset, a block opens as its own level. */
+  display?: ListDisplay;
   defaultItem?: never;
   itemLabel?: never;
   fields?: never;
@@ -63,6 +78,7 @@ export interface ScalarArrayFieldSchema extends ArrayFieldBase {
   itemLabel?: never;
   fields?: never;
   templates?: never;
+  display?: never;
 }
 
 // ADR-017 §4: an array declares its items with exactly one of `fields`,
