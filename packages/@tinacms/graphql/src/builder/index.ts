@@ -1219,8 +1219,10 @@ export class Builder {
           name: field.name,
           type: await this._filterCollectionDocumentType(field),
         });
-      case 'rich-text':
-        if (!field.templates || field.templates.length === 0) {
+      case 'rich-text': {
+        // Prop-free MDX components are valid, but GraphQL forbids empty input types.
+        const templates = field.templates?.filter((t) => t.fields.length);
+        if (!templates?.length) {
           return astBuilder.InputValueDefinition({
             name: field.name,
             type: astBuilder.InputObjectTypeDefinition({
@@ -1244,8 +1246,12 @@ export class Builder {
         }
         return astBuilder.InputValueDefinition({
           name: field.name,
-          type: await this._filterCollectionDocumentType(field),
+          type: await this._filterCollectionDocumentType({
+            ...field,
+            templates,
+          }),
         });
+      }
       case 'reference':
         const filter = await this._connectionFilterBuilder({
           fieldName: field.name,

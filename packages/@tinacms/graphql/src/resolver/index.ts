@@ -132,25 +132,39 @@ export const resolveFieldData = async (
         tinaSchema.schema
       );
       break;
-    case 'rich-text':
-      // @ts-ignore value is unknown
-      const tree = parseMDX(value, field, (value) =>
-        resolveMediaRelativeToCloud(value, config, tinaSchema.schema)
-      );
-      if (tree?.children[0]?.type === 'invalid_markdown') {
-        if (isAudit) {
-          const invalidNode = tree?.children[0];
+    case 'rich-text': {
+      const parse = (source: string) => {
+        const tree = parseMDX(
+          source,
+          field,
+          (url) =>
+            resolveMediaRelativeToCloud(
+              url,
+              config,
+              tinaSchema.schema
+            ) as string
+        );
+        const first = tree?.children[0];
+        if (isAudit && first?.type === 'invalid_markdown') {
           throw new GraphQLError(
-            `${invalidNode?.message}${
-              invalidNode.position
-                ? ` at line ${invalidNode.position.start.line}, column ${invalidNode.position.start.column}`
+            `${first.message}${
+              first.position
+                ? ` at line ${first.position.start.line}, column ${first.position.start.column}`
                 : ''
             }`
           );
         }
+        return tree;
+      };
+      if (field.list) {
+        if (value == null) return;
+        assertShape<string[]>(value, (yup) => yup.array().of(yup.string()));
+        accumulator[field.name] = value.map(parse);
+      } else {
+        accumulator[field.name] = parse(value as string);
       }
-      accumulator[field.name] = tree;
       break;
+    }
     case 'object':
       if (field.list) {
         if (!value) {
@@ -1836,16 +1850,24 @@ export class Resolver {
             };
           }
           break;
-        case 'rich-text':
-          // @ts-ignore
-          accum[fieldName] = serializeMDX(fieldValue, field, (fieldValue) =>
-            resolveMediaCloudToRelative(
-              fieldValue as string,
-              this.config,
-              this.tinaSchema.schema
-            )
-          );
+        case 'rich-text': {
+          const serialize = (item: unknown) =>
+            serializeMDX(
+              item as Parameters<typeof serializeMDX>[0],
+              field,
+              (url) =>
+                resolveMediaCloudToRelative(
+                  url,
+                  this.config,
+                  this.tinaSchema.schema
+                ) as string
+            );
+          accum[fieldName] =
+            field.list && Array.isArray(fieldValue)
+              ? fieldValue.map(serialize)
+              : serialize(fieldValue);
           break;
+        }
         case 'reference':
           accum[fieldName] = fieldValue;
           break;

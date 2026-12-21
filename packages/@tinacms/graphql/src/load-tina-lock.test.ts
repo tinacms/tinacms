@@ -136,3 +136,105 @@ it('identifies unsupported custom fields without dropping the collection', async
     })
   ).rejects.toThrow(/rating.*post.stars/);
 });
+
+const divider = {
+  name: 'Divider',
+  key: 'Divider',
+  label: 'Divider',
+  fields: [],
+};
+const body = {
+  name: 'body',
+  type: 'rich-text',
+  isBody: true,
+  templates: [divider],
+};
+const richPost = { ...post, format: 'mdx', fields: [body] };
+const richLock = {
+  version: 5,
+  schema: { collections: [richPost] },
+  primitives: { 'rich-text': 1 },
+};
+
+it('accepts a prop-free MDX component but requires fields on array templates', async () => {
+  const loaded = await loadTinaLock(richLock);
+  expect(loaded.schema.collections[0].fields).toMatchObject([
+    { templates: [divider] },
+  ]);
+  const blocks = { name: 'blocks', type: 'array', templates: [divider] };
+  await expect(
+    loadTinaLock({
+      ...lock,
+      schema: { collections: [{ ...post, fields: [blocks] }] },
+    })
+  ).rejects.toThrow();
+});
+
+it('queries and updates rich-text array items independently', async () => {
+  const notes = {
+    name: 'notes',
+    type: 'array',
+    of: { name: 'note', type: 'rich-text' },
+  };
+  const { schema, graphql, lookup } = await loadTinaLock({
+    ...richLock,
+    primitives: { 'rich-text': 1, array: 1 },
+    schema: { collections: [{ ...richPost, fields: [body, notes] }] },
+  });
+  const level = new MemoryLevel<string, Record<string, unknown>>({
+    valueEncoding: 'json',
+  });
+  let raw = '---\nnotes:\n  - First\n  - Second\n---\n\n<Divider />\n';
+  const database = createDatabaseInternal({
+    level,
+    tinaDirectory: 'tina',
+    bridge: {
+      rootPath: '',
+      glob: async () => ['posts/post.mdx'],
+      get: async () => raw,
+      put: async (_, text) => {
+        raw = text;
+      },
+      delete: async () => {},
+    },
+  });
+  try {
+    await database.indexContent({
+      tinaSchema: await createSchema({
+        schema: JSON.parse(JSON.stringify(schema)),
+      }),
+      graphQLSchema: graphql,
+      lookup,
+    });
+    const read = () =>
+      resolve({
+        database,
+        variables: {},
+        query: '{ post(relativePath:"post.mdx") { body notes } }',
+      });
+    const before = await read();
+    expect(before.errors).toBeUndefined();
+    const paragraph = (text: string) => ({
+      type: 'root',
+      children: [{ type: 'p', children: [{ text }] }],
+    });
+    expect(before.data?.post).toMatchObject({
+      body: { type: 'root', children: [{ name: 'Divider' }] },
+      notes: [paragraph('First'), paragraph('Second')],
+    });
+    const changed = [paragraph('Edited'), paragraph('Second')];
+    const result = await resolve({
+      database,
+      variables: { params: { notes: changed } },
+      query:
+        'mutation($params: PostMutation!) { updatePost(relativePath:"post.mdx",params:$params) { notes } }',
+    });
+    expect(result.errors).toBeUndefined();
+    expect(raw).toContain('Edited');
+    expect(raw).toContain('Second');
+    await database.indexContentByPaths(['posts/post.mdx']);
+    expect((await read()).data?.post).toMatchObject({ notes: changed });
+  } finally {
+    await level.close();
+  }
+});

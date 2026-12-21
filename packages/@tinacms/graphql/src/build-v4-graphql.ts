@@ -19,7 +19,8 @@ const field = named.extend({
   fields: fields.optional(),
   templates: z
     .array(
-      template.extend({
+      named.extend({
+        fields: z.array(z.unknown()),
         key: z.string().optional(),
         inline: z.boolean().optional(),
       })
@@ -94,8 +95,11 @@ export async function buildV4GraphQL(
           return { ...item, ...base, list: true } as TinaField;
         }
         const list = f.type === 'array';
-        if (templates?.length)
+        if (templates?.length) {
+          if (templates.some((t) => t.fields.length === 0))
+            throw new Error(`Empty array template at ${location}`);
           return { ...base, type: 'object', list, templates };
+        }
         if (f.fields)
           return {
             ...base,
