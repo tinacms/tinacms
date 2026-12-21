@@ -34,16 +34,14 @@ document (so list queries, filters and references don't re-read the filesystem p
 query), and a <strong>resolver</strong> that executes queries against that index.
 </p>
 <p>
-All three already exist, battle-tested, in <code>@tinacms/graphql</code> — but that
-package speaks the <em>v3</em> schema shape and expects a LevelDB-style store plus a
-"bridge" to the filesystem. v4 has its own, flatter <code>CollectionSchema</code>.
-Something has to sit between them. That something is this file, and only this file:
-the rest of v4 never touches <code>@tinacms/graphql</code>.
+<code>@tinacms/graphql</code> builds the schema from v4 collections and shares
+that logic with the v4 lock reader. The local pipeline supplies the filesystem
+bridge and the Level store for the index.
 </p>
 
 <div class="flow">
   <span>v4 CollectionSchema</span> <em>→</em>
-  <span>toV3Collection / toV3Field</span> <em>→</em>
+  <span>buildV4GraphQL</span> <em>→</em>
   <span>buildDotTinaFiles</span> <em>→</em>
   <span>indexContent → sqlite-level (:memory:)</span> <em>→</em>
   <span>resolve(query)</span>
@@ -52,8 +50,8 @@ the rest of v4 never touches <code>@tinacms/graphql</code>.
 <h2>What each piece is for</h2>
 <table>
   <tr><th>Piece</th><th>Why it's there</th></tr>
-  <tr><td><code>toV3Field</code> / <code>toV3Collection</code></td>
-      <td>Translate v4 schema to the v3 shape the engine expects. Kept minimal on purpose: only the fields the engine actually reads.</td></tr>
+  <tr><td><code>buildV4GraphQL</code></td>
+      <td>Map v4 fields into the schema used for indexing and querying.</td></tr>
   <tr><td><code>SqliteLevel(':memory:')</code></td>
       <td>The engine needs a Level store for its index. In-memory sqlite = zero files on disk, fresh index per dev-server boot, injectable (<code>options.level</code>) for tests.</td></tr>
   <tr><td><code>FilesystemBridge</code></td>
@@ -70,13 +68,8 @@ the rest of v4 never touches <code>@tinacms/graphql</code>.
 <ul>
   <li><strong>Scan files per query?</strong> Works for 10 documents, dies on reference resolution, filtering and pagination — exactly what the v3 engine's index already does.</li>
   <li><strong>Rewrite a small engine in v4?</strong> That's re-owning schema building, indexing and resolving — thousands of lines of proven code for zero product gain.</li>
-  <li><strong>Use v3's full stack directly?</strong> It drags in the <code>.tina</code> file generation, SDK output and server assumptions v4 doesn't want. This file cherry-picks the four functions needed and nothing else.</li>
+  <li><strong>Use v3's full stack directly?</strong> It drags in the <code>.tina</code> file generation, SDK output and server assumptions v4 doesn't want. The local pipeline uses the engine directly.</li>
 </ul>
 
-<p>
-So: ~95 lines of adapter buys the whole v3 query engine, contained behind a three-method
-interface (<code>execute</code>, <code>reindexPaths</code>, <code>close</code>). When
-ADR work replaces the engine, this is the only file that changes.
-</p>
 </body>
 </html>

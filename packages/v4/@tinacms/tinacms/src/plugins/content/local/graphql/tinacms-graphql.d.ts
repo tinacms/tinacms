@@ -28,11 +28,7 @@ declare module '@tinacms/graphql' {
     tinaDirectory?: string;
   }): Database;
 
-  export function buildDotTinaFiles(args: {
-    config: { schema: { collections: unknown[] } };
-    flags?: string[];
-    buildSDK?: boolean;
-  }): Promise<{
+  export function buildV4GraphQL(collections: readonly unknown[]): Promise<{
     graphQLSchema: unknown;
     tinaSchema: unknown;
     lookup: object;

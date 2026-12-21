@@ -1,0 +1,152 @@
+import type { Collection, TinaField } from '@tinacms/schema-tools';
+import { z } from 'zod';
+import { buildDotTinaFiles } from './build';
+
+const name = z.string().min(1);
+const fields = z.array(z.unknown()).min(1);
+const named = z.object({ name, label: z.string().optional() });
+const template = named.extend({ fields });
+const format = z.enum(['md', 'mdx', 'json', 'yaml']);
+const collection = template.extend({
+  path: z.string().optional(),
+  format: z.union([format, z.array(format).min(1)]),
+});
+const field = named.extend({
+  type: name,
+  validators: z.array(z.object({ name })).optional(),
+  isBody: z.boolean().optional(),
+  of: z.unknown(),
+  fields: fields.optional(),
+  templates: z
+    .array(
+      template.extend({
+        key: z.string().optional(),
+        inline: z.boolean().optional(),
+      })
+    )
+    .optional(),
+  collections: z.array(name).min(1).optional(),
+  options: z
+    .array(z.object({ value: z.string(), label: z.string().optional() }))
+    .min(1)
+    .optional(),
+});
+
+// Lock format 5 pins top-level, template and scalar item types. Nested
+// object fields may have no pin unless the type also occurs elsewhere.
+export async function buildV4GraphQL(
+  collections: readonly unknown[],
+  primitives?: Record<string, number>
+) {
+  const toField = (
+    input: unknown,
+    parent: string,
+    pinned: boolean
+  ): TinaField => {
+    const f = field.parse(input, { path: [parent] });
+    const location = `${parent}.${f.name}`;
+    if (
+      primitives &&
+      (pinned || Object.hasOwn(primitives, f.type)) &&
+      primitives[f.type] !== 1
+    ) {
+      throw new Error(
+        `Missing or unsupported contract for ${f.type} at ${location}`
+      );
+    }
+    const base = {
+      name: f.name,
+      label: f.label,
+      required: f.validators?.some((v) => v.name === 'required') ?? false,
+    };
+    const templates = f.templates?.map((t) => ({
+      ...t,
+      name: t.name,
+      fields: t.fields.map((child) =>
+        toField(child, `${location}.${t.name}`, pinned)
+      ),
+    }));
+    const shapes = [f.of, f.fields, f.templates].filter(
+      (value) => value !== undefined
+    ).length;
+    const compound = f.type === 'array' || f.type === 'object';
+    const richText = f.type === 'rich-text' && templates;
+    if (
+      shapes !== (compound || richText ? 1 : 0) ||
+      (f.type === 'object' && !f.fields)
+    ) {
+      throw new Error(`Invalid child fields at ${location}`);
+    }
+    switch (f.type) {
+      case 'array':
+      case 'object': {
+        if (f.of !== undefined) {
+          const item = toField(f.of, location, pinned);
+          if (
+            item.type === 'object' ||
+            item.list ||
+            ('templates' in item && item.templates)
+          ) {
+            throw new Error(`Unsupported array item at ${location}`);
+          }
+          // The engine accepts list fields even where the legacy UI's
+          // discriminated union only describes the scalar input control.
+          return { ...item, ...base, list: true } as TinaField;
+        }
+        const list = f.type === 'array';
+        if (templates?.length)
+          return { ...base, type: 'object', list, templates };
+        if (f.fields)
+          return {
+            ...base,
+            type: 'object',
+            list,
+            fields: f.fields.map((child) => toField(child, location, false)),
+          };
+        throw new Error(`Missing fields at ${location}`);
+      }
+      case 'select':
+        if (!f.options) throw new Error(`Missing options at ${location}`);
+        return {
+          ...base,
+          type: 'string',
+          options: f.options.map(({ label, value }) => ({ label, value })),
+        };
+      case 'reference':
+        if (!f.collections)
+          throw new Error(`Missing reference targets at ${location}`);
+        return { ...base, type: f.type, collections: f.collections };
+      case 'rich-text':
+        return { ...base, type: f.type, isBody: f.isBody, templates };
+      case 'string':
+        return { ...base, type: f.type, isBody: f.isBody };
+      case 'number':
+        return { ...base, type: 'number' };
+      case 'boolean':
+        return { ...base, type: 'boolean' };
+      case 'datetime':
+        return { ...base, type: 'datetime' };
+      case 'image':
+        return { ...base, type: 'image' };
+      default:
+        throw new Error(`Unsupported field type "${f.type}" at ${location}`);
+    }
+  };
+  const mapped = collections.map((input): Collection => {
+    const c = collection.parse(input);
+    return {
+      name: c.name,
+      label: c.label,
+      path: c.path ?? '',
+      format: Array.isArray(c.format) ? c.format[0] : c.format,
+      fields: c.fields.map((child) => toField(child, c.name, true)),
+    };
+  });
+  return buildDotTinaFiles({
+    config: {
+      build: { outputFolder: 'admin', publicFolder: 'public' },
+      schema: { collections: mapped },
+    },
+    buildSDK: false,
+  });
+}

@@ -5,13 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { required, t } from '../../../../plugins/fields';
 import { dispatchContentRequest } from '../server/content-request';
 import {
-  type LocalDataLayer,
   createLocalDataLayer,
+  type LocalDataLayer,
 } from '../server/local-data-layer';
 
 const HELLO_RAW = `---
 title: Hello World
 featured: false
+status: draft
 author: content/authors/ada.md
 ---
 
@@ -42,6 +43,7 @@ beforeEach(async () => {
         fields: [
           { name: 'title', type: 'string', validators: [required()] },
           { name: 'featured', type: 'boolean' },
+          t.select({ name: 'status', options: [{ value: 'draft' }] }),
           { name: 'author', type: 'reference', collections: ['author'] },
           { name: 'body', type: 'rich-text', isBody: true },
         ],
@@ -61,13 +63,14 @@ afterEach(() => fs.rm(rootDir, { recursive: true, force: true }));
 describe('graphql (the v3 pipeline)', () => {
   it('answers a v3 single-document query', async () => {
     const result = await dataLayer.graphql(
-      'query($relativePath: String!) { post(relativePath: $relativePath) { title featured } }',
+      'query($relativePath: String!) { post(relativePath: $relativePath) { title featured status } }',
       { relativePath: 'hello.mdx' }
     );
     expect(result.errors).toBeUndefined();
     expect(result.data?.post).toMatchObject({
       title: 'Hello World',
       featured: false,
+      status: 'draft',
     });
   });
 

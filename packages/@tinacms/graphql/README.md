@@ -8,6 +8,12 @@
 - Supports references between documents
 - Pre-generation of schema and query data to expedite website compilation
 
+## Loading a committed lock
+
+`await loadTinaLock(JSON.parse(contents))` returns the serializable `schema`, `graphql` and `lookup` used for indexing. The reader preserves a v3 lock's generated values. For v4 lock format 5, the reader checks the declared field contracts and builds GraphQL from the collections. Unsupported field types and versions reject the promise.
+
+Local v4 applications with resolved collections can call `await buildV4GraphQL(collections)` to get the live schema instance and pass the result to `database.indexContent()`. Both paths index the first format in a multi-format collection. A required validator marks the GraphQL field as required. Other validators remain the application's responsibility.
+
 ## Getting Started
 
 The easiest way to use this package is as part of a broader TinaCMS site. The starter can be tested locally using:
