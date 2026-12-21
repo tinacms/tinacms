@@ -9,15 +9,7 @@ import {
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { toast } from '@tinacms/ui/components/toast';
-import {
-  afterEach,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  onTestFinished,
-  vi,
-} from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { asResolvedConfig } from '../config';
 import type { ContentProvider, DocumentEntry } from '../core/content/contract';
 import { toFieldAddress } from '../core/field/address';
@@ -1156,6 +1148,12 @@ describe('TinaAdmin draft recovery contract', () => {
     await user.click(await screen.findByRole('button', { name: name }));
     return user;
   };
+  // For a held clock: the failure toast's grace then ends only when a test advances it.
+  const goTo = (hash: string) =>
+    act(() => {
+      window.location.hash = hash;
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
 
   it('row 2: a draft on the same file version waits, with the kept words and the Status bar line', async () => {
     store(hello, { title: 'Mine' }, { title: 'Hello' });
@@ -1466,8 +1464,15 @@ describe('TinaAdmin draft recovery contract', () => {
     const retry = within(await screen.findByRole('alert')).getByRole('button', {
       name: 'Retry',
     });
-    await returnToTree(user);
-    await user.click(retry);
+    const dismiss = vi.spyOn(toast, 'dismiss');
+    dismiss.mockClear();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    goTo('#/collections/post');
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    expect(dismiss).not.toHaveBeenCalledWith(`save-failed:${hello}`);
+    fireEvent.click(retry);
+    expect(dismiss).toHaveBeenCalledWith(`save-failed:${hello}`);
+    await act(() => vi.advanceTimersByTimeAsync(1000));
     expect(update).toHaveBeenCalledTimes(1);
     expect(readDraft(hello)?.values).toMatchObject({
       title: expect.stringMatching(/!$/),
@@ -1486,12 +1491,16 @@ describe('TinaAdmin draft recovery contract', () => {
     const retry = within(await screen.findByRole('alert')).getByRole('button', {
       name: 'Retry',
     });
-    await returnToTree(user);
-    await user.click(
-      await screen.findByRole('button', { name: /second\.mdx/ })
-    );
-    await screen.findByLabelText(/^Title\b/);
-    await user.click(retry);
+    const dismiss = vi.spyOn(toast, 'dismiss');
+    dismiss.mockClear();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    goTo(window.location.hash.replace('hello', 'second'));
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Second');
+    expect(dismiss).not.toHaveBeenCalledWith(`save-failed:${hello}`);
+    fireEvent.click(retry);
+    expect(dismiss).toHaveBeenCalledWith(`save-failed:${hello}`);
+    await act(() => vi.advanceTimersByTimeAsync(1000));
     expect(update).toHaveBeenCalledTimes(1);
   });
 
@@ -1507,13 +1516,18 @@ describe('TinaAdmin draft recovery contract', () => {
     const retry = within(await screen.findByRole('alert')).getByRole('button', {
       name: 'Retry',
     });
-    // Only a quick return keeps the failure toast, so the test holds it open.
-    const dismiss = vi.spyOn(toast, 'dismiss').mockImplementation(() => '');
-    onTestFinished(() => dismiss.mockRestore());
-    await returnToTree(user);
-    await user.click(await screen.findByRole('button', { name: /hello\.mdx/ }));
+    const documentHash = window.location.hash;
+    const dismiss = vi.spyOn(toast, 'dismiss');
+    dismiss.mockClear();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    goTo('#/collections/post');
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    act(() => vi.advanceTimersByTime(100));
+    goTo(documentHash);
+    act(() => vi.advanceTimersByTime(1000));
+    expect(dismiss).not.toHaveBeenCalledWith(`save-failed:${hello}`);
+    vi.useRealTimers();
     await user.type(await screen.findByLabelText(/^Title\b/), '?');
-    dismiss.mockRestore();
     await user.click(retry);
     await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
     expect(update.mock.calls[1][2]).toMatchObject({
