@@ -22,14 +22,14 @@ import { useParentLabel } from '../image/image-picker';
 import { UneditableValue } from '../uneditable-value';
 import { liveAnchorKeys, resolveAnchor } from './anchors';
 import { PicturePreview } from './picture-preview';
-import { writeRoot } from './root-writer';
 import { withInsertableTemplates, writesSameSource } from './rich-text-codecs';
 import {
-  type RichTextFieldSchema,
   isRichTextValue,
+  type RichTextFieldSchema,
 } from './rich-text-field.schema';
 import { RichTextFieldView } from './rich-text-field.view';
 import { isKeptValue } from './rich-text-kept-value';
+import { writeRoot } from './root-writer';
 
 const EMPTY_KEYS: readonly string[] = [];
 
@@ -144,7 +144,9 @@ function RichTextEditor() {
   );
 
   const editable = () =>
-    containerRef.current?.querySelector<HTMLElement>('[role="textbox"]');
+    containerRef.current?.querySelector<HTMLElement>(
+      '[role="textbox"], textarea'
+    );
 
   const picker = useMediaPicker();
   const media = useOptionalMediaSlice();

@@ -10,9 +10,14 @@ import type {
 import type {
   MdxJsxAttribute,
   MdxJsxAttributeValueExpression,
-  MdxJsxExpressionAttribute,
+  MdxJsxFlowElement,
+  MdxJsxTextElement,
 } from 'mdast-util-mdx-jsx';
 import { MDX_PARSE_ERROR_MSG, parseMDX } from '.';
+
+import { UnsupportedEmbedError } from './unsupported-embed';
+
+type Embed = MdxJsxTextElement | MdxJsxFlowElement;
 
 type TinaStringField =
   | Extract<TinaField, { type: 'string' }>
@@ -21,12 +26,13 @@ type TinaStringField =
   | Extract<TinaField, { type: 'reference' }>;
 
 export const extractAttributes = (
-  attributes: (MdxJsxAttribute | MdxJsxExpressionAttribute)[],
+  node: Embed,
   fields: TinaField[],
   imageCallback: (image: string) => string
 ) => {
   const properties: Record<string, unknown> = {};
-  attributes?.forEach((attribute) => {
+  const richTextIndent: Record<string, string> = {};
+  node.attributes.forEach((attribute) => {
     assertType(attribute, 'mdxJsxAttribute');
     const field = fields.find((field) => field.name === attribute.name);
     if (!field) {
@@ -34,13 +40,25 @@ export const extractAttributes = (
         `Unable to find field definition for property "${attribute.name}"`
       );
     }
+    if (
+      node.type === 'mdxJsxTextElement' &&
+      field.type === 'rich-text' &&
+      attribute.value &&
+      typeof attribute.value !== 'string'
+    ) {
+      const indent = attribute.value.value.match(/^<>\n([ \t]*)/)?.[1];
+      if (indent !== undefined && indent !== '  ')
+        richTextIndent[field.name] = indent;
+    }
     try {
       properties[attribute.name] = extractAttribute(
         attribute,
         field,
-        imageCallback
+        imageCallback,
+        node
       );
     } catch (e) {
+      if (e instanceof UnsupportedEmbedError) throw e;
       if (e instanceof Error) {
         throw new Error(
           `Unable to parse field value for field "${field.name}" (type: ${field.type}). ${e.message}`
@@ -49,12 +67,13 @@ export const extractAttributes = (
       throw e;
     }
   });
-  return properties;
+  return { props: properties, richTextIndent };
 };
 const extractAttribute = (
   attribute: MdxJsxAttribute,
   field: TinaField,
-  imageCallback: (image: string) => string
+  imageCallback: (image: string) => string,
+  node: Embed
 ) => {
   switch (field.type) {
     case 'boolean':
@@ -87,7 +106,7 @@ const extractAttribute = (
     case 'object':
       return extractObject(extractExpression(attribute), field, imageCallback);
     case 'rich-text':
-      const JSXString = extractRaw(attribute);
+      const JSXString = extractRaw(attribute, node);
       if (JSXString) {
         return parseMDX(JSXString, field, imageCallback);
       } else {
@@ -277,12 +296,26 @@ const extractExpression = (attribute: MdxJsxAttribute): ExpressionStatement => {
  * so when we pass it into our parser it's treated as markdown instead
  * of an expression
  */
-const extractRaw = (attribute: MdxJsxAttribute): string => {
+const extractRaw = (attribute: MdxJsxAttribute, node: Embed): string => {
   assertType(attribute, 'mdxJsxAttribute');
   assertHasType(attribute.value);
   assertType(attribute.value, 'mdxJsxAttributeValueExpression');
-  const rawValue = attribute.value.value;
-  return trimFragments(rawValue);
+  if (node.type === 'mdxJsxTextElement') {
+    const { expression } = extractStatement(attribute.value);
+    if (expression.type === 'Literal' && typeof expression.value === 'string') {
+      return expression.value;
+    }
+  }
+  const content = trimFragments(
+    attribute.value.value,
+    node.type === 'mdxJsxTextElement'
+  );
+  if (content === undefined) {
+    throw new UnsupportedEmbedError(
+      `Expected a multiline rich-text fragment in <${node.name}>.`
+    );
+  }
+  return content;
 };
 
 function assertType<T extends { type: string }, U extends T['type']>(
@@ -307,28 +340,21 @@ function assertHasType(
   throw new Error(`Expect value to be an object with property "type"`);
 }
 
-export const trimFragments = (string: string) => {
-  const rawArr = string.split('\n');
-  let openingFragmentIndex: number | null = null;
-  let closingFragmentIndex: number | null = null;
-  rawArr.forEach((item, index) => {
-    if (item.trim() === '<>') {
-      if (!openingFragmentIndex) {
-        openingFragmentIndex = index + 1;
-      }
-    }
-  });
-  rawArr.reverse().forEach((item, index) => {
-    if (item.trim() === '</>') {
-      const length = rawArr.length - 1;
-      if (!closingFragmentIndex) {
-        closingFragmentIndex = length - index;
-      }
-    }
-  });
-  const value = rawArr
-    .reverse()
-    .slice(openingFragmentIndex || 0, closingFragmentIndex || rawArr.length - 1)
-    .join('\n');
-  return value;
+export const trimFragments = (source: string, inline = false) => {
+  const raw = source.trim();
+  if (raw === '<></>') return '';
+  const lines = raw.split('\n');
+  if (lines[0]?.trim() === '<>' && lines.at(-1)?.trim() === '</>') {
+    return lines.slice(1, -1).join('\n');
+  }
+  // Older inline embeds flattened their rich text onto a single line.
+  if (
+    inline &&
+    lines.length === 1 &&
+    raw.startsWith('<>') &&
+    raw.endsWith('</>')
+  ) {
+    return raw.slice(2, -3);
+  }
+  return undefined;
 };
