@@ -69,11 +69,11 @@ export const listDocuments = async (
     while (true) {
       const page = await fetchDocumentPage(client, target, collection, after);
       for (const { node } of page.edges) {
-        const title = titleOf(node._values);
-        root = collectionFolderOf(node._sys.path, node._sys.relativePath);
+        const { path, relativePath, title } = node._sys;
+        root = collectionFolderOf(path, relativePath);
         summaries.push({
-          path: node._sys.path,
-          ...(title === undefined ? {} : { title }),
+          path,
+          ...(title ? { title } : {}),
         });
       }
       const { hasNextPage, endCursor } = page.pageInfo;

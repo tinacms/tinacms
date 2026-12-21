@@ -1,12 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  TINACLOUD_CONTENT_URL,
-  TinaCloudError,
-  createTinaCloudClient,
-} from '../client';
+import { TinaCloudError, createTinaCloudClient } from '../client';
 import {
   LIST_PAGE_SIZE,
-  TINACLOUD_CONTENT_API_VERSION,
   TinaCloudGraphQLError,
   contentUrl,
   fetchDocument,
@@ -32,6 +27,21 @@ const stubFetch = (...responses: Response[]) => {
 const sentBody = (fetchMock: ReturnType<typeof stubFetch>) =>
   JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
 
+const sentHeaders = (fetchMock: ReturnType<typeof stubFetch>) =>
+  Object.fromEntries(
+    [...new Headers(fetchMock.mock.calls[0][1]?.headers)].map(
+      ([name, value]) => [name.toLowerCase(), value]
+    )
+  );
+
+const flat = (query: string) => query.replace(/\s+/g, ' ');
+
+const CONTRACT_HEADERS = {
+  authorization: 'Bearer secret',
+  'content-type': 'application/json',
+  'x-tina-content-contract': '4',
+};
+
 const hello = {
   _sys: { path: 'content/posts/hello.mdx' },
   _values: { title: 'Hello' },
@@ -44,7 +54,7 @@ afterEach(() => {
 describe('contentUrl', () => {
   it('builds the branch endpoint with the version segment', () => {
     expect(contentUrl('abc', 'feat/x')).toBe(
-      `${TINACLOUD_CONTENT_URL}/${TINACLOUD_CONTENT_API_VERSION}/content/abc/github/feat%2Fx`
+      'https://content.tinajs.io/4.0/content/abc/github/feat%2Fx'
     );
   });
 });
@@ -58,10 +68,12 @@ describe('fetchDocument', () => {
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe(contentUrl('abc', 'main'));
     expect(init?.method).toBe('POST');
-    expect(new Headers(init?.headers).get('Authorization')).toBe(
-      'Bearer secret'
+    expect(sentHeaders(fetchMock)).toEqual(CONTRACT_HEADERS);
+    const { query, variables } = sentBody(fetchMock);
+    expect(flat(query)).toBe(
+      'query($collection: String!, $path: String!) { document(collection: $collection, path: $path) { _sys { path } _values } }'
     );
-    expect(sentBody(fetchMock).variables).toEqual({
+    expect(variables).toEqual({
       collection: 'post',
       path: 'content/posts/hello.mdx',
     });
@@ -103,8 +115,20 @@ describe('fetchDocumentPage', () => {
       edges: [
         {
           node: {
-            _sys: { path: 'content/posts/a.mdx', relativePath: 'a.mdx' },
-            _values: { title: 'A' },
+            _sys: {
+              path: 'content/posts/a.mdx',
+              relativePath: 'a.mdx',
+              title: 'A',
+            },
+          },
+        },
+        {
+          node: {
+            _sys: {
+              path: 'content/posts/b.mdx',
+              relativePath: 'b.mdx',
+              title: null,
+            },
           },
         },
       ],
@@ -116,7 +140,12 @@ describe('fetchDocumentPage', () => {
     expect(await fetchDocumentPage(client, 'main', 'post', 'c1')).toEqual(
       documents
     );
-    expect(sentBody(fetchMock).variables).toEqual({
+    expect(sentHeaders(fetchMock)).toEqual(CONTRACT_HEADERS);
+    const { query, variables } = sentBody(fetchMock);
+    expect(flat(query)).toBe(
+      'query($collection: String!, $first: Float!, $after: String) { collection(collection: $collection) { documents(first: $first, after: $after) { edges { node { ... on Document { _sys { path relativePath title } } } } pageInfo { hasNextPage endCursor } } } }'
+    );
+    expect(variables).toEqual({
       collection: 'post',
       first: LIST_PAGE_SIZE,
       after: 'c1',
@@ -134,13 +163,15 @@ describe('updateDocument', () => {
         title: 'Hello',
       })
     ).toEqual(hello);
-    expect(sentBody(fetchMock)).toMatchObject({
-      query: expect.stringContaining('updateDocument'),
-      variables: {
-        collection: 'post',
-        path: 'content/posts/hello.mdx',
-        params: { title: 'Hello' },
-      },
+    expect(sentHeaders(fetchMock)).toEqual(CONTRACT_HEADERS);
+    const { query, variables } = sentBody(fetchMock);
+    expect(flat(query)).toBe(
+      'mutation($collection: String!, $path: String!, $params: JSON!) { updateDocument(collection: $collection, path: $path, params: $params) { _sys { path } _values } }'
+    );
+    expect(variables).toEqual({
+      collection: 'post',
+      path: 'content/posts/hello.mdx',
+      params: { title: 'Hello' },
     });
   });
 });

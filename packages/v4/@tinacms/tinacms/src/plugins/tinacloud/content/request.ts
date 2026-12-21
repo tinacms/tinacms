@@ -5,9 +5,11 @@ import {
   TinaCloudError,
 } from '../client';
 
-// The wire contract for v4 content is not final on the TinaCloud side. It lives
-// in this file alone, so a change to it touches only here and its test.
+// The wire contract for v4 content lives in this file alone. TinaCloud serves it
+// only to a request that carries the contract header.
 export const TINACLOUD_CONTENT_API_VERSION = '4.0';
+const CONTENT_CONTRACT_HEADER = 'x-tina-content-contract';
+const CONTENT_CONTRACT = '4';
 
 export const LIST_PAGE_SIZE = 50;
 
@@ -47,7 +49,10 @@ const requestGraphQL = async <Data>(
 ): Promise<Data> => {
   const body = await client.authedFetch(contentUrl(client.clientId, branch), {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: {
+      'content-type': 'application/json',
+      [CONTENT_CONTRACT_HEADER]: CONTENT_CONTRACT,
+    },
     body: JSON.stringify({ query, variables }),
   });
   const response = responseSchema.safeParse(body);
@@ -102,8 +107,11 @@ const listPageSchema = z.object({
       edges: z.array(
         z.object({
           node: z.object({
-            _sys: z.object({ path: z.string(), relativePath: z.string() }),
-            _values: z.record(z.unknown()),
+            _sys: z.object({
+              path: z.string(),
+              relativePath: z.string(),
+              title: z.string().nullable(),
+            }),
           }),
         })
       ),
@@ -118,7 +126,7 @@ const listPageSchema = z.object({
 const LIST_QUERY = `query($collection: String!, $first: Float!, $after: String) {
   collection(collection: $collection) {
     documents(first: $first, after: $after) {
-      edges { node { ... on Document { _sys { path relativePath } _values } } }
+      edges { node { ... on Document { _sys { path relativePath title } } } }
       pageInfo { hasNextPage endCursor }
     }
   }

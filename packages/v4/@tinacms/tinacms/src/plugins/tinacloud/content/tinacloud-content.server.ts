@@ -4,6 +4,7 @@ import {
   type ContentSaveInput,
   type DocumentConnection,
   type DocumentEntry,
+  DocumentValidationError,
   type ListQuery,
   ProviderRefusalError,
   isProviderRefusalCode,
@@ -22,6 +23,13 @@ import { createDocument, updateDocument } from './request';
 const asProviderRefusal = (cause: unknown): unknown => {
   if (isProviderRefusalError(cause)) return cause;
   const error = toContentError(cause);
+  if (
+    error.code === 'validation' &&
+    error.fieldErrors &&
+    Object.keys(error.fieldErrors).length > 0
+  ) {
+    return new DocumentValidationError(error.fieldErrors);
+  }
   if (isProviderRefusalCode(error.code)) {
     return new ProviderRefusalError(error.code, error.message);
   }

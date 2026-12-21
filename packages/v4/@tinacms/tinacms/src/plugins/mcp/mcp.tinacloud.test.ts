@@ -106,8 +106,11 @@ const stubTinaCloud = (
             edges: [
               {
                 node: {
-                  _sys: { path: 'content/posts/a.mdx', relativePath: 'a.mdx' },
-                  _values: { title: 'A' },
+                  _sys: {
+                    path: 'content/posts/a.mdx',
+                    relativePath: 'a.mdx',
+                    title: 'A',
+                  },
                 },
               },
             ],
