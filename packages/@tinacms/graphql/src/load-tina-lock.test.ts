@@ -1,7 +1,9 @@
 import { readFile } from 'node:fs/promises';
+import { buildASTSchema, parse, validate, validateSchema } from 'graphql';
 import { MemoryLevel } from 'memory-level';
-import { expect, it, onTestFinished } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import {
+  buildDotTinaFiles,
   createDatabaseInternal,
   createSchema,
   loadTinaLock,
@@ -170,6 +172,45 @@ it('accepts a prop-free MDX component but requires fields on array templates', a
   ).rejects.toThrow();
 });
 
+it('omits prop-free component filters from connections and generated queries', async () => {
+  const { schema } = await loadTinaLock(richLock);
+  const { graphQLSchema, queryDoc, fragDoc } = await buildDotTinaFiles({
+    config: {
+      build: { outputFolder: 'admin', publicFolder: 'public' },
+      schema: {
+        collections: [
+          ...schema.collections,
+          {
+            name: 'page',
+            path: 'pages',
+            fields: [
+              { name: 'title', type: 'string' },
+              { name: 'related', type: 'reference', collections: ['post'] },
+              ...schema.collections[0].fields,
+            ],
+          },
+        ],
+      },
+    },
+  });
+  const api = buildASTSchema(graphQLSchema);
+  expect(validateSchema(api)).toEqual([]);
+  expect(validate(api, parse(queryDoc + fragDoc))).toEqual([]);
+  expect(api.getType('PostFilter')).toBeUndefined();
+  expect(
+    validate(
+      api,
+      parse('{ pageConnection(filter:{ title:{eq:"Title"} }) { totalCount } }')
+    )
+  ).toEqual([]);
+  expect(
+    validate(
+      api,
+      parse('{ pageConnection(filter:{ body:{eq:"Body"} }) { totalCount } }')
+    )
+  ).toHaveLength(1);
+});
+
 async function indexDocument(lock: unknown, path: string, raw: string) {
   const { schema, graphql, lookup } = await loadTinaLock(lock);
   const level = new MemoryLevel<string, Record<string, unknown>>({
@@ -287,8 +328,17 @@ it('saves, reindexes and filters datetime arrays', async () => {
     expect(result.errors).toBeUndefined();
     return result.data?.postConnection;
   };
-  for (const values of [[first], [first, second], []]) {
-    const result = await save(values);
+  vi.stubEnv('TZ', 'Australia/Sydney');
+  onTestFinished(() => vi.unstubAllEnvs());
+  for (const [input, values] of [
+    [[first], [first]],
+    [
+      ['2025-05-03T12:30', '2024-06-30T12:00:00+02:00'],
+      [first, second],
+    ],
+    [[], []],
+  ]) {
+    const result = await save(input);
     expect(result.errors).toBeUndefined();
     expect(result.data?.updatePost).toEqual({ dates: values });
     expect(JSON.parse(readFile()).dates).toEqual(values);

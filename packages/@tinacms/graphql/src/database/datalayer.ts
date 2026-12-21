@@ -83,7 +83,7 @@ export const DEFAULT_NUMERIC_PAD: PadDefinition = {
   decimalPrecision: DEFAULT_NUMERIC_DECIMAL_PRECISION,
 };
 
-const ensureUTC = (value: string): string => {
+export const ensureUTC = (value: string): string => {
   const s = String(value);
   if (s.includes('T') && !/[Zz]|[+-]\d{2}:\d{2}$/.test(s)) {
     return `${s}Z`;

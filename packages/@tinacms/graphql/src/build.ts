@@ -102,9 +102,13 @@ const _buildQueries = async (builder: Builder, tinaSchema: TinaSchema) => {
         queryName: queryListName,
         filterType: queryFilterTypeName,
         // look for flag to see if the data layer is enabled
-        dataLayer: Boolean(
-          tinaSchema.config?.meta?.flags?.find((x) => x === 'experimentalData')
-        ),
+        dataLayer:
+          builder.canFilter(collection) &&
+          Boolean(
+            tinaSchema.config?.meta?.flags?.find(
+              (x) => x === 'experimentalData'
+            )
+          ),
       })
     );
   });

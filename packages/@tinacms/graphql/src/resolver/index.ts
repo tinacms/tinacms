@@ -34,6 +34,7 @@ import {
   REFS_COLLECTIONS_SORT_KEY,
   REFS_PATH_FIELD,
   REFS_REFERENCE_FIELD,
+  ensureUTC,
   makeFilterChain,
 } from '../database/datalayer';
 import { TinaGraphQLError, TinaParseDocumentError } from './error';
@@ -1816,7 +1817,7 @@ export class Resolver {
               if (typeof item !== 'string') throw new Error('Invalid Date');
               // Match the serialized document so reindexing removes the
               // same list sort key that the mutation wrote.
-              return resolveDateInput(item).toISOString();
+              return resolveDateInput(ensureUTC(item)).toISOString();
             });
           } else {
             accum[fieldName] = resolveDateInput(fieldValue as string);

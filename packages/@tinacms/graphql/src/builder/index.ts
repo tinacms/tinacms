@@ -965,6 +965,37 @@ export class Builder {
     });
   };
 
+  // GraphQL requires at least one field per input type. Omit empty filters
+  // from connections and from other collections that reference them.
+  canFilter = (
+    collection: Collectable,
+    seen = new Set<Collectable>()
+  ): boolean => {
+    if (seen.has(collection)) return false;
+    seen.add(collection);
+    if (collection.templates) {
+      return collection.templates.some((template) =>
+        this.canFilter(template, seen)
+      );
+    }
+    return collection.fields.some((field) => {
+      if (field.type === 'displayOnly' || field.type === 'password')
+        return false;
+      if (
+        field.type === 'object' ||
+        (field.type === 'rich-text' && field.templates?.length)
+      ) {
+        return this.canFilter(field, seen);
+      }
+      if (field.type === 'reference') {
+        return this.tinaSchema
+          .getCollectionsByName(field.collections)
+          .some((target) => this.canFilter(target, seen));
+      }
+      return true;
+    });
+  };
+
   private _filterCollectionDocumentType = async (
     collection: Collectable
   ): Promise<InputObjectTypeDefinitionNode> => {
@@ -972,12 +1003,15 @@ export class Builder {
     if (t.type === 'union') {
       return astBuilder.InputObjectTypeDefinition({
         name: NAMER.dataFilterTypeName(t.namespace),
-        fields: await sequential(t.templates, async (template) => {
-          return astBuilder.InputValueDefinition({
-            name: template.namespace[template.namespace.length - 1],
-            type: await this._buildTemplateFilter(template),
-          });
-        }),
+        fields: await sequential(
+          t.templates.filter((template) => this.canFilter(template)),
+          async (template) => {
+            return astBuilder.InputValueDefinition({
+              name: template.namespace[template.namespace.length - 1],
+              type: await this._buildTemplateFilter(template),
+            });
+          }
+        ),
       });
     }
 
@@ -1215,14 +1249,13 @@ export class Builder {
           }),
         });
       case 'object':
+        if (!this.canFilter(field)) return;
         return astBuilder.InputValueDefinition({
           name: field.name,
           type: await this._filterCollectionDocumentType(field),
         });
       case 'rich-text': {
-        // Prop-free MDX components are valid, but GraphQL forbids empty input types.
-        const templates = field.templates?.filter((t) => t.fields.length);
-        if (!templates?.length) {
+        if (!field.templates?.length) {
           return astBuilder.InputValueDefinition({
             name: field.name,
             type: astBuilder.InputObjectTypeDefinition({
@@ -1244,12 +1277,10 @@ export class Builder {
             }),
           });
         }
+        if (!this.canFilter(field)) return;
         return astBuilder.InputValueDefinition({
           name: field.name,
-          type: await this._filterCollectionDocumentType({
-            ...field,
-            templates,
-          }),
+          type: await this._filterCollectionDocumentType(field),
         });
       }
       case 'reference':
@@ -1258,6 +1289,7 @@ export class Builder {
           namespace: field.namespace,
           collections: this.tinaSchema.getCollectionsByName(field.collections),
         });
+        if (!filter) return;
         return astBuilder.InputValueDefinition({
           name: field.name,
           type: astBuilder.InputObjectTypeDefinition({
@@ -1437,11 +1469,13 @@ export class Builder {
   }) => {
     let filter;
     if (collections) {
+      const targets = collections.filter((target) => this.canFilter(target));
+      if (!targets.length) return;
       filter = astBuilder.InputValueDefinition({
         name: 'filter',
         type: astBuilder.InputObjectTypeDefinition({
           name: NAMER.dataFilterTypeName(namespace),
-          fields: await sequential(collections, async (collection) => {
+          fields: await sequential(targets, async (collection) => {
             return astBuilder.InputValueDefinition({
               // @ts-ignore
               name: collection.name,
@@ -1451,6 +1485,7 @@ export class Builder {
         }),
       });
     } else if (collection) {
+      if (!this.canFilter(collection)) return;
       filter = astBuilder.InputValueDefinition({
         name: 'filter',
         type: await this._filterCollectionDocumentType(collection),
@@ -1480,14 +1515,13 @@ export class Builder {
     collections?: Collectable[];
     includeFolderFilter?: boolean;
   }) => {
-    const extra = [
-      await this._connectionFilterBuilder({
-        fieldName,
-        namespace,
-        collection,
-        collections,
-      }),
-    ];
+    const filter = await this._connectionFilterBuilder({
+      fieldName,
+      namespace,
+      collection,
+      collections,
+    });
+    const extra = filter ? [filter] : [];
     if (includeFolderFilter) {
       extra.push(
         astBuilder.InputValueDefinition({
