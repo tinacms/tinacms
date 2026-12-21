@@ -235,7 +235,9 @@ export function stringifyProps(
             });
             return;
           } else {
-            const stringValue = serializeMDX(value, field, imageCallback);
+            const stringValue = serializeMDX(value, field, imageCallback, {
+              insideJsx: true,
+            });
             if (stringValue && typeof stringValue === 'string') {
               val = stringValue
                 .trim()
