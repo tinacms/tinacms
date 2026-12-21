@@ -172,8 +172,54 @@ it('accepts a prop-free MDX component but requires fields on array templates', a
   ).rejects.toThrow();
 });
 
-it('omits prop-free component filters from connections and generated queries', async () => {
-  const { schema } = await loadTinaLock(richLock);
+const notes = {
+  name: 'notes',
+  type: 'array',
+  of: { name: 'note', type: 'rich-text' },
+};
+
+it('builds filters through mutual references when only one collection has a scalar', async () => {
+  const { graphql } = await loadTinaLock({
+    version: 5,
+    primitives: { reference: 1, string: 1 },
+    schema: {
+      collections: [
+        {
+          name: 'post',
+          path: 'posts',
+          format: 'json',
+          fields: [
+            { name: 'author', type: 'reference', collections: ['author'] },
+            { name: 'title', type: 'string' },
+          ],
+        },
+        {
+          name: 'author',
+          path: 'authors',
+          format: 'json',
+          fields: [{ name: 'post', type: 'reference', collections: ['post'] }],
+        },
+      ],
+    },
+  });
+  const api = buildASTSchema(graphql);
+  expect(validateSchema(api)).toEqual([]);
+  expect(
+    validate(
+      api,
+      parse(
+        '{ authorConnection(filter:{ post:{ post:{ title:{eq:"Title"} } } }) { totalCount } }'
+      )
+    )
+  ).toEqual([]);
+});
+
+it('omits rich-text lists and prop-free component filters from connections and generated queries', async () => {
+  const { schema } = await loadTinaLock({
+    ...richLock,
+    primitives: { 'rich-text': 1, array: 1 },
+    schema: { collections: [{ ...richPost, fields: [body, notes] }] },
+  });
   const { graphQLSchema, queryDoc, fragDoc } = await buildDotTinaFiles({
     config: {
       build: { outputFolder: 'admin', publicFolder: 'public' },
@@ -209,6 +255,12 @@ it('omits prop-free component filters from connections and generated queries', a
       parse('{ pageConnection(filter:{ body:{eq:"Body"} }) { totalCount } }')
     )
   ).toHaveLength(1);
+  expect(
+    validate(
+      api,
+      parse('{ pageConnection(filter:{ notes:{eq:"First"} }) { totalCount } }')
+    )
+  ).toHaveLength(1);
 });
 
 async function indexDocument(lock: unknown, path: string, raw: string) {
@@ -241,11 +293,6 @@ async function indexDocument(lock: unknown, path: string, raw: string) {
 }
 
 it('queries and updates rich-text array items independently', async () => {
-  const notes = {
-    name: 'notes',
-    type: 'array',
-    of: { name: 'note', type: 'rich-text' },
-  };
   const { database, readFile } = await indexDocument(
     {
       ...richLock,
@@ -332,6 +379,7 @@ it('saves, reindexes and filters datetime arrays', async () => {
   onTestFinished(() => vi.unstubAllEnvs());
   for (const [input, values] of [
     [[first], [first]],
+    [['2024-06-30T12:00:00+0200'], [second]],
     [
       ['2025-05-03T12:30', '2024-06-30T12:00:00+02:00'],
       [first, second],

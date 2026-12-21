@@ -967,30 +967,43 @@ export class Builder {
 
   // GraphQL requires at least one field per input type. Omit empty filters
   // from connections and from other collections that reference them.
-  canFilter = (
+  private readonly filterability = new WeakMap<Collectable, boolean>();
+
+  canFilter = (collection: Collectable): boolean => {
+    const cached = this.filterability.get(collection);
+    if (cached !== undefined) return cached;
+    // A recursive walk can stop at a cycle before reaching a scalar.
+    // Only cache the result of a complete walk from this collection.
+    const result = this._canFilter(collection, new Set());
+    this.filterability.set(collection, result);
+    return result;
+  };
+
+  private _canFilter = (
     collection: Collectable,
-    seen = new Set<Collectable>()
+    seen: Set<Collectable>
   ): boolean => {
     if (seen.has(collection)) return false;
     seen.add(collection);
     if (collection.templates) {
       return collection.templates.some((template) =>
-        this.canFilter(template, seen)
+        this._canFilter(template, seen)
       );
     }
     return collection.fields.some((field) => {
+      if (field.type === 'rich-text' && field.list) return false;
       if (field.type === 'displayOnly' || field.type === 'password')
         return false;
       if (
         field.type === 'object' ||
         (field.type === 'rich-text' && field.templates?.length)
       ) {
-        return this.canFilter(field, seen);
+        return this._canFilter(field, seen);
       }
       if (field.type === 'reference') {
         return this.tinaSchema
           .getCollectionsByName(field.collections)
-          .some((target) => this.canFilter(target, seen));
+          .some((target) => this._canFilter(target, seen));
       }
       return true;
     });
@@ -1255,6 +1268,7 @@ export class Builder {
           type: await this._filterCollectionDocumentType(field),
         });
       case 'rich-text': {
+        if (field.list) return;
         if (!field.templates?.length) {
           return astBuilder.InputValueDefinition({
             name: field.name,
