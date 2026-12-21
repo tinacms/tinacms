@@ -1195,6 +1195,16 @@ describe('save state', () => {
       await screen.findByText(FAILED);
     };
 
+    // Sonner removes a closing toast shortly after, so act on it without another timed step.
+    const waitForOldToastClosing = () =>
+      waitFor(
+        () =>
+          expect(
+            document.querySelector('[data-sonner-toast][data-removed="true"]')
+          ).toHaveTextContent(FAILED),
+        { timeout: 4000 }
+      );
+
     it('shows the failure toast with Retry when the document opens, and Retry runs only the step', async () => {
       const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
       failAfterSave = true;
@@ -1222,7 +1232,7 @@ describe('save state', () => {
       await waitFor(() =>
         expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Breaking')
       );
-      await act(async () => new Promise((r) => setTimeout(r, 480)));
+      await waitForOldToastClosing();
       goTo('hello');
       await waitFor(
         () =>
@@ -1234,8 +1244,12 @@ describe('save state', () => {
       expect(
         await screen.findByRole('button', { name: 'Retry' }, { timeout: 5000 })
       ).toBeInTheDocument();
-      await new Promise((r) => setTimeout(r, 800));
-      expect(screen.getByText(FAILED)).toBeInTheDocument();
+      await expect(
+        waitFor(
+          () => expect(screen.queryAllByText(FAILED)).not.toHaveLength(1),
+          { timeout: 800 }
+        )
+      ).rejects.toThrow();
       expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
       errors.mockRestore();
     });
@@ -1251,12 +1265,16 @@ describe('save state', () => {
       await waitFor(() =>
         expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Breaking')
       );
-      await act(async () => new Promise((r) => setTimeout(r, 480)));
+      await waitForOldToastClosing();
       goTo('hello');
       failAfterSave = false;
-      await user.click(await screen.findByRole('button', { name: 'Retry' }));
-      await act(async () => new Promise((r) => setTimeout(r, 1500)));
-      expect(screen.queryByText(FAILED)).toBeNull();
+      // The closing toast has the only Retry while the reopen waits.
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      await waitFor(() => expect(screen.queryByText(FAILED)).toBeNull());
+      await expect(
+        screen.findAllByText(FAILED, undefined, { timeout: 1500 })
+      ).rejects.toThrow();
+      expect(afterSaveCalls).toBe(2);
       expect(updates).toHaveLength(1);
       errors.mockRestore();
     });
