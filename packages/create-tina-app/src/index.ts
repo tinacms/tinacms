@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import {
   isWriteable,
   removeForeignLockFiles,
+  removeForeignPackageManager,
   setupProjectDirectory,
   updateProjectPackageName,
   updateProjectPackageVersion,
@@ -440,6 +441,7 @@ export async function run() {
     spinner.start('Updating project metadata...');
     updateProjectPackageName(rootDir, projectName);
     updateProjectPackageVersion(rootDir, '0.0.1');
+    removeForeignPackageManager(rootDir, pkgManager as PackageManager);
 
     // If user opted out of telemetry, set it in the tina config
     if (opts.noTelemetry) {
