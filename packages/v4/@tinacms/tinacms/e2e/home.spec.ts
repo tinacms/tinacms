@@ -1,4 +1,4 @@
-import { type Locator, type Page, expect, test } from '@playwright/test';
+import { expect, type Locator, type Page, test } from '@playwright/test';
 
 const PR = encodeURIComponent('https://github.com/acme/site/pull/128');
 const LONG_BRANCH =
@@ -459,7 +459,7 @@ for (const size of SIZES) {
       localStorage.setItem(
         'tina-drafts:content/posts/post-03.mdx',
         JSON.stringify({
-          version: 2,
+          version: 3,
           values: { title: 'Edited' },
           baseline: { title: 'Before' },
         })

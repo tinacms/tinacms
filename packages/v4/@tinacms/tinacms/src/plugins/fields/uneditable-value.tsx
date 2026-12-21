@@ -1,5 +1,6 @@
 import { Button } from '@tinacms/ui/components/button';
 import { FieldWrapper } from '@tinacms/ui/components/field-wrapper';
+import type { TinaDocument } from '../../core/schema/types';
 import { useFieldAddress, useFieldFrame, useFieldValue } from '../../editor';
 
 /**
@@ -15,7 +16,7 @@ export function UneditableValue({
   problem: string;
   /** The value in the file, for a field whose form value wraps it. */
   stored?: unknown;
-  cleared: [] | null;
+  cleared: [] | TinaDocument | null;
 }) {
   const address = useFieldAddress();
   const [value, setValue] = useFieldValue<unknown>(address);

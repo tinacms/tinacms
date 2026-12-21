@@ -3,7 +3,11 @@ import { invariant } from './core/invariant';
 import type { Capability, PluginManifest } from './core/plugin';
 import { validateCapabilityGraph } from './core/resolve';
 import { resolveTemplateBodyField } from './core/schema/body-field';
-import { fieldsetsOf, TEMPLATE_KEY } from './core/schema/children';
+import {
+  ABSENT_OBJECT_KEY,
+  fieldsetsOf,
+  TEMPLATE_KEY,
+} from './core/schema/children';
 import type { CollectionSchema, TemplateSchema } from './core/schema/types';
 import { corePlugins } from './plugins/fields';
 
@@ -88,6 +92,7 @@ const composePlugins = (
 
 interface FieldTree {
   type?: string;
+  name?: string;
   fields?: FieldTree[];
   templates?: { fields?: FieldTree[] }[];
 }
@@ -151,6 +156,32 @@ const assertCollectionShapes = (schema: TinaSchema) => {
   }
 };
 
+// Internal keys the form machinery owns (ADR-012); a field named like one
+// would be stripped from the form values on save.
+const RESERVED_FIELD_NAMES = [ABSENT_OBJECT_KEY, TEMPLATE_KEY];
+
+const assertReservedNamesUnused = (schema: TinaSchema): void => {
+  for (const collection of schema.collections) {
+    for (const name of fieldsetsOf(collection).flatMap(reservedNamesIn)) {
+      invariant(
+        false,
+        'field-name-reserved',
+        `The field "${name}" in "${collection.name}" uses a reserved name. Rename the field.`
+      );
+    }
+  }
+};
+
+const reservedNamesIn = (fields: FieldTree[]): string[] =>
+  fields.flatMap((field) => [
+    ...(field.name && RESERVED_FIELD_NAMES.includes(field.name)
+      ? [field.name]
+      : []),
+    ...reservedNamesIn(field.fields ?? []),
+    ...(field.templates ?? []).flatMap((template) =>
+      reservedNamesIn(template.fields ?? [])
+    ),
+  ]);
 const assertOmittedFieldTypesUnused = (
   schema: TinaSchema,
   plugins: PluginManifest[],
@@ -198,6 +229,7 @@ export const composeConfig = (
   );
   assertCollectionShapes(config.schema);
   assertOmittedFieldTypesUnused(config.schema, plugins, omitted);
+  assertReservedNamesUnused(config.schema);
   validateCapabilityGraph(plugins);
   return asResolvedConfig({
     plugins,

@@ -1,6 +1,7 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { toUserId } from '../core/auth/contract';
 import { toFieldAddress } from '../core/field/address';
+import { ABSENT_OBJECT_KEY, isAbsentObject } from '../core/form/absent';
 import { simulateReload } from '../test/simulate-reload';
 import {
   draftKey,
@@ -34,7 +35,7 @@ const otherTabWrites = (formId: FormId, text: string) =>
   localStorage.setItem(
     draftKey(formId),
     JSON.stringify({
-      version: 2,
+      version: 3,
       values: { title: text },
       baseline: { title: 'Hello' },
     })
@@ -441,7 +442,7 @@ describe('form drafts', () => {
   const otherTabAddsCopy = (text: string) => {
     const key = `${draftKey(postA)}#waiting`;
     const list = JSON.parse(localStorage.getItem(key) ?? '{"copies":[]}');
-    list.version = 2;
+    list.version = 3;
     list.copies.push({
       values: { title: text, summary: 'Same' },
       baseline: FILE,
@@ -566,7 +567,7 @@ describe('form drafts', () => {
   });
 
   it('opens on the file when the stored draft has an unknown shape', () => {
-    localStorage.setItem(draftKey(postA), JSON.stringify({ version: 2 }));
+    localStorage.setItem(draftKey(postA), JSON.stringify({ version: 3 }));
     open();
     expect(formStatus(form())).toBe('pristine');
     expect(waitingOf()).toEqual([]);
@@ -594,7 +595,7 @@ describe('form drafts', () => {
     localStorage.setItem(
       draftKey(postA),
       JSON.stringify({
-        version: 2,
+        version: 3,
         values: { '': 'x', title: 'Mine' },
         baseline: { title: 'Hello' },
       })
@@ -604,6 +605,31 @@ describe('form drafts', () => {
       store.getState().registerForm(postA, { [title]: 'Hello' })
     ).not.toThrow();
     expect(formStatus(store.getState().forms[postA])).toBe('pristine');
+  });
+
+  it('discards stale version 2 drafts and preserves absent-object skeletons in version 3 drafts', () => {
+    localStorage.setItem(
+      draftKey(postA),
+      JSON.stringify({
+        version: 2,
+        values: { title: 'Old', seo: null },
+        baseline: { title: 'Hello', seo: null },
+      })
+    );
+    expect(readDraft(postA)).toBeUndefined();
+
+    const absentSeo = { [ABSENT_OBJECT_KEY]: true, title: null };
+    writeDraft(postA, {
+      values: { title: 'Edited', seo: absentSeo },
+      baseline: { title: 'Hello', seo: absentSeo },
+    });
+    const restored = readDraft(postA);
+    expect(restored).toEqual({
+      values: { title: 'Edited', seo: absentSeo },
+      baseline: { title: 'Hello', seo: absentSeo },
+    });
+    expect(isAbsentObject(restored?.values.seo)).toBe(true);
+    expect(isAbsentObject(restored?.baseline.seo)).toBe(true);
   });
 
   it('encodes special characters in user ids so keys never collide', () => {

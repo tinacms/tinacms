@@ -8,7 +8,6 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
-import { returnToTree } from '../test/collection-tree';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineClientPlugin } from '../client';
@@ -26,8 +25,9 @@ import objectFieldPlugin from '../plugins/fields/object/object-field.plugin';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import homePlugin from '../plugins/home/home.plugin';
 import coreValidatorsPlugin from '../plugins/validators/core-validators.plugin';
-import { TinaAdmin } from './admin';
+import { returnToTree } from '../test/collection-tree';
 import { connectionOf } from '../test/connection';
+import { TinaAdmin } from './admin';
 
 // Each test drives the whole admin, so a loaded machine needs longer than the defaults.
 configure({ asyncUtilTimeout: 4000 });
@@ -1237,7 +1237,7 @@ describe('a stored draft that is resumed while blocked', () => {
     localStorage.setItem(
       draftKey(toFormId(PATH)),
       JSON.stringify({
-        version: 2,
+        version: 3,
         values: {
           title: 'Mine',
           seo: { metaTitle: 'Meta' },

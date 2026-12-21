@@ -16,8 +16,9 @@ import {
 import type { FieldTransformContext } from '../../../core/field/contract';
 import type { FieldRegistry } from '../../../core/field/registry';
 import {
-  fieldsOf,
+  ABSENT_OBJECT_KEY,
   fieldsetOf,
+  fieldsOf,
   nestedValuesOf,
   scalarItemOf,
 } from '../../../core/schema/children';
@@ -555,7 +556,10 @@ const alignItem = (
   if (!fields || !isRecord(converted) || !isRecord(source)) return converted;
   const declared = new Map(fields.map((child) => [child.name, child]));
   const keptItsKeys = Object.keys(converted).every(
-    (key) => key in source || (direction === 'parse' && declared.has(key))
+    (key) =>
+      key in source ||
+      (direction === 'parse' &&
+        (declared.has(key) || key === ABSENT_OBJECT_KEY))
   );
   if (!keptItsKeys) return converted;
   const aligned: Record<string, unknown> = {};
@@ -567,6 +571,7 @@ const alignItem = (
       : value;
   }
   for (const [key, value] of Object.entries(source)) {
+    if (key === ABSENT_OBJECT_KEY) continue;
     if (!(key in aligned) && (direction === 'parse' || value != null)) {
       aligned[key] = value;
     }

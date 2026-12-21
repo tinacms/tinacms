@@ -1,11 +1,35 @@
-import type { FieldTransformContext } from '../field/contract';
+import type { FieldDescriptor, FieldTransformContext } from '../field/contract';
 import { TEMPLATE_KEY } from '../schema/children';
 import type { DocumentShape, FieldSchema, TinaDocument } from '../schema/types';
+
+/**
+ * The value a field holds when the file does not state it. `absentValue` wins
+ * when the descriptor declares one — including when it returns `null`. An
+ * unstated object subfield holds `null`, never the descriptor default, so a
+ * save writes back only the keys the file stated. Top-level and array-item
+ * fields keep the descriptor default, and a new item's seed fills it
+ * (ADR-029).
+ */
+const absentFieldValue = (
+  node: FieldSchema,
+  descriptor: FieldDescriptor | undefined,
+  context: FieldTransformContext,
+  holdAbsentAsNull: boolean
+): unknown => {
+  if (descriptor?.absentValue !== undefined) {
+    const absent = descriptor.absentValue(node, context);
+    if (absent !== undefined) return absent;
+  }
+  return holdAbsentAsNull && context.seeding !== true
+    ? null
+    : (descriptor?.defaultValue ?? null);
+};
 
 export const ingestDocument = (
   storedDocument: TinaDocument | undefined,
   fields: FieldSchema[],
-  context: FieldTransformContext
+  context: FieldTransformContext,
+  holdAbsentAsNull = false
 ): TinaDocument => {
   const { registry } = context;
   const values: TinaDocument = {};
@@ -13,7 +37,12 @@ export const ingestDocument = (
     const descriptor = registry.get(node.type);
     const stored = storedDocument?.[node.name];
     if (stored === undefined) {
-      values[node.name] = descriptor?.defaultValue ?? null;
+      values[node.name] = absentFieldValue(
+        node,
+        descriptor,
+        context,
+        holdAbsentAsNull
+      );
       continue;
     }
     const parsed = descriptor?.parse
@@ -35,9 +64,12 @@ export const digestDocument = (
     const value = values?.[node.name];
     if (value == null) continue;
     const descriptor = registry.get(node.type);
-    reconstructedDocument[node.name] = descriptor?.serialize
+    const serialized = descriptor?.serialize
       ? descriptor.serialize(value, node, context)
       : value;
+    if (serialized !== undefined) {
+      reconstructedDocument[node.name] = serialized;
+    }
   }
   return reconstructedDocument;
 };
@@ -67,10 +99,11 @@ export const digestShape = (
 export const ingestObject = (
   stored: TinaDocument,
   fields: FieldSchema[],
-  context: FieldTransformContext
+  context: FieldTransformContext,
+  holdAbsentAsNull = false
 ): TinaDocument => ({
   ...stored,
-  ...ingestDocument(stored, fields, context),
+  ...ingestDocument(stored, fields, context, holdAbsentAsNull),
 });
 
 export const digestObject = (

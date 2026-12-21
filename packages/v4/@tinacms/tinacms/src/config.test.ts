@@ -340,3 +340,105 @@ describe('defineConfig collection templates', () => {
     ).toThrow(/`image` fields need a media plugin/);
   });
 });
+
+describe('reserved internal field names', () => {
+  const reservedSchema = (name: string) => ({
+    collections: [
+      {
+        name: 'page',
+        label: 'Pages',
+        format: 'mdx' as const,
+        fields: [
+          t.string({ name: 'title', label: 'Title' }),
+          t.object({
+            name: 'seo',
+            fields: [t.string({ name, label: 'Reserved' })],
+          }),
+          t.array({
+            name: 'items',
+            fields: [t.string({ name, label: 'Reserved' })],
+          }),
+          t.richText({
+            name: 'body',
+            templates: [
+              {
+                name: 'Callout',
+                label: 'Callout',
+                key: 'callout',
+                fields: [{ name, type: 'string' }],
+              },
+            ],
+          }),
+        ],
+      },
+    ],
+  });
+
+  it.each(['__tina_absent__', '_template'])(
+    'rejects a field named %s, nested and inside a template',
+    (name) => {
+      expect(() =>
+        defineConfig({
+          plugins: [contentPlugin, mediaPlugin],
+          schema: reservedSchema(name),
+        })
+      ).toThrow(
+        new RegExp(`The field "${name}" in "page" uses a reserved name`)
+      );
+    }
+  );
+
+  it.each(['__tina_absent__', '_template'])(
+    'rejects a nested field named %s inside a collection template',
+    (name) => {
+      expect(() =>
+        defineConfig({
+          plugins: [contentPlugin],
+          schema: {
+            collections: [
+              {
+                name: 'doc',
+                format: 'mdx',
+                templates: [
+                  {
+                    name: 'article',
+                    fields: [
+                      t.object({
+                        name: 'seo',
+                        fields: [t.string({ name })],
+                      }),
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        })
+      ).toThrow(
+        new RegExp(`The field "${name}" in "doc" uses a reserved name`)
+      );
+    }
+  );
+
+  it('rejects a top-level __tina_absent__ field inside a collection template', () => {
+    expect(() =>
+      defineConfig({
+        plugins: [contentPlugin],
+        schema: {
+          collections: [
+            {
+              name: 'doc',
+              format: 'mdx',
+              templates: [
+                {
+                  name: 'article',
+                  fields: [t.string({ name: '__tina_absent__' })],
+                },
+              ],
+            },
+          ],
+        },
+      })
+    ).toThrow(/The field "__tina_absent__" in "doc" uses a reserved name/);
+  });
+});

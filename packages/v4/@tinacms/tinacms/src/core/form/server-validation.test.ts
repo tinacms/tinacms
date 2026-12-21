@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { resolveFieldPlugins } from '../field/registry';
-import { definePlugin, resolveClientSegments } from '../plugin';
 import { validateDocument } from '../../editor/resolver';
 import { corePlugins, t } from '../../plugins/fields';
+import { resolveFieldPlugins } from '../field/registry';
+import { definePlugin, resolveClientSegments } from '../plugin';
 import type { CollectionSchema, TinaDocument } from '../schema/types';
 import { createValidatorRegistry } from '../validator/registry';
 import { digestDocument, ingestDocument } from './ingest';
@@ -35,7 +35,14 @@ const fixture: CollectionSchema = {
     }),
     t.array({
       name: 'authors',
-      fields: [t.string({ name: 'alias', validators: [required] })],
+      fields: [
+        t.string({ name: 'alias', validators: [required] }),
+        t.object({
+          name: 'profile',
+          validators: [required],
+          fields: [t.string({ name: 'bio', validators: [required] })],
+        }),
+      ],
     }),
     t.array({
       name: 'blocks',
@@ -76,13 +83,31 @@ describe('the Backend validation matches the form', () => {
         featured: false,
         body: 'Text',
         seo: { description: 'd' },
-        authors: [{ alias: 'a' }],
+        authors: [{ alias: 'a', profile: { bio: 'b' } }],
         blocks: [{ _template: 'hero', headline: 'h' }],
       },
     ],
     [
       'a required object with every subfield unset',
       { title: 'Hello', seo: {}, body: 'x' },
+    ],
+    [
+      'an explicitly stored empty object with non-default subfields',
+      {
+        title: 'Hello',
+        seo: { description: 'd' },
+        body: 'x',
+        authors: [{ alias: 'a', profile: {} }],
+      },
+    ],
+    [
+      'items with absent required objects',
+      {
+        title: 'Hello',
+        seo: { description: 'd' },
+        body: 'x',
+        authors: [{ alias: 'a', profile: { bio: 'b' } }, { alias: 'c' }],
+      },
     ],
     [
       'items that miss a required field',
@@ -97,6 +122,21 @@ describe('the Backend validation matches the form', () => {
     ['values below a minimum', { title: 'ab', rank: 2, body: '  ' }],
   ])('gives the same addresses and messages for %s', (_name, document) => {
     const { form, backend } = bothSides(document);
+    expect(backend).toEqual(form);
+  });
+
+  it('checks a required subfield of an optional object the file does not state', () => {
+    const optional: CollectionSchema = {
+      ...fixture,
+      fields: [
+        t.object({
+          name: 'meta',
+          fields: [t.string({ name: 'note', validators: [required] })],
+        }),
+      ],
+    };
+    const { form, backend } = bothSides({}, optional);
+    expect(form).toEqual({ 'meta.note': ['note is required'] });
     expect(backend).toEqual(form);
   });
 

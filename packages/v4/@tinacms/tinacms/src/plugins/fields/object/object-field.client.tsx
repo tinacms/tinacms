@@ -1,8 +1,13 @@
 import { defineClientPlugin } from '../../../client';
+import {
+  ABSENT_OBJECT_KEY,
+  isAbsentObject,
+  visibleObject,
+} from '../../../core/form/absent';
 import { digestObject, ingestObject } from '../../../core/form/ingest';
-import type { TinaDocument } from '../../../core/schema/types';
 import { joinAddress, validateFieldTree } from '../../../core/validation';
 import {
+  absentObjectValue,
   asObjectFieldSchema,
   isPlainObject,
   objectSchema,
@@ -23,18 +28,40 @@ export default defineClientPlugin({
         return display === undefined ? undefined : display === 'drillIn';
       },
     },
+    absentValue: absentObjectValue,
+    isEmpty: (value: unknown) => value == null || isAbsentObject(value),
     schema: objectSchema,
-    // A stored value that is not an object stays as it is, so a save writes it
-    // back unchanged (ADR-012: never throw on open).
     parse: (stored: unknown, node, context) => {
       const value = stored ?? {};
       if (!isPlainObject(value)) return value;
-      return ingestObject(value, asObjectFieldSchema(node).fields, context);
+      const { fields } = asObjectFieldSchema(node);
+      const parsed = ingestObject(value, fields, context, true);
+      const missing = fields
+        .filter((f) => {
+          const descriptor = context.registry.get(f.type);
+          return (
+            value[f.name] === undefined &&
+            parsed[f.name] === null &&
+            (descriptor?.defaultValue !== undefined ||
+              descriptor?.isEqual !== undefined)
+          );
+        })
+        .map((f) => f.name);
+      if (missing.length) parsed[ABSENT_OBJECT_KEY] = missing;
+      return parsed;
     },
+    // serialize keeps a wrong-shape stored value as it is; the pre-save
+    // schema check then blocks the save until the editor clears the value
+    // (ADR-012: never throw on open).
     serialize: (value: unknown, node, context) => {
       if (!isPlainObject(value)) return value;
-      const field = asObjectFieldSchema(node);
-      return digestObject(value, field.fields, context);
+      const { fields } = asObjectFieldSchema(node);
+      const visible = visibleObject(value, fields, context.registry);
+      if (!visible) return undefined;
+      const stored = digestObject(visible, fields, context);
+      return value[ABSENT_OBJECT_KEY] === true && !Object.keys(stored).length
+        ? undefined
+        : stored;
     },
     validateChildren: (value: unknown, node, address, registry, scope) => {
       const object = value ?? {};

@@ -3,8 +3,8 @@ import { ingestDocument } from '../../../core/form/ingest';
 import type { FieldSchema, TinaDocument } from '../../../core/schema/types';
 import { isRecord } from '../../../utils/is-record';
 import {
-  OBJECT_FIELD_TYPE,
   asObjectFieldSchema,
+  OBJECT_FIELD_TYPE,
 } from '../object/object-field.schema';
 
 const storedSeed = (
@@ -33,10 +33,14 @@ const storedSeed = (
 };
 
 // ADR-029: a field `defaultValue` fills a new item only, including fields
-// inside its objects. A loaded document never gets it.
+// inside its objects. A loaded document keeps it for its own top-level and
+// array-item fields; an unstated object subfield holds `null`.
 export const seedItem = (
   defaultItem: TinaDocument | undefined,
   fields: FieldSchema[],
   context: FieldTransformContext
 ): TinaDocument =>
-  ingestDocument(storedSeed(defaultItem, fields), fields, context);
+  ingestDocument(storedSeed(defaultItem, fields), fields, {
+    ...context,
+    seeding: true,
+  });

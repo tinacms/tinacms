@@ -217,7 +217,7 @@ test.describe('a rich-text field that holds null in the file', () => {
       `/#/collections/page/${encodeURIComponent('content/pages/stored-null.mdx')}`
     );
     await summary(page).click();
-    await expect(status(page)).toHaveText('No changes');
+    await expect(status(page)).toHaveCount(0);
     await page.keyboard.type('New');
     await expect(status(page)).toHaveText('Unsaved');
   });

@@ -3,9 +3,11 @@ import { useWatch } from 'react-hook-form';
 import {
   NestedFieldRow,
   useActivation,
+  useDocumentPath,
   useExpansion,
   useFieldAddress,
   useFieldFrame,
+  useFieldRegistry,
   useFieldSchema,
   useFieldValue,
   useInvalidFieldCount,
@@ -14,6 +16,7 @@ import {
 } from '../../../editor';
 import { UneditableValue } from '../uneditable-value';
 import {
+  absentObjectValue,
   asObjectFieldSchema,
   displayOf,
   firstText,
@@ -24,12 +27,15 @@ import { ObjectFieldView } from './object-field.view';
 
 export function ObjectField() {
   const [value] = useFieldValue<unknown>(useFieldAddress());
+  const schema = useFieldSchema();
+  const registry = useFieldRegistry();
+  const documentPath = useDocumentPath();
   return value == null || isPlainObject(value) ? (
     <FieldGroup />
   ) : (
     <UneditableValue
       problem='This value is not a group of fields, so it cannot be edited here.'
-      cleared={null}
+      cleared={absentObjectValue(schema, { registry, documentPath })}
     />
   );
 }
