@@ -1814,7 +1814,9 @@ export class Resolver {
           if (field.list && Array.isArray(fieldValue)) {
             accum[fieldName] = fieldValue.map((item: unknown) => {
               if (typeof item !== 'string') throw new Error('Invalid Date');
-              return resolveDateInput(item);
+              // Match the serialized document so reindexing removes the
+              // same list sort key that the mutation wrote.
+              return resolveDateInput(item).toISOString();
             });
           } else {
             accum[fieldName] = resolveDateInput(fieldValue as string);

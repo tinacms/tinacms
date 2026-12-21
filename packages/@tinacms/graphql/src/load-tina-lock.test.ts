@@ -251,7 +251,7 @@ it('queries and updates rich-text array items independently', async () => {
   expect((await read()).data?.post).toMatchObject({ notes: null });
 });
 
-it('preserves datetime arrays on disk and after reindexing', async () => {
+it('saves, reindexes and filters datetime arrays', async () => {
   const dates = {
     name: 'dates',
     type: 'array',
@@ -276,6 +276,17 @@ it('preserves datetime arrays on disk and after reindexing', async () => {
     });
   const first = '2025-05-03T12:30:00.000Z';
   const second = '2024-06-30T10:00:00.000Z';
+  const matchingDates = async (sort?: string) => {
+    const result = await resolve({
+      database,
+      variables: { sort, date: second },
+      silenceErrors: true,
+      query:
+        'query($sort:String, $date:String!) { postConnection(sort:$sort, filter:{ dates:{eq:$date} }) { totalCount } }',
+    });
+    expect(result.errors).toBeUndefined();
+    return result.data?.postConnection;
+  };
   for (const values of [[first], [first, second], []]) {
     const result = await save(values);
     expect(result.errors).toBeUndefined();
@@ -288,11 +299,17 @@ it('preserves datetime arrays on disk and after reindexing', async () => {
       query: '{ post(relativePath:"dates.json") { dates } }',
     });
     expect(read.data?.post).toEqual({ dates: values });
+    if (values.length === 2) {
+      expect(await matchingDates()).toEqual({ totalCount: 1 });
+      expect(await matchingDates('dates')).toEqual({ totalCount: 1 });
+    }
   }
   const cleared = await save(null);
   expect(cleared.errors).toBeUndefined();
   expect(cleared.data?.updatePost).toEqual({ dates: null });
   expect(JSON.parse(readFile()).dates ?? null).toBeNull();
+  await database.indexContentByPaths(['posts/dates.json']);
+  expect(await matchingDates()).toEqual({ totalCount: 0 });
   const previous = readFile();
   expect((await save([first, 'not-a-date'])).errors).toBeDefined();
   expect(readFile()).toBe(previous);

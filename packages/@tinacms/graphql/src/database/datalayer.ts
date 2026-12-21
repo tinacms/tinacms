@@ -384,10 +384,13 @@ export const makeFilter = ({
     for (const filter of filterChain) {
       const dataType = filter.type;
       const isList = filter.list;
-      const resolvedValues = JSONPath({
+      const matchesAtPath = JSONPath({
         path: filter.pathExpression,
         json: values,
       });
+      const resolvedValues = isList
+        ? matchesAtPath?.filter((value: unknown) => value != null)
+        : matchesAtPath;
       if (!resolvedValues || !resolvedValues.length) {
         return false;
       }
@@ -573,6 +576,9 @@ export const makeFilterSuffixes = (
     const indexFields = index.fields.map((field) => field.name);
     const orderedFilterChain = [];
     for (const filter of filterChain) {
+      // A datetime list has a single sort key. Matching a later date
+      // requires checking the document rather than narrowing by key prefix.
+      if (filter.type === 'datetime' && filter.list) return;
       const idx = indexFields.indexOf(filter.pathExpression);
       if (idx === -1) {
         // filter chain path expression not present on index
