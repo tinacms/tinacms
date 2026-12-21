@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { MemoryLevel } from 'memory-level';
-import { expect, it } from 'vitest';
+import { expect, it, onTestFinished } from 'vitest';
 import {
   createDatabaseInternal,
   createSchema,
@@ -170,27 +170,17 @@ it('accepts a prop-free MDX component but requires fields on array templates', a
   ).rejects.toThrow();
 });
 
-it('queries and updates rich-text array items independently', async () => {
-  const notes = {
-    name: 'notes',
-    type: 'array',
-    of: { name: 'note', type: 'rich-text' },
-  };
-  const { schema, graphql, lookup } = await loadTinaLock({
-    ...richLock,
-    primitives: { 'rich-text': 1, array: 1 },
-    schema: { collections: [{ ...richPost, fields: [body, notes] }] },
-  });
+async function indexDocument(lock: unknown, path: string, raw: string) {
+  const { schema, graphql, lookup } = await loadTinaLock(lock);
   const level = new MemoryLevel<string, Record<string, unknown>>({
     valueEncoding: 'json',
   });
-  let raw = '---\nnotes:\n  - First\n  - Second\n---\n\n<Divider />\n';
   const database = createDatabaseInternal({
     level,
     tinaDirectory: 'tina',
     bridge: {
       rootPath: '',
-      glob: async () => ['posts/post.mdx'],
+      glob: async () => [path],
       get: async () => raw,
       put: async (_, text) => {
         raw = text;
@@ -198,43 +188,101 @@ it('queries and updates rich-text array items independently', async () => {
       delete: async () => {},
     },
   });
-  try {
-    await database.indexContent({
-      tinaSchema: await createSchema({
-        schema: JSON.parse(JSON.stringify(schema)),
-      }),
-      graphQLSchema: graphql,
-      lookup,
-    });
-    const read = () =>
-      resolve({
-        database,
-        variables: {},
-        query: '{ post(relativePath:"post.mdx") { body notes } }',
-      });
-    const before = await read();
-    expect(before.errors).toBeUndefined();
-    const paragraph = (text: string) => ({
-      type: 'root',
-      children: [{ type: 'p', children: [{ text }] }],
-    });
-    expect(before.data?.post).toMatchObject({
-      body: { type: 'root', children: [{ name: 'Divider' }] },
-      notes: [paragraph('First'), paragraph('Second')],
-    });
-    const changed = [paragraph('Edited'), paragraph('Second')];
-    const result = await resolve({
+  onTestFinished(() => level.close());
+  await database.indexContent({
+    tinaSchema: await createSchema({
+      schema: JSON.parse(JSON.stringify(schema)),
+    }),
+    graphQLSchema: graphql,
+    lookup,
+  });
+  return { database, readFile: () => raw };
+}
+
+it('queries and updates rich-text array items independently', async () => {
+  const notes = {
+    name: 'notes',
+    type: 'array',
+    of: { name: 'note', type: 'rich-text' },
+  };
+  const { database, readFile } = await indexDocument(
+    {
+      ...richLock,
+      primitives: { 'rich-text': 1, array: 1 },
+      schema: { collections: [{ ...richPost, fields: [body, notes] }] },
+    },
+    'posts/post.mdx',
+    '---\nnotes:\n  - First\n  - Second\n---\n\n<Divider />\n'
+  );
+  const read = () =>
+    resolve({
       database,
-      variables: { params: { notes: changed } },
-      query:
-        'mutation($params: PostMutation!) { updatePost(relativePath:"post.mdx",params:$params) { notes } }',
+      variables: {},
+      query: '{ post(relativePath:"post.mdx") { body notes } }',
     });
+  const before = await read();
+  expect(before.errors).toBeUndefined();
+  const paragraph = (text: string) => ({
+    type: 'root',
+    children: [{ type: 'p', children: [{ text }] }],
+  });
+  expect(before.data?.post).toMatchObject({
+    body: { type: 'root', children: [{ name: 'Divider' }] },
+    notes: [paragraph('First'), paragraph('Second')],
+  });
+  const changed = [paragraph('Edited'), paragraph('Second')];
+  const result = await resolve({
+    database,
+    variables: { params: { notes: changed } },
+    query:
+      'mutation($params: PostMutation!) { updatePost(relativePath:"post.mdx",params:$params) { notes } }',
+  });
+  expect(result.errors).toBeUndefined();
+  expect(readFile()).toContain('Edited');
+  expect(readFile()).toContain('Second');
+  await database.indexContentByPaths(['posts/post.mdx']);
+  expect((await read()).data?.post).toMatchObject({ notes: changed });
+});
+
+it('preserves datetime arrays on disk and after reindexing', async () => {
+  const dates = {
+    name: 'dates',
+    type: 'array',
+    of: { name: 'date', type: 'datetime' },
+  };
+  const { database, readFile } = await indexDocument(
+    {
+      version: 5,
+      primitives: { array: 1, datetime: 1 },
+      schema: { collections: [{ ...post, fields: [dates] }] },
+    },
+    'posts/dates.json',
+    '{"dates":[]}'
+  );
+  const save = (dates: string[]) =>
+    resolve({
+      database,
+      variables: { params: { dates } },
+      silenceErrors: true,
+      query:
+        'mutation($params: PostMutation!) { updatePost(relativePath:"dates.json",params:$params) { dates } }',
+    });
+  const first = '2025-05-03T12:30:00.000Z';
+  const second = '2024-06-30T10:00:00.000Z';
+  for (const values of [[first], [first, second], []]) {
+    const result = await save(values);
     expect(result.errors).toBeUndefined();
-    expect(raw).toContain('Edited');
-    expect(raw).toContain('Second');
-    await database.indexContentByPaths(['posts/post.mdx']);
-    expect((await read()).data?.post).toMatchObject({ notes: changed });
-  } finally {
-    await level.close();
+    expect(result.data?.updatePost).toEqual({ dates: values });
+    expect(JSON.parse(readFile()).dates).toEqual(values);
+    await database.indexContentByPaths(['posts/dates.json']);
+    const read = await resolve({
+      database,
+      variables: {},
+      query: '{ post(relativePath:"dates.json") { dates } }',
+    });
+    expect(read.data?.post).toEqual({ dates: values });
   }
+  const previous = readFile();
+  expect((await save([first, 'not-a-date'])).errors).toBeDefined();
+  expect(readFile()).toBe(previous);
 });

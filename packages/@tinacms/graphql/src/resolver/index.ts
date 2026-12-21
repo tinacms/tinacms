@@ -101,14 +101,15 @@ export const resolveFieldData = async (
   switch (field.type) {
     case 'displayOnly':
       break;
-    case 'datetime':
-      // See you in March ;)
-      if (value instanceof Date) {
-        accumulator[field.name] = value.toISOString();
-      } else {
-        accumulator[field.name] = value;
-      }
+    case 'datetime': {
+      const formatDate = (date: unknown) =>
+        date instanceof Date ? date.toISOString() : date;
+      accumulator[field.name] =
+        field.list && Array.isArray(value)
+          ? value.map(formatDate)
+          : formatDate(value);
       break;
+    }
     case 'string':
     case 'boolean':
     case 'number':
@@ -1802,8 +1803,14 @@ export class Resolver {
         case 'displayOnly':
           break;
         case 'datetime':
-          // @ts-ignore FIXME: Argument of type 'string | { [key: string]: unknown; } | (string | { [key: string]: unknown; })[]' is not assignable to parameter of type 'string'
-          accum[fieldName] = resolveDateInput(fieldValue, field);
+          if (field.list && Array.isArray(fieldValue)) {
+            accum[fieldName] = fieldValue.map((item: unknown) => {
+              if (typeof item !== 'string') throw new Error('Invalid Date');
+              return resolveDateInput(item);
+            });
+          } else {
+            accum[fieldName] = resolveDateInput(fieldValue as string);
+          }
           break;
         case 'string':
         case 'boolean':
@@ -1929,9 +1936,6 @@ export class Resolver {
 }
 
 const resolveDateInput = (value: string) => {
-  /**
-   * Convert string to `new Date()`
-   */
   const date = new Date(value);
   if (!isValid(date)) {
     throw 'Invalid Date';
