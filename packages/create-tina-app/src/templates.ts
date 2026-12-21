@@ -15,6 +15,7 @@ export type BaseExample = {
   features?: Feature[];
   value: string;
   devUrl: string;
+  hasThemes?: boolean;
 };
 
 export type InternalTemplate = BaseExample & {
@@ -99,6 +100,32 @@ export const TEMPLATES: Template[] = [
     gitURL: 'https://github.com/tinacms/tina-docs',
     branch: 'main',
     devUrl: 'http://localhost:3000',
+    hasThemes: true,
+  },
+  {
+    title: 'TinaDocs (Astro)',
+    description:
+      'A static documentation site with TinaCMS visual editing, built on Astro.',
+    value: 'tina-docs-astro',
+    isInternal: false,
+    features: [
+      {
+        name: 'Visual Editing',
+        description: '✅',
+      },
+      {
+        name: 'ISR',
+        description: '❌',
+      },
+      {
+        name: 'SSG',
+        description: '✅',
+      },
+    ],
+    gitURL: 'https://github.com/tinacms/tina-docs-astro',
+    branch: 'main',
+    devUrl: 'http://localhost:4321',
+    hasThemes: true,
   },
   {
     title: 'Hugo Starter',
