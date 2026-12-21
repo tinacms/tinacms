@@ -1,5 +1,5 @@
 ---
-'create-tina-app': minor
+'create-tina-app': patch
 ---
 
-Add the `TinaDocs (Astro)` starter (`--template tina-docs-astro`), a static documentation site built on Astro. Like `tina-docs`, it asks for a theme and accepts `--theme`.
+Add the `TinaDocs (Astro)` starter (`--template tina-docs-astro`). Also keep the chosen theme when scaffolding a TinaDocs starter, and drop a starter's `packageManager` field when you pick a different package manager.
