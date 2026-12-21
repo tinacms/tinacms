@@ -1195,15 +1195,32 @@ describe('save state', () => {
       await screen.findByText(FAILED);
     };
 
+    const closingToast = () =>
+      document.querySelector('[data-sonner-toast][data-removed="true"]');
     // Sonner removes a closing toast shortly after, so act on it without another timed step.
     const waitForOldToastClosing = () =>
-      waitFor(
-        () =>
-          expect(
-            document.querySelector('[data-sonner-toast][data-removed="true"]')
-          ).toHaveTextContent(FAILED),
-        { timeout: 4000 }
-      );
+      waitFor(() => expect(closingToast()).toHaveTextContent(FAILED), {
+        timeout: 4000,
+      });
+    // For each Save failure that reaches the form, whether a toast was closing then.
+    const watchFailures = () => {
+      const whileClosing: boolean[] = [];
+      const errors = vi
+        .spyOn(console, 'error')
+        .mockImplementation((message) => {
+          if (message === '[tinacms] Save failed:') {
+            whileClosing.push(closingToast() !== null);
+          }
+        });
+      return { errors, whileClosing };
+    };
+    // No timed step, unlike userEvent, so the save ends before the old toast goes.
+    const editAndSave = () => {
+      fireEvent.change(screen.getByLabelText(/^Title\b/), {
+        target: { value: 'Hello!Z' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /^Save$/ }));
+    };
 
     it('shows the failure toast with Retry when the document opens, and Retry runs only the step', async () => {
       const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -1254,7 +1271,7 @@ describe('save state', () => {
       errors.mockRestore();
     });
 
-    it('does not bring the toast back when a Retry, Discard or full Save ends the step while the reopen waits', async () => {
+    it('does not bring the toast back when a Retry ends the step while the reopen waits', async () => {
       const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
       failAfterSave = true;
       const { user, input } = await openHello();
@@ -1333,7 +1350,7 @@ describe('save state', () => {
     });
 
     it('keeps the toast of a new failure that lands while the old one is still closing', async () => {
-      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { errors, whileClosing } = watchFailures();
       failAfterSave = true;
       const { user, input } = await openHello();
       await user.type(input, '!');
@@ -1343,10 +1360,10 @@ describe('save state', () => {
       await waitFor(() =>
         expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Breaking')
       );
-      await act(async () => new Promise((r) => setTimeout(r, 450)));
+      await waitForOldToastClosing();
       goTo('hello');
-      await user.type(await screen.findByLabelText(/^Title\b/), 'Z');
-      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      editAndSave();
+      await waitFor(() => expect(whileClosing).toEqual([false, true]));
       await waitFor(
         () =>
           expect(
@@ -1421,7 +1438,7 @@ describe('save state', () => {
     });
 
     it('shows a server hook warning that lands while the old failure toast is still closing', async () => {
-      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { errors, whileClosing } = watchFailures();
       failAfterSave = true;
       const { user, input } = await openHello();
       await user.type(input, '!');
@@ -1431,12 +1448,12 @@ describe('save state', () => {
       await waitFor(() =>
         expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Breaking')
       );
-      await act(async () => new Promise((r) => setTimeout(r, 450)));
+      await waitForOldToastClosing();
       goTo('hello');
       failAfterSave = false;
       hookWarnings = ['server hook says hi'];
-      await user.type(await screen.findByLabelText(/^Title\b/), 'Z');
-      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      editAndSave();
+      await waitFor(() => expect(whileClosing).toEqual([false, true]));
       await waitFor(
         () =>
           expect(
