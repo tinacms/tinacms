@@ -73,6 +73,36 @@ describe('AnnouncementsBanner', () => {
     expect(screen.queryByText('New version available')).toBeNull();
   });
 
+  it('puts the notice into a live region that was mounted before the fetch resolved', async () => {
+    let resolveFetch: (value: Announcement[]) => void = () => {};
+    renderBanner(
+      vi.fn().mockReturnValue(
+        new Promise((resolve) => {
+          resolveFetch = resolve;
+        })
+      )
+    );
+    const region = screen.getByRole('status');
+    expect(region.textContent).toBe('');
+    expect(region.className).toBe('');
+
+    resolveFetch([announcement()]);
+
+    const headline = await screen.findByText('New version available');
+    expect(screen.getByRole('status')).toBe(region);
+    expect(region.contains(headline)).toBe(true);
+  });
+
+  it('keeps an empty, unpadded live region after the last notice is dismissed', async () => {
+    renderBanner(vi.fn().mockResolvedValue([announcement()]));
+    const region = screen.getByRole('status');
+    await userEvent.click(await screen.findByLabelText('Dismiss'));
+
+    expect(screen.getByRole('status')).toBe(region);
+    expect(region.childElementCount).toBe(0);
+    expect(region.className).toBe('');
+  });
+
   it('fetches announcements using the current package version', async () => {
     const getAnnouncements = vi.fn().mockResolvedValue([announcement()]);
     renderBanner(getAnnouncements);

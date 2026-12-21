@@ -23,13 +23,13 @@ export const Callout = ({
 
   const icon = {
     warning: (
-      <TriangleAlert className='w-5 h-auto inline-block mr-1 opacity-70 text-amber-600' />
+      <TriangleAlert className='w-5 h-auto inline-block mr-1 text-amber-600' />
     ),
     info: (
       <Info className='w-5 h-auto inline-block mr-1 opacity-70 text-[#1D4ED8]' />
     ),
     success: (
-      <CircleCheck className='w-5 h-auto inline-block mr-1 opacity-70 text-green-600' />
+      <CircleCheck className='w-5 h-auto inline-block mr-1 text-green-600' />
     ),
     error: (
       <CircleAlert className='w-5 h-auto inline-block mr-1 opacity-70 text-red-600' />

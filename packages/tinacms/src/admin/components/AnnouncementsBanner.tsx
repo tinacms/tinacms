@@ -126,16 +126,17 @@ const severityToCalloutStyle: Record<string, 'info' | 'warning' | 'error'> = {
 export const AnnouncementsBanner = () => {
   const { announcements, dismissed, dismiss } = useAnnouncements();
 
-  if (!announcements || announcements.length === 0) return null;
-
-  const visible = announcements.filter(
+  const visible = (announcements ?? []).filter(
     (a) => a.severity === 'critical' || !dismissed.includes(a.id)
   );
 
-  if (visible.length === 0) return null;
-
+  // Rendered even when empty: screen readers only announce text added to a
+  // live region that is already on the page.
   return (
-    <div className='px-6 py-2 space-y-2'>
+    <div
+      role='status'
+      className={visible.length > 0 ? 'px-6 py-2 space-y-2' : undefined}
+    >
       {visible.map((a) => (
         <Callout
           key={a.id}
