@@ -231,17 +231,24 @@ it('queries and updates rich-text array items independently', async () => {
     notes: [paragraph('First'), paragraph('Second')],
   });
   const changed = [paragraph('Edited'), paragraph('Second')];
-  const result = await resolve({
-    database,
-    variables: { params: { notes: changed } },
-    query:
-      'mutation($params: PostMutation!) { updatePost(relativePath:"post.mdx",params:$params) { notes } }',
-  });
+  const save = (notes: typeof changed | null) =>
+    resolve({
+      database,
+      variables: { params: { notes } },
+      query:
+        'mutation($params: PostMutation!) { updatePost(relativePath:"post.mdx",params:$params) { notes } }',
+    });
+  const result = await save(changed);
   expect(result.errors).toBeUndefined();
   expect(readFile()).toContain('Edited');
   expect(readFile()).toContain('Second');
   await database.indexContentByPaths(['posts/post.mdx']);
   expect((await read()).data?.post).toMatchObject({ notes: changed });
+  const cleared = await save(null);
+  expect(cleared.errors).toBeUndefined();
+  expect(cleared.data?.updatePost).toEqual({ notes: null });
+  await database.indexContentByPaths(['posts/post.mdx']);
+  expect((await read()).data?.post).toMatchObject({ notes: null });
 });
 
 it('preserves datetime arrays on disk and after reindexing', async () => {
@@ -259,7 +266,7 @@ it('preserves datetime arrays on disk and after reindexing', async () => {
     'posts/dates.json',
     '{"dates":[]}'
   );
-  const save = (dates: string[]) =>
+  const save = (dates: string[] | null) =>
     resolve({
       database,
       variables: { params: { dates } },
@@ -282,6 +289,10 @@ it('preserves datetime arrays on disk and after reindexing', async () => {
     });
     expect(read.data?.post).toEqual({ dates: values });
   }
+  const cleared = await save(null);
+  expect(cleared.errors).toBeUndefined();
+  expect(cleared.data?.updatePost).toEqual({ dates: null });
+  expect(JSON.parse(readFile()).dates ?? null).toBeNull();
   const previous = readFile();
   expect((await save([first, 'not-a-date'])).errors).toBeDefined();
   expect(readFile()).toBe(previous);

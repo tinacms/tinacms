@@ -1799,6 +1799,14 @@ export class Resolver {
       if (!field) {
         throw new Error(`Expected to find field by name ${fieldName}`);
       }
+      if (
+        fieldValue === null &&
+        (field.type === 'datetime' || field.type === 'rich-text') &&
+        field.list
+      ) {
+        accum[fieldName] = null;
+        continue;
+      }
       switch (field.type) {
         case 'displayOnly':
           break;
