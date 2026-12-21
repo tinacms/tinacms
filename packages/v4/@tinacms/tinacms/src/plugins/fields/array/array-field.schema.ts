@@ -21,7 +21,7 @@ export const LIST_DISPLAYS: readonly ListDisplay[] = ['collapsible', 'drillIn'];
 export const isListDisplay = (value: unknown): value is ListDisplay =>
   LIST_DISPLAYS.some((display) => display === value);
 
-/** The `display` an object list or block list states. */
+/** The `collapsible` or `drillIn` a node states. An object shares both words. */
 export const listDisplayOf = (node: FieldSchema): ListDisplay | undefined =>
   'display' in node && isListDisplay(node.display) ? node.display : undefined;
 

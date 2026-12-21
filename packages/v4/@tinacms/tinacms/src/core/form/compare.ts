@@ -16,11 +16,6 @@ const stripEditedSentinels = function (
   if (key === ABSENT_OBJECT_KEY && !isAbsentObject(this)) {
     return undefined;
   }
-  // react-hook-form writes `[]` into a missing list when it draws it, so a
-  // nested empty list compares as missing. The root has the key `''`.
-  if (key !== '' && Array.isArray(value) && value.length === 0) {
-    return undefined;
-  }
   return value;
 };
 

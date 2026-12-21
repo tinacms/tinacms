@@ -11,6 +11,7 @@ import {
   asArrayFieldSchema,
   isItem,
   isScalarArray,
+  listDisplayOf,
   itemFieldsOf,
   type ObjectArrayFieldSchema,
 } from './array-field.schema';
@@ -56,7 +57,13 @@ export default defineClientPlugin({
   field: {
     Component: ArrayField,
     DrillInComponent: ArrayDrillIn,
-    metadata: { layout: 'block', labelable: false, drillable: true },
+    metadata: {
+      layout: 'block',
+      labelable: false,
+      drillable: true,
+      drillsIn: (node) =>
+        listDisplayOf(node) === 'collapsible' ? false : undefined,
+    },
     schema: arraySchema,
     // A stored value of the wrong shape stays as it is, so a save writes it
     // back unchanged (ADR-012: never throw on open).

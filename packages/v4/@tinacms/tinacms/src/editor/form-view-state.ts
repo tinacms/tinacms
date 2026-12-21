@@ -440,8 +440,6 @@ const fieldDepth = (address: string): number =>
   address.split('.').filter((part) => !/^\d+$/.test(part)).length;
 
 // The one place that decides whether a list item opens as the next form level.
-// With no `display`, a block does, and so does an item whose fields are at the
-// drill depth.
 export const itemOpensNextLevel = (
   itemAddress: string,
   list?: FieldSchema
@@ -453,8 +451,8 @@ export const itemOpensNextLevel = (
   );
 };
 
-// The one place that decides whether a field drills in. A `collapsible` list and
-// the plugin's answer win; with none, a drillable field drills in from level 3 down.
+// The one place that decides whether a field drills in. The plugin's answer
+// wins; with none, a drillable field drills in from level 3 down.
 export const drillsInAt = (
   descriptor: FieldDescriptor | undefined,
   node: FieldSchema,
@@ -462,7 +460,6 @@ export const drillsInAt = (
 ): boolean => {
   const metadata = descriptor?.metadata;
   if (metadata?.drillable !== true) return false;
-  if (listDisplayOf(node) === 'collapsible') return false;
   return metadata.drillsIn?.(node) ?? fieldDepth(address) >= DRILL_DEPTH;
 };
 

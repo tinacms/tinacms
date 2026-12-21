@@ -281,7 +281,7 @@ export const seoDefaultsCollection = {
   ],
 } satisfies CollectionSchema;
 
-export const displayCollection = {
+const displayCollection = {
   name: 'display',
   label: 'Display options',
   path: 'content/display',
