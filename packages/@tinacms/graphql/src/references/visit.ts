@@ -131,18 +131,28 @@ export const visitReferences = (
       }
       return visitCollectable(field as Collectable, value, at);
     } else if (field.type === 'rich-text') {
-      return visitRichText(field, parent, key, at);
+      if (field.list && Array.isArray(value)) {
+        for (const [index, item] of value.entries()) {
+          replaced =
+            visitRichText(field, item, [...at, index], (next) => {
+              value[index] = next;
+            }) || replaced;
+        }
+        return replaced;
+      }
+      return visitRichText(field, value, at, (next) => {
+        parent[key] = next;
+      });
     }
     return false;
   };
 
   const visitRichText = (
     field: RichTextField<true>,
-    parent: Record<string, unknown>,
-    key: string,
-    at: LocatorSegment[]
+    stored: unknown,
+    at: LocatorSegment[],
+    write: (next: ReturnType<typeof serializeMDX>) => void
   ): boolean => {
-    const stored = parent[key];
     // A `slatejson` parser stores the tree itself; the others store text.
     const storedIsText = typeof stored === 'string';
     if (!storedIsText && !isRecord(stored)) {
@@ -165,7 +175,7 @@ export const visitReferences = (
     // Reserialize only a field a replacement reached: the MDX writer normalizes as it writes. A
     // nested field is not text and is written out as part of this one.
     if (replaced && storedIsText) {
-      parent[key] = serializeMDX(tree, field, (value) => value);
+      write(serializeMDX(tree, field, (value) => value));
     }
     return replaced;
   };

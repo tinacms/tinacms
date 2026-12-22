@@ -135,9 +135,9 @@ export const resolveFieldData = async (
       );
       break;
     case 'rich-text': {
-      const parse = (source: string) => {
+      const parse = (source: unknown) => {
         const tree = parseMDX(
-          source,
+          source as string,
           field,
           (url) =>
             resolveMediaRelativeToCloud(
@@ -160,10 +160,22 @@ export const resolveFieldData = async (
       };
       if (field.list) {
         if (value == null) return;
-        assertShape<string[]>(value, (yup) => yup.array().of(yup.string()));
-        accumulator[field.name] = value.map(parse);
+        assertShape<unknown[]>(value, (yup) => yup.array());
+        accumulator[field.name] = value.map((item) => {
+          if (item == null) return null;
+          // The Slate JSON parser consumes the stored tree directly.
+          if (
+            field.parser?.type === 'slatejson' &&
+            typeof item === 'object' &&
+            'children' in item &&
+            Array.isArray(item.children)
+          ) {
+            return parse(item);
+          }
+          return typeof item === 'string' ? parse(item) : null;
+        });
       } else {
-        accumulator[field.name] = parse(value as string);
+        accumulator[field.name] = parse(value);
       }
       break;
     }
@@ -1882,7 +1894,9 @@ export class Resolver {
             );
           accum[fieldName] =
             field.list && Array.isArray(fieldValue)
-              ? fieldValue.map(serialize)
+              ? fieldValue.map((item) =>
+                  item == null ? null : serialize(item)
+                )
               : serialize(fieldValue);
           break;
         }

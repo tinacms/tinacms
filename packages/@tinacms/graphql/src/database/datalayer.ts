@@ -85,7 +85,7 @@ export const DEFAULT_NUMERIC_PAD: PadDefinition = {
 
 export const ensureUTC = (value: string): string => {
   const s = String(value);
-  if (s.includes('T') && !/[Zz]|[+-]\d{2}:?\d{2}$/.test(s)) {
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/i.test(s)) {
     return `${s}Z`;
   }
   return s;

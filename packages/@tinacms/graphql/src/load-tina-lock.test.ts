@@ -4,11 +4,13 @@ import { MemoryLevel } from 'memory-level';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import {
   buildDotTinaFiles,
+  buildV4GraphQL,
   createDatabaseInternal,
   createSchema,
   loadTinaLock,
   resolve,
 } from './index';
+import { visitReferences, MDX_SEGMENT } from './references/visit';
 
 const post = {
   name: 'post',
@@ -137,6 +139,74 @@ it('identifies unsupported custom fields without dropping the collection', async
       },
     })
   ).rejects.toThrow(/rating.*post.stars/);
+});
+
+it('keeps supported nested fields locally and requires complete lock support', async () => {
+  const collections = [
+    {
+      ...post,
+      fields: [
+        {
+          name: 'seo',
+          type: 'object',
+          fields: [
+            { name: 'title', type: 'string' },
+            { name: 'stars', type: 'rating' },
+          ],
+        },
+      ],
+    },
+  ];
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  onTestFinished(() => warn.mockRestore());
+  const { graphQLSchema } = await buildV4GraphQL(collections);
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining('post.seo.stars'));
+  expect(
+    validate(
+      buildASTSchema(graphQLSchema),
+      parse('{ post(relativePath:"example.json") { seo { title } } }')
+    )
+  ).toEqual([]);
+  await expect(
+    loadTinaLock({
+      ...lock,
+      primitives: { object: 1 },
+      schema: { collections },
+    })
+  ).rejects.toThrow(/rating.*post.seo.stars/);
+});
+
+it.each([undefined, '', '   '])(
+  'requires a collection path for v4 input %#',
+  async (path) => {
+    const collections = [{ ...post, path }];
+    await expect(
+      loadTinaLock({ ...lock, schema: { collections } })
+    ).rejects.toThrow(/path/);
+    await expect(buildV4GraphQL(collections)).rejects.toThrow(/path/);
+  }
+);
+
+it('validates nested field names while loading a lock', async () => {
+  const collections = [
+    {
+      ...post,
+      fields: [
+        {
+          name: 'seo',
+          type: 'object',
+          fields: [{ name: 'og-image', type: 'string' }],
+        },
+      ],
+    },
+  ];
+  await expect(
+    loadTinaLock({
+      ...lock,
+      primitives: { object: 1 },
+      schema: { collections },
+    })
+  ).rejects.toThrow(/post.seo/);
 });
 
 const divider = {
@@ -292,6 +362,96 @@ async function indexDocument(lock: unknown, path: string, raw: string) {
   return { database, readFile: () => raw };
 }
 
+it('uses Markdown for md collections', async () => {
+  const { database } = await indexDocument(
+    {
+      ...richLock,
+      schema: {
+        collections: [
+          {
+            ...richPost,
+            format: 'md',
+            fields: [{ name: 'body', type: 'rich-text', isBody: true }],
+          },
+        ],
+      },
+    },
+    'posts/article.md',
+    'Line one<br>Line two'
+  );
+  const result = await resolve({
+    database,
+    variables: {},
+    query: '{ post(relativePath:"article.md") { body } }',
+  });
+  expect(result.errors).toBeUndefined();
+  expect(result.data?.post).toMatchObject({
+    body: { children: [{ type: 'p' }] },
+  });
+});
+
+it('tracks, renames and removes references by rich-text list position', async () => {
+  const link = {
+    name: 'LinkCard',
+    fields: [{ name: 'target', type: 'reference', collections: ['post'] }],
+  };
+  const { tinaSchema } = await buildV4GraphQL([
+    {
+      ...richPost,
+      fields: [
+        { ...notes, of: { ...notes.of, templates: [link] } },
+        { name: 'title', type: 'string' },
+      ],
+    },
+  ]);
+  const data = { notes: ['First', null, '<LinkCard target="posts/a.mdx" />'] };
+  const collection = tinaSchema.getCollection('post');
+  const rewrite = (from: string, to: string | null) =>
+    visitReferences(data, collection, tinaSchema, (ref) => {
+      expect(ref.locator).toEqual([
+        'notes',
+        2,
+        MDX_SEGMENT,
+        0,
+        'props',
+        'target',
+      ]);
+      if (ref.value === from) ref.replace(to);
+    });
+  expect(rewrite('posts/a.mdx', 'posts/b.mdx')).toBe(true);
+  expect(rewrite('posts/b.mdx', null)).toBe(true);
+  expect(data.notes.slice(0, 2)).toEqual(['First', null]);
+  expect(data.notes[2]).not.toContain('posts/');
+});
+
+it('reads stored Slate JSON list items alongside empty entries', async () => {
+  const { schema, graphql, lookup } = await loadTinaLock({
+    ...richLock,
+    primitives: { 'rich-text': 1, array: 1 },
+    schema: { collections: [{ ...post, fields: [notes] }] },
+  });
+  const field = schema.collections[0].fields[0];
+  if (field.type !== 'rich-text') throw new Error('Expected rich text');
+  field.parser = { type: 'slatejson' };
+  const tree = {
+    type: 'root',
+    children: [{ type: 'p', children: [{ text: 'Hello' }] }],
+  };
+  const data = { notes: [tree, null] };
+  const { database } = await indexDocument(
+    { schema, graphql, lookup },
+    'posts/article.json',
+    JSON.stringify(data)
+  );
+  const result = await resolve({
+    database,
+    variables: {},
+    query: '{ post(relativePath:"article.json") { notes } }',
+  });
+  expect(result.errors).toBeUndefined();
+  expect(result.data?.post).toEqual(data);
+});
+
 it('queries and updates rich-text array items independently', async () => {
   const { database, readFile } = await indexDocument(
     {
@@ -300,7 +460,7 @@ it('queries and updates rich-text array items independently', async () => {
       schema: { collections: [{ ...richPost, fields: [body, notes] }] },
     },
     'posts/post.mdx',
-    '---\nnotes:\n  - First\n  - Second\n---\n\n<Divider />\n'
+    '---\nnotes:\n  - First\n  -\n  - Second\n---\n\n<Divider />\n'
   );
   const read = () =>
     resolve({
@@ -316,9 +476,9 @@ it('queries and updates rich-text array items independently', async () => {
   });
   expect(before.data?.post).toMatchObject({
     body: { type: 'root', children: [{ name: 'Divider' }] },
-    notes: [paragraph('First'), paragraph('Second')],
+    notes: [paragraph('First'), null, paragraph('Second')],
   });
-  const changed = [paragraph('Edited'), paragraph('Second')];
+  const changed = [paragraph('Edited'), null, paragraph('Second')];
   const save = (notes: typeof changed | null) =>
     resolve({
       database,
@@ -379,6 +539,8 @@ it('saves, reindexes and filters datetime arrays', async () => {
   onTestFinished(() => vi.unstubAllEnvs());
   for (const [input, values] of [
     [[first], [first]],
+    [['Sat, 03 May 2025 12:30:00 GMT'], [first]],
+    [['Sat May 03 2025 22:30:00 GMT+1000'], [first]],
     [['2024-06-30T12:00:00+0200'], [second]],
     [
       ['2025-05-03T12:30', '2024-06-30T12:00:00+02:00'],
