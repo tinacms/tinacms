@@ -152,8 +152,15 @@ a save does not include the field, the body does not change.
 
 A body can start with `---`, the same line that opens frontmatter. If the file
 has no frontmatter fields, the adapter writes an empty block (`---` and `---`)
-before such a body. At read, a leading block is frontmatter only if it is empty
-or holds fields. If not, it is part of the body.
+before such a body. At read, a leading block is frontmatter if it is empty or
+holds fields. A block that holds prose, a list or a heading is part of the body.
+
+The adapter refuses some files, and does not read them as body:
+
+- A leading block with a merge conflict marker (`<<<<<<<` or `>>>>>>>`).
+- Broken YAML that looks like fields.
+- A block with the name `toml`, `js`, `javascript`, `coffee` or
+  `coffeescript`.
 
 The form edits the body as the MDX AST. The local GraphQL pipeline
 (`graphql-pipeline.ts`) gives the same body to the website in the v3 MDX AST

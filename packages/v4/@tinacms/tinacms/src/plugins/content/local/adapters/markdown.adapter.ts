@@ -95,7 +95,8 @@ const toDocumentEol = (text: string, crlf: boolean): string =>
 // Three dashes, not four: the only opening gray-matter treats as frontmatter.
 const OPENS_BLOCK = /^---(?!-)/;
 const YAML_NAMES = new Set(['', 'yaml', 'yml']);
-const DATA_NAMES = new Set(['json', 'cson']);
+const DATA_NAMES = new Set(['json', 'cson', 'toml']);
+const CONFLICT_MARKER = /^(<<<<<<<|>>>>>>>)(\s|$)/m;
 const FIELD_LINE =
   /^\s*("[^"]*"|'[^']*'|[\p{L}\p{N}_][\p{L}\p{N}_. -]*):(?!\/\/)/u;
 
@@ -107,7 +108,7 @@ const refuseCodeOpener = (text: string): void => {
   if (Object.hasOwn(CODE_LANGUAGES, name)) rejectCode(CODE_LANGUAGES[name]);
 };
 
-// A broken block that looks like fields is left for gray-matter to throw on.
+// gray-matter throws on a broken block that looks like fields.
 const looksLikeFields = (block: string): boolean => {
   const first = block.split('\n').find((line) => !/^\s*(#|$)/.test(line));
   return first !== undefined && FIELD_LINE.test(first);
@@ -125,6 +126,11 @@ const isAllBody = (text: string): boolean => {
   const rest = newline === -1 ? '' : text.slice(newline);
   const close = rest.indexOf('\n---');
   const block = close === -1 ? rest : rest.slice(0, close);
+  if (CONFLICT_MARKER.test(block)) {
+    throw new Error(
+      'The frontmatter has merge conflict markers. Resolve the conflict, then save again.'
+    );
+  }
   if (block.trim() === '') {
     return (
       close === -1 || !/^---\s*$/.test(rest.slice(close + 1).split('\n', 1)[0])
@@ -146,13 +152,11 @@ const readMarkdown = (
     : matter(text, MATTER_OPTIONS);
 };
 
-// An empty block keeps a body that opens with `---` from being read as one.
-const guardBody = (content: string): string => {
-  const text = content.replace(/^\uFEFF/, '');
-  if (!OPENS_BLOCK.test(text)) return content;
-  refuseCodeOpener(text);
-  return `---\n---\n${content}`;
-};
+// With an empty block first, the next read takes a `---` body as body.
+const guardBody = (content: string): string =>
+  OPENS_BLOCK.test(content.replace(/^\uFEFF/, ''))
+    ? `---\n---\n${content}`
+    : content;
 
 const isSameValue = (next: unknown, previous: unknown): boolean =>
   JSON.stringify(next) === JSON.stringify(previous);
@@ -239,7 +243,7 @@ export const markdownAdapter = (extension: string): FormatAdapter => ({
     ) {
       return previousRaw;
     }
-    // As a string, gray-matter would parse the content for frontmatter again.
+    // gray-matter parses a string for frontmatter again, so pass an object.
     return toDocumentEol(
       matter.stringify(
         { content: hasFrontmatter ? content : guardBody(content) },

@@ -221,9 +221,12 @@ Body.
     for (const language of ['js', 'javascript', 'coffee', 'coffeescript']) {
       const raw = `---${language}\n{ pwned: (globalThis.PWNED = true) }\n---\n`;
       expect(() => adapter.parse(raw)).toThrow(/not allowed for security/);
-      expect(() => adapter.serialize({ body: raw }, undefined, 'body')).toThrow(
+      expect(() => adapter.serialize({ body: 'x\n' }, raw, 'body')).toThrow(
         /not allowed for security/
       );
+      const saved = adapter.serialize({ body: raw }, undefined, 'body');
+      expect(adapter.parse(saved, 'body').body).toBe(raw);
+      expect(matter(saved, {}).content).toBe(raw);
       expect(globals.PWNED).toBeUndefined();
     }
   });
@@ -388,13 +391,74 @@ describe.each(['md', 'mdx'] as const)(
         expect(() => write({ body: 'x\n' }, raw)).toThrow(
           /not allowed for security/
         );
-        expect(() => write({ body: raw })).toThrow(/not allowed for security/);
+        for (const previous of [undefined, 'Old.\n']) {
+          const saved = write({ body: raw }, previous);
+          expect(read(saved)).toEqual({ body: raw });
+          expect(matter(saved, {}).content).toBe(raw);
+        }
         expect(read(write({ title: 'T', body: raw }))).toEqual({
           title: 'T',
           body: raw,
         });
       }
     );
+
+    const conflicts = {
+      'fields, first line':
+        '<<<<<<< HEAD\ntitle: a\n=======\ntitle: b\n>>>>>>> x',
+      'fields, later line': 'author: Bob\n<<<<<<< HEAD\ntitle: a\n>>>>>>> x',
+      'prose, later line': 'Intro\n<<<<<<< HEAD',
+      'a list, closing marker alone': '- a\n>>>>>>> x',
+      'a bare marker': '<<<<<<<\nfoo',
+      'broken YAML': 'title: "x\n>>>>>>>',
+    };
+
+    it.each(Object.entries(conflicts))(
+      'refuses merge conflict markers in the leading block: %s',
+      (_name, block) => {
+        for (const opener of ['---', '---yaml', '--- yml']) {
+          for (const close of ['\n---\nRest\n', '\n']) {
+            const unix = `${opener}\n${block}${close}`;
+            for (const raw of [unix, unix.replace(/\n/g, '\r\n')]) {
+              expect(() => read(raw)).toThrow(/merge conflict markers/);
+              expect(() => write({ body: 'New.\n' }, raw)).toThrow(
+                /merge conflict markers/
+              );
+              expect(() => write({ title: 'New' }, raw)).toThrow(
+                /merge conflict markers/
+              );
+            }
+          }
+        }
+      }
+    );
+
+    it.each([
+      '---\nTitle\n=======\nText\n',
+      '---\n<<<<<<< HEAD\na\n=======\nb\n>>>>>>> x\n',
+    ])('saves the body %j with marker lines and reads it back', (body) => {
+      const saved = write({ body });
+      expect(read(saved)).toEqual({ body });
+      expect(read(write({ body }, saved))).toEqual({ body });
+    });
+
+    it('reads a lone ======= line in a hand-written block', () => {
+      const raw = '---\nTitle\n=======\nText\n';
+      expect(read(raw)).toEqual({ body: raw });
+    });
+
+    it('reads marker lines after a closed field block as body', () => {
+      const body = '<<<<<<< HEAD\na\n=======\nb\n>>>>>>> x\n';
+      expect(read(`---\ntitle: x\n---\n${body}`)).toEqual({ title: 'x', body });
+    });
+
+    it('refuses an existing ---toml file, and saves a ---toml body', () => {
+      const raw = '---toml\nRest\n';
+      expect(() => read(raw)).toThrow(/toml/);
+      expect(() => write({ body: 'New.\n' }, raw)).toThrow(/toml/);
+      expect(() => write({ title: 'New' }, raw)).toThrow(/toml/);
+      expect(read(write({ body: raw }))).toEqual({ body: raw });
+    });
 
     it.each(['---\ntitle: x\n', '---\ntitle: x\n---foo\nRest\n'])(
       'still reads the field in %j',
