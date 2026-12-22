@@ -516,47 +516,66 @@ describe('useCollectionActions', () => {
     expect(readFormStore().forms[toFormId(to)]).toBeDefined();
   });
 
-  it('moves each document of a renamed folder on its own', async () => {
-    const moved = ['one', 'two'].map((name) => ({
-      from: `content/posts/a/${name}.mdx`,
-      to: `content/posts/b/${name}.mdx`,
-    }));
-    const { wrapper } = setup(
-      provider({
-        renameFolder: vi.fn(async (_c, _from, to) => ({
-          folder: { path: to, name: to, documentCount: 2 },
-          moved,
-          referrers: [],
-        })),
-      })
-    );
-    const fresh = 'content/posts/a/new.mdx';
-    for (const { from } of moved) keepEditsTo(from, 'Edited');
-    writeDraft(toFormId(fresh), {
-      values: { title: 'New' },
-      baseline: {},
-      new: true,
-    });
-    refuseWrites(
-      (key) => key.includes('b/one.mdx') || key.includes('b/new.mdx')
-    );
-    const { result } = renderHook(() => useCollectionActions('post'), {
-      wrapper,
-    });
-    await act(() => result.current.renameFolder('a', 'b'));
-    expect(draftOf('content/posts/a/one.mdx')).toBeDefined();
-    expect(draftOf('content/posts/b/two.mdx')).toBeDefined();
-    expect(draftOf('content/posts/a/two.mdx')).toBeUndefined();
-    expect(draftOf(fresh)?.new).toBe(true);
-    const { failures } = readFormStore();
-    expect(failures[toFormId('content/posts/b/one.mdx')]).toBe(1);
-    expect(failures[toFormId('content/posts/b/two.mdx')]).toBeUndefined();
-    await expect(
-      act(() => result.current.renameFolder('b', 'a'))
-    ).rejects.toMatchObject({ code: 'name-taken' });
-    act(() => readFormStore().discardStoredDraft(toFormId(fresh)));
-    await act(() => result.current.renameFolder('b', 'a'));
-  });
+  it.each([
+    [
+      'discarded',
+      (path: string) => readFormStore().discardStoredDraft(toFormId(path)),
+    ],
+    [
+      'saved',
+      (path: string) => {
+        const id = toFormId(path);
+        readFormStore().seedNewDocument(
+          id,
+          toFormValues({ title: 'New' }) as never
+        );
+        readFormStore().markSaved(id);
+      },
+    ],
+  ])(
+    'moves each document of a renamed folder on its own, and back once the draft is %s',
+    async (_, settle) => {
+      const moved = ['one', 'two'].map((name) => ({
+        from: `content/posts/a/${name}.mdx`,
+        to: `content/posts/b/${name}.mdx`,
+      }));
+      const { wrapper } = setup(
+        provider({
+          renameFolder: vi.fn(async (_c, _from, to) => ({
+            folder: { path: to, name: to, documentCount: 2 },
+            moved,
+            referrers: [],
+          })),
+        })
+      );
+      const fresh = 'content/posts/a/new.mdx';
+      for (const { from } of moved) keepEditsTo(from, 'Edited');
+      writeDraft(toFormId(fresh), {
+        values: { title: 'New' },
+        baseline: {},
+        new: true,
+      });
+      refuseWrites(
+        (key) => key.includes('b/one.mdx') || key.includes('b/new.mdx')
+      );
+      const { result } = renderHook(() => useCollectionActions('post'), {
+        wrapper,
+      });
+      await act(() => result.current.renameFolder('a', 'b'));
+      expect(draftOf('content/posts/a/one.mdx')).toBeDefined();
+      expect(draftOf('content/posts/b/two.mdx')).toBeDefined();
+      expect(draftOf('content/posts/a/two.mdx')).toBeUndefined();
+      expect(draftOf(fresh)?.new).toBe(true);
+      const { failures } = readFormStore();
+      expect(failures[toFormId('content/posts/b/one.mdx')]).toBe(1);
+      expect(failures[toFormId('content/posts/b/two.mdx')]).toBeUndefined();
+      await expect(
+        act(() => result.current.renameFolder('b', 'a'))
+      ).rejects.toMatchObject({ code: 'name-taken' });
+      act(() => settle(fresh));
+      await act(() => result.current.renameFolder('b', 'a'));
+    }
+  );
 
   it('leaves the drafts alone when the rename fails', async () => {
     const content = provider({
