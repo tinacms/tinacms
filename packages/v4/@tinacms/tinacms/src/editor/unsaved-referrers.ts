@@ -1,4 +1,5 @@
 import { collectReferences } from '../core/form/references';
+import { documentShapeOf, TEMPLATE_KEY } from '../core/schema/children';
 import { type CollectionSchema, formatForPath } from '../core/schema/types';
 import { isUnder, trimSlashes } from '../core/content/names';
 import type { UnsavedDocument } from '../form/form-store';
@@ -43,9 +44,11 @@ export const findUnsavedReferrers = (
     if (referrers.has(path)) continue;
     const owner = ownerOf(collections, path);
     if (!owner) continue;
+    const shape = documentShapeOf(owner, values[TEMPLATE_KEY]);
+    if (!shape) continue;
     const refersToMoved = collectReferences(
       values,
-      owner.fields,
+      shape.fields,
       collections
     ).some((target) => isMoved(target.path));
     if (!refersToMoved) continue;

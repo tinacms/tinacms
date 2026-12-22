@@ -267,7 +267,7 @@ export interface FormStore {
   moveForm: (from: FormId, to: FormId) => void;
   /** Opens a form on a document that has no file yet. Values are the form's own. */
   /** A new form for a document with no file, from its unsaved edits, if it holds any. */
-  openAsNewDocument: (formId: FormId, equal: FieldEquality) => void;
+  openAsNewDocument: (formId: FormId, equal?: FieldEquality) => void;
   seedNewDocument: (
     formId: FormId,
     values: FormValues,

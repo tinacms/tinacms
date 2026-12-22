@@ -7,7 +7,7 @@ import { asResolvedConfig } from '../config';
 import type { ContentProvider } from '../core/content/contract';
 import type { MediaItem, MediaProvider } from '../core/media/contract';
 import { definePlugin } from '../core/plugin';
-import type { CollectionSchema, TinaDocument } from '../core/schema/types';
+import type { DocumentShape, TinaDocument } from '../core/schema/types';
 import { toFormId, useFormStore } from '../form/form-store';
 import { t } from '../index';
 import { required } from '../plugins/fields';
@@ -38,7 +38,7 @@ const FILES: MediaItem[] = [
   { path: 'sunset.jpg', kind: 'file' },
 ];
 
-const collection: CollectionSchema = {
+const collection: DocumentShape = {
   name: 'post',
   format: 'mdx',
   fields: [t.image({ name: 'hero', label: 'Hero' })],
@@ -84,7 +84,7 @@ const heldWrite = (value: TinaDocument) =>
     };
   });
 
-const renderForm = (schema: CollectionSchema = collection) =>
+const renderForm = (schema: DocumentShape = collection) =>
   render(
     <TinaProvider
       config={asResolvedConfig({
@@ -197,7 +197,7 @@ describe('saving with the media picker open, with no TinaAdmin', () => {
   });
 
   it('closes the picker for a Save All that validation blocks, and writes nothing', async () => {
-    const schema: CollectionSchema = {
+    const schema: DocumentShape = {
       ...collection,
       fields: [
         ...collection.fields,

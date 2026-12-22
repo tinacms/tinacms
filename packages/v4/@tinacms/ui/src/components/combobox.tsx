@@ -79,7 +79,7 @@ function ComboboxInput({
     <InputGroup
       data-active={active}
       className={cn(
-        'w-55 pr-1 data-active:border-ring data-active:shadow-focus-field has-[[data-slot][aria-invalid=true]]:data-active:border-destructive has-disabled:data-active:border-border has-disabled:data-active:shadow-none has-[[data-slot=input-group-control][data-readonly]]:data-active:border-border-subtle has-[[data-slot=input-group-control][data-readonly]]:data-active:shadow-none',
+        'pr-1 data-active:border-ring data-active:shadow-focus-field has-[[data-slot][aria-invalid=true]]:data-active:border-destructive has-disabled:data-active:border-border has-disabled:data-active:shadow-none has-[[data-slot=input-group-control][data-readonly]]:data-active:border-border-subtle has-[[data-slot=input-group-control][data-readonly]]:data-active:shadow-none',
         className
       )}
     >

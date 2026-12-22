@@ -26,6 +26,7 @@ import { invariant } from '../core/invariant';
 import type { SliceState, TinaStoreState } from '../core/plugin';
 import {
   type CollectionSchema,
+  type DocumentShape,
   type FieldSchema,
   type TinaDocument,
   hasValidator,
@@ -216,7 +217,7 @@ export function useFormId(): FormId {
   return useFormScope('form-id-outside-provider', 'useFormId').formId;
 }
 
-export function useFormCollection(): CollectionSchema {
+export function useFormCollection(): DocumentShape {
   return useFormScope('form-collection-outside-provider', 'useFormCollection')
     .collection;
 }
@@ -513,9 +514,9 @@ export function useListItems() {
       itemAddress: string,
       label: string,
       fields: readonly FieldSchema[],
-      block = false
-    ) =>
-      view.getState().openLevel(itemLevel(itemAddress, label, fields, block)),
+      // `true` is a block, for a list plugin that has no schema to pass.
+      list: FieldSchema | boolean = false
+    ) => view.getState().openLevel(itemLevel(itemAddress, label, fields, list)),
     isRevealed: (itemAddress: string) =>
       isRevealed(view.getState(), itemAddress),
     touch: (itemAddress: FieldAddress) => view.getState().touch(itemAddress),

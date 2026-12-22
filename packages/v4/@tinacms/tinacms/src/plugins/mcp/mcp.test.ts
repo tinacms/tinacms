@@ -10,16 +10,16 @@ import {
 } from '../../core/content/contract';
 import { queryDocuments } from '../../core/content/list-query';
 import { defineHook, defineHooksPlugin } from '../../core/form/hooks';
+import { definePlugin, type PluginManifest } from '../../core/plugin';
 import { MAX_REQUEST_BODY_BYTES } from '../../core/request-body';
-import { type PluginManifest, definePlugin } from '../../core/plugin';
 import type { TinaDocument } from '../../core/schema/types';
 import { createRpcHandler } from '../../rpc/handler';
 import {
-  type Session,
   defineServerHook,
   defineServerPlugin,
   reject,
   requestContext,
+  type Session,
   toUserId,
 } from '../../server';
 import { mcpClient, mcpRequest } from '../../test/mcp-client';
@@ -1174,5 +1174,141 @@ describe('the MCP tools: round 2 checks', () => {
     expect(describe.update_document).toContain(
       'Send all changes to one document in one call, not in parallel calls.'
     );
+  });
+});
+
+describe('the MCP tools: templated collections', () => {
+  const templatedSchema: TinaSchema = {
+    collections: [
+      {
+        name: 'doc',
+        label: 'Docs',
+        path: 'content/docs',
+        format: 'mdx',
+        templates: [
+          {
+            name: 'guide',
+            label: 'Guide',
+            fields: [
+              {
+                type: 'string',
+                name: 'title',
+                label: 'Title',
+                validators: [{ name: 'required' }],
+              },
+              { type: 'string', name: 'summary' },
+            ],
+          },
+          {
+            name: 'reference',
+            label: 'Reference',
+            fields: [
+              { type: 'string', name: 'title' },
+              { type: 'string', name: 'signature' },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  const client = () =>
+    tools('editor-token', handlerWith(undefined, { schema: templatedSchema }));
+
+  it('lists templates instead of fields for a templated collection', async () => {
+    const { isError, value } = await client().callTool('list_collections');
+    expect(isError).toBe(false);
+    expect(value).toEqual({
+      collections: [
+        {
+          name: 'doc',
+          label: 'Docs',
+          format: 'mdx',
+          path: 'content/docs',
+          hidden: false,
+          canCreate: true,
+          templates: [
+            {
+              name: 'guide',
+              label: 'Guide',
+              fields: [
+                {
+                  name: 'title',
+                  type: 'string',
+                  label: 'Title',
+                  required: true,
+                },
+                { name: 'summary', type: 'string', required: false },
+              ],
+            },
+            {
+              name: 'reference',
+              label: 'Reference',
+              fields: [
+                { name: 'title', type: 'string', required: false },
+                { name: 'signature', type: 'string', required: false },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+  });
+
+  it('updates a templated document, keeping _template and dropping non-field keys', async () => {
+    files.set('content/docs/start.mdx', {
+      _template: 'guide',
+      title: 'Start',
+      summary: 'Old',
+      __typename: 'DocGuide',
+    });
+    const { isError } = await client().callTool('update_document', {
+      collection: 'doc',
+      path: 'content/docs/start.mdx',
+      values: { summary: 'Updated' },
+    });
+    expect(isError).toBe(false);
+    expect(files.get('content/docs/start.mdx')).toEqual({
+      _template: 'guide',
+      title: 'Start',
+      summary: 'Updated',
+    });
+  });
+
+  it('refuses a field from another template or a document with an unknown _template', async () => {
+    files.set('content/docs/start.mdx', { _template: 'guide', title: 'Start' });
+    files.set('content/docs/broken.mdx', {
+      _template: 'gone',
+      title: 'Broken',
+    });
+
+    expect(
+      await client().callTool('update_document', {
+        collection: 'doc',
+        path: 'content/docs/start.mdx',
+        values: { signature: 'fn()' },
+      })
+    ).toEqual({
+      isError: true,
+      value: {
+        code: 'invalid-input',
+        message:
+          'The template "guide" of collection "doc" has no field "signature".',
+      },
+    });
+    expect(
+      await client().callTool('update_document', {
+        collection: 'doc',
+        path: 'content/docs/broken.mdx',
+        values: { title: 'Fixed' },
+      })
+    ).toEqual({
+      isError: true,
+      value: {
+        code: 'invalid-template',
+        message: 'Choose a template of this collection.',
+      },
+    });
+    expect(writes).not.toHaveBeenCalled();
   });
 });

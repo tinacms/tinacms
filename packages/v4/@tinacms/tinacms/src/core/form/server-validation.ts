@@ -1,4 +1,8 @@
-import type { ContentFieldErrors } from '../content/contract';
+import {
+  CONTENT_ERROR_MESSAGES,
+  type ContentFieldErrors,
+  ProviderRefusalError,
+} from '../content/contract';
 import { toFieldAddress } from '../field/address';
 import type {
   FieldMeasure,
@@ -9,7 +13,12 @@ import { invariant } from '../invariant';
 import type { FieldProvision, PluginManifest } from '../plugin';
 import { fieldConflictError, overridesFieldKey } from '../field/registry';
 import { composeOverridableRegistry } from '../overridable-registry';
-import { fieldsOf, nestedValuesOf } from '../schema/children';
+import {
+  documentShapeOf,
+  fieldsOf,
+  nestedValuesOf,
+  TEMPLATE_KEY,
+} from '../schema/children';
 import type {
   CollectionSchema,
   FieldSchema,
@@ -138,7 +147,14 @@ export const validateStoredDocument = (
     }
   };
 
-  walk(collection.fields, document, '');
+  const shape = documentShapeOf(collection, document[TEMPLATE_KEY]);
+  if (!shape) {
+    throw new ProviderRefusalError(
+      'invalid-template',
+      CONTENT_ERROR_MESSAGES['invalid-template']
+    );
+  }
+  walk(shape.fields, document, '');
   const fieldErrors: ContentFieldErrors = {};
   for (const [address, messages] of Object.entries(errors)) {
     fieldErrors[toFieldAddress(address)] = messages;

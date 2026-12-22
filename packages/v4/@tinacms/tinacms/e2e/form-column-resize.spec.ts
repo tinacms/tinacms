@@ -7,7 +7,8 @@ import {
   toolbar,
 } from './form-column';
 
-const DEFAULT_WIDTH = 352;
+const DEFAULT_WIDTH = 440;
+const MIN_WIDTH = 320;
 
 const openDocument = async (page: import('@playwright/test').Page) => {
   await page.goto(
@@ -36,9 +37,9 @@ test('a wider column shows more of the rich-text toolbar', async ({ page }) => {
   expect(await controlsShown()).toBeGreaterThan(atDefault);
 });
 
-test('does not drag narrower than the default', async ({ page }) => {
+test('does not drag narrower than the minimum', async ({ page }) => {
   await setColumnWidth(page, 200);
-  expect(await columnWidth(page)).toBe(DEFAULT_WIDTH);
+  expect(await columnWidth(page)).toBe(MIN_WIDTH);
 });
 
 test('the width survives a reload, and Home returns it to the default', async ({

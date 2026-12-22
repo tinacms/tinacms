@@ -1,5 +1,6 @@
 import { ContentError } from '../core/content/contract';
-import { ingestDocument } from '../core/form/ingest';
+import { ingestShape } from '../core/form/ingest';
+import { documentShapeOf, TEMPLATE_KEY } from '../core/schema/children';
 import type { CollectionSchema } from '../core/schema/types';
 import {
   formStatus,
@@ -41,7 +42,10 @@ export async function checkCarriedBase(
     readFormStore().seedNewDocument(formId, scope.values, scope.equal);
     return true;
   }
-  const theirs = ingestDocument(entry.document, collection.fields, {
+  const shape = documentShapeOf(collection, entry.document[TEMPLATE_KEY]);
+  // A template the schema does not have cannot be compared, so it counts as different.
+  if (!shape) throw new ContentError('conflict');
+  const theirs = ingestShape(entry.document, shape, {
     documentPath: path,
     registry: runtime.registry,
   });
