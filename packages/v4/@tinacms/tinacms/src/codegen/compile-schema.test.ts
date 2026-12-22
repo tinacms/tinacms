@@ -756,6 +756,32 @@ describe('compileSchema array options', () => {
     ).toThrow(/"picker" takes/);
   });
 
+  it('rejects a list display it does not know, and a display on a list of values', () => {
+    for (const display of ['collapsible', 'drillIn']) {
+      expect(() =>
+        compileSchema(configWith(blocks({ display }), plugins))
+      ).not.toThrow();
+    }
+    expect(() =>
+      compileSchema(configWith(blocks({ display: 'fieldset' }), plugins))
+    ).toThrow(/array "blocks".*"display" to "fieldset"/);
+    expect(() =>
+      compileSchema(
+        configWith(
+          [
+            {
+              name: 'tags',
+              type: 'array',
+              display: 'collapsible',
+              of: { name: 'tag', type: 'string' },
+            } as FieldSchema,
+          ],
+          plugins
+        )
+      )
+    ).toThrow(/array "tags".*"display"/);
+  });
+
   it('rejects an object display it does not know, naming the object', () => {
     const objectPlugins = [...plugins, fieldPlugin('object', 1)];
     const object = (extra: object) => [

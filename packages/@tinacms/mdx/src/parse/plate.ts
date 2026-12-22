@@ -69,6 +69,7 @@ export type HTMLInlineElement = {
  */
 export type InvalidMarkdownElement = {
   type: 'invalid_markdown';
+  editableSource?: true;
   value: string;
   message: string;
   position?: Position;
@@ -179,6 +180,7 @@ export type BlockElement =
  * @group InlineElement
  */
 export type MdxInlineElement = {
+  richTextIndent?: Record<string, string>;
   type: 'mdxJsxTextElement';
   name: string | null;
   props: Record<string, unknown>;

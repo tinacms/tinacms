@@ -8,8 +8,12 @@ import {
   FieldWrapper,
   type FieldWrapperProps,
 } from '@tinacms/ui/components/field-wrapper';
+import { Textarea } from '@tinacms/ui/components/textarea';
 import { cn } from '@tinacms/ui/lib/utils';
-import type { RichTextFieldSchema } from './rich-text-field.schema';
+import {
+  editableSource,
+  type RichTextFieldSchema,
+} from './rich-text-field.schema';
 
 export type RichTextFieldViewProps = Pick<
   FieldWrapperProps,
@@ -66,6 +70,44 @@ export function RichTextFieldView({
 }: RichTextFieldViewProps) {
   const labelId = frame.labelId ?? `${id}-label`;
   const invalid = !!frame.errors?.length;
+
+  const raw = editableSource(value);
+  if (raw) {
+    const warningId = `${id}-source-warning`;
+    return (
+      <FieldWrapper {...frame} labelId={labelId} disabled={disabled}>
+        <div
+          role='alert'
+          id={warningId}
+          className='mb-2 rounded-sm bg-status-failed-subtle p-3 text-sm'
+        >
+          Editing MDX source. {raw.message}
+        </div>
+        <Textarea
+          id={id}
+          aria-labelledby={labelId}
+          aria-describedby={[warningId, frame.helpId, frame.noteId]
+            .filter(Boolean)
+            .join(' ')}
+          aria-invalid={invalid}
+          mono
+          rows={body ? 16 : 6}
+          disabled={disabled}
+          readOnly={readOnly}
+          spellCheck={false}
+          value={raw.source}
+          onChange={(event) =>
+            onChange({
+              type: 'root',
+              children: [
+                { ...value.children[0], value: event.currentTarget.value },
+              ],
+            })
+          }
+        />
+      </FieldWrapper>
+    );
+  }
 
   return (
     <FieldWrapper {...frame} labelId={labelId} disabled={disabled}>

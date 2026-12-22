@@ -37,7 +37,7 @@ export function extractOptions(args: string[]): CreateOptions {
     .option('--noTelemetry', 'Disable anonymous telemetry that is collected.')
     .option(
       '--theme <theme>',
-      'Choose a theme for the tina-docs template (skips interactive prompt).'
+      'Choose a theme for the TinaDocs templates (skips interactive prompt).'
     )
     .arguments('[project-directory]')
     .usage(`${TextStyles.success('<project-directory>')} [options]`)

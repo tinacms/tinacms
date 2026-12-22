@@ -1,4 +1,3 @@
-import { min, required } from '@tinacms/tinacms';
 import {
   type ArrayTemplateSchema,
   type CollectionSchema,
@@ -7,8 +6,10 @@ import {
   localContentPlugin,
   localMediaPlugin,
   mediaManagerPlugin,
+  min,
   type RichTextFieldSchema,
   type RichTextTemplate,
+  required,
   t,
 } from '@tinacms/tinacms';
 import { navDemoPlugin } from './nav-demo';
@@ -322,6 +323,61 @@ export const manyTemplatesCollection = {
   })),
 } satisfies CollectionSchema;
 
+const displayCollection = {
+  name: 'display',
+  label: 'Display options',
+  path: 'content/display',
+  description: 'The display option on blocks, lists and deep objects.',
+  format: 'mdx',
+  fields: [
+    t.string({ name: 'title', label: 'Title' }),
+    t.array({
+      name: 'blocks',
+      label: 'Collapsible blocks',
+      display: 'collapsible',
+      templates: [
+        {
+          name: 'features',
+          label: 'Features',
+          fields: [
+            t.string({ name: 'heading', label: 'Heading' }),
+            t.array({
+              name: 'features',
+              label: 'Feature list',
+              display: 'collapsible',
+              fields: [t.string({ name: 'name', label: 'Name' })],
+            }),
+          ],
+        },
+      ],
+    }),
+    t.array({
+      name: 'links',
+      label: 'Links that drill in',
+      display: 'drillIn',
+      fields: [t.string({ name: 'label', label: 'Label' })],
+    }),
+    t.object({
+      name: 'seo',
+      label: 'SEO',
+      fields: [
+        t.object({
+          name: 'social',
+          label: 'Social',
+          fields: [
+            t.object({
+              name: 'card',
+              label: 'Deep collapsible card',
+              display: 'collapsible',
+              fields: [t.string({ name: 'handle', label: 'Handle' })],
+            }),
+          ],
+        }),
+      ],
+    }),
+  ],
+} satisfies CollectionSchema;
+
 export default defineConfig({
   plugins: [
     localContentPlugin(),
@@ -341,6 +397,7 @@ export default defineConfig({
       seoDefaultsCollection,
       templatesCollection,
       manyTemplatesCollection,
+      displayCollection,
     ],
   },
 });

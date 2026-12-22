@@ -1,14 +1,14 @@
 import { defineClientPlugin } from '../../../client';
-import { EMPTY_RICH_TEXT } from './rich-text-codec';
 import { joinAddress, validateFieldTree } from '../../../core/validation';
 import { isRecord } from '../../../utils/is-record';
 import {
-  isPictureFields,
   foldAnchors,
+  isPictureFields,
   liveAnchorKeys,
   resolveAnchor,
   splitAnchors,
 } from './anchors';
+import { EMPTY_RICH_TEXT } from './rich-text-codec';
 import {
   codecFor,
   serializeRichText,
@@ -27,7 +27,7 @@ export default defineClientPlugin({
     Component: RichTextField,
     defaultValue: EMPTY_RICH_TEXT,
     metadata: { layout: 'block', labelable: false },
-    schema: richTextSchema,
+    schema: (node) => richTextSchema(node, codecFor(node)),
     isEmpty: isRichTextEmpty,
     parse: (stored, node, context) => {
       if (typeof stored !== 'string') return keepStored(stored);

@@ -16,8 +16,8 @@ export interface FieldMetadata {
   labelable?: boolean;
   drillable?: boolean;
   /**
-   * For a drillable field above level 3: `true` drills in, `false` opens in
-   * place, and `undefined` opens in place too. Level 3 and deeper always drill in.
+   * For a drillable field: `true` drills in and `false` opens in place, at any
+   * level. `undefined` opens in place above level 3 and drills in from level 3.
    */
   drillsIn?: (node: FieldSchema) => boolean | undefined;
   /**

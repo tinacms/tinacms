@@ -214,8 +214,6 @@ export function stringifyProps(
         if (field.list) {
           throw new Error(`Rich-text list is not supported`);
         } else {
-          const joiner = flatten ? ' ' : '\n';
-          let val = '';
           // The rich-text editor can sometimes pass an empty value {}, consider that nullable
           if (
             isPlainObject(value) &&
@@ -234,35 +232,37 @@ export function stringifyProps(
               children.push(child);
             });
             return;
-          } else {
-            const stringValue = serializeMDX(value, field, imageCallback);
-            if (stringValue && typeof stringValue === 'string') {
-              val = stringValue
-                .trim()
+          }
+          const serialized = serializeMDX(value, field, imageCallback);
+          const markdown =
+            typeof serialized === 'string' ? serialized.trimEnd() : '';
+          // Blank lines and block markers break an inline JSX expression in MDX.
+          const inlineBlock =
+            flatten &&
+            (markdown.includes('\n') || value.children[0]?.type !== 'p');
+          const originalIndent =
+            element.type === 'mdxJsxTextElement'
+              ? element.richTextIndent?.[name]
+              : undefined;
+          const indent =
+            typeof originalIndent === 'string' &&
+            /^[ \t]*$/.test(originalIndent)
+              ? originalIndent
+              : '  ';
+          const expression = inlineBlock
+            ? stringLiteral(markdown)
+            : `<>\n${markdown
                 .split('\n')
-                .map((str) => `  ${str.trim()}`)
-                .join(joiner);
-            }
-          }
-          if (flatten) {
-            attributes.push({
-              type: 'mdxJsxAttribute',
-              name,
-              value: {
-                type: 'mdxJsxAttributeValueExpression',
-                value: `<>${val.trim()}</>`,
-              },
-            });
-          } else {
-            attributes.push({
-              type: 'mdxJsxAttribute',
-              name,
-              value: {
-                type: 'mdxJsxAttributeValueExpression',
-                value: `<>\n${val}\n</>`,
-              },
-            });
-          }
+                .map((line) => `${indent}${line.trim()}`)
+                .join('\n')}\n</>`;
+          attributes.push({
+            type: 'mdxJsxAttribute',
+            name,
+            value: {
+              type: 'mdxJsxAttributeValueExpression',
+              value: expression,
+            },
+          });
         }
         break;
       default:

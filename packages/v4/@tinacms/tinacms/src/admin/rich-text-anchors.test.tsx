@@ -27,6 +27,7 @@ import {
 } from '../editor';
 import { type FormScope, FormScopeContext } from '../editor/context';
 import { listStoredDraftIds } from '../form/drafts';
+import { useFormStore } from '../form/form-store';
 import { t } from '../index';
 import { required } from '../plugins/fields';
 import arrayFieldPlugin from '../plugins/fields/array/array-field.plugin';
@@ -37,6 +38,7 @@ import richTextFieldPlugin from '../plugins/fields/rich-text/rich-text-field.plu
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import coreValidatorsPlugin from '../plugins/validators/core-validators.plugin';
 import { LevelHead } from '../test/level-head';
+import * as scrolling from '../utils/center-in-scroller';
 import { DocumentForm } from './document-form';
 import { DocumentErrorPane } from './error-summary';
 
@@ -1585,5 +1587,95 @@ describe('Insert › Image with two rich-text fields', () => {
     expect(
       within(frameOf('Body')).queryByRole('button', { name: /, picture$/ })
     ).toBeNull();
+  });
+});
+
+describe('a preview click inside an embed', () => {
+  const panel = {
+    name: 'Panel',
+    label: 'Panel',
+    key: 'panel',
+    fields: [
+      t.object({
+        name: 'box',
+        label: 'Box',
+        display: 'collapsible',
+        fields: [
+          t.array({
+            name: 'tags',
+            label: 'Tags',
+            fields: [t.string({ name: 's', label: 'S' })],
+          }),
+        ],
+      }),
+    ],
+  };
+  const panels: CollectionSchema = {
+    name: 'post',
+    label: 'Posts',
+    format: 'mdx',
+    fields: [
+      t.richText({
+        name: 'body',
+        label: 'Body',
+        isBody: true,
+        templates: [panel],
+      }),
+    ],
+  };
+
+  function PreviewClick() {
+    const scope = use(FormScopeContext);
+    return (
+      <button
+        type='button'
+        onClick={() => {
+          if (!scope) return;
+          useFormStore
+            .getState()
+            .setActive(scope.formId, toFieldAddress('body.anchor-0.box.tags'), {
+              source: 'page',
+            });
+        }}
+      >
+        Preview tags
+      </button>
+    );
+  }
+
+  it('scrolls to a list inside a closed collapsible card', async () => {
+    const centred = vi.spyOn(scrolling, 'centerInScroller');
+    const user = userEvent.setup();
+    render(
+      <TinaProvider
+        config={asResolvedConfig({
+          plugins: [
+            objectFieldPlugin,
+            arrayFieldPlugin,
+            stringFieldPlugin,
+            richTextFieldPlugin,
+          ],
+          schema: { collections: [panels] },
+        })}
+      >
+        <FormProvider
+          collection={panels}
+          path={PATH}
+          document={{ body: '<Panel box={{ tags: [{ s: "a" }] }} />\n' }}
+        >
+          <LevelHead />
+          <DocumentForm />
+          <PreviewClick />
+        </FormProvider>
+      </TinaProvider>
+    );
+    await screen.findByRole('textbox', { name: 'Body' });
+    await user.click(screen.getByRole('button', { name: 'Preview tags' }));
+    await waitFor(() =>
+      expect(
+        centred.mock.calls.map(([element]) => element.textContent)
+      ).toContainEqual(expect.stringMatching(/^Tags/))
+    );
+    centred.mockRestore();
   });
 });
