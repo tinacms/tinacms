@@ -19,11 +19,12 @@ export function useGoneFormToasts() {
       useFormStore.subscribe((next, prev) => {
         if (next.branch !== prev.branch || next.userId !== prev.userId) return;
         for (const path of openFormIds({ ...prev.forms, ...prev.failures })) {
-          if (next.forms[path]) continue;
-          if (prev.forms[path]) toast.dismiss(keptNoticeId(path));
+          const left = prev.forms[path] && !next.forms[path];
+          if (left) toast.dismiss(keptNoticeId(path));
           // A discard keeps the failure count, as storage may still be full.
-          // Storing a new copy there clears it later, with no form to leave.
           if (next.failures[path]) continue;
+          // A count can clear later, when a copy is stored or moved there.
+          if (!left && !prev.failures[path]) continue;
           toast.dismiss(storageWarningId(path));
           warnedStorage.delete(path);
         }
