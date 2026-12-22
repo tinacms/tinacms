@@ -6782,6 +6782,12 @@ describe('edits typed while the branch changes', () => {
     await user.click(row);
     await waitFor(() => expect(title()).toHaveValue('Second typed'));
     expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible();
+    // Still held in memory only, so the storage warning is back.
+    await waitFor(() =>
+      expect(
+        screen.getByText('Edits can’t be stored in this browser')
+      ).toBeVisible()
+    );
     expect(screen.queryByText('Resume your unsaved edits?')).toBeNull();
 
     saveToNewBranch?.mockImplementationOnce(async ({ path, value }) => ({

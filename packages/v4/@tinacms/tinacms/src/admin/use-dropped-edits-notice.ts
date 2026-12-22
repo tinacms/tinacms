@@ -10,6 +10,7 @@ import {
   toFormId,
   useFormStore,
 } from '../form/form-store';
+import { dismissStorageWarning } from './document-form';
 import { documentTitle } from './document-title';
 import { dismissKeptEditsNotices } from './use-kept-edits-notice';
 
@@ -72,7 +73,7 @@ export function useDroppedEditsNotice(
       ({ id }) => next.parked[from]?.forms[id] === previous.forms[id]
     );
     // Its "reload" advice would lose the edits this toast says to save first.
-    for (const { id } of justParked) toast.dismiss(`storage-warning:${id}`);
+    for (const { id } of justParked) dismissStorageWarning(id);
     const parked = parkedDocs(next);
     if (parked.length === 0) {
       toast.dismiss(NOT_SAVED_TOAST_ID);
