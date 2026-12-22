@@ -400,6 +400,7 @@ describe('tinacms search reindex source documents', () => {
         'doc',
         `content/doc/a.${format}`,
         { title: 'T', body: 'Hello <b>bold</b> &amp; more\n\nSecond' },
+        undefined,
         { mayCreate: true }
       );
       await layer.close();

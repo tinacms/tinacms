@@ -51,7 +51,8 @@ export function useTakeSavedVersion(): (
         registry,
       });
       const store = useFormStore.getState();
-      if (!store.setAsideForConflict(formId, toFormValues(theirs))) {
+      const values = toFormValues(theirs);
+      if (!store.setAsideForConflict(formId, values, entry.version)) {
         return false;
       }
       readFormBindings(formId)?.reset(theirs);

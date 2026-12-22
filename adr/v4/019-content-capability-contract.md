@@ -20,7 +20,7 @@ Wire format is **GraphQL generated from the schema** (ADR-016). The **primary su
 A read targets a **state**: **published** (main) for the website, a **preview branch** for staging, the **working branch** for the Admin UI. The **Data Layer resolves the ref** (it owns git); a **Local Data Layer** has no ref (just files on disk). **Drafts are not a content mode** — the editor's unsaved drafts (the `draft` capability, per-user/client) **overlay** content reads in the `Form`; `content` always returns the **saved** state. **Visual-editing metadata** (the **Field address**) optionally rides on read results so the website can emit click-to-edit markers (ADR-009).
 
 ### 4. Read operations + query surface
-- **`get(collection, path)`** — one document.
+- **`get(collection, path)`** — one document. It can carry an opaque **`version`** of the document (ADR-018 §4). `list` does not.
 - **`list(collection, { filter, sort, … })`** — **cursor-paginated** (Relay `edges`/`pageInfo`, not offset).
 - **`filter`/`sort` operate only on indexed fields.** Indexes are **derived from usage at build** (statically-extracted content queries + the CMS list/reference config), with **manual declaration as an escape hatch** for dynamic queries. Build checks: **error** if a query needs a missing index (no silent prod-slow scan); **warn** on an index nothing queries (catch over-indexing).
 - **content / `search` boundary:** `content` = structured, deterministic queries on indexed fields; the **`search` capability** (separate provider that indexes content) = full-text / relevance / typo-tolerant. They **compose** (search → ids → content fetch, or search returns docs).
@@ -29,7 +29,7 @@ A read targets a **state**: **published** (main) for the website, a **preview br
 ### 5. Write operations
 GraphQL mutations, **Client → Data Layer directly, enforced at the Data Layer** (ADR-018). A save to a collection with a server hook or a custom validator goes through the Backend's `content/update` op first ([ADR-028](./028-server-save-hooks.md)). The operations:
 - **`create(collection, path, value, template?)`** — `path` from an explicit slug or a **collection-configured slug pattern**; `template` picks a polymorphic collection's shape.
-- **`update(collection, path, value, baseRef?)`** — the save; optional conflict base-ref (ADR-018).
+- **`update(collection, path, value, baseRef?)`** — the save. `baseRef` is the `version` the value started from. A document with another version is `conflict`, and a missing one is `not-found`; neither writes. `update` and `create` return the new `version` (ADR-018 §4).
 - **`delete(collection, path)`** — **warn-and-allow**: surfaces referrers ("3 documents reference this"), proceeds on confirm; never a hard block.
 - **`rename(collection, from, to)`** — **first-class and reference-aware** (preserves identity, updates referrers); *not* delete+create (ADR-017).
 - `rename`/`delete` referrer lookup is a **reverse-reference query** — covered by the same index derivation (reference fields get a reverse index because these ops query referrers). Local scans; scaled Data Layers use the index.

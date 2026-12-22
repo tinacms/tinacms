@@ -84,7 +84,8 @@ const adoptSavedValues = (
   positions: ReturnType<typeof captureListItems>,
   live: TinaDocument | undefined,
   saved: FormValues,
-  setValue: (address: FieldAddress, value: unknown) => void
+  setValue: (address: FieldAddress, value: unknown) => void,
+  written: SavedDocument | undefined
 ): (Adopted & { rewritten: boolean }) | null => {
   const store = useFormStore.getState();
   const open = store.forms[formId];
@@ -142,7 +143,7 @@ const adoptSavedValues = (
       stored[address] = saved[address];
     }
   }
-  store.markSaved(formId, saved, stored);
+  store.markSaved(formId, saved, stored, written);
   return {
     typed: typed.size > 0,
     values: useFormStore.getState().forms[formId]?.values ?? saved,
@@ -534,6 +535,7 @@ export function saveDocument(
       const values = current
         ? current.getValues()
         : toDocument(open?.values ?? {});
+      const baseRef = open?.version;
       const positions = captureListItems(values);
       const submitted = structuredClone(toFormValues(values));
       const mirrored = structuredClone(open?.values ?? submitted);
@@ -550,7 +552,9 @@ export function saveDocument(
       stage('write');
       let saved: void | SavedDocument;
       try {
-        saved = await write?.(digested);
+        saved = await (baseRef === undefined
+          ? write?.(digested)
+          : write?.(digested, baseRef));
       } catch (cause) {
         stopIfStale();
         showServerFieldErrors(target, bindings(), cause, sent);
@@ -569,7 +573,8 @@ export function saveDocument(
             ingestDocument(savedDocument, collection.fields, context)
           ),
 
-          (address, value) => bindings()?.setValue(address, value)
+          (address, value) => bindings()?.setValue(address, value),
+          saved || undefined
         );
       if (adopted) report(adopted);
       if (adopted?.rewritten) bindings()?.reseedFields();

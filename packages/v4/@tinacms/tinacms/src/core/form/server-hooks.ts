@@ -85,6 +85,7 @@ const contentSaveInputSchema = z.object({
   path: z.string(),
   value: z.record(z.string(), z.unknown()),
   branch: z.string().optional(),
+  baseRef: z.string().min(1).optional(),
 });
 
 const documentEntrySchema = z.object({
@@ -93,6 +94,7 @@ const documentEntrySchema = z.object({
   updatedAt: z.string().optional(),
   lastAuthor: z.object({ name: z.string() }).optional(),
   document: z.record(z.string(), z.unknown()),
+  version: z.string().optional(),
 });
 
 export interface ServerSaveConfig {
@@ -177,6 +179,7 @@ export const createServerSave =
         path: documentPath,
         value,
         branch,
+        ...(save.baseRef === undefined ? {} : { baseRef: save.baseRef }),
       })
     );
     const entry: DocumentEntry = {
@@ -187,6 +190,7 @@ export const createServerSave =
         ? { name: written.lastAuthor.name }
         : undefined,
       document: written.document,
+      ...(written.version === undefined ? {} : { version: written.version }),
     };
     const hookWarnings: string[] = [];
     if (scope) {

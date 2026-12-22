@@ -100,6 +100,7 @@ const contentRequestSchema = z.discriminatedUnion('op', [
     collection: z.string(),
     path: z.string(),
     value: document,
+    baseRef: z.string().min(1).optional(),
   }),
   z.object({
     op: z.literal('create'),
@@ -217,9 +218,13 @@ export const dispatchContentRequest = async (
     case 'get':
       return provider.get(parsed.collection, parsed.path);
     case 'update':
-      return provider.update(parsed.collection, parsed.path, parsed.value, {
-        mayCreate: dispatchOptions.mayCreate,
-      });
+      return provider.update(
+        parsed.collection,
+        parsed.path,
+        parsed.value,
+        parsed.baseRef,
+        { mayCreate: dispatchOptions.mayCreate }
+      );
     case 'create':
       return provider.create(
         parsed.collection,

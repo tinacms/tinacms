@@ -26,8 +26,14 @@ The client sends the **JSON content value**; the Data Layer serializes it via th
 
 Commit granularity, branching, publish, squash, and PRs are therefore **not v4 core**.
 
-### 4. Concurrency is not core; the contract merely allows it
-Conflict detection is a **Data-Layer concern** (like granularity). Local emits none (single editor — overwrite). The **content contract permits a conflict response** (a write may carry a base reference and be rejected as stale), and the **client handles it gracefully** (refetch + prompt) if one ever comes back — but core **mandates no detection**.
+### 4. A save says which version it started from
+A read returns an opaque `version`. A save sends it back as `baseRef`. The Data Layer refuses a save from another version with `conflict`, and writes nothing. The admin then shows the saved document and keeps the editor's changes for Resume. Nobody is locked out of editing.
+
+- **Local Data Layer:** checks. The version is a SHA-256 hash of the file text. The comparison and the write run in one queued step for the file. A save with a `baseRef` to a deleted file is `not-found`, and never creates it.
+- **Other Data Layers:** detection is their concern (like granularity). The **content contract carries the version**, and the client handles the refusal. A provider with no version saves as before.
+- A save with no `baseRef` overwrites, as before.
+- The check does not lock a second server process, or a program that writes the file between the check and the write.
+- A server `beforeSave` hook runs before the comparison. A refused save can thus still run the side effects of the hook.
 
 ## Consequences
 
@@ -35,15 +41,15 @@ Conflict detection is a **Data-Layer concern** (like granularity). Local emits n
 - The core save-flow is tiny and storage-agnostic. Custom enforcement lives on the Backend, in validators and server hooks ([ADR-028](./028-server-save-hooks.md)). Declarative enforcement can live in the Data Layer, which reads it from `tina-lock.json`.
 - Local dev is dead simple: write a file.
 - Custom enforcement works on TinaCloud through server hooks. The known gap is explicit: a request written by hand straight to TinaCloud skips them until TinaCloud requires a server secret for those writes ([ADR-028](./028-server-save-hooks.md) §8).
-- Conflict-readiness costs nothing now and can't be cheaply retrofitted later.
+- A second tab, an MCP agent or a file edit cannot lose a change without a warning on the Local Data Layer.
 
 ### Negative
 - Custom content-write *enforcement* needs a server runtime, because the collection's saves go through the Backend. A static-only site can't save to a server-hooked collection ([ADR-028](./028-server-save-hooks.md)).
-- Multi-user conflict behavior is undefined by core (delegated to the Data Layer), so it can differ across Data Layers.
+- A Data Layer that returns no version has no conflict detection, so behaviour can differ across Data Layers.
 
 ## Alternatives Considered
 - **Route content writes through the Backend (path B)** — *rejected* as the default: an extra hop, and only a true gate if the Data Layer refuses direct writes; an advanced self-hosting pattern, not the model. [ADR-028](./028-server-save-hooks.md) takes path B only for collections with a server hook, and accepts the direct-write gap until TinaCloud closes it.
-- **Mandate conflict detection in core** — *rejected*: a Data-Layer concern; local is single-user.
+- **Mandate conflict detection in core** — *rejected*: a Data-Layer concern. The Local Data Layer does it, because one user can have two tabs, an MCP agent and a text editor on one file.
 - **Auto-commit-per-save in core** — *rejected*: git granularity is the Data Layer's call (ADR-004).
 
 ## References

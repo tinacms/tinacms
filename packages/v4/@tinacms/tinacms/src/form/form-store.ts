@@ -109,7 +109,13 @@ export const IDLE_SAVE_ALL: SaveAllState = {
 
 export type FieldErrors = Partial<Record<FieldAddress, string[]>>;
 
-type OpenForm =
+// `version` is that of the saved document the form's values came from, and a
+// save sends it. `received` is the last one a register was given: after a save
+// the two differ, so a repeated register must not put the old one back.
+type OpenForm = {
+  readonly version?: string;
+  readonly received?: string;
+} & (
   | {
       readonly status: 'pristine';
       readonly values: FormValues;
@@ -123,7 +129,8 @@ type OpenForm =
       readonly equal: FieldEquality;
       /** The document has no file yet: its baseline is empty and Save creates it. */
       readonly isNew?: true;
-    };
+    }
+);
 
 export const isEdited = (
   scope: OpenForm | undefined
@@ -197,7 +204,11 @@ export interface FormStore {
    * Stores the form's edits as a waiting copy marked `conflict`, then resets the
    * form to `theirs`. Returns false, and changes nothing, when the copy cannot be stored.
    */
-  setAsideForConflict: (formId: FormId, theirs: FormValues) => boolean;
+  setAsideForConflict: (
+    formId: FormId,
+    theirs: FormValues,
+    version?: string
+  ) => boolean;
   restoreSavePhase: (
     formId: FormId,
     previous: FormStore['saves'][FormId]
@@ -214,7 +225,8 @@ export interface FormStore {
   registerForm: (
     formId: FormId,
     values: FormValues,
-    equal?: FieldEquality
+    equal?: FieldEquality,
+    version?: string
   ) => void;
   setFieldValue: (
     formId: FormId,
@@ -232,7 +244,9 @@ export interface FormStore {
     formId: FormId,
     savedValues?: FormValues,
     /** Values that replace the form's, though each reads as equal to it: an object the save stored is no longer absent. */
-    stored?: FormValues
+    stored?: FormValues,
+    /** What the write returned. The form takes its version, or none. */
+    written?: { version?: string }
   ) => void;
   discardEdits: (formId: FormId) => void;
   /** Puts the waiting copies in the form. Returns the form's new values. */
@@ -814,7 +828,7 @@ export const useFormStore = create<FormStore>()(
             return { saves: { ...state.saves, [formId]: rest } };
           }, DEVTOOLS_ACTION.clearNewer),
 
-        setAsideForConflict: (formId, theirs) => {
+        setAsideForConflict: (formId, theirs, version) => {
           const { userId, branch, forms } = readFormStore();
           const scope = forms[formId];
           if (!scope) return false;
@@ -838,6 +852,8 @@ export const useFormStore = create<FormStore>()(
                   status: 'pristine',
                   values: { ...theirs },
                   equal: scope.equal,
+                  version,
+                  received: version,
                 },
               },
               waiting: { ...state.waiting, [formId]: copies },
@@ -882,7 +898,7 @@ export const useFormStore = create<FormStore>()(
             };
           }, DEVTOOLS_ACTION.setUserId),
 
-        registerForm: (formId, values, equal = STRUCTURAL_EQUALITY) =>
+        registerForm: (formId, values, equal = STRUCTURAL_EQUALITY, version) =>
           apply((state) => {
             const scope = state.forms[formId];
             const opening = openingScope(scope, values);
@@ -930,17 +946,28 @@ export const useFormStore = create<FormStore>()(
                 : state.draftsVersion + 1,
             };
             if (opening) {
-              if (opening === scope && sameCopies) return state;
+              // Only a form with no unsaved edits takes a new version.
+              const next =
+                formStatus(opening) !== 'dirty' && opening.received !== version
+                  ? { ...opening, version, received: version }
+                  : opening;
+              if (next === scope && sameCopies) return state;
               return {
                 ...storage,
-                forms: { ...state.forms, [formId]: opening },
+                forms: { ...state.forms, [formId]: next },
               };
             }
             return {
               ...storage,
               forms: {
                 ...state.forms,
-                [formId]: { status: 'pristine', values: { ...values }, equal },
+                [formId]: {
+                  status: 'pristine',
+                  values: { ...values },
+                  equal,
+                  version,
+                  received: version,
+                },
               },
             };
           }, DEVTOOLS_ACTION.register),
@@ -997,7 +1024,7 @@ export const useFormStore = create<FormStore>()(
             return { hovered: address == null ? null : { formId, address } };
           }, DEVTOOLS_ACTION.setHovered),
 
-        markSaved: (formId, savedValues, stored) =>
+        markSaved: (formId, savedValues, stored, written) =>
           apply((state) => {
             const scope = state.forms[formId];
             if (!scope) return state;
@@ -1018,6 +1045,7 @@ export const useFormStore = create<FormStore>()(
                   // dirty.
                   baseline: structuredClone(savedValues ?? scope.values),
                   errors: isEdited(scope) ? scope.errors : {},
+                  ...(written ? { version: written.version } : {}),
                 },
               },
             };
@@ -1039,6 +1067,8 @@ export const useFormStore = create<FormStore>()(
                   status: 'pristine',
                   values: scope.baseline,
                   equal: scope.equal,
+                  version: scope.version,
+                  received: scope.received,
                 },
               },
             };
@@ -1111,11 +1141,15 @@ export const useFormStore = create<FormStore>()(
                           baseline: document,
                           errors: {},
                           equal: scope.equal,
+                          version: scope.version,
+                          received: scope.received,
                         }
                       : {
                           status: 'pristine',
                           values: document,
                           equal: scope.equal,
+                          version: scope.version,
+                          received: scope.received,
                         },
                   },
               waiting: {

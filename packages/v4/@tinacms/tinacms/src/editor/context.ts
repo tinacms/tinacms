@@ -19,10 +19,14 @@ import type { GlobalNavSection } from '../core/slot/contract';
 export interface SavedDocument {
   document: TinaDocument;
   hookWarnings?: string[];
+  /** The version the write made. A save that returns none ends the form's version check. */
+  version?: string;
 }
 
+/** `baseRef` is the version the form's values came from, when the form has one. */
 export type SaveHandler = (
-  document: TinaDocument
+  document: TinaDocument,
+  baseRef?: string
 ) => void | SavedDocument | Promise<void | SavedDocument>;
 
 export interface TinaRuntime {

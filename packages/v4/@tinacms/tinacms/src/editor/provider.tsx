@@ -274,7 +274,8 @@ const syncSeededForm = (
   advanceSeedKey: (formId: FormId) => void,
   dropFieldTargets: () => void,
   collectionName: string,
-  rememberSaved: (values: TinaDocument) => void
+  rememberSaved: (values: TinaDocument) => void,
+  version: string | undefined
 ) => {
   const incoming = toFormValues(ingested);
   const before = useFormStore.getState().forms[formId];
@@ -292,7 +293,7 @@ const syncSeededForm = (
     valuesEqual(incoming, before.values, equal) &&
     JSON.stringify(incoming) !== JSON.stringify(before.values);
   seededFormId.current = formId;
-  useFormStore.getState().registerForm(formId, incoming, equal);
+  useFormStore.getState().registerForm(formId, incoming, equal, version);
   useFormStore.getState().registerCollection(formId, collectionName);
   const signature = seedSignatureOf(formId, userId, seedValues);
   if (seededSignature.current === null) {
@@ -502,7 +503,8 @@ function useSeededFormSync(
   resetForm: (values: TinaDocument, options?: { keepErrors?: boolean }) => void,
   dropUploadTargets: () => void,
   collectionName: string,
-  rememberSaved: (values: TinaDocument) => void
+  rememberSaved: (values: TinaDocument) => void,
+  version: string | undefined
 ) {
   const reseeds = useRef(0);
   const [seedKey, setSeedKey] = useState(() => `${formId}#${reseeds.current}`);
@@ -536,7 +538,8 @@ function useSeededFormSync(
       advanceSeedKey,
       dropFieldTargets,
       collectionName,
-      rememberSaved
+      rememberSaved,
+      version
     );
   }, [
     formId,
@@ -550,6 +553,7 @@ function useSeededFormSync(
     dropFieldTargets,
     collectionName,
     rememberSaved,
+    version,
   ]);
 
   const discardEdits = useCallback(() => {
@@ -609,6 +613,8 @@ export interface FormProviderProps {
   collection: CollectionSchema;
   path: string;
   document?: TinaDocument;
+  /** The version of `document`, when its provider has one. A save sends it back. */
+  version?: string;
   onSave?: SaveHandler;
   /** Set for a document that has no file yet: Discard drops its copy and calls this. */
   onDiscardNew?: () => void;
@@ -619,6 +625,7 @@ export function FormProvider({
   collection,
   path,
   document,
+  version,
   onSave,
   onDiscardNew,
   children,
@@ -686,7 +693,8 @@ export function FormProvider({
       methods.reset,
       dropUploadTargets,
       collection.name,
-      rememberSaved
+      rememberSaved,
+      version
     );
 
   const waiting = useFormStore((state) => offeredCopies(state, formId));

@@ -108,10 +108,25 @@ export function saveFailureWords(
           'Fix the marked fields, then try again.'
         );
       case 'name-taken':
-        return failure(
-          'A document or folder with that name already exists.',
-          'Your copy is kept. Discard it, then duplicate again with another name.'
-        );
+        return {
+          ...failure(
+            'A document or folder with that name already exists.',
+            'Your copy is kept. Discard it, then make it again with another name.',
+            false,
+            'Dismiss'
+          ),
+          retry: false,
+        };
+      case 'not-found':
+        return {
+          ...failure(
+            'This document no longer exists.',
+            'Refresh and try again.',
+            false,
+            'Dismiss'
+          ),
+          retry: false,
+        };
       case 'hook-rejected':
         return {
           title: `Couldn't save. ${cause.message}`,

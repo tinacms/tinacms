@@ -15,6 +15,7 @@ import { FormProvider } from '../editor/provider';
 import { readDraft } from '../form/drafts';
 import {
   formStatus,
+  isEdited,
   readFormStore,
   toFormId,
   toFormValues,
@@ -62,7 +63,15 @@ export function DocumentScope({
   const holdsNewDocument = useHasNewDocument(
     collection && path ? toFormId(path) : undefined
   );
-  const isNew = !isLoading && loaded === null && holdsNewDocument;
+  const hasNoFile = !isLoading && loaded === null && holdsNewDocument;
+  // A form that is still new creates, so a file that appeared at its path since
+  // is `name-taken` and not overwritten.
+  const formIsNew = useFormStore((state) => {
+    if (!path) return false;
+    const form = state.forms[toFormId(path)];
+    return isEdited(form) && form.isNew === true;
+  });
+  const isNew = hasNoFile || formIsNew;
 
   // A document with no file opens on its stored copy, with an empty baseline, so it reads as unsaved.
   const [seededPath, setSeededPath] = useState<string | undefined>(undefined);
@@ -71,7 +80,7 @@ export function DocumentScope({
       setSeededPath(undefined);
       return;
     }
-    if (!(collection && path && runtime && isNew)) return;
+    if (!(collection && path && runtime && hasNoFile)) return;
     const formId = toFormId(path);
     const { userId, branch } = readFormStore();
     const stored = readDraft(formId, userId, branch);
@@ -86,14 +95,20 @@ export function DocumentScope({
       );
     }
     setSeededPath(path);
-  }, [collection, path, runtime, isNew, holdsNewDocument]);
+  }, [collection, path, runtime, hasNoFile, holdsNewDocument]);
 
   const { save: saveDocument } = useSaveDocument();
   const collectionName = collection?.name;
   const save = useCallback(
-    async (value: TinaDocument) => {
+    async (value: TinaDocument, baseRef?: string) => {
       if (!(collectionName && path)) return;
-      return saveDocument({ collection: collectionName, path, isNew, value });
+      return saveDocument({
+        collection: collectionName,
+        path,
+        isNew,
+        value,
+        baseRef,
+      });
     },
     [collectionName, path, isNew, saveDocument]
   );
@@ -108,6 +123,7 @@ export function DocumentScope({
       collection={collection}
       path={path}
       document={entry?.document}
+      version={entry?.version}
       onSave={save}
       onDiscardNew={isNew ? onDiscardNew : undefined}
     >

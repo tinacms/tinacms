@@ -498,10 +498,10 @@ export const tinaLocalDataLayerVitePlugin = (
           validators: createServerValidatorRegistry(plugins, resolved),
           stored: options.config ? storedHelpersOf(plugins) : coreStoredHelpers,
           collections,
-          write: ({ collection, path: documentPath, value }) =>
+          write: ({ collection, path: documentPath, value, baseRef }) =>
             kind === 'create'
               ? dataLayer.create(collection, documentPath, value)
-              : dataLayer.update(collection, documentPath, value, {
+              : dataLayer.update(collection, documentPath, value, baseRef, {
                   mayCreate: mayCreateStorage.getStore() === true,
                 }),
           resolvePath: (collection, documentPath) =>

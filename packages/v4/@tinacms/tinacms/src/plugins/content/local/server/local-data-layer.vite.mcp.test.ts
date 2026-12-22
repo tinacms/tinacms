@@ -301,6 +301,7 @@ describe('the MCP route on the local Data Layer with no auth plugin', () => {
       value: {
         path: 'content/posts/a.md',
         value: { title: 'Alpha', legacyId: 'L1' },
+        version: expect.any(String),
       },
     });
     expect(
@@ -311,7 +312,11 @@ describe('the MCP route on the local Data Layer with no auth plugin', () => {
       })
     ).toEqual({
       isError: false,
-      value: { path: 'content/posts/a.md', hookWarnings: [] },
+      value: {
+        path: 'content/posts/a.md',
+        hookWarnings: [],
+        version: expect.any(String),
+      },
     });
     const saved = await readPost('a.md');
     expect(saved).toContain('title: Alpha');
@@ -325,7 +330,11 @@ describe('the MCP route on the local Data Layer with no auth plugin', () => {
       })
     ).toEqual({
       isError: false,
-      value: { path: 'content/posts/new.md', hookWarnings: [] },
+      value: {
+        path: 'content/posts/new.md',
+        hookWarnings: [],
+        version: expect.any(String),
+      },
     });
     expect(await readPost('new.md')).toContain('title: New');
   });
@@ -738,5 +747,116 @@ describe('the MCP route under Vite with a remote content provider', () => {
           'This route needs the site server for this content provider. Mount the Tina handler on your site server.',
       },
     });
+  });
+});
+
+describe('a save with a baseRef under Vite', () => {
+  const PATH = 'content/posts/a.md';
+
+  const start = async () => {
+    const url = await startVite([localContentPlugin()]);
+    const client = mcpClient(send, url);
+    // `post` has a server hook, so it saves through the route. `locked` has
+    // none, so it saves through the content endpoint.
+    const post = async (
+      target: 'endpoint' | 'route',
+      body: Record<string, unknown>
+    ) => {
+      const response = await send(
+        new Request(
+          url.replace(
+            '/mcp',
+            target === 'route' ? '/content/update' : '/content'
+          ),
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(
+              target === 'route' ? body : { op: 'update', ...body }
+            ),
+          }
+        )
+      );
+      return { status: response.status, body: await response.json() };
+    };
+    return { client, post };
+  };
+
+  const saves = [
+    ['endpoint', 'locked', 'content/locked/l.md'],
+    ['route', 'post', PATH],
+  ] as const;
+
+  it.each(saves)(
+    'is checked on the content %s',
+    async (target, collection, path_) => {
+      const { client, post } = await start();
+      const read = await client.callTool('get_document', {
+        collection,
+        path: path_,
+      });
+      const baseRef = (read.value as { version: string }).version;
+      const save = (title: string, extra: Record<string, unknown>) =>
+        post(target, {
+          collection,
+          path: path_,
+          value: { title },
+          ...extra,
+        });
+      const onDisk = () => fs.readFile(path.join(rootDir, path_), 'utf8');
+      const before = await onDisk();
+
+      for (const invalid of ['', null, 1]) {
+        const refused = await save('Bad', { baseRef: invalid });
+        expect(refused.status).toBeGreaterThanOrEqual(400);
+        expect(refused.status).toBeLessThan(500);
+        expect(JSON.stringify(refused.body)).toContain('invalid-input');
+      }
+      expect((await save('Stale', { baseRef: 'old' })).status).toBe(409);
+      expect(await onDisk()).toBe(before);
+
+      const saved = await save('Good', { baseRef });
+      expect(saved.status).toBe(200);
+      expect(JSON.stringify(saved.body)).toMatch(/"version":"[0-9a-f]{64}"/);
+
+      await fs.rm(path.join(rootDir, path_));
+      const gone = await save('Again', { baseRef });
+      expect(JSON.stringify(gone.body)).toContain('not-found');
+      await expect(onDisk()).rejects.toThrow();
+    }
+  );
+
+  it('refuses the second update_document from one version', async () => {
+    const { client } = await start();
+    const read = await client.callTool('get_document', {
+      collection: 'post',
+      path: PATH,
+    });
+    const baseRef = (read.value as { version: string }).version;
+    const update = (title: string) =>
+      client.callTool('update_document', {
+        collection: 'post',
+        path: PATH,
+        values: { title },
+        baseRef,
+      });
+    const [first, second] = await Promise.all([
+      update('First'),
+      update('Second'),
+    ]);
+    expect(first.isError).toBe(false);
+    expect(second).toMatchObject({
+      isError: true,
+      value: { code: 'conflict' },
+    });
+    expect(await readPost('a.md')).toContain('title: First');
+    expect(
+      await client.callTool('update_document', {
+        collection: 'post',
+        path: PATH,
+        values: { title: 'Third' },
+        baseRef: (first.value as { version: string }).version,
+      })
+    ).toMatchObject({ isError: false });
   });
 });

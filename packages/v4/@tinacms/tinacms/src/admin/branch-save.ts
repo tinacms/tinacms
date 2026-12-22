@@ -125,6 +125,7 @@ export type SaveWrite = (input: {
   collection: string;
   path: string;
   value: TinaDocument;
+  baseRef?: string;
 }) => Promise<SavedDocument | void>;
 
 export interface BranchSaveDeps {
@@ -541,8 +542,13 @@ async function saveOnNewBranch(
     await saveDocument(target, () => readFormBindings(record.formId), {
       ticket,
       toNewBranch: true,
-      write: (value) =>
-        write({ collection: record.collection, path: record.path, value }),
+      write: (value, baseRef) =>
+        write({
+          collection: record.collection,
+          path: record.path,
+          value,
+          baseRef,
+        }),
     });
     patch(run, { state: 'done', heldOn: branchNow(runtime) });
   } catch (cause) {

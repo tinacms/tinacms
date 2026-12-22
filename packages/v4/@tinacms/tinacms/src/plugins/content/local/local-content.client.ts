@@ -90,12 +90,13 @@ export const createContentSlice =
           collection,
           path,
         }),
-      update: (collection, path, value) =>
+      update: (collection, path, value, baseRef) =>
         postContentRequest<DocumentEntry>(url, get(), {
           op: 'update',
           collection,
           path,
           value,
+          baseRef,
         }),
       create: (collection, path, value, template) =>
         postContentRequest<DocumentEntry>(url, get(), {

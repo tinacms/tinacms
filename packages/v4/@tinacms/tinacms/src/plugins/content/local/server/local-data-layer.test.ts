@@ -240,6 +240,7 @@ describe('update', () => {
         category: 'not-in-schema',
         body: 'Body prose.\n',
       },
+      version: expect.any(String),
     });
     const entry = await dataLayer.get('post', 'content/posts/hello.mdx');
     expect(entry?.document).toEqual(saved.document);
@@ -314,6 +315,7 @@ describe('update', () => {
       'post',
       'content/posts/new.mdx',
       { title: 'New' },
+      undefined,
       { mayCreate: true }
     );
     const entry = await dataLayer.get('post', 'content/posts/new.mdx');
@@ -369,6 +371,7 @@ describe('update', () => {
       'linked',
       canonical,
       { title: 'A' },
+      undefined,
       { mayCreate: true }
     );
     expect(saved.path).toBe('content/linked/a.mdx');
@@ -425,6 +428,7 @@ describe('update', () => {
       'post',
       'content/posts/claimed.mdx',
       { title: 'x' },
+      undefined,
       { mayCreate: true }
     );
     await expect(fs.access(file)).resolves.toBeUndefined();
@@ -442,14 +446,12 @@ describe('update', () => {
       'settings',
       'content/x.json',
       { title: 'json' },
+      undefined,
       { mayCreate: true }
     );
-    await shared.update(
-      'pages',
-      'content/x.mdx',
-      { title: 'mdx' },
-      { mayCreate: true }
-    );
+    await shared.update('pages', 'content/x.mdx', { title: 'mdx' }, undefined, {
+      mayCreate: true,
+    });
     expect((await shared.get('settings', 'content/x.json'))?.document).toEqual({
       title: 'json',
     });
@@ -476,6 +478,7 @@ describe('update', () => {
       'post',
       'content/posts/nested/deep.mdx',
       { title: 'Restored' },
+      undefined,
       { mayCreate: true }
     );
     const entry = await dataLayer.get('post', 'content/posts/nested/deep.mdx');
@@ -803,5 +806,67 @@ describe('dispatchContentRequest', () => {
       query: '{ post(relativePath: "hello.mdx") { title } }',
     });
     expect(result).toMatchObject({ data: { post: { title: 'Hello World' } } });
+  });
+});
+
+describe('update with a baseRef', () => {
+  const HELLO = 'content/posts/hello.mdx';
+  const readHello = () => fs.readFile(path.join(rootDir, HELLO), 'utf8');
+  const versionOfHello = async () =>
+    (await dataLayer.get('post', HELLO))?.version;
+
+  it('saves from the version that get, create and update return', async () => {
+    const first = await dataLayer.update(
+      'post',
+      HELLO,
+      { title: 'One' },
+      await versionOfHello()
+    );
+    expect(first.version).toBe(await versionOfHello());
+    await dataLayer.update('post', HELLO, { title: 'Two' }, first.version);
+    const created = await dataLayer.create('post', 'content/posts/new.mdx', {
+      title: 'New',
+    });
+    await dataLayer.update(
+      'post',
+      created.path,
+      { title: 'Newer' },
+      created.version
+    );
+  });
+
+  it.each(['old', ''])(
+    'refuses the version %j as conflict and writes nothing',
+    async (baseRef) => {
+      await expect(
+        dataLayer.update('post', HELLO, { title: 'Mine' }, baseRef)
+      ).rejects.toMatchObject({ code: 'conflict' });
+      expect(await readHello()).toBe(HELLO_RAW);
+    }
+  );
+
+  it('refuses a deleted file as not-found, whatever mayCreate says', async () => {
+    const version = await versionOfHello();
+    await fs.rm(path.join(rootDir, HELLO));
+    await expect(
+      dataLayer.update('post', HELLO, { title: 'Mine' }, version, {
+        mayCreate: true,
+      })
+    ).rejects.toMatchObject({ code: 'not-found' });
+    await expect(readHello()).rejects.toThrow();
+  });
+
+  it('lets one of two saves from the same version through', async () => {
+    const version = await versionOfHello();
+    const [first, second] = await Promise.allSettled([
+      dataLayer.update('post', HELLO, { title: 'First' }, version),
+      dataLayer.update('post', HELLO, { title: 'Second' }, version),
+    ]);
+    expect(first.status).toBe('fulfilled');
+    expect(second).toMatchObject({
+      status: 'rejected',
+      reason: { code: 'conflict' },
+    });
+    expect(await readHello()).toContain('title: First');
   });
 });

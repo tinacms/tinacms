@@ -97,8 +97,10 @@ describe('create', () => {
       'content/posts/new.md',
       { title: 'New' }
     );
-    expect(summary.title).toBe('New');
-    expect(nodesOf(await layer.list('post'))).toContainEqual(summary);
+    const { version, ...listed } = summary;
+    expect(listed.title).toBe('New');
+    expect(version).toEqual(expect.any(String));
+    expect(nodesOf(await layer.list('post'))).toContainEqual(listed);
   });
 
   it('writes a new document and refuses a path that exists, leaving it unchanged', async () => {
@@ -293,6 +295,7 @@ describe('rename', () => {
       'post',
       'content/posts/other.md',
       { title: 'Saved during rename' },
+      undefined,
       { mayCreate: false }
     );
     await Promise.all([rename, saved]);
@@ -575,7 +578,9 @@ describe('allowedActions', () => {
       layer.create('post', 'content/posts/n.md', {})
     ).rejects.toMatchObject({ code: 'forbidden' });
     await expect(
-      layer.update('post', 'content/posts/n.md', {}, { mayCreate: true })
+      layer.update('post', 'content/posts/n.md', {}, undefined, {
+        mayCreate: true,
+      })
     ).rejects.toMatchObject({ code: 'forbidden' });
     expect(await exists('content/posts/n.md')).toBe(false);
     await layerWith({ canDuplicate: false }).create(
@@ -603,16 +608,17 @@ describe('allowedActions', () => {
   it('checks an update to a missing path as a create', async () => {
     const layer = layerWith({ canCreateFolder: false });
     await expect(
-      layer.update('post', 'content/posts/new.md', {}, { mayCreate: false })
+      layer.update('post', 'content/posts/new.md', {}, undefined, {
+        mayCreate: false,
+      })
     ).rejects.toMatchObject({ code: 'forbidden' });
-    await layer.update('post', 'content/posts/new.md', {}, { mayCreate: true });
+    await layer.update('post', 'content/posts/new.md', {}, undefined, {
+      mayCreate: true,
+    });
     await expect(
-      layer.update(
-        'post',
-        'content/posts/fresh/new.md',
-        {},
-        { mayCreate: true }
-      )
+      layer.update('post', 'content/posts/fresh/new.md', {}, undefined, {
+        mayCreate: true,
+      })
     ).rejects.toMatchObject({ code: 'forbidden' });
     expect(await exists('content/posts/fresh')).toBe(false);
     await expect(
@@ -620,22 +626,21 @@ describe('allowedActions', () => {
         'post',
         'content/posts/other-new.md',
         {},
+        undefined,
         { mayCreate: true }
       )
     ).rejects.toMatchObject({ code: 'forbidden' });
     await expect(
-      layerWith().update(
-        'post',
-        'content/posts/.gitkeep.md',
-        {},
-        { mayCreate: true }
-      )
+      layerWith().update('post', 'content/posts/.gitkeep.md', {}, undefined, {
+        mayCreate: true,
+      })
     ).rejects.toMatchObject({ code: 'invalid-path' });
     await expect(
       layerWith({ canCreateNestedFolder: false }).update(
         'post',
         'content/posts/series/deeper/x.md',
         {},
+        undefined,
         { mayCreate: true }
       )
     ).rejects.toMatchObject({ code: 'forbidden' });
@@ -724,7 +729,7 @@ describe('Windows-safe names', () => {
         code: 'invalid-path',
       });
       await expect(
-        layer.update('post', target, {}, { mayCreate: true })
+        layer.update('post', target, {}, undefined, { mayCreate: true })
       ).rejects.toMatchObject({ code: 'invalid-path' });
     }
     expect(await fs.readdir(path.join(rootDir, 'content/posts'))).toEqual([
@@ -770,12 +775,9 @@ describe('Windows-safe names', () => {
       layer.create('post', 'content/posts/CON/new.md', {})
     ).rejects.toMatchObject({ code: 'invalid-path' });
     await expect(
-      layer.update(
-        'post',
-        'content/posts/a/aux/new.md',
-        {},
-        { mayCreate: true }
-      )
+      layer.update('post', 'content/posts/a/aux/new.md', {}, undefined, {
+        mayCreate: true,
+      })
     ).rejects.toMatchObject({ code: 'invalid-path' });
     expect(await exists('content/posts/CON')).toBe(false);
     expect(await exists('content/posts/a')).toBe(false);

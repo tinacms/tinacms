@@ -18,6 +18,8 @@ export interface DocumentSummary {
 
 export interface DocumentEntry extends DocumentSummary {
   document: TinaDocument;
+  /** Opaque. A save sends it back as `baseRef`, to say which version it started from. */
+  version?: string;
 }
 
 export const CONTENT_ERROR_MESSAGES = {
@@ -176,10 +178,15 @@ export interface RenameFolderResult {
 export interface ContentProvider {
   get(collection: string, path: string): Promise<DocumentEntry | null>;
   list(collection: string, query?: ListQuery): Promise<DocumentConnection>;
+  /**
+   * With a `baseRef`, a document that no longer has that version is `conflict`,
+   * and a missing one is `not-found`. Neither writes.
+   */
   update(
     collection: string,
     path: string,
-    value: TinaDocument
+    value: TinaDocument,
+    baseRef?: string
   ): Promise<DocumentEntry>;
   /** Writes a new document. A path that exists is `name-taken`. */
   create?(
@@ -227,6 +234,7 @@ export interface ContentSaveInput {
   path: string;
   value: TinaDocument;
   branch?: string;
+  baseRef?: string;
 }
 
 export interface ContentSaveResult {
