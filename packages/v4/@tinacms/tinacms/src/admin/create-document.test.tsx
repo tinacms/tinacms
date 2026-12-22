@@ -1015,4 +1015,20 @@ describe('after Create document', () => {
     expect(title).toHaveClass('pr-10');
     expect(title.className).toContain('overflow-wrap:anywhere');
   });
+
+  it('focuses the fallback heading without throwing when a filename contains a double quote', async () => {
+    const quotedPath = 'content/pages/say-"hi".mdx';
+    const id = toFormId(quotedPath);
+    useFormStore
+      .getState()
+      .storeNewDocumentDraft(id, { _template: 'retired', headline: 'x' });
+    markJustCreated(id);
+    renderAdmin(`#/collections/page/${encodeURIComponent(quotedPath)}`);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'which Pages no longer has.'
+    );
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { name: 'say-"hi"' })).toHaveFocus()
+    );
+  });
 });

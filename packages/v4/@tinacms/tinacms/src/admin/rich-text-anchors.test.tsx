@@ -1120,7 +1120,7 @@ describe('an embed whose rich-text prop is not a fragment', () => {
     ],
   };
 
-  it('opens a body with a bare element over several lines in a rich-text prop as raw source, and Save writes nothing until the file is fixed', async () => {
+  it('opens a body with a bare element over several lines in a rich-text prop as editable MDX source, preserving it on Title save and blocking malformed edits', async () => {
     const user = userEvent.setup();
     const writes: TinaDocument[] = [];
     const body =
@@ -1153,14 +1153,20 @@ describe('an embed whose rich-text prop is not a fragment', () => {
         </FormProvider>
       </TinaProvider>
     );
-    expect(await screen.findByText(/Error parsing markdown/)).toBeVisible();
-    expect(
-      screen.getByText(/"content" value of <Holder> can't be read/)
-    ).toBeVisible();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /Editing MDX source\..*Holder/
+    );
+    const source = screen.getByRole('textbox', { name: /^Body\b/ });
+    expect(source).toHaveValue(body);
     await user.type(screen.getByLabelText(/^Title\b/), '!');
     await user.click(screen.getByRole('button', { name: /^Save/ }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]).toEqual({ title: 'Hi!', body });
+
+    await user.type(source, '<');
+    await user.click(screen.getByRole('button', { name: /^Save/ }));
     expect(await screen.findByText('Unable to parse rich-text')).toBeVisible();
-    expect(writes).toHaveLength(0);
+    expect(writes).toHaveLength(1);
   });
 });
 
@@ -1243,7 +1249,7 @@ describe('an embed whose rich-text prop is an empty fragment', () => {
       await waitFor(() => expect(writes).toHaveLength(1));
       expect(writes[0]?.title).toBe('Hi!');
       expect(writes[0]?.body).toBe(
-        'First.\n\n<Holder\n  title="h"\n  content={<>\n\n  </>}\n/>\n\nClosing line.\n'
+        'First.\n\n<Holder\n  title="h"\n  content={<>\n    \n  </>}\n/>\n\nClosing line.\n'
       );
     }
   );

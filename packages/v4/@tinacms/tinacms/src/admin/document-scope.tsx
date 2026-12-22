@@ -9,9 +9,9 @@ import {
   useState,
 } from 'react';
 import type { DocumentEntry } from '../core/content/contract';
-import { fieldEqualityFor } from '../core/form/compare';
-import { toFieldAddress } from '../core/field/address';
 import { nameOf } from '../core/content/names';
+import { toFieldAddress } from '../core/field/address';
+import { fieldEqualityFor } from '../core/form/compare';
 import { documentShapeOf, TEMPLATE_KEY } from '../core/schema/children';
 import type { CollectionSchema, TinaDocument } from '../core/schema/types';
 import { useDocument, useSaveDocument } from '../editor/content-queries';
@@ -19,11 +19,6 @@ import { TinaRuntimeContext } from '../editor/context';
 import { useContentSlice } from '../editor/hooks';
 import { FormProvider } from '../editor/provider';
 import { readDraft } from '../form/drafts';
-import {
-  dropFirstView,
-  awaitsFirstView,
-  takeFirstView,
-} from './created-document';
 import {
   formStatus,
   offeredCopies,
@@ -33,6 +28,11 @@ import {
   useFormStore,
   useHasNewDocument,
 } from '../form/form-store';
+import {
+  awaitsFirstView,
+  dropFirstView,
+  takeFirstView,
+} from './created-document';
 
 export type DocumentNotice =
   | {
@@ -234,7 +234,9 @@ export function DocumentScope({
       if (created) setAnnouncement(`Created “${nameOf(path)}”.`);
     }
     requestAnimationFrame(() => {
-      const root = document.querySelector(`[data-form-id="${formId}"]`);
+      const root = Array.from(
+        document.querySelectorAll<HTMLElement>('[data-form-id]')
+      ).find((node) => node.getAttribute('data-form-id') === formId);
       if (first && root?.contains(document.activeElement)) return;
       const heading =
         document.querySelector<HTMLElement>('[data-missing-panel] h2') ??
