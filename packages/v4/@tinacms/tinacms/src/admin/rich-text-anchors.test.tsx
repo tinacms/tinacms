@@ -1116,7 +1116,7 @@ describe('an embed whose rich-text prop is not a fragment', () => {
     ],
   };
 
-  it('opens a body with a bare element over several lines in a rich-text prop as raw source, and Save writes nothing until the file is fixed', async () => {
+  it('opens a body with a bare element over several lines in a rich-text prop as editable source, and Save writes it back unchanged', async () => {
     const user = userEvent.setup();
     const writes: TinaDocument[] = [];
     const body =
@@ -1149,14 +1149,16 @@ describe('an embed whose rich-text prop is not a fragment', () => {
         </FormProvider>
       </TinaProvider>
     );
-    expect(await screen.findByText(/Error parsing markdown/)).toBeVisible();
-    expect(
-      screen.getByText(/"content" value of <Holder> can't be read/)
-    ).toBeVisible();
+    expect(await screen.findByRole('textbox', { name: /^Body\b/ })).toHaveValue(
+      body
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Expected a multiline rich-text fragment in <Holder>.'
+    );
     await user.type(screen.getByLabelText(/^Title\b/), '!');
     await user.click(screen.getByRole('button', { name: /^Save/ }));
-    expect(await screen.findByText('Unable to parse rich-text')).toBeVisible();
-    expect(writes).toHaveLength(0);
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]).toMatchObject({ title: 'Hi!', body });
   });
 });
 
@@ -1184,13 +1186,12 @@ describe('an embed whose rich-text prop is an empty fragment', () => {
       }),
     ],
   };
+  const WRITTEN = '<Holder\n  title="h"\n  content={<>\n    \n  </>}\n/>';
   const SHAPES = [
     ['on one line', '<Holder title="h" content={<></>} />'],
     ['over two lines', '<Holder title="h" content={<>\n</>} />'],
-    [
-      'as the writer writes it',
-      '<Holder\n  title="h"\n  content={<>\n\n  </>}\n/>',
-    ],
+    ['with an empty line', '<Holder\n  title="h"\n  content={<>\n\n  </>}\n/>'],
+    ['as the writer writes it', WRITTEN],
   ];
   const renderHolder = (embed: string) => {
     const writes: TinaDocument[] = [];
@@ -1238,9 +1239,7 @@ describe('an embed whose rich-text prop is an empty fragment', () => {
       await user.click(screen.getByRole('button', { name: /^Save/ }));
       await waitFor(() => expect(writes).toHaveLength(1));
       expect(writes[0]?.title).toBe('Hi!');
-      expect(writes[0]?.body).toBe(
-        'First.\n\n<Holder\n  title="h"\n  content={<>\n\n  </>}\n/>\n\nClosing line.\n'
-      );
+      expect(writes[0]?.body).toBe(`First.\n\n${WRITTEN}\n\nClosing line.\n`);
     }
   );
 
