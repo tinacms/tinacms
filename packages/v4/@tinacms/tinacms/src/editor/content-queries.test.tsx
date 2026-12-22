@@ -653,6 +653,48 @@ describe('useSaveDocument on a collection with a custom validator', () => {
   });
 });
 
+describe('useSaveDocument creating in a collection that declares a _template field', () => {
+  const create = async (collections: CollectionSchema[]) => {
+    const provider = stubProvider({
+      create: vi.fn(async (_collection, path, value) => ({
+        path,
+        document: value,
+      })),
+    });
+    const { wrapper } = renderWithContent(provider, collections);
+    const { result } = renderHook(() => useSaveDocument(), { wrapper });
+    await result.current.save({
+      collection: 'kinds',
+      path: 'p.mdx',
+      value: { _template: 'custom' },
+      isNew: true,
+    });
+    return provider.create as ReturnType<typeof vi.fn>;
+  };
+
+  it('does not pass the value as a template argument for a fields collection', async () => {
+    const created = await create([
+      {
+        name: 'kinds',
+        format: 'mdx',
+        fields: [t.string({ name: '_template' })],
+      },
+    ]);
+    expect(created.mock.calls[0]).toHaveLength(3);
+  });
+
+  it('still passes the template for a templates collection', async () => {
+    const created = await create([
+      {
+        name: 'kinds',
+        format: 'mdx',
+        templates: [{ name: 'custom', fields: [t.string({ name: 'title' })] }],
+      },
+    ]);
+    expect(created.mock.calls[0][3]).toBe('custom');
+  });
+});
+
 describe('useRereadDocument', () => {
   it('keeps the re-read when an older read of the document lands after it', async () => {
     let endOld: (entry: DocumentEntry) => void = () => {};

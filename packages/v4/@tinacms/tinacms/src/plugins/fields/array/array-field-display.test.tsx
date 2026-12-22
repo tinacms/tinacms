@@ -5,16 +5,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { DocumentForm } from '../../../admin/document-form';
 import { asResolvedConfig } from '../../../config';
 import { toFieldAddress } from '../../../core/field/address';
-import type {
-  CollectionSchema,
-  TinaDocument,
-} from '../../../core/schema/types';
+import type { DocumentShape, TinaDocument } from '../../../core/schema/types';
 import { FormProvider, TinaProvider } from '../../../editor';
 import { FormScopeContext } from '../../../editor/context';
 import { useFormStore } from '../../../form/form-store';
 import { t } from '../../../index';
-import { openBlockPicker } from '../../../test/open-block-picker';
 import { LevelHead } from '../../../test/level-head';
+import { openBlockPicker } from '../../../test/open-block-picker';
 import * as scrolling from '../../../utils/center-in-scroller';
 import objectFieldPlugin from '../object/object-field.plugin';
 import stringFieldPlugin from '../string/string-field.plugin';
@@ -34,7 +31,7 @@ const collectionWith = ({
   items?: ListDisplay;
   links?: ListDisplay;
   rows?: ListDisplay;
-}): CollectionSchema => ({
+}): DocumentShape => ({
   name: 'page',
   label: 'Pages',
   format: 'mdx',

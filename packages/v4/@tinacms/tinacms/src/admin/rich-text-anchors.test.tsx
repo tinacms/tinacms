@@ -13,7 +13,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { asResolvedConfig } from '../config';
 import { toFieldAddress } from '../core/field/address';
 import { definePlugin } from '../core/plugin';
-import type { CollectionSchema, TinaDocument } from '../core/schema/types';
+import type {
+  CollectionSchema,
+  DocumentShape,
+  TinaDocument,
+} from '../core/schema/types';
 import {
   FormProvider,
   TinaProvider,
@@ -21,22 +25,22 @@ import {
   useFormId,
   useFormStatus,
 } from '../editor';
+import { type FormScope, FormScopeContext } from '../editor/context';
+import { listStoredDraftIds } from '../form/drafts';
+import { useFormStore } from '../form/form-store';
 import { t } from '../index';
 import { required } from '../plugins/fields';
 import arrayFieldPlugin from '../plugins/fields/array/array-field.plugin';
 import imageFieldPlugin from '../plugins/fields/image/image-field.plugin';
+import { MISSING_IMAGE_WARNING } from '../plugins/fields/image/image-field.view';
 import objectFieldPlugin from '../plugins/fields/object/object-field.plugin';
 import richTextFieldPlugin from '../plugins/fields/rich-text/rich-text-field.plugin';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import coreValidatorsPlugin from '../plugins/validators/core-validators.plugin';
 import { LevelHead } from '../test/level-head';
-import { DocumentForm } from './document-form';
-import { FormScopeContext, type FormScope } from '../editor/context';
-import { MISSING_IMAGE_WARNING } from '../plugins/fields/image/image-field.view';
-import { DocumentErrorPane } from './error-summary';
-import { listStoredDraftIds } from '../form/drafts';
-import { useFormStore } from '../form/form-store';
 import * as scrolling from '../utils/center-in-scroller';
+import { DocumentForm } from './document-form';
+import { DocumentErrorPane } from './error-summary';
 
 const cta = {
   name: 'Cta',
@@ -67,7 +71,7 @@ const boxed = {
   ],
 };
 
-const collection: CollectionSchema = {
+const collection: DocumentShape = {
   name: 'post',
   label: 'Posts',
   format: 'mdx',
@@ -953,7 +957,7 @@ describe('an embed object level opened and left untouched', () => {
       }),
     ],
   };
-  const withBox: CollectionSchema = {
+  const withBox: DocumentShape = {
     name: 'post',
     label: 'Posts',
     format: 'mdx',
@@ -1116,7 +1120,7 @@ describe('an embed whose rich-text prop is not a fragment', () => {
     ],
   };
 
-  it('opens a body with a bare element over several lines in a rich-text prop as editable source, and Save writes it back unchanged', async () => {
+  it('opens a body with a bare element over several lines in a rich-text prop as editable MDX source, preserving it on Title save and blocking malformed edits', async () => {
     const user = userEvent.setup();
     const writes: TinaDocument[] = [];
     const body =
@@ -1149,16 +1153,20 @@ describe('an embed whose rich-text prop is not a fragment', () => {
         </FormProvider>
       </TinaProvider>
     );
-    expect(await screen.findByRole('textbox', { name: /^Body\b/ })).toHaveValue(
-      body
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /Editing MDX source\..*Holder/
     );
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      'Expected a multiline rich-text fragment in <Holder>.'
-    );
+    const source = screen.getByRole('textbox', { name: /^Body\b/ });
+    expect(source).toHaveValue(body);
     await user.type(screen.getByLabelText(/^Title\b/), '!');
     await user.click(screen.getByRole('button', { name: /^Save/ }));
     await waitFor(() => expect(writes).toHaveLength(1));
-    expect(writes[0]).toMatchObject({ title: 'Hi!', body });
+    expect(writes[0]).toEqual({ title: 'Hi!', body });
+
+    await user.type(source, '<');
+    await user.click(screen.getByRole('button', { name: /^Save/ }));
+    expect(await screen.findByText('Unable to parse rich-text')).toBeVisible();
+    expect(writes).toHaveLength(1);
   });
 });
 
@@ -1186,12 +1194,13 @@ describe('an embed whose rich-text prop is an empty fragment', () => {
       }),
     ],
   };
-  const WRITTEN = '<Holder\n  title="h"\n  content={<>\n    \n  </>}\n/>';
   const SHAPES = [
     ['on one line', '<Holder title="h" content={<></>} />'],
     ['over two lines', '<Holder title="h" content={<>\n</>} />'],
-    ['with an empty line', '<Holder\n  title="h"\n  content={<>\n\n  </>}\n/>'],
-    ['as the writer writes it', WRITTEN],
+    [
+      'as the writer writes it',
+      '<Holder\n  title="h"\n  content={<>\n\n  </>}\n/>',
+    ],
   ];
   const renderHolder = (embed: string) => {
     const writes: TinaDocument[] = [];
@@ -1239,7 +1248,9 @@ describe('an embed whose rich-text prop is an empty fragment', () => {
       await user.click(screen.getByRole('button', { name: /^Save/ }));
       await waitFor(() => expect(writes).toHaveLength(1));
       expect(writes[0]?.title).toBe('Hi!');
-      expect(writes[0]?.body).toBe(`First.\n\n${WRITTEN}\n\nClosing line.\n`);
+      expect(writes[0]?.body).toBe(
+        'First.\n\n<Holder\n  title="h"\n  content={<>\n    \n  </>}\n/>\n\nClosing line.\n'
+      );
     }
   );
 

@@ -1,7 +1,10 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { BreadcrumbStep } from '@tinacms/ui/components/breadcrumb';
 import { EmptyState } from '@tinacms/ui/components/empty-state';
-import { DropdownMenuItem } from '@tinacms/ui/components/dropdown-menu';
+import {
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+} from '@tinacms/ui/components/dropdown-menu';
 import { PanelHeader } from '@tinacms/ui/components/panel-header';
 import { TooltipProvider } from '@tinacms/ui/components/tooltip';
 import {
@@ -30,13 +33,15 @@ import { HashRouter } from 'react-router-dom';
 import type { ResolvedConfig } from '../config';
 import type { AdminRoute } from './routing';
 import { FormScopeContext, type FormScope } from '../editor/context';
+import { fieldsetsOf } from '../core/schema/children';
 import type { CollectionSchema } from '../core/schema/types';
 import type { AdminScreen } from '../core/screen/contract';
 import { folderOfDocument } from '../editor/collection-documents';
 import { useCurrentBranch, useDocument } from '../editor/content-queries';
 import type { DocumentRef, ReferenceStep } from '../editor/preview-connection';
 import { toFormId, useFormStore, useHasNewDocument } from '../form/form-store';
-import { documentTitle } from './document-title';
+import { headerTitle } from './document-title';
+import { DOCUMENT_TOOLS, type DocumentTool } from './document-tools';
 import { TinaProvider } from '../editor/provider';
 import { AuthGate } from './auth-gate';
 import { DocumentForm, useLevelTrail } from './document-form';
@@ -67,7 +72,12 @@ import {
   TABLET_FORM_COLUMN,
   useColumnWidth,
 } from './use-form-column-width';
-import { type DocumentView, OneViewContext } from './one-view';
+import {
+  type DocumentView,
+  OneViewContext,
+  useOnRevealForm,
+  revealForm,
+} from './one-view';
 import { Button } from '@tinacms/ui/components/button';
 import { NoPreview, PreviewSlot } from './preview-slot';
 import { useTier } from '@tinacms/ui/hooks/use-tier';
@@ -189,7 +199,7 @@ function FormColumnFrame({
   hidden?: boolean;
 }) {
   const tier = useTier();
-  const oneView = use(OneViewContext).active;
+  const { active: oneView, fills } = use(OneViewContext);
   const { width, isResizing, handleProps } = useColumnWidth(
     tier === 'desktop' ? DESKTOP_FORM_COLUMN : TABLET_FORM_COLUMN
   );
@@ -202,9 +212,9 @@ function FormColumnFrame({
         data-form-column=''
         className={cn(
           'flex min-w-0 shrink-0 flex-col overflow-hidden border-r border-border',
-          hidden ? 'hidden' : oneView ? 'contents' : null
+          hidden ? 'hidden' : oneView ? 'contents' : fills && 'flex-1 shrink'
         )}
-        style={oneView || hidden ? undefined : { width }}
+        style={oneView || hidden || fills ? undefined : { width }}
       >
         {children}
       </aside>
@@ -212,7 +222,7 @@ function FormColumnFrame({
       <div
         className={cn(
           'relative -ml-1 z-10 w-2 shrink-0 cursor-col-resize touch-none select-none focus-visible:outline-none touch:after:absolute touch:after:inset-y-0 touch:after:-inset-x-4 touch:after:content-[""]',
-          (hidden || oneView) && 'hidden'
+          (hidden || oneView || fills) && 'hidden'
         )}
         {...handleProps}
       />
@@ -287,12 +297,16 @@ function FormHead({
   collections,
   step,
   navigate,
+  tool,
+  onToolChange,
 }: {
   openPath: string | undefined;
   collection: CollectionSchema;
   collections: CollectionSchema[];
   step: ReferenceStep | null;
   navigate: (route: AdminRoute) => void;
+  tool: DocumentTool | null;
+  onToolChange: (tool: DocumentTool | null) => void;
 }) {
   const scope = use(FormScopeContext);
   const values = useFormStore((state) =>
@@ -301,25 +315,41 @@ function FormHead({
   const fromValues = useFormStore((state) =>
     step ? state.forms[toFormId(step.from.path)]?.values : undefined
   );
-  const expandable = collection.fields.some(
-    (field) => field.type === 'object' || field.type === 'array'
+  const expandable = fieldsetsOf(collection).some((fields) =>
+    fields.some((field) => field.type === 'object' || field.type === 'array')
   );
   const trailCollection =
     (step && collections.find((c) => c.name === step.from.collection)) ||
     collection;
+  const startPath = step ? step.from.path : openPath;
+  const folders =
+    startPath === undefined
+      ? []
+      : folderOfDocument(trailCollection, startPath).split('/').filter(Boolean);
   const base: BreadcrumbStep[] = [
     { label: 'Collections', onClick: () => navigate(COLLECTIONS_ROUTE) },
     {
       label: collectionLabel(trailCollection),
       onClick: () =>
-        navigate(
-          folderRouteOf(trailCollection, step ? step.from.path : openPath)
-        ),
+        navigate({
+          view: 'collection',
+          collection: trailCollection.name,
+          maximised: true,
+        }),
     },
+    ...folders.map((label, index) => ({
+      label,
+      onClick: () =>
+        navigate({
+          view: 'folder',
+          collection: trailCollection.name,
+          folder: folders.slice(0, index + 1).join('/'),
+        }),
+    })),
     ...(step
       ? [
           {
-            label: documentTitle(step.from.path, fromValues),
+            label: headerTitle(step.from.path, fromValues),
             onClick: () =>
               navigate({
                 view: 'document',
@@ -334,14 +364,17 @@ function FormHead({
     <ScopedFormHead
       scope={scope}
       base={base}
-      title={documentTitle(openPath ?? '', values)}
+      title={headerTitle(openPath ?? '', values)}
       expandable={expandable}
       openPath={openPath}
+      tool={tool}
+      onToolChange={onToolChange}
     />
   ) : (
     <PanelHeader
+      data-form-part='head'
       trail={base}
-      heading={openPath ? documentTitle(openPath, undefined) : 'Document'}
+      heading={openPath ? headerTitle(openPath, undefined) : 'Document'}
     />
   );
 }
@@ -352,16 +385,21 @@ function ScopedFormHead({
   title,
   expandable,
   openPath,
+  tool,
+  onToolChange,
 }: {
   scope: FormScope;
   base: BreadcrumbStep[];
   title: string;
   expandable: boolean;
   openPath: string | undefined;
+  tool: DocumentTool | null;
+  onToolChange: (tool: DocumentTool | null) => void;
 }) {
   const levels = useLevelTrail(scope);
   const oneView = use(OneViewContext);
-  const trail =
+  const phone = useTier() === 'phone';
+  const levelTrail =
     levels.heading === null
       ? base
       : [
@@ -373,20 +411,41 @@ function ScopedFormHead({
           },
           ...levels.parents,
         ];
+  const level = levels.heading ?? title;
+  const { hideForm } = oneView;
   return (
     <PanelHeader
       data-form-part='head'
-      trail={trail}
-      heading={levels.heading ?? title}
-      maximised={oneView.active}
+      trail={
+        tool
+          ? [...levelTrail, { label: level, onClick: () => onToolChange(null) }]
+          : levelTrail
+      }
+      heading={tool ? DOCUMENT_TOOLS[tool].label : level}
+      toolsLabel='Document tools'
+      tools={Object.entries(DOCUMENT_TOOLS).map(([name, { label, icon }]) => ({
+        label,
+        icon,
+        pressed: tool === name,
+        onPress: () =>
+          onToolChange(tool === name ? null : (name as DocumentTool)),
+      }))}
+      maximised={oneView.maximised}
       onMaximise={
         oneView.canMaximise ? () => oneView.toggleMaximise('form') : undefined
       }
-      maximiseLabels={['Maximise form', 'Restore form']}
       menuLabel='Form actions'
       menu={
-        openPath === undefined ? undefined : (
+        openPath === undefined || phone || oneView.maximised ? undefined : (
           <>
+            {hideForm ? (
+              <>
+                <DropdownMenuItem icon='eye' onClick={hideForm}>
+                  Hide form
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+              </>
+            ) : null}
             <DropdownMenuItem onClick={() => copyFilePath(openPath)}>
               Copy file path
             </DropdownMenuItem>
@@ -436,6 +495,11 @@ function FormColumn({
   }, [seedKey, mountedSeedKey]);
 
   const oneView = use(OneViewContext).active;
+  const [tool, setTool] = useState<DocumentTool | null>(null);
+  useEffect(() => {
+    setTool(null);
+  }, [openPath]);
+  useOnRevealForm(() => setTool(null));
   return (
     <FormColumnFrame hidden={hidden}>
       {collection ? (
@@ -445,6 +509,8 @@ function FormColumn({
           collections={collections}
           step={step}
           navigate={navigate}
+          tool={tool}
+          onToolChange={setTool}
         />
       ) : (
         <PanelHeader heading='Document' />
@@ -456,7 +522,7 @@ function FormColumn({
           </p>
         ) : null}
         {mountedSeedKey === seedKey ? (
-          <DocumentForm key={seedKey} />
+          <DocumentForm key={seedKey} tool={tool} />
         ) : (
           <div className='p-4'>
             <FormColumnSkeleton />
@@ -602,7 +668,12 @@ function MissingPanel({
     <SidebarInset
       className={hideBelowLg ? 'min-w-0 below-desktop:hidden' : 'min-w-0'}
     >
-      <PanelHeader heading={title} closeLabel='Close' onClose={onClose} />
+      <PanelHeader
+        data-missing-panel=''
+        heading={title}
+        closeLabel='Close'
+        onClose={onClose}
+      />
       <div className='min-h-0 flex-1 overflow-y-auto'>
         <Placeholder>{children}</Placeholder>
       </div>
@@ -650,13 +721,16 @@ function AdminShell({
         setStepState(null);
       }
       setView('form');
+      // The page may name the document that is already open: its pane stays as it is.
+      const keepsPane = route.view === 'document' && route.path === target.path;
       navigate({
         view: 'document',
         collection: target.collection,
         path: target.path,
+        ...(keepsPane && route.maximised ? { maximised: true } : {}),
       });
     },
-    [navigate, stepState]
+    [navigate, stepState, route]
   );
 
   const isMediaRoute =
@@ -829,36 +903,63 @@ function AdminShell({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [previewExpanded, setPreviewExpanded]);
 
-  // A tablet enters one view with Maximise; a phone is always in one view. Crossing from a
-  // phone to a tablet keeps one view. Desktop shows the split.
-  const [tabletMaximised, setTabletMaximised] = useState(false);
+  // Maximise gives the form the pane. On a tablet that is one view; a phone is always in one
+  // view. Crossing from a phone to a tablet keeps one view.
+  const [formMaximised, setFormMaximised] = useState(false);
+  const [formHidden, setFormHidden] = useState(false);
   const previousTier = useRef(tier);
   useEffect(() => {
     const before = previousTier.current;
     previousTier.current = tier;
-    if (tier === 'desktop') setTabletMaximised(false);
-    else if (tier === 'tablet' && before === 'phone' && !showOverlay) {
-      setTabletMaximised(true);
+    if (tier === 'desktop' && view === 'preview') setFormMaximised(false);
+    else if (
+      tier === 'tablet' &&
+      before === 'phone' &&
+      !showOverlay &&
+      !formHidden
+    ) {
+      setFormMaximised(true);
     }
   }, [tier]);
   const documentOpen = mainRoute.view === 'document' && previewVisible;
   // The Collections column beside the preview is the split, never one view.
   const oneViewActive =
     documentOpen &&
-    (phone || (tier === 'tablet' && tabletMaximised && !showOverlay));
+    (phone || (tier === 'tablet' && formMaximised && !showOverlay));
+  const hidesForm = formHidden && documentOpen && !phone && !showOverlay;
+  // Opened from the table (`?max`), the form fills the pane before Maximise is pressed.
+  const openedMaximised =
+    mainRoute.view === 'document' && mainRoute.maximised === true;
+  const formFills =
+    documentOpen &&
+    !phone &&
+    !showOverlay &&
+    !hidesForm &&
+    !oneViewActive &&
+    !previewExpanded &&
+    (formMaximised || openedMaximised);
   useEffect(() => {
-    if (!previewVisible || isMediaRoute) setTabletMaximised(false);
+    if (!previewVisible || isMediaRoute) setFormMaximised(false);
   }, [previewVisible, isMediaRoute]);
   const overlayWasShown = useRef(false);
   useEffect(() => {
-    if (showOverlay && !overlayWasShown.current && tier === 'tablet') {
-      setTabletMaximised(false);
+    if (showOverlay && !overlayWasShown.current && !phone) {
+      setFormMaximised(false);
     }
     overlayWasShown.current = showOverlay;
-  }, [showOverlay, tier]);
+  }, [showOverlay, phone]);
   useEffect(() => {
     setView('form');
+    setFormHidden(false);
   }, [openPath]);
+
+  useOnRevealForm(() => {
+    setFormHidden(false);
+    setPreviewExpanded(false, false);
+    // A tablet's maximised preview goes back to the split, not to a maximised form.
+    if (tier === 'tablet' && view === 'preview') setFormMaximised(false);
+    setView('form');
+  });
 
   const documentRoute = (): AdminRoute =>
     mainRoute.view === 'document'
@@ -866,22 +967,34 @@ function AdminShell({
           view: 'document',
           collection: mainRoute.collection,
           path: mainRoute.path,
+          ...(mainRoute.maximised ? { maximised: true } : {}),
         }
       : mainRoute;
   const [formFocusRequest, setFormFocusRequest] = useState(0);
   const [previewAsked, setPreviewAsked] = useState(false);
   const [formMaximiseSerial, setFormMaximiseSerial] = useState(0);
+  const restoreSplit = useCallback(() => {
+    setFormMaximised(false);
+    setFormFocusRequest((n) => n + 1);
+    if (mainRoute.view === 'document' && mainRoute.maximised) {
+      navigate({
+        view: 'document',
+        collection: mainRoute.collection,
+        path: mainRoute.path,
+      });
+    }
+  }, [mainRoute, navigate]);
   const toggleMaximise = useCallback(
     (from: DocumentView) => {
       // Entering from the preview keeps focus on the toolbar's button, as the form header is
       // hidden in the preview view. Restoring puts focus on the form header's button.
-      setPreviewAsked(from === 'preview' && !tabletMaximised);
-      if (tabletMaximised) {
-        setTabletMaximised(false);
-        setFormFocusRequest((n) => n + 1);
+      setPreviewAsked(from === 'preview' && !formMaximised);
+      if (formMaximised) {
+        restoreSplit();
         return;
       }
       if (from === 'preview' && mainRoute.view === 'document') {
+        setFormHidden(false);
         if (mainRoute.navigator) {
           navigate({
             view: 'document',
@@ -891,24 +1004,24 @@ function AdminShell({
         }
       }
       setView(from);
-      setTabletMaximised(true);
+      setFormMaximised(true);
       if (from === 'form') {
         setFormFocusRequest((n) => n + 1);
         setFormMaximiseSerial((n) => n + 1);
       }
     },
-    [tabletMaximised, mainRoute, navigate]
+    [formMaximised, mainRoute, navigate, restoreSplit]
   );
   useEffect(() => {
     if (formFocusRequest === 0) return;
     document
       .querySelector<HTMLElement>(
-        '[data-form-part=head] button[aria-label$=" form"]'
+        '[data-form-part=head] :is(button[aria-label=Maximise], button[aria-label=Restore])'
       )
       ?.focus();
   }, [formFocusRequest]);
   useEffect(() => {
-    if (!(tier === 'tablet' && tabletMaximised)) return;
+    if (phone || !formMaximised) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       if (
@@ -919,17 +1032,31 @@ function AdminShell({
       ) {
         return;
       }
-      setTabletMaximised(false);
-      setFormFocusRequest((n) => n + 1);
+      restoreSplit();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [tier, tabletMaximised]);
+  }, [phone, formMaximised, restoreSplit]);
+  // "Show form" sits in the preview's toolbar, so only a preview with one can hide the form.
+  const canHideForm =
+    documentOpen &&
+    !phone &&
+    !showOverlay &&
+    !formMaximised &&
+    typeof preview === 'string';
   const oneView = {
     active: oneViewActive,
     view,
     setView,
-    canMaximise: tier === 'tablet' && documentOpen,
+    fills: formFills,
+    maximised: formMaximised && !phone,
+    canMaximise: !phone && documentOpen,
+    hideForm: canHideForm
+      ? () => {
+          setFormHidden(true);
+          setFormMaximiseSerial((n) => n + 1);
+        }
+      : undefined,
     toggleMaximise,
   };
 
@@ -1043,10 +1170,7 @@ function AdminShell({
     onPage: mainRoute.view === 'page',
     onOpen: openDocument,
     onNothingToEdit: () => navigate({ view: 'page' }),
-    onActivate: () => {
-      setPreviewExpanded(false, false);
-      setView('form');
-    },
+    onActivate: revealForm,
   };
 
   const maximiseNavigator = () =>
@@ -1062,8 +1186,7 @@ function AdminShell({
 
   const navigatorOwnsScreen = showNavigator && phone && !isStaleCollectionRoute;
   const preview_phonePage = phone && mainRoute.view === 'page';
-  const expandedOnPreview =
-    tier === 'tablet' ? tabletMaximised : previewExpanded;
+  const expandedOnPreview = tier === 'tablet' ? formMaximised : previewExpanded;
 
   return (
     <OneViewContext value={oneView}>
@@ -1199,11 +1322,13 @@ function AdminShell({
             {showsPreviewRoute || previewMounted ? (
               <SidebarInset
                 data-one-view={oneViewActive ? view : undefined}
+                data-form-fills={formFills ? '' : undefined}
                 className={cn(
                   previewVisible ? 'relative min-w-0 flex-row' : 'hidden',
                   (oneViewActive || preview_phonePage) && 'flex-col',
                   oneViewActive &&
                     'data-[one-view=preview]:[&_[data-form-part]]:hidden data-[one-view=form]:[&>[data-preview-slot]]:hidden',
+                  formFills && '[&>[data-preview-slot]]:hidden',
                   previewExpanded && '[&>:not([data-preview-slot])]:hidden'
                 )}
               >
@@ -1216,7 +1341,7 @@ function AdminShell({
                     }
                   >
                     <FormColumn
-                      hidden={showOverlay}
+                      hidden={showOverlay || hidesForm}
                       openPath={openPath}
                       collection={collection}
                       collections={schema.collections}
@@ -1229,7 +1354,7 @@ function AdminShell({
                       suspended={
                         previewExpanded ||
                         (tier === 'tablet' &&
-                          tabletMaximised &&
+                          formMaximised &&
                           view === 'preview')
                       }
                       closeSignal={formMaximiseSerial}
@@ -1255,6 +1380,18 @@ function AdminShell({
                       tier === 'tablet'
                         ? () => toggleMaximise('preview')
                         : setPreviewExpanded
+                    }
+                    toolbarStart={
+                      hidesForm ? (
+                        <Button
+                          variant='ghost'
+                          size='sm'
+                          icon='edit'
+                          onClick={() => setFormHidden(false)}
+                        >
+                          Show form
+                        </Button>
+                      ) : undefined
                     }
                   />
                 ) : mainRoute.view === 'document' ? null : (

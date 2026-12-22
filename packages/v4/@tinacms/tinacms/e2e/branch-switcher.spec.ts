@@ -372,7 +372,10 @@ test.describe('branch switcher pop-up', () => {
       await page.goto(URL);
       const button = page.getByRole('button', { name: /^Branch:/ });
       await button.click();
-      await page.getByRole('button', { name: 'Maximise', exact: true }).click();
+      await page
+        .getByRole('dialog', { name: 'Branches' })
+        .getByRole('button', { name: 'Maximise', exact: true })
+        .click();
       const view = page.locator('[data-slot="branch-maximised"]');
       await expect(view).toBeVisible();
       await expect(page.getByRole('dialog', { name: 'Branches' })).toBeHidden();
@@ -644,7 +647,10 @@ test.describe('branch switcher pop-up', () => {
       await page.setViewportSize(size);
       await page.goto('/branches.html?docs=1&many=30&create=fail#/');
       await page.getByRole('button', { name: /^Branch:/ }).click();
-      await page.getByRole('button', { name: 'Maximise', exact: true }).click();
+      await page
+        .getByRole('dialog', { name: 'Branches' })
+        .getByRole('button', { name: 'Maximise', exact: true })
+        .click();
       const view = page.locator('[data-slot="branch-maximised"]');
       await view.getByRole('button', { name: 'New branch' }).click();
       await view
@@ -1355,7 +1361,10 @@ test.describe('branch switcher pop-up', () => {
         page.locator('[data-slot="error-summary-pane"]').first()
       ).toBeVisible();
       await page.getByRole('button', { name: /^Branch:/ }).click();
-      await page.getByRole('button', { name: 'Maximise', exact: true }).click();
+      await page
+        .getByRole('dialog', { name: 'Branches' })
+        .getByRole('button', { name: 'Maximise', exact: true })
+        .click();
       const view = page.locator('[data-slot="branch-maximised"]');
       await expect(view).toBeVisible();
       const onTop = await page.evaluate(() => {

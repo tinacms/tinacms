@@ -171,15 +171,15 @@ test.describe('AC12 column widths', () => {
     expect(await width(form(page))).toBe(376);
 
     await page.setViewportSize(DESKTOP);
-    await expect.poll(() => width(form(page))).toBe(352);
-    expect(await getStored(page, 'tina-form-column-width')).toBe('352');
+    await expect.poll(() => width(form(page))).toBe(440);
+    expect(await getStored(page, 'tina-form-column-width')).toBe('440');
 
     await handle.focus();
     await page.keyboard.press('ArrowRight');
-    await expect.poll(() => width(form(page))).toBe(368);
+    await expect.poll(() => width(form(page))).toBe(456);
     await page.setViewportSize(TABLET);
     await expect.poll(() => width(form(page))).toBe(376);
-    expect(await getStored(page, 'tina-form-column-width')).toBe('368');
+    expect(await getStored(page, 'tina-form-column-width')).toBe('456');
   });
 });
 
@@ -364,25 +364,23 @@ test.describe('AC14 Media', () => {
 });
 
 test.describe('AC15 AC16 AC43 one view on a tablet', () => {
-  test('AC15: Maximise preview closes an open Collections column and shows the preview with Restore preview', async ({
+  test('AC15: Expand preview closes an open Collections column and shows the preview with Collapse preview', async ({
     page,
   }) => {
     await open(page, WIDE_TABLET);
     await pressRail(page, 'Collections');
     await expect(navigator(page)).toBeVisible();
-    await toolbar(page)
-      .getByRole('button', { name: 'Maximise preview' })
-      .click();
+    await toolbar(page).getByRole('button', { name: 'Expand preview' }).click();
     await expect(navigator(page)).toBeHidden();
     await expect(page).not.toHaveURL(/\?nav/);
     await expect(iframe(page)).toBeVisible();
     await expect(title(page)).toBeHidden();
     await expect(
-      toolbar(page).getByRole('button', { name: 'Restore preview' })
+      toolbar(page).getByRole('button', { name: 'Collapse preview' })
     ).toBeVisible();
   });
 
-  test('AC15 AC16: Maximise form shows the View switch, Restore form and Restore preview each return to the split at the same width with the scroll kept', async ({
+  test('AC15 AC16: Maximise shows the View switch, Restore and Collapse preview each return to the split at the same width with the scroll kept', async ({
     page,
   }) => {
     await open(page, WIDE_TABLET);
@@ -395,20 +393,20 @@ test.describe('AC15 AC16 AC43 one view on a tablet', () => {
     const scrolled = await scroller.evaluate((node) => node.scrollTop);
     expect(scrolled).toBeGreaterThan(0);
 
-    await page.getByRole('button', { name: 'Maximise form' }).click();
+    await page.getByRole('button', { name: 'Maximise', exact: true }).click();
     await expect(viewSwitch(page)).toBeVisible();
     await expect(iframe(page)).toBeHidden();
-    await page.getByRole('button', { name: 'Restore form' }).click();
+    await page.getByRole('button', { name: 'Restore', exact: true }).click();
     await expect(iframe(page)).toBeVisible();
     expect(await width(form(page))).toBe(before);
     expect(await scroller.evaluate((node) => node.scrollTop)).toBe(scrolled);
 
-    await page.getByRole('button', { name: 'Maximise form' }).click();
+    await page.getByRole('button', { name: 'Maximise', exact: true }).click();
     await viewSwitch(page).getByRole('button', { name: 'Preview' }).click();
     await expect(iframe(page)).toBeVisible();
     await expect(title(page)).toBeHidden();
     await toolbar(page)
-      .getByRole('button', { name: 'Restore preview' })
+      .getByRole('button', { name: 'Collapse preview' })
       .click();
     await expect(viewSwitch(page)).toHaveCount(0);
     await expect(title(page)).toBeVisible();
@@ -417,35 +415,30 @@ test.describe('AC15 AC16 AC43 one view on a tablet', () => {
     expect(await scroller.evaluate((node) => node.scrollTop)).toBe(scrolled);
   });
 
-  test('AC15: Escape restores the split and focuses Maximise form', async ({
+  test('AC15: Escape restores the split and focuses Maximise', async ({
     page,
   }) => {
     await open(page, WIDE_TABLET);
-    await toolbar(page)
-      .getByRole('button', { name: 'Maximise preview' })
-      .click();
+    await toolbar(page).getByRole('button', { name: 'Expand preview' }).click();
     await expect(title(page)).toBeHidden();
     await page.keyboard.press('Escape');
     await expect(title(page)).toBeVisible();
     await expect(
-      page.getByRole('button', { name: 'Maximise form' })
+      page.getByRole('button', { name: 'Maximise', exact: true })
     ).toBeFocused();
   });
 
-  test('AC15 AC43: no form Maximise at desktop or phone, and desktop keeps Expand preview and Collapse preview', async ({
+  test('AC15 AC43: no Maximise on a phone, and desktop keeps Expand preview and Collapse preview', async ({
     page,
   }) => {
     await open(page, DESKTOP);
-    await expect(page.getByRole('button', { name: /^Maximise/ })).toHaveCount(
-      0
-    );
     await toolbar(page).getByRole('button', { name: 'Expand preview' }).click();
     await expect(
       toolbar(page).getByRole('button', { name: 'Collapse preview' })
     ).toBeVisible();
     await expect(
       toolbar(page).getByRole('button', {
-        name: /^(Expand|Collapse|Maximise|Restore) preview$/,
+        name: /^(Expand|Collapse) preview$/,
       })
     ).toHaveCount(1);
     await page.setViewportSize(PHONE);
@@ -455,16 +448,15 @@ test.describe('AC15 AC16 AC43 one view on a tablet', () => {
     await expect(page.getByRole('button', { name: /^Restore/ })).toHaveCount(0);
   });
 
-  test('AC43: at tablet the toolbar button is Maximise preview and then Restore preview, at desktop Expand preview', async ({
+  test('AC43: the toolbar button is Expand preview and then Collapse preview at tablet, and Expand preview at desktop', async ({
     page,
   }) => {
     await open(page, WIDE_TABLET);
     const button = (name: string) =>
       toolbar(page).getByRole('button', { name });
-    await expect(button('Maximise preview')).toBeVisible();
-    await expect(button('Expand preview')).toHaveCount(0);
-    await button('Maximise preview').click();
-    await expect(button('Restore preview')).toBeVisible();
+    await expect(button('Expand preview')).toBeVisible();
+    await button('Expand preview').click();
+    await expect(button('Collapse preview')).toBeVisible();
     await page.setViewportSize(DESKTOP);
     await expect(button('Expand preview')).toBeVisible();
   });
