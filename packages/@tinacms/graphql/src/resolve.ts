@@ -281,12 +281,18 @@ export const resolve = async ({
                */
               case 'multiCollectionDocumentList':
                 const listValue = source[info.fieldName];
-                if (Array.isArray(listValue)) {
+                if (Array.isArray(listValue) || listValue == null) {
+                  const items = Array.isArray(listValue) ? listValue : [];
                   return {
-                    totalCount: listValue.length,
-                    edges: listValue.map((document) => {
-                      return { node: document };
-                    }),
+                    totalCount: items.length,
+                    edges: items.map((document) => ({
+                      // Resolve only selected nodes, including for prebuilt v3
+                      // schemas with no lookup entry for the edge union.
+                      get node() {
+                        if (typeof document !== 'string') return document;
+                        return document ? resolver.getDocument(document) : null;
+                      },
+                    })),
                   };
                 }
                 if (

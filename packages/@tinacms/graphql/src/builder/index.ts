@@ -694,8 +694,8 @@ export class Builder {
           });
         });
 
-        return astBuilder.FieldWithSelectionSetDefinition({
-          name: field.name,
+        const selection = astBuilder.FieldWithSelectionSetDefinition({
+          name: field.list ? 'node' : field.name,
           selections: [
             ...selections,
             // This is ... on Document { id }
@@ -725,6 +725,16 @@ export class Builder {
                 ],
               },
             },
+          ],
+        });
+        if (!field.list) return selection;
+        return astBuilder.FieldWithSelectionSetDefinition({
+          name: field.name,
+          selections: [
+            astBuilder.FieldWithSelectionSetDefinition({
+              name: 'edges',
+              selections: [selection],
+            }),
           ],
         });
     }
