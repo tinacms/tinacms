@@ -834,6 +834,92 @@
             "type": "string"
           }
         ]
+      },
+      {
+        "name": "display",
+        "label": "Display options",
+        "path": "content/display",
+        "description": "The display option on blocks, lists and deep objects.",
+        "format": "mdx",
+        "fields": [
+          {
+            "name": "title",
+            "label": "Title",
+            "type": "string"
+          },
+          {
+            "name": "blocks",
+            "label": "Collapsible blocks",
+            "display": "collapsible",
+            "templates": [
+              {
+                "name": "features",
+                "label": "Features",
+                "fields": [
+                  {
+                    "name": "heading",
+                    "label": "Heading",
+                    "type": "string"
+                  },
+                  {
+                    "name": "features",
+                    "label": "Feature list",
+                    "display": "collapsible",
+                    "fields": [
+                      {
+                        "name": "name",
+                        "label": "Name",
+                        "type": "string"
+                      }
+                    ],
+                    "type": "array"
+                  }
+                ]
+              }
+            ],
+            "type": "array"
+          },
+          {
+            "name": "links",
+            "label": "Links that drill in",
+            "display": "drillIn",
+            "fields": [
+              {
+                "name": "label",
+                "label": "Label",
+                "type": "string"
+              }
+            ],
+            "type": "array"
+          },
+          {
+            "name": "seo",
+            "label": "SEO",
+            "fields": [
+              {
+                "name": "social",
+                "label": "Social",
+                "fields": [
+                  {
+                    "name": "card",
+                    "label": "Deep collapsible card",
+                    "display": "collapsible",
+                    "fields": [
+                      {
+                        "name": "handle",
+                        "label": "Handle",
+                        "type": "string"
+                      }
+                    ],
+                    "type": "object"
+                  }
+                ],
+                "type": "object"
+              }
+            ],
+            "type": "object"
+          }
+        ]
       }
     ],
     "version": {
