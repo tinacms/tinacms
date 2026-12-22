@@ -45,7 +45,8 @@ export const createDBServer = (port: number): Promise<Server> => {
         );
       }
     });
-    dbServer.listen(port, 'localhost', () => resolve(dbServer));
+    // In containers `localhost` can be ::1 here but only 127.0.0.1 for connect() (#7602).
+    dbServer.listen(port, '127.0.0.1', () => resolve(dbServer));
   });
 };
 
