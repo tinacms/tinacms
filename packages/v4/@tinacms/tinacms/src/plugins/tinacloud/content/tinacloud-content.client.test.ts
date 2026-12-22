@@ -96,6 +96,16 @@ describe('TinaCloud content slice', () => {
       t.string({ name: 'title', label: 'Title' }),
       t.richText({ name: 'body', label: 'Body', templates: [callout] }),
       t.array({ name: 'blocks', label: 'Blocks', templates: [callout] }),
+      t.array({
+        name: 'notes',
+        label: 'Notes',
+        of: { type: 'rich-text', name: 'note', label: 'Note' },
+      }),
+      t.array({
+        name: 'tags',
+        label: 'Tags',
+        of: t.string({ name: 'tag', label: 'Tag' }),
+      }),
     ];
     const stored = {
       title: 'Hello',
@@ -104,6 +114,8 @@ describe('TinaCloud content slice', () => {
         { _template: 'Callout', tone: 'info', text: 'One *two*\n' },
         { _template: 'Callout', tone: 'warn', text: '* three\n' },
       ],
+      notes: ['First **note**\n', null, 'Last\n'],
+      tags: ['a', null, 'b'],
     };
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       if (url.startsWith(TINACLOUD_IDENTITY_URL)) {
@@ -478,6 +490,10 @@ describe('TinaCloud content slice', () => {
           message: 'Title is taken.',
           extensions: { code: 'VALIDATION', field: 'title' },
         },
+        {
+          message: 'Text is required.',
+          extensions: { code: 'VALIDATION', field: 'blocks.1.text' },
+        },
       ],
     });
     const failure = await content()
@@ -485,7 +501,10 @@ describe('TinaCloud content slice', () => {
       .catch((cause: unknown) => cause);
     expect(failure).toMatchObject({
       code: 'validation',
-      fieldErrors: { title: ['Title is taken.'] },
+      fieldErrors: {
+        title: ['Title is taken.'],
+        'blocks.1.text': ['Text is required.'],
+      },
     });
   });
 });
