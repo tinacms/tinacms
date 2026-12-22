@@ -5,6 +5,7 @@ import { resolveFieldPlugins } from '../../../core/field/registry';
 import { digestDocument, ingestDocument } from '../../../core/form/ingest';
 import { t } from '../../../index';
 import arrayFieldPlugin from '../../fields/array/array-field.plugin';
+import referenceFieldPlugin from '../../fields/reference/reference-field.plugin';
 import richTextFieldPlugin from '../../fields/rich-text/rich-text-field.plugin';
 import stringFieldPlugin from '../../fields/string/string-field.plugin';
 import { TINACLOUD_IDENTITY_URL } from '../client';
@@ -106,6 +107,11 @@ describe('TinaCloud content slice', () => {
         label: 'Tags',
         of: t.string({ name: 'tag', label: 'Tag' }),
       }),
+      t.array({
+        name: 'writers',
+        label: 'Writers',
+        of: t.reference({ name: 'writer', collections: ['author'] }),
+      }),
     ];
     const stored = {
       title: 'Hello',
@@ -116,6 +122,7 @@ describe('TinaCloud content slice', () => {
       ],
       notes: ['First **note**\n', null, 'Last\n'],
       tags: ['a', null, 'b'],
+      writers: ['content/authors/ada.md', 'content/authors/bob.md'],
     };
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       if (url.startsWith(TINACLOUD_IDENTITY_URL)) {
@@ -138,6 +145,7 @@ describe('TinaCloud content slice', () => {
       registry: await resolveFieldPlugins([
         stringFieldPlugin,
         arrayFieldPlugin,
+        referenceFieldPlugin,
         richTextFieldPlugin,
       ]),
       documentPath: path,
