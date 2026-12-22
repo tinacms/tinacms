@@ -293,3 +293,20 @@ describe('moveForm without drafts', () => {
     expect(store.getState().failures[b]).toBeUndefined();
   });
 });
+
+describe('renaming a held form with working storage', () => {
+  it('stores new edits again and drops the old warning', () => {
+    writeDraft(b, copy('target'));
+    open(a);
+    type(a, 'typed');
+    const restore = fail('setItem', under(b));
+    move(a, b);
+    restore();
+    move(b, a);
+    type(a, 'after');
+    expect(store.getState().held[a]).toBeUndefined();
+    expect(store.getState().failures[a]).toBeUndefined();
+    expect(stored(a).live).toBe('after');
+    expect(offered(a)).toContain('target');
+  });
+});

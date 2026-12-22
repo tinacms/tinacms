@@ -499,6 +499,20 @@ const moveRenamedDrafts = (
     : 'ok';
 };
 
+// A good move shows storage takes writes again, so a held copy can wait now and
+// the form owns the live slot. Returns true while the copy still cannot move.
+const stillHeld = (
+  formId: FormId,
+  userId: DraftUserScope,
+  branch: string | undefined
+): boolean => {
+  const live = readDraft(formId, userId, branch);
+  return (
+    live !== undefined &&
+    setDraftAside(formId, live, userId, branch) === 'failed'
+  );
+};
+
 export const fieldDirty = (
   scope: OpenForm | undefined,
   address: FieldAddress
@@ -1187,8 +1201,6 @@ export const useFormStore = create<FormStore>()(
           const waitedAtTarget = readWaitingDrafts(to, userId, branch).length;
           const result = moveRenamedDrafts(from, to, userId, branch, inMemory);
           const failed = result === 'failed';
-          const joined =
-            readWaitingDrafts(to, userId, branch).length > waitedAtTarget;
           // A dirty form already at the new path must not overwrite a moved copy.
           const overTarget =
             !inMemory &&
@@ -1201,12 +1213,16 @@ export const useFormStore = create<FormStore>()(
               ? {
                   held: failed
                     ? readDraft(to, userId, branch) !== undefined
-                    : overTarget || before.held[from] === true,
+                    : overTarget ||
+                      (before.held[from] === true &&
+                        stillHeld(to, userId, branch)),
                 }
               : undefined;
           const copies = settled
             ? waitingOf(to, userId, branch, settled.held)
             : [];
+          const joined =
+            readWaitingDrafts(to, userId, branch).length > waitedAtTarget;
           apply((state) => {
             const rekey = <T>(record: Partial<Record<FormId, T>>) => {
               const { [from]: moved, ...rest } = record;
