@@ -271,7 +271,7 @@ describe('markdown adapter — documents with and without frontmatter', () => {
   });
 });
 
-describe.each(['md', 'mdx'])(
+describe.each(['md', 'mdx'] as const)(
   'markdown adapter — a %s body that starts with ---',
   (format) => {
     const adapter = formatAdapterFor(format);
