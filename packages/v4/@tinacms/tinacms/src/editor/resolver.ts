@@ -2,14 +2,14 @@ import type { Resolver } from 'react-hook-form';
 import type { ValidatorRegistry } from '../core/field/contract';
 import type { FieldRegistry } from '../core/field/registry';
 import { documentValuesOf } from '../core/form/document-values';
-import type { CollectionSchema, TinaDocument } from '../core/schema/types';
+import type { DocumentShape, TinaDocument } from '../core/schema/types';
 import { validateFieldTree } from '../core/validation';
 import type { FormId } from '../form/form-store';
 import { nestFieldErrors } from './field-errors';
 import { heldServerErrors } from './server-errors';
 
 export const validateDocument = (
-  collection: CollectionSchema,
+  collection: DocumentShape,
   registry: FieldRegistry,
   validators: ValidatorRegistry,
   raw: TinaDocument
@@ -35,7 +35,7 @@ export const validateDocument = (
 
 export const buildFormResolver =
   (
-    collection: CollectionSchema,
+    collection: DocumentShape,
     registry: FieldRegistry,
     validators: ValidatorRegistry = new Map(),
     formId?: FormId

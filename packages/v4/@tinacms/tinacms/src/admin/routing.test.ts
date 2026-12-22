@@ -28,11 +28,29 @@ describe('admin routing', () => {
       path: 'content/posts/hello.mdx',
       navigator: true,
     },
+    {
+      view: 'document',
+      collection: 'post',
+      path: 'content/posts/hello.mdx',
+      maximised: true,
+    },
     { view: 'screen', screen: 'media', segments: [] },
     { view: 'screen', screen: 'media', segments: ['photos', '2026'] },
   ];
 
   it.each(routes)('round-trips $view', (route) => {
+    expect(parseAdminRoute(formatAdminRoute(route))).toEqual(route);
+  });
+
+  it('keeps both document flags together', () => {
+    const route: AdminRoute = {
+      view: 'document',
+      collection: 'post',
+      path: 'a.mdx',
+      navigator: true,
+      maximised: true,
+    };
+    expect(formatAdminRoute(route)).toBe('#/collections/post/a.mdx?nav&max');
     expect(parseAdminRoute(formatAdminRoute(route))).toEqual(route);
   });
 
