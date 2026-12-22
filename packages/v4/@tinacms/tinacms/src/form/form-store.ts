@@ -153,7 +153,7 @@ export interface FormStore {
   failures: Partial<Record<FormId, number>>;
   /** Counts failed swaps per form. A swap that does nothing must say so every time. */
   swapFailures: Partial<Record<FormId, number>>;
-  /** Marks a rename that could not store its copies. Never repeats, so each one warns again. */
+  /** Marks a rename whose stored copies could not be moved or set aside. Never repeats, so each one warns again. */
   moveFailures: Partial<Record<FormId, number>>;
   /** Forms whose Resume prompt is hidden after a failed Resume. Leaving the document keeps it down until reload (ADR-026 §2). */
   hidden: Partial<Record<FormId, true>>;

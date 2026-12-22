@@ -1607,6 +1607,32 @@ describe('TinaAdmin draft recovery contract', () => {
     await waitFor(() => expect(screen.queryByText(warning)).toBeNull());
   });
 
+  it('closes a deleted document’s warning once a new copy is stored under its name', async () => {
+    const warning = 'Edits can’t be stored in this browser';
+    const real = localStorage.setItem.bind(localStorage);
+    const spy = vi
+      .spyOn(localStorage, 'setItem')
+      .mockImplementation((key, value) => {
+        if (key.includes('second')) throw new DOMException('full');
+        real(key, value);
+      });
+    onTestFinished(() => spy.mockRestore());
+    onTestFinished(() => warnedStorage.clear());
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    store(hello, { title: 'Mine' }, { title: 'Hello' });
+    useFormStore.getState().moveForm(hello, second);
+    await openDoc(/second\.mdx/);
+    await waitFor(() => expect(screen.getByText(warning)).toBeVisible());
+    spy.mockRestore();
+    goTo('#/collections/post');
+    act(() => useFormStore.getState().discardStoredDraft(second));
+    expect(screen.getByText(warning)).toBeVisible();
+    act(() => {
+      useFormStore.getState().storeNewDocumentDraft(second, { title: 'Copy' });
+    });
+    await waitFor(() => expect(screen.queryByText(warning)).toBeNull());
+  });
+
   it('warns again at a path whose warning closed when it was renamed away', async () => {
     const warning = 'Edits can’t be stored in this browser';
     const user = userEvent.setup();

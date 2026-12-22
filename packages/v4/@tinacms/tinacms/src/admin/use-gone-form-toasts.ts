@@ -9,19 +9,20 @@ export const storageWarningId = (path: string) => `storage-warning:${path}`;
 export const warnedStorage = new Map<string, number | undefined>();
 
 /**
- * Closes the toasts about a path whose form left it, by a rename or a discard:
- * the notice that offers to open it, and its storage warning. A branch or user
- * switch drops forms too, and leaves the toasts alone.
+ * Closes a path's toasts once nothing there needs them. These are the notice
+ * that offers to open its form, and its storage warning. A rename or a discard
+ * takes the form away. A branch or user switch leaves the toasts alone.
  */
 export function useGoneFormToasts() {
   useEffect(
     () =>
       useFormStore.subscribe((next, prev) => {
         if (next.branch !== prev.branch || next.userId !== prev.userId) return;
-        for (const path of openFormIds(prev.forms)) {
+        for (const path of openFormIds({ ...prev.forms, ...prev.failures })) {
           if (next.forms[path]) continue;
-          toast.dismiss(keptNoticeId(path));
+          if (prev.forms[path]) toast.dismiss(keptNoticeId(path));
           // A discard keeps the failure count, as storage may still be full.
+          // Storing a new copy there clears it later, with no form to leave.
           if (next.failures[path]) continue;
           toast.dismiss(storageWarningId(path));
           warnedStorage.delete(path);
