@@ -108,6 +108,8 @@ describe('tinaCloud() content/update on the site server', () => {
       title: 'hi',
       body: 'Intro **bold**\n\n<Callout tone="info" />\n',
       blocks: [{ _template: 'Callout', text: 'One *two*\n' }],
+      notes: ['First **note**\n', null, 'Last\n'],
+      tags: ['a', null, 'b'],
     };
     const response = await handler(saveRequest(value, 'feat/x'));
 
@@ -133,6 +135,10 @@ describe('tinaCloud() content/update on the site server', () => {
             message: 'Title is taken.',
             extensions: { code: 'VALIDATION', field: 'title' },
           },
+          {
+            message: 'Text is required.',
+            extensions: { code: 'VALIDATION', field: 'blocks.1.text' },
+          },
         ],
       })
     );
@@ -142,7 +148,10 @@ describe('tinaCloud() content/update on the site server', () => {
       error: {
         code: 'validation',
         message: 'Some fields are not valid. Fix them and try again.',
-        fieldErrors: { title: ['Title is taken.'] },
+        fieldErrors: {
+          title: ['Title is taken.'],
+          'blocks.1.text': ['Text is required.'],
+        },
       },
     });
   });
