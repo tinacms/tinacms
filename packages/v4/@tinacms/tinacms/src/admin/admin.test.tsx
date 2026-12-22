@@ -1662,6 +1662,39 @@ describe('TinaAdmin draft recovery contract', () => {
     await waitFor(() => expect(screen.getByText(warning)).toBeVisible());
   });
 
+  it('warns at a deleted document’s path when the document renamed onto it cannot be stored either', async () => {
+    const warning = 'Edits can’t be stored in this browser';
+    const real = localStorage.setItem.bind(localStorage);
+    const refuse = (part: string) =>
+      vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+        if (key.includes(part)) throw new DOMException('full');
+        real(key, value);
+      });
+    let spy = refuse('second');
+    onTestFinished(() => spy.mockRestore());
+    onTestFinished(() => warnedStorage.clear());
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    store(hello, { title: 'Mine' }, { title: 'Hello' });
+    useFormStore.getState().moveForm(hello, second);
+    await openDoc(/second\.mdx/);
+    await waitFor(() => expect(screen.getByText(warning)).toBeVisible());
+    spy.mockRestore();
+    goTo('#/collections/post');
+    act(() => useFormStore.getState().discardStoredDraft(second));
+    localStorage.clear();
+    spy = refuse('');
+    goTo(`#/collections/post/${encodeURIComponent(hello)}`);
+    await userEvent.type(await screen.findByLabelText(/^Title\b/), '!');
+    act(() => {
+      toast.dismiss();
+    });
+    await waitFor(() => expect(screen.queryByText(warning)).toBeNull());
+    goTo('#/collections/post');
+    act(() => useFormStore.getState().moveForm(hello, second));
+    goTo(`#/collections/post/${encodeURIComponent(second)}`);
+    await waitFor(() => expect(screen.getByText(warning)).toBeVisible());
+  });
+
   it('warns again at a path whose warning closed when it was renamed away', async () => {
     const warning = 'Edits can’t be stored in this browser';
     const user = userEvent.setup();

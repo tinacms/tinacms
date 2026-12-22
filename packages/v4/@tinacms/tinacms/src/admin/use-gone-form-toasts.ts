@@ -22,7 +22,11 @@ export function useGoneFormToasts() {
           const left = prev.forms[path] && !next.forms[path];
           if (left) toast.dismiss(keptNoticeId(path));
           // A discard keeps the failure count, as storage may still be full.
-          if (next.failures[path]) continue;
+          if (next.failures[path]) {
+            // A count that starts over belongs to a document that has not warned.
+            if (!prev.failures[path]) warnedStorage.delete(path);
+            continue;
+          }
           // A count can clear later, when a copy is stored or moved there.
           if (!left && !prev.failures[path]) continue;
           toast.dismiss(storageWarningId(path));
