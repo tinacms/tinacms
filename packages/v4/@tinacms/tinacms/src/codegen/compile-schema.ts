@@ -22,7 +22,11 @@ import {
 } from '../core/validator/registry';
 import { RICH_TEXT_FIELD_TYPE } from '../plugins/fields/rich-text/rich-text-field.type';
 import { STRING_FIELD_TYPE } from '../plugins/fields/string/string-field.schema';
-import { ARRAY_FIELD_TYPE } from '../plugins/fields/array/array-field.schema';
+import {
+  ARRAY_FIELD_TYPE,
+  isListDisplay,
+  LIST_DISPLAYS,
+} from '../plugins/fields/array/array-field.schema';
 import {
   isObjectDisplay,
   OBJECT_DISPLAYS,
@@ -284,6 +288,13 @@ const assertTemplatesArrayOptions = (collections: CollectionSchema[]): void => {
     for (const node of nodesIn(collection.fields)) {
       if (!isArrayNode(node)) continue;
       const where = `The array "${String(node.name)}" in collection "${collection.name}"`;
+      if ('display' in node && node.display !== undefined) {
+        invariant(
+          !('of' in node) && isListDisplay(node.display),
+          'schema-array-display-invalid',
+          `${where} sets "display" to ${JSON.stringify(node.display)}. "display" takes ${LIST_DISPLAYS.map((display) => `"${display}"`).join(' or ')} and only applies to an array with "fields" or "templates".`
+        );
+      }
       if (Array.isArray(node.templates)) {
         invariant(
           !('defaultItem' in node),
