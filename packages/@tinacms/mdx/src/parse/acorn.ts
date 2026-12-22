@@ -106,12 +106,7 @@ const extractAttribute = (
     case 'object':
       return extractObject(extractExpression(attribute), field, imageCallback);
     case 'rich-text':
-      const JSXString = extractRaw(attribute, node);
-      if (JSXString) {
-        return parseMDX(JSXString, field, imageCallback);
-      } else {
-        return {};
-      }
+      return parseMDX(extractRaw(attribute, node), field, imageCallback);
     default:
       throw new Error(`Extract attribute: Unhandled field type ${field.type}`);
   }

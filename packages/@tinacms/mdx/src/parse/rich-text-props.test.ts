@@ -79,3 +79,19 @@ it.each(['first\n\nsecond', '* one\n* two'])(
     expect(parseMDX(written, field, passthrough)).toEqual(doc);
   }
 );
+
+it('keeps an emptied rich-text prop through repeated saves', () => {
+  const once = serializeMDX(
+    parseMDX('<Holder content={<></>} />\n', field, (url) => url),
+    field,
+    (url) => url
+  );
+  expect(once).toBe('<Holder\n  content={<>\n\n  </>}\n/>\n');
+  expect(
+    serializeMDX(
+      parseMDX(once, field, (url) => url),
+      field,
+      (url) => url
+    )
+  ).toBe(once);
+});
