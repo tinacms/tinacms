@@ -43,8 +43,9 @@ export async function checkCarriedBase(
     return true;
   }
   const shape = documentShapeOf(collection, entry.document[TEMPLATE_KEY]);
-  // A template the schema does not have cannot be compared, so it counts as different.
-  if (!shape) throw new ContentError('conflict');
+  // A template the schema does not have cannot be compared. It is not a conflict:
+  // that sets the edits aside, and no form opens here to offer them back.
+  if (!shape) throw new ContentError('backend-failure');
   const theirs = ingestShape(entry.document, shape, {
     documentPath: path,
     registry: runtime.registry,
