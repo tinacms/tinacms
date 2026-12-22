@@ -6936,12 +6936,10 @@ describe('edits typed while the branch changes', () => {
       open(OTHER);
       await user.type(await screen.findByLabelText(/^Title\b/), ' typed');
       act(() =>
-        useFormStore
-          .getState()
-          .setSavePhase(toFormId(OTHER), {
-            phase: 'failed',
-            message: 'refused',
-          })
+        useFormStore.getState().setSavePhase(toFormId(OTHER), {
+          phase: 'failed',
+          message: 'refused',
+        })
       );
       updateError = undefined;
       await act(async () => release());
@@ -7259,10 +7257,10 @@ describe('edits typed while the branch changes', () => {
       store.setFieldValue(id, toFieldAddress('title'), 'Hi');
       store.setBranch('other');
     });
-    expect(screen.getByText(warning)).toBeVisible();
     expect(
       await screen.findByText('Still unsaved on docs/hello-edits.')
     ).toBeVisible();
+    expect(screen.getByText(warning)).toBeVisible();
     act(() => useFormStore.getState().setBranch(undefined));
     await waitFor(() => expect(screen.queryByText(warning)).toBeNull());
   });
