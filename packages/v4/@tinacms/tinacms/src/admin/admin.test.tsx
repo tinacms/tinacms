@@ -1583,6 +1583,29 @@ describe('TinaAdmin draft recovery contract', () => {
     await waitFor(() => expect(screen.getByText(warning)).toBeVisible());
   });
 
+  it('closes the warning of the old path once the document is renamed back', async () => {
+    const warning = 'Edits can’t be stored in this browser';
+    const real = localStorage.setItem.bind(localStorage);
+    const spy = vi
+      .spyOn(localStorage, 'setItem')
+      .mockImplementation((key, value) => {
+        if (key.includes('second')) throw new DOMException('full');
+        real(key, value);
+      });
+    onTestFinished(() => spy.mockRestore());
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await openDoc(/hello\.mdx/);
+    await screen.findByLabelText(/^Title\b/);
+    store(hello, { title: 'Mine' }, { title: 'Hello' });
+    act(() => useFormStore.getState().moveForm(hello, second));
+    goTo(`#/collections/post/${encodeURIComponent(second)}`);
+    await waitFor(() => expect(screen.getByText(warning)).toBeVisible());
+    spy.mockRestore();
+    act(() => useFormStore.getState().moveForm(second, hello));
+    goTo(`#/collections/post/${encodeURIComponent(hello)}`);
+    await waitFor(() => expect(screen.queryByText(warning)).toBeNull());
+  });
+
   it('warns when a document whose stored edits did not move is opened later', async () => {
     const real = localStorage.setItem.bind(localStorage);
     const spy = vi
@@ -1712,6 +1735,18 @@ describe('TinaAdmin leaving a document with unsaved edits', () => {
     renderAdmin();
     await user.type(await screen.findByLabelText(/^Title\b/), '!');
   };
+
+  it('closes the kept notice once the document is renamed', async () => {
+    const user = userEvent.setup();
+    await editHello(user);
+    await user.click(screen.getByRole('button', { name: 'Home' }));
+    const notice = 'Edits to “Hello!” are kept in this browser';
+    expect(await screen.findByText(notice)).toBeVisible();
+    const from = toFormId('content/posts/hello.mdx');
+    const to = toFormId('content/posts/second.mdx');
+    act(() => useFormStore.getState().moveForm(from, to));
+    await waitFor(() => expect(screen.queryByText(notice)).toBeNull());
+  });
 
   it('leaves at once, then says the edits are kept in this browser and offers Open', async () => {
     const user = userEvent.setup();

@@ -310,3 +310,67 @@ describe('renaming a held form with working storage', () => {
     expect(offered(a)).toContain('target');
   });
 });
+
+describe('a lowered Resume prompt across a rename', () => {
+  const lowered = (id: FormId) => store.getState().promptDown[id];
+
+  it('comes back over a dirty form of an unopened document', () => {
+    writeDraft(a, copy('moved'));
+    open(b);
+    type(b, 'typed');
+    localStorage.removeItem(draftKey(b));
+    store.setState({ promptDown: { [b]: true } });
+    move(a, b);
+    expect(offered(b)).toEqual(['moved']);
+  });
+
+  it('stays down when nothing new joins', () => {
+    writeWaitingDrafts(a, [copy('older')]);
+    store.setState({ promptDown: { [a]: true } });
+    move(a, b);
+    expect(lowered(b)).toBe(true);
+    expect(lowered(a)).toBeUndefined();
+  });
+
+  it('comes back when a copy joins at the new path', () => {
+    writeDraft(a, copy('moved'));
+    writeDraft(b, copy('target'));
+    store.setState({ promptDown: { [a]: true, [b]: true } });
+    move(a, b);
+    expect(lowered(b)).toBeUndefined();
+  });
+
+  it('does not follow copies that stayed at the old path', () => {
+    writeWaitingDrafts(a, [copy('older')]);
+    store.setState({ promptDown: { [a]: true } });
+    fail('setItem', under(b));
+    move(a, b);
+    expect(lowered(b)).toBeUndefined();
+  });
+});
+
+describe('storing a copy at a path that failed a rename', () => {
+  const marks = () => {
+    const { failures, unstored, moveFailures } = store.getState();
+    return [failures[b], unstored[b], moveFailures[b]];
+  };
+  const failRename = () => {
+    writeDraft(a, copy('stuck'));
+    const restore = fail('setItem', under(b));
+    move(a, b);
+    restore();
+  };
+
+  it('drops the old failure marks', () => {
+    failRename();
+    store.getState().storeNewDocumentDraft(b, { title: 'Copy' });
+    expect(marks()).toEqual([undefined, undefined, undefined]);
+  });
+
+  it('keeps them when the copy is not stored', () => {
+    failRename();
+    fail('setItem', under(b));
+    store.getState().storeNewDocumentDraft(b, { title: 'Copy' });
+    expect(marks()).not.toContain(undefined);
+  });
+});

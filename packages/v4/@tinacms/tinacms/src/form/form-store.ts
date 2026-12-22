@@ -153,7 +153,7 @@ export interface FormStore {
   failures: Partial<Record<FormId, number>>;
   /** Counts failed swaps per form. A swap that does nothing must say so every time. */
   swapFailures: Partial<Record<FormId, number>>;
-  /** Marks a rename that left copies behind. Never repeats, so each one warns again. */
+  /** Marks a rename that could not store its copies. Never repeats, so each one warns again. */
   moveFailures: Partial<Record<FormId, number>>;
   /** Forms whose Resume prompt is hidden after a failed Resume. Leaving the document keeps it down until reload (ADR-026 §2). */
   hidden: Partial<Record<FormId, true>>;
@@ -1199,6 +1199,7 @@ export const useFormStore = create<FormStore>()(
           const inMemory = before.forms[from] !== undefined;
           const movesLive = readDraft(from, userId, branch) !== undefined;
           const waitedAtTarget = readWaitingDrafts(to, userId, branch).length;
+          const waitedAtSource = readWaitingDrafts(from, userId, branch).length;
           const result = moveRenamedDrafts(from, to, userId, branch, inMemory);
           const failed = result === 'failed';
           // A dirty form already at the new path must not overwrite a moved copy.
@@ -1221,8 +1222,10 @@ export const useFormStore = create<FormStore>()(
           const copies = settled
             ? waitingOf(to, userId, branch, settled.held)
             : [];
-          const joined =
-            readWaitingDrafts(to, userId, branch).length > waitedAtTarget;
+          const waitsNow = readWaitingDrafts(to, userId, branch).length;
+          const joined = waitsNow > waitedAtTarget;
+          // The copies that came along with the form are not new to its editor.
+          const newToForm = failed || overTarget || waitsNow > waitedAtSource;
           apply((state) => {
             const rekey = <T>(record: Partial<Record<FormId, T>>) => {
               const { [from]: moved, ...rest } = record;
@@ -1269,7 +1272,10 @@ export const useFormStore = create<FormStore>()(
               hidden: joined
                 ? withoutKey(rekey(state.hidden), to)
                 : rekey(state.hidden),
-              promptDown: withoutKey(state.promptDown, to),
+              // A prompt the editor lowered stays down unless the form meets a new copy.
+              promptDown: newToForm
+                ? withoutKey(carried(state.promptDown), to)
+                : rekey(state.promptDown),
               collections: rekey(state.collections),
               revealOnOpen: rekey(state.revealOnOpen),
               savePending: rekey(state.savePending),
@@ -1313,10 +1319,17 @@ export const useFormStore = create<FormStore>()(
             userId,
             branch
           );
-          apply(
-            (state) => ({ draftsVersion: state.draftsVersion + 1 }),
-            DEVTOOLS_ACTION.storeNewDocumentDraft
-          );
+          apply((state) => {
+            const draftsVersion = state.draftsVersion + 1;
+            if (result !== 'ok') return { draftsVersion };
+            // A failure left on this path says nothing about the copy just stored.
+            return {
+              draftsVersion,
+              unstored: withoutKey(state.unstored, formId),
+              failures: withoutKey(state.failures, formId),
+              moveFailures: withoutKey(state.moveFailures, formId),
+            };
+          }, DEVTOOLS_ACTION.storeNewDocumentDraft);
           return result;
         },
 

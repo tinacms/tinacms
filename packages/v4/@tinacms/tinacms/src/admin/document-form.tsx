@@ -102,6 +102,7 @@ import { leftoverText } from './leftover-text';
 import { Segmented } from '@tinacms/ui/components/segmented';
 import { useTier } from '@tinacms/ui/hooks/use-tier';
 import { OneViewContext } from './one-view';
+import { storageWarningId } from './use-gone-form-toasts';
 
 const toastOwners = new Map<string, number>();
 const liveRetries = new Map<
@@ -1115,7 +1116,7 @@ function StorageWarning({ scope }: { scope: FormScope }) {
     if (warnedStorage.has(scope.path) && !swapped && !moved) return;
     warnedStorage.set(scope.path, moveFailures ?? warnedAt);
     toast({
-      id: `storage-warning:${scope.path}`,
+      id: storageWarningId(scope.path),
       tone: 'warning',
       title: 'Edits can’t be stored in this browser',
       text: 'The browser’s storage is full or blocked. Free space, then reload.',
