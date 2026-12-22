@@ -123,6 +123,11 @@ type OpenForm =
       readonly equal: FieldEquality;
       /** The document has no file yet: its baseline is empty and Save creates it. */
       readonly isNew?: true;
+      /**
+       * On a new form, what its edits started from before the file went missing.
+       * Resume over a file that appears then puts back only the changed fields.
+       */
+      readonly carriedFrom?: FormValues;
     };
 
 export const isEdited = (
@@ -261,10 +266,13 @@ export interface FormStore {
   /** Re-keys a form, its save state and every stored copy to a new path. */
   moveForm: (from: FormId, to: FormId) => void;
   /** Opens a form on a document that has no file yet. Values are the form's own. */
+  /** A new form for a document with no file, from its unsaved edits, if it holds any. */
+  openAsNewDocument: (formId: FormId, equal: FieldEquality) => void;
   seedNewDocument: (
     formId: FormId,
     values: FormValues,
-    equal?: FieldEquality
+    equal?: FieldEquality,
+    from?: FormValues
   ) => void;
   /** Stores a copy for a document that has no file yet. */
   storeNewDocumentDraft: (formId: FormId, values: TinaDocument) => StoreResult;
@@ -331,12 +339,15 @@ export const offeredCopies = (
   return held ? undefined : copies;
 };
 
-const withoutNew = ({ isNew: _created, ...rest }: EditedForm): EditedForm =>
-  rest;
+const withoutNew = ({
+  isNew: _created,
+  carriedFrom: _from,
+  ...rest
+}: EditedForm): EditedForm => rest;
 
 const draftOfScope = (scope: EditedForm): StoredDraft => ({
   values: toDocument(scope.values),
-  baseline: toDocument(scope.baseline),
+  baseline: toDocument(scope.carriedFrom ?? scope.baseline),
   ...(scope.isNew ? { new: true } : {}),
 });
 
@@ -519,6 +530,30 @@ const settleStoredDrafts = (
     failed = failed || storeFailed(result);
   }
   return { held, failed };
+};
+
+// A waiting copy that holds what was just written has nothing left to offer.
+const dropSavedCopies = (
+  formId: FormId,
+  saved: FormValues,
+  equal: FieldEquality
+): void => {
+  const { userId, branch, waiting } = readFormStore();
+  const copies = readWaitingDrafts(formId, userId, branch);
+  const remaining = copies.filter(
+    (copy) => !valuesEqual(toFormValues(copy.values), saved, equal)
+  );
+  if (remaining.length === copies.length) return;
+  writeWaitingDrafts(formId, remaining, userId, branch);
+  const { [formId]: _gone, ...rest } = waiting;
+  useFormStore.setState(
+    (state) => ({
+      waiting: remaining.length > 0 ? { ...rest, [formId]: remaining } : rest,
+      draftsVersion: state.draftsVersion + 1,
+    }),
+    false,
+    DEVTOOLS_ACTION.markSaved
+  );
 };
 
 const waitingOf = (
@@ -933,7 +968,9 @@ export const useFormStore = create<FormStore>()(
             values: toDocument(scope.values),
             // What the editor started from, so Resume puts back only their changes.
             baseline: toDocument(
-              isEdited(scope) ? scope.baseline : scope.values
+              isEdited(scope)
+                ? (scope.carriedFrom ?? scope.baseline)
+                : scope.values
             ),
             cause: 'conflict',
           };
@@ -1111,7 +1148,12 @@ export const useFormStore = create<FormStore>()(
             return { hovered: address == null ? null : { formId, address } };
           }, DEVTOOLS_ACTION.setHovered),
 
-        markSaved: (formId, savedValues, stored) =>
+        markSaved: (formId, savedValues, stored) => {
+          const before = readFormStore();
+          const open = before.forms[formId];
+          if (open) {
+            dropSavedCopies(formId, savedValues ?? open.values, open.equal);
+          }
           apply((state) => {
             const scope = state.forms[formId];
             if (!scope) return state;
@@ -1136,7 +1178,8 @@ export const useFormStore = create<FormStore>()(
                 },
               },
             };
-          }, DEVTOOLS_ACTION.markSaved),
+          }, DEVTOOLS_ACTION.markSaved);
+        },
 
         discardEdits: (formId) =>
           apply((state) => {
@@ -1187,15 +1230,18 @@ export const useFormStore = create<FormStore>()(
           let failed = storeFailed(
             writeWaitingDrafts(formId, [...old, ...added], userId, branch)
           );
+          const isNew = isEdited(scope) && scope.isNew === true;
           if (!failed) {
             if (dirty) {
               failed = storeFailed(
                 writeDraft(
                   formId,
-                  {
-                    values: toDocument(values),
-                    baseline: toDocument(document),
-                  },
+                  isNew
+                    ? draftOfScope({ ...scope, values })
+                    : {
+                        values: toDocument(values),
+                        baseline: toDocument(document),
+                      },
                   userId,
                   branch
                 )
@@ -1226,6 +1272,12 @@ export const useFormStore = create<FormStore>()(
                           baseline: document,
                           errors: {},
                           equal: scope.equal,
+                          ...(isNew
+                            ? {
+                                isNew: true as const,
+                                carriedFrom: scope.carriedFrom,
+                              }
+                            : {}),
                         }
                       : {
                           status: 'pristine',
@@ -1295,10 +1347,12 @@ export const useFormStore = create<FormStore>()(
           }, DEVTOOLS_ACTION.moveForm);
         },
 
-        seedNewDocument: (formId, values, equal = STRUCTURAL_EQUALITY) =>
+        seedNewDocument: (formId, values, equal = STRUCTURAL_EQUALITY, from) =>
           apply((state) => {
             const scope = state.forms[formId];
             if (isEdited(scope) && scope.isNew) return state;
+            const started =
+              from ?? (isEdited(scope) ? scope.baseline : scope?.values);
             return {
               forms: {
                 ...state.forms,
@@ -1309,10 +1363,32 @@ export const useFormStore = create<FormStore>()(
                   errors: {},
                   equal,
                   isNew: true,
+                  ...(started && Object.keys(started).length > 0
+                    ? { carriedFrom: started }
+                    : {}),
                 },
               },
             };
           }, DEVTOOLS_ACTION.seedNewDocument),
+
+        openAsNewDocument: (formId, equal) => {
+          const { userId, branch, forms, seedNewDocument } = readFormStore();
+          const scope = forms[formId];
+          if (scope && formStatus(scope) === 'dirty') {
+            seedNewDocument(formId, scope.values, scope.equal);
+            return;
+          }
+          const copy =
+            readDraft(formId, userId, branch) ??
+            readWaitingDrafts(formId, userId, branch).at(-1);
+          if (!copy) return;
+          seedNewDocument(
+            formId,
+            toFormValues(copy.values),
+            equal,
+            toFormValues(copy.baseline)
+          );
+        },
 
         storeNewDocumentDraft: (formId, values) => {
           const { userId, branch } = readFormStore();
@@ -1453,13 +1529,18 @@ export interface SaveSummary {
 }
 
 // A document the editor edited back to its saved values has nothing left to fail.
+// One that was set aside is clean, but its copy still waits.
 const failedIds = (state: FormStore): FormId[] =>
   formEntries(state.saveAll.results)
-    .filter(
-      ([formId, result]) =>
-        (result.status === 'failed' || result.status === 'not-saved') &&
-        formStatus(state.forms[formId]) === 'dirty'
-    )
+    .filter(([formId, result]) => {
+      if (result.status !== 'failed' && result.status !== 'not-saved') {
+        return false;
+      }
+      if (formStatus(state.forms[formId]) === 'dirty') return true;
+      return (
+        result.status === 'not-saved' && Boolean(state.waiting[formId]?.length)
+      );
+    })
     .map(([formId]) => formId);
 
 /**
@@ -1491,7 +1572,8 @@ export const summarizeSaves = (state: FormStore): SaveSummary => {
   if (failed > 0 && !superseded) {
     return { state: 'failed', runFailed: failed, runTried: attempted };
   }
-  // A carried save that failed stays said: the save that moved it is newer, not its own.
+  // A failed save of a carried form stays in the status; a newer save of another
+  // form does not replace it.
   const carriedFailure = entries.find(
     (save) => save.phase === 'failed' && hasCarriedEdits(state, save.formId)
   );
@@ -1541,13 +1623,10 @@ export const summarizeSaves = (state: FormStore): SaveSummary => {
   return { state: 'idle', ...runSaved };
 };
 
-/** Whether a form holds unsaved edits that a switch the editor did not choose moved here. */
-export const hasCarriedEdits = (state: FormStore, formId: FormId): boolean =>
+// Whether a form holds unsaved edits that a switch the editor did not choose moved here.
+const hasCarriedEdits = (state: FormStore, formId: FormId): boolean =>
   state.carriedBase[formId] === true &&
   formStatus(state.forms[formId]) === 'dirty';
-
-export const useHasCarriedEdits = (formId: FormId | undefined): boolean =>
-  useFormStore((state) => (formId ? hasCarriedEdits(state, formId) : false));
 
 const keptEdits = (state: FormStore): boolean =>
   (Object.entries(state.waiting) as [FormId, readonly StoredDraft[]][]).some(
@@ -1722,11 +1801,22 @@ export const readUnsavedDocuments = (): UnsavedDocument[] => {
   return documents;
 };
 
-/** Whether this editor holds a copy of a document that has no file yet. */
-export const useHasNewDocument = (formId: FormId | undefined): boolean =>
+/** Whether the open form is for a document that has no file yet. */
+export const useIsNewForm = (formId: FormId | undefined): boolean =>
+  useFormStore((state) => {
+    const scope = formId ? state.forms[formId] : undefined;
+    return isEdited(scope) && scope.isNew === true;
+  });
+
+/** Whether this editor holds unsaved edits of a document on this branch, open or stored. */
+export const useHasUnsavedEdits = (formId: FormId | undefined): boolean =>
   useFormStore((state) => {
     if (!formId) return false;
     const scope = state.forms[formId];
+    if (formStatus(scope) === 'dirty') return true;
     if (isEdited(scope) && scope.isNew) return true;
-    return readDraft(formId, state.userId, state.branch)?.new === true;
+    return (
+      readDraft(formId, state.userId, state.branch) !== undefined ||
+      readWaitingDrafts(formId, state.userId, state.branch).length > 0
+    );
   });

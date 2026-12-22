@@ -74,7 +74,7 @@ import {
   useFormSaveState,
   useFormStore,
   useFormValues,
-  useHasNewDocument,
+  useIsNewForm,
   useIsFormDirty,
   useSaveOrSaveAllRunning,
   type FormStore,
@@ -905,7 +905,7 @@ function FormBar() {
   const discard = useDiscardEdits();
   const values = useFormValues(formId);
   const scope = use(FormScopeContext);
-  const isNewDocument = useHasNewDocument(formId);
+  const isNewDocument = useIsNewForm(formId);
   const discardLocked = useFormStore((state) => discardLockOf(state, formId));
   const [confirming, setConfirming] = useState(false);
   // Read when the confirm opens, so typing in the title does not change it.
@@ -1106,8 +1106,6 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
   );
 }
 
-// Edits that cannot be written to storage are not kept. The warning stays until
-// dismissed and shows once per document in a session.
 // The id of each document's warning. Sonner drops a toast that reuses a dismissed
 // id, so a warning shown again takes a new one.
 const warnedStorage = new Map<string, string>();
@@ -1120,6 +1118,9 @@ export const dismissStorageWarning = (path: string) => {
   toast.dismiss(id);
   warnedStorage.delete(path);
 };
+
+// Says that edits could not be written to storage. The warning stays until it is
+// dismissed, and shows once per document unless `dismissStorageWarning` runs.
 function StorageWarning({ scope }: { scope: FormScope }) {
   const failures = useFormStore((state) => state.failures[scope.formId]);
   const swapFailures = useFormStore(

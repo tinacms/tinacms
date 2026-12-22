@@ -44,6 +44,7 @@ import {
 } from '../editor/save-pipeline';
 import { draftKey, readDraft, readWaitingDrafts } from '../form/drafts';
 import { readAnyFormDirty, toFormId, useFormStore } from '../form/form-store';
+import { simulateReload } from '../test/simulate-reload';
 import { required } from '../plugins/fields';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import homePlugin from '../plugins/home/home.plugin';
@@ -6971,6 +6972,64 @@ describe('edits typed while the branch changes', () => {
     }
   );
 
+  it('saves a carried document when the branch it landed on is deleted too', async () => {
+    useUnprotectedBranch();
+    const source = DATA['feature/news'];
+    DATA['feature/news'] = [
+      ...source,
+      { path: OTHER, document: { title: 'Second' } },
+    ];
+    onTestFinished(() => {
+      DATA['feature/news'] = source;
+    });
+    updateError = new ContentError('branch-not-found');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let release = () => {};
+    saveToNewBranch = vi.fn(async ({ path, value }) => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return { path, document: value };
+    });
+    const user = userEvent.setup();
+    window.location.hash = '#/screens/branch-action';
+    renderAdmin();
+    await screen.findByText('branch action screen');
+    const saveToNew = async () => {
+      await save(user);
+      const dialog = await screen.findByRole('dialog', {
+        name: /was deleted$/,
+      });
+      await user.click(
+        within(dialog).getByRole('button', { name: 'Save to new branch' })
+      );
+    };
+    open(HELLO);
+    await user.type(await screen.findByLabelText(/^Title\b/), '!');
+    listOmits = 'feature/news';
+    await saveToNew();
+    await waitFor(() => expect(saveToNewBranch).toHaveBeenCalledOnce());
+    open(OTHER);
+    await user.type(await screen.findByLabelText(/^Title\b/), ' typed');
+    await act(async () => release());
+    await screen.findByRole('button', { name: /^Branch: feature\/news-2/ });
+    await waitFor(() => expect(title()).toHaveValue('Second typed'));
+
+    listOmits = 'feature/news-2';
+    failGet = true;
+    getError = new ContentError('branch-not-found');
+    saveToNewBranch.mockImplementationOnce(async ({ path, value }) => ({
+      path,
+      document: value,
+    }));
+    await saveToNew();
+    await waitFor(() => expect(saveToNewBranch).toHaveBeenCalledTimes(2));
+    expect(saveToNewBranch.mock.calls[1]?.[0]).toMatchObject({
+      path: OTHER,
+      value: { title: 'Second typed' },
+    });
+  });
+
   it.each([
     ['feature/news', 'feature/news', false],
     ['feature/news with storage refused', 'feature/news', true],
@@ -7047,7 +7106,7 @@ describe('edits typed while the branch changes', () => {
     });
     const user = userEvent.setup();
     window.location.hash = hashOf(HELLO);
-    renderAdmin();
+    const view = renderAdmin();
     await user.type(await screen.findByLabelText(/^Title\b/), ' typed');
     const switchAway = async () => {
       if (at !== hashOf(HELLO)) {
@@ -7061,7 +7120,7 @@ describe('edits typed while the branch changes', () => {
         expect(useFormStore.getState().branch).toBeUndefined()
       );
     };
-    return { user, switchAway, list: () => act(async () => list()) };
+    return { user, view, switchAway, list: () => act(async () => list()) };
   };
   const NEWER = [{ path: HELLO, document: { title: 'Newer' } }];
   const save = (user: ReturnType<typeof userEvent.setup>) =>
@@ -7097,6 +7156,9 @@ describe('edits typed while the branch changes', () => {
     expect(
       Object.values(useFormStore.getState().saveAll.results)[0]
     ).toMatchObject({ status: 'not-saved' });
+    expect(
+      within(statusBar()).getByText('Save failed: 1 of 1 documents')
+    ).toBeVisible();
   });
 
   it('makes no branch for a carried document that differs', async () => {
@@ -7203,6 +7265,41 @@ describe('edits typed while the branch changes', () => {
     await waitFor(() => expect(creates).toHaveLength(1));
     expect(updates).toHaveLength(0);
   });
+
+  it.each([
+    ['', false],
+    [' after a reload', true],
+  ])(
+    'opens an off-screen carried document with no file from its row%s',
+    async (_case, reload) => {
+      canCreate = true;
+      const { user, view, switchAway } = await fallBack({
+        main: [],
+        at: '#/collections?unsaved',
+      });
+      await switchAway();
+      if (reload) {
+        view.unmount();
+        simulateReload();
+        renderAdmin();
+      }
+      await user.click(
+        await screen.findByRole('button', { name: 'Open hello.mdx' })
+      );
+      await waitFor(() => expect(title()).toHaveValue('Hello typed'));
+      expect(
+        screen.queryByRole('list', {
+          name: 'Edits for documents that are gone',
+        })
+      ).toBeNull();
+      expect(creates).toHaveLength(0);
+      await save(user);
+      await waitFor(() => expect(creates).toHaveLength(1));
+      await waitFor(() =>
+        expect(within(statusBar()).queryByText('Unsaved changes')).toBeNull()
+      );
+    }
+  );
 
   it('keeps the text when the provider cannot create the carried document', async () => {
     const { user, switchAway } = await fallBack({ main: [] });

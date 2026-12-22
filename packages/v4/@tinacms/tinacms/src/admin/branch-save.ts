@@ -2,34 +2,34 @@ import { toast } from '@tinacms/ui/components/toast';
 import { takenBy } from '@tinacms/ui/lib/branch-name';
 import { create } from 'zustand';
 import { branchSliceOf } from '../core/branch/contract';
-import { isProviderRefusalError } from '../core/content/contract';
-import type { TinaDocument } from '../core/schema/types';
+import { ContentError, isProviderRefusalError } from '../core/content/contract';
 import { resolveFormHooks } from '../core/form/hooks';
+import type { TinaDocument } from '../core/schema/types';
 import { checkCarriedBase } from '../editor/carried-base';
 import type { SavedDocument, TinaRuntime } from '../editor/context';
 import { readFormBindings } from '../editor/form-bindings';
+import { type ConflictTarget, isConflictError } from '../editor/save-conflict';
 import {
   AfterSaveHookError,
   AfterSaveHookWarning,
-  FormValidationError,
-  type SaveTarget,
-  StaleSaveError,
-  type ToastScope,
   currentToastScope,
+  FormValidationError,
   hasKeptAfterSave,
   isServerFieldRefusal,
   markKeptAfterSaveOffered,
   retryAfterSave,
+  type SaveTarget,
+  StaleSaveError,
   saveDocument,
+  type ToastScope,
 } from '../editor/save-pipeline';
-import { isConflictError, type ConflictTarget } from '../editor/save-conflict';
 import {
   type FormId,
-  type ScopeTicket,
   formStatus,
   isStaleTicket,
   readDirtyFormIds,
   readSaveOrSaveAllRunning,
+  type ScopeTicket,
   takeScopeTicket,
   useFormStore,
 } from '../form/form-store';
@@ -375,7 +375,15 @@ async function sendToNewBranch(
       write: async (value) => {
         // Before the marker and the provider call, so no branch is made.
         if (useFormStore.getState().carriedBase[record.formId]) {
-          await checkCarriedBase(runtime, target.collection, record.path);
+          try {
+            await checkCarriedBase(runtime, target.collection, record.path);
+          } catch (cause) {
+            // On the deleted route the read is of the deleted branch itself. If
+            // the form was carried there, nothing is left to compare with.
+            if (record.route !== 'deleted') throw cause;
+            if (!(cause instanceof ContentError)) throw cause;
+            if (cause.code !== 'branch-not-found') throw cause;
+          }
         }
         writeSaveMarker({
           name: record.name,

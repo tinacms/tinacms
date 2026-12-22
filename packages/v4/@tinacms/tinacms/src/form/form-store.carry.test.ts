@@ -439,3 +439,45 @@ describe('forms a switch the editor did not choose', () => {
     expect(store.getState().savePending).toEqual({});
   });
 });
+
+describe('a document that becomes new because its file is gone', () => {
+  const opened = () => {
+    const stop = syncDrafts();
+    onTestFinished(stop);
+    store.getState().registerForm(postA, { [title]: 'Hello', [body]: 'Old' });
+    store.getState().setFieldValue(postA, title, 'Typed');
+    store
+      .getState()
+      .seedNewDocument(postA, store.getState().forms[postA]?.values ?? {});
+  };
+
+  it('stores what its edits started from', () => {
+    opened();
+    store.getState().setFieldValue(postA, title, 'Typed more');
+    expect(readDraft(postA)).toMatchObject({
+      new: true,
+      baseline: { title: 'Hello', body: 'Old' },
+    });
+  });
+
+  it('puts back only the changed fields on a file that appeared, after a conflict', () => {
+    opened();
+    store
+      .getState()
+      .setAsideForConflict(postA, { [title]: 'Theirs', [body]: 'Newer' });
+    expect(store.getState().resumeWaiting(postA)).toEqual({
+      title: 'Typed',
+      body: 'Newer',
+    });
+  });
+
+  it('stays new through Resume', () => {
+    writeWaitingDrafts(postA, [
+      { values: { title: 'Waiting' }, baseline: { title: 'Hello' } },
+    ]);
+    opened();
+    store.getState().resumeWaiting(postA);
+    expect(store.getState().forms[postA]).toMatchObject({ isNew: true });
+    expect(readDraft(postA)?.new).toBe(true);
+  });
+});

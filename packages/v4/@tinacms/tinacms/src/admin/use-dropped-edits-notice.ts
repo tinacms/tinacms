@@ -40,9 +40,9 @@ const subjectOf = (docs: readonly Doc[]) =>
     : `${docs.length} documents`;
 
 /**
- * Says where the edits went when a branch change drops dirty forms: one toast
- * for those storage holds, and one that stays for as long as any are held in
- * memory only. Every branch change also dismisses the kept-edits notices, so
+ * Says where the edits went when a branch change drops dirty forms: a toast that
+ * they are kept, or, when storage holds not all of them, only a warning that
+ * stays for as long as any are held in memory. Every branch change also dismisses the kept-edits notices, so
  * their "Open" never opens another branch's copy. `onScreen` are the paths the
  * editor is looking at: a toast about one of them waits to be dismissed.
  */
@@ -72,7 +72,8 @@ export function useDroppedEditsNotice(
     const justParked = dropped.filter(
       ({ id }) => next.parked[from]?.forms[id] === previous.forms[id]
     );
-    // Its "reload" advice would lose the edits this toast says to save first.
+    // The storage warning's "reload" advice would lose the edits this toast says
+    // to save first.
     for (const { id } of justParked) dismissStorageWarning(id);
     const parked = parkedDocs(next);
     if (parked.length === 0) {

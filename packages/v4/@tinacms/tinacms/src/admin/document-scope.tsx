@@ -1,27 +1,18 @@
-import {
-  type ReactNode,
-  use,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from 'react';
+import { type ReactNode, use, useCallback, useEffect, useRef } from 'react';
 import type { DocumentEntry } from '../core/content/contract';
 import { fieldEqualityFor } from '../core/form/compare';
 import type { CollectionSchema, TinaDocument } from '../core/schema/types';
 import { useDocument, useSaveDocument } from '../editor/content-queries';
 import { TinaRuntimeContext } from '../editor/context';
 import { FormProvider } from '../editor/provider';
-import { readDraft } from '../form/drafts';
 import {
   formInstance,
   formStatus,
   readFormStore,
   toFormId,
-  toFormValues,
   useFormStore,
-  useHasCarriedEdits,
-  useHasNewDocument,
+  useHasUnsavedEdits,
+  useIsNewForm,
 } from '../form/form-store';
 
 export interface DocumentScopeProps {
@@ -69,52 +60,29 @@ export function DocumentScope({
   const runtime = use(TinaRuntimeContext);
   const {
     entry: loaded,
-    isLoading,
     isMissing,
+    error,
   } = useDocument(collection?.name, path);
   const instance = useFormStore((state) =>
     path ? formInstance(state, toFormId(path)) : 0
   );
   const entry = usePinnedDocument(path, loaded ?? undefined, instance);
-  const holdsNewDocument = useHasNewDocument(
-    collection && path ? toFormId(path) : undefined
-  );
-  const isNew = !isLoading && loaded === null && holdsNewDocument;
+  const formId = path ? toFormId(path) : undefined;
+  const isNew = useIsNewForm(formId);
+  const unsaved = useHasUnsavedEdits(formId);
 
-  // Carried edits of a document this branch has no file for are a new document.
-  const carried = useHasCarriedEdits(path ? toFormId(path) : undefined);
+  // A path with no file and unsaved edits opens as a new, unsaved document.
   useEffect(() => {
-    if (!(path && carried && isMissing)) return;
-    const formId = toFormId(path);
-    const scope = readFormStore().forms[formId];
-    if (scope) {
-      readFormStore().seedNewDocument(formId, scope.values, scope.equal);
-    }
-  }, [path, carried, isMissing]);
-
-  // A document with no file opens on its stored copy, with an empty baseline, so it reads as unsaved.
-  const [seeded, setSeeded] = useState<{ path: string; instance: number }>();
-  useEffect(() => {
-    if (!holdsNewDocument) {
-      setSeeded(undefined);
-      return;
-    }
-    if (!(collection && path && runtime && isNew)) return;
-    const formId = toFormId(path);
-    const { userId, branch } = readFormStore();
-    const stored = readDraft(formId, userId, branch);
-    if (stored?.new) {
-      readFormStore().seedNewDocument(
-        formId,
-        toFormValues(stored.values),
-        fieldEqualityFor(collection.fields, {
-          documentPath: path,
-          registry: runtime.registry,
-        })
-      );
-    }
-    setSeeded({ path, instance });
-  }, [collection, path, runtime, isNew, holdsNewDocument, instance]);
+    if (!(collection && path && runtime)) return;
+    if (!(isMissing && !error && unsaved) || isNew) return;
+    readFormStore().openAsNewDocument(
+      toFormId(path),
+      fieldEqualityFor(collection.fields, {
+        documentPath: path,
+        registry: runtime.registry,
+      })
+    );
+  }, [collection, path, runtime, isMissing, error, unsaved, isNew]);
 
   const { save: saveDocument } = useSaveDocument();
   const collectionName = collection?.name;
@@ -128,9 +96,7 @@ export function DocumentScope({
 
   if (!(collection && path)) return children;
 
-  const opensNewDocument =
-    holdsNewDocument && seeded?.path === path && seeded.instance === instance;
-  if (!entry && !opensNewDocument) return children;
+  if (!entry && !isNew) return children;
 
   return (
     <FormProvider

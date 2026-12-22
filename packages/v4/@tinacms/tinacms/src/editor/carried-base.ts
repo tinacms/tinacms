@@ -16,9 +16,9 @@ import { isContentSlice } from './hooks';
 import { StaleSaveError } from './save-pipeline';
 
 /**
- * Run before writing a form in `carriedBase`: reads its path on the current
- * branch, and throws `conflict` when the document there is not the one the
- * edits started from. Resolves true when the save has to create the file.
+ * Run before writing a form in `carriedBase`. It reads the path on the current
+ * branch. It throws `conflict` when the document there is not the one the edits
+ * started from. It resolves true when the save has to create the file.
  */
 export async function checkCarriedBase(
   runtime: TinaRuntime,

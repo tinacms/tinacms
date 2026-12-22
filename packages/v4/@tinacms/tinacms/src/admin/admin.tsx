@@ -35,12 +35,7 @@ import type { AdminScreen } from '../core/screen/contract';
 import { folderOfDocument } from '../editor/collection-documents';
 import { useCurrentBranch, useDocument } from '../editor/content-queries';
 import type { DocumentRef, ReferenceStep } from '../editor/preview-connection';
-import {
-  toFormId,
-  useFormStore,
-  useHasCarriedEdits,
-  useHasNewDocument,
-} from '../form/form-store';
+import { toFormId, useFormStore, useHasUnsavedEdits } from '../form/form-store';
 import { documentTitle } from './document-title';
 import { TinaProvider } from '../editor/provider';
 import { AuthGate } from './auth-gate';
@@ -731,10 +726,7 @@ function AdminShell({
     isLoading: isLoadingOpenDocument,
     error: openDocumentError,
   } = useDocument(collection?.name, openPath);
-  const holdsNewDocument = useHasNewDocument(
-    openPath ? toFormId(openPath) : undefined
-  );
-  const holdsCarriedEdits = useHasCarriedEdits(
+  const holdsUnsavedEdits = useHasUnsavedEdits(
     openPath ? toFormId(openPath) : undefined
   );
   const isStaleDocumentRoute =
@@ -743,8 +735,7 @@ function AdminShell({
     !isLoadingOpenDocument &&
     openDocumentError === null &&
     openEntry === null &&
-    !holdsNewDocument &&
-    !holdsCarriedEdits;
+    !holdsUnsavedEdits;
 
   const goToCollections = () => navigate(COLLECTIONS_ROUTE);
   const goHome = () => navigate(HOME_ROUTE);
