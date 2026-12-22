@@ -512,9 +512,9 @@ export function useListItems() {
       itemAddress: string,
       label: string,
       fields: readonly FieldSchema[],
-      block = false
-    ) =>
-      view.getState().openLevel(itemLevel(itemAddress, label, fields, block)),
+      // `true` is a block, for a list plugin that has no schema to pass.
+      list: FieldSchema | boolean = false
+    ) => view.getState().openLevel(itemLevel(itemAddress, label, fields, list)),
     isRevealed: (itemAddress: string) =>
       isRevealed(view.getState(), itemAddress),
     touch: (itemAddress: FieldAddress) => view.getState().touch(itemAddress),
