@@ -157,10 +157,13 @@ holds fields. A block that holds prose, a list or a heading is part of the body.
 
 The adapter refuses some files, and does not read them as body:
 
-- A leading block with a merge conflict marker (`<<<<<<<` or `>>>>>>>`).
+- A leading `yaml`, `yml` or unnamed block with a merge conflict marker line
+  (`<<<<<<<` or `>>>>>>>`). A block with no closing `---` runs to the end of the
+  file, thus a marker line anywhere in such a file makes the adapter refuse it.
 - Broken YAML that looks like fields.
-- A block with the name `toml`, `js`, `javascript`, `coffee` or
-  `coffeescript`.
+- A `toml` or `cson` block that has content. An empty block, or a block with only
+  comments, reads.
+- A block with the name `js`, `javascript`, `coffee` or `coffeescript`.
 
 The form edits the body as the MDX AST. The local GraphQL pipeline
 (`graphql-pipeline.ts`) gives the same body to the website in the v3 MDX AST
