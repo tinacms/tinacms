@@ -5,6 +5,7 @@ import { branchSliceOf } from '../core/branch/contract';
 import { isProviderRefusalError } from '../core/content/contract';
 import type { TinaDocument } from '../core/schema/types';
 import { resolveFormHooks } from '../core/form/hooks';
+import { checkCarriedBase } from '../editor/carried-base';
 import type { SavedDocument, TinaRuntime } from '../editor/context';
 import { readFormBindings } from '../editor/form-bindings';
 import {
@@ -372,6 +373,10 @@ async function sendToNewBranch(
       ticket,
       toNewBranch: true,
       write: async (value) => {
+        // Before the marker and the provider call, so no branch is made.
+        if (useFormStore.getState().carriedBase[record.formId]) {
+          await checkCarriedBase(runtime, target.collection, record.path);
+        }
         writeSaveMarker({
           name: record.name,
           collection: record.collection,
@@ -405,11 +410,13 @@ async function sendToNewBranch(
           }));
         }
         // A deleted branch cannot be switched back to, so every edit comes along.
-        const carry =
+        const others =
           record.route === 'deleted'
-            ? [record.formId, ...readDirtyFormIds()]
-            : [record.formId];
-        useFormStore.getState().setBranch(record.name, [...new Set(carry)]);
+            ? readDirtyFormIds().filter((id) => id !== record.formId)
+            : [];
+        useFormStore
+          .getState()
+          .setBranch(record.name, [record.formId, ...others], others);
         slice?.switchTo(record.name);
       },
     });

@@ -22,7 +22,8 @@ import {
 import { invariant } from '../core/invariant';
 import { fieldsOf, scalarItemOf } from '../core/schema/children';
 import type { FieldSchema, TinaDocument } from '../core/schema/types';
-import { takeScopeTicket, useFormStore } from '../form/form-store';
+import { takeScopeTicket, toFormId, useFormStore } from '../form/form-store';
+import { checkCarriedBase } from './carried-base';
 import { RpcError } from '../rpc/proxy';
 import { type SavedDocument, TinaRuntimeContext } from './context';
 import { isMissingRouteError } from './rpc-errors';
@@ -111,6 +112,8 @@ export const useCollectionsDocumentPaths = (
 
 export interface DocumentRead {
   entry: DocumentEntry | null;
+  /** The provider answered that the path has no file. */
+  isMissing: boolean;
   isLoading: boolean;
   error: Error | null;
 }
@@ -129,6 +132,7 @@ export const useDocument = (
   });
   return {
     entry: query.data ?? null,
+    isMissing: query.data === null,
     isLoading: query.isLoading,
     error: query.error,
   };
@@ -255,14 +259,26 @@ export const useSaveDocument = (): DocumentSave => {
     }
   };
   const mutation = useMutation({
-    mutationFn: (input: SaveDocumentInput): Promise<SavedEntry> => {
+    mutationFn: async (request: SaveDocumentInput): Promise<SavedEntry> => {
+      const schema = runtime.schema.collections.find(
+        ({ name }) => name === request.collection
+      );
+      // A carried form may turn out to be a new document.
+      const input =
+        schema && useFormStore.getState().carriedBase[toFormId(request.path)]
+          ? {
+              ...request,
+              isNew: await checkCarriedBase(runtime, schema, request.path),
+            }
+          : request;
       if (savesThroughServer(input.collection)) return saveThroughServer(input);
       if (input.isNew) {
-        invariant(
-          content.create,
-          'content-create-missing',
-          'This content provider cannot create documents'
-        );
+        if (!content.create) {
+          throw new ContentError(
+            'backend-failure',
+            'This content provider cannot create documents'
+          );
+        }
         return content.create(input.collection, input.path, input.value);
       }
       return content.update(input.collection, input.path, input.value);

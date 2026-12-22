@@ -35,7 +35,12 @@ import type { AdminScreen } from '../core/screen/contract';
 import { folderOfDocument } from '../editor/collection-documents';
 import { useCurrentBranch, useDocument } from '../editor/content-queries';
 import type { DocumentRef, ReferenceStep } from '../editor/preview-connection';
-import { toFormId, useFormStore, useHasNewDocument } from '../form/form-store';
+import {
+  toFormId,
+  useFormStore,
+  useHasCarriedEdits,
+  useHasNewDocument,
+} from '../form/form-store';
 import { documentTitle } from './document-title';
 import { TinaProvider } from '../editor/provider';
 import { AuthGate } from './auth-gate';
@@ -620,7 +625,6 @@ function AdminShell({
   useUnsavedChangesGuard();
   useSaveRunningGuard();
   useBranchSync();
-  useDroppedEditsNotice();
   useInterruptedSaveNotice();
   useSaveShortcut();
   const schema = useTinaSchema();
@@ -690,6 +694,7 @@ function AdminShell({
   const activeStep =
     stepState && stepState.target === openPath ? stepState.step : null;
   useKeptEditsNotice(mainRoute, navigate, activeStep);
+  useDroppedEditsNotice([openPath, stepState?.target]);
   // Leaving the step's document by any route drops the step. The route moves
   // after the state that asked for it, so the step is dropped only once the
   // document it belongs to has been shown.
@@ -729,13 +734,17 @@ function AdminShell({
   const holdsNewDocument = useHasNewDocument(
     openPath ? toFormId(openPath) : undefined
   );
+  const holdsCarriedEdits = useHasCarriedEdits(
+    openPath ? toFormId(openPath) : undefined
+  );
   const isStaleDocumentRoute =
     collection !== undefined &&
     openPath !== undefined &&
     !isLoadingOpenDocument &&
     openDocumentError === null &&
     openEntry === null &&
-    !holdsNewDocument;
+    !holdsNewDocument &&
+    !holdsCarriedEdits;
 
   const goToCollections = () => navigate(COLLECTIONS_ROUTE);
   const goHome = () => navigate(HOME_ROUTE);

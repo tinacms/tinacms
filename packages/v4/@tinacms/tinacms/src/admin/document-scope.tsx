@@ -20,6 +20,7 @@ import {
   toFormId,
   toFormValues,
   useFormStore,
+  useHasCarriedEdits,
   useHasNewDocument,
 } from '../form/form-store';
 
@@ -66,7 +67,11 @@ export function DocumentScope({
   children,
 }: DocumentScopeProps) {
   const runtime = use(TinaRuntimeContext);
-  const { entry: loaded, isLoading } = useDocument(collection?.name, path);
+  const {
+    entry: loaded,
+    isLoading,
+    isMissing,
+  } = useDocument(collection?.name, path);
   const instance = useFormStore((state) =>
     path ? formInstance(state, toFormId(path)) : 0
   );
@@ -75,6 +80,17 @@ export function DocumentScope({
     collection && path ? toFormId(path) : undefined
   );
   const isNew = !isLoading && loaded === null && holdsNewDocument;
+
+  // Carried edits of a document this branch has no file for are a new document.
+  const carried = useHasCarriedEdits(path ? toFormId(path) : undefined);
+  useEffect(() => {
+    if (!(path && carried && isMissing)) return;
+    const formId = toFormId(path);
+    const scope = readFormStore().forms[formId];
+    if (scope) {
+      readFormStore().seedNewDocument(formId, scope.values, scope.equal);
+    }
+  }, [path, carried, isMissing]);
 
   // A document with no file opens on its stored copy, with an empty baseline, so it reads as unsaved.
   const [seeded, setSeeded] = useState<{ path: string; instance: number }>();

@@ -1,4 +1,5 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { toUserId } from '../core/auth/contract';
 import { toFieldAddress } from '../core/field/address';
 import {
   draftKey,
@@ -404,5 +405,37 @@ describe('setBranch parked forms', () => {
     expect(store.getState().parked.main?.forms[postB]?.values[body]).toEqual(
       nested
     );
+  });
+});
+
+describe('forms a switch the editor did not choose', () => {
+  const carry = () => {
+    const stop = editOnMain();
+    onTestFinished(stop);
+    store.getState().setBranch(undefined, [postA, postB], [postB]);
+  };
+
+  it('marks them to have their base checked, through a rename and until a save', () => {
+    carry();
+    expect(store.getState().carriedBase).toEqual({ [postB]: true });
+    const renamed = toFormId('posts/c.mdx');
+    store.getState().moveForm(postB, renamed);
+    expect(store.getState().carriedBase).toEqual({ [renamed]: true });
+    store.getState().markSaved(renamed);
+    expect(store.getState().carriedBase).toEqual({});
+  });
+
+  it('forgets the marks with the user', () => {
+    carry();
+    store.getState().setUserId(toUserId('someone'));
+    expect(store.getState().carriedBase).toEqual({});
+  });
+
+  it('keeps a save-pending flag only for a save to a new branch', () => {
+    carry();
+    expect(store.getState().savePending).toEqual({ [postA]: true });
+    store.getState().setSavePhase(postA, { phase: 'failed', message: 'no' });
+    store.getState().setBranch('other', [postA]);
+    expect(store.getState().savePending).toEqual({});
   });
 });

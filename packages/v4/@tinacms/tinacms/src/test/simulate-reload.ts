@@ -5,6 +5,7 @@ export const simulateReload = () => {
     userId: undefined,
     instances: {},
     parked: {},
+    carriedBase: {},
     forms: {},
     waiting: {},
     held: {},

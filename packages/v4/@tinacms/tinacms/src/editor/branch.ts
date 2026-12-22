@@ -125,7 +125,8 @@ export function useBranchSync(): void {
             return;
           }
           // The editor did not ask for this switch, so every edit comes along.
-          useFormStore.getState().setBranch(undefined, readDirtyFormIds());
+          const dirty = readDirtyFormIds();
+          useFormStore.getState().setBranch(undefined, dirty, dirty);
           branchSliceOf(store.getState())?.switchTo(undefined);
           if (!gone) return;
           toast({

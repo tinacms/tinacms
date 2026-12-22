@@ -142,14 +142,20 @@ export interface FormStore {
   userEpoch: number;
   /** Counts branch changes, the same way. */
   branchEpoch: number;
-  /** The mount key of each form that a branch change carried. See `formInstance`. */
+  /** The instance number of each form that a branch change carried. See `formInstance`. */
   instances: Partial<Record<FormId, number>>;
   /**
    * Dirty forms that a branch change dropped and storage does not hold, by the
-   * branch they were typed on (ADR-026 §3). Memory only. `setBranch` back to
-   * that branch puts them in the forms again.
+   * branch they were typed on. A failed write removes nothing (ADR-026 §3).
+   * Memory only. `setBranch` back to that branch puts them in the forms again.
    */
   parked: Partial<Record<string, PerForm>>;
+  /**
+   * Forms a switch the editor did not choose moved here. Their baseline is the
+   * other branch's document, so `checkCarriedBase` runs before any write.
+   */
+  carriedBase: Partial<Record<FormId, true>>;
+  clearCarriedBase: (formId: FormId) => void;
   /** Counts changes to stored drafts, so lists of them refresh. */
   draftsVersion: number;
   /** The copies that wait for Resume or Discard, oldest first, per open form. */
@@ -193,9 +199,14 @@ export interface FormStore {
   /**
    * Resets the per-branch state on a branch change. The `carry` forms move to
    * the new branch with their save state and their stored drafts. A dropped
-   * form with edits that storage does not hold goes to `parked`.
+   * form with edits that storage does not hold goes to `parked`. The carried
+   * forms also in `unchosen` are marked in `carriedBase`.
    */
-  setBranch: (branch: string | undefined, carry?: readonly FormId[]) => void;
+  setBranch: (
+    branch: string | undefined,
+    carry?: readonly FormId[],
+    unchosen?: readonly FormId[]
+  ) => void;
   beginSave: () => void;
   endSave: () => void;
   setSavePhase: (formId: FormId, phase: SavePhase) => void;
@@ -359,6 +370,7 @@ const PER_FORM_KEYS = [
   'hidden',
   'promptDown',
   'revealOnOpen',
+  'carriedBase',
 ] as const satisfies readonly (keyof FormStore)[];
 
 type PerFormKey = (typeof PER_FORM_KEYS)[number];
@@ -368,7 +380,7 @@ type PerForm = Pick<FormStore, PerFormKey>;
 export const parkedKey = (branch: string | undefined): string => branch ?? '';
 
 /**
- * The mount key of a form. A branch change that does not carry the form changes
+ * The instance number of a form. A branch change that does not carry the form changes
  * it, so the editor rebuilds the form from the document of the current branch.
  */
 export const formInstance = (state: FormStore, formId: FormId): number =>
@@ -388,7 +400,15 @@ const pickForms = <T>(
 const carriedEntries = (state: PerForm, carry: readonly FormId[]): PerForm => ({
   forms: pickForms(state.forms, carry),
   saves: pickForms(state.saves, carry),
-  savePending: pickForms(state.savePending, carry),
+  // Only a save to a new branch moves branch and then releases its own flag.
+  // Any other is stale after the change, and would lock Save.
+  savePending: pickForms(
+    state.savePending,
+    carry.filter((formId) => {
+      const save = state.saves[formId];
+      return save?.phase === 'saving' && save.toNewBranch;
+    })
+  ),
   collections: pickForms(state.collections, carry),
   waiting: pickForms(state.waiting, carry),
   held: pickForms(state.held, carry),
@@ -398,6 +418,7 @@ const carriedEntries = (state: PerForm, carry: readonly FormId[]): PerForm => ({
   hidden: pickForms(state.hidden, carry),
   promptDown: pickForms(state.promptDown, carry),
   revealOnOpen: pickForms(state.revealOnOpen, carry),
+  carriedBase: pickForms(state.carriedBase, carry),
 });
 
 const mergedEntries = (under: PerForm, over: PerForm): PerForm => ({
@@ -413,6 +434,7 @@ const mergedEntries = (under: PerForm, over: PerForm): PerForm => ({
   hidden: { ...under.hidden, ...over.hidden },
   promptDown: { ...under.promptDown, ...over.promptDown },
   revealOnOpen: { ...under.revealOnOpen, ...over.revealOnOpen },
+  carriedBase: { ...under.carriedBase, ...over.carriedBase },
 });
 
 // Whether the form holds unsaved edits that the live copy of its branch does not.
@@ -530,6 +552,7 @@ const DEVTOOLS_ACTION = {
   discardStoredDraft: 'form/discardStoredDraft',
   discardWaiting: 'form/discardWaiting',
   storage: 'form/storage',
+  clearCarriedBase: 'form/clearCarriedBase',
   setSavePhase: 'form/setSavePhase',
   clearSavePhase: 'form/clearSavePhase',
   clearNewer: 'form/clearNewer',
@@ -576,6 +599,7 @@ export const useFormStore = create<FormStore>()(
         branchEpoch: 0,
         instances: {},
         parked: {},
+        carriedBase: {},
         draftsVersion: 0,
         waiting: {},
         held: {},
@@ -746,7 +770,13 @@ export const useFormStore = create<FormStore>()(
           }, DEVTOOLS_ACTION.discardWaiting);
         },
 
-        setBranch: (branch, carry = []) => {
+        clearCarriedBase: (formId) =>
+          apply((state) => {
+            if (!state.carriedBase[formId]) return state;
+            return { carriedBase: withoutKey(state.carriedBase, formId) };
+          }, DEVTOOLS_ACTION.clearCarriedBase),
+
+        setBranch: (branch, carry = [], unchosen = []) => {
           const before = readFormStore();
           if (before.branch === branch) return;
           const carried = carry.filter((formId) => before.forms[formId]);
@@ -832,6 +862,12 @@ export const useFormStore = create<FormStore>()(
                 kept.held
               ),
               failures: unmoved.reduce(withFailure, kept.failures),
+              carriedBase: unchosen
+                .filter((formId) => carried.includes(formId))
+                .reduce(
+                  (marks, formId) => ({ ...marks, [formId]: true as const }),
+                  kept.carriedBase
+                ),
             };
             return {
               ...(back
@@ -916,6 +952,7 @@ export const useFormStore = create<FormStore>()(
                 },
               },
               waiting: { ...state.waiting, [formId]: copies },
+              carriedBase: withoutKey(state.carriedBase, formId),
               hidden: withoutKey(state.hidden, formId),
               promptDown: withoutKey(state.promptDown, formId),
               draftsVersion: state.draftsVersion + 1,
@@ -940,6 +977,7 @@ export const useFormStore = create<FormStore>()(
               userId,
               userEpoch: state.userEpoch + 1,
               parked: {},
+              carriedBase: {},
               forms: {},
               saves: {},
               waiting: {},
@@ -1082,6 +1120,7 @@ export const useFormStore = create<FormStore>()(
               ? { ...scope.values, ...stored }
               : scope.values;
             return {
+              carriedBase: withoutKey(state.carriedBase, formId),
               forms: {
                 ...state.forms,
                 [formId]: {
@@ -1242,6 +1281,7 @@ export const useFormStore = create<FormStore>()(
               collections: rekey(state.collections),
               revealOnOpen: rekey(state.revealOnOpen),
               savePending: rekey(state.savePending),
+              carriedBase: rekey(state.carriedBase),
               saveAll: {
                 ...state.saveAll,
                 results: rekey(state.saveAll.results),
@@ -1451,6 +1491,17 @@ export const summarizeSaves = (state: FormStore): SaveSummary => {
   if (failed > 0 && !superseded) {
     return { state: 'failed', runFailed: failed, runTried: attempted };
   }
+  // A carried save that failed stays said: the save that moved it is newer, not its own.
+  const carriedFailure = entries.find(
+    (save) => save.phase === 'failed' && hasCarriedEdits(state, save.formId)
+  );
+  if (carriedFailure?.phase === 'failed') {
+    return {
+      state: 'failed',
+      message: carriedFailure.message,
+      reason: carriedFailure.reason,
+    };
+  }
   const newest = entries
     .filter(
       (save) =>
@@ -1489,6 +1540,14 @@ export const summarizeSaves = (state: FormStore): SaveSummary => {
   if (keptEdits(state)) return { state: 'idle', kept: true };
   return { state: 'idle', ...runSaved };
 };
+
+/** Whether a form holds unsaved edits that a switch the editor did not choose moved here. */
+export const hasCarriedEdits = (state: FormStore, formId: FormId): boolean =>
+  state.carriedBase[formId] === true &&
+  formStatus(state.forms[formId]) === 'dirty';
+
+export const useHasCarriedEdits = (formId: FormId | undefined): boolean =>
+  useFormStore((state) => (formId ? hasCarriedEdits(state, formId) : false));
 
 const keptEdits = (state: FormStore): boolean =>
   (Object.entries(state.waiting) as [FormId, readonly StoredDraft[]][]).some(

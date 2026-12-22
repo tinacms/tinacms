@@ -121,7 +121,8 @@ export function useTinaStore<Selected>(
   return useStore(runtime.store, selector);
 }
 
-const isContentSlice = (
+/** Whether a slice holds the content operations. */
+export const isContentSlice = (
   slice: SliceState
 ): slice is SliceState & ContentSlice =>
   typeof slice.get === 'function' &&
