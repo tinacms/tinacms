@@ -85,15 +85,21 @@ export const DEFAULT_NUMERIC_PAD: PadDefinition = {
 
 export const ensureUTC = (value: string): string => {
   const s = String(value);
-  if (s.includes('T') && !/[Zz]|[+-]\d{2}:?\d{2}$/.test(s)) {
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/i.test(s)) {
     return `${s}Z`;
   }
   return s;
 };
 
-const parseDatetimeUTC = (value: unknown): string => {
+// Persisted sort keys and scalar comparisons must match existing indexes.
+const indexDate = (value: string) =>
+  value.includes('T') && !/[Zz]|[+-]\d{2}:\d{2}$/.test(value)
+    ? `${value}Z`
+    : value;
+
+const parseDatetimeUTC = (value: unknown, normalize = indexDate): string => {
   const n = Number(value);
-  const d = Number.isNaN(n) ? new Date(ensureUTC(String(value))) : new Date(n);
+  const d = Number.isNaN(n) ? new Date(normalize(String(value))) : new Date(n);
   return Number.isNaN(d.getTime()) ? String(value) : d.toISOString();
 };
 
@@ -220,11 +226,13 @@ export const coerceFilterChainOperands = (
     for (const filter of filterChain) {
       const dataType: string = filter.type;
       if (dataType === 'datetime') {
+        const parseDate = (value: unknown) =>
+          parseDatetimeUTC(value, filter.list ? ensureUTC : indexDate);
         if ((filter as TernaryFilter).leftOperand !== undefined) {
           result.push({
             ...filter,
-            rightOperand: parseDatetimeUTC(filter.rightOperand as string),
-            leftOperand: parseDatetimeUTC(
+            rightOperand: parseDate(filter.rightOperand as string),
+            leftOperand: parseDate(
               (filter as TernaryFilter).leftOperand as string
             ),
           });
@@ -233,13 +241,13 @@ export const coerceFilterChainOperands = (
             result.push({
               ...filter,
               rightOperand: (filter.rightOperand as string[]).map((operand) =>
-                parseDatetimeUTC(operand)
+                parseDate(operand)
               ),
             });
           } else {
             result.push({
               ...filter,
-              rightOperand: parseDatetimeUTC(filter.rightOperand as string),
+              rightOperand: parseDate(filter.rightOperand as string),
             });
           }
         }
@@ -409,7 +417,7 @@ export const makeFilter = ({
         operands = resolvedValues.map((resolvedValue) => {
           if (isList) {
             return resolvedValue.map((listValue) =>
-              parseDatetimeUTC(listValue)
+              parseDatetimeUTC(listValue, ensureUTC)
             );
           }
           return parseDatetimeUTC(resolvedValue);

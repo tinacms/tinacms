@@ -2,18 +2,33 @@ import type { Collection, TinaField } from '@tinacms/schema-tools';
 import { z } from 'zod';
 import { buildDotTinaFiles } from './build';
 
-const name = z.string().min(1);
+const identifier = z.string().min(1);
+const name = identifier
+  .regex(/^[_a-zA-Z][_a-zA-Z0-9]*$/)
+  .refine((value) => !value.startsWith('__'));
 const fields = z.array(z.unknown()).min(1);
 const named = z.object({ name, label: z.string().optional() });
 const template = named.extend({ fields });
 const format = z.enum(['md', 'mdx', 'json', 'yaml']);
 const collection = template.extend({
-  path: z.string().optional(),
+  path: z.string().regex(/\S/),
   format: z.union([format, z.array(format).min(1)]),
 });
-const field = named.extend({
-  type: name,
-  validators: z.array(z.object({ name })).optional(),
+const header = named.extend({ type: identifier });
+const supported = new Set([
+  'object',
+  'array',
+  'select',
+  'reference',
+  'rich-text',
+  'string',
+  'number',
+  'boolean',
+  'datetime',
+  'image',
+]);
+const field = header.extend({
+  validators: z.array(z.object({ name: identifier })).optional(),
   isBody: z.boolean().optional(),
   of: z.unknown(),
   fields: fields.optional(),
@@ -39,11 +54,47 @@ export async function buildV4GraphQL(
   collections: readonly unknown[],
   primitives?: Record<string, number>
 ) {
+  const parsed = collections.map((input) => collection.parse(input));
+  const targets = new Set(parsed.map((c) => c.name));
+  if (targets.size !== parsed.length)
+    throw new Error('Duplicate collection name');
+  const mapFields = (
+    inputs: unknown[],
+    parent: string,
+    pinned: boolean,
+    markdown: boolean,
+    nested = true
+  ): TinaField[] => {
+    const names = new Set<string>();
+    const result: TinaField[] = [];
+    for (const input of inputs) {
+      const child = toField(input, parent, pinned, markdown, nested);
+      if (!child) continue;
+      if (names.has(child.name))
+        throw new Error(`Duplicate field at ${parent}.${child.name}`);
+      names.add(child.name);
+      result.push(child);
+    }
+    return result;
+  };
   const toField = (
     input: unknown,
     parent: string,
-    pinned: boolean
-  ): TinaField => {
+    pinned: boolean,
+    markdown: boolean,
+    nested: boolean
+  ): TinaField | undefined => {
+    const meta = header.parse(input, { path: [parent] });
+    if (!supported.has(meta.type)) {
+      const path = `${parent}.${meta.name}`;
+      if (!primitives && nested) {
+        console.warn(
+          `Skipping unsupported local GraphQL field "${path}" of type "${meta.type}".`
+        );
+        return;
+      }
+      throw new Error(`Unsupported field type "${meta.type}" at ${path}`);
+    }
     const f = field.parse(input, { path: [parent] });
     const location = `${parent}.${f.name}`;
     if (
@@ -63,10 +114,13 @@ export async function buildV4GraphQL(
     const templates = f.templates?.map((t) => ({
       ...t,
       name: t.name,
-      fields: t.fields.map((child) =>
-        toField(child, `${location}.${t.name}`, pinned)
-      ),
+      fields: mapFields(t.fields, `${location}.${t.name}`, pinned, markdown),
     }));
+    if (
+      templates &&
+      new Set(templates.map((t) => t.name)).size !== templates.length
+    )
+      throw new Error(`Duplicate template at ${location}`);
     const shapes = [f.of, f.fields, f.templates].filter(
       (value) => value !== undefined
     ).length;
@@ -82,17 +136,19 @@ export async function buildV4GraphQL(
       case 'array':
       case 'object': {
         if (f.of !== undefined) {
-          const item = toField(f.of, location, pinned);
-          if (
-            item.type === 'object' ||
-            item.list ||
-            ('templates' in item && item.templates)
-          ) {
+          const item = toField(f.of, location, pinned, markdown, true);
+          if (!item) return;
+          if (item.type === 'object' || item.list) {
             throw new Error(`Unsupported array item at ${location}`);
           }
           // The engine accepts list fields even where the legacy UI's
           // discriminated union only describes the scalar input control.
-          return { ...item, ...base, list: true } as TinaField;
+          return {
+            ...item,
+            ...base,
+            list: true,
+            ...(item.type === 'rich-text' && { itemRequired: item.required }),
+          } as TinaField;
         }
         const list = f.type === 'array';
         if (templates?.length) {
@@ -100,13 +156,11 @@ export async function buildV4GraphQL(
             throw new Error(`Empty array template at ${location}`);
           return { ...base, type: 'object', list, templates };
         }
-        if (f.fields)
-          return {
-            ...base,
-            type: 'object',
-            list,
-            fields: f.fields.map((child) => toField(child, location, false)),
-          };
+        if (f.fields) {
+          const children = mapFields(f.fields, location, false, markdown);
+          if (!children.length) return;
+          return { ...base, type: 'object', list, fields: children };
+        }
         throw new Error(`Missing fields at ${location}`);
       }
       case 'select':
@@ -119,9 +173,21 @@ export async function buildV4GraphQL(
       case 'reference':
         if (!f.collections)
           throw new Error(`Missing reference targets at ${location}`);
+        for (const target of f.collections) {
+          if (!targets.has(target))
+            throw new Error(
+              `Unknown reference target "${target}" at ${location}`
+            );
+        }
         return { ...base, type: f.type, collections: f.collections };
       case 'rich-text':
-        return { ...base, type: f.type, isBody: f.isBody, templates };
+        return {
+          ...base,
+          type: f.type,
+          isBody: f.isBody,
+          templates,
+          ...(markdown && { parser: { type: 'markdown' as const } }),
+        };
       case 'string':
         return { ...base, type: f.type, isBody: f.isBody };
       case 'number':
@@ -132,18 +198,25 @@ export async function buildV4GraphQL(
         return { ...base, type: 'datetime' };
       case 'image':
         return { ...base, type: 'image' };
-      default:
-        throw new Error(`Unsupported field type "${f.type}" at ${location}`);
     }
   };
-  const mapped = collections.map((input): Collection => {
-    const c = collection.parse(input);
+  const mapped = parsed.map((c): Collection => {
+    const primary = Array.isArray(c.format) ? c.format[0] : c.format;
+    const mappedFields = mapFields(
+      c.fields,
+      c.name,
+      true,
+      primary === 'md',
+      false
+    );
+    if (!mappedFields.length)
+      throw new Error(`No supported fields in collection "${c.name}"`);
     return {
       name: c.name,
       label: c.label,
-      path: c.path ?? '',
-      format: Array.isArray(c.format) ? c.format[0] : c.format,
-      fields: c.fields.map((child) => toField(child, c.name, true)),
+      path: c.path,
+      format: primary,
+      fields: mappedFields,
     };
   });
   return buildDotTinaFiles({

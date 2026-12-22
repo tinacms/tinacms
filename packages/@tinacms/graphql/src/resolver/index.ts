@@ -135,9 +135,9 @@ export const resolveFieldData = async (
       );
       break;
     case 'rich-text': {
-      const parse = (source: string) => {
+      const parse = (source: unknown) => {
         const tree = parseMDX(
-          source,
+          source as string,
           field,
           (url) =>
             resolveMediaRelativeToCloud(
@@ -160,10 +160,22 @@ export const resolveFieldData = async (
       };
       if (field.list) {
         if (value == null) return;
-        assertShape<string[]>(value, (yup) => yup.array().of(yup.string()));
-        accumulator[field.name] = value.map(parse);
+        assertShape<unknown[]>(value, (yup) => yup.array());
+        accumulator[field.name] = value.map((item) => {
+          if (item == null) return null;
+          // The Slate JSON parser consumes the stored tree directly.
+          if (
+            field.parser?.type === 'slatejson' &&
+            typeof item === 'object' &&
+            'children' in item &&
+            Array.isArray(item.children)
+          ) {
+            return parse(item);
+          }
+          return typeof item === 'string' ? parse(item) : null;
+        });
       } else {
-        accumulator[field.name] = parse(value as string);
+        accumulator[field.name] = parse(value);
       }
       break;
     }
@@ -1778,6 +1790,28 @@ export class Resolver {
     existingData?: Record<string, any>
   ) => {
     const accum: { [key: string]: unknown } = {};
+    for (const field of template.fields) {
+      if (
+        field.type !== 'rich-text' ||
+        !field.list ||
+        !('itemRequired' in field)
+      )
+        continue;
+      const value = fieldParams[field.name];
+      if (value === undefined && existingData?.[field.name] !== undefined) {
+        accum[field.name] = existingData[field.name];
+        continue;
+      }
+      if (field.required && value == null)
+        throw new Error(`Required list: ${field.name}`);
+      if (
+        field.itemRequired &&
+        Array.isArray(value) &&
+        value.some((item) => item == null)
+      ) {
+        throw new Error(`Expected a value for each item in ${field.name}`);
+      }
+    }
     // since password fields may not always be set, we use the template fields to populate an empty string
     for (const passwordField of template.fields.filter(
       (f) => f.type === 'password'
@@ -1882,7 +1916,9 @@ export class Resolver {
             );
           accum[fieldName] =
             field.list && Array.isArray(fieldValue)
-              ? fieldValue.map(serialize)
+              ? fieldValue.map((item) =>
+                  item == null ? null : serialize(item)
+                )
               : serialize(fieldValue);
           break;
         }
