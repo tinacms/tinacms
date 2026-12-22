@@ -102,7 +102,7 @@ import { leftoverText } from './leftover-text';
 import { Segmented } from '@tinacms/ui/components/segmented';
 import { useTier } from '@tinacms/ui/hooks/use-tier';
 import { OneViewContext } from './one-view';
-import { storageWarningId } from './use-gone-form-toasts';
+import { storageWarningId, warnedStorage } from './use-gone-form-toasts';
 
 const toastOwners = new Map<string, number>();
 const liveRetries = new Map<
@@ -1095,8 +1095,7 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
 
 // Edits that cannot be written to storage are not kept. The warning stays until
 // dismissed and shows once per document in a session, and again after each
-// failed rename. The map holds the rename failure it last warned at.
-const warnedStorage = new Map<string, number | undefined>();
+// failed rename. A rename away from a path forgets it.
 function StorageWarning({ scope }: { scope: FormScope }) {
   const failures = useFormStore((state) => state.failures[scope.formId]);
   const swapFailures = useFormStore(

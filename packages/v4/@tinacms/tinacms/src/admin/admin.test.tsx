@@ -1,4 +1,5 @@
 import { QueryClient } from '@tanstack/react-query';
+import { warnedStorage } from './use-gone-form-toasts';
 import {
   act,
   fireEvent,
@@ -1604,6 +1605,28 @@ describe('TinaAdmin draft recovery contract', () => {
     act(() => useFormStore.getState().moveForm(second, hello));
     goTo(`#/collections/post/${encodeURIComponent(hello)}`);
     await waitFor(() => expect(screen.queryByText(warning)).toBeNull());
+  });
+
+  it('warns again at a path whose warning closed when it was renamed away', async () => {
+    const warning = 'Edits can’t be stored in this browser';
+    const user = userEvent.setup();
+    await openDoc(/hello\.mdx/);
+    const field = await screen.findByLabelText(/^Title\b/);
+    onTestFinished(() => warnedStorage.clear());
+    const spy = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new DOMException('full');
+    });
+    onTestFinished(() => spy.mockRestore());
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await user.type(field, '!');
+    await waitFor(() => expect(screen.getByText(warning)).toBeVisible());
+    act(() => useFormStore.getState().moveForm(hello, second));
+    goTo(`#/collections/post/${encodeURIComponent(second)}`);
+    act(() => useFormStore.getState().moveForm(second, hello));
+    await waitFor(() => expect(screen.queryByText(warning)).toBeNull());
+    goTo(`#/collections/post/${encodeURIComponent(hello)}`);
+    await user.type(await screen.findByLabelText(/^Title\b/), '?');
+    await waitFor(() => expect(screen.getByText(warning)).toBeVisible());
   });
 
   it('warns when a document whose stored edits did not move is opened later', async () => {
