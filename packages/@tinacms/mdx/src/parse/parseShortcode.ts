@@ -21,7 +21,7 @@ export function parseShortcode(
     unkeyedAttributes ? '_value="$1"' : '$1'
   }>${hasChildren ? '$2' : '\n'}</${template.name}>`;
 
-  const endRegex = `((?:.|\\n)*)${match.start}\\s\/\\s*${
+  const endRegex = `((?:.|\\n)*?)${match.start}\\s\/\\s*${
     match.name || template.name
   }[\\s]*${match.end}`;
 
