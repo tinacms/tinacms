@@ -1116,7 +1116,7 @@ describe('an embed whose rich-text prop is not a fragment', () => {
     ],
   };
 
-  it('opens a body with a bare element over several lines in a rich-text prop as raw source, and Save writes nothing until the file is fixed', async () => {
+  it('opens a body with a bare element over several lines in a rich-text prop as raw source, and Save writes it back unchanged', async () => {
     const user = userEvent.setup();
     const writes: TinaDocument[] = [];
     const body =
@@ -1149,14 +1149,15 @@ describe('an embed whose rich-text prop is not a fragment', () => {
         </FormProvider>
       </TinaProvider>
     );
-    expect(await screen.findByText(/Error parsing markdown/)).toBeVisible();
     expect(
-      screen.getByText(/"content" value of <Holder> can't be read/)
+      await screen.findByText(
+        /Expected a multiline rich-text fragment in <Holder>/
+      )
     ).toBeVisible();
     await user.type(screen.getByLabelText(/^Title\b/), '!');
     await user.click(screen.getByRole('button', { name: /^Save/ }));
-    expect(await screen.findByText('Unable to parse rich-text')).toBeVisible();
-    expect(writes).toHaveLength(0);
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]?.body).toBe(body);
   });
 });
 

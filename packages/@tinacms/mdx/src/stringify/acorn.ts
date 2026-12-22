@@ -251,10 +251,13 @@ export function stringifyProps(
               : '  ';
           const expression = inlineBlock
             ? stringLiteral(markdown)
-            : `<>\n${markdown
-                .split('\n')
-                .map((line) => `${indent}${line.trim()}`)
-                .join('\n')}\n</>`;
+            : `<>\n${
+                markdown &&
+                markdown
+                  .split('\n')
+                  .map((line) => `${indent}${line.trim()}`)
+                  .join('\n')
+              }\n</>`;
           attributes.push({
             type: 'mdxJsxAttribute',
             name,
