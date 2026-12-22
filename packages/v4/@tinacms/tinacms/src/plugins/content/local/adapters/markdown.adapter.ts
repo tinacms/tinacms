@@ -5,13 +5,22 @@ import type { FormatAdapter } from './format-adapters';
 const dropLayoutBlankLine = (body: string): string =>
   body.startsWith('\n') ? body.slice(1) : body;
 
+const rejectCode = (language: string): never => {
+  throw new Error(
+    `${language} execution in frontmatter is not allowed for security reasons`
+  );
+};
+
 const refuse = (language: string) => {
-  const reject = () => {
-    throw new Error(
-      `${language} execution in frontmatter is not allowed for security reasons`
-    );
-  };
+  const reject = () => rejectCode(language);
   return { parse: reject, stringify: reject };
+};
+
+const CODE_LANGUAGES: Record<string, string> = {
+  js: 'JavaScript',
+  javascript: 'JavaScript',
+  coffee: 'CoffeeScript',
+  coffeescript: 'CoffeeScript',
 };
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> => {
@@ -62,10 +71,12 @@ const MATTER_OPTIONS = {
       stringify: (data: object): string =>
         yaml.safeDump(data, { schema: FRONTMATTER_SCHEMA }),
     },
-    js: refuse('JavaScript'),
-    javascript: refuse('JavaScript'),
-    coffee: refuse('CoffeeScript'),
-    coffeescript: refuse('CoffeeScript'),
+    ...Object.fromEntries(
+      Object.entries(CODE_LANGUAGES).map(([name, label]) => [
+        name,
+        refuse(label),
+      ])
+    ),
   },
 };
 
@@ -80,6 +91,68 @@ const toLineFeeds = (text: string): string => text.replace(/\r\n/g, '\n');
 
 const toDocumentEol = (text: string, crlf: boolean): string =>
   crlf ? text.replace(/\n/g, CRLF) : text;
+
+// Three dashes, not four: the only opening gray-matter treats as frontmatter.
+const OPENS_BLOCK = /^---(?!-)/;
+const YAML_NAMES = new Set(['', 'yaml', 'yml']);
+const DATA_NAMES = new Set(['json', 'cson']);
+const FIELD_LINE =
+  /^\s*("[^"]*"|'[^']*'|[\p{L}\p{N}_][\p{L}\p{N}_. -]*):(?!\/\/)/u;
+
+const openerName = (text: string): string =>
+  text.split('\n', 1)[0].slice(3).trim().toLowerCase();
+
+const refuseCodeOpener = (text: string): void => {
+  const name = openerName(text);
+  if (Object.hasOwn(CODE_LANGUAGES, name)) rejectCode(CODE_LANGUAGES[name]);
+};
+
+// A broken block that looks like fields is left for gray-matter to throw on.
+const looksLikeFields = (block: string): boolean => {
+  const first = block.split('\n').find((line) => !/^\s*(#|$)/.test(line));
+  return first !== undefined && FIELD_LINE.test(first);
+};
+
+/** Whether a leading `---` starts the body rather than a frontmatter block. */
+const isAllBody = (text: string): boolean => {
+  if (!OPENS_BLOCK.test(text)) return false;
+  refuseCodeOpener(text);
+  const name = openerName(text);
+  if (DATA_NAMES.has(name)) return false;
+  if (!YAML_NAMES.has(name)) return true;
+
+  const newline = text.indexOf('\n');
+  const rest = newline === -1 ? '' : text.slice(newline);
+  const close = rest.indexOf('\n---');
+  const block = close === -1 ? rest : rest.slice(0, close);
+  if (block.trim() === '') {
+    return (
+      close === -1 || !/^---\s*$/.test(rest.slice(close + 1).split('\n', 1)[0])
+    );
+  }
+  try {
+    return !isPlainObject(yaml.safeLoad(block, { schema: FRONTMATTER_SCHEMA }));
+  } catch {
+    return !looksLikeFields(block);
+  }
+};
+
+const readMarkdown = (
+  raw: string
+): { data: Record<string, unknown>; content: string } => {
+  const text = toLineFeeds(raw).replace(/^\uFEFF/, '');
+  return isAllBody(text)
+    ? { data: {}, content: text }
+    : matter(text, MATTER_OPTIONS);
+};
+
+// An empty block keeps a body that opens with `---` from being read as one.
+const guardBody = (content: string): string => {
+  const text = content.replace(/^\uFEFF/, '');
+  if (!OPENS_BLOCK.test(text)) return content;
+  refuseCodeOpener(text);
+  return `---\n---\n${content}`;
+};
 
 const isSameValue = (next: unknown, previous: unknown): boolean =>
   JSON.stringify(next) === JSON.stringify(previous);
@@ -135,7 +208,7 @@ const mergeFrontmatter = (
 export const markdownAdapter = (extension: string): FormatAdapter => ({
   extension,
   parse: (raw, bodyField) => {
-    const { data, content } = matter(toLineFeeds(raw), MATTER_OPTIONS);
+    const { data, content } = readMarkdown(raw);
     const document = mapEntries(data, withDateText);
     return bodyField
       ? { ...document, [bodyField]: dropLayoutBlankLine(content) }
@@ -143,7 +216,7 @@ export const markdownAdapter = (extension: string): FormatAdapter => ({
   },
   serialize: (document, previousRaw, bodyField, schemaKeys) => {
     const crlf = previousRaw?.includes(CRLF) ?? false;
-    const previous = matter(toLineFeeds(previousRaw ?? ''), MATTER_OPTIONS);
+    const previous = readMarkdown(previousRaw ?? '');
     const frontmatter = mergeFrontmatter(
       document,
       previous.data,
@@ -166,8 +239,13 @@ export const markdownAdapter = (extension: string): FormatAdapter => ({
     ) {
       return previousRaw;
     }
+    // As a string, gray-matter would parse the content for frontmatter again.
     return toDocumentEol(
-      matter.stringify(content, frontmatter, MATTER_OPTIONS),
+      matter.stringify(
+        { content: hasFrontmatter ? content : guardBody(content) },
+        frontmatter,
+        MATTER_OPTIONS
+      ),
       crlf
     );
   },

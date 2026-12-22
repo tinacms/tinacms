@@ -1,3 +1,4 @@
+import matter from 'gray-matter';
 import { describe, expect, it } from 'vitest';
 import {
   adapterForPath,
@@ -269,6 +270,157 @@ describe('markdown adapter — documents with and without frontmatter', () => {
     expect(saved).toBe('---\ntitle: Hello\n---\n\nRewritten prose.\n');
   });
 });
+
+describe.each(['md', 'mdx'])(
+  'markdown adapter — a %s body that starts with ---',
+  (format) => {
+    const adapter = formatAdapterFor(format);
+    const read = (raw: string) => adapter.parse(raw, 'body');
+    const write = (document: Record<string, unknown>, previous?: string) =>
+      adapter.serialize(document, previous, 'body');
+
+    it.each([
+      '---\nRest\n',
+      '---\nIntro\n---\nRest\n',
+      '---\ntitle: x\n---\nRest\n',
+      '---\n',
+      '---\n---\nRest\n',
+      '---\n## Heading\n---\nRest\n',
+      '---\n- a\n---\nRest\n',
+      '---   \nRest\n',
+      '---Intro\n',
+      '---toml\nRest\n',
+      '---json\nRest\n',
+      '\uFEFF---\nRest\n',
+    ])('reads %j back identical, new file or existing', (body) => {
+      for (const previous of [undefined, 'Old prose.\n']) {
+        const saved = write({ body }, previous);
+        expect(read(saved)).toEqual({ body });
+        expect(matter(saved, {}).content).toBe(body);
+      }
+    });
+
+    it.each([
+      '---\nIntro\n---\nRest\n',
+      '---\n- a\n---\nRest\n',
+      '---\n12\n---\nRest\n',
+      '---\n2024-01-15\n---\nRest\n',
+      '---\nnull\n---\nRest\n',
+      '---\n# Heading\n---\nRest\n',
+      '---\n## Heading\n\n---\nRest\n',
+      '---\nRest\n',
+      '---\n\n---foo\nRest\n',
+      '---\n**Note:** read this\n---\nRest\n',
+      '---\n*Updated today*\n---\nRest\n',
+      '---Intro\n---\nRest\n',
+    ])('reads the hand-written %j as body and keeps it all', (raw) => {
+      expect(read(raw)).toEqual({ body: raw });
+      expect(write({ body: raw }, raw)).toBe(raw);
+      const body = `${raw}Edited.\n`;
+      expect(read(write({ body }, raw))).toEqual({ body });
+    });
+
+    it('keeps an existing empty block around a --- body', () => {
+      const raw = '---\n---\n---\nRest\n';
+      expect(read(raw)).toEqual({ body: '---\nRest\n' });
+      expect(write(read(raw), raw)).toBe(raw);
+      expect(write({ body: '---\nEdited\n' }, raw)).toBe(
+        '---\n---\n---\nEdited\n'
+      );
+    });
+
+    it('adds and clears a field without touching a --- body', () => {
+      const body = '---\nIntro\n---\nRest\n';
+      const bare = write({ body });
+      const titled = write({ title: 'T', body }, bare);
+      expect(read(titled)).toEqual({ title: 'T', body });
+      const cleared = adapter.serialize({ body }, titled, 'body', ['title']);
+      expect(read(cleared)).toEqual({ body });
+    });
+
+    it.each([
+      ['---\n## H\n---\nRest\n', '---\n## H\n---\nRest\n'],
+      ['---\ntitle: Old\n---\n---\nRest\n', '---\nRest\n'],
+    ])('keeps the content of %j when only a field is saved', (raw, body) => {
+      expect(read(adapter.serialize({ title: 'T' }, raw, 'body'))).toEqual({
+        title: 'T',
+        body,
+      });
+      expect(read(adapter.serialize({ title: 'T' }, raw))).toEqual({
+        title: 'T',
+        body,
+      });
+      expect(
+        adapter.parse(adapter.serialize({ title: 'T' }, raw), 'body').body
+      ).toBe(body);
+    });
+
+    it('keeps --- content after the last field is cleared with no body sent', () => {
+      const raw = '---\ntitle: Old\n---\n---\nRest\n';
+      const saved = adapter.serialize({}, raw, 'body', ['title']);
+      expect(read(saved)).toEqual({ body: '---\nRest\n' });
+    });
+
+    it('keeps CRLF, and ignores a BOM before the block', () => {
+      const body = '---\nRest\n';
+      const saved = write({ body }, 'Old.\r\n');
+      expect(saved).toBe('---\r\n---\r\n---\r\nRest\r\n');
+      expect(read(saved)).toEqual({ body });
+      for (const raw of ['---\ntitle: x\n---\nRest\n', '---\nRest\n']) {
+        expect(read(`\uFEFF${raw}`)).toEqual(read(raw));
+      }
+    });
+
+    it('adds no empty block before ----', () => {
+      expect(write({ body: '----\nRest\n' })).toBe('----\nRest\n');
+      expect(read('----\nRest\n')).toEqual({ body: '----\nRest\n' });
+    });
+
+    it('keeps a BOM at the start of a body without ---', () => {
+      expect(write({ body: '\uFEFFRest\n' })).toBe('\uFEFFRest\n');
+    });
+
+    it.each(['js', ' JavaScript', 'coffee', 'coffeescript'])(
+      'refuses a ---%s block even when gray-matter would skip it',
+      (language) => {
+        const raw = `---${language}\n---\nRest\n`;
+        expect(() => read(raw)).toThrow(/not allowed for security/);
+        expect(() => write({ body: 'x\n' }, raw)).toThrow(
+          /not allowed for security/
+        );
+        expect(() => write({ body: raw })).toThrow(/not allowed for security/);
+        expect(read(write({ title: 'T', body: raw }))).toEqual({
+          title: 'T',
+          body: raw,
+        });
+      }
+    );
+
+    it.each(['---\ntitle: x\n', '---\ntitle: x\n---foo\nRest\n'])(
+      'still reads the field in %j',
+      (raw) => {
+        expect(adapter.parse(raw).title).toBe('x');
+      }
+    );
+
+    it.each([
+      '---\ntitle: "unclosed\n---\nRest\n',
+      '---\ntitle:Hello\nauthor: Bob\n---\nRest\n',
+      '---\nPublish Date: "x\n---\nRest\n',
+      '---\n title: Hello\nauthor: Bob\n---\nRest\n',
+    ])('still throws on the broken block %j', (raw) => {
+      expect(() => read(raw)).toThrow();
+      expect(() => write({ body: 'New.\n' }, raw)).toThrow();
+    });
+
+    it('reads a block of prose with a colon as a field, and keeps it', () => {
+      const raw = '---\nNote: x\n---\n';
+      expect(read(raw)).toEqual({ Note: 'x', body: '' });
+      const saved = write({ Note: 'x', body: 'Edited.\n' }, raw);
+      expect(read(saved)).toEqual({ Note: 'x', body: 'Edited.\n' });
+    });
+  }
+);
 
 describe('json adapter', () => {
   const adapter = formatAdapterFor('json');

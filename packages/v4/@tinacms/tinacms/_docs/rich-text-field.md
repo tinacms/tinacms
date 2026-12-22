@@ -150,6 +150,11 @@ writes the body again at save. Thus `md` files and `mdx` files operate in the
 same way. A `json` file has no body, thus the adapter ignores the field name. If
 a save does not include the field, the body does not change.
 
+A body can start with `---`, the same line that opens frontmatter. If the file
+has no frontmatter fields, the adapter writes an empty block (`---` and `---`)
+before such a body. At read, a leading block is frontmatter only if it is empty
+or holds fields. If not, it is part of the body.
+
 The form edits the body as the MDX AST. The local GraphQL pipeline
 (`graphql-pipeline.ts`) gives the same body to the website in the v3 MDX AST
 format. Thus one file has one shape and two consumers.
