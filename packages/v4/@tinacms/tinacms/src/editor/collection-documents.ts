@@ -22,7 +22,11 @@ import {
 import { ingestDocument } from '../core/form/ingest';
 import { invariant } from '../core/invariant';
 import type { CollectionSchema } from '../core/schema/types';
-import { listStoredDraftIds, readDraft } from '../form/drafts';
+import {
+  listStoredDraftIds,
+  readDraft,
+  readWaitingDrafts,
+} from '../form/drafts';
 import {
   type FormId,
   openFormIds,
@@ -509,7 +513,12 @@ export const useCollectionActions = (collection: string): CollectionActions => {
         ) {
           throw new ContentError('invalid-path');
         }
-        if ((await content.get(collection, to)) !== null || holdsNewDraft(to)) {
+        // A stored copy, as a failed rename leaves behind, would be written over.
+        if (
+          (await content.get(collection, to)) !== null ||
+          holdsNewDraft(to) ||
+          holdsStoredDraft(to)
+        ) {
           throw new ContentError('name-taken');
         }
         const original = await content.get(collection, from);
@@ -530,6 +539,15 @@ export const useCollectionActions = (collection: string): CollectionActions => {
         }
       }),
   };
+};
+
+const holdsStoredDraft = (path: string): boolean => {
+  const { userId, branch } = readFormStore();
+  const id = toFormId(path);
+  return (
+    readDraft(id, userId, branch) !== undefined ||
+    readWaitingDrafts(id, userId, branch).length > 0
+  );
 };
 
 const holdsNewDraft = (path: string): boolean => {

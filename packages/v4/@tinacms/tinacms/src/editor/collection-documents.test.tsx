@@ -1,7 +1,15 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest';
 import { createStore } from 'zustand';
 import type { AuthSlice, UserId } from '../core/auth/contract';
 import {
@@ -13,7 +21,12 @@ import {
 import type { FieldRegistry } from '../core/field/registry';
 import type { TinaStoreState } from '../core/plugin';
 import type { CollectionSchema, FieldSchema } from '../core/schema/types';
-import { readDraft, writeDraft } from '../form/drafts';
+import {
+  readDraft,
+  readWaitingDrafts,
+  writeDraft,
+  writeWaitingDrafts,
+} from '../form/drafts';
 import {
   readFormStore,
   syncDrafts,
@@ -167,6 +180,22 @@ const keepEditsTo = (path: string, title: string) => {
   const store = readFormStore();
   store.registerForm(id, toFormValues({ title: 'Hello' }));
   store.setFieldValue(id, 'title' as never, title);
+};
+
+// Storage refuses writes of the keys that match, for one test.
+const refuseWrites = (match: (key: string) => boolean) => {
+  const real = localStorage.setItem.bind(localStorage);
+  const spy = vi
+    .spyOn(localStorage, 'setItem')
+    .mockImplementation((key, value) => {
+      if (match(key)) throw new Error('quota');
+      real(key, value);
+    });
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  onTestFinished(() => {
+    spy.mockRestore();
+    warn.mockRestore();
+  });
 };
 
 let stopSyncingDrafts: () => void;
@@ -472,6 +501,63 @@ describe('useCollectionActions', () => {
     });
   });
 
+  it('resolves a rename and keeps the draft when storage refuses writes', async () => {
+    const { wrapper } = setup(provider());
+    const from = 'content/posts/a/hello.mdx';
+    const to = 'content/posts/a/renamed.mdx';
+    keepEditsTo(from, 'Edited');
+    refuseWrites(() => true);
+    const { result } = renderHook(() => useCollectionActions('post'), {
+      wrapper,
+    });
+    await act(() => result.current.renameDocument(from, to));
+    expect(draftOf(from)?.values).toMatchObject({ title: 'Edited' });
+    expect(draftOf(to)).toBeUndefined();
+    expect(readFormStore().forms[toFormId(to)]).toBeDefined();
+  });
+
+  it('moves each document of a renamed folder on its own', async () => {
+    const moved = ['one', 'two'].map((name) => ({
+      from: `content/posts/a/${name}.mdx`,
+      to: `content/posts/b/${name}.mdx`,
+    }));
+    const { wrapper } = setup(
+      provider({
+        renameFolder: vi.fn(async (_c, _from, to) => ({
+          folder: { path: to, name: to, documentCount: 2 },
+          moved,
+          referrers: [],
+        })),
+      })
+    );
+    const fresh = 'content/posts/a/new.mdx';
+    for (const { from } of moved) keepEditsTo(from, 'Edited');
+    writeDraft(toFormId(fresh), {
+      values: { title: 'New' },
+      baseline: {},
+      new: true,
+    });
+    refuseWrites(
+      (key) => key.includes('b/one.mdx') || key.includes('b/new.mdx')
+    );
+    const { result } = renderHook(() => useCollectionActions('post'), {
+      wrapper,
+    });
+    await act(() => result.current.renameFolder('a', 'b'));
+    expect(draftOf('content/posts/a/one.mdx')).toBeDefined();
+    expect(draftOf('content/posts/b/two.mdx')).toBeDefined();
+    expect(draftOf('content/posts/a/two.mdx')).toBeUndefined();
+    expect(draftOf(fresh)?.new).toBe(true);
+    const { failures } = readFormStore();
+    expect(failures[toFormId('content/posts/b/one.mdx')]).toBe(1);
+    expect(failures[toFormId('content/posts/b/two.mdx')]).toBeUndefined();
+    await expect(
+      act(() => result.current.renameFolder('b', 'a'))
+    ).rejects.toMatchObject({ code: 'name-taken' });
+    act(() => readFormStore().discardStoredDraft(toFormId(fresh)));
+    await act(() => result.current.renameFolder('b', 'a'));
+  });
+
   it('leaves the drafts alone when the rename fails', async () => {
     const content = provider({
       rename: vi.fn(async () => {
@@ -563,6 +649,28 @@ describe('useCollectionActions', () => {
   });
 
   describe('duplicateDocument', () => {
+    it.each(['live', 'waiting'])(
+      'refuses a name that holds a stored %s copy',
+      async (slot) => {
+        const to = 'content/posts/a/copy.mdx';
+        const id = toFormId(to);
+        const left = { values: { title: 'Left' }, baseline: {} };
+        if (slot === 'live') writeDraft(id, left);
+        else writeWaitingDrafts(id, [left]);
+        const content = provider({ get: vi.fn(async () => null) });
+        const { wrapper } = setup(content);
+        const { result } = renderHook(() => useCollectionActions('post'), {
+          wrapper,
+        });
+        await expect(
+          act(() => result.current.duplicateDocument(ORIGINAL.path, to))
+        ).rejects.toMatchObject({ code: 'name-taken' });
+        expect(
+          slot === 'live' ? readDraft(id) : readWaitingDrafts(id)[0]
+        ).toEqual(left);
+      }
+    );
+
     const duplicate = (content: ContentProvider, to: string) => {
       const { wrapper } = setup(content);
       const { result } = renderHook(() => useCollectionActions('post'), {

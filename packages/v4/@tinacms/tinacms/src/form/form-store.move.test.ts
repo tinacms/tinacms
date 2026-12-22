@@ -1,0 +1,295 @@
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { toFieldAddress } from '../core/field/address';
+import { simulateReload } from '../test/simulate-reload';
+import {
+  draftKey,
+  readDraft,
+  readWaitingDrafts,
+  type StoredDraft,
+  writeDraft,
+  writeWaitingDrafts,
+} from './drafts';
+import {
+  type FormId,
+  formStatus,
+  offeredCopies,
+  syncDrafts,
+  toFormId,
+  useFormStore,
+} from './form-store';
+
+const title = toFieldAddress('title');
+const a = toFormId('posts/a.mdx');
+const b = toFormId('posts/b.mdx');
+const store = useFormStore;
+
+const copy = (text: string): StoredDraft => ({
+  values: { title: text },
+  baseline: { title: 'File' },
+});
+const open = (id: FormId) =>
+  store.getState().registerForm(id, { [title]: 'File' });
+const type = (id: FormId, text: string) =>
+  store.getState().setFieldValue(id, title, text);
+const move = (from: FormId, to: FormId) => store.getState().moveForm(from, to);
+const titles = (copies: readonly StoredDraft[] | undefined) =>
+  (copies ?? []).map((stored) => stored.values.title);
+const stored = (id: FormId) => ({
+  live: readDraft(id)?.values.title,
+  waiting: titles(readWaitingDrafts(id)),
+});
+const offered = (id: FormId) => titles(offeredCopies(store.getState(), id));
+
+// Storage refuses writes, or removes, of the keys that match, until restored.
+const fail = (
+  method: 'setItem' | 'removeItem',
+  match: (key: string) => boolean
+) => {
+  const real = localStorage[method].bind(localStorage) as (
+    ...args: string[]
+  ) => void;
+  const spy = vi
+    .spyOn(localStorage, method)
+    .mockImplementation((...args: string[]) => {
+      if (match(args[0] as string)) throw new Error('quota');
+      real(...args);
+    });
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const restore = () => {
+    spy.mockRestore();
+    warn.mockRestore();
+  };
+  onTestFinished(restore);
+  return restore;
+};
+const under = (id: FormId) => (key: string) => key.includes(id);
+
+beforeEach(() => {
+  onTestFinished(syncDrafts());
+});
+
+describe('moveForm with working storage', () => {
+  it('moves the live and waiting copies and raises no warning', () => {
+    writeWaitingDrafts(a, [copy('older')]);
+    writeDraft(a, copy('live'));
+    move(a, b);
+    expect(stored(b)).toEqual({ live: 'live', waiting: ['older'] });
+    expect(stored(a)).toEqual({ live: undefined, waiting: [] });
+    expect(store.getState().failures[b]).toBeUndefined();
+  });
+
+  it.each(['left', 'hidden'])(
+    'keeps both live copies and offers the target’s, after its prompt was %s',
+    (how) => {
+      writeDraft(a, copy('moved'));
+      writeDraft(b, copy('target'));
+      store.setState(
+        how === 'left'
+          ? { promptDown: { [b]: true } }
+          : { hidden: { [b]: true } }
+      );
+      open(a);
+      type(a, 'typed');
+      move(a, b);
+      expect(stored(b).live).toBe('typed');
+      expect(stored(b).waiting).toEqual(['target', 'moved']);
+      expect(offered(b)).toEqual(['target', 'moved']);
+    }
+  );
+
+  it('keeps the moved copy under a dirty form of an unopened document', () => {
+    open(b);
+    type(b, 'memory');
+    writeDraft(a, copy('moved'));
+    move(a, b);
+    type(b, 'more');
+    expect(stored(b)).toEqual({ live: 'moved', waiting: ['memory'] });
+    expect(offered(b)).toEqual(['memory', 'moved']);
+  });
+});
+
+describe('moveForm when storage refuses the new path', () => {
+  const seed = () => {
+    writeWaitingDrafts(a, [copy('older'), copy('newer')]);
+    writeDraft(a, copy('live'));
+  };
+  const kept = { live: 'live', waiting: ['older', 'newer'] };
+  const raw = (id: FormId) =>
+    [draftKey(id), `${draftKey(id)}#waiting`].map((key) =>
+      localStorage.getItem(key)
+    );
+
+  it('keeps every copy under the old path and offers nothing at the new one', () => {
+    // Opening first: opening would set a stored live copy aside.
+    open(a);
+    seed();
+    fail('setItem', under(b));
+    move(a, b);
+    expect(stored(a)).toEqual(kept);
+    expect(stored(b)).toEqual({ live: undefined, waiting: [] });
+    expect(store.getState().waiting[b]).toBeUndefined();
+    expect(store.getState().held[b]).toBeUndefined();
+    expect(store.getState().moveFailures[b]).toBeDefined();
+  });
+
+  it.each([
+    ['waiting list', (key: string) => key === `${draftKey(b)}#waiting`],
+    ['live copy', (key: string) => key === draftKey(b)],
+  ])('puts both new keys back when only the %s write fails', (_, match) => {
+    seed();
+    writeDraft(b, copy('target'));
+    const before = raw(b);
+    fail('setItem', match);
+    move(a, b);
+    expect(raw(b)).toEqual(before);
+    expect(stored(a)).toEqual(kept);
+  });
+
+  it('leaves the new path’s copies alone under an open dirty form', () => {
+    seed();
+    writeDraft(b, copy('target'));
+    writeWaitingDrafts(b, [copy('target-older')]);
+    open(a);
+    type(a, 'typed');
+    const restore = fail('setItem', under(b));
+    move(a, b);
+    restore();
+    type(b, 'again');
+    expect(stored(b)).toEqual({ live: 'target', waiting: ['target-older'] });
+    expect(offered(b)).toEqual(['target-older', 'target']);
+  });
+
+  it('does not hold a document that was not open', () => {
+    seed();
+    const restore = fail('setItem', under(b));
+    move(a, b);
+    restore();
+    expect(store.getState().held[b]).toBeUndefined();
+    expect(store.getState().waiting[b]).toBeUndefined();
+    expect(store.getState().failures[b]).toBe(1);
+    open(b);
+    type(b, 'later');
+    expect(stored(b).live).toBe('later');
+  });
+
+  it('keeps both paths when a remove under the old path throws', () => {
+    writeDraft(a, copy('live'));
+    fail('removeItem', under(a));
+    move(a, b);
+    expect(stored(a).live).toBe('live');
+    expect(stored(b).live).toBe('live');
+  });
+});
+
+describe('renaming back after a failed rename', () => {
+  const failedRename = () => {
+    open(a);
+    type(a, 'kept');
+    const restore = fail('setItem', under(b));
+    move(a, b);
+    restore();
+    // The reload the warning asks for, so the form at B holds no edits of A.
+    simulateReload();
+  };
+  const assertKept = () => {
+    move(b, a);
+    expect(store.getState().failures[a]).toBeUndefined();
+    expect(store.getState().moveFailures[a]).toBeUndefined();
+    open(a);
+    type(a, 'after');
+    expect([stored(a).live, ...stored(a).waiting]).toContain('kept');
+    expect(offered(a)).toContain('kept');
+  };
+
+  it('keeps the copy when the new path was not opened', () => {
+    failedRename();
+    assertKept();
+  });
+
+  it.each([
+    ['open and clean', () => {}],
+    [
+      'edited and saved',
+      () => {
+        type(b, 'saved');
+        store.getState().markSaved(b);
+      },
+    ],
+    [
+      'edited and edited back',
+      () => {
+        type(b, 'x');
+        type(b, 'File');
+      },
+    ],
+    ['dirty', () => type(b, 'dirty')],
+  ])('keeps the copy when the new path was %s', (_, edit) => {
+    failedRename();
+    open(b);
+    edit();
+    assertKept();
+  });
+});
+
+describe('moveForm with nothing stored at the source', () => {
+  it('leaves storage alone for a document that is not in memory', () => {
+    writeDraft(b, copy('target'));
+    fail('setItem', () => true);
+    move(a, b);
+    expect(stored(b)).toEqual({ live: 'target', waiting: [] });
+    expect(store.getState().failures[b]).toBeUndefined();
+  });
+
+  it.each(['clean', 'dirty'])(
+    'sets the target copy aside under a %s form',
+    (s) => {
+      writeDraft(b, copy('target'));
+      open(a);
+      if (s === 'dirty') {
+        type(a, 'typed');
+        localStorage.removeItem(draftKey(a));
+      }
+      move(a, b);
+      expect(stored(b).waiting).toEqual(['target']);
+      expect(offered(b)).toEqual(['target']);
+      expect(formStatus(store.getState().forms[b])).toBe(
+        s === 'dirty' ? 'dirty' : 'pristine'
+      );
+    }
+  );
+
+  it('holds the form when the target copy cannot be set aside', () => {
+    writeDraft(b, copy('target'));
+    open(a);
+    fail('setItem', () => true);
+    move(a, b);
+    type(b, 'typed');
+    expect(stored(b)).toEqual({ live: 'target', waiting: [] });
+    expect(store.getState().held[b]).toBe(true);
+    expect(store.getState().moveFailures[b]).toBeDefined();
+  });
+});
+
+describe('moveForm without drafts', () => {
+  it('re-keys a signed-out session without a warning', () => {
+    store.getState().setUserId(null);
+    open(a);
+    type(a, 'typed');
+    move(a, b);
+    expect(store.getState().forms[b]).toBeDefined();
+    expect(store.getState().failures[b]).toBeUndefined();
+  });
+
+  it('re-keys when reading localStorage throws', () => {
+    open(a);
+    const spy = vi
+      .spyOn(globalThis, 'localStorage', 'get')
+      .mockImplementation(() => {
+        throw new Error('blocked');
+      });
+    onTestFinished(() => spy.mockRestore());
+    move(a, b);
+    expect(store.getState().forms[b]).toBeDefined();
+    expect(store.getState().failures[b]).toBeUndefined();
+  });
+});

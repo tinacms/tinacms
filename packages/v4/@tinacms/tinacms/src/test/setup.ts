@@ -55,6 +55,7 @@ beforeEach(() => {
     unstored: {},
     failures: {},
     swapFailures: {},
+    moveFailures: {},
     hidden: {},
     promptDown: {},
     active: null,

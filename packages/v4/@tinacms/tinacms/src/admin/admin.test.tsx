@@ -9,7 +9,15 @@ import {
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { toast } from '@tinacms/ui/components/toast';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest';
 import { asResolvedConfig } from '../config';
 import type { ContentProvider, DocumentEntry } from '../core/content/contract';
 import { toFieldAddress } from '../core/field/address';
@@ -1533,6 +1541,67 @@ describe('TinaAdmin draft recovery contract', () => {
     expect(update.mock.calls[1][2]).toMatchObject({
       title: expect.stringMatching(/\?$/),
     });
+  });
+
+  it('warns again for each failed rename to a path that already warned', async () => {
+    const warning = 'Edits can’t be stored in this browser';
+    const move = (from: typeof hello, to: typeof hello) =>
+      act(() => useFormStore.getState().moveForm(from, to));
+    const real = localStorage.setItem.bind(localStorage);
+    const spy = vi
+      .spyOn(localStorage, 'setItem')
+      .mockImplementation((key, value) => {
+        if (key.includes('second')) throw new DOMException('full');
+        real(key, value);
+      });
+    onTestFinished(() => spy.mockRestore());
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await openDoc(/hello\.mdx/);
+    await screen.findByLabelText(/^Title\b/);
+    const failRename = () => {
+      store(hello, { title: 'Mine' }, { title: 'Hello' });
+      move(hello, second);
+      goTo(`#/collections/post/${encodeURIComponent(second)}`);
+    };
+    failRename();
+    await waitFor(() => expect(screen.getByText(warning)).toBeVisible());
+    act(() => toast.dismiss());
+    await waitFor(() => expect(screen.queryByText(warning)).toBeNull());
+    move(second, hello);
+    goTo(`#/collections/post/${encodeURIComponent(hello)}`);
+    failRename();
+    await waitFor(() => expect(screen.getByText(warning)).toBeVisible());
+
+    // A branch switch resets the per-form counts, and the path still warns.
+    act(() => toast.dismiss());
+    await waitFor(() => expect(screen.queryByText(warning)).toBeNull());
+    act(() => {
+      useFormStore.getState().setBranch('other');
+      useFormStore.getState().setBranch(undefined);
+    });
+    failRename();
+    await waitFor(() => expect(screen.getByText(warning)).toBeVisible());
+  });
+
+  it('warns when a document whose stored edits did not move is opened later', async () => {
+    const real = localStorage.setItem.bind(localStorage);
+    const spy = vi
+      .spyOn(localStorage, 'setItem')
+      .mockImplementation((key, value) => {
+        if (key.includes('second')) throw new DOMException('full');
+        real(key, value);
+      });
+    onTestFinished(() => spy.mockRestore());
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    store(hello, { title: 'Mine' }, { title: 'Hello' });
+    useFormStore.getState().moveForm(hello, second);
+    await openDoc(/second\.mdx/);
+    await waitFor(() =>
+      expect(
+        screen.getByText('Edits can’t be stored in this browser')
+      ).toBeVisible()
+    );
+    expect(readDraft(hello)?.values).toEqual({ title: 'Mine' });
   });
 
   it('rows 22 and 26: with the move-aside write failing, the warning shows and no screen says kept', async () => {

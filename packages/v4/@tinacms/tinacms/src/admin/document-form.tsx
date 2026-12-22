@@ -1093,12 +1093,16 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
 }
 
 // Edits that cannot be written to storage are not kept. The warning stays until
-// dismissed and shows once per document in a session.
-const warnedStorage = new Set<string>();
+// dismissed and shows once per document in a session, and again after each
+// failed rename. The map holds the rename failure it last warned at.
+const warnedStorage = new Map<string, number | undefined>();
 function StorageWarning({ scope }: { scope: FormScope }) {
   const failures = useFormStore((state) => state.failures[scope.formId]);
   const swapFailures = useFormStore(
     (state) => state.swapFailures[scope.formId]
+  );
+  const moveFailures = useFormStore(
+    (state) => state.moveFailures[scope.formId]
   );
   const lastSwap = useRef(swapFailures);
   useEffect(() => {
@@ -1106,8 +1110,10 @@ function StorageWarning({ scope }: { scope: FormScope }) {
     const swapped = swapFailures !== lastSwap.current;
     lastSwap.current = swapFailures;
     if (!failures) return;
-    if (warnedStorage.has(scope.path) && !swapped) return;
-    warnedStorage.add(scope.path);
+    const warnedAt = warnedStorage.get(scope.path);
+    const moved = moveFailures !== undefined && moveFailures !== warnedAt;
+    if (warnedStorage.has(scope.path) && !swapped && !moved) return;
+    warnedStorage.set(scope.path, moveFailures ?? warnedAt);
     toast({
       id: `storage-warning:${scope.path}`,
       tone: 'warning',
@@ -1116,7 +1122,7 @@ function StorageWarning({ scope }: { scope: FormScope }) {
       dismissible: true,
       duration: Number.POSITIVE_INFINITY,
     });
-  }, [failures, swapFailures, scope.path]);
+  }, [failures, swapFailures, moveFailures, scope.path]);
   return null;
 }
 

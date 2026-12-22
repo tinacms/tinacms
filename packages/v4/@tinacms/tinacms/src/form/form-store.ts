@@ -14,8 +14,7 @@ import type { TinaDocument } from '../core/schema/types';
 import {
   type DraftUserScope,
   listStoredDraftIds,
-  moveDrafts,
-  moveDraftsToBranch,
+  moveStoredDrafts,
   readDraft,
   readWaitingDrafts,
   removeAllDrafts,
@@ -154,6 +153,8 @@ export interface FormStore {
   failures: Partial<Record<FormId, number>>;
   /** Counts failed swaps per form. A swap that does nothing must say so every time. */
   swapFailures: Partial<Record<FormId, number>>;
+  /** Marks a rename that left copies behind. Never repeats, so each one warns again. */
+  moveFailures: Partial<Record<FormId, number>>;
   /** Forms whose Resume prompt is hidden after a failed Resume. Leaving the document keeps it down until reload (ADR-026 §2). */
   hidden: Partial<Record<FormId, true>>;
   /** Forms the editor left while copies waited. Their Resume prompt stays down until reload or until a new copy joins the waiting list (ADR-026 §2). */
@@ -347,6 +348,7 @@ const PER_FORM_KEYS = [
   'unstored',
   'failures',
   'swapFailures',
+  'moveFailures',
   'hidden',
   'promptDown',
   'revealOnOpen',
@@ -378,6 +380,7 @@ const carriedEntries = (
   unstored: pickForms(state.unstored, carry),
   failures: pickForms(state.failures, carry),
   swapFailures: pickForms(state.swapFailures, carry),
+  moveFailures: pickForms(state.moveFailures, carry),
   hidden: pickForms(state.hidden, carry),
   promptDown: pickForms(state.promptDown, carry),
   revealOnOpen: pickForms(state.revealOnOpen, carry),
@@ -468,6 +471,34 @@ const waitingOf = (
   return live ? [...waiting, live] : waiting;
 };
 
+let moveFailureClock = 0;
+
+// Moves a renamed form's stored copies. With nothing to move, a form in memory
+// still sets aside the copy at the new path, which its next write would overwrite.
+const moveRenamedDrafts = (
+  from: FormId,
+  to: FormId,
+  userId: DraftUserScope,
+  branch: string | undefined,
+  inMemory: boolean
+): StoreResult => {
+  if (userId === null) return 'off';
+  if (
+    readDraft(from, userId, branch) ||
+    readWaitingDrafts(from, userId, branch).length > 0
+  ) {
+    return moveStoredDrafts(
+      userId,
+      { formId: from, branch },
+      { formId: to, branch }
+    );
+  }
+  const target = inMemory ? readDraft(to, userId, branch) : undefined;
+  return target && setDraftAside(to, target, userId, branch) === 'failed'
+    ? 'failed'
+    : 'ok';
+};
+
 export const fieldDirty = (
   scope: OpenForm | undefined,
   address: FieldAddress
@@ -538,6 +569,7 @@ export const useFormStore = create<FormStore>()(
         unstored: {},
         failures: {},
         swapFailures: {},
+        moveFailures: {},
         hidden: {},
         promptDown: {},
         active: null,
@@ -710,11 +742,10 @@ export const useFormStore = create<FormStore>()(
             (formId) =>
               [
                 formId,
-                moveDraftsToBranch(
-                  formId,
+                moveStoredDrafts(
                   before.userId,
-                  before.branch,
-                  branch
+                  { formId, branch: before.branch },
+                  { formId, branch }
                 ),
               ] as const
           );
@@ -871,6 +902,7 @@ export const useFormStore = create<FormStore>()(
               unstored: {},
               failures: {},
               swapFailures: {},
+              moveFailures: {},
               hidden: {},
               promptDown: {},
               active: null,
@@ -1147,22 +1179,81 @@ export const useFormStore = create<FormStore>()(
         },
 
         moveForm: (from, to) => {
-          const { userId, branch } = readFormStore();
-          moveDrafts(from, to, userId, branch);
+          if (from === to) return;
+          const before = readFormStore();
+          const { userId, branch } = before;
+          const inMemory = before.forms[from] !== undefined;
+          const movesLive = readDraft(from, userId, branch) !== undefined;
+          const waitedAtTarget = readWaitingDrafts(to, userId, branch).length;
+          const result = moveRenamedDrafts(from, to, userId, branch, inMemory);
+          const failed = result === 'failed';
+          const joined =
+            readWaitingDrafts(to, userId, branch).length > waitedAtTarget;
+          // A dirty form already at the new path must not overwrite a moved copy.
+          const overTarget =
+            !inMemory &&
+            !failed &&
+            movesLive &&
+            formStatus(before.forms[to]) === 'dirty';
+          // Set when storage now decides what the form at the new path holds and offers.
+          const settled =
+            result !== 'off' && (inMemory || overTarget)
+              ? {
+                  held: failed
+                    ? readDraft(to, userId, branch) !== undefined
+                    : overTarget || before.held[from] === true,
+                }
+              : undefined;
+          const copies = settled
+            ? waitingOf(to, userId, branch, settled.held)
+            : [];
           apply((state) => {
             const rekey = <T>(record: Partial<Record<FormId, T>>) => {
               const { [from]: moved, ...rest } = record;
               return moved === undefined ? record : { ...rest, [to]: moved };
             };
+            const dropBoth = <T>(record: Partial<Record<FormId, T>>) =>
+              withoutKey(withoutKey(record, from), to);
+            // A failed move leaves the old path's copies behind, so their entries go.
+            const carried = <T>(record: Partial<Record<FormId, T>>) =>
+              failed ? withoutKey(record, from) : rekey(record);
+            let waiting = carried(state.waiting);
+            let held = carried(state.held);
+            if (settled) {
+              waiting =
+                copies.length > 0
+                  ? { ...waiting, [to]: copies }
+                  : withoutKey(waiting, to);
+              held = settled.held
+                ? { ...held, [to]: true }
+                : withoutKey(held, to);
+            }
+            // After a good move an old failure says nothing about the new path.
+            const marks = result === 'ok' && !held[to] ? dropBoth : rekey;
             return {
               forms: rekey(state.forms),
               saves: rekey(state.saves),
-              waiting: rekey(state.waiting),
-              held: rekey(state.held),
-              unstored: rekey(state.unstored),
-              failures: rekey(state.failures),
-              swapFailures: rekey(state.swapFailures),
-              hidden: rekey(state.hidden),
+              waiting,
+              held,
+              unstored: failed
+                ? { ...rekey(state.unstored), [to]: true }
+                : marks(state.unstored),
+              failures: failed
+                ? withFailure(rekey(state.failures), to)
+                : marks(state.failures),
+              swapFailures: marks(state.swapFailures),
+              moveFailures: failed
+                ? {
+                    ...withoutKey(state.moveFailures, from),
+                    [to]: ++moveFailureClock,
+                  }
+                : result === 'ok'
+                  ? dropBoth(state.moveFailures)
+                  : withoutKey(state.moveFailures, from),
+              hidden: joined
+                ? withoutKey(rekey(state.hidden), to)
+                : rekey(state.hidden),
+              promptDown: withoutKey(state.promptDown, to),
               collections: rekey(state.collections),
               revealOnOpen: rekey(state.revealOnOpen),
               savePending: rekey(state.savePending),
