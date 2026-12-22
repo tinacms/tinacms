@@ -2,7 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { asResolvedConfig } from '../config';
-import type { CollectionSchema, TinaDocument } from '../core/schema/types';
+import type { DocumentShape, TinaDocument } from '../core/schema/types';
 import { FormProvider, TinaProvider, useFormId } from '../editor';
 import { formStatus, useFormStore } from '../form/form-store';
 import { t } from '../index';
@@ -13,7 +13,7 @@ import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import { LevelHead } from '../test/level-head';
 import { DocumentForm } from './document-form';
 
-const collectionFor = (display?: ListDisplay): CollectionSchema => ({
+const collectionFor = (display?: ListDisplay): DocumentShape => ({
   name: 'page',
   label: 'Pages',
   format: 'mdx',

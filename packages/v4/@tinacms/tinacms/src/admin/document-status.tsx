@@ -1,6 +1,6 @@
 import { Badge } from '@tinacms/ui/components/badge';
 import type { ReactNode } from 'react';
-import { useFormId, useStaleDraft } from '../editor/hooks';
+import { useFormId } from '../editor/hooks';
 import {
   type FormId,
   type FormStatus,
@@ -8,7 +8,7 @@ import {
 } from '../form/form-store';
 
 const STATUS_BADGES: Record<FormStatus, ReactNode> = {
-  pristine: <Badge kind='label'>No changes</Badge>,
+  pristine: null,
   dirty: <Badge kind='unsaved' />,
   clean: (
     <Badge kind='tag' tone='success'>
@@ -17,26 +17,14 @@ const STATUS_BADGES: Record<FormStatus, ReactNode> = {
   ),
 };
 
-// `quiet` drops the "No changes" chip while the Resume prompt asks about waiting edits.
-export function FormStatusBadge({
-  formId,
-  quiet = false,
-}: {
-  formId: FormId;
-  quiet?: boolean;
-}) {
-  const status = useFormStatus(formId);
-  if (quiet && status === 'pristine') return null;
-  return STATUS_BADGES[status];
+export function FormStatusBadge({ formId }: { formId: FormId }) {
+  return STATUS_BADGES[useFormStatus(formId)];
 }
 
 export function DocumentStatus() {
   return (
     <span role='status'>
-      <FormStatusBadge
-        formId={useFormId()}
-        quiet={useStaleDraft()?.cause !== undefined}
-      />
+      <FormStatusBadge formId={useFormId()} />
     </span>
   );
 }

@@ -652,6 +652,7 @@ function ErrorSheet({
             return returnFocusTo?.() ?? true;
           }}
         >
+          {chrome}
           <header className='flex flex-none items-center gap-2 border-b border-border py-3.5 pr-14 pl-5'>
             <DialogPrimitive.Title className='m-0 inline-flex items-center gap-2 font-heading text-md leading-title font-semibold text-foreground'>
               Errors
@@ -697,7 +698,6 @@ function ErrorSheet({
               </ul>
             </>
           )}
-          {chrome}
         </DialogPrimitive.Popup>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>

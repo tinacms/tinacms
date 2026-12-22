@@ -12,31 +12,31 @@ const open = async (page: Page) => {
 const button = (page: Page, name: string) =>
   page.getByRole('button', { name, exact: true });
 
-test('Restore preview moves focus to Maximise form on the other side', async ({
+test('Collapse preview moves focus to Maximise on the other side', async ({
   page,
 }) => {
   await open(page);
-  await button(page, 'Maximise preview').click();
-  await expect(button(page, 'Restore preview')).toBeFocused();
-  await button(page, 'Restore preview').click();
-  await expect(button(page, 'Maximise form')).toBeFocused();
+  await button(page, 'Expand preview').click();
+  await expect(button(page, 'Collapse preview')).toBeFocused();
+  await button(page, 'Collapse preview').click();
+  await expect(button(page, 'Maximise')).toBeFocused();
 });
 
-test('Maximise form and Restore form keep focus on the form header button', async ({
+test('Maximise and Restore keep focus on the form header button', async ({
   page,
 }) => {
   await open(page);
-  await button(page, 'Maximise form').click();
-  await expect(button(page, 'Restore form')).toBeFocused();
-  await button(page, 'Restore form').click();
-  await expect(button(page, 'Maximise form')).toBeFocused();
+  await button(page, 'Maximise').click();
+  await expect(button(page, 'Restore')).toBeFocused();
+  await button(page, 'Restore').click();
+  await expect(button(page, 'Maximise')).toBeFocused();
 });
 
-test('Escape restores and focuses Maximise form from either start', async ({
+test('Escape restores and focuses Maximise from either start', async ({
   page,
 }) => {
   await open(page);
-  await button(page, 'Maximise preview').click();
+  await button(page, 'Expand preview').click();
   await page.keyboard.press('Escape');
-  await expect(button(page, 'Maximise form')).toBeFocused();
+  await expect(button(page, 'Maximise')).toBeFocused();
 });

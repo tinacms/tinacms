@@ -9,7 +9,7 @@ import { buildSearchRecord } from '../../core/search/record';
 import { SearchError } from '../../core/search/contract';
 import { defineSearchPlugin } from '../../plugins/search/search.plugin';
 import type { SearchIndexProvider } from '../../core/search/index-contract';
-import type { CollectionSchema } from '../../core/schema/types';
+import type { DocumentShape } from '../../core/schema/types';
 import { createLocalDataLayer } from '../../plugins/content/local/server/local-data-layer';
 import { tinaCloud } from '../../plugins/tinacloud/tinacloud.plugin';
 import { runCli } from '../index';
@@ -28,7 +28,7 @@ vi.mock(
 
 let rootDir: string;
 
-const collection = (name: string, withPath = true): CollectionSchema => ({
+const collection = (name: string, withPath = true): DocumentShape => ({
   name,
   ...(withPath ? { path: `content/${name}` } : {}),
   format: 'json',
@@ -51,7 +51,7 @@ const configWith = (
   provider: ReturnType<typeof providerWith>,
   options: {
     fields?: Record<string, Record<string, number>>;
-    collections?: CollectionSchema[];
+    collections?: DocumentShape[];
     events?: string[];
   } = {}
 ): ResolvedConfig =>
@@ -270,7 +270,7 @@ describe('tinacms search reindex with a provider that indexes itself (AC25)', ()
 });
 
 describe('tinacms search reindex and the schema', () => {
-  const site = (withPath = true): CollectionSchema => ({
+  const site = (withPath = true): DocumentShape => ({
     name: 'site',
     ...(withPath ? { path: 'content' } : {}),
     format: 'json',
@@ -281,10 +281,7 @@ describe('tinacms search reindex and the schema', () => {
     await writeDoc('content/about.json', '{"title":"About"}');
     await writeDoc('content/posts/a.json', '{"title":"Post A"}');
   };
-  const listed = async (
-    collection: CollectionSchema,
-    schema: CollectionSchema[]
-  ) => {
+  const listed = async (collection: DocumentShape, schema: DocumentShape[]) => {
     const layer = createLocalDataLayer({
       rootDir: rootDir,
       collections: schema.filter(({ path: folder }) => folder),
@@ -349,7 +346,7 @@ describe('tinacms search reindex and the schema', () => {
 });
 
 describe('tinacms search reindex source documents', () => {
-  const article = (name: string, format: 'mdx' | 'md'): CollectionSchema => ({
+  const article = (name: string, format: 'mdx' | 'md'): DocumentShape => ({
     name,
     path: `content/${name}`,
     format,
@@ -430,7 +427,7 @@ describe('tinacms search reindex source documents', () => {
       '---\ntitle: T\nconstructor: own\n---\n\nbody\n'
     );
     const provider = providerWith();
-    const withProto: CollectionSchema = {
+    const withProto: DocumentShape = {
       ...article('doc', 'mdx'),
       fields: [
         { name: 'title', type: 'string' },
