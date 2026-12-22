@@ -6706,6 +6706,16 @@ describe('edits typed while the branch changes', () => {
     await act(async () => read());
     await waitFor(() => expect(title()).toHaveValue('Second'));
     expect(screen.getByText('No changes')).toBeVisible();
+    await waitFor(() =>
+      expect(
+        screen.queryByText('Edits to “Hello!” are kept in this browser')
+      ).toBeNull()
+    );
+    open(HELLO);
+    open(OTHER);
+    expect(
+      screen.getByText('Edits to “Second typed” are kept in this browser')
+    ).toBeVisible();
 
     await user.type(title(), '?');
     await user.keyboard('{Meta>}s{/Meta}');
@@ -6756,6 +6766,22 @@ describe('edits typed while the branch changes', () => {
     await waitFor(() => expect(title()).toHaveValue('Second typed'));
     expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible();
     expect(screen.queryByText('Resume your unsaved edits?')).toBeNull();
+
+    saveToNewBranch?.mockImplementationOnce(async ({ path, value }) => ({
+      path,
+      document: value,
+    }));
+    await user.keyboard('{Meta>}s{/Meta}');
+    const confirm = await screen.findByRole('dialog', {
+      name: 'Save to a new branch',
+    });
+    await user.click(within(confirm).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saveToNewBranch).toHaveBeenCalledTimes(2));
+    expect(saveToNewBranch?.mock.calls[1]?.[0]).toMatchObject({
+      path: OTHER,
+      from: 'main',
+      value: { title: 'Second typed' },
+    });
   });
 
   it('leaves the saved document mounted', async () => {
@@ -6766,6 +6792,7 @@ describe('edits typed while the branch changes', () => {
     await onNewBranch();
     await waitFor(() => expect(title()).toHaveValue('Hello!?'));
     expect(title()).toBe(input);
+    expect(input).toHaveFocus();
   });
 
   it('says nothing about a clean document', async () => {
@@ -6780,6 +6807,55 @@ describe('edits typed while the branch changes', () => {
     await waitFor(() =>
       expect(screen.queryByText(/in this browser/)).toBeNull()
     );
+  });
+
+  it('holds refused edits through a failed read of the new branch', async () => {
+    refuseSecondDrafts();
+    const { user, finish } = await saveThenOpenSecond();
+    open(OTHER);
+    await user.type(await screen.findByLabelText(/^Title\b/), ' typed');
+    failGet = true;
+    await finish();
+    await screen.findByRole('heading', { name: 'Cannot open document' });
+    failGet = false;
+    await switchToMain(user);
+    await waitFor(() => expect(title()).toHaveValue('Second typed'));
+  });
+
+  it('shows the new branch’s document when a clean one was closed before the switch', async () => {
+    const { finish } = await saveThenOpenSecond();
+    open(OTHER);
+    await screen.findByLabelText(/^Title\b/);
+    open(HELLO);
+    await finish();
+    await onNewBranch();
+    open(OTHER);
+    await waitFor(() =>
+      expect(title()).toHaveValue('Second on the new branch')
+    );
+  });
+
+  it('never shows the previous branch’s clean document in an editable form after a switcher change', async () => {
+    const other = DATA.other;
+    DATA.other = [{ path: HELLO, document: { title: 'Hello on other' } }];
+    onTestFinished(() => {
+      DATA.other = other;
+    });
+    const user = userEvent.setup();
+    window.location.hash = hashOf(HELLO);
+    renderAdmin();
+    await screen.findByLabelText(/^Title\b/);
+    let read = () => {};
+    holdNextGet = new Promise((resolve) => {
+      read = resolve;
+    });
+    await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+    await user.click(within(dialog).getByRole('button', { name: /^other/ }));
+
+    expect(screen.queryByLabelText(/^Title\b/)).toBeNull();
+    await act(async () => read());
+    await waitFor(() => expect(title()).toHaveValue('Hello on other'));
   });
 
   it('shows the load error, and keeps the edits, when the new branch cannot read the document', async () => {
@@ -6837,6 +6913,11 @@ describe('edits typed while the branch changes', () => {
     await waitFor(() => expect(saveToNewBranch).toHaveBeenCalledOnce());
     open(OTHER);
     await user.type(await screen.findByLabelText(/^Title\b/), ' typed');
+    act(() =>
+      useFormStore
+        .getState()
+        .setSavePhase(toFormId(OTHER), { phase: 'failed', message: 'refused' })
+    );
     updateError = undefined;
     await act(async () => release());
 
@@ -6847,14 +6928,42 @@ describe('edits typed while the branch changes', () => {
       expect(screen.queryByText(/in this browser/)).toBeNull()
     );
     expect(updates).toHaveLength(0);
+    expect(useFormStore.getState().saves[toFormId(OTHER)]?.phase).toBe(
+      'failed'
+    );
+    await user.keyboard('{Meta>}s{/Meta}');
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0]).toMatchObject({
+      branch: 'feature/news-2',
+      value: { title: 'Second typed' },
+    });
   });
 
   it.each([
-    ['feature/news', 'feature/news'],
-    ['the default by name', 'main'],
+    ['feature/news', 'feature/news', false],
+    ['feature/news with storage refused', 'feature/news', true],
+    ['the default by name', 'main', false],
   ])(
     'brings the edits to the default when it switches away from %s by itself',
-    async (_case, current) => {
+    async (_case, current, refused) => {
+      const kept = draftKey(toFormId(OTHER), undefined, 'other');
+      localStorage.setItem(kept, 'another document');
+      if (refused) {
+        const real = localStorage.setItem.bind(localStorage);
+        const spy = vi
+          .spyOn(localStorage, 'setItem')
+          .mockImplementation((key, value) => {
+            if (key.includes(HELLO)) {
+              throw new DOMException('full', 'QuotaExceededError');
+            }
+            real(key, value);
+          });
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        onTestFinished(() => {
+          spy.mockRestore();
+          warn.mockRestore();
+        });
+      }
       localStorage.setItem(
         'tina-store',
         JSON.stringify({ state: { branch: { current } }, version: 0 })
@@ -6874,8 +6983,9 @@ describe('edits typed while the branch changes', () => {
       );
       await waitFor(() => expect(title()).toHaveValue('Hello typed'));
       expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible();
-      expect(screen.queryByText(/in this browser/)).toBeNull();
+      expect(screen.queryByText(/Switch back|Still unsaved/)).toBeNull();
       expect(updates).toHaveLength(0);
+      expect(localStorage.getItem(kept)).toBe('another document');
     }
   );
 });
