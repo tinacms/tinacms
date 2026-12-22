@@ -612,9 +612,8 @@ describe('useCollectionActions', () => {
     expect(draftOf(from)).toBeDefined();
   });
 
-  it('refuses a rename onto a name that holds a leftover edit draft and keeps both drafts', async () => {
-    const content = provider();
-    const { wrapper } = setup(content);
+  it('renames onto a name that holds a leftover edit draft and keeps both copies', async () => {
+    const { wrapper } = setup(provider());
     const from = 'content/posts/hello.mdx';
     const to = 'content/posts/ghost.mdx';
     keepEditsTo(from, 'Edited');
@@ -625,28 +624,84 @@ describe('useCollectionActions', () => {
     const { result } = renderHook(() => useCollectionActions('post'), {
       wrapper,
     });
-    await expect(
-      act(() => result.current.renameDocument(from, to))
-    ).rejects.toMatchObject({ code: 'name-taken' });
-    expect(content.rename).not.toHaveBeenCalled();
-    expect(draftOf(from)).toBeDefined();
-    expect(draftOf(to)).toMatchObject({ values: { title: 'Left over' } });
+    await act(() => result.current.renameDocument(from, to));
+    expect(draftOf(to)).toMatchObject({ values: { title: 'Edited' } });
+    expect(readWaitingDrafts(toFormId(to))).toMatchObject([
+      { values: { title: 'Left over' } },
+    ]);
   });
 
-  it('refuses a rename onto a name that holds only a waiting copy', async () => {
-    const content = provider();
-    const { wrapper } = setup(content);
+  it('renames onto a name that holds only a waiting copy and keeps it', async () => {
+    const { wrapper } = setup(provider());
     const to = 'content/posts/ghost.mdx';
     const left = { values: { title: 'Left over' }, baseline: {} };
     writeWaitingDrafts(toFormId(to), [left]);
     const { result } = renderHook(() => useCollectionActions('post'), {
       wrapper,
     });
+    await act(() =>
+      result.current.renameDocument('content/posts/hello.mdx', to)
+    );
+    expect(readWaitingDrafts(toFormId(to))).toEqual([left]);
+  });
+
+  it('renames a document back onto the edits a failed rename left there', async () => {
+    const { wrapper } = setup(provider());
+    const from = 'content/posts/hello.mdx';
+    const to = 'content/posts/other.mdx';
+    keepEditsTo(from, 'Edited');
+    refuseWrites((key) => key.includes(to));
+    const { result } = renderHook(() => useCollectionActions('post'), {
+      wrapper,
+    });
+    await act(() => result.current.renameDocument(from, to));
+    vi.restoreAllMocks();
+    await act(() => result.current.renameDocument(to, from));
+    expect(draftOf(from)).toMatchObject({ values: { title: 'Edited' } });
+  });
+
+  it.each([
+    ['an edited form in memory', (to: string) => keepEditsTo(to, 'Typed')],
+    [
+      'typing that storage refused',
+      (to: string) => {
+        refuseWrites((key) => key.includes(to));
+        keepEditsTo(to, 'Typed');
+        vi.restoreAllMocks();
+        expect(draftOf(to)).toBeUndefined();
+      },
+    ],
+    [
+      'a stored new-document draft',
+      (to: string) => {
+        writeDraft(toFormId(to), {
+          values: { title: 'New' },
+          baseline: {},
+          new: true,
+        });
+      },
+    ],
+  ])('refuses a rename onto a name that holds %s', async (_name, hold) => {
+    const content = provider();
+    const { wrapper } = setup(content);
+    const from = 'content/posts/hello.mdx';
+    const to = 'content/posts/ghost.mdx';
+    keepEditsTo(from, 'Edited');
+    hold(to);
+    const held = () => ({
+      from: draftOf(from),
+      to: draftOf(to),
+      form: readFormStore().forms[toFormId(to)],
+    });
+    const before = held();
+    const { result } = renderHook(() => useCollectionActions('post'), {
+      wrapper,
+    });
     await expect(
-      act(() => result.current.renameDocument('content/posts/hello.mdx', to))
+      act(() => result.current.renameDocument(from, to))
     ).rejects.toMatchObject({ code: 'name-taken' });
     expect(content.rename).not.toHaveBeenCalled();
-    expect(readWaitingDrafts(toFormId(to))).toEqual([left]);
+    expect(held()).toEqual(before);
   });
 
   it('discards every draft of a deleted document', async () => {

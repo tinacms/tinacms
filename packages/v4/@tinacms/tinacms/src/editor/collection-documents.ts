@@ -409,7 +409,7 @@ export const useCollectionActions = (collection: string): CollectionActions => {
 
   return {
     renameDocument: async (from, to) => {
-      assertNoDraft(to);
+      assertRenameTarget(to);
       refuseUnsavedReferrers((path) => path === from);
       return attempt(async () => {
         const result = await requireOperation(content.rename)(
@@ -617,4 +617,21 @@ const holdsAnyDraft = (path: string): boolean => {
     readDraft(id, userId, branch) !== undefined ||
     readWaitingDrafts(id, userId, branch).length > 0
   );
+};
+
+/**
+ * Refuses a name a rename would destroy work at: an edited form in memory, which the
+ * rename replaces, or a new document's draft. Stored edits of a saved document may be
+ * renamed onto, because the move keeps both copies. That is how edits a failed rename
+ * left behind are got back.
+ */
+const assertRenameTarget = (path: string): void => {
+  const { userId, branch, forms } = readFormStore();
+  const id = toFormId(path);
+  if (
+    forms[id]?.status === 'edited' ||
+    readDraft(id, userId, branch)?.new === true
+  ) {
+    throw new ContentError('name-taken');
+  }
 };
