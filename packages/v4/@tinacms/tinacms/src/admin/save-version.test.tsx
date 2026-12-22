@@ -439,7 +439,7 @@ describe('a new document whose file appears before its first save', () => {
 
     expect(
       await screen.findByText(
-        'Your copy is kept. Discard it from the … menu, then make it again with another name.'
+        'Your copy is kept. Discard it from the … menu beside Save, then make it again with another name.'
       )
     ).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();

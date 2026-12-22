@@ -111,7 +111,7 @@ export function saveFailureWords(
         return {
           ...failure(
             'A document or folder with that name already exists.',
-            'Your copy is kept. Discard it from the … menu, then make it again with another name.',
+            'Your copy is kept. Discard it from the … menu beside Save, then make it again with another name.',
             false,
             'Dismiss'
           ),
