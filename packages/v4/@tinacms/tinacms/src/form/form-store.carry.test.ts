@@ -351,3 +351,58 @@ describe('useFormSaveState', () => {
     expect(result.current).toMatchObject({ saving: true, busy: true });
   });
 });
+
+describe('setBranch parked forms', () => {
+  const nested = { seo: { tags: ['a', 'typed'] } };
+  const editNested = () => {
+    const stop = syncDrafts();
+    store.getState().setBranch('main');
+    store.getState().registerForm(postB, { [body]: { seo: { tags: ['a'] } } });
+    store.getState().setFieldValue(postB, body, nested);
+    return stop;
+  };
+
+  it('parks a dropped form that storage does not hold, and puts it back on its branch', () => {
+    failWrites(() => true);
+    const stop = editNested();
+    store.getState().setBranch('other');
+    expect(store.getState().forms[postB]).toBeUndefined();
+    expect(store.getState().parked.main?.forms[postB]).toBeDefined();
+
+    store.getState().setBranch('main');
+    stop();
+    expect(store.getState().forms[postB]?.values[body]).toEqual(nested);
+    expect(formStatus(store.getState().forms[postB])).toBe('dirty');
+    expect(store.getState().parked).toEqual({});
+  });
+
+  it('parks nothing when storage holds the edits', () => {
+    const stop = editNested();
+    store.getState().setBranch('other');
+    stop();
+    expect(store.getState().parked).toEqual({});
+  });
+
+  it('discards parked forms when the user changes', () => {
+    failWrites(() => true);
+    const stop = editNested();
+    store.getState().setBranch('other');
+    store.getState().setUserId(null);
+    stop();
+    expect(store.getState().parked).toEqual({});
+  });
+
+  it('keeps a parked form when a carried form of the same id arrives', () => {
+    failWrites(() => true);
+    const stop = editNested();
+    store.getState().setBranch('other');
+    store.getState().registerForm(postB, { [body]: 'x' });
+    store.getState().setFieldValue(postB, body, 'typed on other');
+    store.getState().setBranch('main', [postB]);
+    stop();
+    expect(store.getState().forms[postB]?.values[body]).toBe('typed on other');
+    expect(store.getState().parked.main?.forms[postB]?.values[body]).toEqual(
+      nested
+    );
+  });
+});

@@ -142,6 +142,14 @@ export interface FormStore {
   userEpoch: number;
   /** Counts branch changes, the same way. */
   branchEpoch: number;
+  /** The mount key of each form that a branch change carried. See `formInstance`. */
+  instances: Partial<Record<FormId, number>>;
+  /**
+   * Dirty forms that a branch change dropped and storage does not hold, by the
+   * branch they were typed on (ADR-026 §3). Memory only. `setBranch` back to
+   * that branch puts them in the forms again.
+   */
+  parked: Partial<Record<string, PerForm>>;
   /** Counts changes to stored drafts, so lists of them refresh. */
   draftsVersion: number;
   /** The copies that wait for Resume or Discard, oldest first, per open form. */
@@ -184,7 +192,8 @@ export interface FormStore {
   discardWaiting: (formId: FormId, discarded?: readonly StoredDraft[]) => void;
   /**
    * Resets the per-branch state on a branch change. The `carry` forms move to
-   * the new branch with their save state and their stored drafts.
+   * the new branch with their save state and their stored drafts. A dropped
+   * form with edits that storage does not hold goes to `parked`.
    */
   setBranch: (branch: string | undefined, carry?: readonly FormId[]) => void;
   beginSave: () => void;
@@ -353,6 +362,17 @@ const PER_FORM_KEYS = [
 ] as const satisfies readonly (keyof FormStore)[];
 
 type PerFormKey = (typeof PER_FORM_KEYS)[number];
+type PerForm = Pick<FormStore, PerFormKey>;
+
+/** The key of `parked` for a branch. The default branch has no name. */
+export const parkedKey = (branch: string | undefined): string => branch ?? '';
+
+/**
+ * The mount key of a form. A branch change that does not carry the form changes
+ * it, so the editor rebuilds the form from the document of the current branch.
+ */
+export const formInstance = (state: FormStore, formId: FormId): number =>
+  state.instances[formId] ?? state.branchEpoch;
 
 const pickForms = <T>(
   record: Partial<Record<FormId, T>>,
@@ -365,10 +385,7 @@ const pickForms = <T>(
   return picked;
 };
 
-const carriedEntries = (
-  state: FormStore,
-  carry: readonly FormId[]
-): Pick<FormStore, PerFormKey> => ({
+const carriedEntries = (state: PerForm, carry: readonly FormId[]): PerForm => ({
   forms: pickForms(state.forms, carry),
   saves: pickForms(state.saves, carry),
   savePending: pickForms(state.savePending, carry),
@@ -382,6 +399,31 @@ const carriedEntries = (
   promptDown: pickForms(state.promptDown, carry),
   revealOnOpen: pickForms(state.revealOnOpen, carry),
 });
+
+const mergedEntries = (under: PerForm, over: PerForm): PerForm => ({
+  forms: { ...under.forms, ...over.forms },
+  saves: { ...under.saves, ...over.saves },
+  savePending: { ...under.savePending, ...over.savePending },
+  collections: { ...under.collections, ...over.collections },
+  waiting: { ...under.waiting, ...over.waiting },
+  held: { ...under.held, ...over.held },
+  unstored: { ...under.unstored, ...over.unstored },
+  failures: { ...under.failures, ...over.failures },
+  swapFailures: { ...under.swapFailures, ...over.swapFailures },
+  hidden: { ...under.hidden, ...over.hidden },
+  promptDown: { ...under.promptDown, ...over.promptDown },
+  revealOnOpen: { ...under.revealOnOpen, ...over.revealOnOpen },
+});
+
+// Whether the form holds unsaved edits that the live copy of its branch does not.
+const holdsUnstoredEdits = (state: FormStore, formId: FormId): boolean => {
+  const scope = state.forms[formId];
+  if (!isEdited(scope) || formStatus(scope) !== 'dirty') return false;
+  const live = readDraft(formId, state.userId, state.branch);
+  return (
+    !live || !valuesEqual(toFormValues(live.values), scope.values, scope.equal)
+  );
+};
 
 const sameDraft = (a: StoredDraft, b: StoredDraft) =>
   JSON.stringify(a) === JSON.stringify(b);
@@ -532,6 +574,8 @@ export const useFormStore = create<FormStore>()(
         branch: undefined,
         userEpoch: 0,
         branchEpoch: 0,
+        instances: {},
+        parked: {},
         draftsVersion: 0,
         waiting: {},
         held: {},
@@ -706,6 +750,10 @@ export const useFormStore = create<FormStore>()(
           const before = readFormStore();
           if (before.branch === branch) return;
           const carried = carry.filter((formId) => before.forms[formId]);
+          const unstoredDropped = openFormIds(before.forms).filter(
+            (formId) =>
+              !carried.includes(formId) && holdsUnstoredEdits(before, formId)
+          );
           const moves = carried.map(
             (formId) =>
               [
@@ -740,10 +788,26 @@ export const useFormStore = create<FormStore>()(
           apply((state) => {
             if (state.branch === branch) return state;
             const kept = carriedEntries(state, carried);
-            return {
+            const from = parkedKey(state.branch);
+            const to = parkedKey(branch);
+            const { [from]: leftBefore, [to]: back, ...parked } = state.parked;
+            if (unstoredDropped.length > 0) {
+              const dropped = carriedEntries(state, unstoredDropped);
+              parked[from] = leftBefore
+                ? mergedEntries(leftBefore, dropped)
+                : dropped;
+            } else if (leftBefore) {
+              parked[from] = leftBefore;
+            }
+            // A carried form wins over a parked one of the same id, which stays parked.
+            const parkedIds = back ? openFormIds(back.forms) : [];
+            const restored = parkedIds.filter((id) => !carried.includes(id));
+            const stillParked = parkedIds.filter((id) => carried.includes(id));
+            if (back && stillParked.length > 0) {
+              parked[to] = carriedEntries(back, stillParked);
+            }
+            const moved: PerForm = {
               ...kept,
-              branch,
-              branchEpoch: state.branchEpoch + 1,
               // A copy that stayed under the old branch is not on this one.
               waiting: joined.reduce(
                 (waiting, [formId, copies]) =>
@@ -768,6 +832,17 @@ export const useFormStore = create<FormStore>()(
                 kept.held
               ),
               failures: unmoved.reduce(withFailure, kept.failures),
+            };
+            return {
+              ...(back
+                ? mergedEntries(moved, carriedEntries(back, restored))
+                : moved),
+              parked,
+              instances: Object.fromEntries(
+                carried.map((formId) => [formId, formInstance(state, formId)])
+              ),
+              branch,
+              branchEpoch: state.branchEpoch + 1,
               active: null,
               hovered: null,
               saveAll: IDLE_SAVE_ALL,
@@ -864,6 +939,7 @@ export const useFormStore = create<FormStore>()(
             return {
               userId,
               userEpoch: state.userEpoch + 1,
+              parked: {},
               forms: {},
               saves: {},
               waiting: {},
@@ -1304,6 +1380,9 @@ const markStorage = (formId: FormId, failed: boolean) => {
   );
 };
 
+export const useFormInstance = (formId: FormId): number =>
+  useFormStore((state) => formInstance(state, formId));
+
 export const useFormStatus = (formId: FormId): FormStatus =>
   useFormStore((state) => formStatus(state.forms[formId]));
 
@@ -1447,6 +1526,12 @@ export const useSaveAllFailureCount = (): number =>
   useFormStore((state) => failedIds(state).length);
 
 export const useAnyFormDirty = (): boolean => useFormStore(anyFormDirty);
+
+/** The open forms with unsaved edits, for a branch change that carries them all. */
+export const readDirtyFormIds = (): FormId[] => {
+  const { forms } = readFormStore();
+  return openFormIds(forms).filter((id) => formStatus(forms[id]) === 'dirty');
+};
 
 /** Whether any form is dirty right now, for code that runs outside a render. */
 export const readAnyFormDirty = (): boolean => anyFormDirty(readFormStore());

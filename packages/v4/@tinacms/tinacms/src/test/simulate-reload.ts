@@ -3,6 +3,8 @@ import { IDLE_SAVE_ALL, useFormStore } from '../form/form-store';
 export const simulateReload = () => {
   useFormStore.setState({
     userId: undefined,
+    instances: {},
+    parked: {},
     forms: {},
     waiting: {},
     held: {},

@@ -6,13 +6,18 @@ import { useTinaStore } from '../editor/hooks';
 import { parsePullRequest } from '../core/branch/pull-request';
 import type { BranchView } from '../editor/branch';
 import { listStoredDraftIds } from '../form/drafts';
-import { formStatus, openFormIds, useFormStore } from '../form/form-store';
+import {
+  formStatus,
+  openFormIds,
+  parkedKey,
+  useFormStore,
+} from '../form/form-store';
 
 const NO_COUNTS: Record<string, number> = {};
 
 /**
  * This editor's unsaved documents per branch. The current branch counts the same set as
- * Home's "Review N unsaved"; the others count their stored drafts. Reads storage only while
+ * Home's "Review N unsaved"; the others count their stored drafts and parked forms. Reads storage only while
  * `open`, so editing with the switcher closed costs nothing.
  */
 function useUnsavedCounts(
@@ -33,7 +38,12 @@ function useUnsavedCounts(
                 (id) => formStatus(state.forms[id]) === 'dirty'
               )
             : [];
-        const count = new Set([...dirty, ...stored]).size;
+        const parked = state.parked[parkedKey(key)];
+        const count = new Set([
+          ...dirty,
+          ...stored,
+          ...(parked ? openFormIds(parked.forms) : []),
+        ]).size;
         if (count > 0) counts[name] = count;
       }
       return counts;

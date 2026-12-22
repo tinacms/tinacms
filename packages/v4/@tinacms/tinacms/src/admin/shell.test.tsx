@@ -6601,3 +6601,281 @@ describe('saving state transitions', () => {
     errors.mockRestore();
   });
 });
+
+describe('edits typed while the branch changes', () => {
+  const HELLO = 'content/posts/hello.mdx';
+  const OTHER = 'content/posts/second.mdx';
+  const hashOf = (path: string) =>
+    `#/collections/post/${encodeURIComponent(path)}`;
+  const title = () => screen.getByLabelText(/^Title\b/);
+  const open = (path: string) =>
+    act(() => {
+      window.location.hash = hashOf(path);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+
+  const addSecondDocument = () => {
+    const main = DATA.main;
+    DATA.main = [...main, { path: OTHER, document: { title: 'Second' } }];
+    onTestFinished(() => {
+      DATA.main = main;
+    });
+  };
+
+  // A save of hello to a new branch that holds until `finish`, then lands on a
+  // branch whose copy of the second document is `onNewBranch`.
+  const saveThenOpenSecond = async (
+    onNewBranch = 'Second on the new branch'
+  ) => {
+    addSecondDocument();
+    let release = () => {};
+    saveToNewBranch = vi.fn(async ({ name, path, value }) => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      created[name] = [
+        { path, document: value },
+        { path: OTHER, document: { title: onNewBranch } },
+      ];
+      return { path, document: value };
+    });
+    const user = userEvent.setup();
+    window.location.hash = '#/screens/branch-action';
+    renderAdmin();
+    await screen.findByText('branch action screen');
+    open(HELLO);
+    await user.type(await screen.findByLabelText(/^Title\b/), '!');
+    await user.keyboard('{Meta>}s{/Meta}');
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Save to a new branch',
+    });
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saveToNewBranch).toHaveBeenCalledOnce());
+    return { user, finish: () => act(async () => release()) };
+  };
+  const onNewBranch = () =>
+    screen.findByRole('button', { name: /^Branch: docs\/hello-edits/ });
+  const switchToMain = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+    await user.click(within(dialog).getByRole('button', { name: /^main/ }));
+    await screen.findByRole('button', { name: /^Branch: main/ });
+  };
+  const statusBar = () =>
+    screen.getByRole('contentinfo', { name: 'Status bar' });
+  const reloadBlocked = () => {
+    const event = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  const refuseSecondDrafts = () => {
+    const real = localStorage.setItem.bind(localStorage);
+    const spy = vi
+      .spyOn(localStorage, 'setItem')
+      .mockImplementation((key, value) => {
+        if (key.includes(OTHER)) {
+          throw new DOMException('full', 'QuotaExceededError');
+        }
+        real(key, value);
+      });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    onTestFinished(() => {
+      spy.mockRestore();
+      warn.mockRestore();
+    });
+  };
+
+  it('keeps them on the branch they were typed on, and writes none of them to the new one', async () => {
+    const { user, finish } = await saveThenOpenSecond('Second');
+    open(OTHER);
+    await user.type(await screen.findByLabelText(/^Title\b/), ' typed');
+    let read = () => {};
+    holdNextGet = new Promise((resolve) => {
+      read = resolve;
+    });
+    await finish();
+
+    await onNewBranch();
+    expect(screen.queryByLabelText(/^Title\b/)).toBeNull();
+    const dropped = (
+      await screen.findByText(
+        'Edits to “Second typed” are kept in this browser'
+      )
+    ).closest('[data-slot=toast]') as HTMLElement;
+    expect(within(dropped).getByText('Still unsaved on main.')).toBeVisible();
+    await act(async () => read());
+    await waitFor(() => expect(title()).toHaveValue('Second'));
+    expect(screen.getByText('No changes')).toBeVisible();
+
+    await user.type(title(), '?');
+    await user.keyboard('{Meta>}s{/Meta}');
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0]).toMatchObject({
+      branch: 'docs/hello-edits',
+      value: { title: 'Second?' },
+    });
+
+    await switchToMain(user);
+    await waitFor(() => expect(title()).toHaveValue('Second'));
+    const prompt = (
+      await screen.findByText('Resume your unsaved edits?')
+    ).closest('[data-slot=toast]') as HTMLElement;
+    await user.click(within(prompt).getByRole('button', { name: 'Resume' }));
+    await waitFor(() => expect(title()).toHaveValue('Second typed'));
+    expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible();
+  });
+
+  it('holds edits that storage refuses in memory until the editor is back', async () => {
+    refuseSecondDrafts();
+    const { user, finish } = await saveThenOpenSecond();
+    open(OTHER);
+    await user.type(await screen.findByLabelText(/^Title\b/), ' typed');
+    await finish();
+
+    await onNewBranch();
+    expect(
+      await screen.findByText(
+        'Edits to “Second typed” are not saved in this browser'
+      )
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        'Not stored. Switch back to main and save before reloading.'
+      )
+    ).toBeVisible();
+    await waitFor(() =>
+      expect(title()).toHaveValue('Second on the new branch')
+    );
+    expect(reloadBlocked()).toBe(true);
+
+    await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+    const row = within(dialog).getByRole('button', { name: /^main/ });
+    expect(row).toHaveTextContent('1 unsaved');
+    await user.click(row);
+    await waitFor(() => expect(title()).toHaveValue('Second typed'));
+    expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible();
+    expect(screen.queryByText('Resume your unsaved edits?')).toBeNull();
+  });
+
+  it('leaves the saved document mounted', async () => {
+    const { user, finish } = await saveThenOpenSecond();
+    const input = title();
+    await user.type(input, '?');
+    await finish();
+    await onNewBranch();
+    await waitFor(() => expect(title()).toHaveValue('Hello!?'));
+    expect(title()).toBe(input);
+  });
+
+  it('says nothing about a clean document', async () => {
+    const { finish } = await saveThenOpenSecond();
+    open(OTHER);
+    await screen.findByLabelText(/^Title\b/);
+    await finish();
+    await onNewBranch();
+    await waitFor(() =>
+      expect(title()).toHaveValue('Second on the new branch')
+    );
+    await waitFor(() =>
+      expect(screen.queryByText(/in this browser/)).toBeNull()
+    );
+  });
+
+  it('shows the load error, and keeps the edits, when the new branch cannot read the document', async () => {
+    const { user, finish } = await saveThenOpenSecond();
+    open(OTHER);
+    await user.type(await screen.findByLabelText(/^Title\b/), ' typed');
+    failGet = true;
+    await finish();
+    expect(
+      await screen.findByRole('heading', { name: 'Cannot open document' })
+    ).toBeVisible();
+    expect(screen.queryByLabelText(/^Title\b/)).toBeNull();
+    expect(readDraft(toFormId(OTHER), undefined, undefined)?.values.title).toBe(
+      'Second typed'
+    );
+  });
+
+  it('brings every edit along from a deleted branch', async () => {
+    useUnprotectedBranch();
+    const source = DATA['feature/news'];
+    DATA['feature/news'] = [
+      ...source,
+      { path: OTHER, document: { title: 'Second' } },
+    ];
+    onTestFinished(() => {
+      DATA['feature/news'] = source;
+    });
+    updateError = new ContentError('branch-not-found');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let release = () => {};
+    saveToNewBranch = vi.fn(async ({ name, path, value }) => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      created[name] = [
+        { path, document: value },
+        { path: OTHER, document: { title: 'Second' } },
+      ];
+      return { path, document: value };
+    });
+    const user = userEvent.setup();
+    window.location.hash = '#/screens/branch-action';
+    renderAdmin();
+    await screen.findByText('branch action screen');
+    open(HELLO);
+    await user.type(await screen.findByLabelText(/^Title\b/), '!');
+    listOmits = 'feature/news';
+    await user.keyboard('{Meta>}s{/Meta}');
+    const dialog = await screen.findByRole('dialog', {
+      name: 'feature/news was deleted',
+    });
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Save to new branch' })
+    );
+    await waitFor(() => expect(saveToNewBranch).toHaveBeenCalledOnce());
+    open(OTHER);
+    await user.type(await screen.findByLabelText(/^Title\b/), ' typed');
+    updateError = undefined;
+    await act(async () => release());
+
+    await screen.findByRole('button', { name: /^Branch: feature\/news-2/ });
+    await waitFor(() => expect(title()).toHaveValue('Second typed'));
+    expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible();
+    await waitFor(() =>
+      expect(screen.queryByText(/in this browser/)).toBeNull()
+    );
+    expect(updates).toHaveLength(0);
+  });
+
+  it.each([
+    ['feature/news', 'feature/news'],
+    ['the default by name', 'main'],
+  ])(
+    'brings the edits to the default when it switches away from %s by itself',
+    async (_case, current) => {
+      localStorage.setItem(
+        'tina-store',
+        JSON.stringify({ state: { branch: { current } }, version: 0 })
+      );
+      listOmits = current === 'main' ? undefined : current;
+      let list = () => {};
+      heldDefault = new Promise((resolve) => {
+        list = resolve;
+      });
+      const user = userEvent.setup();
+      window.location.hash = hashOf(HELLO);
+      renderAdmin();
+      await user.type(await screen.findByLabelText(/^Title\b/), ' typed');
+      await act(async () => list());
+      await waitFor(() =>
+        expect(useFormStore.getState().branch).toBeUndefined()
+      );
+      await waitFor(() => expect(title()).toHaveValue('Hello typed'));
+      expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible();
+      expect(screen.queryByText(/in this browser/)).toBeNull();
+      expect(updates).toHaveLength(0);
+    }
+  );
+});

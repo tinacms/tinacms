@@ -50,6 +50,7 @@ import {
   toDocument,
   toFormId,
   toFormValues,
+  useFormInstance,
   useFormStore,
   valuesEqual,
 } from '../form/form-store';
@@ -615,7 +616,23 @@ export interface FormProviderProps {
   children: ReactNode;
 }
 
-export function FormProvider({
+/**
+ * The form of one document. A branch change that does not carry the form builds
+ * it again from `document` (tinacms#8207).
+ */
+export function FormProvider(props: FormProviderProps) {
+  const formId = toFormId(props.path);
+  const instance = useFormInstance(formId);
+  const [mount, setMount] = useState({ formId, instance, key: 0 });
+  if (mount.formId !== formId || mount.instance !== instance) {
+    // A new path alone keeps the form. Its sync effect seeds it again.
+    const rebuild = mount.formId === formId;
+    setMount({ formId, instance, key: mount.key + (rebuild ? 1 : 0) });
+  }
+  return <BranchForm key={mount.key} {...props} />;
+}
+
+function BranchForm({
   collection,
   path,
   document,

@@ -68,7 +68,9 @@ import {
 import {
   type FormId,
   useFormErrors,
+  formInstance,
   formStatus,
+  useFormInstance,
   useFormSaveState,
   useFormStore,
   useFormValues,
@@ -572,6 +574,18 @@ function SaveButton() {
     seenBranch.current = branchName;
     closeFailureToast();
   }, [branchName]);
+
+  // A branch change that drops the form also remounts this component, so the
+  // effect above never sees it.
+  const instance = useFormInstance(formId);
+  useEffect(
+    () => () => {
+      if (formInstance(useFormStore.getState(), formId) !== instance) {
+        closeFailureToast();
+      }
+    },
+    [formId, instance]
+  );
 
   useEffect(() => {
     const due = () => {

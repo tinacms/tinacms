@@ -10,6 +10,14 @@ type DocumentRoute = Extract<AdminRoute, { view: 'document' }>;
 
 const noticeId = (path: string) => `kept-edits:${path}`;
 
+const shownNotices = new Set<string>();
+
+/** A notice and its Open action belong to the branch that showed them. */
+export const dismissKeptEditsNotices = () => {
+  for (const id of shownNotices) toast.dismiss(id);
+  shownNotices.clear();
+};
+
 /**
  * Leaving a document that holds unsaved edits never asks and never blocks. A
  * notice says the edits stay in this browser and offers a way back to them.
@@ -43,6 +51,7 @@ export function useKeptEditsNotice(
       if (formStatus(scope) !== 'dirty') return;
       if (readFormStore().unstored[toFormId(target.path)]) return;
       const title = documentTitle(target.path, scope?.values);
+      shownNotices.add(noticeId(target.path));
       toast({
         id: noticeId(target.path),
         tone: 'info',

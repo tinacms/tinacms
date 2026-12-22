@@ -27,6 +27,7 @@ import {
   type ScopeTicket,
   formStatus,
   isStaleTicket,
+  readDirtyFormIds,
   readSaveOrSaveAllRunning,
   takeScopeTicket,
   useFormStore,
@@ -403,7 +404,12 @@ async function sendToNewBranch(
             branch: { ...state.branch, list: [...slice.list, record.name] },
           }));
         }
-        useFormStore.getState().setBranch(record.name, [record.formId]);
+        // A deleted branch cannot be switched back to, so every edit comes along.
+        const carry =
+          record.route === 'deleted'
+            ? [record.formId, ...readDirtyFormIds()]
+            : [record.formId];
+        useFormStore.getState().setBranch(record.name, [...new Set(carry)]);
         slice?.switchTo(record.name);
       },
     });

@@ -14,6 +14,7 @@ import { TinaRuntimeContext } from '../editor/context';
 import { FormProvider } from '../editor/provider';
 import { readDraft } from '../form/drafts';
 import {
+  formInstance,
   formStatus,
   readFormStore,
   toFormId,
@@ -33,19 +34,27 @@ export interface DocumentScopeProps {
 // A pinned entry holds the form on one document while the document query
 // refetches. A refetch that brings newer content must reach the form, or a save
 // writes the stale values back over the file. A dirty form keeps its pin: the
-// edits of the user come first.
+// edits of the user come first. A branch change that does not carry the form
+// ends the pin, so no form shows the document of the old branch.
 const usePinnedDocument = (
   path: string | undefined,
-  cached: DocumentEntry | undefined
+  cached: DocumentEntry | undefined,
+  instance: number
 ): DocumentEntry | undefined => {
   const dirty = useFormStore((state) =>
     path ? formStatus(state.forms[toFormId(path)]) === 'dirty' : false
   );
-  const pinned = useRef<{ path: string; entry: DocumentEntry } | null>(null);
+  const pinned = useRef<{
+    path: string;
+    instance: number;
+    entry: DocumentEntry;
+  } | null>(null);
   const newerContent =
     !dirty && cached !== undefined && pinned.current?.entry !== cached;
-  if (pinned.current?.path !== path || newerContent) {
-    pinned.current = path && cached ? { path, entry: cached } : null;
+  const stale =
+    pinned.current?.path !== path || pinned.current?.instance !== instance;
+  if (stale || newerContent) {
+    pinned.current = path && cached ? { path, instance, entry: cached } : null;
   }
   return pinned.current?.entry;
 };
@@ -58,17 +67,20 @@ export function DocumentScope({
 }: DocumentScopeProps) {
   const runtime = use(TinaRuntimeContext);
   const { entry: loaded, isLoading } = useDocument(collection?.name, path);
-  const entry = usePinnedDocument(path, loaded ?? undefined);
+  const instance = useFormStore((state) =>
+    path ? formInstance(state, toFormId(path)) : 0
+  );
+  const entry = usePinnedDocument(path, loaded ?? undefined, instance);
   const holdsNewDocument = useHasNewDocument(
     collection && path ? toFormId(path) : undefined
   );
   const isNew = !isLoading && loaded === null && holdsNewDocument;
 
   // A document with no file opens on its stored copy, with an empty baseline, so it reads as unsaved.
-  const [seededPath, setSeededPath] = useState<string | undefined>(undefined);
+  const [seeded, setSeeded] = useState<{ path: string; instance: number }>();
   useEffect(() => {
     if (!holdsNewDocument) {
-      setSeededPath(undefined);
+      setSeeded(undefined);
       return;
     }
     if (!(collection && path && runtime && isNew)) return;
@@ -85,8 +97,8 @@ export function DocumentScope({
         })
       );
     }
-    setSeededPath(path);
-  }, [collection, path, runtime, isNew, holdsNewDocument]);
+    setSeeded({ path, instance });
+  }, [collection, path, runtime, isNew, holdsNewDocument, instance]);
 
   const { save: saveDocument } = useSaveDocument();
   const collectionName = collection?.name;
@@ -100,7 +112,8 @@ export function DocumentScope({
 
   if (!(collection && path)) return children;
 
-  const opensNewDocument = holdsNewDocument && seededPath === path;
+  const opensNewDocument =
+    holdsNewDocument && seeded?.path === path && seeded.instance === instance;
   if (!entry && !opensNewDocument) return children;
 
   return (

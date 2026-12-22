@@ -57,6 +57,7 @@ import { UploadHost } from '../editor/uploads/upload-host';
 import { ShellSaveProgress, ShellStatusBar, ShellTopBar } from './shell-bars';
 import { copyPath } from './copy-path';
 import { useInterruptedSaveNotice } from './use-interrupted-save-notice';
+import { useDroppedEditsNotice } from './use-dropped-edits-notice';
 import { useKeptEditsNotice } from './use-kept-edits-notice';
 import { useAdminRoute } from './use-admin-route';
 import type { PreviewConnectionOptions } from '../editor/preview-connection';
@@ -619,6 +620,7 @@ function AdminShell({
   useUnsavedChangesGuard();
   useSaveRunningGuard();
   useBranchSync();
+  useDroppedEditsNotice();
   useInterruptedSaveNotice();
   useSaveShortcut();
   const schema = useTinaSchema();

@@ -47,6 +47,8 @@ beforeEach(() => {
     userId: undefined,
     userEpoch: 0,
     branchEpoch: 0,
+    instances: {},
+    parked: {},
     forms: {},
     saves: {},
     savesRunning: 0,

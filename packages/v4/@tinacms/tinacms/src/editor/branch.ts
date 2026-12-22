@@ -13,7 +13,11 @@ import {
   madeBranchesOf,
   tickClock,
 } from '../core/branch/create';
-import { readSaveRunning, useFormStore } from '../form/form-store';
+import {
+  readDirtyFormIds,
+  readSaveRunning,
+  useFormStore,
+} from '../form/form-store';
 import { TinaRuntimeContext } from './context';
 import { useOptionalContentSlice, useTinaStore } from './hooks';
 
@@ -120,6 +124,8 @@ export function useBranchSync(): void {
           if (cancelled || currentBranchOf(store.getState()) !== current) {
             return;
           }
+          // The editor did not ask for this switch, so every edit comes along.
+          useFormStore.getState().setBranch(undefined, readDirtyFormIds());
           branchSliceOf(store.getState())?.switchTo(undefined);
           if (!gone) return;
           toast({
