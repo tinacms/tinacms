@@ -7,9 +7,6 @@ import {
   useTinaAuthRedirect,
 } from './useTinaAuthRedirect';
 
-const ACCOUNT_SELECTION_KEY = 'tinacms-auth-select';
-const ACCOUNT_SELECTION_WINDOW_MS = 10 * 60 * 1000;
-
 const CODE = 'auth-code';
 const STATE = 'expected-state';
 const CODE_VERIFIER = 'test-verifier';
@@ -37,7 +34,6 @@ let replaceStateSpy: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   localStorage.clear();
-  sessionStorage.clear();
   consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
   replaceStateSpy = vi
     .spyOn(window.history, 'replaceState')
@@ -51,7 +47,6 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   localStorage.clear();
-  sessionStorage.clear();
 });
 
 describe('useTinaAuthRedirect', () => {
@@ -243,9 +238,8 @@ describe('useTinaAuthRedirect', () => {
     });
   });
 
-  it('asks for a different account when the token endpoint returns 403 again soon after account selection', async () => {
+  it('asks for a different account when the token endpoint returns 403', async () => {
     seedPkceStorage();
-    sessionStorage.setItem(ACCOUNT_SELECTION_KEY, String(Date.now() - 60_000));
     fetchSpy.mockResolvedValueOnce({
       ok: false,
       status: 403,
@@ -319,192 +313,6 @@ describe('useTinaAuthRedirect', () => {
       window.location.pathname
     );
     expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBeNull();
-  });
-
-  describe('account selection after a 403', () => {
-    const SITE_URL = 'https://mysite.com/admin';
-    let realLocation: Location;
-
-    const mockNoAccess = () => {
-      seedPkceStorage();
-      fetchSpy.mockResolvedValueOnce({
-        ok: false,
-        status: 403,
-        json: () => Promise.resolve({ message: 'no access' }),
-      });
-    };
-
-    const comeBack = () => {
-      const e = new Event('pageshow') as PageTransitionEvent;
-      Object.defineProperty(e, 'persisted', { value: true });
-      window.dispatchEvent(e);
-    };
-
-    const leftForIdentity = () =>
-      window.location.href.startsWith(`${IDENTITY_API_URL}/v2/auth/tinacms`);
-
-    beforeEach(() => {
-      realLocation = window.location;
-      Object.defineProperty(window, 'location', {
-        value: Object.assign(new URL(SITE_URL), { reload: vi.fn() }),
-        writable: true,
-      });
-    });
-
-    afterEach(() => {
-      comeBack();
-      Object.defineProperty(window, 'location', {
-        value: realLocation,
-        writable: true,
-      });
-    });
-
-    it('sends the browser to account selection once and stays pending', async () => {
-      mockNoAccess();
-
-      const { result } = renderHook(() =>
-        useTinaAuthRedirect({ code: CODE, state: STATE, error: null })
-      );
-
-      await vi.waitFor(() => expect(leftForIdentity()).toBe(true));
-      const redirectUrl = new URL(window.location.href);
-      expect(redirectUrl.searchParams.get('prompt')).toBe('select_account');
-      expect(redirectUrl.searchParams.get('reason')).toBe('no_access');
-      expect(redirectUrl.searchParams.get('client_id')).toBe(CLIENT_ID);
-      expect(redirectUrl.searchParams.get('redirect_uri')).toBe(SITE_URL);
-
-      const stored = JSON.parse(localStorage.getItem(PKCE_STORAGE_KEY)!);
-      expect(stored.state).toBe(redirectUrl.searchParams.get('state'));
-      expect(stored.client_id).toBe(CLIENT_ID);
-      expect(stored.identity_api_url).toBe(IDENTITY_API_URL);
-
-      expect(Number(sessionStorage.getItem(ACCOUNT_SELECTION_KEY))).toBeCloseTo(
-        Date.now(),
-        -4
-      );
-      expect(replaceStateSpy).toHaveBeenCalledWith({}, '', '/admin');
-      expect(result.current).toEqual({ status: 'pending' });
-      expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBeNull();
-    });
-
-    it('shows the message when the person comes back without leaving', async () => {
-      mockNoAccess();
-
-      const { result } = renderHook(() =>
-        useTinaAuthRedirect({ code: CODE, state: STATE, error: null })
-      );
-      await vi.waitFor(() => expect(leftForIdentity()).toBe(true));
-
-      comeBack();
-
-      await vi.waitFor(() =>
-        expect(result.current).toEqual({
-          status: 'failed',
-          message: NO_PROJECT_ACCESS_MESSAGE,
-        })
-      );
-    });
-
-    it('shows the message and stays put on a second 403 within the window', async () => {
-      mockNoAccess();
-      const recordedAt = String(Date.now() - 60_000);
-      sessionStorage.setItem(ACCOUNT_SELECTION_KEY, recordedAt);
-
-      const { result } = renderHook(() =>
-        useTinaAuthRedirect({ code: CODE, state: STATE, error: null })
-      );
-
-      await vi.waitFor(() =>
-        expect(result.current).toEqual({
-          status: 'failed',
-          message: NO_PROJECT_ACCESS_MESSAGE,
-        })
-      );
-      expect(window.location.href).toBe(SITE_URL);
-      expect(localStorage.getItem(PKCE_STORAGE_KEY)).toBeNull();
-      expect(sessionStorage.getItem(ACCOUNT_SELECTION_KEY)).toBe(recordedAt);
-    });
-
-    it('offers account selection again once the window has passed', async () => {
-      mockNoAccess();
-      sessionStorage.setItem(
-        String(Date.now() - ACCOUNT_SELECTION_WINDOW_MS - 1_000)
-      );
-
-      const { result } = renderHook(() =>
-        useTinaAuthRedirect({ code: CODE, state: STATE, error: null })
-      );
-
-      await vi.waitFor(() => expect(leftForIdentity()).toBe(true));
-      expect(new URL(window.location.href).searchParams.get('reason')).toBe(
-        'no_access'
-      );
-      expect(result.current).toEqual({ status: 'pending' });
-    });
-
-    it('shows the message without leaving when session storage is unavailable', async () => {
-      mockNoAccess();
-      const unavailable = () => {
-        throw new Error('storage unavailable');
-      };
-      vi.stubGlobal('sessionStorage', {
-        getItem: unavailable,
-        setItem: unavailable,
-        removeItem: unavailable,
-        clear: () => {},
-      });
-
-      const { result } = renderHook(() =>
-        useTinaAuthRedirect({ code: CODE, state: STATE, error: null })
-      );
-
-      await vi.waitFor(() =>
-        expect(result.current).toEqual({
-          status: 'failed',
-          message: NO_PROJECT_ACCESS_MESSAGE,
-        })
-      );
-      expect(window.location.href).toBe(SITE_URL);
-    });
-
-    it('does not offer account selection for other failures', async () => {
-      seedPkceStorage();
-      fetchSpy.mockResolvedValueOnce({
-        ok: false,
-        status: 400,
-        json: () => Promise.resolve({ message: 'invalid_grant' }),
-      });
-
-      const { result } = renderHook(() =>
-        useTinaAuthRedirect({ code: CODE, state: STATE, error: null })
-      );
-
-      await vi.waitFor(() =>
-        expect(result.current).toEqual({
-          status: 'failed',
-          message: LOGIN_FAILED_MESSAGE,
-        })
-      );
-      expect(window.location.href).toBe(SITE_URL);
-      expect(sessionStorage.getItem(ACCOUNT_SELECTION_KEY)).toBeNull();
-    });
-
-    it('forgets the account selection once sign-in succeeds', async () => {
-      seedPkceStorage();
-      sessionStorage.setItem(ACCOUNT_SELECTION_KEY, String(Date.now()));
-      fetchSpy.mockResolvedValueOnce({
-        ok: true,
-        json: () =>
-          Promise.resolve({ access_token: 'access-token', refresh_token: 'r' }),
-      });
-
-      renderHook(() =>
-        useTinaAuthRedirect({ code: CODE, state: STATE, error: null })
-      );
-
-      await vi.waitFor(() => expect(window.location.reload).toHaveBeenCalled());
-      expect(sessionStorage.getItem(ACCOUNT_SELECTION_KEY)).toBeNull();
-    });
   });
 
   describe('onLogin', () => {

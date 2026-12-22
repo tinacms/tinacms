@@ -27,10 +27,11 @@ import { BranchSwitchedEvent } from '../lib/posthog/posthog';
 import { captureEvent } from '../lib/posthog/posthogProvider';
 import { CreateClientProps, createClient } from '../utils';
 import { ModalBuilder } from './AuthModal';
-import { AUTH_REDIRECTING, redirectAbandoned } from './authenticate';
+import { AUTH_REDIRECTING } from './authenticate';
 import loginLlama from './tina-login.png';
 import {
   type AuthRedirectParams,
+  NO_PROJECT_ACCESS_MESSAGE,
   useTinaAuthRedirect,
 } from './useTinaAuthRedirect';
 
@@ -38,6 +39,24 @@ type ModalNames = null | 'authenticate' | 'error';
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+const REDIRECT_TIMEOUT_MS = 15_000;
+
+// Resolves on a bfcache restore (Back), or by timeout because a stopped navigation fires no event.
+function redirectAbandoned() {
+  return new Promise<void>((resolve) => {
+    const settle = () => {
+      clearTimeout(timer);
+      window.removeEventListener('pageshow', onPageShow);
+      resolve();
+    };
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) settle();
+    };
+    const timer = setTimeout(settle, REDIRECT_TIMEOUT_MS);
+    window.addEventListener('pageshow', onPageShow);
+  });
 }
 
 export interface TinaCloudMediaStoreClass {
@@ -267,6 +286,31 @@ const AuthWallInner = ({
         }
       : null;
 
+  const redirectError = sessionExpired
+    ? SESSION_EXPIRED_MESSAGE
+    : authRedirectError;
+  const logInAction = {
+    name: isTinaCloud ? 'Log in' : 'Enter Edit Mode',
+    action: handleAuthenticate,
+    primary: true,
+  };
+  let redirectActions = [...otherModalActions, logInAction];
+  if (selectAccount) {
+    const differentAccountAction = {
+      name: 'Use a different account',
+      action: selectAccount,
+      primary: false,
+    };
+    redirectActions =
+      redirectError === NO_PROJECT_ACCESS_MESSAGE
+        ? [
+            ...otherModalActions,
+            { ...logInAction, primary: false },
+            { ...differentAccountAction, primary: true },
+          ]
+        : [...otherModalActions, differentAccountAction, logInAction];
+  }
+
   let modalTitle = 'Let’s get you editing with TinaCMS!';
   if (
     activeModal === 'authenticate' &&
@@ -292,7 +336,7 @@ const AuthWallInner = ({
       {activeModal === 'authenticate' && loginStrategy === 'Redirect' && (
         <ModalBuilder
           title={modalTitle}
-          error={sessionExpired ? SESSION_EXPIRED_MESSAGE : authRedirectError}
+          error={redirectError}
           message={
             isTinaCloud ? (
               <img
@@ -308,23 +352,7 @@ const AuthWallInner = ({
           }
           close={close}
           busy={isAuthRedirect}
-          actions={[
-            ...otherModalActions,
-            ...(selectAccount
-              ? [
-                  {
-                    name: 'Use a different account',
-                    action: selectAccount,
-                    primary: false,
-                  },
-                ]
-              : []),
-            {
-              name: isTinaCloud ? 'Log in' : 'Enter Edit Mode',
-              action: handleAuthenticate,
-              primary: true,
-            },
-          ]}
+          actions={redirectActions}
         ></ModalBuilder>
       )}
       {activeModal === 'authenticate' &&

@@ -1,11 +1,6 @@
 import { TokenObject } from '@tinacms/schema-tools';
 import { useEffect, useRef, useState } from 'react';
-import {
-  AUTH_TOKEN_KEY,
-  authenticate,
-  PKCE_STORAGE_KEY,
-  redirectAbandoned,
-} from './authenticate';
+import { AUTH_TOKEN_KEY, PKCE_STORAGE_KEY } from './authenticate';
 import {
   canBindTokens,
   createProof,
@@ -53,47 +48,14 @@ class OnLoginError extends Error {
   }
 }
 
-const isNoProjectAccess = (err: unknown): boolean =>
-  err instanceof TokenExchangeError && err.status === 403;
-
 const failureMessage = (err: unknown): string => {
   if (err instanceof OnLoginError) {
     return err.message || LOGIN_FAILED_MESSAGE;
   }
-  if (isNoProjectAccess(err)) {
+  if (err instanceof TokenExchangeError && err.status === 403) {
     return NO_PROJECT_ACCESS_MESSAGE;
   }
   return LOGIN_FAILED_MESSAGE;
-};
-
-const ACCOUNT_SELECTION_KEY = 'tinacms-auth-select';
-const ACCOUNT_SELECTION_WINDOW_MS = 10 * 60 * 1000;
-
-/**
- * Records an automatic trip to account selection and says whether one may be
- * made now: at most one per window, so an identity that ignores the request
- * cannot send the editor round in a loop. No storage, no trip.
- */
-const claimAccountSelection = (): boolean => {
-  try {
-    const last = sessionStorage.getItem(ACCOUNT_SELECTION_KEY);
-    const since = Date.now() - Number(last);
-    if (last !== null && since >= 0 && since < ACCOUNT_SELECTION_WINDOW_MS) {
-      return false;
-    }
-    sessionStorage.setItem(ACCOUNT_SELECTION_KEY, String(Date.now()));
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-const clearAccountSelection = () => {
-  try {
-    sessionStorage.removeItem(ACCOUNT_SELECTION_KEY);
-  } catch {
-    // nothing was recorded
-  }
 };
 
 /**
@@ -288,33 +250,15 @@ export const useTinaAuthRedirect = (
         if (!bound && keyPair) {
           void discardSigningKey(client_id);
         }
-        clearAccountSelection();
         window.location.reload();
       })
-      .catch(async (err) => {
+      .catch((err) => {
         console.error('Token exchange failed:', err);
         localStorage.removeItem(PKCE_STORAGE_KEY);
+        fail(failureMessage(err));
         if (keyPair) {
           void discardSigningKey(client_id);
         }
-        if (
-          isNoProjectAccess(err) &&
-          typeof client_id === 'string' &&
-          typeof identity_api_url === 'string' &&
-          claimAccountSelection()
-        ) {
-          window.history.replaceState({}, '', window.location.pathname);
-          try {
-            await authenticate(client_id, identity_api_url, {
-              selectAccount: true,
-              reason: 'no_access',
-            });
-            await redirectAbandoned();
-          } catch (e) {
-            console.error('Account selection failed:', e);
-          }
-        }
-        fail(failureMessage(err));
       });
   }, [code, state, error, enabled, bindTokens]);
 

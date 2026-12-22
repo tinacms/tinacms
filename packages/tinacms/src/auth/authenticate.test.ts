@@ -96,25 +96,6 @@ describe('authenticate (PKCE redirect)', () => {
     const stored = JSON.parse(localStorage.getItem(PKCE_STORAGE_KEY));
     expect(stored.state).toBe(redirectUrl.searchParams.get('state'));
   });
-
-  it('sends the reason along with account selection', async () => {
-    await authenticate(CLIENT_ID, IDENTITY_API_URL, {
-      selectAccount: true,
-      reason: 'no_access',
-    });
-
-    const redirectUrl = new URL(window.location.href);
-    expect(redirectUrl.searchParams.get('prompt')).toBe('select_account');
-    expect(redirectUrl.searchParams.get('reason')).toBe('no_access');
-  });
-
-  it('sends no reason without account selection', async () => {
-    await authenticate(CLIENT_ID, IDENTITY_API_URL, { reason: 'no_access' });
-
-    const redirectUrl = new URL(window.location.href);
-    expect(redirectUrl.searchParams.has('prompt')).toBe(false);
-    expect(redirectUrl.searchParams.has('reason')).toBe(false);
-  });
 });
 
 describe('exports', () => {

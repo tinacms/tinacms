@@ -10,8 +10,6 @@ export const AUTH_REDIRECTING: unique symbol = Symbol.for(
 export interface AuthenticateOptions {
   /** Let the person choose which TinaCloud account to sign in with. */
   selectAccount?: boolean;
-  /** Why account selection was asked for; sent only with selectAccount. */
-  reason?: 'no_access';
 }
 
 export async function authenticate(
@@ -45,29 +43,8 @@ export async function authenticate(
   });
   if (options.selectAccount) {
     params.set('prompt', 'select_account');
-    if (options.reason) {
-      params.set('reason', options.reason);
-    }
   }
 
   window.location.href = `${identityApiUrl}/v2/auth/tinacms?${params.toString()}`;
   return AUTH_REDIRECTING;
-}
-
-const REDIRECT_TIMEOUT_MS = 15_000;
-
-// Resolves on a bfcache restore (Back), or by timeout because a stopped navigation fires no event.
-export function redirectAbandoned() {
-  return new Promise<void>((resolve) => {
-    const settle = () => {
-      clearTimeout(timer);
-      window.removeEventListener('pageshow', onPageShow);
-      resolve();
-    };
-    const onPageShow = (e: PageTransitionEvent) => {
-      if (e.persisted) settle();
-    };
-    const timer = setTimeout(settle, REDIRECT_TIMEOUT_MS);
-    window.addEventListener('pageshow', onPageShow);
-  });
 }

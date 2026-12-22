@@ -19,8 +19,6 @@ import { AUTH_REDIRECTING, PKCE_STORAGE_KEY } from './authenticate';
 import { TinaCloudProvider } from './TinaCloudProvider';
 import { NO_PROJECT_ACCESS_MESSAGE } from './useTinaAuthRedirect';
 
-const ACCOUNT_SELECTION_KEY = 'tinacms-auth-select';
-
 vi.mock('../lib/posthog/posthogProvider', () => ({ captureEvent: vi.fn() }));
 vi.mock('./tina-login.png', () => ({ default: '' }));
 
@@ -375,10 +373,45 @@ describe('TinaCloudProvider account selection', () => {
     return { provider, selectAccount };
   };
 
+  const pointAtSelfHostedBackend = (cms: TinaCMS) => {
+    cms.api.tina.schema = {
+      config: { config: { contentApiUrlOverride: '/api/tina/gql' } },
+    } as typeof cms.api.tina.schema;
+  };
+
   const differentAccount = () =>
     document.querySelector(
       '[data-test="use-a-different-account"]'
     ) as HTMLButtonElement | null;
+
+  const isPrimary = (button: HTMLButtonElement | null) =>
+    !!button?.classList.contains('bg-tina-orange-dark');
+
+  const buttonOrder = () =>
+    [...document.querySelectorAll('button[data-test]')].map((b) =>
+      b.getAttribute('data-test')
+    );
+
+  const returnWithoutAccess = () => {
+    localStorage.setItem(
+      PKCE_STORAGE_KEY,
+      JSON.stringify({
+        code_verifier: 'verifier',
+        state: 'the-state',
+        client_id: 'client-id',
+        identity_api_url: 'https://api.example.com',
+      })
+    );
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 403,
+        json: async () => ({ message: 'no access' }),
+      })
+    );
+    window.history.pushState({}, '', '/?code=the-code&state=the-state');
+  };
 
   beforeEach(() => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -389,7 +422,6 @@ describe('TinaCloudProvider account selection', () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     localStorage.clear();
-    sessionStorage.clear();
     window.history.replaceState({}, '', '/');
   });
 
@@ -402,11 +434,15 @@ describe('TinaCloudProvider account selection', () => {
     expect(
       screen.getByRole('button', { name: 'Use a different account' })
     ).toBeTruthy();
+    expect(buttonOrder()).toEqual(['use-a-different-account', 'log-in']);
+    expect(isPrimary(loginButton())).toBe(true);
+    expect(isPrimary(differentAccount())).toBe(false);
     await act(async () => {
       fireEvent.click(differentAccount()!);
     });
 
     expect(selectAccount).toHaveBeenCalledTimes(1);
+    expect(selectAccount).toHaveBeenCalledWith();
     expect(differentAccount()!.disabled).toBe(true);
   });
 
@@ -421,9 +457,7 @@ describe('TinaCloudProvider account selection', () => {
   it('does not offer a different account when TinaCloud is not the backend', async () => {
     const { cms } = makeCms(async () => undefined);
     withTinaCloudAuth(cms);
-    cms.api.tina.schema = {
-      config: { config: { contentApiUrlOverride: '/api/tina/gql' } },
-    };
+    pointAtSelfHostedBackend(cms);
     renderWithCms(cms);
 
     await screen.findByRole('button', { name: 'Enter Edit Mode' });
@@ -440,36 +474,24 @@ describe('TinaCloudProvider account selection', () => {
     expect(differentAccount()).toBeNull();
   });
 
-  it('offers a different account alongside the no-access message', async () => {
+  it('leads with a different account alongside the no-access message', async () => {
     const { cms } = makeCms(async () => undefined);
     const { selectAccount } = withTinaCloudAuth(cms);
-    localStorage.setItem(
-      PKCE_STORAGE_KEY,
-      JSON.stringify({
-        code_verifier: 'verifier',
-        state: 'the-state',
-        client_id: 'client-id',
-        identity_api_url: 'https://api.example.com',
-      })
-    );
-    sessionStorage.setItem(ACCOUNT_SELECTION_KEY, String(Date.now()));
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue({
-        ok: false,
-        status: 403,
-        json: async () => ({ message: 'no access' }),
-      })
-    );
-    window.history.pushState({}, '', '/?code=the-code&state=the-state');
+    returnWithoutAccess();
 
     renderWithCms(cms);
 
     expect(await screen.findByText(NO_PROJECT_ACCESS_MESSAGE)).toBeTruthy();
     await waitFor(() => expect(differentAccount()!.disabled).toBe(false));
+    expect(selectAccount).not.toHaveBeenCalled();
+    expect(buttonOrder()).toEqual(['log-in', 'use-a-different-account']);
+    expect(isPrimary(differentAccount())).toBe(true);
+    expect(isPrimary(loginButton())).toBe(false);
+
     await act(async () => {
       fireEvent.click(differentAccount()!);
     });
     expect(selectAccount).toHaveBeenCalledTimes(1);
+    expect(selectAccount).toHaveBeenCalledWith();
   });
 });
