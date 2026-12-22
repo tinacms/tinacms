@@ -1,3 +1,5 @@
+import { INDEX_KEY_FIELD_SEPARATOR, SUBLEVEL_OPTIONS } from './database/level';
+import { FOLDER_ROOT } from './database/datalayer';
 import { readFile } from 'node:fs/promises';
 import { buildASTSchema, parse, validate, validateSchema } from 'graphql';
 import { MemoryLevel } from 'memory-level';
@@ -151,7 +153,20 @@ it('keeps supported nested fields locally and requires complete lock support', a
           type: 'object',
           fields: [
             { name: 'title', type: 'string' },
-            { name: 'stars', type: 'rating' },
+            { name: 'stars', type: 'rating', options: ['star'] },
+          ],
+        },
+        {
+          name: 'blocks',
+          type: 'array',
+          templates: [
+            {
+              name: 'hero',
+              fields: [
+                { name: 'title', type: 'string' },
+                { name: 'stars', type: 'rating', options: ['star'] },
+              ],
+            },
           ],
         },
       ],
@@ -161,6 +176,10 @@ it('keeps supported nested fields locally and requires complete lock support', a
   onTestFinished(() => warn.mockRestore());
   const { graphQLSchema } = await buildV4GraphQL(collections);
   expect(warn).toHaveBeenCalledWith(expect.stringContaining('post.seo.stars'));
+  expect(warn).toHaveBeenCalledWith(
+    expect.stringContaining('post.blocks.hero.stars')
+  );
+  expect(validateSchema(buildASTSchema(graphQLSchema))).toEqual([]);
   expect(
     validate(
       buildASTSchema(graphQLSchema),
@@ -174,6 +193,28 @@ it('keeps supported nested fields locally and requires complete lock support', a
       schema: { collections },
     })
   ).rejects.toThrow(/rating.*post.seo.stars/);
+});
+
+it('rejects missing reference targets, duplicate nested fields and collections without usable fields', async () => {
+  const title = { name: 'title', type: 'string' };
+  const build = (fields: unknown[]) => buildV4GraphQL([{ ...post, fields }]);
+  await expect(
+    build([{ name: 'author', type: 'reference', collections: ['unknown'] }])
+  ).rejects.toThrow(/Unknown reference target/);
+  await expect(
+    build([{ name: 'seo', type: 'object', fields: [title, title] }])
+  ).rejects.toThrow(/Duplicate field/);
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  onTestFinished(() => warn.mockRestore());
+  await expect(
+    build([
+      {
+        name: 'seo',
+        type: 'object',
+        fields: [{ name: 'stars', type: 'rating' }],
+      },
+    ])
+  ).rejects.toThrow(/No supported fields/);
 });
 
 it.each([undefined, '', '   '])(
@@ -497,6 +538,142 @@ it('queries and updates rich-text array items independently', async () => {
   expect(cleared.data?.updatePost).toEqual({ notes: null });
   await database.indexContentByPaths(['posts/post.mdx']);
   expect((await read()).data?.post).toMatchObject({ notes: null });
+});
+
+it('supports optional entries in a required rich-text list', async () => {
+  const { database } = await indexDocument(
+    {
+      ...richLock,
+      primitives: { array: 1, 'rich-text': 1 },
+      schema: {
+        collections: [
+          {
+            ...post,
+            fields: [{ ...notes, validators: [{ name: 'required' }] }],
+          },
+        ],
+      },
+    },
+    'posts/article.json',
+    JSON.stringify({ notes: [null, 'A'] })
+  );
+  const result = await resolve({
+    database,
+    variables: {},
+    query: '{ post(relativePath:"article.json") { notes } }',
+  });
+  expect(result.errors).toBeUndefined();
+  expect(result.data?.post).toMatchObject({ notes: [null, { type: 'root' }] });
+});
+
+it.each([true, false])(
+  'enforces rich-text list and entry nullability before writing (required list: %s)',
+  async (required) => {
+    const validators = [{ name: 'required' }];
+    const field = required
+      ? { ...notes, validators }
+      : { ...notes, of: { ...notes.of, validators } };
+    const { database, readFile } = await indexDocument(
+      {
+        ...richLock,
+        primitives: { array: 1, 'rich-text': 1, string: 1 },
+        schema: {
+          collections: [
+            { ...post, fields: [field, { name: 'title', type: 'string' }] },
+          ],
+        },
+      },
+      'posts/article.json',
+      JSON.stringify({ notes: ['A'], title: 'Old' })
+    );
+    const mutate = (query: string) =>
+      resolve({ database, variables: {}, silenceErrors: true, query });
+    const input = required ? 'null' : '[null]';
+    const original = readFile();
+    const invalid = [
+      `mutation { updatePost(relativePath:"article.json",params:{notes:${input}}){title} }`,
+      `mutation { updateDocument(collection:"post",relativePath:"article.json",params:{post:{notes:${input}}}){ ... on Post { notes } } }`,
+    ];
+    for (const query of invalid) {
+      const result = await mutate(query);
+      expect(result.errors?.[0]?.message).toMatch(
+        required ? /Required list/ : /RichText!/
+      );
+      expect(readFile()).toBe(original);
+    }
+    const partial = await mutate(
+      'mutation { updatePost(relativePath:"article.json",params:{title:"Edited"}){title notes} }'
+    );
+    expect(partial.errors).toBeUndefined();
+    expect(JSON.parse(readFile())).toEqual({ notes: ['A'], title: 'Edited' });
+    const valid = await mutate(
+      `mutation { updatePost(relativePath:"article.json",params:{notes:${required ? '[null]' : 'null'}}){notes} }`
+    );
+    expect(valid.errors).toBeUndefined();
+    expect(valid.data?.updatePost).toEqual({ notes: required ? [null] : null });
+  }
+);
+
+it('keeps legacy datetime sort keys through incremental indexing and deletion', async () => {
+  const path = 'posts/legacy.json';
+  const date = '2024-06-30T12:00:00+0200';
+  const {
+    graphQLSchema: graphql,
+    tinaSchema,
+    lookup,
+  } = await buildDotTinaFiles({
+    config: {
+      build: { publicFolder: 'public', outputFolder: 'admin' },
+      schema: {
+        collections: [
+          {
+            name: 'post',
+            path: 'posts',
+            format: 'json',
+            fields: [
+              { name: 'date', type: 'datetime' },
+              { name: 'dates', type: 'datetime', list: true },
+            ],
+          },
+        ],
+      },
+    },
+  });
+  const { database } = await indexDocument(
+    { schema: tinaSchema.schema, graphql, lookup },
+    path,
+    JSON.stringify({ date, dates: [date] })
+  );
+  const keys = async (collection: string, sort: string) =>
+    database
+      .contentLevel!.sublevel(collection, SUBLEVEL_OPTIONS)
+      .sublevel(sort, SUBLEVEL_OPTIONS)
+      .keys()
+      .all();
+  const check = async () => {
+    for (const sort of ['date', 'dates']) {
+      for (const collection of ['post', `post_${FOLDER_ROOT}`])
+        expect(await keys(collection, sort)).toEqual([
+          date + INDEX_KEY_FIELD_SEPARATOR + path,
+        ]);
+      const result = await resolve({
+        database,
+        variables: {
+          date: sort === 'date' ? date : '2024-06-30T10:00:00.000Z',
+        },
+        query: `query($date:String!) { postConnection(sort:"${sort}",filter:{${sort}:{eq:$date}}){totalCount} }`,
+      });
+      expect(result.errors).toBeUndefined();
+      expect(result.data?.postConnection).toEqual({ totalCount: 1 });
+    }
+  };
+  await check();
+  await database.indexContentByPaths([path]);
+  await check();
+  await database.deleteContentByPaths([path]);
+  for (const sort of ['date', 'dates'])
+    for (const collection of ['post', `post_${FOLDER_ROOT}`])
+      expect(await keys(collection, sort)).toEqual([]);
 });
 
 it('saves, reindexes and filters datetime arrays', async () => {

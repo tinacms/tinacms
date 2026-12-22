@@ -148,3 +148,7 @@ Visit the [GitHub Discussions](https://github.com/tinacms/tinacms/discussions) o
 ## Contributing
 
 Please see our [./CONTRIBUTING.md](https://github.com/tinacms/tinacms/blob/main/CONTRIBUTING.md)
+
+The local builder warns and skips unsupported nested field plugins before reading plugin-specific options. Committed locks must use supported field types throughout. For rich-text arrays, the array's required validator controls whether the list can be null. The item validator controls whether an entry can be null.
+
+Datetime list comparisons normalize each item independently. Persisted datetime sort keys and scalar comparisons retain their existing format, so upgrading does not require rebuilding those indexes. For scalar date filters, use the same offset representation as the stored value.

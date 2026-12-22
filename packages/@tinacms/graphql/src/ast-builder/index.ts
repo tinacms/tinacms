@@ -291,10 +291,12 @@ export const astBuilder = {
     args = [],
     list,
     required,
+    itemRequired = required,
   }: {
     name: string;
     type: string | TypeDefinitionNode;
     required?: boolean;
+    itemRequired?: boolean;
     list?: boolean;
     args?: InputValueDefinitionNode[];
   }) => {
@@ -318,31 +320,16 @@ export const astBuilder = {
 
     // list
     if (list) {
-      // list and required
-      if (required) {
-        res = {
-          ...def,
-          type: {
-            kind: 'NonNullType' as const,
-            type: {
-              kind: 'ListType' as const,
-              type: {
-                kind: 'NonNullType',
-                type: namedType,
-              },
-            },
-          },
-        };
-        // list and not required
-      } else {
-        res = {
-          ...def,
-          type: {
-            kind: 'ListType' as const,
-            type: namedType,
-          },
-        };
-      }
+      const listType = {
+        kind: 'ListType',
+        type: itemRequired
+          ? { kind: 'NonNullType', type: namedType }
+          : namedType,
+      };
+      res = {
+        ...def,
+        type: required ? { kind: 'NonNullType', type: listType } : listType,
+      };
       // Not a list
     } else {
       // Not a list and required

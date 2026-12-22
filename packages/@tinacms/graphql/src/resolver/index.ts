@@ -1790,6 +1790,28 @@ export class Resolver {
     existingData?: Record<string, any>
   ) => {
     const accum: { [key: string]: unknown } = {};
+    for (const field of template.fields) {
+      if (
+        field.type !== 'rich-text' ||
+        !field.list ||
+        !('itemRequired' in field)
+      )
+        continue;
+      const value = fieldParams[field.name];
+      if (value === undefined && existingData?.[field.name] !== undefined) {
+        accum[field.name] = existingData[field.name];
+        continue;
+      }
+      if (field.required && value == null)
+        throw new Error(`Required list: ${field.name}`);
+      if (
+        field.itemRequired &&
+        Array.isArray(value) &&
+        value.some((item) => item == null)
+      ) {
+        throw new Error(`Expected a value for each item in ${field.name}`);
+      }
+    }
     // since password fields may not always be set, we use the template fields to populate an empty string
     for (const passwordField of template.fields.filter(
       (f) => f.type === 'password'

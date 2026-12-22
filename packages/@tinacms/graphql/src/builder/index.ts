@@ -1350,6 +1350,7 @@ export class Builder {
         return astBuilder.InputValueDefinition({
           name: field.name,
           list: field.list,
+          required: 'itemRequired' in field && field.itemRequired === true,
           type: astBuilder.TYPES.RichText,
         });
       case 'reference':
@@ -1645,6 +1646,10 @@ Visit https://tina.io/docs/r/content-fields/#list-fields/ for more information
           name: field.name,
           list: field.list,
           required: field.required,
+          itemRequired:
+            'itemRequired' in field
+              ? field.itemRequired === true
+              : field.required,
           type: astBuilder.TYPES.RichText,
         });
       case 'reference':
