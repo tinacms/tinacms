@@ -3,15 +3,20 @@ import { type RefObject, useEffect, useLayoutEffect, useRef } from 'react';
 import { get } from 'react-hook-form';
 import type { DocumentEntry } from '../core/content/contract';
 import { type FieldAddress, toFieldAddress } from '../core/field/address';
-import {
-  type ReferenceTarget,
-  collectReferences,
-  resolveReferences,
-} from '../core/form/references';
 import type { FieldRegistry } from '../core/field/registry';
 import { documentValuesOf } from '../core/form/document-values';
+import {
+  collectReferences,
+  type ReferenceTarget,
+  resolveReferences,
+} from '../core/form/references';
 import { invariant } from '../core/invariant';
-import type { CollectionSchema, TinaDocument } from '../core/schema/types';
+import { documentShapeOf, TEMPLATE_KEY } from '../core/schema/children';
+import type {
+  CollectionSchema,
+  DocumentShape,
+  TinaDocument,
+} from '../core/schema/types';
 import {
   type FormId,
   type FormStore,
@@ -21,10 +26,10 @@ import {
   useFormStore,
 } from '../form/form-store';
 import {
-  type Mark,
   isActivateMessage,
   isDocumentsMessage,
   isReadyMessage,
+  type Mark,
   outlineMessage,
   valuesMessage,
 } from '../preview/protocol';
@@ -34,13 +39,6 @@ import {
   readDocument,
   useCurrentBranch,
 } from './content-queries';
-import {
-  CARD_SELECTOR,
-  FORM_ROOT_SELECTOR,
-  cardAddressOf,
-  formIdOf,
-  listOf,
-} from './outline-markup';
 import { fieldsAlong } from './form-view-state';
 import {
   useFieldRegistry,
@@ -48,13 +46,20 @@ import {
   useSchemaCollections,
 } from './hooks';
 import {
-  type DocumentRef,
-  type ReferenceStep,
+  CARD_SELECTOR,
+  cardAddressOf,
+  FORM_ROOT_SELECTOR,
+  formIdOf,
+  listOf,
+} from './outline-markup';
+import {
   collectionOfPath,
+  type DocumentRef,
   decidePlacement,
   findCrossing,
+  type ReferenceStep,
 } from './preview-activate';
-import { type Follower, createFollower } from './preview-follow';
+import { createFollower, type Follower } from './preview-follow';
 
 export type { DocumentRef, ReferenceStep } from './preview-activate';
 
@@ -153,6 +158,15 @@ function createHandlers(deps: Deps) {
     );
   };
 
+  const shapeFor = (
+    path: string,
+    values: FormValues | undefined
+  ): DocumentShape | undefined => {
+    const collection = collectionFor(path);
+    if (!(collection && values)) return undefined;
+    return documentShapeOf(collection, toDocument(values)[TEMPLATE_KEY]);
+  };
+
   const warnOnce = (key: string, message: string) => {
     if (persistent.warned.has(key)) return;
     persistent.warned.add(key);
@@ -162,7 +176,7 @@ function createHandlers(deps: Deps) {
   // The form holds rich-text anchor data beside the tree; the page reads the document.
   const documentOf = (
     values: FormValues,
-    collection: CollectionSchema | undefined,
+    collection: DocumentShape | undefined,
     path: string
   ): TinaDocument =>
     collection
@@ -180,17 +194,18 @@ function createHandlers(deps: Deps) {
   // A referenced document's live form wins over its saved copy.
   const resolveReference = (reference: ReferenceTarget) => {
     const live = forms()[toFormId(reference.path)];
-    return live
-      ? documentOf(
-          live.values,
-          collections.find((each) => each.name === reference.collection),
-          reference.path
-        )
-      : cachedDocument(reference);
+    if (!live) return cachedDocument(reference);
+    const collection = collections.find(
+      (each) => each.name === reference.collection
+    );
+    const shape = collection
+      ? documentShapeOf(collection, toDocument(live.values)[TEMPLATE_KEY])
+      : undefined;
+    return documentOf(live.values, shape, reference.path);
   };
 
   const resolved = (
-    collection: CollectionSchema,
+    collection: DocumentShape,
     values: FormValues,
     path: string
   ): TinaDocument =>
@@ -202,7 +217,7 @@ function createHandlers(deps: Deps) {
     );
 
   const warmReferences = (
-    collection: CollectionSchema,
+    collection: DocumentShape,
     values: FormValues,
     path: string
   ) => {
@@ -244,8 +259,8 @@ function createHandlers(deps: Deps) {
   };
 
   const publish = (path: string, documentName: string | undefined) => {
-    const collection = collectionFor(path);
     const scope = forms()[toFormId(path)];
+    const collection = shapeFor(path, scope?.values);
     if (!(collection && scope)) return;
     post(valuesMessage(resolved(collection, scope.values, path), documentName));
     warmReferences(collection, scope.values, path);
@@ -266,8 +281,8 @@ function createHandlers(deps: Deps) {
         : [];
     const shown = new Set(paths);
     for (const path of paths) {
-      const collection = collectionFor(path);
       const values = forms()[toFormId(path)]?.values;
+      const collection = shapeFor(path, values);
       if (!(collection && values)) continue;
       for (const reference of collectReferences(
         documentOf(values, collection, path),
@@ -329,8 +344,8 @@ function createHandlers(deps: Deps) {
       mark = { address: `${crossing}.${entry.address}` };
     }
     if (!mark) return null;
-    const collection = collectionFor(path);
     const values = forms()[toFormId(path)]?.values;
+    const collection = shapeFor(path, values);
     const label =
       collection && values
         ? fieldsAlong(
@@ -530,8 +545,8 @@ function createHandlers(deps: Deps) {
     const clickedReady = ensureDocument(clicked);
     if (clickedReady !== true && !(await clickedReady)) return;
     if (token !== persistent.click) return;
-    const collection = collectionFor(clicked.path);
     const values = valuesOf(clicked);
+    const collection = shapeFor(clicked.path, values);
     if (!(collection && values)) return;
     const crossing = findCrossing(
       address,

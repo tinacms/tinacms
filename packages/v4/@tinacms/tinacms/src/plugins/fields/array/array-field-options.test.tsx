@@ -4,10 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { asResolvedConfig } from '../../../config';
 import type { MediaProvider } from '../../../core/media/contract';
 import { definePlugin } from '../../../core/plugin';
-import type {
-  CollectionSchema,
-  TinaDocument,
-} from '../../../core/schema/types';
+import type { DocumentShape, TinaDocument } from '../../../core/schema/types';
 import { FormProvider, TinaProvider } from '../../../editor';
 import { t } from '../../../index';
 import { LabelledFields } from '../../../test/labelled-fields';
@@ -38,10 +35,7 @@ const PLUGINS = [
   mediaPlugin,
 ];
 
-const renderCollection = (
-  collection: CollectionSchema,
-  document?: TinaDocument
-) =>
+const renderCollection = (collection: DocumentShape, document?: TinaDocument) =>
   render(
     <TinaProvider
       config={asResolvedConfig({
@@ -59,7 +53,7 @@ const renderCollection = (
     </TinaProvider>
   );
 
-const pageOf = (...fields: CollectionSchema['fields']): CollectionSchema => ({
+const pageOf = (...fields: DocumentShape['fields']): DocumentShape => ({
   name: 'page',
   format: 'mdx',
   fields,

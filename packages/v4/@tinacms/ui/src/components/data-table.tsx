@@ -95,7 +95,16 @@ const LINK =
 
 const INLINE = 'flex min-w-0 items-center';
 
-const ARROW: Record<DataTableSort, string> = { asc: '↑', desc: '↓', none: '↕' };
+const SORT_BUTTON =
+  '-mx-1.5 inline-flex h-7 touch:h-touch cursor-pointer items-center gap-1 rounded-sm border-0 bg-transparent px-1.5 font-sans text-xs font-medium text-inherit outline-none hover:bg-muted hover:text-foreground focus-visible:shadow-focus-ring';
+
+const ACTIONS_KEY = 'actions';
+
+const ARROW = {
+  asc: 'sort-asc',
+  desc: 'sort-desc',
+  none: 'sort',
+} as const satisfies Record<DataTableSort, Glyph>;
 const ARIA_SORT = {
   asc: 'ascending',
   desc: 'descending',
@@ -112,18 +121,65 @@ type DataTableProps = Omit<ComponentProps<'div'>, 'children'> & {
   /** The words of the one way out with no rows. Shows only with `onEmptyAction`. */
   emptyActionLabel?: string;
   onEmptyAction?: () => void;
+  /** Keeps the column headers above the empty state. Defaults to true. */
+  headerWhenEmpty?: boolean;
   /** The filter above the table, such as a SearchBox. */
   filter?: ReactNode;
   /** Pages under the table. Leave it out when everything fits on one page. */
   pagination?: PaginationProps;
+  /**
+   * `list` is the narrow look: each row is its first column's cell and the row menu, the cell of
+   * the column keyed `actions`, always visible. A "Sort by" strip of the columns with `onSort`
+   * stands in for the headers, which only screen readers keep.
+   */
+  layout?: 'columns' | 'list';
+  /** The rows are placeholders: the list layout shows no "Sort by" strip. */
+  loading?: boolean;
 };
+
+function SortArrow({ sort }: { sort: DataTableSort }) {
+  return <Icon glyph={ARROW[sort]} size={14} />;
+}
+
+function SortStrip({ columns }: { columns: DataTableColumn[] }) {
+  return (
+    <fieldset
+      aria-label='Sort by'
+      data-slot='data-table-sort-strip'
+      className='-mx-1 -mt-1 mb-1 flex h-9 touch:h-touch min-w-0 items-center gap-6 border-0 border-b border-border bg-background px-3.5 py-0 text-xs font-medium text-muted-foreground-strong'
+    >
+      {columns.map((column) => {
+        const sort = column.sort ?? 'none';
+        return (
+          <button
+            key={column.key}
+            type='button'
+            aria-pressed={sort !== 'none'}
+            aria-label={
+              sort === 'none'
+                ? undefined
+                : `${column.label}, ${ARIA_SORT[sort]}`
+            }
+            onClick={column.onSort}
+            className={SORT_BUTTON}
+          >
+            {column.label}
+            <SortArrow sort={sort} />
+          </button>
+        );
+      })}
+    </fieldset>
+  );
+}
 
 function DataCell({
   column,
   cell,
+  extra,
 }: {
   column: DataTableColumn;
   cell?: DataTableCell;
+  extra?: string;
 }) {
   const className = cn(
     cellVariants({
@@ -131,7 +187,8 @@ function DataCell({
       align: column.align,
       hideNarrow: Boolean(column.hideNarrow),
     }),
-    column.className
+    column.className,
+    extra
   );
   if (!cell) return <TableCell className={className} />;
   if (cell.type === 'node') {
@@ -218,11 +275,20 @@ function DataTable({
   emptyText = 'Nothing to show.',
   emptyActionLabel,
   onEmptyAction,
+  headerWhenEmpty = true,
   filter,
   pagination,
+  layout = 'columns',
+  loading = false,
   className,
   ...props
 }: DataTableProps) {
+  const list = layout === 'list';
+  const menuColumn = columns.find((column) => column.key === ACTIONS_KEY);
+  const sortable = columns.filter((column) => column.onSort);
+  const drawn = list
+    ? columns.filter((column, index) => index === 0 || column === menuColumn)
+    : columns;
   return (
     <div
       data-slot='data-table'
@@ -232,64 +298,85 @@ function DataTable({
       {filter ? (
         <div className='flex flex-wrap items-center gap-2'>{filter}</div>
       ) : null}
-      <div className='@container overflow-hidden rounded-md border border-border bg-card font-sans text-base leading-control text-foreground'>
+      <div
+        className={cn(
+          '@container overflow-hidden rounded-md border border-border bg-card font-sans text-base leading-control text-foreground',
+          list && 'p-1'
+        )}
+      >
+        {list && !loading && rows.length > 0 && sortable.length > 0 ? (
+          <SortStrip columns={sortable} />
+        ) : null}
         <Table>
           <TableCaption className='sr-only'>{caption}</TableCaption>
-          <TableHeader>
-            <TableRow className='border-border'>
-              {columns.map((column) => {
-                const sort = column.sort ?? 'none';
-                return (
-                  <TableHead
-                    key={column.key}
-                    scope='col'
-                    aria-sort={
-                      column.sort === undefined ? undefined : ARIA_SORT[sort]
-                    }
-                    className={cn(
-                      'h-9 touch:h-touch bg-background px-4 text-xs font-medium text-muted-foreground-strong',
-                      column.align === 'right' && 'text-right',
-                      column.hideNarrow && '@max-2xl:hidden',
-                      column.className
-                    )}
-                  >
-                    {column.sort === undefined ? (
-                      column.label
-                    ) : (
-                      <button
-                        type='button'
-                        onClick={column.onSort}
-                        className='-mx-1.5 inline-flex h-7 touch:h-touch cursor-pointer items-center gap-1 rounded-sm border-0 bg-transparent px-1.5 font-sans text-xs font-medium text-inherit outline-none hover:bg-muted hover:text-foreground focus-visible:shadow-focus-ring'
-                      >
-                        {column.label}
-                        <span
-                          aria-hidden='true'
-                          className={
-                            sort === 'none'
-                              ? 'text-slate-300'
-                              : 'text-foreground'
-                          }
-                        >
-                          {ARROW[sort]}
-                        </span>
-                      </button>
-                    )}
+          {rows.length === 0 && !headerWhenEmpty ? null : list ? (
+            <TableHeader className='[&_tr]:border-0'>
+              <TableRow>
+                {drawn.map((column) => (
+                  <TableHead key={column.key} scope='col' className='sr-only'>
+                    {column.label}
                   </TableHead>
-                );
-              })}
-            </TableRow>
-          </TableHeader>
+                ))}
+              </TableRow>
+            </TableHeader>
+          ) : (
+            <TableHeader>
+              <TableRow className='border-border'>
+                {columns.map((column) => {
+                  const sort = column.sort ?? 'none';
+                  return (
+                    <TableHead
+                      key={column.key}
+                      scope='col'
+                      aria-sort={
+                        column.sort === undefined ? undefined : ARIA_SORT[sort]
+                      }
+                      className={cn(
+                        'h-9 touch:h-touch bg-background px-4 text-xs font-medium text-muted-foreground-strong',
+                        column.align === 'right' && 'text-right',
+                        column.hideNarrow && '@max-2xl:hidden',
+                        column.className
+                      )}
+                    >
+                      {column.sort === undefined ? (
+                        column.label
+                      ) : (
+                        <button
+                          type='button'
+                          onClick={column.onSort}
+                          className={SORT_BUTTON}
+                        >
+                          {column.label}
+                          <SortArrow sort={sort} />
+                        </button>
+                      )}
+                    </TableHead>
+                  );
+                })}
+              </TableRow>
+            </TableHeader>
+          )}
           <TableBody>
             {rows.map((row, index) => (
               <TableRow
                 key={row.id ?? index}
-                className='relative border-border-subtle hover:bg-muted'
+                className={cn(
+                  'relative hover:bg-muted',
+                  list ? 'border-0' : 'border-border-subtle'
+                )}
               >
-                {columns.map((column) => (
+                {drawn.map((column) => (
                   <DataCell
                     key={column.key}
                     column={column}
                     cell={row.cells[column.key]}
+                    extra={
+                      !list
+                        ? undefined
+                        : column === menuColumn
+                          ? 'px-0 pr-1 text-right *:opacity-100!'
+                          : 'h-13 px-2.5 py-2'
+                    }
                   />
                 ))}
               </TableRow>

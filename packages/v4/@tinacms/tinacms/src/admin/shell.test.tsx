@@ -965,7 +965,7 @@ describe('save state', () => {
     holdUpdates = true;
     await user.type(input, '!');
     await waitFor(() =>
-      expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible()
+      expect(within(statusBar()).getByText('Unsaved')).toBeVisible()
     );
     await user.click(screen.getByRole('button', { name: 'Save' }));
 
@@ -1547,7 +1547,7 @@ describe('save state', () => {
       await user.click(await screen.findByRole('button', { name: 'Retry' }));
       await waitFor(() => expect(screen.queryByText(FAILED)).toBeNull());
       expect(screen.queryByText(/Changes made while saving/)).toBeNull();
-      expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible();
+      expect(within(statusBar()).getByText('Unsaved')).toBeVisible();
       expect(updates).toHaveLength(1);
       errors.mockRestore();
     });
@@ -1811,7 +1811,7 @@ describe('save state', () => {
     await user.click(await screen.findByRole('button', { name: /^Save$/ }));
     await screen.findByRole('button', { name: 'Resolve 1 error' });
     expect(within(statusBar()).queryByText('Save failed')).toBeNull();
-    expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible();
+    expect(within(statusBar()).getByText('Unsaved')).toBeVisible();
     expect(
       useFormStore.getState().saves[toFormId('content/posts/hello.mdx')]
     ).toMatchObject({ phase: 'failed', message: 'earlier failure' });
@@ -2123,7 +2123,7 @@ describe('Save to new branch', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     const status = screen.getByRole('contentinfo', { name: 'Status bar' });
     expect(within(status).queryByText('Save failed')).toBeNull();
-    expect(within(status).getByText('Unsaved changes')).toBeVisible();
+    expect(within(status).getByText('Unsaved')).toBeVisible();
     await user.type(input, 'Fixed');
     await user.click(
       await screen.findByRole('button', { name: 'Save to new branch' })
@@ -2771,7 +2771,7 @@ describe('Save to new branch', () => {
       ).toBeVisible();
       expect(toastShown()).toBeNull();
       await waitFor(() =>
-        expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible()
+        expect(within(statusBar()).getByText('Unsaved')).toBeVisible()
       );
       expect(storedOn('docs/hello-edits')).toBe('Hello!?');
       expect(storedOn('main')).toBeUndefined();
@@ -2896,7 +2896,7 @@ describe('Save to new branch', () => {
         expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Hello!?')
       );
       await waitFor(() =>
-        expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible()
+        expect(within(statusBar()).getByText('Unsaved')).toBeVisible()
       );
     });
   });
@@ -3368,7 +3368,7 @@ describe('Save to new branch', () => {
       );
       await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
       expect(toastShown()).toBeNull();
-      expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible();
+      expect(within(statusBar()).getByText('Unsaved')).toBeVisible();
       await pressSave(user);
       await waitFor(() => expect(updates).toHaveLength(1));
       expect(updates[0]?.branch).toBe('docs/hello-edits');
@@ -6154,7 +6154,7 @@ describe('saving state transitions', () => {
       ).toBeVisible();
       expect(screen.getByText('Save again to include them.')).toBeVisible();
       expect(input).toHaveValue('Hello!?');
-      expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible();
+      expect(within(statusBar()).getByText('Unsaved')).toBeVisible();
       holdUpdates = false;
       await user.click(screen.getByRole('button', { name: 'Save again' }));
       await waitFor(() => expect(updates).toHaveLength(2));
@@ -6305,7 +6305,7 @@ describe('saving state transitions', () => {
       await screen.findByDisplayValue('Breaking');
       act(() => releaseUpdate?.());
       await waitFor(() =>
-        expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible()
+        expect(within(statusBar()).getByText('Unsaved')).toBeVisible()
       );
       expect(newerToast()).toBeNull();
       go(helloHash);

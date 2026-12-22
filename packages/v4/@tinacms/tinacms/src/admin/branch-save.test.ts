@@ -3,8 +3,9 @@ import { toUserId } from '../core/auth/contract';
 import { createFieldRegistry } from '../core/field/registry';
 import { toFieldAddress } from '../core/field/address';
 import { createFormHookRegistry } from '../core/form/hooks';
+import type { CollectionSchema } from '../core/schema/types';
 import type { TinaRuntime } from '../editor/context';
-import { toFormId, useFormStore } from '../form/form-store';
+import { toFormId, toFormValues, useFormStore } from '../form/form-store';
 import {
   closeBranchSave,
   dropStaleBranchRequests,
@@ -12,6 +13,7 @@ import {
   startBranchSave,
   useBranchSaveStore,
 } from './branch-save';
+import { firstInvalidField } from './first-invalid-field';
 
 const formId = toFormId('content/posts/hello.mdx');
 
@@ -171,5 +173,39 @@ describe('"Save again" from the card', () => {
       [{ baseRef: 'v7' }],
       [{ baseRef: 'v8' }],
     ]);
+  });
+});
+
+describe('firstInvalidField', () => {
+  it('resolves the field label from the document template on a templated collection', () => {
+    const id = toFormId('content/docs/guide.mdx');
+    const docs: CollectionSchema = {
+      name: 'doc',
+      label: 'Docs',
+      format: 'mdx',
+      templates: [
+        {
+          name: 'guide',
+          label: 'Guide',
+          fields: [{ type: 'string', name: 'heading', label: 'Page heading' }],
+        },
+      ],
+    };
+    const store = useFormStore.getState();
+    store.registerForm(
+      id,
+      toFormValues({ _template: 'guide', heading: 'Initial' })
+    );
+    store.setFieldValue(id, toFieldAddress('heading'), '');
+    store.setFieldErrors(id, {
+      [toFieldAddress('heading')]: ['This field is required'],
+    });
+    try {
+      expect(firstInvalidField(id, docs)).toBe(
+        'Page heading: This field is required'
+      );
+    } finally {
+      useFormStore.getState().removeForm(id);
+    }
   });
 });

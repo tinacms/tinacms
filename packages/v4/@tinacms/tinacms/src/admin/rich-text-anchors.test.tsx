@@ -13,7 +13,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { asResolvedConfig } from '../config';
 import { toFieldAddress } from '../core/field/address';
 import { definePlugin } from '../core/plugin';
-import type { CollectionSchema, TinaDocument } from '../core/schema/types';
+import type {
+  CollectionSchema,
+  DocumentShape,
+  TinaDocument,
+} from '../core/schema/types';
 import {
   FormProvider,
   TinaProvider,
@@ -21,20 +25,22 @@ import {
   useFormId,
   useFormStatus,
 } from '../editor';
+import { type FormScope, FormScopeContext } from '../editor/context';
+import { listStoredDraftIds } from '../form/drafts';
+import { useFormStore } from '../form/form-store';
 import { t } from '../index';
 import { required } from '../plugins/fields';
 import arrayFieldPlugin from '../plugins/fields/array/array-field.plugin';
 import imageFieldPlugin from '../plugins/fields/image/image-field.plugin';
+import { MISSING_IMAGE_WARNING } from '../plugins/fields/image/image-field.view';
 import objectFieldPlugin from '../plugins/fields/object/object-field.plugin';
 import richTextFieldPlugin from '../plugins/fields/rich-text/rich-text-field.plugin';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import coreValidatorsPlugin from '../plugins/validators/core-validators.plugin';
 import { LevelHead } from '../test/level-head';
+import * as scrolling from '../utils/center-in-scroller';
 import { DocumentForm } from './document-form';
-import { FormScopeContext, type FormScope } from '../editor/context';
-import { MISSING_IMAGE_WARNING } from '../plugins/fields/image/image-field.view';
 import { DocumentErrorPane } from './error-summary';
-import { listStoredDraftIds } from '../form/drafts';
 
 const cta = {
   name: 'Cta',
@@ -65,7 +71,7 @@ const boxed = {
   ],
 };
 
-const collection: CollectionSchema = {
+const collection: DocumentShape = {
   name: 'post',
   label: 'Posts',
   format: 'mdx',
@@ -951,7 +957,7 @@ describe('an embed object level opened and left untouched', () => {
       }),
     ],
   };
-  const withBox: CollectionSchema = {
+  const withBox: DocumentShape = {
     name: 'post',
     label: 'Posts',
     format: 'mdx',
@@ -1114,7 +1120,7 @@ describe('an embed whose rich-text prop is not a fragment', () => {
     ],
   };
 
-  it('opens a body with a bare element over several lines in a rich-text prop as raw source, and Save keeps it unchanged', async () => {
+  it('opens a body with a bare element over several lines in a rich-text prop as editable MDX source, preserving it on Title save and blocking malformed edits', async () => {
     const user = userEvent.setup();
     const writes: TinaDocument[] = [];
     const body =
@@ -1147,13 +1153,20 @@ describe('an embed whose rich-text prop is not a fragment', () => {
         </FormProvider>
       </TinaProvider>
     );
-    expect(await screen.findByText(/Editing MDX source/)).toHaveTextContent(
-      'Expected a multiline rich-text fragment in <Holder>.'
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /Editing MDX source\..*Holder/
     );
+    const source = screen.getByRole('textbox', { name: /^Body\b/ });
+    expect(source).toHaveValue(body);
     await user.type(screen.getByLabelText(/^Title\b/), '!');
     await user.click(screen.getByRole('button', { name: /^Save/ }));
     await waitFor(() => expect(writes).toHaveLength(1));
-    expect(writes[0]?.body).toBe(body);
+    expect(writes[0]).toEqual({ title: 'Hi!', body });
+
+    await user.type(source, '<');
+    await user.click(screen.getByRole('button', { name: /^Save/ }));
+    expect(await screen.findByText('Unable to parse rich-text')).toBeVisible();
+    expect(writes).toHaveLength(1);
   });
 });
 
@@ -1184,10 +1197,9 @@ describe('an embed whose rich-text prop is an empty fragment', () => {
   const SHAPES = [
     ['on one line', '<Holder title="h" content={<></>} />'],
     ['over two lines', '<Holder title="h" content={<>\n</>} />'],
-    ['with an empty line', '<Holder\n  title="h"\n  content={<>\n\n  </>}\n/>'],
     [
       'as the writer writes it',
-      '<Holder\n  title="h"\n  content={<>\n    \n  </>}\n/>',
+      '<Holder\n  title="h"\n  content={<>\n\n  </>}\n/>',
     ],
   ];
   const renderHolder = (embed: string) => {
@@ -1581,5 +1593,95 @@ describe('Insert › Image with two rich-text fields', () => {
     expect(
       within(frameOf('Body')).queryByRole('button', { name: /, picture$/ })
     ).toBeNull();
+  });
+});
+
+describe('a preview click inside an embed', () => {
+  const panel = {
+    name: 'Panel',
+    label: 'Panel',
+    key: 'panel',
+    fields: [
+      t.object({
+        name: 'box',
+        label: 'Box',
+        display: 'collapsible',
+        fields: [
+          t.array({
+            name: 'tags',
+            label: 'Tags',
+            fields: [t.string({ name: 's', label: 'S' })],
+          }),
+        ],
+      }),
+    ],
+  };
+  const panels: CollectionSchema = {
+    name: 'post',
+    label: 'Posts',
+    format: 'mdx',
+    fields: [
+      t.richText({
+        name: 'body',
+        label: 'Body',
+        isBody: true,
+        templates: [panel],
+      }),
+    ],
+  };
+
+  function PreviewClick() {
+    const scope = use(FormScopeContext);
+    return (
+      <button
+        type='button'
+        onClick={() => {
+          if (!scope) return;
+          useFormStore
+            .getState()
+            .setActive(scope.formId, toFieldAddress('body.anchor-0.box.tags'), {
+              source: 'page',
+            });
+        }}
+      >
+        Preview tags
+      </button>
+    );
+  }
+
+  it('scrolls to a list inside a closed collapsible card', async () => {
+    const centred = vi.spyOn(scrolling, 'centerInScroller');
+    const user = userEvent.setup();
+    render(
+      <TinaProvider
+        config={asResolvedConfig({
+          plugins: [
+            objectFieldPlugin,
+            arrayFieldPlugin,
+            stringFieldPlugin,
+            richTextFieldPlugin,
+          ],
+          schema: { collections: [panels] },
+        })}
+      >
+        <FormProvider
+          collection={panels}
+          path={PATH}
+          document={{ body: '<Panel box={{ tags: [{ s: "a" }] }} />\n' }}
+        >
+          <LevelHead />
+          <DocumentForm />
+          <PreviewClick />
+        </FormProvider>
+      </TinaProvider>
+    );
+    await screen.findByRole('textbox', { name: 'Body' });
+    await user.click(screen.getByRole('button', { name: 'Preview tags' }));
+    await waitFor(() =>
+      expect(
+        centred.mock.calls.map(([element]) => element.textContent)
+      ).toContainEqual(expect.stringMatching(/^Tags/))
+    );
+    centred.mockRestore();
   });
 });

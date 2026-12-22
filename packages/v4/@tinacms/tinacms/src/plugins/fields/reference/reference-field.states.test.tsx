@@ -179,6 +179,19 @@ describe('reference field states', () => {
     }
   });
 
+  it('gives an empty picker the full width, with no space held for Open', () => {
+    const beside = (state: 'empty' | 'filled') => {
+      const { container, unmount } = render(
+        <ReferenceFieldView {...referenceFieldState(state)} onOpen={vi.fn()} />
+      );
+      const count = container.querySelectorAll('span.size-8.flex-none').length;
+      unmount();
+      return count;
+    };
+    expect(beside('empty')).toBe(0);
+    expect(beside('filled')).toBe(1);
+  });
+
   it('hides Open while the field is disabled, even for a listed document', () => {
     render(
       <ReferenceFieldView

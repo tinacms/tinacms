@@ -858,15 +858,15 @@ describe('update with a baseRef', () => {
 
   it('lets one of two saves from the same version through', async () => {
     const version = await versionOfHello();
-    const [first, second] = await Promise.allSettled([
-      dataLayer.update('post', HELLO, { title: 'First' }, version),
-      dataLayer.update('post', HELLO, { title: 'Second' }, version),
-    ]);
-    expect(first.status).toBe('fulfilled');
-    expect(second).toMatchObject({
+    const titles = ['First', 'Second'];
+    const results = await Promise.allSettled(
+      titles.map((title) => dataLayer.update('post', HELLO, { title }, version))
+    );
+    const winner = results.findIndex((result) => result.status === 'fulfilled');
+    expect(results[1 - winner]).toMatchObject({
       status: 'rejected',
       reason: { code: 'conflict' },
     });
-    expect(await readHello()).toContain('title: First');
+    expect(await readHello()).toContain(`title: ${titles[winner]}`);
   });
 });

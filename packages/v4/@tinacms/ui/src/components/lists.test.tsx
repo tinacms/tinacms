@@ -274,6 +274,74 @@ describe('DataTable', () => {
     },
   ];
 
+  it('list layout: sorts from the strip, and draws the first cell and the row menu', async () => {
+    const user = userEvent.setup();
+    const onSort = vi.fn();
+    const columns = [
+      { key: 'title', label: 'Title', sort: 'none' as const, onSort },
+      { key: 'status', label: 'Status' },
+      { key: 'updated', label: 'Saved', sort: 'desc' as const, onSort },
+      { key: 'actions', label: 'Actions' },
+    ];
+    const listRows: DataTableRow[] = [
+      {
+        cells: {
+          title: { type: 'link', text: 'About' },
+          status: { type: 'text', text: 'Draft' },
+          actions: {
+            type: 'node',
+            node: <button type='button'>Actions for About</button>,
+          },
+        },
+      },
+    ];
+    const view = render(
+      <DataTable
+        layout='list'
+        caption='Docs documents'
+        columns={columns}
+        rows={listRows}
+      />
+    );
+    const strip = within(screen.getByRole('group', { name: 'Sort by' }));
+    expect(
+      strip.getByRole('button', { name: 'Saved, descending' })
+    ).toHaveAttribute('aria-pressed', 'true');
+    const title = strip.getByRole('button', { name: 'Title' });
+    expect(title).toHaveAttribute('aria-pressed', 'false');
+    expect(title.querySelector('svg.lucide-arrow-up-down')).not.toBeNull();
+    await user.click(title);
+    expect(onSort).toHaveBeenCalledOnce();
+    expect(
+      screen.getAllByRole('columnheader').map((header) => header.textContent)
+    ).toEqual(['Title', 'Actions']);
+    expect(screen.getByRole('cell', { name: 'About' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Actions for About' })
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Draft')).toBeNull();
+
+    view.rerender(
+      <DataTable
+        layout='list'
+        loading
+        caption='Docs documents'
+        columns={columns}
+        rows={listRows}
+      />
+    );
+    expect(screen.queryByRole('group', { name: 'Sort by' })).toBeNull();
+    view.rerender(
+      <DataTable
+        layout='list'
+        caption='Docs documents'
+        columns={columns}
+        rows={[]}
+      />
+    );
+    expect(screen.queryByRole('group', { name: 'Sort by' })).toBeNull();
+  });
+
   it('sorts from a header button and announces the order', async () => {
     const user = userEvent.setup();
     const onSort = vi.fn();

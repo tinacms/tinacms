@@ -7,15 +7,22 @@ import {
 } from '../../core/content/contract';
 import type { RouteCaller, RouteContext } from '../../core/route/contract';
 import {
+  documentShapeOf,
+  fieldsetsOf,
+  TEMPLATE_KEY,
+} from '../../core/schema/children';
+import {
   type CollectionSchema,
+  type DocumentShape,
   type FieldSchema,
   hasValidator,
+  type TemplateSchema,
 } from '../../core/schema/types';
 import { isRpcError } from '../../rpc/proxy';
 import type { McpContentOps } from './content-ops';
 import {
-  DocumentBusyError,
   createDocumentQueue,
+  DocumentBusyError,
   documentKeyOf,
 } from './document-queue';
 
@@ -138,6 +145,12 @@ const optionsOf = (field: FieldSchema): unknown[] | undefined =>
     ? field.options
     : undefined;
 
+const templateSummaryOf = (template: TemplateSchema) => ({
+  name: template.name,
+  ...(template.label === undefined ? {} : { label: template.label }),
+  fields: template.fields.map(summaryOf),
+});
+
 const summaryOf = (field: FieldSchema): FieldSummary => {
   const fields = nestedFieldsOf(field);
   const item = itemFieldOf(field);
@@ -151,13 +164,7 @@ const summaryOf = (field: FieldSchema): FieldSummary => {
     ...(item ? { list: summaryOf(item) } : {}),
     ...(fields ? { fields: fields.map(summaryOf) } : {}),
     ...(field.templates
-      ? {
-          templates: field.templates.map((template) => ({
-            name: template.name,
-            ...(template.label === undefined ? {} : { label: template.label }),
-            fields: template.fields.map(summaryOf),
-          })),
-        }
+      ? { templates: field.templates.map(templateSummaryOf) }
       : {}),
   };
 };
@@ -170,7 +177,9 @@ const collectionSummaryOf = (collection: CollectionSchema) => ({
   ...(collection.path === undefined ? {} : { path: collection.path }),
   hidden: collection.hidden === true,
   canCreate: collection.allowedActions?.canCreate !== false,
-  fields: collection.fields.map(summaryOf),
+  ...(collection.templates
+    ? { templates: collection.templates.map(templateSummaryOf) }
+    : { fields: collection.fields.map(summaryOf) }),
 });
 
 const collectionNamed = (
@@ -195,13 +204,13 @@ const branchInput = (branch: string | undefined) =>
 // A provider's saved value can hold keys that are not fields, such as
 // TinaCloud's `__typename`. A save must not send them back.
 const savedFieldsOf = (
-  collection: CollectionSchema,
+  shape: DocumentShape,
   document: Record<string, unknown>
 ): Record<string, unknown> => {
-  const fieldNames = new Set(collection.fields.map(({ name }) => name));
+  const fieldNames = new Set(shape.fields.map(({ name }) => name));
   return Object.fromEntries(
     Object.entries(document).filter(
-      ([key]) => fieldNames.has(key) || key === '_template'
+      ([key]) => fieldNames.has(key) || key === TEMPLATE_KEY
     )
   );
 };
@@ -212,7 +221,9 @@ const valuesError = (
 ): string | undefined => {
   const keys = Object.keys(values);
   if (keys.length === 0) return 'Send at least one field to change.';
-  const fieldNames = new Set(collection.fields.map(({ name }) => name));
+  const fieldNames = new Set(
+    fieldsetsOf(collection).flatMap((fields) => fields.map(({ name }) => name))
+  );
   const refused = keys.find(
     (key) => RESERVED_VALUE_KEYS.has(key) || !fieldNames.has(key)
   );
@@ -220,6 +231,18 @@ const valuesError = (
   return RESERVED_VALUE_KEYS.has(refused)
     ? `"${refused}" cannot be changed.`
     : `The collection "${collection.name}" has no field "${refused}".`;
+};
+
+const shapeValuesError = (
+  shape: DocumentShape,
+  values: Record<string, unknown>
+): string | undefined => {
+  const fieldNames = new Set(shape.fields.map(({ name }) => name));
+  const refused = Object.keys(values).find((key) => !fieldNames.has(key));
+  if (refused === undefined) return undefined;
+  return shape.template === undefined
+    ? `The collection "${shape.name}" has no field "${refused}".`
+    : `The template "${shape.template}" of collection "${shape.name}" has no field "${refused}".`;
 };
 
 /** The five tools. Each call runs as the caller's session, through the host's op dispatch. */
@@ -343,11 +366,20 @@ export const registerContentTools = (
           if (!saved) {
             throw new ToolError('not-found', `No document at "${path}".`);
           }
+          const shape = documentShapeOf(schema, saved.document[TEMPLATE_KEY]);
+          if (!shape) {
+            throw new ToolError(
+              'invalid-template',
+              CONTENT_ERROR_MESSAGES['invalid-template']
+            );
+          }
+          const shapeRefusal = shapeValuesError(shape, values);
+          if (shapeRefusal) throw new ToolError('invalid-input', shapeRefusal);
           const { entry, hookWarnings } = await callOp('update', () =>
             content.update({
               collection,
               path,
-              value: { ...savedFieldsOf(schema, saved.document), ...values },
+              value: { ...savedFieldsOf(shape, saved.document), ...values },
               ...(baseRef === undefined ? {} : { baseRef }),
               ...branchInput(branch),
             })

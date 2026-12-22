@@ -264,7 +264,6 @@ function Badge(props: BadgeProps) {
       const { kind: _kind, children, ...rest } = props;
       return (
         <Pill variant={{ kind: 'unsaved' }} {...rest}>
-          <span aria-hidden='true' className={dotVariants()} />
           {children ?? 'Unsaved'}
         </Pill>
       );
