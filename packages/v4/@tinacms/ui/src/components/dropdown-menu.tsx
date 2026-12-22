@@ -119,17 +119,22 @@ function DropdownMenuLabel({
   );
 }
 
+/** A row with a hint keeps its whole label; the hint is what truncates. */
 function RowLead({
   icon,
+  hinted,
   children,
 }: {
   icon?: Glyph | LucideIcon;
+  hinted: boolean;
   children: React.ReactNode;
 }) {
   return (
     <>
       {icon ? <Icon glyph={icon} size={16} /> : null}
-      <span className='min-w-0 flex-1 truncate'>{children}</span>
+      <span className={cn('flex-1', hinted ? 'shrink-0' : 'min-w-0 truncate')}>
+        {children}
+      </span>
     </>
   );
 }
@@ -164,7 +169,10 @@ function DropdownMenuItem({
       className={cn(menuRowClasses, destructiveRowClasses, className)}
       {...props}
     >
-      <RowLead icon={icon ?? (variant === 'destructive' ? 'trash' : undefined)}>
+      <RowLead
+        icon={icon ?? (variant === 'destructive' ? 'trash' : undefined)}
+        hinted={Boolean(hint)}
+      >
         {children}
       </RowLead>
       <RowHint hint={hint} />
@@ -211,7 +219,9 @@ function DropdownMenuCheckboxItem({
       closeOnClick={closeOnClick}
       {...props}
     >
-      <RowLead icon={icon}>{children}</RowLead>
+      <RowLead icon={icon} hinted={Boolean(hint)}>
+        {children}
+      </RowLead>
       <RowHint hint={hint} />
       <span
         className='pointer-events-none absolute right-2.5 flex items-center justify-center'

@@ -41,6 +41,7 @@ import {
 } from '../form/form-store';
 import { formatAdminRoute } from './routing';
 import { firstInvalidField } from './first-invalid-field';
+import { revealForm } from './one-view';
 import { saveFailureWords } from './save-failure';
 import { dismissSaveFailedToast } from './document-form';
 import { statusWords } from './status-words';
@@ -88,7 +89,7 @@ const failureOf = (
   if (cause instanceof ContentError) {
     const stop = STOPPING_CODES.includes(cause.code);
     const words =
-      cause.code === 'not-found'
+      cause.code === 'not-found' || cause.code === 'invalid-template'
         ? cause.message
         : saveFailureWords(cause).title;
     return { result: { status: 'failed', words }, stop };
@@ -272,7 +273,10 @@ function SaveResults() {
                 {result.status !== 'saved' && collection ? (
                   <a
                     className='text-primary underline'
-                    onClick={() => setOpen(false)}
+                    onClick={() => {
+                      setOpen(false);
+                      revealForm();
+                    }}
                     href={formatAdminRoute({
                       view: 'document',
                       collection,

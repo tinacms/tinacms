@@ -1,7 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import type { Dirent } from 'node:fs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
 import {
   CONTENT_ERROR_MESSAGES,
   type ContentProvider,
@@ -13,38 +13,45 @@ import {
   type FolderSummary,
   InvalidSaveInputError,
   type ListQuery,
-  ProviderRefusalError,
   type ProviderRefusalCode,
+  ProviderRefusalError,
   type RenameFolderResult,
   type RenameResult,
 } from '../../../../core/content/contract';
 import { queryDocuments } from '../../../../core/content/list-query';
-import { collectReferences } from '../../../../core/form/references';
-import { invariant } from '../../../../core/invariant';
-import type {
-  AllowedActions,
-  CollectionSchema,
-  TinaDocument,
-} from '../../../../core/schema/types';
-import { isMissingFileError, realPathOf } from '../../../../server/real-path';
-import {
-  type CollectionFormat,
-  type FormatAdapter,
-  adapterForPath,
-  collectionFormats,
-  formatAdaptersFor,
-} from '../adapters/format-adapters';
-import {
-  type GraphQLPipeline,
-  type GraphQLResult,
-  type GraphQLVariables,
-  createGraphQLPipeline,
-} from '../graphql/graphql-pipeline';
 import {
   folderPartsOf,
   isValidFileName,
   isValidName,
 } from '../../../../core/content/names';
+import { collectReferences } from '../../../../core/form/references';
+import { invariant } from '../../../../core/invariant';
+import { resolveCollectionBodyField } from '../../../../core/schema/body-field';
+import {
+  documentShapeOf,
+  fieldsetsOf,
+  TEMPLATE_KEY,
+} from '../../../../core/schema/children';
+import type {
+  AllowedActions,
+  CollectionSchema,
+  DocumentShape,
+  TinaDocument,
+} from '../../../../core/schema/types';
+import { isMissingFileError, realPathOf } from '../../../../server/real-path';
+import {
+  adapterForPath,
+  type CollectionFormat,
+  collectionFormats,
+  type FormatAdapter,
+  formatAdaptersFor,
+} from '../adapters/format-adapters';
+import {
+  createGraphQLPipeline,
+  type GraphQLPipeline,
+  type GraphQLResult,
+  type GraphQLVariables,
+} from '../graphql/graphql-pipeline';
 import { referencesCollection, rewriteReferences } from './reference-rewrite';
 import { createWriteLock } from './write-lock';
 
@@ -133,19 +140,11 @@ const resolveCollections = ({
       'content-collection-no-path',
       `Collection "${schema.name}" has no \`path\` — the local data layer needs one to locate its files.`
     );
-    // TODO: move this schema validation to defineConfig (ADR-024) so every
-    // content plugin gets it, not the local data layer alone.
-    const bodyFields = schema.fields.filter((field) => field.isBody);
-    invariant(
-      bodyFields.length <= 1,
-      'content-multiple-body-fields',
-      `Collection "${schema.name}" marks ${bodyFields.length} fields \`isBody\` — a file has one body, so mark one field.`
-    );
     resolved.set(schema.name, {
       schema,
       adapters: formatAdaptersFor(schema.format, formatAdapters),
       absoluteFolder: path.resolve(rootDir, schema.path),
-      bodyField: bodyFields[0]?.name,
+      bodyField: resolveCollectionBodyField(schema),
     });
   }
   return resolved;
@@ -208,6 +207,26 @@ const REFUSAL_MESSAGES = {
 const refusal = (code: ProviderRefusalCode, message: string) =>
   new ProviderRefusalError(code, message);
 
+const invalidTemplate = () =>
+  refusal('invalid-template', CONTENT_ERROR_MESSAGES['invalid-template']);
+
+const shapeOfValue = (
+  collection: ResolvedCollection,
+  value: TinaDocument
+): DocumentShape => {
+  const shape = documentShapeOf(collection.schema, value[TEMPLATE_KEY]);
+  if (!shape) throw invalidTemplate();
+  return shape;
+};
+
+const withTemplateFirst = (
+  value: TinaDocument,
+  template: string
+): TinaDocument => {
+  const { [TEMPLATE_KEY]: _ignored, ...rest } = value;
+  return { [TEMPLATE_KEY]: template, ...rest };
+};
+
 interface OwnedDocument {
   absolute: string;
   realAbsolute: string;
@@ -265,6 +284,7 @@ export const createLocalDataLayer = (
       pipeline = createGraphQLPipeline({
         rootDir,
         collections: options.collections,
+        formatAdapters: options.formatAdapters,
       }).catch((cause) => {
         pipeline = undefined;
         throw cause;
@@ -599,12 +619,15 @@ export const createLocalDataLayer = (
     value: TinaDocument,
     previousRaw: string | undefined
   ): string => {
+    const shape = shapeOfValue(collection, value);
+    const schemaKeys = shape.fields.map((field) => field.name);
+    if (shape.template !== undefined) schemaKeys.push(TEMPLATE_KEY);
     try {
       return adapter.serialize(
         value,
         previousRaw,
         collection.bodyField,
-        collection.schema.fields.map((field) => field.name)
+        schemaKeys
       );
     } catch (cause) {
       let reason: string;
@@ -641,13 +664,33 @@ export const createLocalDataLayer = (
     }
   };
 
+  const warnUncheckedTemplate = (
+    collection: ResolvedCollection,
+    document: OwnedDocument,
+    templateName: unknown
+  ) => {
+    if (templateName === undefined) {
+      console.warn(
+        `Cannot check "${document.id}" for references: collection "${collection.schema.name}" requires \`${TEMPLATE_KEY}\`, but the document has none.`
+      );
+      return;
+    }
+    console.warn(
+      `Cannot check "${document.id}" for references: template "${String(templateName)}" is not in collection "${collection.schema.name}".`
+    );
+  };
+
   const planRewrites = async (
     target: ResolvedCollection,
     moved: ReadonlyMap<string, string>
   ): Promise<Rewrite[]> => {
     const rewrites: Rewrite[] = [];
     for (const candidate of collections.values()) {
-      if (!referencesCollection(candidate.schema.fields, target.schema.name)) {
+      if (
+        !fieldsetsOf(candidate.schema).some((fields) =>
+          referencesCollection(fields, target.schema.name)
+        )
+      ) {
         continue;
       }
       const scan = await scanCollection(candidate);
@@ -664,9 +707,14 @@ export const createLocalDataLayer = (
           );
           continue;
         }
+        const shape = documentShapeOf(candidate.schema, parsed[TEMPLATE_KEY]);
+        if (!shape) {
+          warnUncheckedTemplate(candidate, document, parsed[TEMPLATE_KEY]);
+          continue;
+        }
         const next = rewriteReferences(
           parsed,
-          candidate.schema.fields,
+          shape.fields,
           target.schema.name,
           (value) => moved.get(value)
         );
@@ -779,7 +827,11 @@ export const createLocalDataLayer = (
   ): Promise<DocumentReferrer[]> => {
     const found: DocumentReferrer[] = [];
     for (const candidate of collections.values()) {
-      if (!referencesCollection(candidate.schema.fields, target.schema.name)) {
+      if (
+        !fieldsetsOf(candidate.schema).some((fields) =>
+          referencesCollection(fields, target.schema.name)
+        )
+      ) {
         continue;
       }
       const scan = await scanCollection(candidate);
@@ -799,9 +851,14 @@ export const createLocalDataLayer = (
           );
           continue;
         }
+        const shape = documentShapeOf(candidate.schema, parsed[TEMPLATE_KEY]);
+        if (!shape) {
+          warnUncheckedTemplate(candidate, document, parsed[TEMPLATE_KEY]);
+          continue;
+        }
         const references = collectReferences(
           parsed,
-          candidate.schema.fields,
+          shape.fields,
           options.collections
         );
         if (references.some((reference) => reference.path === targetId)) {
@@ -1036,9 +1093,18 @@ export const createLocalDataLayer = (
       );
     },
 
-    async create(collectionName, documentPath, value) {
+    async create(collectionName, documentPath, document, template) {
       const collection = collectionFor(collectionName);
       assertMayCreateDocument(collection);
+      let value = document;
+      if (collection.schema.templates) {
+        if (!documentShapeOf(collection.schema, template)) {
+          throw invalidTemplate();
+        }
+        value = withTemplateFirst(document, String(template));
+      } else if (template !== undefined) {
+        throw invalidTemplate();
+      }
       const target = await checkedDocument(collection, documentPath);
       const { realAbsolute, adapter, canonicalPath } = target;
       return lock.exclusive(async () => {

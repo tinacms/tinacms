@@ -23,9 +23,17 @@ conflict and `overrides` rules apply, keyed by name.
 
 ## 2. Seed a form from the document
 
-`<FormProvider collection document>` builds the form:
+`<FormProvider collection document>` builds the form. `collection` is the
+shape of one document (`DocumentShape`): the collection itself when it lists
+`fields`, or the named template of a collection that lists `templates`.
+`documentShapeOf(collection, document._template)` (`core/schema/children.ts`)
+picks it, and `DocumentScope` passes it in. A template shape keeps `_template`
+in the form values, put first by `ingestShape` and `digestShape`
+(`core/form/ingest.ts`).
 
-- `ingestDocument(document, fields, registry)` (`core/form/ingest.ts`) makes the
+The form then:
+
+- `ingestShape(document, shape, context)` (`core/form/ingest.ts`) calls `ingestDocument` per field and makes the
   `defaultValues` object for react-hook-form. For each field, it calls the
   `parse(stored, node, context)` function of the descriptor. If the document
   does not contain that key, it uses `defaultValue`, else `null`. A stored
@@ -37,7 +45,7 @@ conflict and `overrides` rules apply, keyed by name.
 - `useForm({ defaultValues, resolver, mode: 'onChange' })` holds the values. If
   you open a different document, `reset` seeds the form again.
 
-The context supplies the collection schema and the active-field state to the
+The context supplies the document shape and the active-field state to the
 components below it. React-hook-form supplies its own `FormProvider`.
 
 ## 3. Render a field

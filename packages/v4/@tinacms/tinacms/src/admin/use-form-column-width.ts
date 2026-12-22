@@ -20,15 +20,16 @@ export interface ColumnSpec {
 }
 
 const MIN_PREVIEW_WIDTH = 400;
-const DESKTOP_DEFAULT = 352;
+const DESKTOP_MIN = 320;
+const DESKTOP_MAX = 800;
 
-/** The form column on a desktop: 352px up, leaving the preview 400px. */
+/** The form column on a desktop: 440px to start, 320px to 800px, leaving the preview 400px. */
 export const DESKTOP_FORM_COLUMN: ColumnSpec = {
   storageKey: 'tina-form-column-width',
-  defaultWidth: DESKTOP_DEFAULT,
-  minWidth: DESKTOP_DEFAULT,
+  defaultWidth: 440,
+  minWidth: DESKTOP_MIN,
   maxWidthFor: (viewport) =>
-    Math.max(DESKTOP_DEFAULT, viewport - MIN_PREVIEW_WIDTH),
+    Math.min(DESKTOP_MAX, viewport - MIN_PREVIEW_WIDTH),
 };
 
 /** The form column on a tablet: 360px to start, 320px to 480px. */

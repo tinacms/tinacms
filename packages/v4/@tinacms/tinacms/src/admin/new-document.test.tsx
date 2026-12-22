@@ -24,8 +24,8 @@ import {
   type DocumentEntry,
 } from '../core/content/contract';
 import { definePlugin } from '../core/plugin';
-import { toFormId, useFormStore } from '../form/form-store';
 import { readDraft, writeDraft } from '../form/drafts';
+import { toFormId, useFormStore } from '../form/form-store';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import coreValidatorsPlugin from '../plugins/validators/core-validators.plugin';
 import {
@@ -43,7 +43,8 @@ const documentStatus = (): HTMLElement => {
     .find(
       (element) =>
         !element.hasAttribute('data-upload-status') &&
-        !element.hasAttribute('data-save-all-status')
+        !element.hasAttribute('data-save-all-status') &&
+        !element.hasAttribute('data-created-status')
     );
   if (!status) throw new Error('The document status is not on screen.');
   return status;
@@ -226,7 +227,7 @@ describe('discarding an unsaved copy', () => {
       await screen.findByRole('menuitem', { name: 'Discard unsaved edits' })
     );
     const dialog = await screen.findByRole('alertdialog');
-    expect(dialog).toHaveTextContent('The unsaved copy is removed.');
+    expect(dialog).toHaveTextContent('The unsaved document is removed.');
     expect(dialog).not.toHaveTextContent('last saved version');
   });
 });
@@ -375,14 +376,18 @@ describe('the table after a save and after Duplicate', () => {
 
     await user.clear(box);
     await user.type(box, 'taken');
-    await user.click(within(dialog).getByRole('button', { name: 'Duplicate' }));
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Duplicate document' })
+    );
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(
       'A document or folder with that name already exists.'
     );
 
     await user.clear(box);
     await user.type(box, '.hidden');
-    await user.click(within(dialog).getByRole('button', { name: 'Duplicate' }));
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Duplicate document' })
+    );
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(
       'That name is not allowed.'
     );
@@ -390,7 +395,9 @@ describe('the table after a save and after Duplicate', () => {
 
     await user.clear(box);
     await user.type(box, 'fresh');
-    await user.click(within(dialog).getByRole('button', { name: 'Duplicate' }));
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Duplicate document' })
+    );
     await waitFor(() =>
       expect(window.location.hash).toBe(
         `#/collections/post/${encodeURIComponent('content/posts/fresh.mdx')}`
