@@ -85,7 +85,7 @@ const adoptSavedValues = (
   live: TinaDocument | undefined,
   saved: FormValues,
   setValue: (address: FieldAddress, value: unknown) => void,
-  written: SavedDocument | undefined
+  written: Pick<SavedDocument, 'version'>
 ): (Adopted & { rewritten: boolean }) | null => {
   const store = useFormStore.getState();
   const open = store.forms[formId];
@@ -552,9 +552,7 @@ export function saveDocument(
       stage('write');
       let saved: void | SavedDocument;
       try {
-        saved = await (baseRef === undefined
-          ? write?.(digested)
-          : write?.(digested, baseRef));
+        saved = await write?.(digested, baseRef);
       } catch (cause) {
         stopIfStale();
         showServerFieldErrors(target, bindings(), cause, sent);
@@ -574,7 +572,7 @@ export function saveDocument(
           ),
 
           (address, value) => bindings()?.setValue(address, value),
-          saved || undefined
+          saved || {}
         );
       if (adopted) report(adopted);
       if (adopted?.rewritten) bindings()?.reseedFields();

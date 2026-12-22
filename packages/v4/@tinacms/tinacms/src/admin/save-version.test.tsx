@@ -439,7 +439,7 @@ describe('a new document whose file appears before its first save', () => {
 
     expect(
       await screen.findByText(
-        'Your copy is kept. Discard it, then make it again with another name.'
+        'Your copy is kept. Discard it from the … menu, then make it again with another name.'
       )
     ).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
@@ -473,6 +473,41 @@ describe('a custom FormProvider', () => {
       </button>
     );
   };
+
+  it('ends the version check when an onSave that sends baseRef returns nothing', async () => {
+    let version = 'v1';
+    const sent: (string | undefined)[] = [];
+    const written: TinaDocument[] = [];
+    const user = userEvent.setup();
+    render(
+      <TinaProvider config={config} queryClient={newQueryClient()}>
+        <FormProvider
+          collection={config.schema.collections[0] as never}
+          path={PAGE}
+          document={{ title: 'About' }}
+          version='v1'
+          onSave={(document, baseRef) => {
+            sent.push(baseRef);
+            if (baseRef !== undefined && baseRef !== version) {
+              throw new ContentError('conflict');
+            }
+            version = 'v2';
+            written.push(document);
+          }}
+        >
+          <Field address='title' />
+          <SaveControl />
+        </FormProvider>
+      </TinaProvider>
+    );
+    await type(user, 'Title', '!');
+    await user.click(screen.getByRole('button', { name: 'Custom save' }));
+    await waitFor(() => expect(written).toHaveLength(1));
+    await type(user, 'Title', '?');
+    await user.click(screen.getByRole('button', { name: 'Custom save' }));
+    await waitFor(() => expect(written.at(-1)?.title).toBe('About!?'));
+    expect(sent).toEqual(['v1', undefined]);
+  });
 
   it('works with an onSave that takes one argument and returns nothing', async () => {
     const saved: TinaDocument[] = [];

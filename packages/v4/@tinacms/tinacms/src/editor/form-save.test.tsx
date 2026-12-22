@@ -138,7 +138,7 @@ describe('useFormSave', () => {
     expect(screen.getByTestId('status')).toHaveTextContent('dirty');
 
     await userEvent.click(screen.getByText('save'));
-    expect(onSave).toHaveBeenCalledWith({ title: 'Hi!' });
+    expect(onSave).toHaveBeenCalledWith({ title: 'Hi!' }, undefined);
     expect(await screen.findByTestId('status')).toHaveTextContent('clean');
   });
 
@@ -201,7 +201,10 @@ describe('useFormSave', () => {
     await userEvent.type(input, '!');
 
     await userEvent.click(screen.getByText('save'));
-    expect(onSave).toHaveBeenCalledWith({ title: 'Hi!', trail: 'ba' });
+    expect(onSave).toHaveBeenCalledWith(
+      { title: 'Hi!', trail: 'ba' },
+      undefined
+    );
     expect(await screen.findByTestId('status')).toHaveTextContent('clean');
   });
 
@@ -214,7 +217,7 @@ describe('useFormSave', () => {
     await userEvent.type(input, '!');
 
     await userEvent.click(screen.getByText('save'));
-    expect(onSave).toHaveBeenCalledWith({ title: 'Hi!' });
+    expect(onSave).toHaveBeenCalledWith({ title: 'Hi!' }, undefined);
   });
 
   it('leaves the form dirty and skips onSave when a beforeSave hook throws', async () => {
@@ -274,7 +277,7 @@ describe('useFormSave', () => {
     await userEvent.type(input, '!');
 
     await userEvent.click(screen.getByText('save'));
-    expect(onSave).toHaveBeenCalledWith({ title: 'Hi!' });
+    expect(onSave).toHaveBeenCalledWith({ title: 'Hi!' }, undefined);
     expect(await screen.findByTestId('status')).toHaveTextContent('clean');
     expect(failures[0]).toBeInstanceOf(AfterSaveHookError);
     expect((failures[0] as Error).cause).toBeInstanceOf(Error);
@@ -591,7 +594,7 @@ describe('useFormSave with a structured field value', () => {
     expect(screen.getByTestId('status')).toHaveTextContent('dirty');
 
     await userEvent.click(screen.getByText('save'));
-    expect(onSave).toHaveBeenCalledWith({ body: 'Original.!' });
+    expect(onSave).toHaveBeenCalledWith({ body: 'Original.!' }, undefined);
     expect(await screen.findByTestId('status')).toHaveTextContent('clean');
   });
 });

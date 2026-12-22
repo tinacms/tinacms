@@ -190,7 +190,7 @@ describe('form continuity across mounts', () => {
     await userEvent.type(inputB, ' two');
     await userEvent.click(screen.getByText('save'));
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
-    expect(onSave).toHaveBeenCalledWith({ title: 'Doc B two' });
+    expect(onSave).toHaveBeenCalledWith({ title: 'Doc B two' }, undefined);
 
     rerender(host(pathA, { title: 'Doc A' }, onSave));
     const backOnA = await screen.findByLabelText(/^Title\b/);
@@ -374,7 +374,7 @@ describe('unkeyed document switches (same FormProvider instance)', () => {
 
     await userEvent.click(screen.getByText('save'));
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
-    expect(onSave).toHaveBeenCalledWith({ title: 'Same' });
+    expect(onSave).toHaveBeenCalledWith({ title: 'Same' }, undefined);
   });
 
   it('a switch never bleeds the outgoing form’s errors into the incoming scope', async () => {

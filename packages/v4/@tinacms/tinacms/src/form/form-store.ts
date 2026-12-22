@@ -109,9 +109,9 @@ export const IDLE_SAVE_ALL: SaveAllState = {
 
 export type FieldErrors = Partial<Record<FieldAddress, string[]>>;
 
-// `version` is that of the saved document the form's values came from, and a
-// save sends it. `received` is the last one a register was given: after a save
-// the two differ, so a repeated register must not put the old one back.
+// `version` belongs to the saved document that gave the form its values. A save
+// sends it. `received` is the last version a register was given. The two differ
+// after a save. A repeated register must not put the old one back.
 type OpenForm = {
   readonly version?: string;
   readonly received?: string;

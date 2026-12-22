@@ -547,6 +547,12 @@ of the file. It does not set `lastAuthor`, because it does not read git.
 Do not set `updatedAt` from a time that is not the time of the last change,
 such as the time of an index.
 
+A provider with neither shows no branch spot. A `search` slice with a
+`search(query, { limit, collections?, filters?, cursor? })` method adds content
+results to the Search dialog. The Search control and the ⌘K shortcut always
+show, because the dialog also finds screens. Refer to
+[Search plugins](./search-plugins.md) for the contract.
+
 ### Versions
 
 A provider can refuse a save of a document that changed since the editor
@@ -564,12 +570,5 @@ opened it (ADR-018 §4).
 - A provider with no `version` needs no change.
 - A custom `FormProvider` passes the `version` of its `document`. Its `onSave`
   gets `baseRef` as the second argument. An `onSave` that uses `baseRef`
-  returns the saved entry. An `onSave` that returns nothing keeps the old
-  version, so the next save is refused. A returned entry with no `version`
-  ends the check for that form.
-
-A provider with neither shows no branch spot. A `search` slice with a
-`search(query, { limit, collections?, filters?, cursor? })` method adds content
-results to the Search dialog. The Search control and the ⌘K shortcut always
-show, because the dialog also finds screens. Refer to
-[Search plugins](./search-plugins.md) for the contract.
+  returns the saved entry. An `onSave` that returns nothing, or an entry with
+  no `version`, ends the check for that form.
