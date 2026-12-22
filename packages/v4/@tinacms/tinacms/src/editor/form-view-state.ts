@@ -24,8 +24,8 @@ export interface OpenLevel {
   node: FieldSchema;
   /** An item of a list: `node` is a stand-in object built from the item's fields. */
   item?: boolean;
-  /** The list the item belongs to. A rich-text embed has none. */
-  list?: FieldSchema;
+  /** The list the item belongs to, or `true` for a block with no schema. */
+  list?: FieldSchema | boolean;
 }
 
 export interface BlockedField {
@@ -442,13 +442,13 @@ const fieldDepth = (address: string): number =>
 // The one place that decides whether a list item opens as the next form level.
 export const itemOpensNextLevel = (
   itemAddress: string,
-  list?: FieldSchema
+  list?: FieldSchema | boolean
 ): boolean => {
-  const display = list && listDisplayOf(list);
+  const schema = typeof list === 'object' ? list : undefined;
+  const display = schema && listDisplayOf(schema);
   if (display !== undefined) return display === 'drillIn';
-  return (
-    list?.templates !== undefined || fieldDepth(itemAddress) + 1 >= DRILL_DEPTH
-  );
+  const block = list === true || schema?.templates !== undefined;
+  return block || fieldDepth(itemAddress) + 1 >= DRILL_DEPTH;
 };
 
 // The one place that decides whether a field drills in. The plugin's answer
@@ -477,7 +477,7 @@ export const itemLevel = (
   address: string,
   label: string,
   fields: readonly FieldSchema[],
-  list?: FieldSchema
+  list?: FieldSchema | boolean
 ): OpenLevel => {
   const node: FieldSchema & { fields: FieldSchema[] } = {
     type: OBJECT_FIELD_TYPE,

@@ -94,7 +94,12 @@ export function FieldNode({ address, node }: FieldNodeProps) {
 
   const { getValues } = useFormContext();
   const mountedInClosedCard = useEffectEvent((): boolean =>
-    fieldsAlong(address, scope.collection.fields, getValues).some(
+    fieldsAlong(
+      address,
+      scope.collection.fields,
+      getValues,
+      runtime.registry
+    ).some(
       (step) =>
         step.address !== address && listDisplayOf(step.node) === 'collapsible'
     )
