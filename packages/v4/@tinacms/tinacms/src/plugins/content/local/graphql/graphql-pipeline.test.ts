@@ -254,7 +254,8 @@ describe('arrays through the v3 pipeline', () => {
     await fs.writeFile(
       path.join(rootDir, 'content/pages/home.json'),
       JSON.stringify({
-        tags: ['docs', 'news'],
+        tags: [null, 'docs', 'news'],
+        writers: ['content/authors/ada.md'],
         links: [{ label: 'Docs', url: '/docs' }],
         blocks: [
           { _template: 'hero', headline: 'Welcome' },
@@ -272,6 +273,10 @@ describe('arrays through the v3 pipeline', () => {
           fields: [
             t.array({ name: 'tags', of: t.string({ name: 'tag' }) }),
             t.array({
+              name: 'writers',
+              of: t.reference({ name: 'writer', collections: ['author'] }),
+            }),
+            t.array({
               name: 'links',
               fields: [t.string({ name: 'label' }), t.string({ name: 'url' })],
             }),
@@ -284,6 +289,12 @@ describe('arrays through the v3 pipeline', () => {
             }),
           ],
         },
+        {
+          name: 'author',
+          path: 'content/authors',
+          format: 'md',
+          fields: [t.string({ name: 'name' })],
+        },
       ],
     });
   });
@@ -292,6 +303,7 @@ describe('arrays through the v3 pipeline', () => {
     const result = await pages.graphql(`query {
       page(relativePath: "home.json") {
         tags
+        writers { edges { node { ... on Author { name } } } }
         links { label url }
         blocks {
           __typename
@@ -302,7 +314,8 @@ describe('arrays through the v3 pipeline', () => {
     }`);
     expect(result.errors).toBeUndefined();
     expect(result.data?.page).toEqual({
-      tags: ['docs', 'news'],
+      tags: [null, 'docs', 'news'],
+      writers: { edges: [{ node: { name: 'Ada' } }] },
       links: [{ label: 'Docs', url: '/docs' }],
       blocks: [
         { __typename: 'PageBlocksHero', headline: 'Welcome' },

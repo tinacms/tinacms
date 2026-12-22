@@ -1,7 +1,14 @@
 import { INDEX_KEY_FIELD_SEPARATOR, SUBLEVEL_OPTIONS } from './database/level';
 import { FOLDER_ROOT } from './database/datalayer';
 import { readFile } from 'node:fs/promises';
-import { buildASTSchema, parse, validate, validateSchema } from 'graphql';
+import {
+  buildASTSchema,
+  parse,
+  print,
+  separateOperations,
+  validate,
+  validateSchema,
+} from 'graphql';
 import { MemoryLevel } from 'memory-level';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import {
@@ -374,7 +381,12 @@ it('omits rich-text lists and prop-free component filters from connections and g
   ).toHaveLength(1);
 });
 
-async function indexDocument(lock: unknown, path: string, raw: string) {
+async function indexDocument(
+  lock: unknown,
+  path: string,
+  raw: string,
+  targets: Record<string, string> = {}
+) {
   const { schema, graphql, lookup } = await loadTinaLock(lock);
   const level = new MemoryLevel<string, Record<string, unknown>>({
     valueEncoding: 'json',
@@ -384,8 +396,11 @@ async function indexDocument(lock: unknown, path: string, raw: string) {
     tinaDirectory: 'tina',
     bridge: {
       rootPath: '',
-      glob: async () => [path],
-      get: async () => raw,
+      glob: async (prefix) =>
+        [path, ...Object.keys(targets)].filter((file) =>
+          file.startsWith(prefix)
+        ),
+      get: async (file) => (file === path ? raw : targets[file]),
       put: async (_, text) => {
         raw = text;
       },
@@ -402,6 +417,168 @@ async function indexDocument(lock: unknown, path: string, raw: string) {
   });
   return { database, readFile: () => raw };
 }
+
+it('preserves nullable string lists and matches later entries after reindexing', async () => {
+  const tags = [null, 'zebra', 'alpha'];
+  const { database, readFile } = await indexDocument(
+    {
+      ...lock,
+      schema: { collections: [{ ...post, fields: [post.fields[2]] }] },
+    },
+    'posts/tags.json',
+    JSON.stringify({ tags })
+  );
+  const query = async () =>
+    resolve({
+      database,
+      variables: {},
+      query: `{
+    post(relativePath:"tags.json"){ tags }
+    sorted:postConnection(sort:"tags",filter:{tags:{eq:"zebra"}}){totalCount}
+    matching:postConnection(filter:{tags:{startsWith:"z"}}){totalCount}
+  }`,
+    });
+  const first = await query();
+  expect(first.errors).toBeUndefined();
+  expect(first.data).toEqual({
+    post: { tags },
+    sorted: { totalCount: 1 },
+    matching: { totalCount: 1 },
+  });
+  const changed = ['alpha', null, 'zebra'];
+  const save = await resolve({
+    database,
+    variables: { tags: changed },
+    query:
+      'mutation($tags:[String]){ updatePost(relativePath:"tags.json",params:{tags:$tags}) { tags } }',
+  });
+  expect(save.errors).toBeUndefined();
+  expect(JSON.parse(readFile()).tags).toEqual(changed);
+  await database.indexContentByPaths(['posts/tags.json']);
+  expect((await query()).data).toEqual({
+    ...first.data,
+    post: { tags: changed },
+  });
+});
+
+it('resolves ordered reference lists and nested targets before and after mutation', async () => {
+  const title = { name: 'title', type: 'string' };
+  const related = {
+    name: 'related',
+    type: 'array',
+    of: { name: 'target', type: 'reference', collections: ['post', 'author'] },
+  };
+  const collections = [
+    {
+      ...post,
+      fields: [
+        title,
+        related,
+        { name: 'meta', type: 'object', fields: [related] },
+      ],
+    },
+    { name: 'author', path: 'authors', format: 'json', fields: [title] },
+  ];
+  const author = 'authors/ada.json',
+    other = 'posts/other.json';
+  const v4 = {
+    version: 5,
+    primitives: { array: 1, reference: 1, object: 1, string: 1 },
+    schema: { collections },
+  };
+  const { database, readFile } = await indexDocument(
+    v4,
+    'posts/main.json',
+    JSON.stringify({
+      related: [author, other, author],
+      meta: { related: [other] },
+    }),
+    { [author]: '{"title":"Ada"}', [other]: '{"title":"Other"}' }
+  );
+  const fields =
+    'related { totalCount edges { node { __typename ... on Author { title } ... on Post { title } } } }';
+  const read = () =>
+    resolve({
+      database,
+      variables: {},
+      query: `{post(relativePath:"main.json"){${fields} meta{${fields}}}}`,
+    });
+  const ada = { node: { __typename: 'Author', title: 'Ada' } },
+    postEdge = { node: { __typename: 'Post', title: 'Other' } };
+  const initial = await read();
+  expect(initial.errors).toBeUndefined();
+  expect(initial.data?.post).toEqual({
+    related: { totalCount: 3, edges: [ada, postEdge, ada] },
+    meta: { related: { totalCount: 1, edges: [postEdge] } },
+  });
+  const params = { related: [other, author], meta: { related: [author] } };
+  const save = await resolve({
+    database,
+    variables: { params },
+    query: `mutation($params:PostMutation!){updatePost(relativePath:"main.json",params:$params){${fields} meta{${fields}}}}`,
+  });
+  expect(save.errors).toBeUndefined();
+  expect(JSON.parse(readFile())).toMatchObject(params);
+  await database.indexContentByPaths(['posts/main.json']);
+  expect((await read()).data?.post).toEqual({
+    related: { totalCount: 2, edges: [postEdge, ada] },
+    meta: { related: { totalCount: 1, edges: [ada] } },
+  });
+});
+
+it('generates and executes a v3 SDK query for a reference list', async () => {
+  const {
+    graphQLSchema: graphql,
+    tinaSchema,
+    lookup,
+    queryDoc,
+    fragDoc,
+  } = await buildDotTinaFiles({
+    config: {
+      build: { publicFolder: 'public', outputFolder: 'admin' },
+      schema: {
+        collections: [
+          {
+            name: 'story',
+            path: 'stories',
+            format: 'json',
+            fields: [
+              {
+                name: 'writers',
+                type: 'reference',
+                collections: ['writer'],
+                list: true,
+              },
+            ],
+          },
+          {
+            name: 'writer',
+            path: 'writers',
+            format: 'json',
+            fields: [{ name: 'name', type: 'string' }],
+          },
+        ],
+      },
+    },
+  });
+  const api = buildASTSchema(graphql);
+  expect(validate(api, parse(queryDoc + fragDoc))).toEqual([]);
+  const { database } = await indexDocument(
+    { schema: tinaSchema.schema, graphql, lookup },
+    'stories/demo.json',
+    '{"writers":["writers/ada.json"]}',
+    { 'writers/ada.json': '{"name":"Ada"}' }
+  );
+  const response = await resolve({
+    database,
+    variables: { relativePath: 'demo.json' },
+    query: print(separateOperations(parse(queryDoc + fragDoc)).story),
+  });
+  expect(response.errors).toBeUndefined();
+  expect(response.data?.story).toMatchObject({
+    writers: { edges: [{ node: { name: 'Ada' } }] },
+  });
+});
 
 it('uses Markdown for md collections', async () => {
   const { database } = await indexDocument(

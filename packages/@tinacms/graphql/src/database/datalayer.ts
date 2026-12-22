@@ -191,7 +191,7 @@ const makeKeyForField = <T extends object>(
       } else {
         if (field.type === 'string') {
           const stringValue = Array.isArray(rawValue)
-            ? rawValue.map(dateToISOString)
+            ? rawValue.filter((item) => item != null).map(dateToISOString)
             : dateToISOString(rawValue);
           const escapedString = stringEscaper(stringValue as string | string[]);
           if (Array.isArray(escapedString)) {
@@ -340,7 +340,10 @@ function operatorMatchesBinaryFilter(
       break;
     case OP.STARTS_WITH:
       for (const operand of operands) {
-        if ((operand as string).startsWith(filter.rightOperand as string)) {
+        if (
+          typeof operand === 'string' &&
+          operand.startsWith(filter.rightOperand as string)
+        ) {
           matches = true;
           break;
         }
@@ -584,9 +587,13 @@ export const makeFilterSuffixes = (
     const indexFields = index.fields.map((field) => field.name);
     const orderedFilterChain = [];
     for (const filter of filterChain) {
-      // A datetime list has a single sort key. Matching a later date
-      // requires checking the document rather than narrowing by key prefix.
-      if (filter.type === 'datetime' && filter.list) return;
+      // A list has a single sort key. A later item may match even when
+      // the key prefix does not.
+      if (
+        filter.list &&
+        (filter.type === 'datetime' || filter.type === 'string')
+      )
+        return;
       const idx = indexFields.indexOf(filter.pathExpression);
       if (idx === -1) {
         // filter chain path expression not present on index
