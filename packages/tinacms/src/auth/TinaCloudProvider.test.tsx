@@ -17,6 +17,9 @@ import {
 import { SessionCheckUnavailableError } from '../toolkit/core';
 import { AUTH_REDIRECTING, PKCE_STORAGE_KEY } from './authenticate';
 import { TinaCloudProvider } from './TinaCloudProvider';
+import { NO_PROJECT_ACCESS_MESSAGE } from './useTinaAuthRedirect';
+
+const ACCOUNT_SELECTION_KEY = 'tinacms-auth-select';
 
 vi.mock('../lib/posthog/posthogProvider', () => ({ captureEvent: vi.fn() }));
 vi.mock('./tina-login.png', () => ({ default: '' }));
@@ -355,5 +358,118 @@ describe('TinaCloudProvider login modal', () => {
         token: { access_token: 'a', refresh_token: 'r' },
       })
     );
+  });
+});
+
+describe('TinaCloudProvider account selection', () => {
+  const withTinaCloudAuth = (cms: TinaCMS) => {
+    const provider = new TinaCloudAuthProvider({
+      clientId: 'client-id',
+      identityApiUrl: 'https://api.example.com',
+      frontendUrl: 'https://app.example.com',
+    });
+    const selectAccount = vi
+      .spyOn(provider, 'selectAccount')
+      .mockResolvedValue(AUTH_REDIRECTING);
+    cms.api.tina.authProvider = provider;
+    return { provider, selectAccount };
+  };
+
+  const differentAccount = () =>
+    document.querySelector(
+      '[data-test="use-a-different-account"]'
+    ) as HTMLButtonElement | null;
+
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    localStorage.clear();
+    sessionStorage.clear();
+    window.history.replaceState({}, '', '/');
+  });
+
+  it('offers a different account in the TinaCloud login modal', async () => {
+    const { cms } = makeCms(async () => undefined);
+    const { selectAccount } = withTinaCloudAuth(cms);
+    renderWithCms(cms);
+
+    await screen.findByRole('button', { name: 'Log in' });
+    expect(
+      screen.getByRole('button', { name: 'Use a different account' })
+    ).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(differentAccount()!);
+    });
+
+    expect(selectAccount).toHaveBeenCalledTimes(1);
+    expect(differentAccount()!.disabled).toBe(true);
+  });
+
+  it('does not offer a different account for a custom auth provider', async () => {
+    const { cms } = makeCms(async () => undefined);
+    renderWithCms(cms);
+
+    await screen.findByRole('button', { name: 'Log in' });
+    expect(differentAccount()).toBeNull();
+  });
+
+  it('does not offer a different account when TinaCloud is not the backend', async () => {
+    const { cms } = makeCms(async () => undefined);
+    withTinaCloudAuth(cms);
+    cms.api.tina.schema = {
+      config: { config: { contentApiUrlOverride: '/api/tina/gql' } },
+    };
+    renderWithCms(cms);
+
+    await screen.findByRole('button', { name: 'Enter Edit Mode' });
+    expect(differentAccount()).toBeNull();
+  });
+
+  it('does not offer a different account for username and password login', async () => {
+    const { cms } = makeCms(async () => undefined);
+    const { provider } = withTinaCloudAuth(cms);
+    vi.spyOn(provider, 'getLoginStrategy').mockReturnValue('UsernamePassword');
+    renderWithCms(cms);
+
+    await screen.findByRole('button', { name: 'Login' });
+    expect(differentAccount()).toBeNull();
+  });
+
+  it('offers a different account alongside the no-access message', async () => {
+    const { cms } = makeCms(async () => undefined);
+    const { selectAccount } = withTinaCloudAuth(cms);
+    localStorage.setItem(
+      PKCE_STORAGE_KEY,
+      JSON.stringify({
+        code_verifier: 'verifier',
+        state: 'the-state',
+        client_id: 'client-id',
+        identity_api_url: 'https://api.example.com',
+      })
+    );
+    sessionStorage.setItem(ACCOUNT_SELECTION_KEY, String(Date.now()));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 403,
+        json: async () => ({ message: 'no access' }),
+      })
+    );
+    window.history.pushState({}, '', '/?code=the-code&state=the-state');
+
+    renderWithCms(cms);
+
+    expect(await screen.findByText(NO_PROJECT_ACCESS_MESSAGE)).toBeTruthy();
+    await waitFor(() => expect(differentAccount()!.disabled).toBe(false));
+    await act(async () => {
+      fireEvent.click(differentAccount()!);
+    });
+    expect(selectAccount).toHaveBeenCalledTimes(1);
   });
 });

@@ -362,6 +362,12 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
   async authenticate() {
     return authenticate(this.clientId, this.identityApiUrl);
   }
+  /** Signs in after letting the person choose which TinaCloud account to use. */
+  async selectAccount() {
+    return authenticate(this.clientId, this.identityApiUrl, {
+      selectAccount: true,
+    });
+  }
   async getUser() {
     if (!this.clientId) {
       return null;

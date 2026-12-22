@@ -27,6 +27,8 @@ import {
   useTinaAuthRedirect,
 } from './useTinaAuthRedirect';
 
+const ACCOUNT_SELECTION_KEY = 'tinacms-auth-select';
+
 // The stand-ins below run on the real clock, so a test can fake the timers of
 // the code under test without stalling them.
 const realSetTimeout = globalThis.setTimeout;
@@ -537,6 +539,7 @@ afterEach(() => {
   removeLocks();
   restoreCrypto();
   localStorage.clear();
+  sessionStorage.clear();
 });
 
 const p256 = (extractable: boolean) =>
@@ -2338,6 +2341,7 @@ describe('sign-in keeps the key only once a token is bound to it', () => {
     fetchMock.mockResolvedValueOnce(
       answer({ status: 403, body: { message: 'no access' } })
     );
+    sessionStorage.setItem(ACCOUNT_SELECTION_KEY, String(Date.now()));
 
     const { result } = signIn();
 
@@ -3406,6 +3410,7 @@ describe('the sign-in key waits in a staging record', () => {
     fetchMock.mockResolvedValueOnce(
       answer({ status: 403, body: { message: 'no access' } })
     );
+    sessionStorage.setItem(ACCOUNT_SELECTION_KEY, String(Date.now()));
 
     const { result } = signIn();
 

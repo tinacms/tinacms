@@ -27,7 +27,7 @@ import { BranchSwitchedEvent } from '../lib/posthog/posthog';
 import { captureEvent } from '../lib/posthog/posthogProvider';
 import { CreateClientProps, createClient } from '../utils';
 import { ModalBuilder } from './AuthModal';
-import { AUTH_REDIRECTING } from './authenticate';
+import { AUTH_REDIRECTING, redirectAbandoned } from './authenticate';
 import loginLlama from './tina-login.png';
 import {
   type AuthRedirectParams,
@@ -38,24 +38,6 @@ type ModalNames = null | 'authenticate' | 'error';
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-const REDIRECT_TIMEOUT_MS = 15_000;
-
-// Resolves on a bfcache restore (Back), or by timeout because a stopped navigation fires no event.
-function redirectAbandoned() {
-  return new Promise<void>((resolve) => {
-    const settle = () => {
-      clearTimeout(timer);
-      window.removeEventListener('pageshow', onPageShow);
-      resolve();
-    };
-    const onPageShow = (e: PageTransitionEvent) => {
-      if (e.persisted) settle();
-    };
-    const timer = setTimeout(settle, REDIRECT_TIMEOUT_MS);
-    window.addEventListener('pageshow', onPageShow);
-  });
 }
 
 export interface TinaCloudMediaStoreClass {
@@ -267,6 +249,24 @@ const AuthWallInner = ({
     }
   };
 
+  const { authProvider } = client;
+  const selectAccount =
+    isTinaCloud && authProvider instanceof TinaCloudAuthProvider
+      ? async () => {
+          try {
+            await authProvider.selectAccount();
+            await redirectAbandoned();
+          } catch (e) {
+            console.error(e);
+            setActiveModal('error');
+            setErrorMessage({
+              title: 'Authentication Error',
+              message: `${e}`,
+            });
+          }
+        }
+      : null;
+
   let modalTitle = 'Let’s get you editing with TinaCMS!';
   if (
     activeModal === 'authenticate' &&
@@ -310,6 +310,15 @@ const AuthWallInner = ({
           busy={isAuthRedirect}
           actions={[
             ...otherModalActions,
+            ...(selectAccount
+              ? [
+                  {
+                    name: 'Use a different account',
+                    action: selectAccount,
+                    primary: false,
+                  },
+                ]
+              : []),
             {
               name: isTinaCloud ? 'Log in' : 'Enter Edit Mode',
               action: handleAuthenticate,

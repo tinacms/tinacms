@@ -1285,3 +1285,45 @@ describe('TinaCloudAuthProvider transient refresh failures', () => {
     }
   });
 });
+
+describe('TinaCloudAuthProvider sign-in', () => {
+  let realLocation: Location;
+
+  beforeEach(() => {
+    realLocation = window.location;
+    Object.defineProperty(window, 'location', {
+      value: new URL('https://mysite.com/admin'),
+      writable: true,
+    });
+  });
+
+  afterEach(() => {
+    Object.defineProperty(window, 'location', {
+      value: realLocation,
+      writable: true,
+    });
+    localStorage.clear();
+  });
+
+  it('signs in without asking for an account by default', async () => {
+    await buildProvider().authenticate();
+
+    const redirectUrl = new URL(window.location.href);
+    expect(redirectUrl.origin + redirectUrl.pathname).toBe(
+      'https://identity.example.com/v2/auth/tinacms'
+    );
+    expect(redirectUrl.searchParams.has('prompt')).toBe(false);
+  });
+
+  it('asks which account to use from selectAccount', async () => {
+    await buildProvider().selectAccount();
+
+    const redirectUrl = new URL(window.location.href);
+    expect(redirectUrl.origin + redirectUrl.pathname).toBe(
+      'https://identity.example.com/v2/auth/tinacms'
+    );
+    expect(redirectUrl.searchParams.get('client_id')).toBe('client-id');
+    expect(redirectUrl.searchParams.get('prompt')).toBe('select_account');
+    expect(redirectUrl.searchParams.has('reason')).toBe(false);
+  });
+});
