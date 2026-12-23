@@ -315,18 +315,22 @@ const releaseOnLeave = (formId: FormId) => {
   const onTarget = ({ target }: Event) => {
     if (!isInForm(target, formId)) release();
   };
+  // A prevented press leaves focus where it is, as on the column resize handle.
+  const onPress = (event: Event) => {
+    if (!event.defaultPrevented) onTarget(event);
+  };
   const onBlur = () => {
     if (document.activeElement instanceof HTMLIFrameElement) release();
   };
   const release = () => {
     document.removeEventListener('focusin', onTarget, true);
-    document.removeEventListener('pointerdown', onTarget, true);
+    document.removeEventListener('mousedown', onPress);
     window.removeEventListener('blur', onBlur);
     const { active, setActive } = useFormStore.getState();
     if (active?.formId === formId) setActive(formId, null);
   };
   document.addEventListener('focusin', onTarget, true);
-  document.addEventListener('pointerdown', onTarget, true);
+  document.addEventListener('mousedown', onPress);
   window.addEventListener('blur', onBlur);
 };
 

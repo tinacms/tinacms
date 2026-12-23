@@ -7242,9 +7242,11 @@ describe('edits typed while the branch changes', () => {
   it('keeps the caret in the saved document through a branch save', async () => {
     const { user, finish } = await saveHeld();
     await user.click(title());
+    const before = title();
     await finish();
     await onNewBranch();
-    await waitFor(() => expect(title()).toHaveFocus());
+    await waitFor(() => expect(title()).not.toBe(before));
+    expect(title()).toHaveFocus();
     await user.keyboard('?');
     expect(title()).toHaveValue('Hello!?');
   });
@@ -7312,6 +7314,23 @@ describe('edits typed while the branch changes', () => {
       expect(title()).toHaveValue('Hello!');
     }
   );
+
+  it('keeps the caret through a press that leaves focus in place', async () => {
+    const { user, finish } = await saveHeld();
+    await user.click(title());
+    // As the column resize handle does.
+    const handle = document.body.appendChild(document.createElement('div'));
+    handle.addEventListener('pointerdown', (event) => event.preventDefault());
+    onTestFinished(() => handle.remove());
+    const read = holdRead();
+    await finish();
+    await onNewBranch();
+    await user.click(handle);
+    const before = title();
+    await read();
+    await waitFor(() => expect(title()).not.toBe(before));
+    expect(title()).toHaveFocus();
+  });
 
   it.each([
     ['Discard', (user: ReturnType<typeof userEvent.setup>) => discard(user)],
