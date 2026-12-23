@@ -18,15 +18,17 @@ import { useDocument, useSaveDocument } from '../editor/content-queries';
 import { TinaRuntimeContext } from '../editor/context';
 import { useContentSlice } from '../editor/hooks';
 import { FormProvider } from '../editor/provider';
-import { readDraft, readWaitingDrafts } from '../form/drafts';
+import { readDraft } from '../form/drafts';
 import {
   formInstance,
   formStatus,
+  hasCarriedEdits,
   offeredCopies,
   readFormStore,
   toFormId,
+  toFormValues,
   useFormStore,
-  useHasUnsavedEdits,
+  useHasNewDocument,
   useIsNewForm,
 } from '../form/form-store';
 import {
@@ -104,51 +106,43 @@ export function DocumentScope({
   const {
     entry: loaded,
     isLoading,
-    isMissing,
     error: loadError,
   } = useDocument(collection?.name, path);
   const instance = useFormStore((state) =>
     path ? formInstance(state, toFormId(path)) : 0
   );
   const entry = usePinnedDocument(path, loaded ?? undefined, instance);
-  const formId = path ? toFormId(path) : undefined;
-  const isNew = useIsNewForm(formId);
-  const unsaved = useHasUnsavedEdits(formId);
-  // A path with no file and unsaved edits, before and after it opens as new.
-  // A failed read converts no edits, but a copy already marked new still opens.
-  const storedNew = useFormStore(
-    (state) =>
-      formId !== undefined &&
-      readDraft(formId, state.userId, state.branch)?.new === true
+  const formId = collection && path ? toFormId(path) : undefined;
+  const holdsNewDocument = useHasNewDocument(formId);
+  // A form marked new stays new whatever the read of the current branch says.
+  const isNewForm = useIsNewForm(formId);
+  const isNew =
+    isNewForm || (!isLoading && loaded === null && holdsNewDocument);
+  // Edits moved from another branch, of a document this branch has no file for.
+  const carried = useFormStore(
+    (state) => formId !== undefined && hasCarriedEdits(state, formId)
   );
-  const fileless =
-    isNew ||
-    (!isLoading &&
-      loaded === null &&
-      (loadError ? storedNew : isMissing && unsaved));
+  const isCarriedWithoutFile =
+    carried && !isLoading && loadError === null && loaded === null;
+  const formTemplate = useFormStore((state) =>
+    formId ? state.forms[formId]?.values[TEMPLATE_KEY] : undefined
+  );
   const content = useContentSlice();
 
   const draftTemplate = useMemo(() => {
-    if (!(path && fileless)) return undefined;
-    const formId = toFormId(path);
-    const { userId, branch, forms } = readFormStore();
-    const values =
-      forms[formId]?.values ??
-      readDraft(formId, userId, branch)?.values ??
-      readWaitingDrafts(formId, userId, branch).at(-1)?.values;
-    return (values as TinaDocument | undefined)?.[TEMPLATE_KEY];
-  }, [path, fileless]);
-  const shape = collection
-    ? documentShapeOf(
-        collection,
-        entry ? entry.document[TEMPLATE_KEY] : draftTemplate
-      )
-    : undefined;
+    if (!(path && isNew)) return undefined;
+    const { userId, branch } = readFormStore();
+    return readDraft(toFormId(path), userId, branch)?.values[TEMPLATE_KEY];
+  }, [path, isNew]);
+  const template =
+    entry && !isNewForm
+      ? entry.document[TEMPLATE_KEY]
+      : (formTemplate ?? draftTemplate);
+  const shape = collection ? documentShapeOf(collection, template) : undefined;
   const hasTemplates = collection?.templates !== undefined;
   const notice: DocumentNotice | null = (() => {
-    if (!(collection && path && hasTemplates && (entry || fileless))) {
-      return null;
-    }
+    const opens = entry || isNew || isCarriedWithoutFile;
+    if (!(collection && path && hasTemplates && opens)) return null;
     const discard = () => {
       readFormStore().discardStoredDraft(toFormId(path));
       onDiscardNew?.();
@@ -157,11 +151,11 @@ export function DocumentScope({
       return {
         kind: 'unsupported',
         collection,
-        discard: fileless ? discard : undefined,
+        discard: isNew ? discard : undefined,
       };
     }
     if (shape) return null;
-    if (entry) {
+    if (entry && !isNewForm) {
       const named = entry.document[TEMPLATE_KEY];
       return {
         kind: 'unknown-template',
@@ -172,27 +166,46 @@ export function DocumentScope({
     return {
       kind: 'vanished-template',
       collection,
-      template: typeof draftTemplate === 'string' ? draftTemplate : '',
+      template: typeof template === 'string' ? template : '',
       discard,
     };
   })();
 
-  // A path with no file and unsaved edits opens as a new, unsaved document.
+  // A document with no file opens on its stored copy, with an empty baseline, so it reads as unsaved.
+  const [seededPath, setSeededPath] = useState<string | undefined>(undefined);
   useEffect(() => {
-    if (!(collection && path && runtime)) return;
-    if (!fileless || isNew) return;
+    if (!holdsNewDocument) {
+      setSeededPath(undefined);
+      return;
+    }
+    if (!(collection && shape && path && runtime && isNew)) return;
     const formId = toFormId(path);
-    readFormStore().openAsNewDocument(
-      formId,
-      shape &&
+    const { userId, branch } = readFormStore();
+    const stored = readDraft(formId, userId, branch);
+    if (stored?.new) {
+      readFormStore().seedNewDocument(
+        formId,
+        toFormValues(stored.values),
         fieldEqualityFor(shape.fields, {
           documentPath: path,
           registry: runtime.registry,
         })
-    );
-    // No form mounts for a vanished template, so nothing else registers it.
-    if (!shape) readFormStore().registerCollection(formId, collection.name);
-  }, [collection, shape, path, runtime, fileless, isNew]);
+      );
+    }
+    setSeededPath(path);
+  }, [collection, shape, path, runtime, isNew, holdsNewDocument]);
+
+  const ghostDraft = notice?.kind === 'vanished-template';
+  useEffect(() => {
+    if (!(ghostDraft && collection && path)) return;
+    const formId = toFormId(path);
+    const { userId, branch } = readFormStore();
+    const stored = readDraft(formId, userId, branch);
+    if (stored?.new) {
+      readFormStore().seedNewDocument(formId, toFormValues(stored.values));
+      readFormStore().registerCollection(formId, collection.name);
+    }
+  }, [ghostDraft, collection, path]);
 
   const { save: saveDocument } = useSaveDocument();
   const collectionName = collection?.name;
@@ -204,9 +217,13 @@ export function DocumentScope({
     [collectionName, path, isNew, saveDocument]
   );
 
+  const opensWithoutEntry =
+    isNewForm ||
+    isCarriedWithoutFile ||
+    (holdsNewDocument && seededPath === path);
   const hasNotice = notice !== null;
   const formShows =
-    Boolean(shape) && !hasNotice && (entry !== undefined || isNew);
+    Boolean(shape) && !hasNotice && (entry !== undefined || opensWithoutEntry);
   const [announcement, setAnnouncement] = useState('');
   const shownPath = useRef(path);
   useEffect(() => {
@@ -234,7 +251,7 @@ export function DocumentScope({
     if (!(collection && path) || isLoading) return;
     const formId = toFormId(path);
     if (!awaitsFirstView(formId)) return;
-    const waitingForSeed = fileless && !hasNotice && !formShows && !loadFailed;
+    const waitingForSeed = isNew && !hasNotice && !formShows && !loadFailed;
     if (waitingForSeed) return;
     const created = takeFirstView(formId)?.created;
     // The Resume prompt keeps its own focus rules (ADR-026).
@@ -259,7 +276,7 @@ export function DocumentScope({
     collection,
     path,
     isLoading,
-    fileless,
+    isNew,
     hasNotice,
     formShows,
     shape,
@@ -274,7 +291,7 @@ export function DocumentScope({
     );
   }
 
-  if (!shape || (!entry && !isNew)) return children;
+  if (!shape || (!entry && !opensWithoutEntry)) return children;
 
   return (
     <FormProvider

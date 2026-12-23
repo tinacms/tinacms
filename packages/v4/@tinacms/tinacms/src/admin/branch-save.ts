@@ -3,33 +3,33 @@ import { takenBy } from '@tinacms/ui/lib/branch-name';
 import { create } from 'zustand';
 import { branchSliceOf } from '../core/branch/contract';
 import { ContentError, isProviderRefusalError } from '../core/content/contract';
-import { resolveFormHooks } from '../core/form/hooks';
 import type { TinaDocument } from '../core/schema/types';
+import { resolveFormHooks } from '../core/form/hooks';
 import { checkCarriedBase } from '../editor/carried-base';
 import type { SavedDocument, TinaRuntime } from '../editor/context';
 import { readFormBindings } from '../editor/form-bindings';
-import { type ConflictTarget, isConflictError } from '../editor/save-conflict';
 import {
   AfterSaveHookError,
   AfterSaveHookWarning,
-  currentToastScope,
   FormValidationError,
+  type SaveTarget,
+  StaleSaveError,
+  type ToastScope,
+  currentToastScope,
   hasKeptAfterSave,
   isServerFieldRefusal,
   markKeptAfterSaveOffered,
   retryAfterSave,
-  type SaveTarget,
-  StaleSaveError,
   saveDocument,
-  type ToastScope,
 } from '../editor/save-pipeline';
+import { isConflictError, type ConflictTarget } from '../editor/save-conflict';
 import {
   type FormId,
+  type ScopeTicket,
   formStatus,
   isStaleTicket,
   readDirtyFormIds,
   readSaveOrSaveAllRunning,
-  type ScopeTicket,
   takeScopeTicket,
   useFormStore,
 } from '../form/form-store';
@@ -417,11 +417,8 @@ async function sendToNewBranch(
             branch: { ...state.branch, list: [...slice.list, record.name] },
           }));
         }
-        // A deleted branch cannot be switched back to, so every edit comes along.
-        const others =
-          record.route === 'deleted'
-            ? readDirtyFormIds().filter((id) => id !== record.formId)
-            : [];
+        // Every other unsaved edit moves too, including any typed during the save.
+        const others = readDirtyFormIds().filter((id) => id !== record.formId);
         useFormStore
           .getState()
           .setBranch(record.name, [record.formId, ...others], others);

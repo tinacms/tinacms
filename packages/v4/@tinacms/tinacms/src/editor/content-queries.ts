@@ -117,8 +117,6 @@ export const useCollectionsDocumentPaths = (
 
 export interface DocumentRead {
   entry: DocumentEntry | null;
-  /** The provider answered that the path has no file. */
-  isMissing: boolean;
   isLoading: boolean;
   error: Error | null;
 }
@@ -137,7 +135,6 @@ export const useDocument = (
   });
   return {
     entry: query.data ?? null,
-    isMissing: query.data === null,
     isLoading: query.isLoading,
     error: query.error,
   };
@@ -281,12 +278,11 @@ export const useSaveDocument = (): DocumentSave => {
           : request;
       if (savesThroughServer(input.collection)) return saveThroughServer(input);
       if (input.isNew) {
-        if (!content.create) {
-          throw new ContentError(
-            'backend-failure',
-            'This content provider cannot create documents'
-          );
-        }
+        invariant(
+          content.create,
+          'content-create-missing',
+          'This content provider cannot create documents'
+        );
         const template = input.value[TEMPLATE_KEY];
         const hasTemplates =
           schemaOf(input.collection)?.templates !== undefined;

@@ -77,7 +77,7 @@ import {
   useFormSaveState,
   useFormStore,
   useFormValues,
-  useIsNewForm,
+  useHasNewDocument,
   useIsFormDirty,
   useSaveOrSaveAllRunning,
   type FormStore,
@@ -911,7 +911,7 @@ function FormBar() {
   const discard = useDiscardEdits();
   const values = useFormValues(formId);
   const scope = use(FormScopeContext);
-  const isNewDocument = useIsNewForm(formId);
+  const isNewDocument = useHasNewDocument(formId);
   const discardLocked = useFormStore((state) => discardLockOf(state, formId));
   const [confirming, setConfirming] = useState(false);
   // Read when the confirm opens, so typing in the title does not change it.
@@ -1112,21 +1112,9 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
   );
 }
 
-// The id of each document's warning. Sonner drops a toast that reuses a dismissed
-// id, so a warning shown again takes a new one.
-const warnedStorage = new Map<string, string>();
-let storageWarnings = 0;
-
-/** Takes a document's storage warning down, so it shows again when the document next opens with edits held in memory. */
-export const dismissStorageWarning = (path: string) => {
-  const id = warnedStorage.get(path);
-  if (id === undefined) return;
-  toast.dismiss(id);
-  warnedStorage.delete(path);
-};
-
-// Says that edits could not be written to storage. The warning stays until it is
-// dismissed, and shows once per document unless `dismissStorageWarning` runs.
+// Edits that cannot be written to storage are not kept. The warning stays until
+// dismissed and shows once per document in a session.
+const warnedStorage = new Set<string>();
 function StorageWarning({ scope }: { scope: FormScope }) {
   const failures = useFormStore((state) => state.failures[scope.formId]);
   const swapFailures = useFormStore(
@@ -1138,12 +1126,10 @@ function StorageWarning({ scope }: { scope: FormScope }) {
     const swapped = swapFailures !== lastSwap.current;
     lastSwap.current = swapFailures;
     if (!failures) return;
-    const shown = warnedStorage.get(scope.path);
-    if (shown !== undefined && !swapped) return;
-    const id = shown ?? `storage-warning:${scope.path}#${++storageWarnings}`;
-    warnedStorage.set(scope.path, id);
+    if (warnedStorage.has(scope.path) && !swapped) return;
+    warnedStorage.add(scope.path);
     toast({
-      id,
+      id: `storage-warning:${scope.path}`,
       tone: 'warning',
       title: 'Edits can’t be stored in this browser',
       text: 'The browser’s storage is full or blocked. Free space, then reload.',

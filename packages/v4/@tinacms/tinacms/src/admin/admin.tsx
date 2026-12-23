@@ -39,7 +39,12 @@ import type { AdminScreen } from '../core/screen/contract';
 import { folderOfDocument } from '../editor/collection-documents';
 import { useCurrentBranch, useDocument } from '../editor/content-queries';
 import type { DocumentRef, ReferenceStep } from '../editor/preview-connection';
-import { toFormId, useFormStore, useHasUnsavedEdits } from '../form/form-store';
+import {
+  hasCarriedEdits,
+  toFormId,
+  useFormStore,
+  useHasNewDocument,
+} from '../form/form-store';
 import { headerTitle } from './document-title';
 import { DOCUMENT_TOOLS, type DocumentTool } from './document-tools';
 import { TinaProvider } from '../editor/provider';
@@ -62,7 +67,6 @@ import { UploadHost } from '../editor/uploads/upload-host';
 import { ShellSaveProgress, ShellStatusBar, ShellTopBar } from './shell-bars';
 import { copyPath } from './copy-path';
 import { useInterruptedSaveNotice } from './use-interrupted-save-notice';
-import { useDroppedEditsNotice } from './use-dropped-edits-notice';
 import { useKeptEditsNotice } from './use-kept-edits-notice';
 import { useAdminRoute } from './use-admin-route';
 import type { PreviewConnectionOptions } from '../editor/preview-connection';
@@ -763,7 +767,6 @@ function AdminShell({
   const activeStep =
     stepState && stepState.target === openPath ? stepState.step : null;
   useKeptEditsNotice(mainRoute, navigate, activeStep);
-  useDroppedEditsNotice([openPath, stepState?.target]);
   // Leaving the step's document by any route drops the step. The route moves
   // after the state that asked for it, so the step is dropped only once the
   // document it belongs to has been shown.
@@ -800,8 +803,12 @@ function AdminShell({
     isLoading: isLoadingOpenDocument,
     error: openDocumentError,
   } = useDocument(collection?.name, openPath);
-  const holdsUnsavedEdits = useHasUnsavedEdits(
+  const holdsNewDocument = useHasNewDocument(
     openPath ? toFormId(openPath) : undefined
+  );
+  const holdsCarriedEdits = useFormStore(
+    (state) =>
+      openPath !== undefined && hasCarriedEdits(state, toFormId(openPath))
   );
   const isStaleDocumentRoute =
     collection !== undefined &&
@@ -809,7 +816,8 @@ function AdminShell({
     !isLoadingOpenDocument &&
     openDocumentError === null &&
     openEntry === null &&
-    !holdsUnsavedEdits;
+    !holdsNewDocument &&
+    !holdsCarriedEdits;
 
   const goToCollections = () => navigate(COLLECTIONS_ROUTE);
   const goHome = () => navigate(HOME_ROUTE);

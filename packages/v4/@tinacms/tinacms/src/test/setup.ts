@@ -48,7 +48,6 @@ beforeEach(() => {
     userEpoch: 0,
     branchEpoch: 0,
     instances: {},
-    parked: {},
     carriedBase: {},
     forms: {},
     saves: {},

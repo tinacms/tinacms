@@ -11,7 +11,7 @@ export interface UnsavedReferrer {
 }
 
 /** The collection the server would read the document with: the longest `path` holding it whose format matches its extension. */
-export const ownerOf = (
+const ownerOf = (
   collections: CollectionSchema[],
   path: string
 ): CollectionSchema | undefined => {

@@ -123,11 +123,6 @@ type OpenForm =
       readonly equal: FieldEquality;
       /** The document has no file yet: its baseline is empty and Save creates it. */
       readonly isNew?: true;
-      /**
-       * On a new form, what its edits started from before the file went missing.
-       * Resume over a file that appears then puts back only the changed fields.
-       */
-      readonly carriedFrom?: FormValues;
     };
 
 export const isEdited = (
@@ -150,13 +145,7 @@ export interface FormStore {
   /** The instance number of each form that a branch change carried. See `formInstance`. */
   instances: Partial<Record<FormId, number>>;
   /**
-   * Dirty forms that a branch change dropped and storage does not hold, by the
-   * branch they were typed on. A failed write removes nothing (ADR-026 §3).
-   * Memory only. `setBranch` back to that branch puts them in the forms again.
-   */
-  parked: Partial<Record<string, PerForm>>;
-  /**
-   * Forms a switch the editor did not choose moved here. Their baseline is the
+   * Forms moved here from another branch. Their baseline is the
    * other branch's document, so `checkCarriedBase` runs before any write.
    */
   carriedBase: Partial<Record<FormId, true>>;
@@ -203,14 +192,13 @@ export interface FormStore {
   discardWaiting: (formId: FormId, discarded?: readonly StoredDraft[]) => void;
   /**
    * Resets the per-branch state on a branch change. The `carry` forms move to
-   * the new branch with their save state and their stored drafts. A dropped
-   * form with edits that storage does not hold goes to `parked`. The carried
-   * forms also in `unchosen` are marked in `carriedBase`.
+   * the new branch with their save state and their stored drafts. The carried
+   * forms also in `moved` are marked in `carriedBase`.
    */
   setBranch: (
     branch: string | undefined,
     carry?: readonly FormId[],
-    unchosen?: readonly FormId[]
+    moved?: readonly FormId[]
   ) => void;
   beginSave: () => void;
   endSave: () => void;
@@ -266,13 +254,10 @@ export interface FormStore {
   /** Re-keys a form, its save state and every stored copy to a new path. */
   moveForm: (from: FormId, to: FormId) => void;
   /** Opens a form on a document that has no file yet. Values are the form's own. */
-  /** A new form for a document with no file, from its unsaved edits, if it holds any. */
-  openAsNewDocument: (formId: FormId, equal?: FieldEquality) => void;
   seedNewDocument: (
     formId: FormId,
     values: FormValues,
-    equal?: FieldEquality,
-    from?: FormValues
+    equal?: FieldEquality
   ) => void;
   /** Stores a copy for a document that has no file yet. */
   storeNewDocumentDraft: (formId: FormId, values: TinaDocument) => StoreResult;
@@ -339,15 +324,12 @@ export const offeredCopies = (
   return held ? undefined : copies;
 };
 
-const withoutNew = ({
-  isNew: _created,
-  carriedFrom: _from,
-  ...rest
-}: EditedForm): EditedForm => rest;
+const withoutNew = ({ isNew: _created, ...rest }: EditedForm): EditedForm =>
+  rest;
 
 const draftOfScope = (scope: EditedForm): StoredDraft => ({
   values: toDocument(scope.values),
-  baseline: toDocument(scope.carriedFrom ?? scope.baseline),
+  baseline: toDocument(scope.baseline),
   ...(scope.isNew ? { new: true } : {}),
 });
 
@@ -385,10 +367,6 @@ const PER_FORM_KEYS = [
 ] as const satisfies readonly (keyof FormStore)[];
 
 type PerFormKey = (typeof PER_FORM_KEYS)[number];
-type PerForm = Pick<FormStore, PerFormKey>;
-
-/** The key of `parked` for a branch. The default branch has no name. */
-export const parkedKey = (branch: string | undefined): string => branch ?? '';
 
 /**
  * The instance number of a form. A branch change that does not carry the form changes
@@ -408,7 +386,10 @@ const pickForms = <T>(
   return picked;
 };
 
-const carriedEntries = (state: PerForm, carry: readonly FormId[]): PerForm => ({
+const carriedEntries = (
+  state: FormStore,
+  carry: readonly FormId[]
+): Pick<FormStore, PerFormKey> => ({
   forms: pickForms(state.forms, carry),
   saves: pickForms(state.saves, carry),
   // Only a save to a new branch moves branch and then releases its own flag.
@@ -431,32 +412,6 @@ const carriedEntries = (state: PerForm, carry: readonly FormId[]): PerForm => ({
   revealOnOpen: pickForms(state.revealOnOpen, carry),
   carriedBase: pickForms(state.carriedBase, carry),
 });
-
-const mergedEntries = (under: PerForm, over: PerForm): PerForm => ({
-  forms: { ...under.forms, ...over.forms },
-  saves: { ...under.saves, ...over.saves },
-  savePending: { ...under.savePending, ...over.savePending },
-  collections: { ...under.collections, ...over.collections },
-  waiting: { ...under.waiting, ...over.waiting },
-  held: { ...under.held, ...over.held },
-  unstored: { ...under.unstored, ...over.unstored },
-  failures: { ...under.failures, ...over.failures },
-  swapFailures: { ...under.swapFailures, ...over.swapFailures },
-  hidden: { ...under.hidden, ...over.hidden },
-  promptDown: { ...under.promptDown, ...over.promptDown },
-  revealOnOpen: { ...under.revealOnOpen, ...over.revealOnOpen },
-  carriedBase: { ...under.carriedBase, ...over.carriedBase },
-});
-
-// Whether the form holds unsaved edits that the live copy of its branch does not.
-const holdsUnstoredEdits = (state: FormStore, formId: FormId): boolean => {
-  const scope = state.forms[formId];
-  if (!isEdited(scope) || formStatus(scope) !== 'dirty') return false;
-  const live = readDraft(formId, state.userId, state.branch);
-  return (
-    !live || !valuesEqual(toFormValues(live.values), scope.values, scope.equal)
-  );
-};
 
 const sameDraft = (a: StoredDraft, b: StoredDraft) =>
   JSON.stringify(a) === JSON.stringify(b);
@@ -530,30 +485,6 @@ const settleStoredDrafts = (
     failed = failed || storeFailed(result);
   }
   return { held, failed };
-};
-
-// A waiting copy that holds what was just written has nothing left to offer.
-const dropSavedCopies = (
-  formId: FormId,
-  saved: FormValues,
-  equal: FieldEquality
-): void => {
-  const { userId, branch, waiting } = readFormStore();
-  const copies = readWaitingDrafts(formId, userId, branch);
-  const remaining = copies.filter(
-    (copy) => !valuesEqual(toFormValues(copy.values), saved, equal)
-  );
-  if (remaining.length === copies.length) return;
-  writeWaitingDrafts(formId, remaining, userId, branch);
-  const { [formId]: _gone, ...rest } = waiting;
-  useFormStore.setState(
-    (state) => ({
-      waiting: remaining.length > 0 ? { ...rest, [formId]: remaining } : rest,
-      draftsVersion: state.draftsVersion + 1,
-    }),
-    false,
-    DEVTOOLS_ACTION.markSaved
-  );
 };
 
 const waitingOf = (
@@ -633,7 +564,6 @@ export const useFormStore = create<FormStore>()(
         userEpoch: 0,
         branchEpoch: 0,
         instances: {},
-        parked: {},
         carriedBase: {},
         draftsVersion: 0,
         waiting: {},
@@ -811,14 +741,10 @@ export const useFormStore = create<FormStore>()(
             return { carriedBase: withoutKey(state.carriedBase, formId) };
           }, DEVTOOLS_ACTION.clearCarriedBase),
 
-        setBranch: (branch, carry = [], unchosen = []) => {
+        setBranch: (branch, carry = [], moved = []) => {
           const before = readFormStore();
           if (before.branch === branch) return;
           const carried = carry.filter((formId) => before.forms[formId]);
-          const unstoredDropped = openFormIds(before.forms).filter(
-            (formId) =>
-              !carried.includes(formId) && holdsUnstoredEdits(before, formId)
-          );
           const moves = carried.map(
             (formId) =>
               [
@@ -853,26 +779,13 @@ export const useFormStore = create<FormStore>()(
           apply((state) => {
             if (state.branch === branch) return state;
             const kept = carriedEntries(state, carried);
-            const from = parkedKey(state.branch);
-            const to = parkedKey(branch);
-            const { [from]: leftBefore, [to]: back, ...parked } = state.parked;
-            if (unstoredDropped.length > 0) {
-              const dropped = carriedEntries(state, unstoredDropped);
-              parked[from] = leftBefore
-                ? mergedEntries(leftBefore, dropped)
-                : dropped;
-            } else if (leftBefore) {
-              parked[from] = leftBefore;
-            }
-            // A carried form wins over a parked one of the same id, which stays parked.
-            const parkedIds = back ? openFormIds(back.forms) : [];
-            const restored = parkedIds.filter((id) => !carried.includes(id));
-            const stillParked = parkedIds.filter((id) => carried.includes(id));
-            if (back && stillParked.length > 0) {
-              parked[to] = carriedEntries(back, stillParked);
-            }
-            const moved: PerForm = {
+            return {
               ...kept,
+              branch,
+              branchEpoch: state.branchEpoch + 1,
+              instances: Object.fromEntries(
+                carried.map((formId) => [formId, formInstance(state, formId)])
+              ),
               // A copy that stayed under the old branch is not on this one.
               waiting: joined.reduce(
                 (waiting, [formId, copies]) =>
@@ -897,23 +810,12 @@ export const useFormStore = create<FormStore>()(
                 kept.held
               ),
               failures: unmoved.reduce(withFailure, kept.failures),
-              carriedBase: unchosen
+              carriedBase: moved
                 .filter((formId) => carried.includes(formId))
                 .reduce(
                   (marks, formId) => ({ ...marks, [formId]: true as const }),
                   kept.carriedBase
                 ),
-            };
-            return {
-              ...(back
-                ? mergedEntries(moved, carriedEntries(back, restored))
-                : moved),
-              parked,
-              instances: Object.fromEntries(
-                carried.map((formId) => [formId, formInstance(state, formId)])
-              ),
-              branch,
-              branchEpoch: state.branchEpoch + 1,
               active: null,
               hovered: null,
               saveAll: IDLE_SAVE_ALL,
@@ -968,9 +870,7 @@ export const useFormStore = create<FormStore>()(
             values: toDocument(scope.values),
             // What the editor started from, so Resume puts back only their changes.
             baseline: toDocument(
-              isEdited(scope)
-                ? (scope.carriedFrom ?? scope.baseline)
-                : scope.values
+              isEdited(scope) ? scope.baseline : scope.values
             ),
             cause: 'conflict',
           };
@@ -1013,7 +913,6 @@ export const useFormStore = create<FormStore>()(
             return {
               userId,
               userEpoch: state.userEpoch + 1,
-              parked: {},
               carriedBase: {},
               forms: {},
               saves: {},
@@ -1148,12 +1047,7 @@ export const useFormStore = create<FormStore>()(
             return { hovered: address == null ? null : { formId, address } };
           }, DEVTOOLS_ACTION.setHovered),
 
-        markSaved: (formId, savedValues, stored) => {
-          const before = readFormStore();
-          const open = before.forms[formId];
-          if (open) {
-            dropSavedCopies(formId, savedValues ?? open.values, open.equal);
-          }
+        markSaved: (formId, savedValues, stored) =>
           apply((state) => {
             const scope = state.forms[formId];
             if (!scope) return state;
@@ -1178,8 +1072,7 @@ export const useFormStore = create<FormStore>()(
                 },
               },
             };
-          }, DEVTOOLS_ACTION.markSaved);
-        },
+          }, DEVTOOLS_ACTION.markSaved),
 
         discardEdits: (formId) =>
           apply((state) => {
@@ -1230,18 +1123,15 @@ export const useFormStore = create<FormStore>()(
           let failed = storeFailed(
             writeWaitingDrafts(formId, [...old, ...added], userId, branch)
           );
-          const isNew = isEdited(scope) && scope.isNew === true;
           if (!failed) {
             if (dirty) {
               failed = storeFailed(
                 writeDraft(
                   formId,
-                  isNew
-                    ? draftOfScope({ ...scope, values })
-                    : {
-                        values: toDocument(values),
-                        baseline: toDocument(document),
-                      },
+                  {
+                    values: toDocument(values),
+                    baseline: toDocument(document),
+                  },
                   userId,
                   branch
                 )
@@ -1272,12 +1162,6 @@ export const useFormStore = create<FormStore>()(
                           baseline: document,
                           errors: {},
                           equal: scope.equal,
-                          ...(isNew
-                            ? {
-                                isNew: true as const,
-                                carriedFrom: scope.carriedFrom,
-                              }
-                            : {}),
                         }
                       : {
                           status: 'pristine',
@@ -1347,12 +1231,10 @@ export const useFormStore = create<FormStore>()(
           }, DEVTOOLS_ACTION.moveForm);
         },
 
-        seedNewDocument: (formId, values, equal = STRUCTURAL_EQUALITY, from) =>
+        seedNewDocument: (formId, values, equal = STRUCTURAL_EQUALITY) =>
           apply((state) => {
             const scope = state.forms[formId];
             if (isEdited(scope) && scope.isNew) return state;
-            const started =
-              from ?? (isEdited(scope) ? scope.baseline : scope?.values);
             return {
               forms: {
                 ...state.forms,
@@ -1363,32 +1245,10 @@ export const useFormStore = create<FormStore>()(
                   errors: {},
                   equal,
                   isNew: true,
-                  ...(started && Object.keys(started).length > 0
-                    ? { carriedFrom: started }
-                    : {}),
                 },
               },
             };
           }, DEVTOOLS_ACTION.seedNewDocument),
-
-        openAsNewDocument: (formId, equal) => {
-          const { userId, branch, forms, seedNewDocument } = readFormStore();
-          const scope = forms[formId];
-          if (scope && formStatus(scope) === 'dirty') {
-            seedNewDocument(formId, scope.values, scope.equal);
-            return;
-          }
-          const copy =
-            readDraft(formId, userId, branch) ??
-            readWaitingDrafts(formId, userId, branch).at(-1);
-          if (!copy) return;
-          seedNewDocument(
-            formId,
-            toFormValues(copy.values),
-            equal,
-            toFormValues(copy.baseline)
-          );
-        },
 
         storeNewDocumentDraft: (formId, values) => {
           const { userId, branch } = readFormStore();
@@ -1529,18 +1389,13 @@ export interface SaveSummary {
 }
 
 // A document the editor edited back to its saved values has nothing left to fail.
-// One that was set aside is clean, but its copy still waits.
 const failedIds = (state: FormStore): FormId[] =>
   formEntries(state.saveAll.results)
-    .filter(([formId, result]) => {
-      if (result.status !== 'failed' && result.status !== 'not-saved') {
-        return false;
-      }
-      if (formStatus(state.forms[formId]) === 'dirty') return true;
-      return (
-        result.status === 'not-saved' && Boolean(state.waiting[formId]?.length)
-      );
-    })
+    .filter(
+      ([formId, result]) =>
+        (result.status === 'failed' || result.status === 'not-saved') &&
+        formStatus(state.forms[formId]) === 'dirty'
+    )
     .map(([formId]) => formId);
 
 /**
@@ -1571,18 +1426,6 @@ export const summarizeSaves = (state: FormStore): SaveSummary => {
   const failed = failedIds(state).length;
   if (failed > 0 && !superseded) {
     return { state: 'failed', runFailed: failed, runTried: attempted };
-  }
-  // A failed save of a carried form stays in the status; a newer save of another
-  // form does not replace it.
-  const carriedFailure = entries.find(
-    (save) => save.phase === 'failed' && hasCarriedEdits(state, save.formId)
-  );
-  if (carriedFailure?.phase === 'failed') {
-    return {
-      state: 'failed',
-      message: carriedFailure.message,
-      reason: carriedFailure.reason,
-    };
   }
   const newest = entries
     .filter(
@@ -1623,8 +1466,8 @@ export const summarizeSaves = (state: FormStore): SaveSummary => {
   return { state: 'idle', ...runSaved };
 };
 
-// Whether a form holds unsaved edits that a switch the editor did not choose moved here.
-const hasCarriedEdits = (state: FormStore, formId: FormId): boolean =>
+/** Whether a form holds unsaved edits that were moved here from another branch. */
+export const hasCarriedEdits = (state: FormStore, formId: FormId): boolean =>
   state.carriedBase[formId] === true &&
   formStatus(state.forms[formId]) === 'dirty';
 
@@ -1808,15 +1651,11 @@ export const useIsNewForm = (formId: FormId | undefined): boolean =>
     return isEdited(scope) && scope.isNew === true;
   });
 
-/** Whether this editor holds unsaved edits of a document on this branch, open or stored. */
-export const useHasUnsavedEdits = (formId: FormId | undefined): boolean =>
+/** Whether this editor holds a copy of a document that has no file yet. */
+export const useHasNewDocument = (formId: FormId | undefined): boolean =>
   useFormStore((state) => {
     if (!formId) return false;
     const scope = state.forms[formId];
-    if (formStatus(scope) === 'dirty') return true;
     if (isEdited(scope) && scope.isNew) return true;
-    return (
-      readDraft(formId, state.userId, state.branch) !== undefined ||
-      readWaitingDrafts(formId, state.userId, state.branch).length > 0
-    );
+    return readDraft(formId, state.userId, state.branch)?.new === true;
   });

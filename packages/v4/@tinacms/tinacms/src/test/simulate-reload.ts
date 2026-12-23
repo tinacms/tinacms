@@ -4,7 +4,6 @@ export const simulateReload = () => {
   useFormStore.setState({
     userId: undefined,
     instances: {},
-    parked: {},
     carriedBase: {},
     forms: {},
     waiting: {},

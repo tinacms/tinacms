@@ -3,7 +3,6 @@ import { ingestShape } from '../core/form/ingest';
 import { documentShapeOf, TEMPLATE_KEY } from '../core/schema/children';
 import type { CollectionSchema } from '../core/schema/types';
 import {
-  formStatus,
   isEdited,
   isStaleTicket,
   readFormStore,
@@ -37,11 +36,7 @@ export async function checkCarriedBase(
   const scope = readFormStore().forms[formId];
   if (!scope) throw new StaleSaveError();
   const isNew = isEdited(scope) && scope.isNew === true;
-  if (!entry) {
-    if (formStatus(scope) !== 'dirty') return isNew;
-    readFormStore().seedNewDocument(formId, scope.values, scope.equal);
-    return true;
-  }
+  if (!entry) return true;
   const shape = documentShapeOf(collection, entry.document[TEMPLATE_KEY]);
   // A template the schema does not have cannot be compared. It is not a conflict:
   // that sets the edits aside, and no form opens here to offer them back.

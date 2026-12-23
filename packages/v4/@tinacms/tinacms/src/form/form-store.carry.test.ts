@@ -353,62 +353,23 @@ describe('useFormSaveState', () => {
   });
 });
 
-describe('setBranch parked forms', () => {
-  const nested = { seo: { tags: ['a', 'typed'] } };
-  const editNested = () => {
+describe('setBranch with nested values', () => {
+  it('carries an object and a list value unchanged', () => {
     const stop = syncDrafts();
+    const nested = { seo: { tags: ['a', 'typed'] } };
     store.getState().setBranch('main');
     store.getState().registerForm(postB, { [body]: { seo: { tags: ['a'] } } });
     store.getState().setFieldValue(postB, body, nested);
-    return stop;
-  };
-
-  it('parks a dropped form that storage does not hold, and puts it back on its branch', () => {
-    failWrites(() => true);
-    const stop = editNested();
-    store.getState().setBranch('other');
-    expect(store.getState().forms[postB]).toBeUndefined();
-    expect(store.getState().parked.main?.forms[postB]).toBeDefined();
-
-    store.getState().setBranch('main');
+    store.getState().setBranch('other', [postB], [postB]);
     stop();
+
     expect(store.getState().forms[postB]?.values[body]).toEqual(nested);
     expect(formStatus(store.getState().forms[postB])).toBe('dirty');
-    expect(store.getState().parked).toEqual({});
-  });
-
-  it('parks nothing when storage holds the edits', () => {
-    const stop = editNested();
-    store.getState().setBranch('other');
-    stop();
-    expect(store.getState().parked).toEqual({});
-  });
-
-  it('discards parked forms when the user changes', () => {
-    failWrites(() => true);
-    const stop = editNested();
-    store.getState().setBranch('other');
-    store.getState().setUserId(null);
-    stop();
-    expect(store.getState().parked).toEqual({});
-  });
-
-  it('keeps a parked form when a carried form of the same id arrives', () => {
-    failWrites(() => true);
-    const stop = editNested();
-    store.getState().setBranch('other');
-    store.getState().registerForm(postB, { [body]: 'x' });
-    store.getState().setFieldValue(postB, body, 'typed on other');
-    store.getState().setBranch('main', [postB]);
-    stop();
-    expect(store.getState().forms[postB]?.values[body]).toBe('typed on other');
-    expect(store.getState().parked.main?.forms[postB]?.values[body]).toEqual(
-      nested
-    );
+    expect(readDraft(postB, undefined, 'other')?.values.body).toEqual(nested);
   });
 });
 
-describe('forms a switch the editor did not choose', () => {
+describe('forms moved here from another branch', () => {
   const carry = () => {
     const stop = editOnMain();
     onTestFinished(stop);
@@ -437,47 +398,5 @@ describe('forms a switch the editor did not choose', () => {
     store.getState().setSavePhase(postA, { phase: 'failed', message: 'no' });
     store.getState().setBranch('other', [postA]);
     expect(store.getState().savePending).toEqual({});
-  });
-});
-
-describe('a document that becomes new because its file is gone', () => {
-  const opened = () => {
-    const stop = syncDrafts();
-    onTestFinished(stop);
-    store.getState().registerForm(postA, { [title]: 'Hello', [body]: 'Old' });
-    store.getState().setFieldValue(postA, title, 'Typed');
-    store
-      .getState()
-      .seedNewDocument(postA, store.getState().forms[postA]?.values ?? {});
-  };
-
-  it('stores what its edits started from', () => {
-    opened();
-    store.getState().setFieldValue(postA, title, 'Typed more');
-    expect(readDraft(postA)).toMatchObject({
-      new: true,
-      baseline: { title: 'Hello', body: 'Old' },
-    });
-  });
-
-  it('puts back only the changed fields on a file that appeared, after a conflict', () => {
-    opened();
-    store
-      .getState()
-      .setAsideForConflict(postA, { [title]: 'Theirs', [body]: 'Newer' });
-    expect(store.getState().resumeWaiting(postA)).toEqual({
-      title: 'Typed',
-      body: 'Newer',
-    });
-  });
-
-  it('stays new through Resume', () => {
-    writeWaitingDrafts(postA, [
-      { values: { title: 'Waiting' }, baseline: { title: 'Hello' } },
-    ]);
-    opened();
-    store.getState().resumeWaiting(postA);
-    expect(store.getState().forms[postA]).toMatchObject({ isNew: true });
-    expect(readDraft(postA)?.new).toBe(true);
   });
 });

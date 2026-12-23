@@ -23,7 +23,6 @@ import {
   useUnsavedFormIds,
 } from '../form/form-store';
 import { isUnder } from '../core/content/names';
-import { ownerOf } from '../editor/unsaved-referrers';
 import {
   directoryOf,
   folderOfDocument,
@@ -277,14 +276,11 @@ function UnsavedCollection({
 }
 
 // Edits kept in the browser for a file that is no longer listed have no row to open.
-// Each gets a line that says so, a way to throw the edits away and, when a
-// collection owns the path, a way to open them as a new document.
+// Each gets a line that says so and a way to throw the edits away.
 function MissingDocumentEdits({
   collections,
-  navigate,
 }: {
   collections: CollectionSchema[];
-  navigate: (route: AdminRoute) => void;
 }) {
   const { paths, settled } = useCollectionsDocumentPaths(
     collections.map(({ name }) => name)
@@ -301,44 +297,26 @@ function MissingDocumentEdits({
       aria-label='Edits for documents that are gone'
       className='m-0 mt-2 list-none p-0'
     >
-      {missing
-        .map((id) => ({ id, owner: ownerOf(collections, id) }))
-        .map(({ id, owner }) => (
-          <li key={id} className='flex items-center gap-2 px-2 py-1.5 text-sm'>
-            <span className='min-w-0 flex-1'>
-              <span className='block truncate' title={id}>
-                {documentName(id)}
-              </span>
-              <span className='text-muted-foreground'>
-                Its file was not found. The edits are still kept here.
-              </span>
+      {missing.map((id) => (
+        <li key={id} className='flex items-center gap-2 px-2 py-1.5 text-sm'>
+          <span className='min-w-0 flex-1'>
+            <span className='block truncate' title={id}>
+              {documentName(id)}
             </span>
-            {owner ? (
-              <Button
-                size='sm'
-                variant='outline'
-                aria-label={`Open ${documentName(id)}`}
-                onClick={() =>
-                  navigate({
-                    view: 'document',
-                    collection: owner.name,
-                    path: id,
-                  })
-                }
-              >
-                Open
-              </Button>
-            ) : null}
-            <Button
-              size='sm'
-              variant='destructive'
-              aria-label={`Discard edits to ${documentName(id)}`}
-              onClick={() => setConfirming(id)}
-            >
-              Discard
-            </Button>
-          </li>
-        ))}
+            <span className='text-muted-foreground'>
+              Its file was not found. The edits are still kept here.
+            </span>
+          </span>
+          <Button
+            size='sm'
+            variant='destructive'
+            aria-label={`Discard edits to ${documentName(id)}`}
+            onClick={() => setConfirming(id)}
+          >
+            Discard
+          </Button>
+        </li>
+      ))}
       <DiscardConfirm
         open={confirming !== null}
         onOpenChange={(open) => {
@@ -502,10 +480,7 @@ export function CollectionsNavigator({
                 />
               ))}
             </ul>
-            <MissingDocumentEdits
-              collections={collections}
-              navigate={navigate}
-            />
+            <MissingDocumentEdits collections={collections} />
           </>
         ) : (
           <ul aria-label='Collections' className='m-0 list-none p-0'>
