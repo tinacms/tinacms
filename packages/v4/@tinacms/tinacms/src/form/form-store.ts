@@ -11,6 +11,7 @@ import {
 } from '../core/form/compare';
 import { invariant } from '../core/invariant';
 import type { TinaDocument } from '../core/schema/types';
+import { FORM_ROOT_SELECTOR, formIdOf } from '../editor/outline-markup';
 import {
   type DraftUserScope,
   listStoredDraftIds,
@@ -146,9 +147,10 @@ export interface FormStore {
   instances: Partial<Record<FormId, number>>;
   /**
    * Forms moved here from another branch. Their baseline is the other branch's
-   * document until a Discard or an undo takes this branch's, and the mark stays
-   * until a save or a conflict set-aside, so each writer calls `checkCarriedBase` before it writes one:
-   * `useSaveDocument` and the save to a new branch. A custom `onSave` does not.
+   * document. A Discard or an undo can replace it with this branch's document.
+   * The mark stays until a save or a conflict set-aside. So each writer calls
+   * `checkCarriedBase` before it writes one. The writers are `useSaveDocument`
+   * and the save to a new branch. A custom `onSave` does not call it.
    */
   carriedBase: Partial<Record<FormId, true>>;
   /** Counts changes to stored drafts, so lists of them refresh. */
@@ -299,6 +301,23 @@ export const keepsValues = (
 };
 
 type EditedForm = Extract<OpenForm, { status: 'edited' }>;
+
+const holdsFocus = (formId: FormId): boolean => {
+  const root = document.activeElement?.closest(FORM_ROOT_SELECTOR);
+  return root ? formIdOf(root) === formId : false;
+};
+
+// The new branch's read can rebuild a form after the switch, so focus can leave
+// before its active field mounts again.
+const releaseOnLeave = (formId: FormId) => {
+  const onFocus = () => {
+    if (holdsFocus(formId)) return;
+    document.removeEventListener('focusin', onFocus);
+    const { active, setActive } = useFormStore.getState();
+    if (active?.formId === formId) setActive(formId, null);
+  };
+  document.addEventListener('focusin', onFocus);
+};
 
 // A form opens on this tab's own edits when they still match the document. A stored
 // draft never applies on open: it waits for Resume.
@@ -845,15 +864,20 @@ export const useFormStore = create<FormStore>()(
               ),
               failures: unmoved.reduce(withFailure, kept.failures),
               ...withMoved(kept, marked),
-              // A moved form stays mounted, so its caret is still in the field.
+              // A rebuilt active field takes focus, so it must not pull focus
+              // from outside its form.
               active:
-                state.active && carried.includes(state.active.formId)
+                state.active &&
+                carried.includes(state.active.formId) &&
+                holdsFocus(state.active.formId)
                   ? state.active
                   : null,
               hovered: null,
               saveAll: IDLE_SAVE_ALL,
             };
           }, DEVTOOLS_ACTION.setBranch);
+          const { active } = readFormStore();
+          if (active) releaseOnLeave(active.formId);
         },
 
         beginSave: () =>

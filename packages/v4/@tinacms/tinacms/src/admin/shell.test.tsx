@@ -7239,6 +7239,42 @@ describe('edits typed while the branch changes', () => {
     });
   });
 
+  it('keeps the caret in the saved document through a branch save', async () => {
+    const { user, finish } = await saveHeld();
+    await user.click(title());
+    await finish();
+    await onNewBranch();
+    await waitFor(() => expect(title()).toHaveFocus());
+    await user.keyboard('?');
+    expect(title()).toHaveValue('Hello!?');
+  });
+
+  it.each([
+    ['before the save ends', false],
+    ['while the new branch is read', true],
+  ])(
+    'leaves focus outside the form when it moves there %s',
+    async (_when, late) => {
+      const { user, finish } = await saveHeld();
+      await user.click(title());
+      const outside = document.body.appendChild(
+        document.createElement('input')
+      );
+      onTestFinished(() => outside.remove());
+      const read = holdRead();
+      if (!late) await user.click(outside);
+      await finish();
+      await onNewBranch();
+      if (late) await user.click(outside);
+      await read();
+      await waitFor(() => expect(title()).toHaveValue('Hello!'));
+      await user.keyboard('al');
+      expect(outside).toHaveFocus();
+      expect(outside).toHaveValue('al');
+      expect(title()).toHaveValue('Hello!');
+    }
+  );
+
   it.each([
     ['Discard', (user: ReturnType<typeof userEvent.setup>) => discard(user)],
     [

@@ -28,10 +28,12 @@ export class CarriedTemplateError extends Error {
 
 /**
  * Run before writing a form in `carriedBase`. It reads the path on the current
- * branch. It throws `conflict` when the document there is not the one the edits
- * started from, unless it already equals `sent`, what this save writes (so an
- * unchanged retry after a lost reply passes), and `CarriedTemplateError` when it
- * uses another template. It resolves true when the save has to create the file.
+ * branch. It resolves true when the save has to create the file.
+ *
+ * It throws `CarriedTemplateError` when that file uses another template. It
+ * throws `conflict` when the file is not the one the edits started from. A file
+ * that equals `sent`, what this save writes, is no conflict. So an unchanged
+ * retry after a lost reply passes, unless a save hook changes the values again.
  */
 export async function checkCarriedBase(
   runtime: TinaRuntime,
