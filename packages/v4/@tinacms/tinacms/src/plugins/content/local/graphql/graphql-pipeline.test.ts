@@ -957,6 +957,134 @@ describe('a body that starts with --- through the v3 pipeline', () => {
     }
   );
 
+  const KEYED = [
+    '{? "label}" : null}',
+    '{? "label}" : }',
+    "{? 'a}' : ~}",
+    '{? "a}"\n: null}',
+    '{&x "a}": null}',
+    '{!!str "a}": null}',
+    '{? "a}" : !!null null}',
+    '{a, ? "b}" : }',
+    '{? [a, "}"] : null}',
+    '{ # }\ntitle: null}',
+  ];
+
+  it.each(['md', 'mdx'] as const)(
+    'serves %s brace keys as main does, through a title save and a rename',
+    async (format) => {
+      for (const [index, block] of KEYED.entries()) {
+        await write(`k${index}.${format}`, under(block));
+      }
+      await write(`plain.${format}`, 'Rest\n');
+      const layer = notes(format);
+      const check = async (prefix: string, title: string | null) => {
+        const result = await bodies(layer);
+        for (const [index, block] of KEYED.entries()) {
+          expect(result[`${prefix}${index}.${format}`], block).toEqual({
+            title,
+            body: result[`plain.${format}`].body,
+          });
+        }
+      };
+      await check('k', null);
+      for (const index of KEYED.keys()) {
+        const file = `content/notes/k${index}.${format}`;
+        await layer.update('note', file, { title: 'T' });
+      }
+      await check('k', 'T');
+      for (const index of KEYED.keys()) {
+        await layer.rename(
+          'note',
+          `content/notes/k${index}.${format}`,
+          `content/notes/moved${index}.${format}`
+        );
+      }
+      await check('moved', 'T');
+      expect(warn).not.toHaveBeenCalled();
+    }
+  );
+
+  it('skips a templated file of brace keys, which has no _template', async () => {
+    await write('a.md', under('{? "label}" : null}'));
+    expect(await templatedPages(templated('md'))).toEqual({});
+    expect(warn.mock.calls).toEqual([
+      [expect.stringMatching(/a\.md.*requires `_template`/)],
+    ]);
+  });
+
+  const leftOut = (name: string) => [
+    `Serving "content/notes/${name}" from GraphQL index without the first "---" block of its body: with that block, the body does not parse correctly.`,
+  ];
+
+  it.each(['plain', 'templated'] as const)(
+    'warns once per index for a page served without its leading block, %s',
+    async (kind) => {
+      const fields =
+        kind === 'templated' ? '_template: a\ntitle: D' : 'title: D';
+      await write('a.mdx', `---\n${fields}\n---\n${under('Intro {x} here')}`);
+      const layer = kind === 'templated' ? templated('mdx') : notes('mdx');
+      const index = async () => {
+        await layer.graphql('{ noteConnection { totalCount } }');
+      };
+      const expectOneWarning = async (name: string) => {
+        await index();
+        await index();
+        expect(warn.mock.calls).toEqual([leftOut(name)]);
+        warn.mockClear();
+      };
+      await expectOneWarning('a.mdx');
+      const data = kind === 'templated' ? { _template: 'a' } : {};
+      await layer.update('note', 'content/notes/a.mdx', {
+        ...data,
+        title: 'T',
+      });
+      await expectOneWarning('a.mdx');
+      await layer.update('note', 'content/notes/a.mdx', {
+        ...data,
+        title: 'T',
+        body: `${under('Intro {x} here')}\nMore\n`,
+      });
+      await expectOneWarning('a.mdx');
+      await layer.rename('note', 'content/notes/a.mdx', 'content/notes/b.mdx');
+      await expectOneWarning('b.mdx');
+    }
+  );
+
+  it.each([
+    ['mdx', '{/* note */}'],
+    ['md', '~~~'],
+    ['mdx', '~~~'],
+    ['md', '<img src="b.png" />'],
+  ] as const)(
+    'warns once for a %s file with no fields, served without %j',
+    async (format, block) => {
+      await write(`a.${format}`, under(block));
+      await served(notes(format));
+      expect(warn.mock.calls).toEqual([leftOut(`a.${format}`)]);
+    }
+  );
+
+  it.each(['md', 'mdx'] as const)(
+    'logs no warning for a %s page served whole or with fields',
+    async (format) => {
+      await write(`heading.${format}`, under('## H'));
+      await write(`invalid.${format}`, '---\nIntro {x}\n---\nRest {x}\n');
+      await write(`disabled.${format}`, under('# title: x'));
+      await write(`fields.${format}`, under('title: x'));
+      await served(notes(format));
+      expect(warn).not.toHaveBeenCalled();
+    }
+  );
+
+  it('logs no warning with a custom adapter', async () => {
+    await write('a.mdx', under('{/* note */}'));
+    await served(
+      notes('mdx', { formatAdapters: { mdx: formatAdapterFor('mdx') } })
+    );
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it('serves the whole body after a rename and after a save', async () => {
     await write('a.md', HEADING);
     const layer = notes('md');

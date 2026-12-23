@@ -205,7 +205,7 @@ const ownerForPath = (
 // v3 throws during index seeding when a file names a retired template. Filter
 // unindexable templated documents here so valid documents remain queryable.
 const hasKnownTemplate = async (
-  bridge: FilesystemBridge,
+  bridge: SeedingFilesystemBridge,
   collection: IndexedCollection,
   filepath: string
 ): Promise<boolean> => {
@@ -213,7 +213,7 @@ const hasKnownTemplate = async (
   if (isPlaceholderPath(filepath)) return false;
   let raw: string;
   try {
-    raw = await bridge.get(filepath);
+    raw = await bridge.readFile(filepath);
   } catch (cause) {
     console.warn(
       `Skipping "${filepath}" from GraphQL index: it could not be read.`,
@@ -225,7 +225,7 @@ const hasKnownTemplate = async (
   try {
     // The editor refuses files that v3 can index, so read this one as v3 does.
     if (collection.usesBuiltIn) {
-      parsed = readForIndex(raw).data;
+      parsed = readForIndex(markdownForIndex(raw)).data;
       // v3 indexes this data as JSON; a self-referencing anchor cannot be.
       JSON.stringify(parsed);
     } else {
@@ -252,6 +252,11 @@ const hasKnownTemplate = async (
   return false;
 };
 
+const warnBlockLeftOut = (filepath: string) =>
+  console.warn(
+    `Serving "${filepath}" from GraphQL index without the first "---" block of its body: with that block, the body does not parse correctly.`
+  );
+
 class SeedingFilesystemBridge extends FilesystemBridge {
   constructor(
     rootDir: string,
@@ -260,6 +265,11 @@ class SeedingFilesystemBridge extends FilesystemBridge {
     private readonly tinaSchema: TinaSchema
   ) {
     super(rootDir);
+  }
+
+  /** The file as it is on disk. */
+  readFile(filepath: string): Promise<string> {
+    return super.get(filepath);
   }
 
   /** v3 reads each content file through here before it parses it. */
@@ -279,7 +289,9 @@ class SeedingFilesystemBridge extends FilesystemBridge {
       !before ||
       (after &&
         isDeepStrictEqual(after.slice(after.length - before.length), before));
-    return keepsPage ? text : raw;
+    if (keepsPage) return text;
+    warnBlockLeftOut(filepath);
+    return raw;
   }
 
   /**
@@ -293,9 +305,11 @@ class SeedingFilesystemBridge extends FilesystemBridge {
     const head =
       text.slice(0, -body.length).replace(/^\uFEFF/, '') || EMPTY_BLOCK;
     const readable = `${head}${under}`;
-    return !this.bodyNodes(filepath, text) && this.bodyNodes(filepath, readable)
-      ? readable
-      : text;
+    if (this.bodyNodes(filepath, text) || !this.bodyNodes(filepath, readable)) {
+      return text;
+    }
+    warnBlockLeftOut(filepath);
+    return readable;
   }
 
   /** The nodes v3 would serve for this text, or undefined if it serves none. */

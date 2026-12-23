@@ -96,15 +96,10 @@ const OPENS_BLOCK = /^---(?!-)/;
 const YAML_NAMES = new Set(['', 'yaml', 'yml']);
 const DATA_NAMES = new Set(['json', 'cson', 'toml']);
 const CONFLICT_MARKER = /^(<<<<<<<|>>>>>>>)(\s|$)/m;
-// A quoted key has `:`, `,` or `}` after it. Thus an apostrophe in text does
-// not count as a key.
-const QUOTED_KEY = /(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\n]|'')*'(?!'))(?=\s*[:,}])/
-  .source;
-// A quoted key follows `{` or `,`, and only it may hold a `}`. The lookaheads
-// keep the branches apart, so that the match stays linear.
-const FIELD_LINE = new RegExp(
-  String.raw`^\s*((?=\{)(?:[^}{,]|[{,](?:\s*${QUOTED_KEY}|(?!\s*${QUOTED_KEY})))+|\{[^}]*|"[^"]*"|'[^']*'|[^\s{*\x60[<>|+~:-][^:\n]*):(?!\/\/)`
-);
+const FIELD_LINE =
+  /^\s*(\{[^}]*|"[^"]*"|'[^']*'|[^\s{*\x60[<>|+~:-][^:\n]*):(?!\/\/)/;
+// YAML allows blanks and comments between a key and its colon.
+const COLON_NEXT = /^(?:\s|#[^\r\n]*[\r\n])*:/;
 const LEADING_BOMS = /^\uFEFF+/;
 const ONLY_COMMENT = /^\{\s*\/\*[^*]*\*\/\s*\}\s*$/;
 /** Put before a body that starts with `---`, so that it reads as body. */
@@ -172,18 +167,32 @@ const isFieldBlock = (block: string): boolean => {
   const emptyToGrayMatter = block.replace(/^\s*#[^\n]+/gm, '').trim() === '';
   if (text === '' || emptyToGrayMatter) return isDisabledFields(block);
   if (ONLY_COMMENT.test(text)) return false;
+  const inBraces = text.startsWith('{');
+  let hasColon = FIELD_LINE.test(text);
+  let depth = 0;
+  // The data has null for both `{title}` and `{title: null}`. Only the parser
+  // sees the colon. `{title:Draft}` has it in the key. The braces are at
+  // depth 2, and their keys are below that.
+  const listener = (event: yaml.EventType, state: yaml.State) => {
+    depth += event === 'open' ? 1 : -1;
+    if (event === 'close' && inBraces && depth > 1) {
+      hasColon ||=
+        COLON_NEXT.test(state.input.slice(state.position)) ||
+        (state.kind === 'scalar' && /:(?!\/\/)/.test(String(state.result)));
+    }
+  };
   let data: unknown;
   try {
-    data = yaml.safeLoad(block, { schema: FRONTMATTER_SCHEMA });
+    data = yaml.safeLoad(block, { schema: FRONTMATTER_SCHEMA, listener });
   } catch {
-    return FIELD_LINE.test(text);
+    return hasColon;
   }
   if (!isPlainObject(data)) return false;
-  if (!text.startsWith('{')) return true;
+  if (!inBraces) return true;
   // YAML reads prose such as `{props.title}` as a mapping with no values.
   const values = Object.values(data);
   const allNull = values.length > 0 && values.every((value) => value === null);
-  if (allNull && !FIELD_LINE.test(text)) return false;
+  if (allNull && !hasColon) return false;
   const hasComment = linesOf(block).some((line) => COMMENT.test(line));
   if (hasComment || MAPPING_AS_KEY.test(JSON.stringify(data))) {
     throw new Error(

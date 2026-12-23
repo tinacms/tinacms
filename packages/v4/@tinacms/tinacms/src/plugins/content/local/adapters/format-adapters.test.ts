@@ -626,6 +626,8 @@ describe.each(['md', 'mdx'] as const)(
       ["{'label}': null}", { 'label}': null }],
       ['{"a}": null, "b}": null}', { 'a}': null, 'b}': null }],
       ['{a, "b}": null}', { a: null, 'b}': null }],
+      ['{"a}", title:Draft}', { 'a}': null, 'title:Draft': null }],
+      ['{"Note}: hi"}', { 'Note}: hi': null }],
     ])('reads %j, a } inside a quoted key, as fields', (block, fields) => {
       const raw = `---\n${block}\n---\nRest\n`;
       expect(read(raw)).toEqual({ ...fields, body: 'Rest\n' });
@@ -637,6 +639,66 @@ describe.each(['md', 'mdx'] as const)(
 
     it('refuses a broken quoted key that holds a }', () => {
       expectRefused('{"a}b": "x');
+    });
+
+    it.each([
+      ['{? "label}" : null}', { 'label}': null }],
+      ['{? "label}" : }', { 'label}': null }],
+      ["{? 'a}' : ~}", { 'a}': null }],
+      ['{? "a}"\n: null}', { 'a}': null }],
+      ['{&x "a}": null}', { 'a}': null }],
+      ['{!!str "a}": null}', { 'a}': null }],
+      ['{? "a}" : !!null null}', { 'a}': null }],
+      ['{a, ? "b}" : }', { a: null, 'b}': null }],
+      ['{? [a, "}"] : null}', { 'a,}': null }],
+      ['{ # }\ntitle: null}', { title: null }],
+    ])('reads %j, a key with a colon, as fields', (block, fields) => {
+      const raw = `---\n${block}\n---\nRest\n`;
+      expect(read(raw)).toEqual({ ...fields, body: 'Rest\n' });
+      let file = raw;
+      for (const [title, body] of [
+        ['New', 'Rest\n'],
+        ['New', 'More\n'],
+        ['Newer', 'More\n'],
+      ]) {
+        const document = { ...fields, title, body };
+        file = write(document, file);
+        expect(read(file)).toEqual(document);
+        expect(matter(file, {}).content.trim()).toBe(body.trim());
+      }
+      expectRefused(`${block}\n## H`, /could be fields or body text/);
+    });
+
+    it('refuses a mapping used as a key with a colon', () => {
+      expectRefused('{{title}: }', /could be fields or body text/);
+    });
+
+    it.each([
+      '{? "a}": "x',
+      '{? "a}" : null',
+      '{&x "a}": "x',
+      '{!!str "a}": "x',
+      '{"a}"\n: null}',
+      '{"a}" # } c\n: null}',
+    ])('refuses %j, a key read before YAML stops', (block) => {
+      expectRefused(block);
+    });
+
+    it.each([
+      '{? a}',
+      '{? "label}"}',
+      '{&x title}',
+      '{[name]}',
+      '{{title}}',
+      '{props.title}:',
+      '{props.title}: a: b',
+      '{https://x} a: b',
+      '{"label}: null}',
+    ])('reads %j, which has no key with a colon, as body', (block) => {
+      const raw = `---\n${block}\n---\nRest\n`;
+      expect(read(raw)).toEqual({ body: raw });
+      const body = `${raw}Edited.\n`;
+      expect(read(write({ body }, raw))).toEqual({ body });
     });
 
     const SPACES = ' '.repeat(80_000);
