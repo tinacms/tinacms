@@ -7,6 +7,12 @@ import type { FormId } from '../form/form-store';
  */
 export const FORM_ROOT_SELECTOR = '[data-form-id]';
 export const CARD_SELECTOR = '[data-array-item]';
+/** Controls whose caret is at the start when they are rebuilt and focused. */
+export const CARET_TO_START_SELECTOR = '[data-slot=rich-text-frame], textarea';
+
+/** Matches the control of the field at `address`. */
+export const fieldControlSelector = (address: string) =>
+  `[id="${address}"], [aria-labelledby="${address}-label"]`;
 
 export const formRootProps = (formId: FormId) => ({ 'data-form-id': formId });
 

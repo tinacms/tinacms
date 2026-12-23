@@ -17,6 +17,7 @@ import { centerInScroller } from '../utils/center-in-scroller';
 import { type FormStore, useFormStore } from '../form/form-store';
 import { listDisplayOf } from '../plugins/fields/array/array-field.schema';
 import { isShownOnly } from './hooks';
+import { fieldControlSelector } from './outline-markup';
 import { DrillInField } from './drill-in-field';
 import { drillsInAt, fieldsAlong } from './form-view-state';
 import {
@@ -87,9 +88,7 @@ export function FieldNode({ address, node }: FieldNodeProps) {
       node.disabledNote ? `${address}-note` : undefined,
     ].filter((id) => id !== undefined);
     if (ids.length === 0) return;
-    const target = frame.current?.querySelector(
-      `[id="${address}"], [aria-labelledby="${address}-label"]`
-    );
+    const target = frame.current?.querySelector(fieldControlSelector(address));
     target?.setAttribute('aria-describedby', ids.join(' '));
   }, [address, node.description, node.disabledNote]);
 

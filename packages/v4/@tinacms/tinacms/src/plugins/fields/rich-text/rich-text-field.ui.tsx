@@ -1,6 +1,6 @@
 import { EMPTY_RICH_TEXT, type RichTextValue } from '@tinacms/rich-text';
 import type { AnchorInfo } from '@tinacms/rich-text/editor';
-import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { use, useCallback, useMemo, useRef, useState } from 'react';
 import { useFormContext } from 'react-hook-form';
 import { toFieldAddress } from '../../../core/field/address';
 import {
@@ -18,7 +18,6 @@ import {
 import { FormScopeContext } from '../../../editor/context';
 import { useOptionalMediaSlice } from '../../../editor/hooks';
 import { useMediaPicker, useOwnedPicker } from '../../../editor/media-picker';
-import { readFormStore } from '../../../form/form-store';
 import { useParentLabel } from '../image/image-picker';
 import { UneditableValue } from '../uneditable-value';
 import { liveAnchorKeys, resolveAnchor } from './anchors';
@@ -73,16 +72,8 @@ function RichTextEditor() {
 
   const lastValue = useRef<RichTextValue>(EMPTY_RICH_TEXT);
   const seededFor = useRef<string | null>(null);
-  const redrawnWithFocus = useRef(false);
   if (seededFor.current !== seedKey) {
     seededFor.current = seedKey;
-    // Only a save to a new branch, or a moved form's first save, takes the caret
-    // back: any other save leaves focus where the redraw put it.
-    const save = scope && readFormStore().saves[scope.formId];
-    redrawnWithFocus.current =
-      save?.phase === 'saving' &&
-      !!(save.toNewBranch || save.movedHere) &&
-      !!containerRef.current?.contains(document.activeElement);
     lastValue.current = value ?? EMPTY_RICH_TEXT;
   }
 
@@ -156,13 +147,6 @@ function RichTextEditor() {
     containerRef.current?.querySelector<HTMLElement>(
       '[role="textbox"], textarea'
     );
-
-  // A new seed key redraws the editable, which drops the caret.
-  useEffect(() => {
-    if (!redrawnWithFocus.current) return;
-    redrawnWithFocus.current = false;
-    if (document.activeElement === document.body) editable()?.focus();
-  }, [seedKey]);
 
   const picker = useMediaPicker();
   const media = useOptionalMediaSlice();

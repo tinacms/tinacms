@@ -83,7 +83,12 @@ import {
   saveDocument,
   unofferKeptAfterSave,
 } from './save-pipeline';
-import { FORM_ROOT_SELECTOR, formIdOf } from './outline-markup';
+import {
+  CARET_TO_START_SELECTOR,
+  fieldControlSelector,
+  FORM_ROOT_SELECTOR,
+  formIdOf,
+} from './outline-markup';
 import { countRevealedErrors, isRevealed, itemLevel } from './form-view-state';
 
 export {
@@ -571,7 +576,12 @@ export const noteFocusBeforeRebuild = (formId: FormId) => {
   if (carriedFocus?.formId !== formId || carriedFocus.active) return;
   if (active?.formId !== formId) return;
   const root = document.activeElement?.closest(FORM_ROOT_SELECTOR);
-  const refocus = root ? formIdOf(root) === formId : false;
+  const { address } = active;
+  const target = root?.querySelector(fieldControlSelector(address));
+  // Focus would put the caret at the start of some fields, so they take none back.
+  const refocus = root
+    ? formIdOf(root) === formId && !target?.closest(CARET_TO_START_SELECTOR)
+    : false;
   useFormStore.setState({ carriedFocus: { formId, active, refocus } });
 };
 

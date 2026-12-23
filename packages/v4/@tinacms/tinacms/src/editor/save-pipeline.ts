@@ -317,13 +317,10 @@ async function recordSavePhase(
   const { setSavePhase, restoreSavePhase, saves, beginSave, endSave } =
     useFormStore.getState();
   const previous = saves[formId];
-  // Read before the write: `markSaved` clears the mark.
-  const movedHere = useFormStore.getState().carriedBase[formId];
-  setSavePhase(formId, {
-    phase: 'saving',
-    ...(toNewBranch ? { toNewBranch } : {}),
-    ...(movedHere ? { movedHere } : {}),
-  });
+  setSavePhase(
+    formId,
+    toNewBranch ? { phase: 'saving', toNewBranch } : { phase: 'saving' }
+  );
   const own = useFormStore.getState().saves[formId];
   beginSave();
   let adopted: Adopted | undefined;

@@ -58,6 +58,7 @@ import { object } from '../plugins/fields/object/object-field.schema';
 import '../plugins/fields/rich-text/rich-text-field.client';
 import richTextFieldPlugin from '../plugins/fields/rich-text/rich-text-field.plugin';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
+import { string } from '../plugins/fields/string/string-field.schema';
 import homePlugin from '../plugins/home/home.plugin';
 import coreValidatorsPlugin from '../plugins/validators/core-validators.plugin';
 import { returnToTree } from '../test/collection-tree';
@@ -404,6 +405,11 @@ const renderAdmin = (
                 },
                 ...(rich
                   ? [
+                      string({
+                        name: 'summary',
+                        label: 'Summary',
+                        multiline: true,
+                      }),
                       array({
                         name: 'links',
                         label: 'Links',
@@ -7352,6 +7358,7 @@ describe('edits typed while the branch changes', () => {
   const card = () => screen.getByRole('button', { name: /^(Edit )?First/ });
   const label = () => screen.getByLabelText(/^Label\b/);
   const body = () => screen.getByRole('textbox', { name: /^Body/ });
+  const summary = () => screen.getByLabelText(/^Summary\b/);
   const richDocs = () => {
     rich = true;
     const main = DATA.main;
@@ -7441,40 +7448,105 @@ describe('edits typed while the branch changes', () => {
       await waitFor(() => expect(label()).toHaveFocus());
     });
 
-    it('keeps the caret in rich text that the save changes', async () => {
+    it('gives rich text no focus after a press on an empty part of the form', async () => {
       await rebuild({
         saved,
-        field: useBody,
+        field: async (typist) => {
+          const field = await useBody(typist);
+          const root = field.closest<HTMLElement>('[data-form-id]');
+          act(() => {
+            root?.setAttribute('tabindex', '-1');
+            root?.focus();
+          });
+          expect(root).toHaveFocus();
+          return field;
+        },
         leave: false,
-        changesBody: true,
       });
-      await waitFor(() => expect(body()).toHaveTextContent('Changed'));
-      expect(body()).toHaveFocus();
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(body()).not.toHaveFocus();
     });
+
+    it('gives multi-line text no focus when its form is rebuilt', async () => {
+      const { user } = await rebuild({
+        saved,
+        field: async (typist) => {
+          await typist.click(summary());
+          return summary();
+        },
+        leave: false,
+      });
+      expect(summary()).not.toHaveFocus();
+      await user.keyboard('zz');
+      expect(summary()).toHaveValue('');
+    });
+
+    it.each([true, false])(
+      'gives rich text no focus when its form is rebuilt (text changed: %s)',
+      async (changesBody) => {
+        const { user } = await rebuild({
+          saved,
+          field: useBody,
+          leave: false,
+          changesBody,
+        });
+        const text = changesBody ? 'Changed' : 'Words';
+        await waitFor(() => expect(body()).toHaveTextContent(text));
+        // The rich text takes focus in a timeout.
+        await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+        expect(body()).not.toHaveFocus();
+        await user.keyboard('zz');
+        expect(body()).toHaveTextContent(new RegExp(`^${text}$`));
+      }
+    );
   });
 
-  // Only these saves take the rich-text caret back.
-  it('flags the first save of a moved document, and no later one', async () => {
-    const { user, finish } = await saveHeld();
-    await typeIn(user, OTHER);
-    await finish();
-    await onNewBranch();
-    const flagged: unknown[] = [];
-    onTestFinished(
-      useFormStore.subscribe((state, before) => {
-        const save = state.saves[toFormId(OTHER)];
-        if (save?.phase !== 'saving') return;
-        if (before.saves[toFormId(OTHER)]?.phase === 'saving') return;
-        flagged.push(save.movedHere);
-      })
-    );
-    await save(user);
-    await waitFor(() => expect(updates).toHaveLength(1));
-    await user.type(title(), '!');
-    await save(user);
-    await waitFor(() => expect(updates).toHaveLength(2));
-    expect(flagged).toEqual([true, undefined]);
-  });
+  it.each([
+    ['A typed in during the save', true],
+    ['B after a first save that changed nothing', false],
+  ])(
+    'keeps typed keys out of rich text that a later save changes (%s)',
+    async (_doc, saved) => {
+      richDocs();
+      const second = { title: 'Second', body: 'Words' };
+      const { user, finish } = await saveHeld({
+        landed: [{ path: OTHER, document: second }],
+      });
+      if (saved) {
+        await user.type(title(), '?');
+      } else {
+        DATA.main = [
+          ...DATA.main.slice(0, 1),
+          { path: OTHER, document: second },
+        ];
+        await typeIn(user, OTHER);
+      }
+      await useBody(user);
+      await finish();
+      await onNewBranch();
+      // Nothing was rebuilt at the switch, so the caret has not moved.
+      expect(body()).toHaveFocus();
+      if (!saved) {
+        await user.keyboard('{Meta>}s{/Meta}');
+        await waitFor(() => expect(updates).toHaveLength(1));
+        await waitFor(() =>
+          expect(useFormStore.getState().saves[toFormId(OTHER)]?.phase).toBe(
+            'saved'
+          )
+        );
+        await user.type(title(), '!');
+        await user.click(body());
+      }
+      serverBody = (value) => ({ ...value, body: 'Changed' });
+      await user.keyboard('{Meta>}s{/Meta}');
+      await waitFor(() => expect(body()).toHaveTextContent('Changed'));
+      // The rich text takes focus in a timeout.
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(body()).not.toHaveFocus();
+      await user.keyboard('zz');
+      expect(body()).toHaveTextContent(/^Changed$/);
+    }
+  );
 
   it('leaves the caret as before when an ordinary Save redraws rich text', async () => {
     rich = true;

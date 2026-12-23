@@ -813,10 +813,10 @@ function BranchForm({
     [uploads, uploadForm, methods]
   );
   const [fieldReseeds, setFieldReseeds] = useState(0);
-  const reseedFields = useCallback(() => {
-    noteFocusBeforeRebuild(formId);
-    setFieldReseeds((count) => count + 1);
-  }, [formId]);
+  const reseedFields = useCallback(
+    () => setFieldReseeds((count) => count + 1),
+    []
+  );
   const fieldSeedKey = `${seedKey}~${fieldReseeds}`;
   useEffect(
     () =>

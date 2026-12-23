@@ -65,12 +65,7 @@ export type SaveFailureReason =
   | 'refused';
 
 export type SavePhase =
-  | {
-      readonly phase: 'saving';
-      readonly toNewBranch?: true;
-      /** The first save of a form moved here from another branch. */
-      readonly movedHere?: true;
-    }
+  | { readonly phase: 'saving'; readonly toNewBranch?: true }
   | {
       readonly phase: 'saved';
       /** The write landed without changes the editor typed while it ran. */
