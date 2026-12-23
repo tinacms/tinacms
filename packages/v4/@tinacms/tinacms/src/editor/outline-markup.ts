@@ -1,18 +1,11 @@
 import type { FormId } from '../form/form-store';
 
 /**
- * The DOM markup the admin reads back: `usePreviewConnection` to outline a card on the
- * page, `noteFocusBeforeRebuild` to tell whether focus is in a form. The array field and
- * `DocumentForm` write it.
+ * The DOM markup the preview connection reads to work out which card the page outlines.
+ * The array field and `DocumentForm` write it; `usePreviewConnection` reads it.
  */
 export const FORM_ROOT_SELECTOR = '[data-form-id]';
 export const CARD_SELECTOR = '[data-array-item]';
-/** Controls whose caret is at the start when they are rebuilt and focused. */
-export const CARET_TO_START_SELECTOR = '[data-slot=rich-text-frame], textarea';
-
-/** Matches the control of the field at `address`. */
-export const fieldControlSelector = (address: string) =>
-  `[id="${address}"], [aria-labelledby="${address}-label"]`;
 
 export const formRootProps = (formId: FormId) => ({ 'data-form-id': formId });
 

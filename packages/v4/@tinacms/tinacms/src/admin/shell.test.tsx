@@ -90,6 +90,8 @@ let holdUpdates: boolean;
 let searchEnabled: boolean;
 let failGet: boolean;
 let holdNextGet: Promise<void> | undefined;
+// Holds the answer of a read that has already seen the file.
+let holdNextAnswer: Promise<void> | undefined;
 let getError: Error | undefined;
 let listError: boolean;
 let listCalls: number;
@@ -176,7 +178,12 @@ const contentPlugin = () =>
               holdNextGet = undefined;
               await held;
               if (failGet) throw getError ?? new Error('disk unreadable');
-              return entries().find((entry) => entry.path === path) ?? null;
+              const found =
+                entries().find((entry) => entry.path === path) ?? null;
+              const answer = holdNextAnswer;
+              holdNextAnswer = undefined;
+              await answer;
+              return found;
             },
             ...(canCreate
               ? {
@@ -491,6 +498,7 @@ beforeEach(() => {
   releaseUpdate = undefined;
   searchEnabled = false;
   failGet = false;
+  holdNextAnswer = undefined;
   holdNextGet = undefined;
   getError = undefined;
   listError = false;
@@ -7239,7 +7247,7 @@ describe('edits typed while the branch changes', () => {
       await waitFor(() => expect(updates).toHaveLength(1));
     });
 
-    it('keeps the caret after a keyboard save', async () => {
+    it('gives no field focus after its first save, until the editor goes back', async () => {
       const { user } = await move(was);
       await waitFor(() => expect(title()).toHaveValue(typed));
       expect(title()).toHaveFocus();
@@ -7248,8 +7256,14 @@ describe('edits typed while the branch changes', () => {
       await waitFor(() =>
         expect(within(statusBar()).queryByText('Unsaved')).toBeNull()
       );
-      await user.keyboard('!');
-      expect(title()).toHaveValue(`${typed}!`);
+      await user.keyboard('zz');
+      expect(title()).toHaveValue(typed);
+      await user.type(title(), '!');
+      const before = title();
+      await user.keyboard('{Control>}s{/Control}');
+      await waitFor(() => expect(updates).toHaveLength(2));
+      await waitFor(() => expect(title()).not.toBe(before));
+      await waitFor(() => expect(title()).toHaveFocus());
     });
 
     it('saves on Retry when the file already holds the edits', async () => {
@@ -7277,18 +7291,6 @@ describe('edits typed while the branch changes', () => {
       expect(updates).toHaveLength(0);
       expect(creates).toHaveLength(0);
     });
-  });
-
-  it('keeps the caret in the saved document through a branch save', async () => {
-    const { user, finish } = await saveHeld();
-    await user.click(title());
-    const before = title();
-    await finish();
-    await onNewBranch();
-    await waitFor(() => expect(title()).not.toBe(before));
-    expect(title()).toHaveFocus();
-    await user.keyboard('?');
-    expect(title()).toHaveValue('Hello!?');
   });
 
   const outsideInput = () => {
@@ -7355,198 +7357,221 @@ describe('edits typed while the branch changes', () => {
     });
   });
 
-  const card = () => screen.getByRole('button', { name: /^(Edit )?First/ });
   const label = () => screen.getByLabelText(/^Label\b/);
   const body = () => screen.getByRole('textbox', { name: /^Body/ });
   const summary = () => screen.getByLabelText(/^Summary\b/);
-  const richDocs = () => {
+  const FIELDS = {
+    Title: title,
+    'multi-line text': summary,
+    'rich text': body,
+    'a card': label,
+  };
+  type FieldName = keyof typeof FIELDS;
+  const FIELD_NAMES = Object.keys(FIELDS) as FieldName[];
+  const goInto = async (
+    user: ReturnType<typeof userEvent.setup>,
+    field: FieldName
+  ) => {
+    if (field === 'a card' && !screen.queryByLabelText(/^Label\b/)) {
+      await user.click(await screen.findByText('First'));
+    }
+    await user.click(FIELDS[field]());
+  };
+  // The rich text takes focus in a timeout.
+  const lateFocus = () =>
+    act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  const expectKeysGoNowhere = async (
+    user: ReturnType<typeof userEvent.setup>,
+    expected: { title: string; body?: string }
+  ) => {
+    await lateFocus();
+    expect(document.body).toHaveFocus();
+    await user.keyboard('zz{Backspace}');
+    expect(title()).toHaveValue(expected.title);
+    expect(summary()).toHaveValue('');
+    expect(body()).toHaveTextContent(
+      new RegExp(`^${expected.body ?? 'Words'}$`)
+    );
+  };
+  const richHeld = async (landedTitle = 'Second') => {
     rich = true;
     const main = DATA.main;
-    const document = {
-      title: 'Hello',
+    const document = (name: string) => ({
+      title: name,
       links: [{ label: 'First' }],
       body: 'Words',
-    };
-    DATA.main = [{ path: HELLO, document }];
+    });
+    DATA.main = [{ path: HELLO, document: document('Hello') }];
     onTestFinished(() => {
       DATA.main = main;
     });
+    const held = await saveHeld({
+      landed: [{ path: OTHER, document: document(landedTitle) }],
+    });
+    DATA.main = [
+      ...DATA.main.slice(0, 1),
+      { path: OTHER, document: document('Second') },
+    ];
+    return held;
   };
 
-  // Saves A to the new branch, or moves B and then saves it, with `field` last used.
-  const rebuild = async ({
-    saved,
-    field,
-    leave,
-    changesBody = false,
-  }: {
-    saved: boolean;
-    field: (user: ReturnType<typeof userEvent.setup>) => Promise<HTMLElement>;
-    leave: boolean;
-    changesBody?: boolean;
-  }) => {
-    richDocs();
-    const second = {
-      title: 'Second',
-      links: [{ label: 'First' }],
-      body: 'Words',
-    };
-    const change = (value: TinaDocument) => ({ ...value, body: 'Changed' });
-    const { user, finish } = await saveHeld({
-      landed: [{ path: OTHER, document: second }],
-      answer: saved && changesBody ? change : undefined,
-    });
-    if (!saved) {
-      DATA.main = [...DATA.main.slice(0, 1), { path: OTHER, document: second }];
-      open(OTHER);
-      await screen.findByDisplayValue('Second');
-      await user.type(title(), ' typed');
+  it.each(
+    FIELD_NAMES.flatMap((field) => [
+      [field, 'the switch'] as const,
+      [field, 'going back into it during the read'] as const,
+    ])
+  )(
+    'gives %s no focus when the read rebuilds the saved document (after %s)',
+    async (field, when) => {
+      const { user, finish } = await richHeld();
+      await goInto(user, field);
+      const read = holdRead();
+      await finish();
+      await onNewBranch();
+      if (when !== 'the switch') {
+        await user.click(outsideInput());
+        await goInto(user, field);
+      }
+      const before = title();
+      await read();
+      await waitFor(() => expect(title()).not.toBe(before));
+      await expectKeysGoNowhere(user, { title: 'Hello!' });
     }
-    const used = await field(user);
-    const outside = outsideInput();
-    const read = holdRead();
-    if (leave) await user.click(outside);
+  );
+
+  it.each(FIELD_NAMES)(
+    'gives %s no focus when its first save rebuilds a moved document',
+    async (field) => {
+      const { user, finish } = await richHeld();
+      await typeIn(user, OTHER);
+      await finish();
+      await onNewBranch();
+      await user.click(outsideInput());
+      await goInto(user, field);
+      serverBody = (value) => ({ ...value, body: 'Changed' });
+      const before = title();
+      await save(user);
+      await waitFor(() => expect(updates).toHaveLength(1));
+      await waitFor(() => expect(title()).not.toBe(before));
+      await expectKeysGoNowhere(user, {
+        title: 'Second typed',
+        body: 'Changed',
+      });
+    }
+  );
+
+  it('gives no field focus when a conflict swaps a moved document', async () => {
+    const { user, finish } = await richHeld('Newer');
+    await typeIn(user, OTHER);
     await finish();
     await onNewBranch();
-    const before = title();
-    await read();
-    if (!saved) {
-      if (changesBody) serverBody = change;
-      await user.keyboard('{Meta>}s{/Meta}');
-      await waitFor(() => expect(updates).toHaveLength(1));
-    }
-    await waitFor(() => expect(title()).not.toBe(before));
-    return { user, outside, used };
-  };
-
-  const useLabel = async (user: ReturnType<typeof userEvent.setup>) => {
-    await user.click(await screen.findByText('First'));
-    await user.click(label());
-    return label();
-  };
-  const useBody = async (user: ReturnType<typeof userEvent.setup>) => {
-    await user.click(await screen.findByRole('textbox', { name: /^Body/ }));
-    return body();
-  };
-
-  describe.each([
-    ['the saved document', true],
-    ['a moved document', false],
-  ])('%s', (_doc, saved) => {
-    it('keeps the open card, without its focus, after the editor left', async () => {
-      const { outside } = await rebuild({
-        saved,
-        field: useLabel,
-        leave: true,
-      });
-      await waitFor(() => expect(label()).toHaveValue('First'));
-      expect(outside).toHaveFocus();
-    });
-
-    it('keeps the caret in a card the editor stayed in', async () => {
-      await rebuild({ saved, field: useLabel, leave: false });
-      await waitFor(() => expect(label()).toHaveFocus());
-    });
-
-    it('gives rich text no focus after a press on an empty part of the form', async () => {
-      await rebuild({
-        saved,
-        field: async (typist) => {
-          const field = await useBody(typist);
-          const root = field.closest<HTMLElement>('[data-form-id]');
-          act(() => {
-            root?.setAttribute('tabindex', '-1');
-            root?.focus();
-          });
-          expect(root).toHaveFocus();
-          return field;
-        },
-        leave: false,
-      });
-      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
-      expect(body()).not.toHaveFocus();
-    });
-
-    it('gives multi-line text no focus when its form is rebuilt', async () => {
-      const { user } = await rebuild({
-        saved,
-        field: async (typist) => {
-          await typist.click(summary());
-          return summary();
-        },
-        leave: false,
-      });
-      expect(summary()).not.toHaveFocus();
-      await user.keyboard('zz');
-      expect(summary()).toHaveValue('');
-    });
-
-    it.each([true, false])(
-      'gives rich text no focus when its form is rebuilt (text changed: %s)',
-      async (changesBody) => {
-        const { user } = await rebuild({
-          saved,
-          field: useBody,
-          leave: false,
-          changesBody,
-        });
-        const text = changesBody ? 'Changed' : 'Words';
-        await waitFor(() => expect(body()).toHaveTextContent(text));
-        // The rich text takes focus in a timeout.
-        await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
-        expect(body()).not.toHaveFocus();
-        await user.keyboard('zz');
-        expect(body()).toHaveTextContent(new RegExp(`^${text}$`));
-      }
-    );
+    await user.click(outsideInput());
+    await goInto(user, 'Title');
+    await save(user);
+    await waitFor(() => expect(title()).toHaveValue('Newer'));
+    await lateFocus();
+    await user.keyboard('zz{Backspace}');
+    expect(title()).toHaveValue('Newer');
   });
 
   it.each([
-    ['A typed in during the save', true],
-    ['B after a first save that changed nothing', false],
+    ['Discard', (user: ReturnType<typeof userEvent.setup>) => discard(user)],
+    [
+      'an undo by hand',
+      async (user: ReturnType<typeof userEvent.setup>) => {
+        await user.click(outsideInput());
+        await user.type(title(), '{Backspace}'.repeat(' typed'.length));
+      },
+    ],
   ])(
-    'keeps typed keys out of rich text that a later save changes (%s)',
-    async (_doc, saved) => {
-      richDocs();
-      const second = { title: 'Second', body: 'Words' };
-      const { user, finish } = await saveHeld({
-        landed: [{ path: OTHER, document: second }],
-      });
-      if (saved) {
-        await user.type(title(), '?');
-      } else {
-        DATA.main = [
-          ...DATA.main.slice(0, 1),
-          { path: OTHER, document: second },
-        ];
-        await typeIn(user, OTHER);
-      }
-      await useBody(user);
+    'gives no field focus when the text arrives after %s during the read',
+    async (_how, revert) => {
+      const { user, finish } = await richHeld('Newer');
+      await typeIn(user, OTHER);
+      const read = holdRead();
       await finish();
       await onNewBranch();
-      // Nothing was rebuilt at the switch, so the caret has not moved.
-      expect(body()).toHaveFocus();
-      if (!saved) {
-        await user.keyboard('{Meta>}s{/Meta}');
-        await waitFor(() => expect(updates).toHaveLength(1));
-        await waitFor(() =>
-          expect(useFormStore.getState().saves[toFormId(OTHER)]?.phase).toBe(
-            'saved'
-          )
-        );
-        await user.type(title(), '!');
-        await user.click(body());
-      }
-      serverBody = (value) => ({ ...value, body: 'Changed' });
-      await user.keyboard('{Meta>}s{/Meta}');
-      await waitFor(() => expect(body()).toHaveTextContent('Changed'));
-      // The rich text takes focus in a timeout.
-      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
-      expect(body()).not.toHaveFocus();
-      await user.keyboard('zz');
-      expect(body()).toHaveTextContent(/^Changed$/);
+      await revert(user);
+      await waitFor(() =>
+        expect(screen.queryByLabelText(/^Title\b/)).toBeNull()
+      );
+      await read();
+      await screen.findByDisplayValue('Newer');
+      await user.keyboard('{Backspace}');
+      await expectKeysGoNowhere(user, { title: 'Newer' });
     }
   );
+
+  it('gives no field focus when a new saved document shows again after the read', async () => {
+    canCreate = true;
+    rich = true;
+    const main = DATA.main;
+    DATA.main = [];
+    onTestFinished(() => {
+      DATA.main = main;
+    });
+    writeDraft(
+      toFormId(HELLO),
+      { values: { title: 'Hello' }, baseline: {}, new: true },
+      undefined,
+      undefined
+    );
+    const { user, finish } = await saveHeld();
+    await user.click(title());
+    const outside = outsideInput();
+    const read = holdRead();
+    await finish();
+    await onNewBranch();
+    expect(screen.queryByLabelText(/^Title\b/)).toBeNull();
+    await user.click(outside);
+    await read();
+    await screen.findByDisplayValue('Hello!');
+    await lateFocus();
+    await user.keyboard('zz');
+    expect(outside).toHaveValue('zz');
+    expect(title()).toHaveValue('Hello!');
+  });
+
+  it.each(['the saved document', 'a moved document'])(
+    'keeps the saved text and the focus when the read of %s ends after its save',
+    async (doc) => {
+      const saved = doc === 'the saved document';
+      const { user, finish } = await richHeld();
+      if (saved) await user.type(title(), '?');
+      else await typeIn(user, OTHER);
+      const text = saved ? 'Hello!?' : 'Second typed';
+      let answer = () => {};
+      holdNextAnswer = new Promise((resolve) => {
+        answer = resolve;
+      });
+      await finish();
+      await onNewBranch();
+      const before = title();
+      await save(user);
+      await waitFor(() => expect(updates).toHaveLength(1));
+      await waitFor(() => expect(title()).not.toBe(before));
+      await user.click(title());
+      const outside = outsideInput();
+      await user.click(outside);
+      await act(async () => answer());
+      await lateFocus();
+      await user.keyboard('zz');
+      expect(outside).toHaveValue('zz');
+      expect(title()).toHaveValue(text);
+    }
+  );
+
+  it('leaves the caret in place when the switch and the read rebuild nothing', async () => {
+    const { user, finish } = await richHeld();
+    await user.type(title(), '?');
+    await goInto(user, 'rich text');
+    const before = title();
+    await finish();
+    await onNewBranch();
+    await lateFocus();
+    expect(title()).toBe(before);
+    expect(body()).toHaveFocus();
+  });
 
   it('leaves the caret as before when an ordinary Save redraws rich text', async () => {
     rich = true;
@@ -7598,23 +7623,6 @@ describe('edits typed while the branch changes', () => {
       await waitFor(() => expect(title()).toHaveFocus());
     }
   );
-
-  it('keeps the caret through a press that leaves focus in place', async () => {
-    const { user, finish } = await saveHeld();
-    await user.click(title());
-    // As the column resize handle does.
-    const handle = document.body.appendChild(document.createElement('div'));
-    handle.addEventListener('pointerdown', (event) => event.preventDefault());
-    onTestFinished(() => handle.remove());
-    const read = holdRead();
-    await finish();
-    await onNewBranch();
-    await user.click(handle);
-    const before = title();
-    await read();
-    await waitFor(() => expect(title()).not.toBe(before));
-    expect(title()).toHaveFocus();
-  });
 
   it.each([
     ['Discard', (user: ReturnType<typeof userEvent.setup>) => discard(user)],

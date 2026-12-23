@@ -5,6 +5,7 @@ import {
   use,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -127,6 +128,16 @@ export function DocumentScope({
   );
   const entry = usePinnedDocument(path, loaded ?? undefined, instance);
   const formId = collection && path ? toFormId(path) : undefined;
+  // The end of a new branch's read rebuilds the form, or opens it again. It gives no
+  // focus back then: the editor can be in another box, or hold a key down.
+  const showsOldBranch = isLoading && entry !== undefined;
+  useLayoutEffect(() => {
+    if (!(showsOldBranch && formId)) return;
+    return () => {
+      const { active, setActive } = readFormStore();
+      if (active?.formId === formId) setActive(formId, null);
+    };
+  }, [showsOldBranch, formId]);
   const holdsNewDocument = useHasNewDocument(formId);
   // A form marked new stays new whatever the read of the current branch says.
   const isNewForm = useIsNewForm(formId);

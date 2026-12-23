@@ -311,10 +311,18 @@ export const useSaveDocument = (): DocumentSave => {
         contentKeys.list(collection, branch),
         (cached) => (cached ? upsertByPath(cached, summary) : undefined)
       );
-      queryClient.setQueryData<DocumentEntry>(
-        contentKeys.document(collection, summary.path, branch),
-        { ...summary, document }
+      const documentKey = contentKeys.document(
+        collection,
+        summary.path,
+        branch
       );
+      // A read that began before this save would put the older text back. Unlike a
+      // reread, a save does not wait for it: the answer here is newer.
+      void queryClient.cancelQueries({ queryKey: documentKey, exact: true });
+      queryClient.setQueryData<DocumentEntry>(documentKey, {
+        ...summary,
+        document,
+      });
       void queryClient.invalidateQueries({
         queryKey: [...contentKeys.list(collection, branch), PAGE_KEY_PART],
       });

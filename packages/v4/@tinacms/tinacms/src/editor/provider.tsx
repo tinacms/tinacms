@@ -56,7 +56,6 @@ import {
   useFormStore,
   valuesEqual,
 } from '../form/form-store';
-import { noteFocusBeforeRebuild } from './hooks';
 import { MediaPickerHost } from '../plugins/media-manager/media-picker-host';
 import { SELF_CONTAINED_VALIDATORS } from '../plugins/validators/core-validators.schema';
 import { DEFAULT_RPC_URL } from '../rpc/proxy';
@@ -81,6 +80,7 @@ import {
   levelsAfterRewrite,
   useFormViewStore,
 } from './form-view-state';
+import { FORM_ROOT_SELECTOR, formIdOf } from './outline-markup';
 import { buildFormResolver } from './resolver';
 import {
   checkForm,
@@ -308,7 +308,6 @@ const syncSeededForm = (
     if (holdsIncoming) return;
     if (savedHere) rememberSaved(toDocument(before.values));
     resetForm(seedValues, { keepErrors: seedValues === keptSeed });
-    noteFocusBeforeRebuild(formId);
     advanceSeedKey(formId);
     if (!savedHere) dropFieldTargets();
   }
@@ -584,12 +583,9 @@ function useDropFocusOnSwap(formId: FormId) {
         }
         if (valuesEqual(before.values, after.values, after.equal)) return;
         const focused = document.activeElement;
-        if (
-          focused instanceof HTMLElement &&
-          focused.closest('[data-form-id]')?.getAttribute('data-form-id') ===
-            formId
-        ) {
-          focused.blur();
+        if (focused instanceof HTMLElement) {
+          const root = focused.closest(FORM_ROOT_SELECTOR);
+          if (root && formIdOf(root) === formId) focused.blur();
         }
         state.setActive(formId, null);
       }),
@@ -758,7 +754,6 @@ function BranchForm({
     if (!isBehindDocument(readFormStore(), formId, incoming)) return;
     readFormStore().registerForm(formId, incoming, equal);
     methods.reset(ingested);
-    noteFocusBeforeRebuild(formId);
     advanceSeedKey(formId);
     dropFieldTargets();
   });

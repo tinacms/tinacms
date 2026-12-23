@@ -225,16 +225,6 @@ export interface FormStore {
     address: FieldAddress;
     source?: 'page';
   } | null;
-  /**
-   * The form a branch change brought along. `active` is its active field when its
-   * fields were first rebuilt after that (null until then), and `refocus` says
-   * whether the form had focus. The next save after that rebuild ends it.
-   */
-  carriedFocus: {
-    formId: FormId;
-    active: FormStore['active'];
-    refocus: boolean;
-  } | null;
   /** The field under the pointer. Transient: never written to a draft. */
   hovered: { formId: FormId; address: FieldAddress } | null;
   setUserId: (userId: DraftUserScope) => void;
@@ -457,6 +447,17 @@ const withMoved = (
   }, saves),
 });
 
+// A save or a conflict rebuilds a moved form. It gives no focus back then, because
+// the editor can be in another box by now, or hold a key down.
+const endMove = (
+  { carriedBase, active }: Pick<FormStore, 'carriedBase' | 'active'>,
+  formId: FormId
+): Pick<FormStore, 'carriedBase' | 'active'> => ({
+  carriedBase: withoutKey(carriedBase, formId),
+  active:
+    carriedBase[formId] === true && active?.formId === formId ? null : active,
+});
+
 const sameDraft = (a: StoredDraft, b: StoredDraft) =>
   JSON.stringify(a) === JSON.stringify(b);
 
@@ -617,7 +618,6 @@ export const useFormStore = create<FormStore>()(
         hidden: {},
         promptDown: {},
         active: null,
-        carriedFocus: null,
         hovered: null,
         collections: {},
         revealOnOpen: {},
@@ -825,10 +825,6 @@ export const useFormStore = create<FormStore>()(
           apply((state) => {
             if (state.branch === branch) return state;
             const kept = carriedEntries(state, carried);
-            const active =
-              state.active && carried.includes(state.active.formId)
-                ? state.active
-                : null;
             return {
               ...kept,
               branch,
@@ -861,12 +857,7 @@ export const useFormStore = create<FormStore>()(
               ),
               failures: unmoved.reduce(withFailure, kept.failures),
               ...withMoved(kept, marked),
-              active,
-              carriedFocus: active && {
-                formId: active.formId,
-                active: null,
-                refocus: false,
-              },
+              active: null,
               hovered: null,
               saveAll: IDLE_SAVE_ALL,
             };
@@ -926,7 +917,7 @@ export const useFormStore = create<FormStore>()(
               (state) => ({
                 forms: { ...state.forms, [formId]: taken },
                 saves: withoutKey(state.saves, formId),
-                carriedBase: withoutKey(state.carriedBase, formId),
+                ...endMove(state, formId),
               }),
               DEVTOOLS_ACTION.setAsideForConflict
             );
@@ -948,7 +939,7 @@ export const useFormStore = create<FormStore>()(
             (state) => ({
               forms: { ...state.forms, [formId]: taken },
               waiting: { ...state.waiting, [formId]: copies },
-              carriedBase: withoutKey(state.carriedBase, formId),
+              ...endMove(state, formId),
               hidden: withoutKey(state.hidden, formId),
               promptDown: withoutKey(state.promptDown, formId),
               draftsVersion: state.draftsVersion + 1,
@@ -1115,12 +1106,7 @@ export const useFormStore = create<FormStore>()(
               ? { ...scope.values, ...stored }
               : scope.values;
             return {
-              carriedBase: withoutKey(state.carriedBase, formId),
-              carriedFocus:
-                state.carriedFocus?.formId === formId &&
-                state.carriedFocus.active
-                  ? null
-                  : state.carriedFocus,
+              ...endMove(state, formId),
               forms: {
                 ...state.forms,
                 [formId]: {
@@ -1290,10 +1276,6 @@ export const useFormStore = create<FormStore>()(
                 state.active?.formId === from
                   ? { ...state.active, formId: to }
                   : state.active,
-              carriedFocus:
-                state.carriedFocus?.formId === from
-                  ? { ...state.carriedFocus, formId: to }
-                  : state.carriedFocus,
               draftsVersion: state.draftsVersion + 1,
             };
           }, DEVTOOLS_ACTION.moveForm);

@@ -62,22 +62,6 @@ const failRemoves = (match: (key: string) => boolean) => {
 };
 
 describe('setBranch carry', () => {
-  it('ends the focus record at the next save, also after a rename', () => {
-    const stop = editOnMain();
-    store.getState().setActive(postA, title);
-    store.getState().setBranch('docs/a-edits', [postA]);
-    const active = store.getState().active;
-    store.setState({
-      carriedFocus: { formId: postA, active, refocus: false },
-    });
-    const renamed = toFormId('posts/renamed.mdx');
-    store.getState().moveForm(postA, renamed);
-    store.getState().markSaved(renamed);
-    stop();
-
-    expect(store.getState().carriedFocus).toBeNull();
-  });
-
   it('moves a carried form, its running save and its draft to the new branch', () => {
     const stop = editOnMain();
     store.getState().setBranch('docs/a-edits', [postA]);
