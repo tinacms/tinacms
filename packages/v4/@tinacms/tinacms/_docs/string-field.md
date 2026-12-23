@@ -11,12 +11,16 @@ A string field has `type: 'string'` (`STRING_FIELD_TYPE`). `t.string({...})` is
 a helper that returns the same object:
 
 ```ts
+import { type CollectionSchema, min, required } from '@tinacms/tinacms';
+
 const collection = {
   name: 'post',
+  path: 'content/posts',
+  format: 'mdx',
   fields: [
     { type: 'string', name: 'title', label: 'Title', validators: [required(), min(3)] },
   ],
-};
+} satisfies CollectionSchema;
 ```
 
 The config (`StringFieldSchema`, which extends `BaseFieldSchema`):

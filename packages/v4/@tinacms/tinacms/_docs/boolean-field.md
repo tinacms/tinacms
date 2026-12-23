@@ -24,10 +24,14 @@ A boolean field has `type: 'boolean'` (`BOOLEAN_FIELD_TYPE`). `t.boolean({...})`
 helper that returns the same object:
 
 ```ts
+import { type CollectionSchema } from '@tinacms/tinacms';
+
 const collection = {
   name: 'post',
+  path: 'content/posts',
+  format: 'mdx',
   fields: [{ type: 'boolean', name: 'featured', label: 'Featured' }],
-};
+} satisfies CollectionSchema;
 ```
 
 `BooleanFieldSchema` extends `BaseFieldSchema` and adds nothing: `name` is the

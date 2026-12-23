@@ -45,6 +45,8 @@ export default defineConfig({
     collections: [
       {
         name: 'post',
+        path: 'content/posts',
+        format: 'mdx',
         fields: [
           { type: 'image', name: 'hero', label: 'Hero image' },
           { type: 'image', name: 'cover', validators: [required()] },

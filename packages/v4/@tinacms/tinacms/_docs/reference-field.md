@@ -29,8 +29,12 @@ A reference field has `type: 'reference'` (`REFERENCE_FIELD_TYPE`). `t.reference
 helper that returns the same object:
 
 ```ts
+import { type CollectionSchema, required } from '@tinacms/tinacms';
+
 const collection = {
   name: 'post',
+  path: 'content/posts',
+  format: 'mdx',
   fields: [
     {
       type: 'reference',
@@ -40,7 +44,7 @@ const collection = {
       collections: ['author'],
     },
   ],
-};
+} satisfies CollectionSchema;
 ```
 
 `ReferenceFieldSchema` extends `BaseFieldSchema`. It adds one property:

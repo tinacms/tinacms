@@ -60,7 +60,10 @@ export interface TemplateSchema {
  * A field as an author writes it: `{ type: 'string', name: 'title' }`. The
  * `type` decides which options the field takes.
  */
-export type FieldDefinition = FieldTypes[keyof FieldTypes];
+export type FieldDefinition = {
+  // The key wins over a plugin that types its own `type` as any string.
+  [Type in keyof FieldTypes]: FieldTypes[Type] & { type: Type };
+}[keyof FieldTypes];
 
 /** A field of any type, as the runtime reads it from a config or the lock. */
 export interface FieldSchema extends BaseFieldSchema {

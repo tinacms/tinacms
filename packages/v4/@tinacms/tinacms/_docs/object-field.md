@@ -27,8 +27,12 @@ helper that returns the same object. Its
 collection uses for its own `fields`:
 
 ```ts
+import { type CollectionSchema, required } from '@tinacms/tinacms';
+
 const collection = {
   name: 'page',
+  path: 'content/pages',
+  format: 'mdx',
   fields: [
     {
       type: 'object',
@@ -40,7 +44,7 @@ const collection = {
       ],
     },
   ],
-};
+} satisfies CollectionSchema;
 ```
 
 `ObjectFieldSchema` extends `BaseFieldSchema`. It adds one property:

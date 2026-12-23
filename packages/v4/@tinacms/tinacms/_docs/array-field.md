@@ -26,11 +26,11 @@ An array field has `type: 'array'` (`ARRAY_FIELD_TYPE`). `t.array({...})` is a
 helper that returns the same object. An
 array declares its items with exactly one of `fields`, `templates` or `of`
 ([ADR-017 §4](https://github.com/tinacms/tinacmsv4-docs/blob/main/adr/017-content-model.md)).
-Each shape sets the other two keys to `never`, so TypeScript rejects a config
+Each shape sets the other two keys to `undefined`, so TypeScript rejects a config
 that sets two of them. `asArrayFieldSchema` makes the same check at runtime.
 
 ```ts
-import { t, type TemplateSchema } from '@tinacms/tinacms';
+import { type CollectionSchema, type TemplateSchema } from '@tinacms/tinacms';
 
 const hero = {
   name: 'hero',
@@ -41,6 +41,8 @@ const hero = {
 
 const collection = {
   name: 'page',
+  path: 'content/pages',
+  format: 'mdx',
   fields: [
     // Every item has the same shape.
     {
@@ -53,7 +55,7 @@ const collection = {
     // Each item is a single value of the `of` field type.
     { type: 'array', name: 'tags', of: { type: 'string', name: 'tag', label: 'Tag' } },
   ],
-};
+} satisfies CollectionSchema;
 ```
 
 | Key | Type | Items | Stored value |

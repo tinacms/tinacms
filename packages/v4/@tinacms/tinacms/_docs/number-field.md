@@ -10,12 +10,16 @@ A number field has `type: 'number'` (`NUMBER_FIELD_TYPE`). `t.number({...})` is 
 helper that returns the same object:
 
 ```ts
+import { type CollectionSchema, max, min, required } from '@tinacms/tinacms';
+
 const collection = {
   name: 'post',
+  path: 'content/posts',
+  format: 'mdx',
   fields: [
     { type: 'number', name: 'rating', label: 'Rating', validators: [required(), min(1), max(5)], step: 0.5 },
   ],
-};
+} satisfies CollectionSchema;
 ```
 
 The config (`NumberFieldSchema`, which extends `BaseFieldSchema`):

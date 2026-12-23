@@ -14,14 +14,17 @@ A rich-text field has `type: 'rich-text'` (`RICH_TEXT_FIELD_TYPE`). `t.richText(
 helper that returns the same object:
 
 ```ts
+import { type CollectionSchema, required } from '@tinacms/tinacms';
+
 const collection = {
   name: 'post',
+  path: 'content/posts',
   format: 'mdx',
   fields: [
     { type: 'string', name: 'title', validators: [required()] },
     { type: 'rich-text', name: 'body', label: 'Body', isBody: true },
   ],
-};
+} satisfies CollectionSchema;
 ```
 
 The config (`RichTextFieldSchema`, which extends `BaseFieldSchema`):

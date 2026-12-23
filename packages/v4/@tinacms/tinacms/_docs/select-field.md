@@ -23,8 +23,12 @@ A select field has `type: 'select'` (`SELECT_FIELD_TYPE`). `t.select({...})` is 
 helper that returns the same object:
 
 ```ts
+import { type CollectionSchema, required } from '@tinacms/tinacms';
+
 const collection = {
   name: 'post',
+  path: 'content/posts',
+  format: 'mdx',
   fields: [
     {
       type: 'select',
@@ -37,7 +41,7 @@ const collection = {
       ],
     },
   ],
-};
+} satisfies CollectionSchema;
 ```
 
 `SelectFieldSchema` extends `BaseFieldSchema`. It adds one property, `options`,

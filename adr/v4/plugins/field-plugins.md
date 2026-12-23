@@ -358,6 +358,13 @@ export interface ColorFieldSchema extends BaseFieldSchema {
   type: 'color'
 }
 
+// The schema accepts `type: 'color'` with these options
+declare module 'tinacms' {
+  interface FieldTypes {
+    color: ColorFieldSchema
+  }
+}
+
 export default definePlugin({
   name: 'color-field',
   provides: ['field'],
@@ -400,13 +407,6 @@ export default defineClientPlugin({
     metadata: { layout: 'inline' },
   },
 })
-
-// types: the schema accepts `type: 'color'` with these options
-declare module 'tinacms' {
-  interface FieldTypes {
-    color: ColorFieldSchema
-  }
-}
 
 // usage in user's schema: the plugin's `type` picks the field
 { type: 'color', name: 'primaryColor', label: 'Primary Color' }

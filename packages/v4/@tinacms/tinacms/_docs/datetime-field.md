@@ -22,12 +22,16 @@ A datetime field has `type: 'datetime'` (`DATETIME_FIELD_TYPE`). `t.datetime({..
 helper that returns the same object:
 
 ```ts
+import { type CollectionSchema, required } from '@tinacms/tinacms';
+
 const collection = {
   name: 'post',
+  path: 'content/posts',
+  format: 'mdx',
   fields: [
     { type: 'datetime', name: 'published', label: 'Published', validators: [required()] },
   ],
-};
+} satisfies CollectionSchema;
 ```
 
 `DatetimeFieldSchema` extends `BaseFieldSchema` — `name`, `label`, and

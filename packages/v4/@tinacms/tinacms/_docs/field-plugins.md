@@ -14,7 +14,7 @@ that the plugin controls, in the format `<type>-field.*`:
 | File | Role |
 |---|---|
 | `<type>-field.plugin.ts` | The manifest: `definePlugin({ name, provides:['field'], field: { type, contractVersion }, client })` |
-| `<type>-field.schema.ts` | The `t.<type>()` helper function for authors, and its Zod validator |
+| `<type>-field.schema.ts` | The schema interface, its `FieldTypes` entry, and its Zod validator. A built-in field also has a `t.<type>()` helper, which is optional |
 | `<type>-field.client.tsx` | The client segment: `defineClientPlugin({ field: descriptor })` |
 | `<type>-field.ui.tsx` | The React component that the editor renders |
 
@@ -190,9 +190,13 @@ declare module '../../../core/schema/field-types' {
 ```
 
 A plugin outside this package declares the module `'@tinacms/tinacms'` instead.
-`examples/barebones/tina/rating-field.tsx` is an example.
+`packages/v4/examples/barebones/tina/rating-field.tsx` is an example.
 
-`t.string({...})` is a helper that returns the same object. The related function `stringSchema(node)`
+End a collection that you keep in a variable with `satisfies CollectionSchema`.
+Without it, TypeScript reads `type` as any string and refuses the collection.
+
+`t.string({...})` is a helper that returns the same object. A new field does not
+need one. The related function `stringSchema(node)`
 converts `required`, `min`, `max`, and `pattern` into Zod rules.
 
 ```ts
