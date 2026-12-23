@@ -561,6 +561,8 @@ describe.each(['md', 'mdx'] as const)(
       "{/* don't edit */}\n**Author's note:** hi",
       '{items.map((item) => (\n  <li>{item}</li>\n))}',
       "{/* don't edit */} **Author's note:** hi",
+      "{tags.join(', ')} are the author's picks: enjoy",
+      '{x.join(", ")} see "docs": here',
     ])('reads the brace block %j as body and keeps it', (block) => {
       for (const inside of [block, `${block}\n## Release notes`]) {
         const raw = `---\n${inside}\n---\nRest\n`;

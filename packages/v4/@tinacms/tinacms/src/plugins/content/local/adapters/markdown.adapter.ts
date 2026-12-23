@@ -97,10 +97,14 @@ const OPENS_BLOCK = /^---(?!-)/;
 const YAML_NAMES = new Set(['', 'yaml', 'yml']);
 const DATA_NAMES = new Set(['json', 'cson', 'toml']);
 const CONFLICT_MARKER = /^(<<<<<<<|>>>>>>>)(\s|$)/m;
-// A quoted key follows `{` or `,`, and only it may hold a `}`. The lookahead
-// keeps the branches apart, so that the match stays linear.
-const FIELD_LINE =
-  /^\s*((?=\{)(?:[^}{,]|[{,](?:\s*(?:"[^"\n]*"|'(?:[^'\n]|'')*'(?!'))|(?!\s*(?:"[^"\n]*"|'(?:[^'\n]|'')*'(?!')))))+|\{[^}]*|"[^"]*"|'[^']*'|[\p{L}\p{N}_][\p{L}\p{N}_. -]*):(?!\/\/)/u;
+// Quoted, and followed by what can follow a key.
+const QUOTED_KEY = /(?:"[^"\n]*"|'(?:[^'\n]|'')*'(?!'))(?=\s*[:,}])/.source;
+// A quoted key follows `{` or `,`, and only it may hold a `}`. The lookaheads
+// keep the branches apart, so that the match stays linear.
+const FIELD_LINE = new RegExp(
+  String.raw`^\s*((?=\{)(?:[^}{,]|[{,](?:\s*${QUOTED_KEY}|(?!\s*${QUOTED_KEY})))+|\{[^}]*|"[^"]*"|'[^']*'|[\p{L}\p{N}_][\p{L}\p{N}_. -]*):(?!\/\/)`,
+  'u'
+);
 const LEADING_BOMS = /^\uFEFF+/;
 const ONLY_COMMENT = /^\{\s*\/\*[^*]*\*\/\s*\}\s*$/;
 /** Put before a body that starts with `---`, so that it reads as body. */
