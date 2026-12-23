@@ -556,6 +556,19 @@ describe('a body that starts with --- through the v3 pipeline', () => {
     expect(result['c.mdx'].body).toEqual(WHOLE);
   });
 
+  it('serves a heading under an MDX comment, and braces over a # line', async () => {
+    await write(
+      'a.md',
+      '---\n{/* TODO: tidy */}\n## Release notes\n---\nRest\n'
+    );
+    await write('b.md', '---\n{title: T}\n# c\n---\nRest\n');
+    await write('c.md', 'Rest\n');
+    const result = await served(notes('md'));
+    expect(result['a.md'].body).toEqual(['hr', 'p', 'h2', 'hr', 'p']);
+    expect(result['b.md']).toMatchObject({ title: 'T', body: ['p'] });
+    expect(result['c.md'].body).toEqual(['p']);
+  });
+
   it('serves the whole body after a rename and after a save', async () => {
     await write('a.md', HEADING);
     const layer = notes('md');

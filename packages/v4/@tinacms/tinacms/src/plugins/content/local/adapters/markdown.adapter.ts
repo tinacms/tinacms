@@ -100,6 +100,9 @@ const CONFLICT_MARKER = /^(<<<<<<<|>>>>>>>)(\s|$)/m;
 const FIELD_LINE =
   /^\s*(\{[^}]*|"[^"]*"|'[^']*'|[\p{L}\p{N}_][\p{L}\p{N}_. -]*):(?!\/\/)/u;
 const LEADING_BOMS = /^\uFEFF+/;
+const ONLY_COMMENT = /^\{\s*\/\*[^*]*\*\/\s*\}\s*$/;
+const MAPPING_AS_KEY = /\[object Object\][^"]*":/;
+const HASH_LINE = /^[ \t]*#/m;
 
 const openerName = (text: string): string =>
   text.split('\n', 1)[0].slice(3).trim().toLowerCase();
@@ -118,19 +121,29 @@ const withoutBlanksAndComments = (block: string): string =>
 /**
  * Whether a block that is not empty holds fields, or was meant to. A block that
  * is not YAML but looks like fields counts, so that gray-matter throws on it.
+ * Throws on braces that could be either, since a save would lose text.
  */
 const isFieldBlock = (block: string): boolean => {
+  const text = withoutBlanksAndComments(block).trimStart();
+  if (ONLY_COMMENT.test(text)) return false;
   let data: unknown;
   try {
     data = yaml.safeLoad(block, { schema: FRONTMATTER_SCHEMA });
   } catch {
-    return FIELD_LINE.test(withoutBlanksAndComments(block));
+    return FIELD_LINE.test(text);
   }
   if (!isPlainObject(data)) return false;
+  if (!text.startsWith('{')) return true;
   // YAML reads prose such as `{props.title}` as a mapping with no values.
-  if (!withoutBlanksAndComments(block).trimStart().startsWith('{')) return true;
   const values = Object.values(data);
-  return values.length === 0 || values.some((value) => value !== null);
+  const allNull = values.length > 0 && values.every((value) => value === null);
+  if (allNull && !FIELD_LINE.test(text)) return false;
+  if (HASH_LINE.test(block) || MAPPING_AS_KEY.test(JSON.stringify(data))) {
+    throw new Error(
+      'The frontmatter in braces could be fields or body text (to keep it as text, add an empty --- block at the top of the file; to keep it as fields, remove the # lines and any braces used as a field name)'
+    );
+  }
+  return true;
 };
 
 /** Whether a leading `---` starts the body rather than a frontmatter block. */

@@ -515,7 +515,16 @@ describe.each(['md', 'mdx'] as const)(
         { $schema: 'x', title: 'T', draft: true },
       ],
       ['{ # meta\n  title: T, draft: true }', { title: 'T', draft: true }],
-      ['{$schema: x, title: T}\n# c', { $schema: 'x', title: 'T' }],
+      ['{title: null, draft: null}', { title: null, draft: null }],
+      ['{title: null}', { title: null }],
+      ['{"og:title": null}', { 'og:title': null }],
+      ['{title:Draft}', { 'title:Draft': null }],
+      ['{"Note: hi"}', { 'Note: hi': null }],
+      [
+        '{ /* meta */ title: T, draft: true }',
+        { '/* meta */ title': 'T', draft: true },
+      ],
+      ['{cond ? a : b}', { 'cond ? a': 'b' }],
       ['{title, draft: true}', { title: null, draft: true }],
       ['{$n: 0}', { $n: 0 }],
       ['{$b: false}', { $b: false }],
@@ -541,27 +550,72 @@ describe.each(['md', 'mdx'] as const)(
 
     it.each([
       '{/* note */}',
-      '{/* note */}\n## Release notes',
       '{/* note */} text',
+      '{/* TODO: tidy */}',
       '{props.title}',
-      '{props.title}\n## Release notes',
       '{props.title} is here',
+      '{https://x}',
       '{title}',
-      '{title: null}',
       '{{title}} text',
       '{...props} text',
       '{items.map((item) => (\n  <li>{item}</li>\n))}',
     ])('reads the brace block %j as body and keeps it', (block) => {
+      for (const inside of [block, `${block}\n## Release notes`]) {
+        const raw = `---\n${inside}\n---\nRest\n`;
+        expect(read(raw)).toEqual({ body: raw });
+        const body = `${raw}Edited.\n`;
+        expect(read(write({ body }, raw))).toEqual({ body });
+      }
+    });
+
+    const expectRefused = (block: string, message?: RegExp) => {
       const raw = `---\n${block}\n---\nRest\n`;
-      expect(read(raw)).toEqual({ body: raw });
-      const body = `${raw}Edited.\n`;
-      expect(read(write({ body }, raw))).toEqual({ body });
+      expect(() => read(raw)).toThrow(message);
+      expect(() => write({ body: 'New.\n' }, raw)).toThrow(message);
+      expect(() => write({ title: 'New' }, raw)).toThrow(message);
+    };
+
+    it('refuses brace text with a colon that is not YAML', () => {
+      expectRefused('{name: value} is the syntax');
+    });
+
+    it.each([
+      '{cond ? a : b}\n## Release notes',
+      '{$schema: x, title: T}\n# c',
+      '## Release notes\n{title: T}',
+      '{title: T}\n  # c',
+      '{user.name}: hi there',
+      '{title: T, hero: {{name}}, draft: true}',
+      '{style: {{color: red}}}',
+    ])('refuses the ambiguous brace block %j and says why', (block) => {
+      expectRefused(
+        block,
+        /could be fields or body text \(.*add an empty --- block at the top.*remove the # lines and any braces used as a field name\)$/
+      );
+      const raw = `---\n${block}\n---\nRest\n`;
+      expect(read(`---\n---\n${raw}`)).toEqual({ body: raw });
+    });
+
+    it.each([
+      ['{cond ? a : b}', { 'cond ? a': 'b' }],
+      ['{$schema: x, title: T}', { $schema: 'x', title: 'T' }],
+      ['{title: T}', { title: 'T' }],
+      [
+        '{title: T, hero: "{{name}}", draft: true}',
+        { title: 'T', hero: '{{name}}', draft: true },
+      ],
+    ])('reads %j, the way out, as fields', (block, fields) => {
+      expect(read(`---\n${block}\n---\nRest\n`)).toEqual({
+        ...fields,
+        body: 'Rest\n',
+      });
     });
 
     const SPACES = ' '.repeat(80_000);
 
     it.each([
       ['a key and text', `{title${SPACES}x`, {}],
+      ['a key and text in braces', `{title${SPACES}x}`, {}],
       ['a key', `{title${SPACES}`, {}],
       ['a mapping', `{a${SPACES}?: 1}`, { [`a${SPACES}?`]: 1 }],
     ])('reads long spaces after %s in under 500 ms', (_name, block, fields) => {
