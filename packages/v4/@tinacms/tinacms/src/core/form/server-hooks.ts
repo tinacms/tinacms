@@ -101,7 +101,7 @@ const documentEntrySchema = z.object({
   updatedAt: z.string().optional(),
   lastAuthor: z.object({ name: z.string() }).optional(),
   document: z.record(z.string(), z.unknown()),
-  version: z.string().optional(),
+  version: z.string().min(1).optional(),
 });
 
 export interface ServerSaveConfig {

@@ -560,6 +560,7 @@ opened it (ADR-018 §4).
 
 - `get`, `update` and `create` return `version` on the entry. It is an opaque
   string that changes when the document changes. `list` does not return it.
+  A `version` is a non-empty string or is left out, never `""`.
 - `update(collection, path, value, baseRef)` compares `baseRef` with the
   current version in the same step as the write. Another version is
   `ContentError('conflict')`. A missing document is

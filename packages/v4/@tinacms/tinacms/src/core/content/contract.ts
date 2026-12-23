@@ -18,7 +18,10 @@ export interface DocumentSummary {
 
 export interface DocumentEntry extends DocumentSummary {
   document: TinaDocument;
-  /** Opaque. A save sends it back as `baseRef`, to say which version it started from. */
+  /**
+   * Opaque. A save sends it back as `baseRef`, to say which version it started
+   * from. A non-empty string, or left out.
+   */
   version?: string;
 }
 

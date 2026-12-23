@@ -856,6 +856,43 @@ describe('update with a baseRef', () => {
     await expect(readHello()).rejects.toThrow();
   });
 
+  it('still takes options fourth, creating or overwriting with no conflict', async () => {
+    await dataLayer.update(
+      'post',
+      'content/posts/fourth.mdx',
+      { title: 'New' },
+      {
+        mayCreate: true,
+      }
+    );
+    await dataLayer.update(
+      'post',
+      HELLO,
+      { title: 'Over' },
+      { mayCreate: true }
+    );
+
+    expect(
+      (await dataLayer.get('post', 'content/posts/fourth.mdx'))?.document.title
+    ).toBe('New');
+    expect((await dataLayer.get('post', HELLO))?.document.title).toBe('Over');
+  });
+
+  it('saves with no baseRef when a JS caller passes null fourth', async () => {
+    const saved = await dataLayer.update(
+      'post',
+      HELLO,
+      { title: 'Null' },
+      null as unknown as undefined
+    );
+    expect(saved.document.title).toBe('Null');
+  });
+
+  it('gives an empty file a non-empty version', async () => {
+    await fs.writeFile(path.join(rootDir, HELLO), '');
+    expect((await dataLayer.get('post', HELLO))?.version).toMatch(/.+/);
+  });
+
   it('lets one of two saves from the same version through', async () => {
     const version = await versionOfHello();
     const titles = ['First', 'Second'];

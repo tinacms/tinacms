@@ -831,6 +831,26 @@ describe('createRpcHandler content saves with server hooks', () => {
     consoleError.mockRestore();
   });
 
+  it('fails a save whose written entry has an empty version, with no afterSave', async () => {
+    const consoleError = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+    audited.mockClear();
+    const { save, update } = saving([{ name: 'audit' }]);
+    update.mockImplementationOnce(async (input) => ({
+      path: input.path,
+      document: input.value,
+      version: '',
+    }));
+
+    expect((await save({ title: 'Hi' })).status).not.toBe(200);
+    expect(audited).not.toHaveBeenCalled();
+    // An entry with no version still saves.
+    expect((await save({ title: 'Hi' })).status).toBe(200);
+    expect(audited).toHaveBeenCalledTimes(1);
+    consoleError.mockRestore();
+  });
+
   it('hands the hooks the session getSession verified, with one getSession per save', async () => {
     const { save, update, getSession } = saving([{ name: 'whoSaves' }]);
     await save({});

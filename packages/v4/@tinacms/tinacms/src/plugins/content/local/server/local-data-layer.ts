@@ -88,7 +88,8 @@ export interface LocalDataLayer extends ContentProvider {
     collection: string,
     path: string,
     value: TinaDocument,
-    baseRef?: string,
+    // Options may still be passed fourth, as before there was a `baseRef`.
+    baseRefOrOptions?: string | UpdateOptions,
     options?: UpdateOptions
   ): Promise<DocumentEntry>;
   create(
@@ -1051,7 +1052,12 @@ export const createLocalDataLayer = (
       return queryDocuments({ summaries, root, emptyFolders, query });
     },
 
-    async update(collectionName, documentPath, value, baseRef, updateOptions) {
+    async update(collectionName, documentPath, value, fourth, fifth) {
+      // `null` is an object too: JS callers that pass it get no `baseRef`.
+      const [baseRef, updateOptions] =
+        typeof fourth === 'object'
+          ? [undefined, fourth ?? fifth]
+          : [fourth, fifth];
       const collection = collectionFor(collectionName);
       const target = await resolveOwnedPath(collection, documentPath);
       const { realAbsolute, adapter, canonicalPath } = target;
