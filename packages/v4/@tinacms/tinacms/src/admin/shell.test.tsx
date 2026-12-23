@@ -7441,6 +7441,19 @@ describe('edits typed while the branch changes', () => {
       await waitFor(() => expect(label()).toHaveFocus());
     });
 
+    it('leaves the caret as before on a later ordinary save', async () => {
+      const { user } = await rebuild({ saved, field: useBody, leave: false });
+      await waitFor(() => expect(body()).toHaveFocus());
+      const written = updates.length;
+      await user.type(title(), '!');
+      await user.click(body());
+      serverBody = (value) => ({ ...value, title: 'Stamped' });
+      await user.keyboard('{Meta>}s{/Meta}');
+      await waitFor(() => expect(updates).toHaveLength(written + 1));
+      await waitFor(() => expect(title()).toHaveValue('Stamped'));
+      expect(body()).not.toHaveFocus();
+    });
+
     it('keeps the caret in rich text that the save changes', async () => {
       await rebuild({
         saved,

@@ -16,11 +16,9 @@ import {
   useInvalidFieldCounts,
 } from '../../../editor';
 import { FormScopeContext } from '../../../editor/context';
-import {
-  useOptionalMediaSlice,
-  keepsCaretThroughRedraw,
-} from '../../../editor/hooks';
+import { useOptionalMediaSlice } from '../../../editor/hooks';
 import { useMediaPicker, useOwnedPicker } from '../../../editor/media-picker';
+import { readFormStore } from '../../../form/form-store';
 import { useParentLabel } from '../image/image-picker';
 import { UneditableValue } from '../uneditable-value';
 import { liveAnchorKeys, resolveAnchor } from './anchors';
@@ -78,9 +76,12 @@ function RichTextEditor() {
   const redrawnWithFocus = useRef(false);
   if (seededFor.current !== seedKey) {
     seededFor.current = seedKey;
+    // Only a save to a new branch, or a moved form's first save, takes the caret
+    // back: any other save leaves focus where the redraw put it.
+    const save = scope && readFormStore().saves[scope.formId];
     redrawnWithFocus.current =
-      !!scope &&
-      keepsCaretThroughRedraw(scope.formId) &&
+      save?.phase === 'saving' &&
+      !!(save.toNewBranch || save.movedHere) &&
       !!containerRef.current?.contains(document.activeElement);
     lastValue.current = value ?? EMPTY_RICH_TEXT;
   }

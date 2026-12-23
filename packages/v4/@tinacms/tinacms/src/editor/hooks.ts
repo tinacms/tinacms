@@ -575,20 +575,6 @@ export const noteFocusBeforeRebuild = (formId: FormId) => {
   useFormStore.setState({ carriedFocus: { formId, active, refocus } });
 };
 
-/**
- * Whether a rich-text editor takes its caret back after redrawing for this save:
- * only a save to a new branch, or the first save of a form moved here. Any other
- * save leaves focus where the redraw put it.
- */
-export const keepsCaretThroughRedraw = (formId: FormId): boolean => {
-  const { saves, carriedFocus } = readFormStore();
-  const save = saves[formId];
-  return (
-    carriedFocus?.formId === formId ||
-    (save?.phase === 'saving' && save.toNewBranch === true)
-  );
-};
-
 /** Whether `active` only shows its field, because its rebuilt form had lost the focus. */
 export const isShownOnly = (active: FormStore['active']): boolean => {
   const { carriedFocus } = readFormStore();
