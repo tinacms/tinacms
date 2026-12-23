@@ -14,7 +14,7 @@ Both run at the same step, off the same plugin list.
 ### Input
 
 ```ts
-import { defineConfig, defineCollection } from 'tinacms'
+import { defineConfig, defineCollection, required } from 'tinacms'
 
 export default defineConfig({
   schema: {
@@ -25,7 +25,7 @@ export default defineConfig({
         path: 'content/posts',
         format: 'mdx',
         fields: [
-          { type: 'string', name: 'title', label: 'Title', required: true },
+          { type: 'string', name: 'title', label: 'Title', validators: [required()] },
           { type: 'rich-text', name: 'body', label: 'Body' },
           { type: 'string', name: 'author' },
         ],
@@ -51,7 +51,7 @@ tina/
 import { client } from '../tina/__generated__/client'
 
 const { data } = await client.queries.post({ relativePath: 'hello.mdx' })
-// data.post.title: string  (typed from the string field with required: true)
+// data.post.title: string  (typed from the string field with the required() validator)
 ```
 
 ## Typed `Permission` union

@@ -143,6 +143,25 @@ describe('a field written as a plain object', () => {
     expect(field).toHaveProperty('itemLabel');
   });
 
+  it('takes every single-value helper as the item of a list', () => {
+    const items = [
+      t.array({ name: 'a', of: t.string({ name: 'b', label: 'B' }) }),
+      t.array({ name: 'a', of: t.boolean({ name: 'b' }) }),
+      t.array({ name: 'a', of: t.number({ name: 'b', step: 2 }) }),
+      t.array({ name: 'a', of: t.datetime({ name: 'b' }) }),
+      t.array({ name: 'a', of: t.image({ name: 'b' }) }),
+      t.array({ name: 'a', of: t.reference({ name: 'b', collections: [] }) }),
+    ];
+    expect(items.map((item) => item.of.type)).toEqual([
+      'string',
+      'boolean',
+      'number',
+      'datetime',
+      'image',
+      'reference',
+    ]);
+  });
+
   it('refuses a field its type does not allow', () => {
     // @ts-expect-error `multiline` belongs to string
     typed({ type: 'boolean', name: 'a', multiline: true });
@@ -165,5 +184,23 @@ describe('a field written as a plain object', () => {
       // @ts-expect-error `of` holds single values
       of: { type: 'object', name: 'b', fields: [] },
     });
+    typed({
+      type: 'array',
+      name: 'a',
+      // @ts-expect-error `hidden` goes on the array
+      of: { type: 'string', name: 'b', hidden: true },
+    });
+    typed({
+      type: 'array',
+      name: 'a',
+      // @ts-expect-error `description` goes on the array
+      of: { type: 'string', name: 'b', description: 'c' },
+    });
+    // @ts-expect-error `hidden` goes on the array
+    t.array({ name: 'a', of: t.string({ name: 'b', hidden: true }) });
+    // @ts-expect-error `description` goes on the array
+    t.array({ name: 'a', of: t.string({ name: 'b', description: 'c' }) });
+    // @ts-expect-error a helper refuses an option its type does not have
+    t.boolean({ name: 'a', multiline: true });
   });
 });

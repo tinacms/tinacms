@@ -1,5 +1,9 @@
 import { type ZodType, z } from 'zod';
-import type { BaseFieldSchema, FieldSchema } from '../../../core/schema/types';
+import type {
+  BaseFieldSchema,
+  FieldSchema,
+  ValueFieldHelper,
+} from '../../../core/schema/types';
 
 export const SELECT_FIELD_TYPE = 'select';
 
@@ -19,9 +23,10 @@ declare module '../../../core/schema/field-types' {
   }
 }
 
-export const select = (
-  config: Omit<SelectFieldSchema, 'type'>
-): SelectFieldSchema => ({ ...config, type: SELECT_FIELD_TYPE });
+export const select: ValueFieldHelper<SelectFieldSchema> = (config) => ({
+  ...config,
+  type: SELECT_FIELD_TYPE,
+});
 
 const labelOf = (node: SelectFieldSchema): string => node.label ?? node.name;
 

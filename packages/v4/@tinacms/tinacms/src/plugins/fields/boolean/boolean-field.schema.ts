@@ -1,5 +1,9 @@
 import { type ZodType, z } from 'zod';
-import type { BaseFieldSchema, FieldSchema } from '../../../core/schema/types';
+import type {
+  BaseFieldSchema,
+  FieldSchema,
+  ValueFieldHelper,
+} from '../../../core/schema/types';
 
 export const BOOLEAN_FIELD_TYPE = 'boolean';
 
@@ -13,9 +17,10 @@ declare module '../../../core/schema/field-types' {
   }
 }
 
-export const boolean = (
-  config: Omit<BooleanFieldSchema, 'type'>
-): BooleanFieldSchema => ({ ...config, type: BOOLEAN_FIELD_TYPE });
+export const boolean: ValueFieldHelper<BooleanFieldSchema> = (config) => ({
+  ...config,
+  type: BOOLEAN_FIELD_TYPE,
+});
 
 export const booleanSchema = (_node: FieldSchema): ZodType =>
   z.preprocess(

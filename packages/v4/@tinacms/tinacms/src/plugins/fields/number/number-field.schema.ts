@@ -1,5 +1,9 @@
 import { type ZodType, z } from 'zod';
-import type { BaseFieldSchema, FieldSchema } from '../../../core/schema/types';
+import type {
+  BaseFieldSchema,
+  FieldSchema,
+  ValueFieldHelper,
+} from '../../../core/schema/types';
 
 export const NUMBER_FIELD_TYPE = 'number';
 
@@ -14,9 +18,10 @@ declare module '../../../core/schema/field-types' {
   }
 }
 
-export const number = (
-  config: Omit<NumberFieldSchema, 'type'>
-): NumberFieldSchema => ({ ...config, type: NUMBER_FIELD_TYPE });
+export const number: ValueFieldHelper<NumberFieldSchema> = (config) => ({
+  ...config,
+  type: NUMBER_FIELD_TYPE,
+});
 
 const labelOf = (node: NumberFieldSchema): string => node.label ?? node.name;
 

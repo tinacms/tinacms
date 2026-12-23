@@ -68,7 +68,7 @@ defineConfig({
         path: 'content/posts',
         format: 'mdx',
         fields: [
-          { type: 'string', name: 'title', label: 'Title', required: true },
+          { type: 'string', name: 'title', label: 'Title', validators: [required()] },
           { type: 'rich-text', name: 'body', label: 'Body' },
         ],
       }),

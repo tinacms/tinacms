@@ -1,6 +1,10 @@
 import { type ZodType, z } from 'zod';
 import { invariant } from '../../../core/invariant';
-import type { BaseFieldSchema, FieldSchema } from '../../../core/schema/types';
+import type {
+  BaseFieldSchema,
+  FieldSchema,
+  ValueFieldHelper,
+} from '../../../core/schema/types';
 
 export const IMAGE_FIELD_TYPE = 'image';
 
@@ -20,9 +24,10 @@ declare module '../../../core/schema/field-types' {
   }
 }
 
-export const image = (
-  config: Omit<ImageFieldSchema, 'type'>
-): ImageFieldSchema => ({ ...config, type: IMAGE_FIELD_TYPE });
+export const image: ValueFieldHelper<ImageFieldSchema> = (config) => ({
+  ...config,
+  type: IMAGE_FIELD_TYPE,
+});
 
 const labelOf = (field: FieldSchema): string => field.label ?? field.name;
 

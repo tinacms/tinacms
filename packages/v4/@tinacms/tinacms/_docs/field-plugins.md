@@ -200,8 +200,10 @@ need one. The related function `stringSchema(node)`
 converts `required`, `min`, `max`, and `pattern` into Zod rules.
 
 ```ts
-export const string = (config: Omit<StringFieldSchema, 'type'>): StringFieldSchema =>
-  ({ ...config, type: 'string' });
+export const string: ValueFieldHelper<StringFieldSchema> = (config) => ({
+  ...config,
+  type: 'string',
+});
 ```
 
 ### 4. The component (`.ui.tsx`)

@@ -67,10 +67,13 @@ export interface TemplatesArrayFieldSchema extends ArrayFieldBase {
 }
 
 // ADR-017 §4: `of` holds scalars, so its field nests no items of its own.
+// The build refuses `hidden` and `description` here: they go on the array.
 export type ScalarFieldSchema = FieldDefinition & {
   fields?: undefined;
   templates?: undefined;
   of?: undefined;
+  hidden?: undefined;
+  description?: undefined;
 };
 
 export interface ScalarArrayFieldSchema extends ArrayFieldBase {

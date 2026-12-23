@@ -5,6 +5,7 @@ import type {
   BaseFieldSchema,
   FieldSchema,
   TemplateSchema,
+  ValueFieldHelper,
 } from '../../../core/schema/types';
 
 import { RICH_TEXT_FIELD_TYPE } from './rich-text-field.type';
@@ -43,9 +44,10 @@ declare module '../../../core/schema/field-types' {
   }
 }
 
-export const richText = (
-  config: Omit<RichTextFieldSchema, 'type'>
-): RichTextFieldSchema => ({ ...config, type: RICH_TEXT_FIELD_TYPE });
+export const richText: ValueFieldHelper<RichTextFieldSchema> = (config) => ({
+  ...config,
+  type: RICH_TEXT_FIELD_TYPE,
+});
 
 export const isRichTextFieldSchema = (
   node: FieldSchema

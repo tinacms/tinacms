@@ -352,14 +352,14 @@ Called from the client segment via Capability RPC: `server.field.validateReferen
 
 ```ts
 // plugin.ts
-import { type BaseFieldSchema, definePlugin } from 'tinacms'
+import { type BaseFieldSchema, definePlugin } from '@tinacms/tinacms'
 
 export interface ColorFieldSchema extends BaseFieldSchema {
   type: 'color'
 }
 
 // The schema accepts `type: 'color'` with these options
-declare module 'tinacms' {
+declare module '@tinacms/tinacms' {
   interface FieldTypes {
     color: ColorFieldSchema
   }
@@ -372,8 +372,8 @@ export default definePlugin({
 })
 
 // client.ts
-import { defineClientPlugin } from 'tinacms'
-import { useFieldAddress, useFieldValue } from 'tinacms/react'
+import { defineClientPlugin } from '@tinacms/tinacms/client'
+import { useFieldAddress, useFieldValue } from '@tinacms/tinacms/react'
 
 function ColorField() {
   const address = useFieldAddress()

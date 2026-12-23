@@ -65,6 +65,20 @@ export type FieldDefinition = {
   [Type in keyof FieldTypes]: FieldTypes[Type] & { type: Type };
 }[keyof FieldTypes];
 
+/**
+ * A `t` helper for a single-value field. An array's `of` refuses `hidden` and
+ * `description`, so the result keeps whether the author set them.
+ */
+export type ValueFieldHelper<Schema extends BaseFieldSchema> = <
+  Hidden extends boolean | undefined = undefined,
+  Description extends string | undefined = undefined,
+>(
+  config: Omit<Schema, 'type' | 'hidden' | 'description'> & {
+    hidden?: Hidden;
+    description?: Description;
+  }
+) => Schema & { hidden?: Hidden; description?: Description };
+
 /** A field of any type, as the runtime reads it from a config or the lock. */
 export interface FieldSchema extends BaseFieldSchema {
   type: string;

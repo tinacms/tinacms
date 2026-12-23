@@ -1,5 +1,9 @@
 import { type ZodType, z } from 'zod';
-import type { BaseFieldSchema, FieldSchema } from '../../../core/schema/types';
+import type {
+  BaseFieldSchema,
+  FieldSchema,
+  ValueFieldHelper,
+} from '../../../core/schema/types';
 
 export const STRING_FIELD_TYPE = 'string';
 
@@ -18,9 +22,10 @@ declare module '../../../core/schema/field-types' {
   }
 }
 
-export const string = (
-  config: Omit<StringFieldSchema, 'type'>
-): StringFieldSchema => ({ ...config, type: STRING_FIELD_TYPE });
+export const string: ValueFieldHelper<StringFieldSchema> = (config) => ({
+  ...config,
+  type: STRING_FIELD_TYPE,
+});
 
 // The shape of the value only. `required`, `min`, `max` and `pattern` are
 // validators the collection attaches (`_docs/field-plugins.md`).

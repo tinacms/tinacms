@@ -27,7 +27,7 @@ The client entry never imports backend code; the `server`/adapter entries never 
 ## `defineConfig`
 
 ```ts
-import { defineConfig, defineCollection } from 'tinacms'
+import { defineConfig, defineCollection, required } from 'tinacms'
 import { tinaCloud }       from '@tinacms/cloud'
 import { s3Media }         from '@tinacms/s3-media'
 import { algoliaSearch }   from '@tinacms/algolia-search'
@@ -49,7 +49,7 @@ export default defineConfig({
         path: 'content/posts',
         format: 'mdx',
         fields: [
-          { type: 'string', name: 'title', label: 'Title', required: true },
+          { type: 'string', name: 'title', label: 'Title', validators: [required()] },
           { type: 'rich-text', name: 'body', label: 'Body' },
         ],
       }),

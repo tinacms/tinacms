@@ -2,10 +2,7 @@ import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type {
-  CollectionSchema,
-  FieldDefinition,
-} from '../../../../core/schema/types';
+import type { CollectionSchema } from '../../../../core/schema/types';
 import { t } from '../../../fields';
 import { createGraphQLPipeline } from '../graphql/graphql-pipeline';
 import { createLocalDataLayer, type LocalDataLayer } from './local-data-layer';
