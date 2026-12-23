@@ -615,6 +615,7 @@ describe.each(['md', 'mdx'] as const)(
 
     it.each([
       ['{"label}": null}', { 'label}': null }],
+      ["{'it''s}': null}", { "it's}": null }],
       ["{'label}': null}", { 'label}': null }],
       ['{"a}": null, "b}": null}', { 'a}': null, 'b}': null }],
       ['{a, "b}": null}', { a: null, 'b}': null }],

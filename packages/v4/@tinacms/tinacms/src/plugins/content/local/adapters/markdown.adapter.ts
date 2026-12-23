@@ -100,7 +100,7 @@ const CONFLICT_MARKER = /^(<<<<<<<|>>>>>>>)(\s|$)/m;
 // A quoted key follows `{` or `,`, and only it may hold a `}`. The lookahead
 // keeps the branches apart, so that the match stays linear.
 const FIELD_LINE =
-  /^\s*((?=\{)(?:[^}{,]|[{,](?:\s*(?:"[^"\n]*"|'[^'\n]*')|(?!\s*(?:"[^"\n]*"|'[^'\n]*'))))+|\{[^}]*|"[^"]*"|'[^']*'|[\p{L}\p{N}_][\p{L}\p{N}_. -]*):(?!\/\/)/u;
+  /^\s*((?=\{)(?:[^}{,]|[{,](?:\s*(?:"[^"\n]*"|'(?:[^'\n]|'')*'(?!'))|(?!\s*(?:"[^"\n]*"|'(?:[^'\n]|'')*'(?!')))))+|\{[^}]*|"[^"]*"|'[^']*'|[\p{L}\p{N}_][\p{L}\p{N}_. -]*):(?!\/\/)/u;
 const LEADING_BOMS = /^\uFEFF+/;
 const ONLY_COMMENT = /^\{\s*\/\*[^*]*\*\/\s*\}\s*$/;
 /** Put before a body that starts with `---`, so that it reads as body. */
