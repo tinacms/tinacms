@@ -375,6 +375,64 @@ describe('a lowered Resume prompt across a rename', () => {
   });
 });
 
+describe('a Resume prompt hidden by a failed Resume, across a rename', () => {
+  const hide = (id: FormId) => store.setState({ hidden: { [id]: true } });
+
+  it.each(['clean', 'dirty'])(
+    'comes back when a failed rename exposes copies at the new path (%s form)',
+    (state) => {
+      writeWaitingDrafts(b, [copy('target')]);
+      writeWaitingDrafts(a, [copy('own')]);
+      open(a);
+      if (state === 'dirty') type(a, 'typed');
+      hide(a);
+      fail('setItem', under(b));
+      move(a, b);
+      expect(offered(b)).toEqual(['target']);
+    }
+  );
+
+  it('comes back when the moved copy is held over a dirty form', () => {
+    writeDraft(a, copy('moved'));
+    open(b);
+    type(b, 'memory');
+    localStorage.removeItem(draftKey(b));
+    hide(b);
+    move(a, b);
+    expect(offered(b)).toEqual(['moved']);
+  });
+
+  it('stays hidden when nothing new joins', () => {
+    open(a);
+    hide(a);
+    move(a, b);
+    expect(store.getState().hidden[b]).toBe(true);
+  });
+});
+
+describe('a held form whose set-aside fails after a good rename', () => {
+  it.each(['promptDown', 'hidden'] as const)(
+    'offers the copy already at the new path, with the prompt in %s',
+    (mark) => {
+      writeWaitingDrafts(b, [copy('target')]);
+      writeDraft(a, copy('held'));
+      const restore = fail('setItem', under(a));
+      open(a);
+      restore();
+      store.setState({ [mark]: { [a]: true } });
+      // The move itself writes the waiting list once; the set-aside is next.
+      let writes = 0;
+      fail(
+        'setItem',
+        (key) => key === `${draftKey(b)}#waiting` && ++writes > 1
+      );
+      move(a, b);
+      expect(store.getState().held[b]).toBe(true);
+      expect(offered(b)).toEqual(['target', 'held']);
+    }
+  );
+});
+
 describe('storing a copy at a path that failed a rename', () => {
   const marks = () => {
     const { failures, unstored, moveFailures } = store.getState();

@@ -560,7 +560,10 @@ describe('useCollectionActions', () => {
         provider({
           renameFolder: vi.fn(async (_c, _from, to) => ({
             folder: { path: to, name: to, documentCount: 2 },
-            moved,
+            moved:
+              to === 'b'
+                ? moved
+                : moved.map((pair) => ({ from: pair.to, to: pair.from })),
             referrers: [],
           })),
         })
@@ -591,6 +594,10 @@ describe('useCollectionActions', () => {
       ).rejects.toMatchObject({ code: 'name-taken' });
       act(() => settle(fresh));
       await act(() => result.current.renameFolder('b', 'a'));
+      for (const { from, to } of moved) {
+        expect(draftOf(from)?.values).toMatchObject({ title: 'Edited' });
+        expect(draftOf(to)).toBeUndefined();
+      }
     }
   );
 

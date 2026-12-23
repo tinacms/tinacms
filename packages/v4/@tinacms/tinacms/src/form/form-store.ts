@@ -1201,9 +1201,12 @@ export const useFormStore = create<FormStore>()(
           const movesLive = readDraft(from, userId, branch) !== undefined;
           const waitedAtTarget = readWaitingDrafts(to, userId, branch).length;
           // A held copy is offered too, although it still sits in the live slot.
-          const offeredAtSource =
-            readWaitingDrafts(from, userId, branch).length +
-            (before.held[from] && movesLive ? 1 : 0);
+          const offeredAtSource = waitingOf(
+            from,
+            userId,
+            branch,
+            before.held[from] === true
+          );
           const result = moveRenamedDrafts(from, to, userId, branch, inMemory);
           const failed = result === 'failed';
           // A dirty form already at the new path must not overwrite a moved copy.
@@ -1226,10 +1229,15 @@ export const useFormStore = create<FormStore>()(
           const copies = settled
             ? waitingOf(to, userId, branch, settled.held)
             : [];
-          const waitsNow = readWaitingDrafts(to, userId, branch).length;
-          const joined = waitsNow > waitedAtTarget;
+          const waitsNow = readWaitingDrafts(to, userId, branch);
+          const joined = waitsNow.length > waitedAtTarget;
           // The copies that came along with the form are not new to its editor.
-          const newToForm = failed || overTarget || waitsNow > offeredAtSource;
+          const newToForm =
+            failed ||
+            overTarget ||
+            (settled ? copies : waitsNow).some(
+              (copy) => !offeredAtSource.some((own) => sameDraft(own, copy))
+            );
           apply((state) => {
             const rekey = <T>(record: Partial<Record<FormId, T>>) => {
               const { [from]: moved, ...rest } = record;
@@ -1273,9 +1281,10 @@ export const useFormStore = create<FormStore>()(
                 : result === 'ok'
                   ? dropBoth(state.moveFailures)
                   : withoutKey(state.moveFailures, from),
-              hidden: joined
-                ? withoutKey(rekey(state.hidden), to)
-                : rekey(state.hidden),
+              hidden:
+                joined || newToForm
+                  ? withoutKey(rekey(state.hidden), to)
+                  : rekey(state.hidden),
               // A prompt the editor lowered stays down unless the form meets a new copy.
               promptDown: newToForm
                 ? withoutKey(carried(state.promptDown), to)
