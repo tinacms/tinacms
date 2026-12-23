@@ -1,9 +1,10 @@
 // The `tinacms init` command. It writes the files that a v4 project commits (the CLI
 // rule in packages/v4/README.md): the starter tina/config.ts with the plugin
-// registration, and one document to open. It does not wrap a process, and it does not
-// edit a file that exists. A file belongs to the project once it is written, so a
-// second run keeps every one of them. Any config that codegen looks for counts as the
-// project's config, whatever its extension. The admin route is codegen's, not init's.
+// registration, and one document to open. The document is written only along with that
+// config. Init does not wrap a process, and it does not edit a file that exists. A file
+// belongs to the project once it is written, so a second run keeps every one of them.
+// Any config that codegen looks for counts as the project's config, whatever its
+// extension. The admin route is codegen's, not init's.
 
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -91,23 +92,31 @@ export interface InitResult {
   files: { path: string; outcome: InitFileOutcome }[];
 }
 
+const writeNewFile = async (
+  target: string,
+  content: string
+): Promise<InitResult['files'][number]> => {
+  await mkdir(path.dirname(target), { recursive: true });
+  try {
+    await writeFile(target, content, { flag: 'wx' });
+    return { path: target, outcome: 'created' };
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code !== 'EEXIST') throw cause;
+    return { path: target, outcome: 'kept' };
+  }
+};
+
 export const runInit = async (options: InitOptions): Promise<InitResult> => {
   const existingConfig = await lookupConfigPath(options.rootDir);
   const files: InitResult['files'] = [];
   for (const { relativePath, content } of INIT_FILES) {
-    if (existingConfig && relativePath === CONFIG_PATH) {
-      files.push({ path: existingConfig, outcome: 'kept' });
-      continue;
-    }
-    const target = path.join(options.rootDir, relativePath);
-    await mkdir(path.dirname(target), { recursive: true });
-    try {
-      await writeFile(target, content, { flag: 'wx' });
-      files.push({ path: target, outcome: 'created' });
-    } catch (cause) {
-      if ((cause as NodeJS.ErrnoException).code !== 'EEXIST') throw cause;
-      files.push({ path: target, outcome: 'kept' });
-    }
+    const file =
+      existingConfig && relativePath === CONFIG_PATH
+        ? { path: existingConfig, outcome: 'kept' as const }
+        : await writeNewFile(path.join(options.rootDir, relativePath), content);
+    files.push(file);
+    // The first document belongs to the starter config, so it needs a new one.
+    if (relativePath === CONFIG_PATH && file.outcome === 'kept') break;
   }
   return { files };
 };

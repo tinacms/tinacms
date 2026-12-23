@@ -80,7 +80,7 @@ The rule gives the commands that the bin can supply:
 
 | Command | What it writes | Allowed |
 |---|---|---|
-| `tinacms init` | `tina/config.ts` (with the plugin registration) and a first document | Yes |
+| `tinacms init` | `tina/config.ts` (with the plugin registration) and a first document, both only when `tina/` has no config that codegen reads | Yes |
 | `tinacms codegen` | `tina/tina-lock.json`, plus `public/admin/index.html`, `tina/admin.tsx` and `tina/admin.css` when they do not exist | Yes |
 | `tinacms codegen --check` | nothing; it exits 1 when the committed lock is stale | Yes |
 | `tinacms search reindex` | nothing in the repository; it replaces the project's search index with every document of the searchable collections; it writes nothing when the search provider indexes itself | Yes |

@@ -11,6 +11,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { asResolvedConfig } from '../config';
 import { definePlugin } from '../core/plugin';
+import { INIT_NEXT_STEPS } from './commands/init';
 import { runCli } from './index';
 
 let rootDir: string;
@@ -93,18 +94,21 @@ describe('runCli', () => {
     expect(second.out.join('\n')).toMatch(/Kept .*tina[/\\]config\.ts/);
   });
 
-  it.each(['config.tsx', 'config.js', 'config.mjs'])(
-    'init keeps tina/%s as the only config',
+  it.each(['config.ts', 'config.tsx', 'config.js', 'config.mjs'])(
+    'init keeps tina/%s as the only config and writes no sample',
     async (name) => {
       const { out, context } = capture();
       const existing = path.join(rootDir, 'tina', name);
       await writeFile(existing, 'export default {}');
 
       expect(await runCli(['init'], context)).toBe(0);
-      expect(out).toContain(`Kept ${existing} (it already exists)`);
-      expect(out.join('\n')).toMatch(/Wrote .*hello-world\.mdx/);
+      expect(out).toEqual([
+        `Kept ${existing} (it already exists)`,
+        INIT_NEXT_STEPS,
+      ]);
       expect(await readFile(existing, 'utf8')).toBe('export default {}');
       expect(await readdir(path.join(rootDir, 'tina'))).toEqual([name]);
+      expect(await readdir(rootDir)).toEqual(['tina']);
     }
   );
 

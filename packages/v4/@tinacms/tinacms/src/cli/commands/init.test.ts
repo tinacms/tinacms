@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -49,6 +49,26 @@ describe('runInit', () => {
     for (const file of result.files) {
       expect(file.outcome).toBe('kept');
     }
+  });
+
+  it('keeps an existing first document when it writes the config', async () => {
+    const documentPath = path.join(
+      rootDir,
+      'content',
+      'posts',
+      'hello-world.mdx'
+    );
+    const edited = '---\ntitle: Mine\n---\n';
+    await mkdir(path.dirname(documentPath), { recursive: true });
+    await writeFile(documentPath, edited);
+
+    const result = await runInit({ rootDir });
+
+    expect(result.files).toEqual([
+      { path: path.join(rootDir, 'tina', 'config.ts'), outcome: 'created' },
+      { path: documentPath, outcome: 'kept' },
+    ]);
+    expect(await readFile(documentPath, 'utf8')).toBe(edited);
   });
 
   it('reports every path under the root it was given', async () => {
