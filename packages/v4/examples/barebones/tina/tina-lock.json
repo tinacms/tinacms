@@ -83,7 +83,8 @@
                 ]
               }
             ],
-            "type": "rating"
+            "type": "rating",
+            "storageType": "number"
           },
           {
             "name": "body",

@@ -10,7 +10,7 @@
 
 ## Loading a committed lock
 
-`await loadTinaLock(JSON.parse(contents))` returns the serializable `schema`, `graphql` and `lookup` used for indexing. The reader preserves a v3 lock's generated values. For v4 lock format 5, the reader checks the declared field contracts and builds GraphQL from the collections. Unsupported field types and versions reject the promise.
+`await loadTinaLock(JSON.parse(contents))` returns the serializable `schema`, `graphql` and `lookup` used for indexing. The reader preserves a v3 lock's generated values. For v4 lock format 5, the reader checks the declared field contracts and builds GraphQL from the collections. Custom fields that store a number can declare `storageType: 'number'` alongside their plugin type. The lock must pin that plugin to contract version 1. For example, the barebones rating plugin keeps its own editor and validators while GraphQL reads and writes a number. The reader rejects unsupported types and versions without running plugin code.
 
 Local v4 applications with resolved collections can call `await buildV4GraphQL(collections)` to get the live schema instance and pass the result to `database.indexContent()`. Both paths index the first format in a multi-format collection. A required validator marks the GraphQL field as required. Other validators remain the application's responsibility.
 
@@ -149,6 +149,8 @@ Visit the [GitHub Discussions](https://github.com/tinacms/tinacms/discussions) o
 
 Please see our [./CONTRIBUTING.md](https://github.com/tinacms/tinacms/blob/main/CONTRIBUTING.md)
 
-The local builder warns and skips unsupported nested field plugins before reading plugin-specific options. Committed locks must use supported field types throughout. For rich-text arrays, the array's required validator controls whether the list can be null. The item validator controls whether an entry can be null.
+The local builder warns and skips unsupported nested field plugins before reading plugin-specific options. Committed locks must use supported field types or explicitly declare supported storage throughout. For rich-text arrays, the array's required validator controls whether the list can be null. The item validator controls whether an entry can be null.
 
 Datetime list comparisons normalize each item independently. Persisted datetime sort keys and scalar comparisons retain their existing format, so upgrading does not require rebuilding those indexes. For scalar date filters, use the same offset representation as the stored value.
+
+When an older document lacks a required rich-text list, queries return an empty list. A missing or malformed required entry reads as empty rich text at the same position. Editing another field preserves the original stored values.

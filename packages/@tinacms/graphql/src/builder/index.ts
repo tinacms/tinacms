@@ -44,6 +44,7 @@ export const createBuilder = async ({
  */
 export class Builder {
   private maxDepth: number;
+  private readonly collectionsByName: Map<string, Collection<true>>;
   public tinaSchema: TinaSchema;
   public lookupMap: Record<string, LookupMapType>;
   constructor(
@@ -56,6 +57,9 @@ export class Builder {
       config?.tinaSchema.schema?.config?.client?.referenceDepth ?? 2;
     this.tinaSchema = config.tinaSchema;
     this.lookupMap = {};
+    this.collectionsByName = new Map(
+      config.tinaSchema.schema.collections.map((c) => [c.name, c])
+    );
   }
 
   private addToLookupMap = (lookup: LookupMapType) => {
@@ -980,10 +984,13 @@ export class Builder {
   private readonly filterability = new WeakMap<Collectable, boolean>();
 
   canFilter = (collection: Collectable): boolean => {
+    if (collection.namespace.length === 1) {
+      collection = this.collectionsByName.get(collection.name) ?? collection;
+    }
     const cached = this.filterability.get(collection);
     if (cached !== undefined) return cached;
     // A recursive walk can stop at a cycle before reaching a scalar.
-    // Only cache the result of a complete walk from this collection.
+    // Cache negative results only after a complete walk from this collection.
     const result = this._canFilter(collection, new Set());
     this.filterability.set(collection, result);
     return result;
@@ -993,6 +1000,8 @@ export class Builder {
     collection: Collectable,
     seen: Set<Collectable>
   ): boolean => {
+    const cached = this.filterability.get(collection);
+    if (cached !== undefined) return cached;
     if (seen.has(collection)) return false;
     seen.add(collection);
     if (collection.templates) {
@@ -1011,9 +1020,12 @@ export class Builder {
         return this._canFilter(field, seen);
       }
       if (field.type === 'reference') {
-        return this.tinaSchema
-          .getCollectionsByName(field.collections)
-          .some((target) => this._canFilter(target, seen));
+        return field.collections.some((name) => {
+          const target = this.collectionsByName.get(name);
+          if (!target || !this._canFilter(target, seen)) return false;
+          this.filterability.set(target, true);
+          return true;
+        });
       }
       return true;
     });
@@ -1360,7 +1372,7 @@ export class Builder {
         return astBuilder.InputValueDefinition({
           name: field.name,
           list: field.list,
-          required: 'itemRequired' in field && field.itemRequired === true,
+          required: field.list && field.itemRequired === true,
           type: astBuilder.TYPES.RichText,
         });
       case 'reference':
@@ -1656,10 +1668,7 @@ Visit https://tina.io/docs/r/content-fields/#list-fields/ for more information
           name: field.name,
           list: field.list,
           required: field.required,
-          itemRequired:
-            'itemRequired' in field
-              ? field.itemRequired === true
-              : field.required,
+          itemRequired: field.list ? field.itemRequired : undefined,
           type: astBuilder.TYPES.RichText,
         });
       case 'reference':

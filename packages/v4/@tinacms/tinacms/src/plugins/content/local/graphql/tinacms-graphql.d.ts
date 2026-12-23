@@ -28,6 +28,10 @@ declare module '@tinacms/graphql' {
     tinaDirectory?: string;
   }): Database;
 
+  export function loadTinaLock(
+    input: unknown
+  ): Promise<{ schema: object; graphql: object; lookup: object }>;
+
   export function buildV4GraphQL(collections: readonly unknown[]): Promise<{
     graphQLSchema: unknown;
     tinaSchema: unknown;

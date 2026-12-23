@@ -109,34 +109,63 @@ it('indexes and queries a serialized v4 schema with the generated lookup', async
   }
 });
 
-it.each([
-  { ...lock, version: 6 },
-  { ...lock, lookup: {} },
-  { ...lock, primitives: { ...lock.primitives, string: 2 } },
-  { ...lock, primitives: {} },
-  {
-    ...lock,
-    schema: {
-      collections: [
-        {
-          ...post,
-          fields: [{ name: 'a', type: 'array', templates: [{ name: 'b' }] }],
-        },
-      ],
-    },
-  },
-  {
-    ...lock,
-    schema: {
-      collections: [
-        { ...post, fields: [{ name: 'a', type: 'array', fields: [null] }] },
-      ],
-    },
-  },
-  { schema: { collections: [post] } },
-])('rejects malformed or unsupported lock %#', async (input) => {
-  await expect(loadTinaLock(input)).rejects.toThrow();
+const lockWithField = (field: unknown) => ({
+  ...lock,
+  schema: { collections: [{ ...post, fields: [field] }] },
 });
+it.each([
+  [{ ...lock, version: 6 }, /"version"/],
+  [{ ...lock, lookup: {} }, /"lookup"/],
+  [{ ...lock, graphql: {} }, /"graphql"/],
+  [
+    { ...lock, primitives: { ...lock.primitives, string: 2 } },
+    /"primitives",\s*"string"/,
+  ],
+  [
+    { ...lock, primitives: {} },
+    /Missing or unsupported contract for string at post.title/,
+  ],
+  [{ ...lock, schema: { collections: [] } }, /"collections"/],
+  [
+    { ...lock, schema: { collections: [post, post] } },
+    /Duplicate collection name/,
+  ],
+  [
+    lockWithField({ name: 'a', type: 'array', templates: [{ name: 'b' }] }),
+    /"templates",\s*0,\s*"fields"/,
+  ],
+  [lockWithField({ name: 'a', type: 'array', fields: [null] }), /"post.a"/],
+  [
+    lockWithField({ name: 'a', type: 'string', fields: post.fields }),
+    /Invalid child fields at post.a/,
+  ],
+  [
+    lockWithField({
+      name: 'a',
+      type: 'array',
+      templates: [
+        { name: 'b', fields: [post.fields[0]] },
+        { name: 'b', fields: [post.fields[0]] },
+      ],
+    }),
+    /Duplicate template at post.a/,
+  ],
+  [
+    lockWithField({ name: 'status', type: 'select' }),
+    /Missing options at post.status/,
+  ],
+  [lockWithField({ name: '__hidden', type: 'string' }), /"post",\s*"name"/],
+  [{ schema: { collections: [post] } }, /"graphql"/],
+  [
+    lockWithField({ name: 'stars', type: 'rating', storageType: 'number' }),
+    /Missing or unsupported contract for rating at post.stars/,
+  ],
+] as const)(
+  'rejects malformed or unsupported lock %#',
+  async (input, reason) => {
+    await expect(loadTinaLock(input)).rejects.toThrow(reason);
+  }
+);
 
 it('identifies unsupported custom fields without dropping the collection', async () => {
   await expect(
@@ -287,7 +316,7 @@ it('accepts a prop-free MDX component but requires fields on array templates', a
       ...lock,
       schema: { collections: [{ ...post, fields: [blocks] }] },
     })
-  ).rejects.toThrow();
+  ).rejects.toThrow(/Empty array template at post.blocks/);
 });
 
 const notes = {
@@ -580,31 +609,98 @@ it('generates and executes a v3 SDK query for a reference list', async () => {
   });
 });
 
-it('uses Markdown for md collections', async () => {
+it('uses Markdown inside an object in a block in an md collection', async () => {
+  const blocks = {
+    name: 'blocks',
+    type: 'array',
+    templates: [
+      {
+        name: 'hero',
+        fields: [
+          {
+            name: 'inner',
+            type: 'object',
+            fields: [{ name: 'deep', type: 'rich-text' }],
+          },
+        ],
+      },
+    ],
+  };
   const { database } = await indexDocument(
     {
-      ...richLock,
+      version: 5,
+      primitives: { array: 1, object: 1, 'rich-text': 1 },
       schema: {
         collections: [
           {
-            ...richPost,
+            ...post,
             format: 'md',
-            fields: [{ name: 'body', type: 'rich-text', isBody: true }],
+            fields: [blocks, { name: 'body', type: 'rich-text', isBody: true }],
           },
         ],
       },
     },
     'posts/article.md',
-    'Line one<br>Line two'
+    '---\nblocks:\n  - _template: hero\n    inner:\n      deep: Line one<br>Line two\n---\n\nLine one<br>Line two'
   );
   const result = await resolve({
     database,
     variables: {},
-    query: '{ post(relativePath:"article.md") { body } }',
+    query:
+      '{post(relativePath:"article.md"){body blocks{... on PostBlocksHero {inner {deep}}}}}',
   });
   expect(result.errors).toBeUndefined();
   expect(result.data?.post).toMatchObject({
     body: { children: [{ type: 'p' }] },
+    blocks: [{ inner: { deep: { children: [{ type: 'p' }] } } }],
+  });
+});
+
+it('lists, opens and saves a post from the barebones project', async () => {
+  const fixture = (file: string) =>
+    readFile(
+      new URL('../../../v4/examples/barebones/' + file, import.meta.url),
+      'utf8'
+    );
+  const input = JSON.parse(await fixture('tina/tina-lock.json'));
+  const path = 'content/posts/hello-world.mdx';
+  const { database, readFile: stored } = await indexDocument(
+    input,
+    path,
+    await fixture(path),
+    { 'content/pages/test.mdx': await fixture('content/pages/test.mdx') }
+  );
+  const query = () =>
+    resolve({
+      database,
+      variables: {},
+      query:
+        '{postConnection{edges{node{stars}}} post(relativePath:"hello-world.mdx"){title featured heroImage stars authors{name} status seo{title description} body}}',
+    });
+  const before = await query();
+  expect(before.errors).toBeUndefined();
+  expect(before.data).toMatchObject({
+    postConnection: { edges: [{ node: { stars: 4 } }] },
+    post: { stars: 4, title: 'Hello World' },
+  });
+  const save = await resolve({
+    database,
+    variables: {
+      params: {
+        ...before.data?.post,
+        stars: 5,
+        pages: 'content/pages/test.mdx',
+      },
+    },
+    query:
+      'mutation($params:PostMutation!){updatePost(relativePath:"hello-world.mdx",params:$params){stars}}',
+  });
+  expect(save.errors).toBeUndefined();
+  expect(stored()).toContain('stars: 5');
+  await database.indexContentByPaths([path]);
+  expect((await query()).data?.post).toEqual({
+    ...before.data?.post,
+    stars: 5,
   });
 });
 
@@ -716,6 +812,43 @@ it('queries and updates rich-text array items independently', async () => {
   await database.indexContentByPaths(['posts/post.mdx']);
   expect((await read()).data?.post).toMatchObject({ notes: null });
 });
+
+it.each([{}, { notes: [null, 'A', 42] }])(
+  'reads legacy required rich-text lists and preserves the source on a title edit %#',
+  async (initial) => {
+    const validators = [{ name: 'required' }];
+    const field = { ...notes, validators, of: { ...notes.of, validators } };
+    const { database, readFile } = await indexDocument(
+      {
+        ...richLock,
+        primitives: { array: 1, 'rich-text': 1, string: 1 },
+        schema: {
+          collections: [
+            { ...post, fields: [field, { name: 'title', type: 'string' }] },
+          ],
+        },
+      },
+      'posts/article.json',
+      JSON.stringify({ ...initial, title: 'Old' })
+    );
+    const response = await resolve({
+      database,
+      variables: {},
+      query:
+        'mutation{updatePost(relativePath:"article.json",params:{title:"Edited"}){title notes}}',
+    });
+    expect(response.errors).toBeUndefined();
+    const empty = { type: 'root', children: [] };
+    expect(response.data?.updatePost).toMatchObject({
+      title: 'Edited',
+      notes:
+        'notes' in initial
+          ? [empty, { type: 'root', children: [{ type: 'p' }] }, empty]
+          : [],
+    });
+    expect(JSON.parse(readFile())).toEqual({ ...initial, title: 'Edited' });
+  }
+);
 
 it('supports optional entries in a required rich-text list', async () => {
   const { database } = await indexDocument(
