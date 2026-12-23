@@ -548,6 +548,25 @@ describe('Kept edits notice', () => {
     await user.click(screen.getByRole('button', { name: 'Home' }));
     expect(await screen.findByText('Still unsaved on main.')).toBeVisible();
   });
+
+  it('keeps a notice raised before the branch name is known', async () => {
+    let release = () => {};
+    heldDefault = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    window.location.hash = '#/collections/post/content%2Fposts%2Fhello.mdx';
+    const user = userEvent.setup();
+    renderAdmin();
+    await user.type(await screen.findByLabelText(/^Title\b/), '!');
+    await user.click(screen.getByRole('button', { name: 'Home' }));
+    const notice = /are kept in this browser/;
+    expect(await screen.findByText(notice)).toBeVisible();
+    await act(async () => release());
+    await screen.findByRole('button', { name: /^Branch: main/ });
+    // Long enough for a dismissal to take the notice off screen.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 500)));
+    expect(screen.getByText(notice)).toBeVisible();
+  });
 });
 
 describe('Top bar', () => {

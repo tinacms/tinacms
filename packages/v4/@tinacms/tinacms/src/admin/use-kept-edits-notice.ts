@@ -32,9 +32,14 @@ export function useKeptEditsNotice(
   const branch = useBranchView()?.name;
   const raised = useRef({ branch, ids: new Set<string>() });
   useEffect(() => {
-    if (raised.current.branch !== branch) {
-      for (const id of raised.current.ids) toast.dismiss(id);
-      raised.current = { branch, ids: new Set() };
+    // The name is unknown while the branch list loads, which is not a change.
+    const last = raised.current.branch;
+    if (branch !== undefined && branch !== last) {
+      if (last !== undefined) {
+        for (const id of raised.current.ids) toast.dismiss(id);
+        raised.current.ids.clear();
+      }
+      raised.current.branch = branch;
     }
     const { route: left, step: leftStep } = previous.current;
     previous.current = { route, step };
