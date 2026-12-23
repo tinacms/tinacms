@@ -155,7 +155,7 @@ export interface FormStore {
   swapFailures: Partial<Record<FormId, number>>;
   /** Marks a rename that could not move or set aside its stored copies. A mark never repeats, so each one warns again. */
   moveFailures: Partial<Record<FormId, number>>;
-  /** Forms whose Resume prompt is hidden after a failed Resume. Leaving the document keeps it down until reload, or until a rename or a new copy lifts it (ADR-026 §2). */
+  /** Forms whose Resume prompt is hidden after a failed Resume. Leaving the document keeps it down until reload (ADR-026 §2). A rename lifts it when a copy waits that the form did not offer before. */
   hidden: Partial<Record<FormId, true>>;
   /** Forms the editor left while copies waited. Their Resume prompt stays down until reload or until a new copy joins the waiting list (ADR-026 §2). */
   promptDown: Partial<Record<FormId, true>>;

@@ -407,6 +407,17 @@ export const useCollectionActions = (collection: string): CollectionActions => {
   const invalidate = (touched: readonly string[], rewrote: boolean) =>
     invalidateCollection(queryClient, collection, branch, touched, rewrote);
 
+  // A delete or rename only marks a cached document as out of date, so a new
+  // document at that name would open on the old file and set its draft aside.
+  // Call it once the provider has found no file there. The cancel stops a read
+  // that is already running from putting the old file back.
+  const forgetFile = (path: string) => {
+    const queryKey = contentKeys.document(collection, path, branch);
+    if (!queryClient.getQueryState(queryKey)) return;
+    void queryClient.cancelQueries({ queryKey, exact: true });
+    queryClient.setQueryData(queryKey, null);
+  };
+
   return {
     renameDocument: async (from, to) => {
       assertRenameTarget(to);
@@ -549,6 +560,7 @@ export const useCollectionActions = (collection: string): CollectionActions => {
           registry: runtime.registry,
         });
         assertNoDraft(to);
+        forgetFile(to);
         const stored = readFormStore().storeNewDocumentDraft(
           toFormId(to),
           values
@@ -589,6 +601,7 @@ export const useCollectionActions = (collection: string): CollectionActions => {
             ? seeded
             : { [TEMPLATE_KEY]: shape.template, ...seeded };
         assertNoDraft(path);
+        forgetFile(path);
         const stored = readFormStore().storeNewDocumentDraft(
           toFormId(path),
           values

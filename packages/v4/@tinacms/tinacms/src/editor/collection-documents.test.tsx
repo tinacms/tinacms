@@ -751,6 +751,11 @@ describe('useCollectionActions', () => {
       await act(() => result.current.renameDocument(from, to));
       vi.restoreAllMocks();
       await act(() => result.current.renameDocument(to, from));
+      expect(draftOf(from)).toMatchObject({ values: { title: 'Mine' } });
+      expect(
+        readFormStore().forms[id]?.values[toFieldAddress('title')],
+        'the form holds what was typed'
+      ).toBe(_name === 'edited' ? 'Typed' : 'Theirs');
     }
   );
 

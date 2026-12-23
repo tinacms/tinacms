@@ -37,6 +37,7 @@ let getsDone = 0;
 let getCalls = 0;
 let getError: Error | null = null;
 let stalledCall: { nth: number; until: Promise<void> } | null = null;
+let slowRead: Promise<DocumentEntry> | null = null;
 
 const contentPlugin = definePlugin({
   name: 'test:content',
@@ -51,6 +52,9 @@ const contentPlugin = definePlugin({
             )
           ),
         get: async (_collection: string, path: string) => {
+          const slow = slowRead;
+          slowRead = null;
+          if (slow) return slow;
           const gate = getGate;
           getGate = null;
           await gate;
@@ -62,6 +66,16 @@ const contentPlugin = definePlugin({
         },
         update,
         create,
+        delete: async (_collection: string, path: string) => {
+          files.delete(path);
+        },
+        rename: async (_collection: string, from: string, to: string) => {
+          const entry = files.get(from);
+          files.delete(from);
+          if (entry) files.set(to, { ...entry, path: to });
+          return { path: to, referrers: [] };
+        },
+        referrers: async () => [],
         ...(templateSaves ? { templateSaves: true as const } : {}),
       }),
     },
@@ -154,6 +168,7 @@ beforeEach(() => {
   getCalls = 0;
   getError = null;
   stalledCall = null;
+  slowRead = null;
   create.mockReset();
   update.mockReset();
   create.mockImplementation(async (_collection, path, value) => {
@@ -518,6 +533,122 @@ describe('a dismissed create never wipes a later opening at the same path', () =
       expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Hello!');
       expect(readDraft(toFormId('content/posts/copy.mdx'))?.new).toBe(true);
     });
+  });
+});
+
+describe('a name freed by a delete or a rename, after its document was opened', () => {
+  type User = ReturnType<typeof userEvent.setup>;
+  const PATH = 'content/posts/hello.mdx';
+  const table = '#/collections/post?max';
+  const route = `#/collections/post/${encodeURIComponent(PATH)}`;
+
+  const pick = async (user: User, row: string, item: string) => {
+    await user.click(
+      await screen.findByRole('button', { name: `Actions for ${row}` })
+    );
+    await user.click(await screen.findByRole('menuitem', { name: item }));
+    return screen.findByRole(item === 'Delete' ? 'alertdialog' : 'dialog');
+  };
+  const fill = async (
+    user: User,
+    dialog: HTMLElement,
+    box: string,
+    confirm: string
+  ) => {
+    const input = within(dialog).getByRole('textbox', { name: box });
+    await user.clear(input);
+    await user.type(input, 'hello');
+    await user.click(within(dialog).getByRole('button', { name: confirm }));
+  };
+  const viewThenLeave = async () => {
+    files.set(PATH, { path: PATH, document: { title: 'Old' } });
+    files.set('content/posts/source.mdx', {
+      path: 'content/posts/source.mdx',
+      document: { title: 'Source' },
+    });
+    renderAdmin(route);
+    expect(await screen.findByLabelText(/^Title\b/)).toHaveValue('Old');
+    goTo(table);
+  };
+  const free = {
+    delete: async (user: User) => {
+      const dialog = await pick(user, 'hello.mdx', 'Delete');
+      await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    },
+    rename: async (user: User) => {
+      const dialog = await pick(user, 'hello.mdx', 'Rename');
+      const input = within(dialog).getByRole('textbox', { name: 'File name' });
+      await user.clear(input);
+      await user.type(input, 'moved');
+      await user.click(
+        within(dialog).getByRole('button', { name: 'Rename document' })
+      );
+    },
+  };
+  const take = {
+    'New document': async (user: User) => {
+      await fill(user, await startDialog(user), 'File name', 'Create document');
+      return 'Untitled';
+    },
+    Duplicate: async (user: User) => {
+      await fill(
+        user,
+        await pick(user, 'source.mdx', 'Duplicate'),
+        'File name for the copy',
+        'Duplicate document'
+      );
+      return 'Source';
+    },
+  };
+  const opensAndSaves = async (user: User, title: string) => {
+    await waitFor(() => expect(window.location.hash).toBe(route));
+    expect(await screen.findByLabelText(/^Title\b/)).toHaveValue(title);
+    expect(documentStatus()).toHaveTextContent('Unsaved');
+    expect(screen.queryByText('Document not found')).toBeNull();
+    expect(screen.queryByText('Resume your unsaved edits?')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith('post', PATH, { title })
+    );
+  };
+  const freed = async (user: User) => {
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: 'Actions for hello.mdx' })
+      ).toBeNull()
+    );
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  };
+
+  it.each([
+    ['New document', 'delete'],
+    ['New document', 'rename'],
+    ['Duplicate', 'delete'],
+    ['Duplicate', 'rename'],
+  ] as const)('opens %s after a %s', async (create_, change) => {
+    const user = userEvent.setup();
+    await viewThenLeave();
+    await free[change](user);
+    await freed(user);
+    await opensAndSaves(user, await take[create_](user));
+  });
+
+  it('keeps the old file out when a slow read of it is still running', async () => {
+    const user = userEvent.setup();
+    await viewThenLeave();
+    await free.delete(user);
+    await freed(user);
+    let release: (entry: DocumentEntry) => void = () => {};
+    slowRead = new Promise((resolve) => {
+      release = resolve;
+    });
+    goTo(route);
+    await waitFor(() => expect(slowRead).toBeNull());
+    goTo(table);
+    const title = await take['New document'](user);
+    await act(async () => release({ path: PATH, document: { title: 'Old' } }));
+    await opensAndSaves(user, title);
   });
 });
 

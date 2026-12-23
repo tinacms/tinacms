@@ -135,7 +135,7 @@ export const useDocumentRead = (
   return {
     entry: query.data ?? null,
     isLoading: query.isLoading,
-    /** True while cached data is read again, so it can name a file that is gone. */
+    /** True during any read, the first included. Cached data shown meanwhile can name a file that is gone. */
     isFetching: query.isFetching,
     error: query.error,
   };
