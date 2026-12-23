@@ -1,4 +1,3 @@
-import { required } from '../../plugins/fields';
 // The `tinacms init` command. It writes the files that a v4 project commits (the CLI
 // rule in packages/v4/README.md): the starter tina/config.ts with the plugin
 // registration, and one document to open. It does not wrap a process, and it does not
@@ -16,6 +15,7 @@ import {
   type CollectionSchema,
   defineConfig,
   localContentPlugin,
+  required,
   t,
 } from '@tinacms/tinacms';
 

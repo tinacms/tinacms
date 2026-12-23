@@ -80,9 +80,10 @@ The rule gives the commands that the bin can supply:
 
 | Command | What it writes | Allowed |
 |---|---|---|
-| `tinacms init` | `tina/config.ts`, the plugin registration, the admin route | Yes |
-| `tinacms codegen` | `tina/tina-lock.json` | Yes |
+| `tinacms init` | `tina/config.ts` (with the plugin registration) and a first document | Yes |
+| `tinacms codegen` | `tina/tina-lock.json`, plus `public/admin/index.html`, `tina/admin.tsx` and `tina/admin.css` when they do not exist | Yes |
 | `tinacms codegen --check` | nothing; it exits 1 when the committed lock is stale | Yes |
+| `tinacms search reindex` | nothing in the repository; it replaces the project's search index with every document of the searchable collections | Yes |
 | `tinacms dev` | — | No. Run the dev server of the framework. The Vite plugin and the adapter do the rest. |
 | `tinacms build` | — | No. The lock is committed, so there is nothing to build. |
 
