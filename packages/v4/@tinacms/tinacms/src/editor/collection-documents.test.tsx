@@ -703,6 +703,18 @@ describe('useCollectionActions', () => {
     }
   );
 
+  // The refetch can end the mark while the Discard confirmation is open.
+  it('discards the copies it offered before their new mark ended', () => {
+    const id = toFormId('content/posts/hello.mdx');
+    const mine = { values: { title: 'Mine' }, baseline: {}, new: true };
+    writeWaitingDrafts(id, [mine, { ...mine, values: { title: 'Other' } }]);
+    readFormStore().registerForm(id, toFormValues({ title: 'Theirs' }));
+    const offered = readFormStore().waiting[id] ?? [];
+    readFormStore().endNewMarks(id);
+    readFormStore().discardWaiting(id, offered);
+    expect(readWaitingDrafts(id)).toEqual([]);
+  });
+
   // The cached open holds the draft before the refetch confirms the file.
   it.each([
     ['clean', () => {}],

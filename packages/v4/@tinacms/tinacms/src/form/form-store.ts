@@ -388,8 +388,11 @@ const carriedEntries = (
   revealOnOpen: pickForms(state.revealOnOpen, carry),
 });
 
-const sameDraft = (a: StoredDraft, b: StoredDraft) =>
-  JSON.stringify(a) === JSON.stringify(b);
+// The `new` mark can end while a copy is on screen, so it does not tell copies apart.
+const sameDraft = (
+  { new: _first, ...a }: StoredDraft,
+  { new: _second, ...b }: StoredDraft
+) => JSON.stringify(a) === JSON.stringify(b);
 
 const withFailure = (
   failures: Partial<Record<FormId, number>>,
