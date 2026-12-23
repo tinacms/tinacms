@@ -177,6 +177,25 @@ export const setDraftAside = (
   return result;
 };
 
+/**
+ * Rewrites every stored copy of a form without its `new` mark, once a rename
+ * has shown that a file held the name. A refused write leaves that key as it was.
+ */
+export const unmarkStoredDrafts = (
+  formId: FormId,
+  userId: DraftUserScope,
+  branch: string | undefined
+) => {
+  const unmarked = ({ new: _created, ...copy }: StoredDraft): StoredDraft =>
+    copy;
+  const live = readDraft(formId, userId, branch);
+  if (live?.new) writeDraft(formId, unmarked(live), userId, branch);
+  const waiting = readWaitingDrafts(formId, userId, branch);
+  if (waiting.some((copy) => copy.new)) {
+    writeWaitingDrafts(formId, waiting.map(unmarked), userId, branch);
+  }
+};
+
 /** Removes the live copy and every waiting copy. Only a confirmed Discard calls this. */
 export const removeAllDrafts = (
   formId: FormId,

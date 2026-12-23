@@ -18,9 +18,14 @@ import {
   vi,
 } from 'vitest';
 import { asResolvedConfig } from '../config';
-import type { ContentProvider, DocumentEntry } from '../core/content/contract';
+import type {
+  ContentProvider,
+  DocumentEntry,
+  ListQuery,
+} from '../core/content/contract';
+import { queryDocuments } from '../core/content/list-query';
 import { definePlugin } from '../core/plugin';
-import { readDraft } from '../form/drafts';
+import { readDraft, writeDraft } from '../form/drafts';
 import { toFormId, useFormStore } from '../form/form-store';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import coreValidatorsPlugin from '../plugins/validators/core-validators.plugin';
@@ -39,18 +44,55 @@ let getError: Error | null = null;
 let stalledCall: { nth: number; until: Promise<void> } | null = null;
 let slowRead: Promise<DocumentEntry> | null = null;
 
+const emptyFolders = new Set<string>();
+
 const contentPlugin = definePlugin({
   name: 'test:content',
   provides: ['content'],
   client: async () => ({
     default: {
       slice: () => ({
-        list: async () =>
-          connectionOf(
-            [...files.values()].map(
-              ({ document: _document, ...summary }) => summary
-            )
-          ),
+        list: async (collection: string, query?: ListQuery) => {
+          const summaries = [...files.values()].map(
+            ({ document: _document, ...summary }) => summary
+          );
+          return collection === 'post'
+            ? queryDocuments({
+                summaries,
+                root: 'content/posts',
+                emptyFolders: [...emptyFolders],
+                query,
+              })
+            : connectionOf(summaries);
+        },
+        renameFolder: async (_collection: string, from: string, to: string) => {
+          const moved = [...files.keys()]
+            .filter((path) => path.startsWith(`content/posts/${from}/`))
+            .map((path) => ({
+              from: path,
+              to: path.replace(`/${from}/`, `/${to}/`),
+            }));
+          for (const pair of moved) {
+            const entry = files.get(pair.from);
+            files.delete(pair.from);
+            if (entry) files.set(pair.to, { ...entry, path: pair.to });
+          }
+          emptyFolders.delete(from);
+          emptyFolders.add(to);
+          return {
+            folder: { path: to, name: to, documentCount: moved.length },
+            moved,
+            referrers: [],
+          };
+        },
+        deleteFolder: async (_collection: string, folder: string) => {
+          const deleted = [...files.keys()].filter((path) =>
+            path.startsWith(`content/posts/${folder}/`)
+          );
+          for (const path of deleted) files.delete(path);
+          emptyFolders.delete(folder);
+          return { deleted };
+        },
         get: async (_collection: string, path: string) => {
           const slow = slowRead;
           slowRead = null;
@@ -162,6 +204,7 @@ const documentStatus = (): HTMLElement => {
 
 beforeEach(() => {
   files.clear();
+  emptyFolders.clear();
   templateSaves = true;
   getGate = null;
   getsDone = 0;
@@ -649,6 +692,45 @@ describe('a name freed by a delete or a rename, after its document was opened', 
     const title = await take['New document'](user);
     await act(async () => release({ path: PATH, document: { title: 'Old' } }));
     await opensAndSaves(user, title);
+  });
+
+  // The stored draft stands for one typed before a reload: no form holds it.
+  it('opens an unsaved document that a folder rename moves onto a deleted, viewed name', async () => {
+    const user = userEvent.setup();
+    const old = 'content/posts/b/x.mdx';
+    const to = `#/collections/post/${encodeURIComponent(old)}`;
+    emptyFolders.add('a');
+    files.set(old, { path: old, document: { title: 'Old' } });
+    writeDraft(toFormId('content/posts/a/x.mdx'), {
+      values: { title: 'Typed' },
+      baseline: {},
+      new: true,
+    });
+    renderAdmin(to);
+    expect(await screen.findByLabelText(/^Title\b/)).toHaveValue('Old');
+    goTo(table);
+
+    const removal = await pick(user, 'b', 'Delete');
+    await user.click(within(removal).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    const renaming = await pick(user, 'a', 'Rename');
+    const box = within(renaming).getByRole('textbox', { name: 'Folder name' });
+    await user.clear(box);
+    await user.type(box, 'b');
+    await user.click(
+      within(renaming).getByRole('button', { name: 'Rename folder' })
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await user.click(await screen.findByRole('button', { name: 'b/' }));
+    await user.click(await screen.findByRole('button', { name: 'x.mdx' }));
+
+    expect(await screen.findByLabelText(/^Title\b/)).toHaveValue('Typed');
+    expect(documentStatus()).toHaveTextContent('Unsaved');
+    expect(screen.queryByText('Document not found')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith('post', old, { title: 'Typed' })
+    );
   });
 });
 

@@ -26,6 +26,7 @@ import type { CollectionSchema, FieldSchema } from '../core/schema/types';
 import {
   readDraft,
   readWaitingDrafts,
+  unmarkStoredDrafts,
   writeDraft,
   writeWaitingDrafts,
 } from '../form/drafts';
@@ -194,10 +195,12 @@ const refuseWrites = (match: (key: string) => boolean) => {
       real(key, value);
     });
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-  onTestFinished(() => {
+  const restore = () => {
     spy.mockRestore();
     warn.mockRestore();
-  });
+  };
+  onTestFinished(restore);
+  return restore;
 };
 
 let stopSyncingDrafts: () => void;
@@ -659,19 +662,26 @@ describe('useCollectionActions', () => {
     const from = 'content/posts/hello.mdx';
     const to = 'content/posts/other.mdx';
     keepEditsTo(from, 'Edited');
-    refuseWrites((key) => key.includes(to));
+    const restore = refuseWrites((key) => key.includes(to));
     const { result } = renderHook(() => useCollectionActions('post'), {
       wrapper,
     });
     await act(() => result.current.renameDocument(from, to));
-    vi.restoreAllMocks();
+    restore();
     await act(() => result.current.renameDocument(to, from));
     expect(draftOf(from)).toMatchObject({ values: { title: 'Edited' } });
   });
 
+  const copiesOf = (path: string) => [
+    ...(draftOf(path) ? [draftOf(path)] : []),
+    ...readWaitingDrafts(toFormId(path), undefined),
+  ];
+  const MINE = { values: { title: 'Mine' }, baseline: {} };
+  const MARKED = { ...MINE, new: true as const };
+
   // A new-document draft set aside because a file now holds its name is not new.
   it.each([
-    ['moves aside', () => {}],
+    ['moves aside', () => () => {}],
     [
       'cannot move aside',
       (from: string) => refuseWrites((key) => key.includes(`${from}#waiting`)),
@@ -683,43 +693,117 @@ describe('useCollectionActions', () => {
       const from = 'content/posts/hello.mdx';
       const to = 'content/posts/other.mdx';
       const id = toFormId(from);
-      writeDraft(id, { values: { title: 'Mine' }, baseline: {}, new: true });
-      refuse(from);
+      writeDraft(id, MARKED);
+      const lift = refuse(from);
       readFormStore().registerForm(id, toFormValues({ title: 'Theirs' }));
-      readFormStore().endNewMarks(id);
-      vi.restoreAllMocks();
-      refuseWrites((key) => key.includes(to));
+      lift();
+      const restore = refuseWrites((key) => key.includes(to));
       const { result } = renderHook(() => useCollectionActions('post'), {
         wrapper,
       });
       await act(() => result.current.renameDocument(from, to));
-      vi.restoreAllMocks();
+      expect(copiesOf(from)).toEqual([MINE]);
+      restore();
       await act(() => result.current.renameDocument(to, from));
-      const copies = [
-        draftOf(from),
-        ...readWaitingDrafts(id, undefined),
-      ].filter((copy) => copy !== undefined);
-      expect(copies).toEqual([{ values: { title: 'Mine' }, baseline: {} }]);
+      expect(copiesOf(from)).toEqual([MINE]);
     }
   );
 
-  // The refetch can end the mark while the Discard confirmation is open.
+  it.each([
+    ['live', () => writeDraft(toFormId('content/posts/hello.mdx'), MARKED)],
+    [
+      'waiting',
+      () => writeWaitingDrafts(toFormId('content/posts/hello.mdx'), [MARKED]),
+    ],
+  ])(
+    'renames back a document that was never opened, with a %s marked copy',
+    async (_name, store) => {
+      const { wrapper } = setup(provider());
+      const from = 'content/posts/hello.mdx';
+      const to = 'content/posts/other.mdx';
+      store();
+      const restore = refuseWrites((key) => key.includes(to));
+      const { result } = renderHook(() => useCollectionActions('post'), {
+        wrapper,
+      });
+      await act(() => result.current.renameDocument(from, to));
+      expect(copiesOf(from)).toEqual([MINE]);
+      restore();
+      await act(() => result.current.renameDocument(to, from));
+      expect(copiesOf(from)).toEqual([MINE]);
+    }
+  );
+
+  it('leaves the new marks when the provider refuses the rename', async () => {
+    const content = provider({
+      rename: vi.fn(async () => {
+        throw new ContentError('not-found');
+      }),
+    });
+    const { wrapper } = setup(content);
+    const from = 'content/posts/hello.mdx';
+    writeDraft(toFormId(from), MARKED);
+    writeWaitingDrafts(toFormId(from), [MARKED]);
+    const { result } = renderHook(() => useCollectionActions('post'), {
+      wrapper,
+    });
+    await expect(
+      act(() => result.current.renameDocument(from, 'content/posts/other.mdx'))
+    ).rejects.toMatchObject({ code: 'not-found' });
+    expect(copiesOf(from)).toEqual([MARKED, MARKED]);
+  });
+
+  it('keeps the values and mark when the shorter write is refused too, and refuses the rename back', async () => {
+    const { wrapper } = setup(provider());
+    const from = 'content/posts/hello.mdx';
+    const to = 'content/posts/other.mdx';
+    writeDraft(toFormId(from), MARKED);
+    const restore = refuseWrites(() => true);
+    const { result } = renderHook(() => useCollectionActions('post'), {
+      wrapper,
+    });
+    await act(() => result.current.renameDocument(from, to));
+    restore();
+    expect(copiesOf(from)).toEqual([MARKED]);
+    await expect(
+      act(() => result.current.renameDocument(to, from))
+    ).rejects.toMatchObject({ code: 'name-taken' });
+  });
+
+  it('ends the mark of a moved document in a folder rename, and keeps that of a new document', async () => {
+    const { wrapper } = setup(provider());
+    const saved = 'content/posts/a/hello.mdx';
+    const fresh = 'content/posts/a/fresh.mdx';
+    writeDraft(toFormId(saved), MARKED);
+    writeDraft(toFormId(fresh), MARKED);
+    const restore = refuseWrites((key) => key.includes('content/posts/b/'));
+    const { result } = renderHook(() => useCollectionActions('post'), {
+      wrapper,
+    });
+    await act(() => result.current.renameFolder('a', 'b'));
+    restore();
+    expect(copiesOf(saved)).toEqual([MINE]);
+    expect(copiesOf(fresh)).toEqual([MARKED]);
+    await expect(
+      act(() => result.current.renameFolder('b', 'a'))
+    ).rejects.toMatchObject({ code: 'name-taken' });
+    act(() => readFormStore().discardStoredDraft(toFormId(fresh)));
+    await act(() => result.current.renameFolder('b', 'a'));
+    expect(copiesOf(saved)).toEqual([MINE]);
+  });
+
+  // A rename, here or in another tab, can end the mark while the Discard confirmation is open.
   it('discards the copies it offered before their new mark ended', () => {
     const id = toFormId('content/posts/hello.mdx');
-    const mine = {
-      values: { title: 'Mine' },
-      baseline: {},
-      new: true as const,
-    };
-    writeWaitingDrafts(id, [mine, { ...mine, values: { title: 'Other' } }]);
+    writeWaitingDrafts(id, [MARKED, { ...MARKED, values: { title: 'Other' } }]);
     readFormStore().registerForm(id, toFormValues({ title: 'Theirs' }));
     const offered = readFormStore().waiting[id] ?? [];
-    readFormStore().endNewMarks(id);
+    unmarkStoredDrafts(id, undefined, undefined);
     readFormStore().discardWaiting(id, offered);
     expect(readWaitingDrafts(id)).toEqual([]);
   });
 
-  // The cached open holds the draft before the refetch confirms the file.
+  // The open holds the draft; only the rename ends its mark.
   it.each([
     ['clean', () => {}],
     [
@@ -729,35 +813,103 @@ describe('useCollectionActions', () => {
     ],
   ])(
     'renames a saved document back after its draft marked new was held (%s form)',
-    async (_name, edit) => {
+    async (form, edit) => {
       const { wrapper } = setup(provider());
       const from = 'content/posts/hello.mdx';
       const to = 'content/posts/other.mdx';
       const id = toFormId(from);
-      writeDraft(id, { values: { title: 'Mine' }, baseline: {}, new: true });
-      refuseWrites((key) => key.includes(`${from}#waiting`));
+      writeDraft(id, MARKED);
+      const lift = refuseWrites((key) => key.includes(`${from}#waiting`));
       readFormStore().registerForm(id, toFormValues({ title: 'Theirs' }));
-      vi.restoreAllMocks();
+      lift();
       edit(id);
-      readFormStore().endNewMarks(id);
-      expect(draftOf(from)).toEqual({
-        values: { title: 'Mine' },
-        baseline: {},
-      });
-      refuseWrites((key) => key.includes(to));
+      const restore = refuseWrites((key) => key.includes(to));
       const { result } = renderHook(() => useCollectionActions('post'), {
         wrapper,
       });
       await act(() => result.current.renameDocument(from, to));
-      vi.restoreAllMocks();
+      restore();
       await act(() => result.current.renameDocument(to, from));
-      expect(draftOf(from)).toMatchObject({ values: { title: 'Mine' } });
+      expect(copiesOf(from)).toContainEqual(expect.objectContaining(MINE));
+      expect(copiesOf(from).filter((copy) => copy?.new)).toEqual([]);
       expect(
         readFormStore().forms[id]?.values[toFieldAddress('title')],
         'the form holds what was typed'
-      ).toBe(_name === 'edited' ? 'Typed' : 'Theirs');
+      ).toBe(form === 'edited' ? 'Typed' : 'Theirs');
     }
   );
+
+  const cachedKey = (path: string) => contentKeys.document('post', path);
+
+  it('drops the cached old file under the new path of an unsaved document when its folder is renamed', async () => {
+    const { wrapper, queryClient } = setup(
+      provider({
+        renameFolder: vi.fn(async (_c, _from, to) => ({
+          folder: { path: to, name: to, documentCount: 0 },
+          moved: [],
+          referrers: [],
+        })),
+      })
+    );
+    const from = 'content/posts/a/x.mdx';
+    const to = 'content/posts/c/x.mdx';
+    queryClient.setQueryData(cachedKey(to), ORIGINAL);
+    writeDraft(toFormId(from), MARKED);
+    const { result } = renderHook(() => useCollectionActions('post'), {
+      wrapper,
+    });
+    await act(() => result.current.renameFolder('a', 'c'));
+    expect(queryClient.getQueryData(cachedKey(to))).toBeNull();
+    expect(draftOf(to)).toEqual(MARKED);
+  });
+
+  it('keeps an unsaved document at its old path when the new one cannot be stored', async () => {
+    const { wrapper, queryClient } = setup(
+      provider({
+        renameFolder: vi.fn(async (_c, _from, to) => ({
+          folder: { path: to, name: to, documentCount: 0 },
+          moved: [],
+          referrers: [],
+        })),
+      })
+    );
+    const from = 'content/posts/a/x.mdx';
+    const to = 'content/posts/b/x.mdx';
+    queryClient.setQueryData(cachedKey(to), ORIGINAL);
+    writeDraft(toFormId(from), MARKED);
+    refuseWrites((key) => key.includes(to));
+    const { result } = renderHook(() => useCollectionActions('post'), {
+      wrapper,
+    });
+    await act(() => result.current.renameFolder('a', 'b'));
+    expect(draftOf(from)).toEqual(MARKED);
+    expect(draftOf(to)).toBeUndefined();
+  });
+
+  it('moves a form marked new once when its folder rename moves a file at its path', async () => {
+    const { wrapper, queryClient } = setup(provider());
+    const from = 'content/posts/a/hello.mdx';
+    const to = 'content/posts/b/hello.mdx';
+    const moved = { path: to, document: { title: 'Theirs' } };
+    queryClient.setQueryData(cachedKey(to), moved);
+    act(() => {
+      readFormStore().storeNewDocumentDraft(
+        toFormId(from),
+        toFormValues({ title: 'Mine' })
+      );
+      readFormStore().seedNewDocument(
+        toFormId(from),
+        toFormValues({ title: 'Mine' })
+      );
+    });
+    refuseWrites((key) => key.includes(to));
+    const { result } = renderHook(() => useCollectionActions('post'), {
+      wrapper,
+    });
+    await act(() => result.current.renameFolder('a', 'b'));
+    expect(queryClient.getQueryData(cachedKey(to))).toEqual(moved);
+    expect(readFormStore().failures[toFormId(to)]).toBe(1);
+  });
 
   it.each([
     ['an edited form in memory', (to: string) => keepEditsTo(to, 'Typed')],

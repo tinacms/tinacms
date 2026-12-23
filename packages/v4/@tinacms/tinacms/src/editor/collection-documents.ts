@@ -32,6 +32,7 @@ import {
   listStoredDraftIds,
   readDraft,
   readWaitingDrafts,
+  unmarkStoredDrafts,
 } from '../form/drafts';
 import {
   type FormId,
@@ -369,6 +370,16 @@ const draftIdsUnder = (directory: string): FormId[] => {
   );
 };
 
+// A rename the provider reports as done shows that a file held each old path, so
+// a copy stored there as a new document is not one. Left marked, it would block
+// the rename back after a failed move.
+const unmarkMovedDrafts = (paths: readonly string[]) => {
+  const { userId, branch } = readFormStore();
+  for (const path of paths) {
+    unmarkStoredDrafts(toFormId(path), userId, branch);
+  }
+};
+
 const newDraftIdsUnder = (directory: string): FormId[] => {
   const { userId, branch, forms } = readFormStore();
   const open = openFormIds(forms).filter((id) => {
@@ -428,6 +439,7 @@ export const useCollectionActions = (collection: string): CollectionActions => {
           from,
           to
         );
+        unmarkMovedDrafts([from]);
         readFormStore().moveForm(toFormId(from), toFormId(to));
         invalidate(
           [from, to, ...result.referrers],
@@ -494,11 +506,18 @@ export const useCollectionActions = (collection: string): CollectionActions => {
           from,
           to
         );
+        const movedFiles = new Set(result.moved.map((pair) => pair.from));
+        unmarkMovedDrafts([...movedFiles]);
         const store = readFormStore();
-        const copies = newDraftIdsUnder(fromDirectory).map((path) => ({
-          from: path,
-          to: `${toDirectory}${path.slice(fromDirectory.length)}`,
-        }));
+        // An open form can still be marked new at a path where a file moved.
+        const copies = newDraftIdsUnder(fromDirectory)
+          .filter((path) => !movedFiles.has(path))
+          .map((path) => ({
+            from: path,
+            to: `${toDirectory}${path.slice(fromDirectory.length)}`,
+          }));
+        // No file moved to these paths, and the folder did not exist before.
+        for (const copy of copies) forgetFile(copy.to);
         const pairs = [...result.moved, ...copies];
         for (const pair of pairs) {
           store.moveForm(toFormId(pair.from), toFormId(pair.to));

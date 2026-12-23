@@ -17,6 +17,10 @@ import { TinaProvider } from '../editor/index';
 import { readDraft, readWaitingDrafts, writeDraft } from '../form/drafts';
 import { toFormId, useFormStatus } from '../form/form-store';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
+import {
+  type CollectionActions,
+  useCollectionActions,
+} from '../editor/collection-documents';
 import { DocumentForm } from './document-form';
 import { DocumentScope } from './document-scope';
 import { connectionOf } from '../test/connection';
@@ -53,14 +57,21 @@ const contentPlugin = (provider: ContentProvider) =>
           list: provider.list,
           get: provider.get,
           update: provider.update,
+          rename: provider.rename,
         }),
       },
     }),
   });
 
-const configReading = (read: ContentProvider['get']) =>
+const configReading = (
+  read: ContentProvider['get'],
+  rename?: ContentProvider['rename']
+) =>
   asResolvedConfig({
-    plugins: [contentPlugin(providerReading(read)), stringFieldPlugin],
+    plugins: [
+      contentPlugin({ ...providerReading(read), rename }),
+      stringFieldPlugin,
+    ],
     schema: { collections: [collection] },
   });
 
@@ -261,57 +272,43 @@ describe('DocumentScope on a collection with a server hook', () => {
 });
 
 describe('DocumentScope on a cached document with a draft marked new', () => {
-  afterEach(() => {
-    vi.restoreAllMocks();
-    localStorage.clear();
-  });
+  afterEach(() => localStorage.clear());
 
-  it('ends the mark of a stored copy when a file holds the path', async () => {
-    const id = toFormId(path);
-    writeDraft(id, { values: { title: 'Mine' }, baseline: {}, new: true });
-    render(host(makeQueryClient()));
-    await screen.findByLabelText(/^Title\b/);
-
-    await waitFor(() =>
-      expect(readWaitingDrafts(id)).toEqual([
-        { values: { title: 'Mine' }, baseline: {} },
-      ])
-    );
-    expect(readDraft(id)).toBeUndefined();
-  });
-
-  it('ends the mark of a held draft once a read confirms the file', async () => {
+  it('keeps the new mark of a draft when the cached document is fresh but its file is gone', async () => {
     const id = toFormId(path);
     const queryClient = makeQueryClient();
     queryClient.setQueryData(
       contentKeys.document(collection.name, path),
       ON_LOAD
     );
-    await queryClient.invalidateQueries();
     writeDraft(id, { values: { title: 'Mine' }, baseline: {}, new: true });
-    const real = localStorage.setItem.bind(localStorage);
-    vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
-      if (key.endsWith('#waiting')) throw new Error('quota');
-      real(key, value);
-    });
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    let answer = (_entry: DocumentEntry) => {};
-    const read = new Promise<DocumentEntry>((resolve) => {
-      answer = resolve;
-    });
+    const read = vi.fn(async () => null);
+    const rename = vi.fn(async () => ({ entry: { path }, referrers: [] }));
+    let actions: CollectionActions | undefined;
+    function Actions() {
+      actions = useCollectionActions(collection.name);
+      return null;
+    }
     render(
-      host(
-        queryClient,
-        configReading(() => read)
-      )
+      <TinaProvider
+        config={configReading(read, rename)}
+        queryClient={queryClient}
+      >
+        <DocumentScope collection={collection} path={path}>
+          <DocumentForm />
+        </DocumentScope>
+        <Actions />
+      </TinaProvider>
     );
     await screen.findByLabelText(/^Title\b/);
-    expect(readDraft(id)?.new).toBe(true);
 
-    await act(async () => answer(ON_LOAD));
-
-    await waitFor(() => expect(readDraft(id)?.new).toBeUndefined());
-    expect(readDraft(id)?.values).toEqual({ title: 'Mine' });
+    expect(read).not.toHaveBeenCalled();
+    const copies = [readDraft(id), ...readWaitingDrafts(id)].filter(Boolean);
+    expect(copies.map((copy) => copy?.new)).toEqual([true]);
+    await expect(
+      actions?.renameDocument('content/posts/other.mdx', path)
+    ).rejects.toMatchObject({ code: 'name-taken' });
+    expect(rename).not.toHaveBeenCalled();
   });
 });
 

@@ -29,6 +29,7 @@ import {
   type DocumentSummary,
 } from '../../core/content/contract';
 import { queryDocuments } from '../../core/content/list-query';
+import { writeDraft } from '../../form/drafts';
 import { nameOf } from '../../core/content/names';
 import type { TinaStoreState } from '../../core/plugin';
 import type { CollectionSchema } from '../../core/schema/types';
@@ -714,6 +715,28 @@ describe('CollectionTable', () => {
 });
 
 describe('row actions', () => {
+  it('keeps the row and menu of a listed file whose stored copy is marked new', async () => {
+    const user = userEvent.setup();
+    writeDraft(toFormId(`${ROOT}/beta.md`), {
+      values: { title: 'Mine' },
+      baseline: {},
+      new: true,
+    });
+    renderTable();
+    const row = (await rowNamed('Beta')).closest('tr') as HTMLElement;
+    expect(within(row).getByText('Unsaved')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'beta.md' })).toBeNull();
+    await openMenu(user, 'Beta');
+    expect(
+      await screen.findByRole('menuitem', { name: 'Rename' })
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('menuitem', { name: 'Delete' }));
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent(
+      'Your unsaved edits to it go too.'
+    );
+    localStorage.clear();
+  });
+
   it('renames with the extension fixed and keeps the dialog open on a refusal', async () => {
     const user = userEvent.setup();
     renderTable();

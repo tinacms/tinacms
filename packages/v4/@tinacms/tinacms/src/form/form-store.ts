@@ -155,7 +155,7 @@ export interface FormStore {
   swapFailures: Partial<Record<FormId, number>>;
   /** Marks a rename that could not move or set aside its stored copies. A mark never repeats, so each one warns again. */
   moveFailures: Partial<Record<FormId, number>>;
-  /** Forms whose Resume prompt is hidden after a failed Resume. Leaving the document keeps it down until reload (ADR-026 §2). A rename lifts it when a copy waits that the form did not offer before. */
+  /** Forms whose Resume prompt is hidden after a failed Resume. Leaving the document keeps it down until reload (ADR-026 §2). A rename lifts it when more copies wait at the new path than before, or when one of them is new to the form. */
   hidden: Partial<Record<FormId, true>>;
   /** Forms the editor left while copies waited. Their Resume prompt stays down until reload or until a new copy joins the waiting list (ADR-026 §2). */
   promptDown: Partial<Record<FormId, true>>;
@@ -218,7 +218,6 @@ export interface FormStore {
     equal?: FieldEquality
   ) => void;
   /** A file holds this form's path, so no stored copy of it is a new document. */
-  endNewMarks: (formId: FormId) => void;
   setFieldValue: (
     formId: FormId,
     address: FieldAddress,
@@ -432,25 +431,6 @@ export const formEntries = <T>(
 const storeFailed = (...results: StoreResult[]) =>
   results.some((result) => result === 'failed');
 
-// Rewrites every stored copy of a form without its `new` mark. A held copy stays in
-// the live slot, where the shorter text still fits full storage.
-const unmarkStoredDrafts = (
-  formId: FormId,
-  userId: DraftUserScope,
-  branch: string | undefined
-): boolean => {
-  const unmarked = ({ new: _created, ...copy }: StoredDraft): StoredDraft =>
-    copy;
-  const live = readDraft(formId, userId, branch);
-  if (live?.new) writeDraft(formId, unmarked(live), userId, branch);
-  const waiting = readWaitingDrafts(formId, userId, branch);
-  const marked = waiting.some((copy) => copy.new);
-  if (marked) {
-    writeWaitingDrafts(formId, waiting.map(unmarked), userId, branch);
-  }
-  return marked || live?.new === true;
-};
-
 // Moves a draft found on open out of the live slot, so new edits cannot overwrite
 // it. A copy equal to the file holds nothing unsaved and goes. A copy that cannot
 // be written aside stays where it is and the form holds its edits in memory.
@@ -563,7 +543,6 @@ const DEVTOOLS_ACTION = {
   setAsideForConflict: 'form/setAsideForConflict',
   restoreSavePhase: 'form/restoreSavePhase',
   register: 'form/register',
-  endNewMarks: 'form/endNewMarks',
   setFieldValue: 'form/setFieldValue',
   setFieldErrors: 'form/setFieldErrors',
   setActive: 'form/setActive',
@@ -1016,20 +995,6 @@ export const useFormStore = create<FormStore>()(
               },
             };
           }, DEVTOOLS_ACTION.register),
-
-        endNewMarks: (formId) =>
-          apply((state) => {
-            const { userId, branch } = state;
-            if (!unmarkStoredDrafts(formId, userId, branch)) return state;
-            const held = state.held[formId] === true;
-            return {
-              waiting: {
-                ...state.waiting,
-                [formId]: waitingOf(formId, userId, branch, held),
-              },
-              draftsVersion: state.draftsVersion + 1,
-            };
-          }, DEVTOOLS_ACTION.endNewMarks),
 
         setFieldValue: (formId, address, value) =>
           apply((state) => {

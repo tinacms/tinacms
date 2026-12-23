@@ -120,10 +120,10 @@ export interface DocumentRead {
   error: Error | null;
 }
 
-export const useDocumentRead = (
+export const useDocument = (
   collection: string | undefined,
   path: string | undefined
-) => {
+): DocumentRead => {
   const content = useContentSlice();
   const branch = useCurrentBranch();
   const query = useQuery({
@@ -135,16 +135,9 @@ export const useDocumentRead = (
   return {
     entry: query.data ?? null,
     isLoading: query.isLoading,
-    /** True during any read, the first included. Cached data shown meanwhile can name a file that is gone. */
-    isFetching: query.isFetching,
     error: query.error,
   };
 };
-
-export const useDocument: (
-  collection: string | undefined,
-  path: string | undefined
-) => DocumentRead = useDocumentRead;
 
 const upsertByPath = (
   summaries: DocumentSummary[],
