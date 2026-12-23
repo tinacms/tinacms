@@ -680,6 +680,8 @@ describe.each(['md', 'mdx'] as const)(
       '{!!str "a}": "x',
       '{"a}"\n: null}',
       '{"a}" # } c\n: null}',
+      '{"label}: null}',
+      "{'label}: null}",
     ])('refuses %j, a key read before YAML stops', (block) => {
       expectRefused(block);
     });
@@ -693,7 +695,7 @@ describe.each(['md', 'mdx'] as const)(
       '{props.title}:',
       '{props.title}: a: b',
       '{https://x} a: b',
-      '{"label}: null}',
+      '{"hello"} Note: hi',
     ])('reads %j, which has no key with a colon, as body', (block) => {
       const raw = `---\n${block}\n---\nRest\n`;
       expect(read(raw)).toEqual({ body: raw });

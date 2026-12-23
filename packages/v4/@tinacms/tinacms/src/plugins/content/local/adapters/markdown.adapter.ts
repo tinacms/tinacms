@@ -97,7 +97,7 @@ const YAML_NAMES = new Set(['', 'yaml', 'yml']);
 const DATA_NAMES = new Set(['json', 'cson', 'toml']);
 const CONFLICT_MARKER = /^(<<<<<<<|>>>>>>>)(\s|$)/m;
 const FIELD_LINE =
-  /^\s*(\{[^}]*|"[^"]*"|'[^']*'|[^\s{*\x60[<>|+~:-][^:\n]*):(?!\/\/)/;
+  /^\s*(\{\s*(?:"[^"]*|'[^']*)|\{[^}]*|"[^"]*"|'[^']*'|[^\s{*\x60[<>|+~:-][^:\n]*):(?!\/\/)/;
 // YAML allows blanks and comments between a key and its colon.
 const COLON_NEXT = /^(?:\s|#[^\r\n]*[\r\n])*:/;
 const LEADING_BOMS = /^\uFEFF+/;
