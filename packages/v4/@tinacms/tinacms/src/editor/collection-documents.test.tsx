@@ -681,6 +681,14 @@ describe('useCollectionActions', () => {
         });
       },
     ],
+    [
+      'a waiting new-document draft',
+      (to: string) => {
+        writeWaitingDrafts(toFormId(to), [
+          { values: { title: 'New' }, baseline: {}, new: true },
+        ]);
+      },
+    ],
   ])('refuses a rename onto a name that holds %s', async (_name, hold) => {
     const content = provider();
     const { wrapper } = setup(content);
@@ -691,6 +699,7 @@ describe('useCollectionActions', () => {
     const held = () => ({
       from: draftOf(from),
       to: draftOf(to),
+      waiting: readWaitingDrafts(toFormId(to), undefined),
       form: readFormStore().forms[toFormId(to)],
     });
     const before = held();

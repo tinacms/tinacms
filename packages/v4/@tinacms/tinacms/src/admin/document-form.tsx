@@ -1101,7 +1101,7 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
 
 // Edits that cannot be written to storage are not kept. The warning stays until
 // dismissed and shows once per document in a session, and again after each
-// failed rename. A rename away from a path forgets it.
+// failed rename. `useGoneFormToasts` forgets it when the path no longer needs it.
 function StorageWarning({ scope }: { scope: FormScope }) {
   const failures = useFormStore((state) => state.failures[scope.formId]);
   const swapFailures = useFormStore(

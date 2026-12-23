@@ -620,17 +620,17 @@ const holdsAnyDraft = (path: string): boolean => {
 };
 
 /**
- * Refuses a name a rename would destroy work at: an edited form in memory, which the
- * rename replaces, or a new document's draft. Stored edits of a saved document may be
- * renamed onto, because the move keeps both copies. That is how edits a failed rename
- * left behind are got back.
+ * Refuses a rename that would replace an edited form or take a new document's draft.
+ * It allows a saved document's stored edits, because the move keeps both copies.
+ * The editor uses this to get back edits that a failed rename left behind.
  */
 const assertRenameTarget = (path: string): void => {
   const { userId, branch, forms } = readFormStore();
   const id = toFormId(path);
   if (
     forms[id]?.status === 'edited' ||
-    readDraft(id, userId, branch)?.new === true
+    readDraft(id, userId, branch)?.new ||
+    readWaitingDrafts(id, userId, branch).some((copy) => copy.new)
   ) {
     throw new ContentError('name-taken');
   }

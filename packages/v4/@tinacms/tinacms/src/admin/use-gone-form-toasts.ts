@@ -27,7 +27,7 @@ export function useGoneFormToasts() {
             if (!prev.failures[path]) warnedStorage.delete(path);
             continue;
           }
-          // A count can clear later, when a copy is stored or moved there.
+          // Storing or moving a copy to the path can clear its count later.
           if (!left && !prev.failures[path]) continue;
           toast.dismiss(storageWarningId(path));
           warnedStorage.delete(path);

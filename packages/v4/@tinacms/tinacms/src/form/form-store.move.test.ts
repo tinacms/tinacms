@@ -347,6 +347,32 @@ describe('a lowered Resume prompt across a rename', () => {
     move(a, b);
     expect(lowered(b)).toBeUndefined();
   });
+
+  it('drops an entry left on the new path', () => {
+    writeWaitingDrafts(a, [copy('older')]);
+    store.setState({ promptDown: { [b]: true } });
+    move(a, b);
+    expect(lowered(b)).toBeUndefined();
+  });
+
+  it('is dropped when the stored drafts are discarded', () => {
+    store.setState({ promptDown: { [a]: true } });
+    store.getState().discardStoredDraft(a);
+    expect(lowered(a)).toBeUndefined();
+  });
+
+  it('stays down when a held copy is released', () => {
+    writeDraft(a, copy('held'));
+    const restore = fail('setItem', under(a));
+    open(a);
+    restore();
+    expect(store.getState().held[a]).toBe(true);
+    store.getState().lowerPrompt(a);
+    move(a, b);
+    expect(store.getState().held[b]).toBeUndefined();
+    expect(titles(store.getState().waiting[b])).toEqual(['held']);
+    expect(lowered(b)).toBe(true);
+  });
 });
 
 describe('storing a copy at a path that failed a rename', () => {
