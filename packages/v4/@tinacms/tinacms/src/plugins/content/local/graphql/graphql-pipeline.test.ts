@@ -866,6 +866,7 @@ describe('a body that starts with --- through the v3 pipeline', () => {
         `dates.${format}`,
         under('_template: a\n2026-02-30: a\n2026-03-02: b')
       );
+      await write(`cycle.${format}`, under('_template: a\nx: &a [*a]'));
       const layer = templated(format);
       const check = async (suffix: string) => {
         const pages = await templatedPages(layer);
@@ -887,7 +888,7 @@ describe('a body that starts with --- through the v3 pipeline', () => {
       }
       await check('-moved');
       for (const [message] of warn.mock.calls) {
-        expect(message).toMatch(/dates\..*does not parse/);
+        expect(message).toMatch(/(dates|cycle)\..*does not parse/);
       }
       expect(warn).toHaveBeenCalled();
     }

@@ -224,6 +224,8 @@ const hasKnownTemplate = async (
     parsed = collection.usesBuiltIn
       ? readForIndex(raw).data
       : collection.adapter.parse(raw);
+    // v3 indexes the data as JSON, which a self-referencing anchor cannot be.
+    JSON.stringify(parsed);
   } catch (cause) {
     console.warn(
       `Skipping "${filepath}" from GraphQL index: it does not parse.`,
