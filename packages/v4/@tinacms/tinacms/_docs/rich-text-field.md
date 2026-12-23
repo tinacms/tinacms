@@ -154,9 +154,9 @@ A body can start with `---`, the same line that opens frontmatter. If the file
 has no frontmatter fields, the adapter writes an empty block (`---` and `---`)
 before such a body. At read, a leading block is frontmatter if it is empty or
 holds fields. A block that holds prose, a list or a heading is part of the body.
-A flow mapping with values, such as `{title: Draft}`, holds fields. A block in
-braces with no values, such as the MDX expression `{props.title}`, is part of
-the body.
+A flow mapping with values, such as `{title: Draft}`, holds fields, and so does
+an empty `{}`. A block in braces whose keys have no values, such as the MDX
+expression `{props.title}`, is part of the body.
 
 The adapter refuses some files, and does not read them as body:
 
