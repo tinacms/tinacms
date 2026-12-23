@@ -167,9 +167,10 @@ above fields. A save removes other comments in the frontmatter. A heading
 counts as a disabled field if the text after `#` reads as a field, such as
 `# Chapter 1: Start`. `# Chapter 1:Start` and `# **Note**: hi` do not count. The
 editor does not show a disabled field, and a save keeps it. The adapter reads
-the comment lines at the top together, without the `#` signs. If one starts with
-`##`, or together they are neither fields nor broken YAML that looks like
-fields, a save removes them, or the block reads as body if it holds no fields.
+the comment lines at the top together, without the `#` signs. If one has a
+second `#`, such as `##` or `# #`, or together they are neither fields nor
+broken YAML that looks like fields, a save removes them, or the block reads as
+body if it holds no fields.
 
 The adapter refuses some files, and does not read them as body:
 
