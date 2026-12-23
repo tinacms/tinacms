@@ -1025,7 +1025,7 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
   const [confirming, setConfirming] = useState(false);
   const discardButton = useRef<HTMLElement | null>(null);
   // The copies on screen when the confirm opened. Only these go on Confirm.
-  const shown = useRef<readonly StoredDraft[]>([]);
+  const [shown, setShown] = useState<readonly StoredDraft[]>([]);
   const cause = stale?.cause;
   const fields = stale?.leftoverFields.join(', ');
   const fieldCount = stale?.leftoverFields.length ?? 0;
@@ -1043,7 +1043,7 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
   // so focus returns to the picker's opener, else to the form's scroll region.
   const confirmDiscard = () => {
     const picker = scope.view.getState().picker;
-    stale?.discard(shown.current);
+    stale?.discard(shown);
     if (!picker) return;
     scope.view.getState().closePicker();
     const region = Array.from(
@@ -1056,7 +1056,7 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
   const askToDiscard = useEffectEvent(() => {
     if (confirming) return;
     discardButton.current = document.activeElement as HTMLElement | null;
-    shown.current = stale?.copies ?? [];
+    setShown(stale?.copies ?? []);
     setConfirming(true);
   });
   const toastId = `resume-draft:${scope.path}`;
@@ -1087,14 +1087,20 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
   // A change of wording replaces the toast in place; only an empty list or a
   // different document takes it away.
   useToastOwner(toastId, cause !== undefined);
+  // The app cannot tell whose a set is, so two or more say that some may be another's.
+  const several = shown.length > 1;
+  const earlier = several ? `${shown.length} sets of earlier` : 'earlier';
+  const others = several
+    ? 'All of them are removed, including any from another document. '
+    : '';
   return (
     <DiscardConfirm
       open={confirming}
       onOpenChange={setConfirming}
       onConfirm={confirmDiscard}
       returnFocusTo={discardButton}
-      title={`Discard earlier unsaved edits to “${documentTitle(values, scope.path)}”?`}
-      description='Discarded edits can’t be brought back. What you typed since stays.'
+      title={`Discard ${earlier} unsaved edits ${several ? 'in' : 'to'} “${documentTitle(values, scope.path)}”?`}
+      description={`${others}Discarded edits can’t be brought back. What you typed since stays.`}
     />
   );
 }

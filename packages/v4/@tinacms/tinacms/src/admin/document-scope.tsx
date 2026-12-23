@@ -14,7 +14,7 @@ import { toFieldAddress } from '../core/field/address';
 import { fieldEqualityFor } from '../core/form/compare';
 import { documentShapeOf, TEMPLATE_KEY } from '../core/schema/children';
 import type { CollectionSchema, TinaDocument } from '../core/schema/types';
-import { useDocument, useSaveDocument } from '../editor/content-queries';
+import { useDocumentRead, useSaveDocument } from '../editor/content-queries';
 import { TinaRuntimeContext } from '../editor/context';
 import { useContentSlice } from '../editor/hooks';
 import { FormProvider } from '../editor/provider';
@@ -97,13 +97,22 @@ export function DocumentScope({
     isLoading,
     isFetching,
     error: loadError,
-  } = useDocument(collection?.name, path);
+  } = useDocumentRead(collection?.name, path);
   const entry = usePinnedDocument(path, loaded ?? undefined);
   const holdsNewDocument = useHasNewDocument(
     collection && path ? toFormId(path) : undefined
   );
   const isNew = !isLoading && loaded === null && holdsNewDocument;
   const content = useContentSlice();
+
+  // A cached document can outlive its file, so only a finished read proves one.
+  const fileRead = loaded != null && !isFetching && !loadError;
+  const userId = useFormStore((state) => state.userId);
+  const branch = useFormStore((state) => state.branch);
+  // This runs after the form under it opens, so it covers the copies that open set aside or held.
+  useEffect(() => {
+    if (path && fileRead) readFormStore().endNewMarks(toFormId(path));
+  }, [path, fileRead, userId, branch]);
 
   const draftTemplate = useMemo(() => {
     if (!(path && isNew)) return undefined;
@@ -271,8 +280,6 @@ export function DocumentScope({
       collection={shape}
       path={path}
       document={entry?.document}
-      // A cached document can outlive its file, so only a finished read proves one.
-      hasFile={loaded != null && !isFetching && !loadError}
       onSave={save}
       onDiscardNew={isNew ? onDiscardNew : undefined}
     >

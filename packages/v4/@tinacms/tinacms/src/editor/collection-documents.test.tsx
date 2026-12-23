@@ -1,3 +1,5 @@
+import type { FormId } from '../form/form-store';
+import { toFieldAddress } from '../core/field/address';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -683,12 +685,8 @@ describe('useCollectionActions', () => {
       const id = toFormId(from);
       writeDraft(id, { values: { title: 'Mine' }, baseline: {}, new: true });
       refuse(from);
-      readFormStore().registerForm(
-        id,
-        toFormValues({ title: 'Theirs' }),
-        undefined,
-        true
-      );
+      readFormStore().registerForm(id, toFormValues({ title: 'Theirs' }));
+      readFormStore().endNewMarks(id);
       vi.restoreAllMocks();
       refuseWrites((key) => key.includes(to));
       const { result } = renderHook(() => useCollectionActions('post'), {
@@ -702,6 +700,41 @@ describe('useCollectionActions', () => {
         ...readWaitingDrafts(id, undefined),
       ].filter((copy) => copy !== undefined);
       expect(copies).toEqual([{ values: { title: 'Mine' }, baseline: {} }]);
+    }
+  );
+
+  // The cached open holds the draft before the refetch confirms the file.
+  it.each([
+    ['clean', () => {}],
+    [
+      'edited',
+      (id: FormId) =>
+        readFormStore().setFieldValue(id, toFieldAddress('title'), 'Typed'),
+    ],
+  ])(
+    'renames a saved document back after its draft marked new was held (%s form)',
+    async (_name, edit) => {
+      const { wrapper } = setup(provider());
+      const from = 'content/posts/hello.mdx';
+      const to = 'content/posts/other.mdx';
+      const id = toFormId(from);
+      writeDraft(id, { values: { title: 'Mine' }, baseline: {}, new: true });
+      refuseWrites((key) => key.includes(`${from}#waiting`));
+      readFormStore().registerForm(id, toFormValues({ title: 'Theirs' }));
+      vi.restoreAllMocks();
+      edit(id);
+      readFormStore().endNewMarks(id);
+      expect(draftOf(from)).toEqual({
+        values: { title: 'Mine' },
+        baseline: {},
+      });
+      refuseWrites((key) => key.includes(to));
+      const { result } = renderHook(() => useCollectionActions('post'), {
+        wrapper,
+      });
+      await act(() => result.current.renameDocument(from, to));
+      vi.restoreAllMocks();
+      await act(() => result.current.renameDocument(to, from));
     }
   );
 

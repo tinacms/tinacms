@@ -215,10 +215,10 @@ export interface FormStore {
   registerForm: (
     formId: FormId,
     values: FormValues,
-    equal?: FieldEquality,
-    /** True when the values come from a file, so a stored copy is not a new document. */
-    hasFile?: boolean
+    equal?: FieldEquality
   ) => void;
+  /** A file holds this form's path, so no stored copy of it is a new document. */
+  endNewMarks: (formId: FormId) => void;
   setFieldValue: (
     formId: FormId,
     address: FieldAddress,
@@ -429,46 +429,52 @@ export const formEntries = <T>(
 const storeFailed = (...results: StoreResult[]) =>
   results.some((result) => result === 'failed');
 
+// Rewrites every stored copy of a form without its `new` mark. A held copy stays in
+// the live slot, where the shorter text still fits full storage.
+const unmarkStoredDrafts = (
+  formId: FormId,
+  userId: DraftUserScope,
+  branch: string | undefined
+): boolean => {
+  const unmarked = ({ new: _created, ...copy }: StoredDraft): StoredDraft =>
+    copy;
+  const live = readDraft(formId, userId, branch);
+  if (live?.new) writeDraft(formId, unmarked(live), userId, branch);
+  const waiting = readWaitingDrafts(formId, userId, branch);
+  const marked = waiting.some((copy) => copy.new);
+  if (marked) {
+    writeWaitingDrafts(formId, waiting.map(unmarked), userId, branch);
+  }
+  return marked || live?.new === true;
+};
+
 // Moves a draft found on open out of the live slot, so new edits cannot overwrite
 // it. A copy equal to the file holds nothing unsaved and goes. A copy that cannot
 // be written aside stays where it is and the form holds its edits in memory.
-// A file at this path ends the `new` mark, so a rename can come back to the name.
 const settleStoredDrafts = (
   formId: FormId,
   incoming: FormValues,
   equal: FieldEquality,
   userId: DraftUserScope,
   branch: string | undefined,
-  alreadyHeld: boolean,
-  hasFile: boolean
+  alreadyHeld: boolean
 ): { held: boolean; failed: boolean } => {
   const saved = (copy: StoredDraft) =>
     valuesEqual(toFormValues(copy.values), incoming, equal);
   let held = alreadyHeld;
   let failed = false;
-  const unmarked = (copy: StoredDraft): StoredDraft => {
-    if (!(hasFile && copy.new)) return copy;
-    const { new: _created, ...rest } = copy;
-    return rest;
-  };
   const live = readDraft(formId, userId, branch);
   if (live && !alreadyHeld) {
-    const copy = unmarked(live);
-    // The smaller text goes first, so a held copy loses the mark too.
-    if (copy !== live) writeDraft(formId, copy, userId, branch);
-    if (saved(copy)) {
+    if (saved(live)) {
       removeDraft(formId, userId, branch);
-    } else if (setDraftAside(formId, copy, userId, branch) === 'failed') {
+    } else if (setDraftAside(formId, live, userId, branch) === 'failed') {
       held = true;
       failed = true;
     }
   }
   const waiting = readWaitingDrafts(formId, userId, branch);
-  const remaining = waiting.filter((copy) => !saved(copy)).map(unmarked);
-  if (
-    remaining.length !== waiting.length ||
-    remaining.some((copy, at) => copy !== waiting[at])
-  ) {
+  const remaining = waiting.filter((copy) => !saved(copy));
+  if (remaining.length !== waiting.length) {
     const result = writeWaitingDrafts(formId, remaining, userId, branch);
     failed = failed || storeFailed(result);
   }
@@ -554,6 +560,7 @@ const DEVTOOLS_ACTION = {
   setAsideForConflict: 'form/setAsideForConflict',
   restoreSavePhase: 'form/restoreSavePhase',
   register: 'form/register',
+  endNewMarks: 'form/endNewMarks',
   setFieldValue: 'form/setFieldValue',
   setFieldErrors: 'form/setFieldErrors',
   setActive: 'form/setActive',
@@ -944,12 +951,7 @@ export const useFormStore = create<FormStore>()(
             };
           }, DEVTOOLS_ACTION.setUserId),
 
-        registerForm: (
-          formId,
-          values,
-          equal = STRUCTURAL_EQUALITY,
-          hasFile = false
-        ) =>
+        registerForm: (formId, values, equal = STRUCTURAL_EQUALITY) =>
           apply((state) => {
             const scope = state.forms[formId];
             const opening = openingScope(scope, values);
@@ -961,8 +963,7 @@ export const useFormStore = create<FormStore>()(
                   equal,
                   state.userId,
                   state.branch,
-                  state.held[formId] === true,
-                  hasFile
+                  state.held[formId] === true
                 );
             const copies = waitingOf(
               formId,
@@ -1012,6 +1013,20 @@ export const useFormStore = create<FormStore>()(
               },
             };
           }, DEVTOOLS_ACTION.register),
+
+        endNewMarks: (formId) =>
+          apply((state) => {
+            const { userId, branch } = state;
+            if (!unmarkStoredDrafts(formId, userId, branch)) return state;
+            const held = state.held[formId] === true;
+            return {
+              waiting: {
+                ...state.waiting,
+                [formId]: waitingOf(formId, userId, branch, held),
+              },
+              draftsVersion: state.draftsVersion + 1,
+            };
+          }, DEVTOOLS_ACTION.endNewMarks),
 
         setFieldValue: (formId, address, value) =>
           apply((state) => {

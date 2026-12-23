@@ -260,6 +260,61 @@ describe('DocumentScope on a collection with a server hook', () => {
   });
 });
 
+describe('DocumentScope on a cached document with a draft marked new', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    localStorage.clear();
+  });
+
+  it('ends the mark of a stored copy when a file holds the path', async () => {
+    const id = toFormId(path);
+    writeDraft(id, { values: { title: 'Mine' }, baseline: {}, new: true });
+    render(host(makeQueryClient()));
+    await screen.findByLabelText(/^Title\b/);
+
+    await waitFor(() =>
+      expect(readWaitingDrafts(id)).toEqual([
+        { values: { title: 'Mine' }, baseline: {} },
+      ])
+    );
+    expect(readDraft(id)).toBeUndefined();
+  });
+
+  it('ends the mark of a held draft once a read confirms the file', async () => {
+    const id = toFormId(path);
+    const queryClient = makeQueryClient();
+    queryClient.setQueryData(
+      contentKeys.document(collection.name, path),
+      ON_LOAD
+    );
+    await queryClient.invalidateQueries();
+    writeDraft(id, { values: { title: 'Mine' }, baseline: {}, new: true });
+    const real = localStorage.setItem.bind(localStorage);
+    vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      if (key.endsWith('#waiting')) throw new Error('quota');
+      real(key, value);
+    });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let answer = (_entry: DocumentEntry) => {};
+    const read = new Promise<DocumentEntry>((resolve) => {
+      answer = resolve;
+    });
+    render(
+      host(
+        queryClient,
+        configReading(() => read)
+      )
+    );
+    await screen.findByLabelText(/^Title\b/);
+    expect(readDraft(id)?.new).toBe(true);
+
+    await act(async () => answer(ON_LOAD));
+
+    await waitFor(() => expect(readDraft(id)?.new).toBeUndefined());
+    expect(readDraft(id)?.values).toEqual({ title: 'Mine' });
+  });
+});
+
 describe('DocumentScope on a cached document whose file is gone', () => {
   afterEach(() => localStorage.clear());
 

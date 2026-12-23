@@ -117,15 +117,13 @@ export const useCollectionsDocumentPaths = (
 export interface DocumentRead {
   entry: DocumentEntry | null;
   isLoading: boolean;
-  /** True while cached data is read again, so it can name a file that is gone. */
-  isFetching: boolean;
   error: Error | null;
 }
 
-export const useDocument = (
+export const useDocumentRead = (
   collection: string | undefined,
   path: string | undefined
-): DocumentRead => {
+) => {
   const content = useContentSlice();
   const branch = useCurrentBranch();
   const query = useQuery({
@@ -137,10 +135,16 @@ export const useDocument = (
   return {
     entry: query.data ?? null,
     isLoading: query.isLoading,
+    /** True while cached data is read again, so it can name a file that is gone. */
     isFetching: query.isFetching,
     error: query.error,
   };
 };
+
+export const useDocument: (
+  collection: string | undefined,
+  path: string | undefined
+) => DocumentRead = useDocumentRead;
 
 const upsertByPath = (
   summaries: DocumentSummary[],

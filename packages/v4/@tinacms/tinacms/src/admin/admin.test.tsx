@@ -26,7 +26,13 @@ import { definePlugin } from '../core/plugin';
 import type { TinaDocument } from '../core/schema/types';
 import type { AdminScreenProps } from '../core/screen/contract';
 import { useFieldValue, useFormId } from '../editor/hooks';
-import { draftKey, readDraft, readWaitingDrafts } from '../form/drafts';
+import {
+  draftKey,
+  readDraft,
+  readWaitingDrafts,
+  writeDraft,
+  writeWaitingDrafts,
+} from '../form/drafts';
 import { toFormId, useFormStore } from '../form/form-store';
 import { required } from '../plugins/fields';
 import imageFieldPlugin from '../plugins/fields/image/image-field.plugin';
@@ -1139,6 +1145,84 @@ describe('TinaAdmin stale drafts', () => {
     expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Hello');
     expect(readWaitingDrafts(helloFormId)).toEqual([]);
     expect(readDraft(helloFormId)).toBeUndefined();
+  });
+});
+
+describe('TinaAdmin Discard of several sets of edits', () => {
+  const hello = toFormId('content/posts/hello.mdx');
+  const second = toFormId('content/posts/second.mdx');
+  const copyOf = (title: string) => ({
+    values: { title },
+    baseline: { title: 'Old' },
+  });
+  const openHello = async (beforeOpen: () => void) => {
+    const user = userEvent.setup();
+    renderAdmin();
+    await openCollectionTree('post');
+    const row = await screen.findByRole('button', { name: /hello\.mdx/ });
+    act(beforeOpen);
+    await user.click(row);
+    await screen.findByText('Resume your unsaved edits?');
+    return user;
+  };
+  const askToDiscard = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByRole('button', { name: 'Discard' }));
+    return screen.findByRole('alertdialog', {
+      name: 'Discard 2 sets of earlier unsaved edits in “Hello”?',
+    });
+  };
+  const confirm = async (
+    user: ReturnType<typeof userEvent.setup>,
+    dialog: HTMLElement
+  ) => {
+    await user.click(within(dialog).getByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  };
+
+  it('says how many sets go and removes only those it counted', async () => {
+    const user = await openHello(() =>
+      writeWaitingDrafts(hello, [copyOf('One'), copyOf('Two')])
+    );
+    const dialog = await askToDiscard(user);
+    expect(dialog).toHaveTextContent(
+      'All of them are removed, including any from another document. Discarded edits can’t be brought back. What you typed since stays.'
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(readWaitingDrafts(hello)).toHaveLength(2);
+
+    const again = await askToDiscard(user);
+    writeWaitingDrafts(hello, [
+      ...readWaitingDrafts(hello),
+      copyOf('From another tab'),
+    ]);
+    await confirm(user, again);
+    expect(readWaitingDrafts(hello)).toEqual([copyOf('From another tab')]);
+    expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Hello');
+  });
+
+  it('counts both sets after a rename onto a name with leftover edits', async () => {
+    const user = await openHello(() => {
+      writeDraft(second, copyOf('Renamed'));
+      writeWaitingDrafts(hello, [copyOf('Leftover')]);
+      useFormStore.getState().moveForm(second, hello);
+    });
+    await confirm(user, await askToDiscard(user));
+    expect(readWaitingDrafts(hello)).toEqual([]);
+    expect(readDraft(hello)).toBeUndefined();
+  });
+
+  it('resumes one of two sets without asking and keeps the other', async () => {
+    const user = await openHello(() =>
+      writeWaitingDrafts(hello, [copyOf('One'), copyOf('Two')])
+    );
+    await user.click(screen.getByRole('button', { name: 'Resume' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    const title = await screen.findByRole('textbox', { name: /^Title/ });
+    const kept = readWaitingDrafts(hello).map((copy) => copy.values.title);
+    expect([title.getAttribute('value'), ...kept].sort()).toEqual([
+      'One',
+      'Two',
+    ]);
   });
 });
 
