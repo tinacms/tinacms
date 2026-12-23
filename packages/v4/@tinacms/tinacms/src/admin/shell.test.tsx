@@ -7034,8 +7034,9 @@ describe('edits typed while the branch changes', () => {
     await read();
     await user.type(input, '?');
     expect(input).toHaveValue('Second typed?');
-    // Only `main`'s notice for leaving A while it was unsaved; none names B.
-    expect(screen.queryByText(/“Second.*(browser|branch)/)).toBeNull();
+    await waitFor(() =>
+      expect(screen.queryByText(/Edits to “Second/)).toBeNull()
+    );
     expect(updates).toHaveLength(0);
     expect(readDraft(toFormId(OTHER), undefined, undefined)).toBeUndefined();
 
@@ -7073,8 +7074,15 @@ describe('edits typed while the branch changes', () => {
     });
     await typeIn(user, OTHER);
     open(HELLO);
+    expect(await screen.findByText(/Edits to “Second/)).toBeVisible();
     await finish();
     await onNewBranch();
+    // Leaving B during the save said it was unsaved on `main`. The short wait
+    // ends before the notice would expire by itself.
+    await waitFor(
+      () => expect(screen.queryByText(/are kept in this browser/)).toBeNull(),
+      { timeout: 1000 }
+    );
 
     open(OTHER);
     await waitFor(() => expect(title()).toHaveValue('Second typed'));

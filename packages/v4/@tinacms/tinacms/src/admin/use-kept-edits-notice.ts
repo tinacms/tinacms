@@ -17,6 +17,8 @@ const noticeId = (path: string) => `kept-edits:${path}`;
  * nothing until the step is left for somewhere other than that document.
  * Waiting copies the editor leaves keep their Resume prompt down until reload
  * or until a new copy joins the waiting list (ADR-026 §2).
+ * A branch change takes the notices down, because each names the branch it was
+ * raised on.
  */
 export function useKeptEditsNotice(
   route: AdminRoute,
@@ -28,7 +30,12 @@ export function useKeptEditsNotice(
     step,
   });
   const branch = useBranchView()?.name;
+  const raised = useRef({ branch, ids: new Set<string>() });
   useEffect(() => {
+    if (raised.current.branch !== branch) {
+      for (const id of raised.current.ids) toast.dismiss(id);
+      raised.current = { branch, ids: new Set() };
+    }
     const { route: left, step: leftStep } = previous.current;
     previous.current = { route, step };
     if (route.view === 'document') toast.dismiss(noticeId(route.path));
@@ -43,6 +50,7 @@ export function useKeptEditsNotice(
       if (formStatus(scope) !== 'dirty') return;
       if (readFormStore().unstored[toFormId(target.path)]) return;
       const title = documentTitle(target.path, scope?.values);
+      raised.current.ids.add(noticeId(target.path));
       toast({
         id: noticeId(target.path),
         tone: 'info',
