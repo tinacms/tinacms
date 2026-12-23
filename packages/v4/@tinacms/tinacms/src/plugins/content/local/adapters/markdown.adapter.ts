@@ -101,6 +101,7 @@ const FIELD_LINE =
   /^\s*(\{[^}]*|"[^"]*"|'[^']*'|[\p{L}\p{N}_][\p{L}\p{N}_. -]*):(?!\/\/)/u;
 const LEADING_BOMS = /^\uFEFF+/;
 const ONLY_COMMENT = /^\{\s*\/\*[^*]*\*\/\s*\}\s*$/;
+// js-yaml names a mapping used as a key `[object Object]`.
 const MAPPING_AS_KEY = /\[object Object\][^"]*":/;
 const HASH_LINE = /^[ \t]*#/m;
 

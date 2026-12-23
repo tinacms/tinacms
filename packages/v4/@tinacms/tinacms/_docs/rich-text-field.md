@@ -154,10 +154,11 @@ A body can start with `---`, the same line that opens frontmatter. If the file
 has no frontmatter fields, the adapter writes an empty block (`---` and `---`)
 before such a body. At read, a leading block is frontmatter if it is empty or
 holds fields. A block that holds prose, a list or a heading is part of the body.
-A flow mapping with values, such as `{title: Draft}`, holds fields. An all-empty
-one, such as `{title: null}`, holds fields too, and so does `{}`. An MDX comment
-(`{/* note: x */}`) on its own is part of the body. An expression with no colon,
-such as `{props.title}`, is also part of the body.
+A block in braces with values, such as `{title: Draft}`, holds fields. So does a
+block whose values are all empty, such as `{title: null}`. `{}` holds fields
+too. An MDX comment with no `*` inside, such as `{/* note: x */}`, is part of
+the body if it is on its own. An expression with no colon, such as
+`{props.title}`, is also part of the body.
 
 The adapter refuses some files, and does not read them as body:
 
@@ -165,11 +166,12 @@ The adapter refuses some files, and does not read them as body:
   (`<<<<<<<` or `>>>>>>>`). A block with no closing `---` runs to the end of the
   file, thus a marker line anywhere in such a file makes the adapter refuse it.
 - Broken YAML that looks like fields.
-- A broken YAML flow mapping, such as `{title: Draft`.
-- A block in braces with fields, if a line in the block starts with `#` or if
-  braces are used as a field name (`{user.name}: hi`). Such a block could be
-  fields or body text. To keep it as body text, add an empty `---` block at the
-  top of the file. To keep it as fields, remove the `#` lines and those braces.
+- A broken block in braces, such as `{title: Draft`.
+- A block in braces that could be fields or body text. The adapter refuses it if
+  it holds fields and one of its lines starts with `#`. It also refuses braces
+  used as a field name (`{user.name}: hi`). To keep the block as body text, add
+  an empty `---` block at the top of the file. To keep it as fields, remove or
+  move the `#` lines, and remove the braces used as a field name.
 - A `toml` or `cson` block that has content. An empty block, or a block with only
   comments, reads.
 - A block with the name `js`, `javascript`, `coffee` or `coffeescript`.
