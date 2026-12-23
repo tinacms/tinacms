@@ -96,7 +96,8 @@ const OPENS_BLOCK = /^---(?!-)/;
 const YAML_NAMES = new Set(['', 'yaml', 'yml']);
 const DATA_NAMES = new Set(['json', 'cson', 'toml']);
 const CONFLICT_MARKER = /^(<<<<<<<|>>>>>>>)(\s|$)/m;
-// A quote directly after `{` that never closes counts, so the file is refused.
+// After `{`, a quote that does not close before a `:` also counts, so the file
+// is refused.
 const FIELD_LINE =
   /^\s*(\{\s*(?:"[^"]*|'[^']*)|\{[^}]*|"[^"]*"|'[^']*'|[^\s{*\x60[<>|+~:-][^:\n]*):(?!\/\/)/;
 // YAML allows blanks and comments between a key and its colon.
