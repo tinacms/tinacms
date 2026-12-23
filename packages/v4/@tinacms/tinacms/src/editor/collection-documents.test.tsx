@@ -1933,6 +1933,25 @@ describe('a form with no file under it, when a rename moves a file from its path
       ]);
     });
 
+    it('keeps the longer text of another tab when the provider refuses', async () => {
+      openNew(from);
+      const theirs = {
+        values: { title: 'Mine, longer' },
+        baseline: {},
+        new: true as const,
+      };
+      writeDraft(toFormId(from), theirs);
+      const refused = vi.fn(async () => {
+        throw new ContentError('name-taken');
+      });
+      const { result } = actionsOf(provider({ [operation]: refused }));
+      await expect(rename(result)).rejects.toMatchObject({
+        code: 'name-taken',
+      });
+      expect(draftOf(from)).toEqual(theirs);
+      expect(titlesOf(from)).toEqual(['Mine, longer', 'Mine']);
+    });
+
     it('leaves the form and its mark when the provider refuses', async () => {
       openNew(from);
       const refused = vi.fn(async () => {
