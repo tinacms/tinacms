@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRpcHandler } from '../../rpc/handler';
 import {
   clearInMemoryIndex,
-  indexedRecords,
   inMemorySearchProvider,
 } from '../../test/in-memory-search.server';
 import { type Session, defineServerPlugin, toUserId } from '../../server';
