@@ -144,6 +144,16 @@
       "formatter": { "enabled": false }
     },
     {
+      "includes": ["**/packages/v4/@tinacms/tinacms/**"],
+      "linter": {
+        "rules": {
+          "correctness": {
+            "noUnusedImports": "error"
+          }
+        }
+      }
+    },
+    {
       "includes": [
         "**/packages/v4/@tinacms/tinacms/src/**",
         "!**/*.test.ts",
