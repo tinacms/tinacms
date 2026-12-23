@@ -170,9 +170,10 @@ The adapter refuses some files, and does not read them as body:
 - A leading `yaml`, `yml` or unnamed block with a merge conflict marker line
   (`<<<<<<<` or `>>>>>>>`). A block with no closing `---` runs to the end of the
   file, thus a marker line anywhere in such a file makes the adapter refuse it.
-- Broken YAML that looks like fields: its first line has a `:`, and does not
-  start with `:` or a Markdown sign (`*`, `` ` ``, `[`, `<`, `>`, `|`, `-`, `+`,
-  `~`). The `:` of a `://` in an unquoted key does not count.
+- Broken YAML that looks like fields. The first line that is not blank and not
+  a `#` comment has a `:`, and does not start with `:` or a Markdown sign (`*`,
+  `` ` ``, `[`, `<`, `>`, `|`, `-`, `+`, `~`). The adapter does not refuse an
+  unquoted line whose first `:` starts `://`, such as `see http://x: "y`.
 - A broken block in braces that looks like a field, such as `{title: Draft`.
 - A block in braces that could be fields or body text. The adapter refuses it if
   it holds fields and one of its lines starts with `#`. It also refuses braces

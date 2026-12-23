@@ -979,6 +979,23 @@ describe('a body that starts with --- through the v3 pipeline', () => {
     });
     await templated.graphql('{ noteConnection { totalCount } }');
     expect(parse).toHaveBeenCalledWith(HEADING);
+
+    // Only the adapter decides, also for data that JSON cannot hold.
+    await fs.rm(path.join(rootDir, 'content/notes/a.md'));
+    await write('b.md', '---\n_template: a\nx: ok\n---\n');
+    parse.mockReturnValue({ _template: 'a', big: 1n });
+    const listed = await notes('md', {
+      formatAdapters: overrides,
+      collections: [
+        {
+          name: 'note',
+          path: 'content/notes',
+          format: 'md',
+          templates: [{ name: 'a', fields: [{ name: 'x', type: 'string' }] }],
+        },
+      ],
+    }).graphql('{ noteConnection { totalCount } }');
+    expect(listed.data?.noteConnection).toEqual({ totalCount: 1 });
   });
 
   it('serves field, empty-block, plain and json files as before', async () => {
