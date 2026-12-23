@@ -4,6 +4,8 @@
 
 TinaCMS is an open-source headless CMS with visual editing. This monorepo contains the core packages, CLI, admin app, and framework example apps.
 
+Public docs: https://github.com/tinacms/docs
+
 ## Contributing
 
 Before preparing a pull request, follow the contribution process in [CONTRIBUTING.md](CONTRIBUTING.md).
