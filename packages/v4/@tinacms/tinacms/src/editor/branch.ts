@@ -124,7 +124,7 @@ export function useBranchSync(): void {
           if (cancelled || currentBranchOf(store.getState()) !== current) {
             return;
           }
-          // The editor did not ask for this switch, so every edit comes along.
+          // The editor did not ask for this switch, so every open form's edits come along.
           const dirty = readDirtyFormIds();
           useFormStore.getState().setBranch(undefined, dirty, dirty);
           branchSliceOf(store.getState())?.switchTo(undefined);

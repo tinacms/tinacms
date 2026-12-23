@@ -145,11 +145,11 @@ export interface FormStore {
   /** The instance number of each form that a branch change carried. See `formInstance`. */
   instances: Partial<Record<FormId, number>>;
   /**
-   * Forms moved here from another branch. Their baseline is the
-   * other branch's document, so `checkCarriedBase` runs before any write.
+   * Forms moved here from another branch. Their baseline is the other branch's
+   * document, so each writer calls `checkCarriedBase` before it writes one:
+   * `useSaveDocument` and the save to a new branch. A custom `onSave` does not.
    */
   carriedBase: Partial<Record<FormId, true>>;
-  clearCarriedBase: (formId: FormId) => void;
   /** Counts changes to stored drafts, so lists of them refresh. */
   draftsVersion: number;
   /** The copies that wait for Resume or Discard, oldest first, per open form. */
@@ -193,7 +193,8 @@ export interface FormStore {
   /**
    * Resets the per-branch state on a branch change. The `carry` forms move to
    * the new branch with their save state and their stored drafts. The carried
-   * forms also in `moved` are marked in `carriedBase`.
+   * forms also in `moved` are marked in `carriedBase`, also when the branch keeps
+   * its name: a deleted branch can be made again under it.
    */
   setBranch: (
     branch: string | undefined,
@@ -304,6 +305,17 @@ const openingScope = (
   incoming: FormValues
 ): EditedForm | undefined => (keepsValues(scope, incoming) ? scope : undefined);
 
+const openingScopeOf = (
+  state: FormStore,
+  formId: FormId,
+  incoming: FormValues
+): EditedForm | undefined => {
+  const scope = state.forms[formId];
+  return isEdited(scope) && hasCarriedEdits(state, formId)
+    ? scope
+    : openingScope(scope, incoming);
+};
+
 // The copies the Resume prompt offers, or undefined while the prompt is down. When
 // every copy equals what the form holds, Resume has nothing to add. The copies stay
 // in storage, because another tab can share the live slot (ADR-026 §2).
@@ -413,6 +425,24 @@ const carriedEntries = (
   carriedBase: pickForms(state.carriedBase, carry),
 });
 
+// The moved forms are compared with this branch before a write. A "branch no
+// longer exists" failure was about the branch they left.
+const withMoved = (
+  { carriedBase, saves }: Pick<FormStore, 'carriedBase' | 'saves'>,
+  moved: readonly FormId[]
+): Pick<FormStore, 'carriedBase' | 'saves'> => ({
+  carriedBase: moved.reduce<FormStore['carriedBase']>(
+    (marks, formId) => ({ ...marks, [formId]: true }),
+    carriedBase
+  ),
+  saves: moved.reduce((left, formId) => {
+    const save = left[formId];
+    return save?.phase === 'failed' && save.reason === 'branch-gone'
+      ? withoutKey(left, formId)
+      : left;
+  }, saves),
+});
+
 const sameDraft = (a: StoredDraft, b: StoredDraft) =>
   JSON.stringify(a) === JSON.stringify(b);
 
@@ -518,7 +548,6 @@ const DEVTOOLS_ACTION = {
   discardStoredDraft: 'form/discardStoredDraft',
   discardWaiting: 'form/discardWaiting',
   storage: 'form/storage',
-  clearCarriedBase: 'form/clearCarriedBase',
   setSavePhase: 'form/setSavePhase',
   clearSavePhase: 'form/clearSavePhase',
   clearNewer: 'form/clearNewer',
@@ -735,16 +764,18 @@ export const useFormStore = create<FormStore>()(
           }, DEVTOOLS_ACTION.discardWaiting);
         },
 
-        clearCarriedBase: (formId) =>
-          apply((state) => {
-            if (!state.carriedBase[formId]) return state;
-            return { carriedBase: withoutKey(state.carriedBase, formId) };
-          }, DEVTOOLS_ACTION.clearCarriedBase),
-
         setBranch: (branch, carry = [], moved = []) => {
           const before = readFormStore();
-          if (before.branch === branch) return;
           const carried = carry.filter((formId) => before.forms[formId]);
+          const marked = moved.filter((formId) => carried.includes(formId));
+          if (before.branch === branch) {
+            if (marked.length === 0) return;
+            apply(
+              (state) => withMoved(state, marked),
+              DEVTOOLS_ACTION.setBranch
+            );
+            return;
+          }
           const moves = carried.map(
             (formId) =>
               [
@@ -810,12 +841,7 @@ export const useFormStore = create<FormStore>()(
                 kept.held
               ),
               failures: unmoved.reduce(withFailure, kept.failures),
-              carriedBase: moved
-                .filter((formId) => carried.includes(formId))
-                .reduce(
-                  (marks, formId) => ({ ...marks, [formId]: true as const }),
-                  kept.carriedBase
-                ),
+              ...withMoved(kept, marked),
               active: null,
               hovered: null,
               saveAll: IDLE_SAVE_ALL,
@@ -935,7 +961,7 @@ export const useFormStore = create<FormStore>()(
         registerForm: (formId, values, equal = STRUCTURAL_EQUALITY) =>
           apply((state) => {
             const scope = state.forms[formId];
-            const opening = openingScope(scope, values);
+            const opening = openingScopeOf(state, formId, values);
             const settled = opening
               ? { held: state.held[formId] === true, failed: false }
               : settleStoredDrafts(
@@ -1306,8 +1332,7 @@ export const isStaleTicket = (ticket: ScopeTicket): boolean => {
 export const readOpeningScope = (
   formId: FormId,
   incoming: FormValues
-): EditedForm | undefined =>
-  openingScope(readFormStore().forms[formId], incoming);
+): EditedForm | undefined => openingScopeOf(readFormStore(), formId, incoming);
 
 // Mirrors this tab's edits into storage. Only forms whose scope changed in an
 // update are touched, so another tab's drafts are never rewritten. A form that
@@ -1466,10 +1491,33 @@ export const summarizeSaves = (state: FormStore): SaveSummary => {
   return { state: 'idle', ...runSaved };
 };
 
-/** Whether a form holds unsaved edits that were moved here from another branch. */
+/**
+ * Whether a form moved here from another branch still holds what it moved with:
+ * unsaved edits, or a running save. A save compares the file with the form's
+ * baseline after a read, so an undo meanwhile must not replace that baseline.
+ */
 export const hasCarriedEdits = (state: FormStore, formId: FormId): boolean =>
   state.carriedBase[formId] === true &&
-  formStatus(state.forms[formId]) === 'dirty';
+  (formStatus(state.forms[formId]) === 'dirty' ||
+    state.saves[formId]?.phase === 'saving');
+
+/**
+ * Whether a moved form with nothing left to hold still shows the other branch's
+ * document, so it has to take `incoming`, the document of this branch.
+ */
+export const isBehindDocument = (
+  state: FormStore,
+  formId: FormId,
+  incoming: FormValues
+): boolean => {
+  const scope = state.forms[formId];
+  return (
+    scope !== undefined &&
+    state.carriedBase[formId] === true &&
+    !hasCarriedEdits(state, formId) &&
+    !valuesEqual(scope.values, incoming, scope.equal)
+  );
+};
 
 const keptEdits = (state: FormStore): boolean =>
   (Object.entries(state.waiting) as [FormId, readonly StoredDraft[]][]).some(

@@ -42,6 +42,7 @@ import type { DraftUserScope, StoredDraft } from '../form/drafts';
 import {
   type FieldErrors,
   type FormId,
+  isBehindDocument,
   isEdited,
   offeredCopies,
   readFormStore,
@@ -712,6 +713,24 @@ function BranchForm({
       collection.name,
       rememberSaved
     );
+
+  // A moved form that is opened here still compares with the other branch, so a
+  // Discard or an undo by hand would show that branch's document.
+  const behindDocument = useFormStore((state) =>
+    isBehindDocument(state, formId, toFormValues(ingested))
+  );
+  const takeDocument = useEffectEvent(() => {
+    const incoming = toFormValues(ingested);
+    // The seed sync above may have taken it already.
+    if (!isBehindDocument(readFormStore(), formId, incoming)) return;
+    readFormStore().registerForm(formId, incoming, equal);
+    methods.reset(ingested);
+    advanceSeedKey(formId);
+    dropFieldTargets();
+  });
+  useEffect(() => {
+    if (behindDocument) takeDocument();
+  }, [behindDocument]);
 
   const waiting = useFormStore((state) => offeredCopies(state, formId));
   const staleDraftActions = useMemo(

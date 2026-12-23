@@ -108,6 +108,7 @@ let saveToNewBranch:
 let created: Record<string, DocumentEntry[]>;
 let switchCalls: string[];
 let beforeSaveCalls: number;
+let holdBeforeSave: Promise<void> | undefined;
 let afterSaveCalls: number;
 let failBeforeSave: boolean;
 let stampBeforeSave: boolean;
@@ -230,8 +231,11 @@ const auditPlugin = definePlugin({
     default: {
       hooks: {
         audit: () => ({
-          beforeSave: (document: TinaDocument) => {
+          beforeSave: async (document: TinaDocument) => {
             beforeSaveCalls += 1;
+            const held = holdBeforeSave;
+            holdBeforeSave = undefined;
+            await held;
             if (failBeforeSave) throw new Error('audit refused');
             return stampBeforeSave ? { ...document, audited: 'yes' } : document;
           },
@@ -472,6 +476,7 @@ beforeEach(() => {
   created = {};
   switchCalls = [];
   beforeSaveCalls = 0;
+  holdBeforeSave = undefined;
   failBeforeSave = false;
   stampBeforeSave = false;
   sessionStorage.clear();
@@ -7027,6 +7032,68 @@ describe('edits typed while the branch changes', () => {
       expect(updates).toHaveLength(0);
     });
 
+    const erase = (user: ReturnType<typeof userEvent.setup>) =>
+      user.type(title(), '{Backspace}'.repeat(' typed'.length));
+
+    describe.each([
+      ['Discard', discard],
+      ['an undo by hand', erase],
+    ])('after %s', (_how, revert) => {
+      it.each([
+        ['on screen', undefined],
+        ['first opened after the switch', '#/collections'],
+      ])('shows this branch’s file, %s', async (_when, at) => {
+        const { user } = await move('Newer', at);
+        if (at) open(path);
+        await waitFor(() => expect(title()).toHaveValue(typed));
+        await revert(user);
+        await waitFor(() => expect(title()).toHaveValue('Newer'));
+        expect(within(statusBar()).queryByText('Unsaved')).toBeNull();
+        await user.type(title(), '!');
+        await save(user);
+        await waitFor(() => expect(updates).toHaveLength(1));
+        expect(updates[0].value).toMatchObject({ title: 'Newer!' });
+      });
+    });
+
+    it('writes nothing over a moved document kept open and undone while the check reads', async () => {
+      const { user } = await move('Newer');
+      await waitFor(() => expect(title()).toHaveValue(typed));
+      const read = holdRead();
+      await save(user);
+      await erase(user);
+      open(path === HELLO ? BLOCK : HELLO);
+      open(path);
+      await waitFor(() => expect(title()).toHaveValue(was));
+      await read();
+      await waitFor(() => expect(title()).toHaveValue('Newer'));
+      expect(updates).toHaveLength(0);
+    });
+
+    it.each([
+      ['the check reads', () => holdRead()],
+      [
+        'a beforeSave hook runs',
+        () => {
+          let release = () => {};
+          holdBeforeSave = new Promise((resolve) => {
+            release = resolve;
+          });
+          return () => act(async () => release());
+        },
+      ],
+    ])('writes nothing when the edit is undone while %s', async (_w, hold) => {
+      const { user } = await move('Newer');
+      await waitFor(() => expect(title()).toHaveValue(typed));
+      const release = hold();
+      await save(user);
+      await erase(user);
+      expect(title()).toHaveValue(was);
+      await release();
+      await waitFor(() => expect(title()).toHaveValue('Newer'));
+      expect(updates).toHaveLength(0);
+    });
+
     it('says the document is not found once its edits are discarded', async () => {
       const { user } = await move(null);
       await waitFor(() => expect(title()).toHaveValue(typed));
@@ -7035,6 +7102,99 @@ describe('edits typed while the branch changes', () => {
       expect(updates).toHaveLength(0);
       expect(creates).toHaveLength(0);
     });
+  });
+
+  it.each([
+    ['Discard', (user: ReturnType<typeof userEvent.setup>) => discard(user)],
+    [
+      'an undo by hand',
+      (user: ReturnType<typeof userEvent.setup>) =>
+        user.type(title(), '{Backspace}'.repeat(' typed'.length)),
+    ],
+  ])(
+    'never shows the old branch’s text after %s while the new branch is read',
+    async (_how, revert) => {
+      const { user, finish } = await saveHeld({
+        landed: [{ path: OTHER, document: { title: 'Newer' } }],
+      });
+      await typeIn(user, OTHER);
+      const read = holdRead();
+      await finish();
+      await onNewBranch();
+      await revert(user);
+      await waitFor(() =>
+        expect(screen.queryByLabelText(/^Title\b/)).toBeNull()
+      );
+      await read();
+      await waitFor(() => expect(title()).toHaveValue('Newer'));
+      expect(updates).toHaveLength(0);
+    }
+  );
+
+  it('checks edits typed while a deleted branch is made again under its name', async () => {
+    addSecondDocument();
+    const news = DATA['feature/news'];
+    DATA['feature/news'] = [...news, DATA.main[1]];
+    onTestFinished(() => {
+      DATA['feature/news'] = news;
+    });
+    useUnprotectedBranch();
+    updateError = new ContentError('branch-not-found');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let release = () => {};
+    saveToNewBranch = vi.fn(async ({ path, value }) => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return { path, document: value };
+    });
+    const user = userEvent.setup();
+    window.location.hash = hashOf(HELLO);
+    renderAdmin();
+    await user.type(await screen.findByLabelText(/^Title\b/), '!');
+    await save(user);
+    const dialog = await screen.findByRole('dialog', {
+      name: 'feature/news was deleted',
+    });
+    listOmits = 'feature/news';
+    updateError = undefined;
+    const name = within(dialog).getByRole('textbox', {
+      name: /New branch name/,
+    });
+    await user.clear(name);
+    await user.type(name, 'feature/news');
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Save to new branch' })
+    );
+    await waitFor(() => expect(saveToNewBranch).toHaveBeenCalledOnce());
+    await typeIn(user, OTHER);
+    DATA['feature/news'] = [{ path: OTHER, document: { title: 'Newer' } }];
+    await act(async () => release());
+    await waitFor(() =>
+      expect(useFormStore.getState().carriedBase[toFormId(OTHER)]).toBe(true)
+    );
+    await save(user);
+    await waitFor(() => expect(title()).toHaveValue('Newer'));
+    expect(updates).toHaveLength(0);
+  });
+
+  it('checks again when the write fails after the check', async () => {
+    const { user, view } = await fallBack().then(async (moved) => {
+      await moved.switchAway();
+      return moved;
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    updateError = new Error('offline');
+    await save(user);
+    await waitFor(() =>
+      expect(within(statusBar()).getByText('Save failed')).toBeVisible()
+    );
+    updateError = undefined;
+    DATA.main = NEWER;
+    await save(user);
+    await waitFor(() => expect(title()).toHaveValue('Newer'));
+    expect(updates).toHaveLength(0);
+    view.unmount();
   });
 
   it('moves them to the new branch with the save, and writes them only when saved', async () => {
@@ -7428,7 +7588,13 @@ describe('edits typed while the branch changes', () => {
       );
       await waitFor(() => expect(title()).toHaveValue('Hello typed'));
       expect(within(statusBar()).getByText('Unsaved')).toBeVisible();
-      expect(screen.queryByText(/in this browser/)).toBeNull();
+      if (refused) {
+        expect(
+          await screen.findByText('Edits can’t be stored in this browser')
+        ).toBeVisible();
+      } else {
+        expect(screen.queryByText(/in this browser/)).toBeNull();
+      }
       expect(updates).toHaveLength(0);
       expect(localStorage.getItem(kept)).toBe('another document');
     }
@@ -7719,6 +7885,40 @@ describe('edits typed while the branch changes', () => {
     );
 
     it.each(['on screen', 'opened after it', 'reopened before it'] as const)(
+      'shows the file, and drops the failure, after an undo by hand, %s',
+      async (when) => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        const { user, show } = await moveBlock(when);
+        await show();
+        await save(user);
+        expect(await screen.findByText(REFUSED)).toBeVisible();
+        await user.type(title(), '{Backspace}'.repeat(' typed'.length));
+        await waitFor(() => expect(words()).toHaveValue('Theirs'));
+        await waitFor(() => expect(screen.queryByText(REFUSED)).toBeNull());
+        expect(
+          within(statusBar()).queryByText(/Unsaved|Save failed/)
+        ).toBeNull();
+        expect(updates).toHaveLength(0);
+      }
+    );
+
+    it.each([
+      ['Discard', 'discard'],
+      ['an undo by hand', 'undo'],
+    ])(
+      'with the same template, opened after the switch, shows the file after %s',
+      async (_how, how) => {
+        const file = { _template: 'hero', title: 'Theirs' };
+        const { user, show } = await moveBlock('opened after it', { file });
+        await show();
+        if (how === 'discard') await discard(user);
+        else await user.type(title(), '{Backspace}'.repeat(' typed'.length));
+        await waitFor(() => expect(title()).toHaveValue('Theirs'));
+        expect(updates).toHaveLength(0);
+      }
+    );
+
+    it.each(['on screen', 'opened after it', 'reopened before it'] as const)(
       'leaves a new document on Discard, %s',
       async (when) => {
         const { user, show } = await moveBlock(when, { isNew: true });
@@ -7788,9 +7988,10 @@ describe('edits typed while the branch changes', () => {
         name: 'Save to a new branch',
       });
       await user.click(within(dialog).getByRole('button', { name: 'Save' }));
-      expect(await screen.findByText(REFUSED)).toBeVisible();
+      const advised = new RegExp(`${REFUSED} Your edits are kept here`);
+      expect(await screen.findByText(advised)).toBeVisible();
       await user.click(screen.getByRole('button', { name: 'Retry save' }));
-      expect(await screen.findByText(REFUSED)).toBeVisible();
+      expect(await screen.findByText(advised)).toBeVisible();
       expect(saveToNewBranch).not.toHaveBeenCalled();
       expect(title()).toHaveValue('Mine typed');
       expect(updates).toHaveLength(0);

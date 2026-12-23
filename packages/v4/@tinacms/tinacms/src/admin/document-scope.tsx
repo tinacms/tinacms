@@ -1,3 +1,4 @@
+import { toast } from '@tinacms/ui/components/toast';
 import {
   createContext,
   type ReactNode,
@@ -18,6 +19,7 @@ import { useDocument, useSaveDocument } from '../editor/content-queries';
 import { TinaRuntimeContext } from '../editor/context';
 import { useContentSlice } from '../editor/hooks';
 import { FormProvider } from '../editor/provider';
+import { saveFailedToastId } from '../editor/save-pipeline';
 import { readDraft } from '../form/drafts';
 import {
   formInstance,
@@ -71,15 +73,25 @@ export interface DocumentScopeProps {
 // A pinned entry holds the form on one document while the document query
 // refetches. A refetch that brings newer content must reach the form, or a save
 // writes the stale values back over the file. A dirty form keeps its pin: the
-// edits of the user come first. A branch change that does not carry the form
-// ends the pin, so no form shows the document of the old branch.
+// edits of the user come first, and so does a moved form while its save runs.
+// A branch change that does not carry the form ends the pin, and so does a moved
+// form with nothing left to hold while the read runs, so no form shows the
+// document of the old branch.
 const usePinnedDocument = (
   path: string | undefined,
   cached: DocumentEntry | undefined,
   instance: number
 ): DocumentEntry | undefined => {
-  const dirty = useFormStore((state) =>
-    path ? formStatus(state.forms[toFormId(path)]) === 'dirty' : false
+  const holds = useFormStore((state) => {
+    if (!path) return false;
+    const formId = toFormId(path);
+    return (
+      formStatus(state.forms[formId]) === 'dirty' ||
+      hasCarriedEdits(state, formId)
+    );
+  });
+  const moved = useFormStore(
+    (state) => path !== undefined && state.carriedBase[toFormId(path)] === true
   );
   const pinned = useRef<{
     path: string;
@@ -87,9 +99,11 @@ const usePinnedDocument = (
     entry: DocumentEntry;
   } | null>(null);
   const newerContent =
-    !dirty && cached !== undefined && pinned.current?.entry !== cached;
+    !holds && cached !== undefined && pinned.current?.entry !== cached;
   const stale =
-    pinned.current?.path !== path || pinned.current?.instance !== instance;
+    pinned.current?.path !== path ||
+    pinned.current?.instance !== instance ||
+    (moved && !holds && cached === undefined);
   if (stale || newerContent) {
     pinned.current = path && cached ? { path, instance, entry: cached } : null;
   }
@@ -118,7 +132,7 @@ export function DocumentScope({
   const isNewForm = useIsNewForm(formId);
   const isNew =
     isNewForm || (!isLoading && loaded === null && holdsNewDocument);
-  // Edits moved from another branch, of a document this branch has no file for.
+  // Whether the form holds edits, or a save, moved from another branch.
   const carried = useFormStore(
     (state) => formId !== undefined && hasCarriedEdits(state, formId)
   );
@@ -130,6 +144,23 @@ export function DocumentScope({
     formId ? state.forms[formId]?.values[TEMPLATE_KEY] : undefined
   );
   const content = useContentSlice();
+
+  // An undo by hand ends a moved form's failed save, as Discard does: its words
+  // are about edits that are gone.
+  const failureReverted = useFormStore((state) => {
+    if (!formId || !state.carriedBase[formId]) return false;
+    const save = state.saves[formId];
+    return (
+      save?.phase === 'failed' &&
+      save.reason === undefined &&
+      formStatus(state.forms[formId]) !== 'dirty'
+    );
+  });
+  useEffect(() => {
+    if (!(failureReverted && formId)) return;
+    toast.dismiss(saveFailedToastId(formId));
+    readFormStore().clearSavePhase(formId);
+  }, [failureReverted, formId]);
 
   const draftTemplate = useMemo(() => {
     if (!(path && isNew)) return undefined;

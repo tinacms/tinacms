@@ -1115,6 +1115,8 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
 // Edits that cannot be written to storage are not kept. The warning stays until
 // dismissed and shows once per document in a session.
 const warnedStorage = new Set<string>();
+/** For tests, which share this module across one file. */
+export const forgetStorageWarnings = () => warnedStorage.clear();
 function StorageWarning({ scope }: { scope: FormScope }) {
   const failures = useFormStore((state) => state.failures[scope.formId]);
   const swapFailures = useFormStore(

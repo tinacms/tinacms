@@ -5,7 +5,7 @@ import { branchSliceOf } from '../core/branch/contract';
 import { ContentError, isProviderRefusalError } from '../core/content/contract';
 import type { TinaDocument } from '../core/schema/types';
 import { resolveFormHooks } from '../core/form/hooks';
-import { checkCarriedBase } from '../editor/carried-base';
+import { CarriedTemplateError, checkCarriedBase } from '../editor/carried-base';
 import type { SavedDocument, TinaRuntime } from '../editor/context';
 import { readFormBindings } from '../editor/form-bindings';
 import {
@@ -460,11 +460,15 @@ async function sendToNewBranch(
       return;
     }
     console.error('[tinacms] Save failed:', cause);
+    const words = saveFailureWords(cause);
+    // The card is the only place these words show, so it says how to keep the text.
+    let text = words.title;
+    if (cause instanceof CarriedTemplateError) text = `${text} ${words.text}`;
     end({
       state: 'failed',
       failure: {
         step: reached.step,
-        text: saveFailureWords(cause).title,
+        text,
         retry: retryFor(reached.step),
       },
     });

@@ -392,6 +392,27 @@ describe('forms moved here from another branch', () => {
     expect(store.getState().carriedBase).toEqual({});
   });
 
+  it.each(['main', 'docs/x'])(
+    'drops a moved form’s "branch no longer exists" failure on %s',
+    (branch) => {
+      const stop = editOnMain();
+      stop();
+      const gone = {
+        phase: 'failed',
+        message: 'gone',
+        reason: 'branch-gone',
+      } as const;
+      store.getState().setSavePhase(postA, gone);
+      store.getState().setSavePhase(postB, gone);
+      store.getState().setBranch(branch, [postA, postB], [postB]);
+
+      expect(store.getState().saves[postB]).toBeUndefined();
+      expect(store.getState().carriedBase[postB]).toBe(true);
+      // The saved form is not moved, so its save state is its own.
+      expect(store.getState().saves[postA]).toMatchObject(gone);
+    }
+  );
+
   it('keeps a save-pending flag only for a save to a new branch', () => {
     carry();
     expect(store.getState().savePending).toEqual({ [postA]: true });

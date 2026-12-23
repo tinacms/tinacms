@@ -66,6 +66,5 @@ export async function checkCarriedBase(
   if (isNew || !valuesEqual(toFormValues(theirs), base, scope.equal)) {
     throw new ContentError('conflict');
   }
-  readFormStore().clearCarriedBase(formId);
   return false;
 }
