@@ -95,6 +95,7 @@ export function DocumentScope({
   const {
     entry: loaded,
     isLoading,
+    isFetching,
     error: loadError,
   } = useDocument(collection?.name, path);
   const entry = usePinnedDocument(path, loaded ?? undefined);
@@ -270,6 +271,8 @@ export function DocumentScope({
       collection={shape}
       path={path}
       document={entry?.document}
+      // A cached document can outlive its file, so only a finished read proves one.
+      hasFile={loaded != null && !isFetching && !loadError}
       onSave={save}
       onDiscardNew={isNew ? onDiscardNew : undefined}
     >

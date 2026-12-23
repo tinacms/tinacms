@@ -117,6 +117,8 @@ export const useCollectionsDocumentPaths = (
 export interface DocumentRead {
   entry: DocumentEntry | null;
   isLoading: boolean;
+  /** True while cached data is read again, so it can name a file that is gone. */
+  isFetching: boolean;
   error: Error | null;
 }
 
@@ -135,6 +137,7 @@ export const useDocument = (
   return {
     entry: query.data ?? null,
     isLoading: query.isLoading,
+    isFetching: query.isFetching,
     error: query.error,
   };
 };

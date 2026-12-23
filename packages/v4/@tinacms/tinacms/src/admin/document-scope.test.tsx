@@ -14,6 +14,7 @@ import { definePlugin } from '../core/plugin';
 import type { CollectionSchema } from '../core/schema/types';
 import { contentKeys, useDocument } from '../editor/content-queries';
 import { TinaProvider } from '../editor/index';
+import { readDraft, readWaitingDrafts, writeDraft } from '../form/drafts';
 import { toFormId, useFormStatus } from '../form/form-store';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import { DocumentForm } from './document-form';
@@ -256,5 +257,32 @@ describe('DocumentScope on a collection with a server hook', () => {
     ).toContain(message);
     expect(screen.getByTestId('status')).toHaveTextContent('dirty');
     expect(update).not.toHaveBeenCalled();
+  });
+});
+
+describe('DocumentScope on a cached document whose file is gone', () => {
+  afterEach(() => localStorage.clear());
+
+  it('keeps the new mark of a new-document draft at that path', async () => {
+    const id = toFormId(path);
+    const queryClient = makeQueryClient();
+    queryClient.setQueryData(
+      contentKeys.document(collection.name, path),
+      ON_LOAD
+    );
+    await queryClient.invalidateQueries();
+    writeDraft(id, { values: { title: 'Mine' }, baseline: {}, new: true });
+    render(
+      host(
+        queryClient,
+        configReading(async () => null)
+      )
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('cached')).toHaveTextContent(/^$/)
+    );
+
+    const copies = [readDraft(id), ...readWaitingDrafts(id)].filter(Boolean);
+    expect(copies.map((copy) => copy?.new)).toEqual([true]);
   });
 });

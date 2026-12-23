@@ -67,6 +67,7 @@ describe('FormProvider form-store wiring', () => {
           collection={collection}
           path={path}
           document={{ title: 'Theirs' }}
+          hasFile
         >
           <LabelledFields />
         </FormProvider>

@@ -613,6 +613,8 @@ export interface FormProviderProps {
   collection: DocumentShape;
   path: string;
   document?: TinaDocument;
+  /** True when a file holds `path` now. A stored copy then stops counting as a new document. */
+  hasFile?: boolean;
   onSave?: SaveHandler;
   /** Set for a document that has no file yet: Discard drops its copy and calls this. */
   onDiscardNew?: () => void;
@@ -623,6 +625,7 @@ export function FormProvider({
   collection,
   path,
   document,
+  hasFile = false,
   onSave,
   onDiscardNew,
   children,
@@ -691,7 +694,7 @@ export function FormProvider({
       dropUploadTargets,
       collection.name,
       rememberSaved,
-      document !== undefined
+      hasFile
     );
 
   const waiting = useFormStore((state) => offeredCopies(state, formId));
