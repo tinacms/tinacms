@@ -667,6 +667,44 @@ describe('useCollectionActions', () => {
     expect(draftOf(from)).toMatchObject({ values: { title: 'Edited' } });
   });
 
+  // A new-document draft set aside because a file now holds its name is not new.
+  it.each([
+    ['moves aside', () => {}],
+    [
+      'cannot move aside',
+      (from: string) => refuseWrites((key) => key.includes(`${from}#waiting`)),
+    ],
+  ])(
+    'renames a saved document back when its draft marked new %s',
+    async (_name, refuse) => {
+      const { wrapper } = setup(provider());
+      const from = 'content/posts/hello.mdx';
+      const to = 'content/posts/other.mdx';
+      const id = toFormId(from);
+      writeDraft(id, { values: { title: 'Mine' }, baseline: {}, new: true });
+      refuse(from);
+      readFormStore().registerForm(
+        id,
+        toFormValues({ title: 'Theirs' }),
+        undefined,
+        true
+      );
+      vi.restoreAllMocks();
+      refuseWrites((key) => key.includes(to));
+      const { result } = renderHook(() => useCollectionActions('post'), {
+        wrapper,
+      });
+      await act(() => result.current.renameDocument(from, to));
+      vi.restoreAllMocks();
+      await act(() => result.current.renameDocument(to, from));
+      const copies = [
+        draftOf(from),
+        ...readWaitingDrafts(id, undefined),
+      ].filter((copy) => copy !== undefined);
+      expect(copies).toEqual([{ values: { title: 'Mine' }, baseline: {} }]);
+    }
+  );
+
   it.each([
     ['an edited form in memory', (to: string) => keepEditsTo(to, 'Typed')],
     [

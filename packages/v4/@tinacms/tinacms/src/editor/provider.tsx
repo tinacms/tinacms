@@ -274,7 +274,8 @@ const syncSeededForm = (
   advanceSeedKey: (formId: FormId) => void,
   dropFieldTargets: () => void,
   collectionName: string,
-  rememberSaved: (values: TinaDocument) => void
+  rememberSaved: (values: TinaDocument) => void,
+  hasFile: boolean
 ) => {
   const incoming = toFormValues(ingested);
   const before = useFormStore.getState().forms[formId];
@@ -292,7 +293,7 @@ const syncSeededForm = (
     valuesEqual(incoming, before.values, equal) &&
     JSON.stringify(incoming) !== JSON.stringify(before.values);
   seededFormId.current = formId;
-  useFormStore.getState().registerForm(formId, incoming, equal);
+  useFormStore.getState().registerForm(formId, incoming, equal, hasFile);
   useFormStore.getState().registerCollection(formId, collectionName);
   const signature = seedSignatureOf(formId, userId, seedValues);
   if (seededSignature.current === null) {
@@ -502,7 +503,8 @@ function useSeededFormSync(
   resetForm: (values: TinaDocument, options?: { keepErrors?: boolean }) => void,
   dropUploadTargets: () => void,
   collectionName: string,
-  rememberSaved: (values: TinaDocument) => void
+  rememberSaved: (values: TinaDocument) => void,
+  hasFile: boolean
 ) {
   const reseeds = useRef(0);
   const [seedKey, setSeedKey] = useState(() => `${formId}#${reseeds.current}`);
@@ -536,7 +538,8 @@ function useSeededFormSync(
       advanceSeedKey,
       dropFieldTargets,
       collectionName,
-      rememberSaved
+      rememberSaved,
+      hasFile
     );
   }, [
     formId,
@@ -550,6 +553,7 @@ function useSeededFormSync(
     dropFieldTargets,
     collectionName,
     rememberSaved,
+    hasFile,
   ]);
 
   const discardEdits = useCallback(() => {
@@ -686,7 +690,8 @@ export function FormProvider({
       methods.reset,
       dropUploadTargets,
       collection.name,
-      rememberSaved
+      rememberSaved,
+      document !== undefined
     );
 
   const waiting = useFormStore((state) => offeredCopies(state, formId));

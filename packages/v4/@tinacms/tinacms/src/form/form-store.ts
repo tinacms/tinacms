@@ -155,7 +155,7 @@ export interface FormStore {
   swapFailures: Partial<Record<FormId, number>>;
   /** Marks a rename that could not move or set aside its stored copies. A mark never repeats, so each one warns again. */
   moveFailures: Partial<Record<FormId, number>>;
-  /** Forms whose Resume prompt is hidden after a failed Resume. Leaving the document keeps it down until reload (ADR-026 §2). */
+  /** Forms whose Resume prompt is hidden after a failed Resume. Leaving the document keeps it down until reload, or until a rename or a new copy lifts it (ADR-026 §2). */
   hidden: Partial<Record<FormId, true>>;
   /** Forms the editor left while copies waited. Their Resume prompt stays down until reload or until a new copy joins the waiting list (ADR-026 §2). */
   promptDown: Partial<Record<FormId, true>>;
@@ -215,7 +215,9 @@ export interface FormStore {
   registerForm: (
     formId: FormId,
     values: FormValues,
-    equal?: FieldEquality
+    equal?: FieldEquality,
+    /** True when the values come from a file, so a stored copy is not a new document. */
+    hasFile?: boolean
   ) => void;
   setFieldValue: (
     formId: FormId,
@@ -430,30 +432,43 @@ const storeFailed = (...results: StoreResult[]) =>
 // Moves a draft found on open out of the live slot, so new edits cannot overwrite
 // it. A copy equal to the file holds nothing unsaved and goes. A copy that cannot
 // be written aside stays where it is and the form holds its edits in memory.
+// A file at this path ends the `new` mark, so a rename can come back to the name.
 const settleStoredDrafts = (
   formId: FormId,
   incoming: FormValues,
   equal: FieldEquality,
   userId: DraftUserScope,
   branch: string | undefined,
-  alreadyHeld: boolean
+  alreadyHeld: boolean,
+  hasFile: boolean
 ): { held: boolean; failed: boolean } => {
   const saved = (copy: StoredDraft) =>
     valuesEqual(toFormValues(copy.values), incoming, equal);
   let held = alreadyHeld;
   let failed = false;
+  const unmarked = (copy: StoredDraft): StoredDraft => {
+    if (!(hasFile && copy.new)) return copy;
+    const { new: _created, ...rest } = copy;
+    return rest;
+  };
   const live = readDraft(formId, userId, branch);
   if (live && !alreadyHeld) {
-    if (saved(live)) {
+    const copy = unmarked(live);
+    // The smaller text goes first, so a held copy loses the mark too.
+    if (copy !== live) writeDraft(formId, copy, userId, branch);
+    if (saved(copy)) {
       removeDraft(formId, userId, branch);
-    } else if (setDraftAside(formId, live, userId, branch) === 'failed') {
+    } else if (setDraftAside(formId, copy, userId, branch) === 'failed') {
       held = true;
       failed = true;
     }
   }
   const waiting = readWaitingDrafts(formId, userId, branch);
-  const remaining = waiting.filter((copy) => !saved(copy));
-  if (remaining.length !== waiting.length) {
+  const remaining = waiting.filter((copy) => !saved(copy)).map(unmarked);
+  if (
+    remaining.length !== waiting.length ||
+    remaining.some((copy, at) => copy !== waiting[at])
+  ) {
     const result = writeWaitingDrafts(formId, remaining, userId, branch);
     failed = failed || storeFailed(result);
   }
@@ -929,7 +944,12 @@ export const useFormStore = create<FormStore>()(
             };
           }, DEVTOOLS_ACTION.setUserId),
 
-        registerForm: (formId, values, equal = STRUCTURAL_EQUALITY) =>
+        registerForm: (
+          formId,
+          values,
+          equal = STRUCTURAL_EQUALITY,
+          hasFile = false
+        ) =>
           apply((state) => {
             const scope = state.forms[formId];
             const opening = openingScope(scope, values);
@@ -941,7 +961,8 @@ export const useFormStore = create<FormStore>()(
                   equal,
                   state.userId,
                   state.branch,
-                  state.held[formId] === true
+                  state.held[formId] === true,
+                  hasFile
                 );
             const copies = waitingOf(
               formId,
