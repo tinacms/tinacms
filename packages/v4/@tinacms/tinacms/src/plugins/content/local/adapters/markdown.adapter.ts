@@ -358,9 +358,6 @@ export const markdownAdapter = (extension: string): FormatAdapter => ({
       delete frontmatter[bodyField];
     }
     const hasFrontmatter = Object.keys(frontmatter).length > 0;
-    // gray-matter drops a `__proto__` key, and then can write no block.
-    const writesBlock =
-      matter.stringify({ content: '' }, frontmatter, MATTER_OPTIONS) !== '\n';
     const content = bodyToWrite(
       document,
       previous.content,
@@ -376,6 +373,9 @@ export const markdownAdapter = (extension: string): FormatAdapter => ({
     }
     const disabled = disabledFieldsOf(previousRaw ?? '');
     const guard = !hasFrontmatter && !disabled;
+    // gray-matter drops a `__proto__` key, and then can write no block.
+    const writesBlock =
+      matter.stringify({ content: '' }, frontmatter, MATTER_OPTIONS) !== '\n';
     // gray-matter parses a string for frontmatter again, so pass an object.
     return toDocumentEol(
       withDisabledFields(

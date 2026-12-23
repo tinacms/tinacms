@@ -323,6 +323,11 @@ describe.each(['md', 'mdx'] as const)(
       expect(read(write({ body }, raw))).toEqual({ body });
     });
 
+    it('returns the file as it was for an undefined field and no change', () => {
+      const raw = '---\ncount: 1\n---\n\nRest\n';
+      expect(write({ ...read(raw), title: undefined }, raw)).toBe(raw);
+    });
+
     it('keeps an existing empty block around a --- body', () => {
       const raw = '---\n---\n---\nRest\n';
       expect(read(raw)).toEqual({ body: '---\nRest\n' });

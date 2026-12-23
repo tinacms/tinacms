@@ -163,14 +163,14 @@ the body if it is on its own. An expression with no colon, such as
 A block of only disabled fields, such as `# title: My post`, is frontmatter.
 Each line that is not blank starts with one `#`, and the block without the `#`
 signs holds fields. A save keeps these lines at the top of the frontmatter, also
-above fields. A save removes other comments in the frontmatter. A heading
-counts as a disabled field if the text after `#` reads as a field, such as
-`# Chapter 1: Start`. `# Chapter 1:Start` and `# **Note**: hi` do not count. The
-editor does not show a disabled field, and a save keeps it. The adapter reads
-the comment lines at the top together, without the `#` signs. If one has a
-second `#`, such as `##` or `# #`, or together they are neither fields nor
-broken YAML that looks like fields, a save removes them, or the block reads as
-body if it holds no fields.
+above fields. A save removes other comments in the frontmatter. A heading counts
+as a disabled field if the text after `#` reads as a field, such as `# Chapter
+1: Start`. `# Chapter 1:Start` and `# **Note**: hi` do not count. The editor
+does not show a disabled field, and a save keeps it. The adapter reads the
+comment lines at the top together, without the `#` signs. A save removes the
+lines if one starts with two `#` signs, such as `##` or `# #`. It also removes
+them if together they are not fields and not broken YAML that looks like fields.
+If the block then holds no fields, it reads as body instead.
 
 The adapter refuses some files, and does not read them as body:
 
