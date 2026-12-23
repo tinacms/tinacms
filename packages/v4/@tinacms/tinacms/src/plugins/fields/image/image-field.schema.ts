@@ -14,6 +14,12 @@ export interface ImageFieldSchema extends BaseFieldSchema {
   cover?: ImageCoverLook;
 }
 
+declare module '../../../core/schema/field-types' {
+  interface FieldTypes {
+    image: ImageFieldSchema;
+  }
+}
+
 export const image = (
   config: Omit<ImageFieldSchema, 'type'>
 ): ImageFieldSchema => ({ ...config, type: IMAGE_FIELD_TYPE });

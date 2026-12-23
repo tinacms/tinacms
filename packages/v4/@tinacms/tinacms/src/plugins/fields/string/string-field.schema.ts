@@ -12,6 +12,12 @@ export interface StringFieldSchema extends BaseFieldSchema {
   placeholder?: string;
 }
 
+declare module '../../../core/schema/field-types' {
+  interface FieldTypes {
+    string: StringFieldSchema;
+  }
+}
+
 export const string = (
   config: Omit<StringFieldSchema, 'type'>
 ): StringFieldSchema => ({ ...config, type: STRING_FIELD_TYPE });

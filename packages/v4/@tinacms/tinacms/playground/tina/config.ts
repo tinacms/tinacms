@@ -1,6 +1,7 @@
 import {
   type ArrayTemplateSchema,
   type CollectionSchema,
+  type FieldDefinition,
   defineConfig,
   definePlugin,
   localContentPlugin,
@@ -10,7 +11,6 @@ import {
   type RichTextFieldSchema,
   type RichTextTemplate,
   required,
-  t,
 } from '@tinacms/tinacms';
 import { navDemoPlugin } from './nav-demo';
 
@@ -20,8 +20,8 @@ export const authorCollection = {
   path: 'content/authors',
   format: 'md',
   fields: [
-    t.string({ name: 'name', label: 'Name', validators: [required()] }),
-    t.string({ name: 'bio', label: 'Bio' }),
+    { type: 'string', name: 'name', label: 'Name', validators: [required()] },
+    { type: 'string', name: 'bio', label: 'Bio' },
   ],
 } satisfies CollectionSchema;
 
@@ -31,15 +31,16 @@ export const globalCollection = {
   path: 'content/global',
   format: 'json',
   fields: [
-    t.string({ name: 'siteName', label: 'Site name' }),
-    t.array({
+    { type: 'string', name: 'siteName', label: 'Site name' },
+    {
+      type: 'array',
       name: 'nav',
       label: 'Navigation',
       fields: [
-        t.string({ name: 'label', label: 'Label' }),
-        t.string({ name: 'href', label: 'Link' }),
+        { type: 'string', name: 'label', label: 'Label' },
+        { type: 'string', name: 'href', label: 'Link' },
       ],
-    }),
+    },
   ],
 } satisfies CollectionSchema;
 
@@ -47,15 +48,15 @@ const heroBlock = {
   name: 'hero',
   label: 'Hero',
   fields: [
-    t.string({ name: 'headline', label: 'Headline' }),
-    t.string({ name: 'tagline', label: 'Tagline' }),
+    { type: 'string', name: 'headline', label: 'Headline' },
+    { type: 'string', name: 'tagline', label: 'Tagline' },
   ],
 } satisfies ArrayTemplateSchema;
 
 const quoteBlock = {
   name: 'quote',
   label: 'Quote',
-  fields: [t.string({ name: 'text', label: 'Text' })],
+  fields: [{ type: 'string', name: 'text', label: 'Text' }],
 } satisfies ArrayTemplateSchema;
 
 const ctaEmbed = {
@@ -64,9 +65,9 @@ const ctaEmbed = {
   key: 'cta',
   defaultItem: { label: 'Get started' },
   fields: [
-    t.string({ name: 'label', label: 'Label', validators: [required()] }),
-    t.string({ name: 'href', label: 'Link' }),
-    t.image({ name: 'icon', label: 'Icon' }),
+    { type: 'string', name: 'label', label: 'Label', validators: [required()] },
+    { type: 'string', name: 'href', label: 'Link' },
+    { type: 'image', name: 'icon', label: 'Icon' },
   ],
 } satisfies RichTextTemplate;
 
@@ -75,7 +76,7 @@ const badgeEmbed = {
   label: 'Badge',
   key: 'badge',
   inline: true,
-  fields: [t.string({ name: 'text', label: 'Text' })],
+  fields: [{ type: 'string', name: 'text', label: 'Text' }],
 } satisfies RichTextTemplate;
 
 export const postCollection = {
@@ -85,42 +86,53 @@ export const postCollection = {
   description: 'Posts for the playground blog.',
   format: 'mdx',
   fields: [
-    t.string({
+    {
+      type: 'string',
       name: 'title',
       label: 'Title',
       validators: [required(), min(3)],
-    }),
-    t.boolean({ name: 'featured', label: 'Featured' }),
-    t.reference({ name: 'author', label: 'Author', collections: ['author'] }),
-    t.object({
+    },
+    { type: 'boolean', name: 'featured', label: 'Featured' },
+    {
+      type: 'reference',
+      name: 'author',
+      label: 'Author',
+      collections: ['author'],
+    },
+    {
+      type: 'object',
       name: 'seo',
       label: 'SEO',
       fields: [
-        t.string({ name: 'title', label: 'SEO title' }),
-        t.string({ name: 'description', label: 'SEO description' }),
-        t.object({
+        { type: 'string', name: 'title', label: 'SEO title' },
+        { type: 'string', name: 'description', label: 'SEO description' },
+        {
+          type: 'object',
           name: 'social',
           label: 'Social',
-          fields: [t.string({ name: 'handle', label: 'Handle' })],
-        }),
+          fields: [{ type: 'string', name: 'handle', label: 'Handle' }],
+        },
       ],
-    }),
-    t.array({
+    },
+    {
+      type: 'array',
       name: 'blocks',
       label: 'Blocks',
       templates: [heroBlock, quoteBlock],
-    }),
-    t.reference({
+    },
+    {
+      type: 'reference',
       name: 'related',
       label: 'Related post',
       collections: ['post'],
-    }),
-    t.richText({
+    },
+    {
+      type: 'rich-text',
       name: 'body',
       label: 'Body',
       isBody: true,
       templates: [ctaEmbed, badgeEmbed],
-    }),
+    },
   ],
   allowedActions: { canCreateNestedFolder: true },
   help: {
@@ -133,7 +145,7 @@ const longTemplates = Array.from({ length: 10 }, (_, index) => ({
   name: `block${index + 1}`,
   label: `Template number ${index + 1} with a rather long name that must wrap`,
   previewImage: 'preview.svg',
-  fields: [t.string({ name: 'text', label: 'Text' })],
+  fields: [{ type: 'string', name: 'text', label: 'Text' }],
 })) satisfies ArrayTemplateSchema[];
 
 const nestedRichText = {
@@ -150,50 +162,57 @@ export const pageCollection = {
   description: 'Landing pages with visual and plain blocks.',
   format: 'mdx',
   fields: [
-    t.string({ name: 'title', label: 'Title' }),
-    t.array({
+    { type: 'string', name: 'title', label: 'Title' },
+    {
+      type: 'array',
       name: 'visual',
       label: 'Visual blocks',
       picker: 'grid',
       templates: longTemplates,
-    }),
-    t.array({
+    },
+    {
+      type: 'array',
       name: 'plain',
       label: 'Plain blocks',
       picker: 'list',
       templates: longTemplates,
-    }),
-    t.image({ name: 'hero', label: 'Hero image' }),
-    t.richText({ name: 'summary', label: 'Summary' }),
-    t.object({
+    },
+    { type: 'image', name: 'hero', label: 'Hero image' },
+    { type: 'rich-text', name: 'summary', label: 'Summary' },
+    {
+      type: 'object',
       name: 'section',
       label: 'Section',
       fields: [
-        t.object({
+        {
+          type: 'object',
           name: 'inner',
           label: 'Inner',
           fields: [
-            t.richText({
+            {
+              type: 'rich-text',
               name: 'notes',
               label: 'Notes',
               overrides: nestedRichText,
-            }),
+            },
           ],
-        }),
+        },
       ],
-    }),
-    t.array({
+    },
+    {
+      type: 'array',
       name: 'items',
       label: 'Items',
       fields: [
-        t.string({ name: 'heading', label: 'Heading' }),
-        t.richText({
+        { type: 'string', name: 'heading', label: 'Heading' },
+        {
+          type: 'rich-text',
           name: 'text',
           label: 'Text',
           overrides: nestedRichText,
-        }),
+        },
       ],
-    }),
+    },
   ],
   allowedActions: { canDelete: false, canDuplicate: false },
 } satisfies CollectionSchema;
@@ -205,10 +224,16 @@ export const checklistCollection = {
   description: 'Two required fields, for the error list.',
   format: 'mdx',
   fields: [
-    t.string({ name: 'first', label: 'First', validators: [required()] }),
-    t.string({ name: 'second', label: 'Second', validators: [required()] }),
-    t.string({ name: 'note', label: 'Note' }),
-    t.select({
+    { type: 'string', name: 'first', label: 'First', validators: [required()] },
+    {
+      type: 'string',
+      name: 'second',
+      label: 'Second',
+      validators: [required()],
+    },
+    { type: 'string', name: 'note', label: 'Note' },
+    {
+      type: 'select',
       name: 'choice',
       label: 'Choice',
       options: [
@@ -218,17 +243,19 @@ export const checklistCollection = {
           label: `${'A very long option label that must wrap or truncate '.repeat(2)}end`,
         },
       ],
-    }),
-    t.reference({
+    },
+    {
+      type: 'reference',
       name: 'related',
       label: 'Related post',
       collections: ['post'],
-    }),
-    t.array({
+    },
+    {
+      type: 'array',
       name: 'gallery',
       label: 'Gallery',
-      of: t.image({ name: 'item', label: 'Image' }),
-    }),
+      of: { type: 'image', name: 'item', label: 'Image' },
+    },
   ],
 } satisfies CollectionSchema;
 
@@ -239,9 +266,11 @@ export const manyRequiredCollection = {
   description: 'Twelve required fields, for the error count.',
   format: 'mdx',
   fields: [
-    t.string({ name: 'note', label: 'Note' }),
-    ...Array.from({ length: 12 }, (_, index) =>
-      t.string({
+    { type: 'string', name: 'note', label: 'Note' },
+    ...Array.from(
+      { length: 12 },
+      (_, index): FieldDefinition => ({
+        type: 'string',
         name: `f${index + 1}`,
         label: `Field ${index + 1}`,
         validators: [required()],
@@ -250,7 +279,9 @@ export const manyRequiredCollection = {
   ],
 } satisfies CollectionSchema;
 
-const lockItem = [t.string({ name: 'text', label: 'Text' })];
+const lockItem: FieldDefinition[] = [
+  { type: 'string', name: 'text', label: 'Text' },
+];
 
 export const lockableCollection = {
   name: 'lockable',
@@ -259,13 +290,14 @@ export const lockableCollection = {
   description: 'One list that can be edited and one that is disabled.',
   format: 'mdx',
   fields: [
-    t.array({ name: 'open', label: 'Open list', fields: lockItem }),
-    t.array({
+    { type: 'array', name: 'open', label: 'Open list', fields: lockItem },
+    {
+      type: 'array',
       name: 'locked',
       label: 'Locked list',
       disabled: true,
       fields: lockItem,
-    }),
+    },
   ],
 } satisfies CollectionSchema;
 
@@ -277,8 +309,8 @@ export const seoDefaultsCollection = {
   format: 'json',
   hidden: true,
   fields: [
-    t.string({ name: 'title', label: 'Default title' }),
-    t.string({ name: 'description', label: 'Default description' }),
+    { type: 'string', name: 'title', label: 'Default title' },
+    { type: 'string', name: 'description', label: 'Default description' },
   ],
 } satisfies CollectionSchema;
 
@@ -293,17 +325,22 @@ export const templatesCollection = {
       name: 'article',
       label: 'Article',
       fields: [
-        t.string({ name: 'title', label: 'Title', validators: [required()] }),
-        t.string({ name: 'summary', label: 'Summary' }),
-        t.richText({ name: 'body', label: 'Body', isBody: true }),
+        {
+          type: 'string',
+          name: 'title',
+          label: 'Title',
+          validators: [required()],
+        },
+        { type: 'string', name: 'summary', label: 'Summary' },
+        { type: 'rich-text', name: 'body', label: 'Body', isBody: true },
       ],
     },
     {
       name: 'announcement',
       label: 'Announcement',
       fields: [
-        t.string({ name: 'headline', label: 'Headline' }),
-        t.boolean({ name: 'pinned', label: 'Pinned' }),
+        { type: 'string', name: 'headline', label: 'Headline' },
+        { type: 'boolean', name: 'pinned', label: 'Pinned' },
       ],
     },
   ],
@@ -319,7 +356,7 @@ export const manyTemplatesCollection = {
   templates: Array.from({ length: 12 }, (_, index) => ({
     name: `variant${index + 1}`,
     label: `Variant ${index + 1}`,
-    fields: [t.string({ name: 'title', label: 'Title' })],
+    fields: [{ type: 'string', name: 'title', label: 'Title' }],
   })),
 } satisfies CollectionSchema;
 
@@ -330,8 +367,9 @@ const displayCollection = {
   description: 'The display option on blocks, lists and deep objects.',
   format: 'mdx',
   fields: [
-    t.string({ name: 'title', label: 'Title' }),
-    t.array({
+    { type: 'string', name: 'title', label: 'Title' },
+    {
+      type: 'array',
       name: 'blocks',
       label: 'Collapsible blocks',
       display: 'collapsible',
@@ -340,41 +378,46 @@ const displayCollection = {
           name: 'features',
           label: 'Features',
           fields: [
-            t.string({ name: 'heading', label: 'Heading' }),
-            t.array({
+            { type: 'string', name: 'heading', label: 'Heading' },
+            {
+              type: 'array',
               name: 'features',
               label: 'Feature list',
               display: 'collapsible',
-              fields: [t.string({ name: 'name', label: 'Name' })],
-            }),
+              fields: [{ type: 'string', name: 'name', label: 'Name' }],
+            },
           ],
         },
       ],
-    }),
-    t.array({
+    },
+    {
+      type: 'array',
       name: 'links',
       label: 'Links that drill in',
       display: 'drillIn',
-      fields: [t.string({ name: 'label', label: 'Label' })],
-    }),
-    t.object({
+      fields: [{ type: 'string', name: 'label', label: 'Label' }],
+    },
+    {
+      type: 'object',
       name: 'seo',
       label: 'SEO',
       fields: [
-        t.object({
+        {
+          type: 'object',
           name: 'social',
           label: 'Social',
           fields: [
-            t.object({
+            {
+              type: 'object',
               name: 'card',
               label: 'Deep collapsible card',
               display: 'collapsible',
-              fields: [t.string({ name: 'handle', label: 'Handle' })],
-            }),
+              fields: [{ type: 'string', name: 'handle', label: 'Handle' }],
+            },
           ],
-        }),
+        },
       ],
-    }),
+    },
   ],
 } satisfies CollectionSchema;
 

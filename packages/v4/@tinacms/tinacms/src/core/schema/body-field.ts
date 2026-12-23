@@ -1,8 +1,10 @@
 import { invariant } from '../invariant';
-import type { CollectionSchema, TemplateSchema } from './types';
+import type { CollectionSchema, FieldSchema, TemplateSchema } from './types';
+
+const isBodyField = (field: FieldSchema): boolean => field.isBody === true;
 
 const bodyNamesOf = (template: TemplateSchema): string[] =>
-  template.fields.filter((field) => field.isBody).map((field) => field.name);
+  template.fields.filter(isBodyField).map((field) => field.name);
 
 export const resolveTemplateBodyField = (
   collectionName: string,
@@ -24,7 +26,9 @@ export const resolveTemplateBodyField = (
   const [bodyName] = bodyNames;
   if (bodyName !== undefined) {
     const clash = templates.find((template) =>
-      template.fields.some((field) => !field.isBody && field.name === bodyName)
+      template.fields.some(
+        (field) => !isBodyField(field) && field.name === bodyName
+      )
     );
     invariant(
       !clash,
@@ -41,7 +45,7 @@ export const resolveCollectionBodyField = (
   if (collection.templates) {
     return resolveTemplateBodyField(collection.name, collection.templates);
   }
-  const found = collection.fields.filter((field) => field.isBody);
+  const found = collection.fields.filter(isBodyField);
   invariant(
     found.length <= 1,
     'content-multiple-body-fields',

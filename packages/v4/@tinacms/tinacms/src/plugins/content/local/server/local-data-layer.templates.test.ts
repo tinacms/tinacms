@@ -2,7 +2,10 @@ import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CollectionSchema } from '../../../../core/schema/types';
+import type {
+  CollectionSchema,
+  FieldDefinition,
+} from '../../../../core/schema/types';
 import { t } from '../../../fields';
 import { createGraphQLPipeline } from '../graphql/graphql-pipeline';
 import { createLocalDataLayer, type LocalDataLayer } from './local-data-layer';
@@ -157,7 +160,7 @@ describe('update in a collection with templates', () => {
 });
 
 describe('body-field validation when collections are supplied directly', () => {
-  const body = { name: 'body', type: 'rich-text', isBody: true };
+  const body = t.richText({ name: 'body', isBody: true });
   const templated = (
     templates: NonNullable<CollectionSchema['templates']>
   ): CollectionSchema[] => [

@@ -8,6 +8,12 @@ export interface NumberFieldSchema extends BaseFieldSchema {
   step?: number;
 }
 
+declare module '../../../core/schema/field-types' {
+  interface FieldTypes {
+    number: NumberFieldSchema;
+  }
+}
+
 export const number = (
   config: Omit<NumberFieldSchema, 'type'>
 ): NumberFieldSchema => ({ ...config, type: NUMBER_FIELD_TYPE });

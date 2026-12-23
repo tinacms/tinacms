@@ -10,18 +10,16 @@ code is in `plugins/fields/rich-text/`.
 
 ## Authoring
 
-`t.richText({...})` adds `type: 'rich-text'` (`RICH_TEXT_FIELD_TYPE`) to the
-config:
+A rich-text field has `type: 'rich-text'` (`RICH_TEXT_FIELD_TYPE`). `t.richText({...})` is a
+helper that returns the same object:
 
 ```ts
-import { t } from '@tinacms/tinacms';
-
 const collection = {
   name: 'post',
   format: 'mdx',
   fields: [
-    t.string({ name: 'title', validators: [required()] }),
-    t.richText({ name: 'body', label: 'Body', isBody: true }),
+    { type: 'string', name: 'title', validators: [required()] },
+    { type: 'rich-text', name: 'body', label: 'Body', isBody: true },
   ],
 };
 ```
@@ -71,7 +69,7 @@ A rich-text `defaultValue` is written in stored form, which is the codec's sourc
 string. With the default codec, that is markdown:
 
 ```ts
-t.richText({ name: 'body', defaultValue: 'Write something here.\n\n- First point' })
+{ type: 'rich-text', name: 'body', defaultValue: 'Write something here.\n\n- First point' }
 ```
 
 ## The codec: what the file holds, and what the editor edits
@@ -111,7 +109,7 @@ the same parser v3 used, so a v3 content folder opens unchanged. A field can
 override it:
 
 ```ts
-t.richText({ name: 'body', isBody: true, codec: myCodec })
+{ type: 'rich-text', name: 'body', isBody: true, codec: myCodec }
 ```
 
 `codecFor(node)` resolves it, and lives beside the default rather than beside the

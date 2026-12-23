@@ -18,16 +18,14 @@ All seven live in `plugins/fields/datetime/`:
 
 ## Authoring
 
-`t.datetime({...})` stamps `type: 'datetime'` (`DATETIME_FIELD_TYPE`) onto the
-config:
+A datetime field has `type: 'datetime'` (`DATETIME_FIELD_TYPE`). `t.datetime({...})` is a
+helper that returns the same object:
 
 ```ts
-import { t } from '@tinacms/tinacms';
-
 const collection = {
   name: 'post',
   fields: [
-    t.datetime({ name: 'published', label: 'Published', validators: [required()] }),
+    { type: 'datetime', name: 'published', label: 'Published', validators: [required()] },
   ],
 };
 ```

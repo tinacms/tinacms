@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { composeConfig, defineConfig } from './config';
 import { definePlugin } from './core/plugin';
-import type { CollectionSchema, FieldSchema } from './core/schema/types';
+import type { CollectionSchema, FieldDefinition } from './core/schema/types';
 import { corePlugins, t } from './plugins/fields';
 
 const contentPlugin = definePlugin({
@@ -81,7 +81,7 @@ describe('core plugins with unmet dependencies', () => {
     dependsOn: ['media'],
   });
 
-  const schemaWith = (fields: FieldSchema[]) => ({
+  const schemaWith = (fields: FieldDefinition[]) => ({
     collections: [{ name: 'post', format: 'md' as const, fields }],
   });
 
@@ -158,7 +158,7 @@ describe('core plugins with unmet dependencies', () => {
     ]);
   });
 
-  it.each<[string, FieldSchema[]]>([
+  it.each<[string, FieldDefinition[]]>([
     ['at the top level', [{ name: 'hero', type: 'image' }]],
     [
       'inside an object',
@@ -175,7 +175,12 @@ describe('core plugins with unmet dependencies', () => {
           name: 'body',
           type: 'rich-text',
           templates: [
-            { name: 'figure', fields: [{ name: 'src', type: 'image' }] },
+            {
+              name: 'figure',
+              label: 'Figure',
+              key: 'figure',
+              fields: [{ name: 'src', type: 'image' }],
+            },
           ],
         },
       ],

@@ -21,24 +21,24 @@ The four files are in `plugins/fields/object/`:
 
 ## Authoring
 
-`t.object({...})` adds `type: 'object'` (`OBJECT_FIELD_TYPE`) to the config. Its
-`fields` property is an ordinary array of `FieldSchema` nodes, the same shape a
+An object field has `type: 'object'` (`OBJECT_FIELD_TYPE`). `t.object({...})` is a
+helper that returns the same object. Its
+`fields` property is an ordinary array of `FieldDefinition` nodes, the same shape a
 collection uses for its own `fields`:
 
 ```ts
-import { t } from '@tinacms/tinacms';
-
 const collection = {
   name: 'page',
   fields: [
-    t.object({
+    {
+      type: 'object',
       name: 'seo',
       label: 'SEO',
       fields: [
-        t.string({ name: 'title', label: 'Title', validators: [required()] }),
-        t.string({ name: 'description', label: 'Description' }),
+        { type: 'string', name: 'title', label: 'Title', validators: [required()] },
+        { type: 'string', name: 'description', label: 'Description' },
       ],
-    }),
+    },
   ],
 };
 ```
@@ -47,7 +47,7 @@ const collection = {
 
 | Key | Type | Effect |
 |---|---|---|
-| `fields` | `FieldSchema[]` (required) | the nested fields, keyed by each field's own `name` |
+| `fields` | `FieldDefinition[]` (required) | the nested fields, keyed by each field's own `name` |
 
 Every field also takes `description`, `defaultValue` and `hidden`. Refer to
 [Options every field takes](./field-plugins.md#options-every-field-takes).
@@ -135,7 +135,7 @@ show empty and the key is omitted on save).
 
 ## Display
 
-`display` sits at the top level of `t.object` and picks the look:
+`display` sits at the top level of the object field and picks the look:
 
 | `display` | Look |
 |---|---|

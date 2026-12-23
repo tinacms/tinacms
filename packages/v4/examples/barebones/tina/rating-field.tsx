@@ -1,4 +1,4 @@
-import { type ValidatorRef, definePlugin } from '@tinacms/tinacms';
+import { type BaseFieldSchema, definePlugin } from '@tinacms/tinacms';
 import { defineClientPlugin } from '@tinacms/tinacms/client';
 import {
   FieldWrapper,
@@ -7,15 +7,16 @@ import {
   useFieldValue,
 } from '@tinacms/tinacms/react';
 
-// TODO: this won't be needed once we are building 't' from all plugins.
-export const rating = (config: {
-  name: string;
-  label?: string;
-  validators?: ValidatorRef[];
-}) => ({
-  ...config,
-  type: 'rating' as const,
-});
+interface RatingFieldSchema extends BaseFieldSchema {
+  type: 'rating';
+}
+
+// Lets a collection hold `{ type: 'rating', ... }`.
+declare module '@tinacms/tinacms' {
+  interface FieldTypes {
+    rating: RatingFieldSchema;
+  }
+}
 
 export const ratingFieldPlugin = definePlugin({
   name: 'example:field:rating',

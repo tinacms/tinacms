@@ -4,7 +4,7 @@ import { asResolvedConfig } from '../config';
 import { definePlugin, type PluginManifest } from '../core/plugin';
 import type {
   CollectionSchema,
-  FieldSchema,
+  FieldDefinition,
   TinaDocument,
 } from '../core/schema/types';
 import { FormProvider, TinaProvider } from '../editor';
@@ -75,7 +75,9 @@ type Case = {
   absentWhenLocked?: boolean;
   /** The control that takes the edit, or `null` when the field drew none. Defaults to the one labelled "Field". */
   control?: (expectEditable: boolean) => Promise<HTMLElement | null>;
-  node: (state: Pick<FieldSchema, 'disabled' | 'readOnly'>) => FieldSchema;
+  node: (
+    state: Pick<FieldDefinition, 'disabled' | 'readOnly'>
+  ) => FieldDefinition;
   document: TinaDocument;
 };
 

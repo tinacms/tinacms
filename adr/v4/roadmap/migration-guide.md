@@ -184,7 +184,7 @@ The workflow shape (branches → PR → merge) is unchanged. The **location** of
 
 ## Schema
 
-The schema helpers (`defineCollection`, `t.string`, `t.object`, `t.list`, `t.reference`) are conceptually preserved from v2. The exact API will be pinned down in the Configuration ADR (not yet written — see [Milestones M3](./milestones.md)).
+Fields stay plain objects, as in v3: `{ type: 'string', name: 'title' }`. The `t.*` helpers return the same objects. See [Public API](../api/public-api.md).
 
 ### Field options
 

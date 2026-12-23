@@ -174,10 +174,25 @@ The properties of the descriptor:
   a nested compound field is not addressed by its bare name. Refer to
   [Compound fields](#compound-fields) below.
 
-### 3. The schema helper function and the validator (`.schema.ts`)
+### 3. The schema type and the validator (`.schema.ts`)
 
-`t.string({...})` is the typed function that authors call in a collection. It
-adds `type: 'string'` to the config. The related function `stringSchema(node)`
+An author writes a field as a plain object: `{ type: 'string', name: 'title' }`.
+The plugin adds its schema interface to `FieldTypes`. TypeScript then knows
+which options go with that `type`, at every level of a collection.
+`FieldDefinition` is the union of every entry in `FieldTypes`.
+
+```ts
+declare module '../../../core/schema/field-types' {
+  interface FieldTypes {
+    string: StringFieldSchema;
+  }
+}
+```
+
+A plugin outside this package declares the module `'@tinacms/tinacms'` instead.
+`examples/barebones/tina/rating-field.tsx` is an example.
+
+`t.string({...})` is a helper that returns the same object. The related function `stringSchema(node)`
 converts `required`, `min`, `max`, and `pattern` into Zod rules.
 
 ```ts
@@ -279,7 +294,7 @@ These options sit at the top level of a field. v4 has no `ui` wrapper
   is markdown:
 
 ```ts
-t.richText({ name: 'body', defaultValue: 'Write something here.\n\n- First point' })
+{ type: 'rich-text', name: 'body', defaultValue: 'Write something here.\n\n- First point' }
 ```
 
 ### `hidden`
@@ -356,8 +371,8 @@ plugin registers (`plugins/validators/`). A collection attaches them like any
 other:
 
 ```ts
-t.string({ name: 'title', validators: [required(), min(3)] });
-t.array({ name: 'tags', fields: [...], validators: [max(5)] });
+{ type: 'string', name: 'title', validators: [required(), min(3)] }
+{ type: 'array', name: 'tags', fields: [...], validators: [max(5)] }
 ```
 
 Two descriptor hooks let a field type answer them:
@@ -404,13 +419,14 @@ in the plugin; the collection supplies only the data that configures it.
 
 ```ts
 // Wrong. A function is not JSON, and this does not compile.
-t.string({
+{
+  type: 'string',
   name: 'slug',
   validators: [{ name: 'custom', args: [(value) => value.length > 3] }],
-});
+}
 
 // Correct. The plugin holds the logic; the collection supplies the number.
-t.string({ name: 'slug', validators: [minLength(3)] });
+{ type: 'string', name: 'slug', validators: [minLength(3)] }
 ```
 
 A rule that one collection needs, and that no data can configure, is a field
@@ -444,12 +460,11 @@ This example makes a color field:
 2. In `.plugin.ts`, set `field.type` to `'color'`. In `.client.tsx`, use an
    `<input type="color">` component. Set `defaultValue` to `'#000000'`. Add an
    optional `validate` function for the hexadecimal value.
-3. In `.schema.ts`, write the `color()` helper function. It adds
-   `type: 'color'`.
-4. Add the plugin to `corePlugins`, and add `color` to `t`. Both are in
-   `plugins/fields/index.ts`.
+3. In `.schema.ts`, write `ColorFieldSchema` with `type: 'color'`, and add it
+   to `FieldTypes`.
+4. Add the plugin to `corePlugins` in `plugins/fields/index.ts`.
 5. Confirm the new field works as an `array` item field, not only at the top
-   level of a collection. Put `color({...})` in an `array`'s own `fields`, and
+   level of a collection. Put `{ type: 'color', ... }` in an `array`'s own `fields`, and
    render it nested (`items.0.swatch`). An item field renders through
    `<FieldNode>`, not `<Field>` — refer to
    [Compound fields](#compound-fields). A field that reads something only a

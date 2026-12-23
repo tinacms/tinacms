@@ -8,6 +8,12 @@ export interface ReferenceFieldSchema extends BaseFieldSchema {
   collections: string[];
 }
 
+declare module '../../../core/schema/field-types' {
+  interface FieldTypes {
+    reference: ReferenceFieldSchema;
+  }
+}
+
 export const reference = (
   config: Omit<ReferenceFieldSchema, 'type'>
 ): ReferenceFieldSchema => ({

@@ -13,6 +13,12 @@ export interface SelectFieldSchema extends BaseFieldSchema {
   options: SelectFieldOption[];
 }
 
+declare module '../../../core/schema/field-types' {
+  interface FieldTypes {
+    select: SelectFieldSchema;
+  }
+}
+
 export const select = (
   config: Omit<SelectFieldSchema, 'type'>
 ): SelectFieldSchema => ({ ...config, type: SELECT_FIELD_TYPE });

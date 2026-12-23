@@ -23,6 +23,7 @@
         ],
         "fields": [
           {
+            "type": "string",
             "name": "title",
             "label": "Title",
             "validators": [
@@ -36,41 +37,41 @@
                   "Start with a capital letter"
                 ]
               }
-            ],
-            "type": "string"
+            ]
           },
           {
+            "type": "string",
             "name": "slug",
             "label": "Slug",
-            "description": "Filled in from the title when you save",
-            "type": "string"
+            "description": "Filled in from the title when you save"
           },
           {
+            "type": "string",
             "name": "legacyId",
-            "hidden": true,
-            "type": "string"
+            "hidden": true
           },
           {
+            "type": "boolean",
             "name": "featured",
-            "label": "Featured",
-            "type": "boolean"
+            "label": "Featured"
           },
           {
+            "type": "image",
             "name": "heroImage",
             "label": "Hero image",
-            "cover": "wide",
-            "type": "image"
+            "cover": "wide"
           },
           {
+            "type": "array",
             "name": "gallery",
             "label": "Gallery",
             "of": {
-              "name": "image",
-              "type": "image"
-            },
-            "type": "array"
+              "type": "image",
+              "name": "image"
+            }
           },
           {
+            "type": "rating",
             "name": "stars",
             "label": "Stars",
             "validators": [
@@ -82,16 +83,16 @@
                   "Rate the post before you publish it"
                 ]
               }
-            ],
-            "type": "rating"
+            ]
           },
           {
+            "type": "rich-text",
             "name": "body",
             "label": "Body",
-            "isBody": true,
-            "type": "rich-text"
+            "isBody": true
           },
           {
+            "type": "array",
             "name": "authors",
             "label": "Authors",
             "defaultItem": {
@@ -99,11 +100,12 @@
             },
             "fields": [
               {
+                "type": "string",
                 "name": "name",
-                "label": "Name",
-                "type": "string"
+                "label": "Name"
               },
               {
+                "type": "string",
                 "name": "alias",
                 "label": "Alias",
                 "validators": [
@@ -114,11 +116,9 @@
                       "Alias must differ from the name"
                     ]
                   }
-                ],
-                "type": "string"
+                ]
               }
-            ],
-            "type": "array"
+            ]
           },
           {
             "type": "reference",
@@ -129,6 +129,7 @@
             "label": "Pages Reference"
           },
           {
+            "type": "select",
             "name": "status",
             "label": "Status",
             "options": [
@@ -140,30 +141,29 @@
                 "value": "published",
                 "label": "Published"
               }
-            ],
-            "type": "select"
+            ]
           },
           {
+            "type": "object",
             "name": "seo",
             "label": "SEO",
             "fields": [
               {
+                "type": "string",
                 "name": "title",
                 "label": "Title",
                 "validators": [
                   {
                     "name": "required"
                   }
-                ],
-                "type": "string"
+                ]
               },
               {
+                "type": "string",
                 "name": "description",
-                "label": "Description",
-                "type": "string"
+                "label": "Description"
               }
-            ],
-            "type": "object"
+            ]
           }
         ]
       },
@@ -174,31 +174,32 @@
         "format": "mdx",
         "fields": [
           {
+            "type": "string",
             "name": "title",
             "label": "Title",
             "validators": [
               {
                 "name": "required"
               }
-            ],
-            "type": "string"
+            ]
           },
           {
+            "type": "boolean",
             "name": "featured",
-            "label": "Featured",
-            "type": "boolean"
+            "label": "Featured"
           },
           {
+            "type": "array",
             "name": "tags",
             "label": "Tags",
             "of": {
+              "type": "string",
               "name": "tag",
-              "label": "Tag",
-              "type": "string"
-            },
-            "type": "array"
+              "label": "Tag"
+            }
           },
           {
+            "type": "array",
             "name": "blocks",
             "label": "Blocks",
             "picker": "grid",
@@ -212,19 +213,19 @@
                 "previewImage": "posts/llama.avif",
                 "fields": [
                   {
+                    "type": "string",
                     "name": "headline",
                     "label": "Headline",
                     "validators": [
                       {
                         "name": "required"
                       }
-                    ],
-                    "type": "string"
+                    ]
                   },
                   {
+                    "type": "string",
                     "name": "tagline",
-                    "label": "Tagline",
-                    "type": "string"
+                    "label": "Tagline"
                   }
                 ]
               },
@@ -233,25 +234,24 @@
                 "label": "Call to action",
                 "fields": [
                   {
+                    "type": "string",
                     "name": "label",
                     "label": "Label",
                     "validators": [
                       {
                         "name": "required"
                       }
-                    ],
-                    "type": "string"
+                    ]
                   },
                   {
+                    "type": "string",
                     "name": "link",
                     "label": "Link",
-                    "defaultValue": "/docs",
-                    "type": "string"
+                    "defaultValue": "/docs"
                   }
                 ]
               }
-            ],
-            "type": "array"
+            ]
           }
         ]
       }

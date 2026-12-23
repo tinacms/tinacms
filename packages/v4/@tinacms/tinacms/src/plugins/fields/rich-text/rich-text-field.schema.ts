@@ -37,6 +37,12 @@ export interface RichTextFieldSchema extends BaseFieldSchema {
   codec?: RichTextCodec;
 }
 
+declare module '../../../core/schema/field-types' {
+  interface FieldTypes {
+    'rich-text': RichTextFieldSchema;
+  }
+}
+
 export const richText = (
   config: Omit<RichTextFieldSchema, 'type'>
 ): RichTextFieldSchema => ({ ...config, type: RICH_TEXT_FIELD_TYPE });

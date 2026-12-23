@@ -22,7 +22,8 @@ The files are in `plugins/fields/array/`:
 
 ## Authoring
 
-`t.array({...})` adds `type: 'array'` (`ARRAY_FIELD_TYPE`) to the config. An
+An array field has `type: 'array'` (`ARRAY_FIELD_TYPE`). `t.array({...})` is a
+helper that returns the same object. An
 array declares its items with exactly one of `fields`, `templates` or `of`
 ([ADR-017 §4](https://github.com/tinacms/tinacmsv4-docs/blob/main/adr/017-content-model.md)).
 Each shape sets the other two keys to `never`, so TypeScript rejects a config
@@ -35,28 +36,29 @@ const hero = {
   name: 'hero',
   label: 'Hero',
   defaultItem: { headline: 'A new hero' },
-  fields: [t.string({ name: 'headline', label: 'Headline' })],
+  fields: [{ type: 'string', name: 'headline', label: 'Headline' }],
 } satisfies TemplateSchema;
 
 const collection = {
   name: 'page',
   fields: [
     // Every item has the same shape.
-    t.array({
+    {
+      type: 'array',
       name: 'authors',
-      fields: [t.string({ name: 'name', label: 'Name' })],
-    }),
+      fields: [{ type: 'string', name: 'name', label: 'Name' }],
+    },
     // Each item picks a template. This is a block-based field.
-    t.array({ name: 'blocks', templates: [hero] }),
+    { type: 'array', name: 'blocks', templates: [hero] },
     // Each item is a single value of the `of` field type.
-    t.array({ name: 'tags', of: t.string({ name: 'tag', label: 'Tag' }) }),
+    { type: 'array', name: 'tags', of: { type: 'string', name: 'tag', label: 'Tag' } },
   ],
 };
 ```
 
 | Key | Type | Items | Stored value |
 |---|---|---|---|
-| `fields` | `FieldSchema[]` | objects with one shape | `[{ name: 'Ivan' }]` |
+| `fields` | `FieldDefinition[]` | objects with one shape | `[{ name: 'Ivan' }]` |
 | `templates` | `TemplateSchema[]` | objects, each with its own template | `[{ _template: 'hero', headline: 'Hi' }]` |
 | `of` | `ScalarFieldSchema` | single values; an object or array here is rejected (ADR-017 §4) | `['news', 'release']` |
 
@@ -95,7 +97,8 @@ A template of a templates array has `name`, `label?`, `fields`, `defaultItem?`,
   replaces the v3 `previewSrc`.
 
 ```ts
-t.array({
+{
+  type: 'array',
   name: 'blocks',
   picker: 'grid',
   templates: [
@@ -104,10 +107,10 @@ t.array({
       previewImage: '/blocks/hero.png',
       defaultItem: { headline: 'New hero' },
       itemLabel: (item) => String(item.headline ?? ''),
-      fields: [t.string({ name: 'headline' })],
+      fields: [{ type: 'string', name: 'headline' }],
     },
   ],
-})
+}
 ```
 
 `hidden` and `description` on the `of` field of a scalar array fail the build.

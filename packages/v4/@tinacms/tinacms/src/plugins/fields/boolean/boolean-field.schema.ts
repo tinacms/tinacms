@@ -7,6 +7,12 @@ export interface BooleanFieldSchema extends BaseFieldSchema {
   type: typeof BOOLEAN_FIELD_TYPE;
 }
 
+declare module '../../../core/schema/field-types' {
+  interface FieldTypes {
+    boolean: BooleanFieldSchema;
+  }
+}
+
 export const boolean = (
   config: Omit<BooleanFieldSchema, 'type'>
 ): BooleanFieldSchema => ({ ...config, type: BOOLEAN_FIELD_TYPE });

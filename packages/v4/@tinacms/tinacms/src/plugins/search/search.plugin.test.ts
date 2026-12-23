@@ -51,13 +51,30 @@ const collections: CollectionSchema[] = [
         name: 'body',
         type: 'rich-text',
         templates: [
-          { name: 'Cta', fields: [{ name: 'label', type: 'string' }] },
-          { name: 'Note', fields: [{ name: 'label', type: 'string' }] },
+          {
+            name: 'Cta',
+            label: 'Cta',
+            key: 'cta',
+            fields: [{ name: 'label', type: 'string' }],
+          },
+          {
+            name: 'Note',
+            label: 'Note',
+            key: 'note',
+            fields: [{ name: 'label', type: 'string' }],
+          },
           {
             name: 'Callout',
+            label: 'Callout',
+            key: 'callout',
             fields: [{ name: 'children', type: 'rich-text' }],
           },
-          { name: 'Badge', fields: [{ name: 'children', type: 'rich-text' }] },
+          {
+            name: 'Badge',
+            label: 'Badge',
+            key: 'badge',
+            fields: [{ name: 'children', type: 'rich-text' }],
+          },
         ],
       },
     ],

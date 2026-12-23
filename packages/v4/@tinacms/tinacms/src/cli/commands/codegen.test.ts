@@ -1,3 +1,4 @@
+import type { FieldDefinition } from '../../core/schema/types';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -15,7 +16,7 @@ import {
 let rootDir: string;
 let lockPath: string;
 
-const config = (fields: { name: string; type: string }[]): ResolvedConfig =>
+const config = (fields: FieldDefinition[]): ResolvedConfig =>
   asResolvedConfig({
     plugins: [
       definePlugin({ name: 'test:content', provides: ['content'] }),

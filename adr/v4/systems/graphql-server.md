@@ -68,8 +68,8 @@ defineConfig({
         path: 'content/posts',
         format: 'mdx',
         fields: [
-          t.string({ name: 'title', label: 'Title', required: true }),
-          t.richText({ name: 'body', label: 'Body' }),
+          { type: 'string', name: 'title', label: 'Title', required: true },
+          { type: 'rich-text', name: 'body', label: 'Body' },
         ],
       }),
     ],

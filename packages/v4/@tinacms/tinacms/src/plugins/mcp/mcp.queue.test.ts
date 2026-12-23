@@ -16,7 +16,7 @@ import {
   reject,
 } from '../../core/form/hooks';
 import { definePlugin } from '../../core/plugin';
-import type { TinaDocument } from '../../core/schema/types';
+import type { TinaDocument, FieldDefinition } from '../../core/schema/types';
 import { createRpcHandler } from '../../rpc/handler';
 import { defineServerPlugin, toUserId } from '../../server';
 import { type McpToolOutcome, mcpClient } from '../../test/mcp-client';
@@ -93,7 +93,7 @@ const hooksPlugin = defineHooksPlugin('test:hooks', [
   }),
 ]);
 
-const fields = [
+const fields: FieldDefinition[] = [
   { type: 'string', name: 'title', validators: [{ name: 'required' }] },
   { type: 'string', name: 'body' },
   { type: 'string', name: 'status' },

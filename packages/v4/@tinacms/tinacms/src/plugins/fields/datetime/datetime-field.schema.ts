@@ -8,6 +8,12 @@ export interface DatetimeFieldSchema extends BaseFieldSchema {
   placeholder?: string;
 }
 
+declare module '../../../core/schema/field-types' {
+  interface FieldTypes {
+    datetime: DatetimeFieldSchema;
+  }
+}
+
 export const datetime = (
   config: Omit<DatetimeFieldSchema, 'type'>
 ): DatetimeFieldSchema => ({ ...config, type: DATETIME_FIELD_TYPE });

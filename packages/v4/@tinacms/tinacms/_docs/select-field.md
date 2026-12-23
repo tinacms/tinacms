@@ -19,15 +19,15 @@ The files are in `plugins/fields/select/`:
 
 ## Authoring
 
-`t.select({...})` adds `type: 'select'` (`SELECT_FIELD_TYPE`) to the config:
+A select field has `type: 'select'` (`SELECT_FIELD_TYPE`). `t.select({...})` is a
+helper that returns the same object:
 
 ```ts
-import { t } from '@tinacms/tinacms';
-
 const collection = {
   name: 'post',
   fields: [
-    t.select({
+    {
+      type: 'select',
       name: 'status',
       label: 'Status',
       validators: [required()],
@@ -35,7 +35,7 @@ const collection = {
         { value: 'draft', label: 'Draft' },
         { value: 'published', label: 'Published' },
       ],
-    }),
+    },
   ],
 };
 ```

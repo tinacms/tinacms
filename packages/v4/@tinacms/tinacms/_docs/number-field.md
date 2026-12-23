@@ -6,15 +6,14 @@ number, but the editor holds the raw input string. The source code is in `plugin
 
 ## Authoring
 
-`t.number({...})` adds `type: 'number'` (`NUMBER_FIELD_TYPE`) to the config:
+A number field has `type: 'number'` (`NUMBER_FIELD_TYPE`). `t.number({...})` is a
+helper that returns the same object:
 
 ```ts
-import { t } from '@tinacms/tinacms';
-
 const collection = {
   name: 'post',
   fields: [
-    t.number({ name: 'rating', label: 'Rating', validators: [required(), min(1), max(5)], step: 0.5 }),
+    { type: 'number', name: 'rating', label: 'Rating', validators: [required(), min(1), max(5)], step: 0.5 },
   ],
 };
 ```
