@@ -122,6 +122,8 @@ export function DocumentScope({
   const carried = useFormStore(
     (state) => formId !== undefined && hasCarriedEdits(state, formId)
   );
+  // Its fields are the form's, so a file of another template must not replace them.
+  const holdsOwnTemplate = isNewForm || carried;
   const isCarriedWithoutFile =
     carried && !isLoading && loadError === null && loaded === null;
   const formTemplate = useFormStore((state) =>
@@ -135,7 +137,7 @@ export function DocumentScope({
     return readDraft(toFormId(path), userId, branch)?.values[TEMPLATE_KEY];
   }, [path, isNew]);
   const template =
-    entry && !isNewForm
+    entry && !holdsOwnTemplate
       ? entry.document[TEMPLATE_KEY]
       : (formTemplate ?? draftTemplate);
   const shape = collection ? documentShapeOf(collection, template) : undefined;
@@ -155,7 +157,7 @@ export function DocumentScope({
       };
     }
     if (shape) return null;
-    if (entry && !isNewForm) {
+    if (entry && !holdsOwnTemplate) {
       const named = entry.document[TEMPLATE_KEY];
       return {
         kind: 'unknown-template',

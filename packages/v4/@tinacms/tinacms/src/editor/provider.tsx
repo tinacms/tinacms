@@ -669,7 +669,14 @@ function BranchForm({
     () => readOpeningScope(formId, toFormValues(ingested)) !== undefined,
     [formId, userId, ingested, equal]
   );
-  const seedValues = resolveSeedValues(keepsIncoming, kept.seed, ingested);
+  // Once the form takes the document's values, the kept seed is out of date for good.
+  const endedSeed = useRef<typeof kept | null>(null);
+  if (!keepsIncoming) endedSeed.current = kept;
+  const seedValues = resolveSeedValues(
+    keepsIncoming && endedSeed.current !== kept,
+    kept.seed,
+    ingested
+  );
   const resolver = buildFormResolver(collection, registry, validators, formId);
   const methods = useForm<TinaDocument>({
     defaultValues: seedValues,

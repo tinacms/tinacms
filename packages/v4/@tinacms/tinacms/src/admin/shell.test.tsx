@@ -6787,7 +6787,9 @@ describe('edits typed while the branch changes', () => {
     main = [{ path: HELLO, document: { title: 'Hello' } }],
     protectedMain = false,
     at = hashOf(HELLO),
+    path = HELLO,
   }: {
+    path?: string;
     main?: DocumentEntry[];
     protectedMain?: boolean;
     at?: string;
@@ -6807,7 +6809,7 @@ describe('edits typed while the branch changes', () => {
       list = resolve;
     });
     const user = userEvent.setup();
-    window.location.hash = hashOf(HELLO);
+    window.location.hash = hashOf(path);
     const view = renderAdmin();
     await user.type(await screen.findByLabelText(/^Title\b/), ' typed');
     const switchAway = async () => {
@@ -7573,6 +7575,225 @@ describe('edits typed while the branch changes', () => {
       expect(updates).toHaveLength(0);
       await resume(user);
       await waitFor(() => expect(title()).toHaveValue('Fresh typed'));
+    });
+  });
+
+  describe('a file of another template at its path', () => {
+    const QUOTE = { _template: 'quote', words: 'Theirs' };
+    const HERO = { _template: 'hero', title: 'Mine' };
+    const REFUSED =
+      "Couldn't save. This document uses another template on this branch.";
+    const words = () => screen.queryByLabelText(/^Words\b/);
+
+    const addBlock = (branch: 'main' | 'feature/news') => {
+      const before = DATA[branch];
+      DATA[branch] = [...before, { path: BLOCK, document: HERO }];
+      onTestFinished(() => {
+        DATA[branch] = before;
+      });
+    };
+
+    // Hello is saved to a new branch while a hero block is typed in. The new
+    // branch has `file` at the block's path.
+    const moveBlock = async (
+      when: 'on screen' | 'opened after it' | 'reopened before it',
+      { isNew = false, file = QUOTE as TinaDocument } = {}
+    ) => {
+      templated = true;
+      canCreate = true;
+      if (isNew) {
+        writeDraft(
+          toFormId(BLOCK),
+          { values: HERO, baseline: {}, new: true },
+          undefined,
+          undefined
+        );
+      } else {
+        addBlock('main');
+      }
+      const { user, finish } = await saveHeld({
+        landed: [{ path: BLOCK, document: file }],
+      });
+      open(BLOCK);
+      await user.type(await screen.findByDisplayValue('Mine'), ' typed');
+      if (when !== 'on screen') open(HELLO);
+      if (when === 'reopened before it') {
+        open(BLOCK);
+        await screen.findByDisplayValue('Mine typed');
+      }
+      await finish();
+      await onNewBranch();
+      return {
+        user,
+        show: async () => {
+          if (when === 'opened after it') open(BLOCK);
+          await waitFor(() => expect(title()).toHaveValue('Mine typed'));
+        },
+      };
+    };
+
+    const expectRefused = async () => {
+      await waitFor(() =>
+        expect(within(statusBar()).getByText('Save failed')).toBeVisible()
+      );
+      expect(title()).toHaveValue('Mine typed');
+      expect(words()).toBeNull();
+      expect(screen.queryByText(/Someone else saved/)).toBeNull();
+      expect(updates).toHaveLength(0);
+      expect(creates).toHaveLength(0);
+    };
+
+    describe.each([
+      ['an existing document', false],
+      ['a new document', true],
+    ])('for %s', (_kind, isNew) => {
+      it.each(['on screen', 'opened after it', 'reopened before it'] as const)(
+        'keeps the text and refuses Save, %s',
+        async (when) => {
+          vi.spyOn(console, 'error').mockImplementation(() => {});
+          const { user, show } = await moveBlock(when, { isNew });
+          await show();
+          expect(words()).toBeNull();
+          expect(within(statusBar()).getByText('Unsaved')).toBeVisible();
+
+          await save(user);
+          await expectRefused();
+          const toast = (await screen.findByText(REFUSED)).closest(
+            '[data-slot=toast]'
+          ) as HTMLElement;
+          expect(toast).toHaveTextContent(
+            'Your edits are kept here. Copy what you need to another document before you discard them or reload.'
+          );
+          expect(
+            within(toast).getAllByRole('button', { name: 'Dismiss' })[0]
+          ).toBeVisible();
+          expect(
+            within(toast).queryByRole('button', { name: 'Retry' })
+          ).toBeNull();
+        }
+      );
+
+      it('refuses Save All, and saves once the file has its template', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        const { user } = await moveBlock('opened after it', { isNew });
+        await saveAll(user);
+        await waitFor(() =>
+          expect(
+            useFormStore.getState().saveAll.results[toFormId(BLOCK)]
+          ).toMatchObject({ status: 'failed' })
+        );
+        await user.click(screen.getByRole('button', { name: 'Save results' }));
+        const results = await screen.findByRole('dialog', {
+          name: 'Save results',
+        });
+        expect(results).toHaveTextContent(`Failed: ${REFUSED}`);
+        await user.keyboard('{Escape}');
+        expect(updates).toHaveLength(0);
+        expect(creates).toHaveLength(0);
+
+        // A new document has nothing to compare with, so its path is freed.
+        created[NEW_BRANCH] = isNew ? [] : [{ path: BLOCK, document: HERO }];
+        await saveAll(user);
+        await waitFor(() => expect(isNew ? creates : updates).toHaveLength(1));
+      });
+    });
+
+    it.each(['on screen', 'opened after it', 'reopened before it'] as const)(
+      'shows the file after Discard, and saves typing in it, %s',
+      async (when) => {
+        const { user, show } = await moveBlock(when);
+        await show();
+        await save(user);
+        expect(await screen.findByText(REFUSED)).toBeVisible();
+        await discard(user);
+        await waitFor(() => expect(words()).toHaveValue('Theirs'));
+        expect(
+          within(statusBar()).queryByText(/Unsaved|Save failed/)
+        ).toBeNull();
+        await user.type(screen.getByLabelText(/^Words\b/), '!');
+        await save(user);
+        await waitFor(() => expect(updates).toHaveLength(1));
+        expect(updates[0].value).toEqual({ ...QUOTE, words: 'Theirs!' });
+        expect(words()).toHaveValue('Theirs!');
+      }
+    );
+
+    it.each(['on screen', 'opened after it', 'reopened before it'] as const)(
+      'leaves a new document on Discard, %s',
+      async (when) => {
+        const { user, show } = await moveBlock(when, { isNew: true });
+        await show();
+        await discard(user);
+        await waitFor(() =>
+          expect(screen.queryByLabelText(/^Title\b/)).toBeNull()
+        );
+        expect(window.location.hash).not.toContain('fresh');
+        expect(updates).toHaveLength(0);
+        expect(creates).toHaveLength(0);
+      }
+    );
+
+    it('shows the text, not a notice, for a template the schema does not have', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { user, show } = await moveBlock('opened after it', {
+        file: { _template: 'gone' },
+      });
+      await show();
+      await save(user);
+      await expectRefused();
+      expect(
+        await screen.findByText("Couldn't save. Something went wrong.")
+      ).toBeVisible();
+    });
+
+    it.each([
+      ['never brings discarded text back', 'discard'],
+      ['puts the edits aside on a conflict and saves typing over it', 'save'],
+    ])(
+      'with the same template, reopened before the switch, %s',
+      async (_c, how) => {
+        const file = { _template: 'hero', title: 'Theirs' };
+        const { user, show } = await moveBlock('reopened before it', { file });
+        await show();
+        if (how === 'discard') await discard(user);
+        else await save(user);
+        await waitFor(() => expect(title()).toHaveValue('Theirs'));
+        expect(updates).toHaveLength(0);
+        await user.type(title(), '!');
+        await save(user);
+        await waitFor(() => expect(updates).toHaveLength(1));
+        expect(updates[0].value).toMatchObject({ title: 'Theirs!' });
+        expect(title()).toHaveValue('Theirs!');
+      }
+    );
+
+    it('creates no branch from a protected default', async () => {
+      templated = true;
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      addBlock('feature/news');
+      saveToNewBranch = vi.fn(async ({ path, value }) => ({
+        path,
+        document: value,
+      }));
+      const { user, switchAway } = await fallBack({
+        path: BLOCK,
+        main: [{ path: BLOCK, document: QUOTE }],
+        protectedMain: true,
+        at: hashOf(BLOCK),
+      });
+      await switchAway();
+      await waitFor(() => expect(title()).toHaveValue('Mine typed'));
+      await save(user);
+      const dialog = await screen.findByRole('dialog', {
+        name: 'Save to a new branch',
+      });
+      await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+      expect(await screen.findByText(REFUSED)).toBeVisible();
+      await user.click(screen.getByRole('button', { name: 'Retry save' }));
+      expect(await screen.findByText(REFUSED)).toBeVisible();
+      expect(saveToNewBranch).not.toHaveBeenCalled();
+      expect(title()).toHaveValue('Mine typed');
+      expect(updates).toHaveLength(0);
     });
   });
 
