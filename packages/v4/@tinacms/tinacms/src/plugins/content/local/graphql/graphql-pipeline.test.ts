@@ -656,14 +656,18 @@ describe('a body that starts with --- through the v3 pipeline', () => {
     }
   );
 
-  it('reads the dates in a leading block as main does', async () => {
-    const block = (first: string, second: string) =>
-      under(`- ${first}: a\n  ${second}: b\n    <br>`);
-    await write('rolled.mdx', block('2026-02-30', '2026-03-02'));
-    await write('quoted.mdx', block('2026-01-01', '"2026-01-01"'));
+  const dateKeys = (first: string, second: string) =>
+    under(`- ${first}: a\n  ${second}: b\n    <br>`);
+
+  it('serves a file whose date keys main cannot read', async () => {
+    await write('rolled.mdx', dateKeys('2026-02-30', '2026-03-02'));
+    expect(await served(notes('mdx'))).toHaveProperty(['rolled.mdx']);
+  });
+
+  it('serves what main serves for a quoted and an unquoted date', async () => {
+    await write('quoted.mdx', dateKeys('2026-01-01', '"2026-01-01"'));
     await write('plain.mdx', 'Rest\n');
     const result = await served(notes('mdx'));
-    expect(result).toHaveProperty(['rolled.mdx']);
     expect(result['quoted.mdx']).toEqual(result['plain.mdx']);
   });
 

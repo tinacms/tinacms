@@ -96,7 +96,8 @@ const OPENS_BLOCK = /^---(?!-)/;
 const YAML_NAMES = new Set(['', 'yaml', 'yml']);
 const DATA_NAMES = new Set(['json', 'cson', 'toml']);
 const CONFLICT_MARKER = /^(<<<<<<<|>>>>>>>)(\s|$)/m;
-// An apostrophe in text is not a key, so a key must be followed as one is.
+// A quoted key has `:`, `,` or `}` after it. Thus an apostrophe in text does
+// not count as a key.
 const QUOTED_KEY = /(?:"[^"\n]*"|'(?:[^'\n]|'')*'(?!'))(?=\s*[:,}])/.source;
 // A quoted key follows `{` or `,`, and only it may hold a `}`. The lookaheads
 // keep the branches apart, so that the match stays linear.
@@ -211,7 +212,8 @@ export const markdownForIndex = (raw: string): string => {
 export const bodyForIndex = (raw: string): string | undefined => {
   try {
     refuseCodeOpener(raw.replace(LEADING_BOMS, ''));
-    // v3 reads YAML without the date schema, so the duplicate keys differ.
+    // v3 reads a date as a Date value, not as text. Thus two different dates can
+    // be the same key, and v3 rejects the file.
     return matter(raw, { engines: CODE_ENGINES }).content;
   } catch {
     return undefined;
