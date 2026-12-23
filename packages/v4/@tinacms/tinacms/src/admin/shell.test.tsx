@@ -7441,19 +7441,6 @@ describe('edits typed while the branch changes', () => {
       await waitFor(() => expect(label()).toHaveFocus());
     });
 
-    it('leaves the caret as before on a later ordinary save', async () => {
-      const { user } = await rebuild({ saved, field: useBody, leave: false });
-      await waitFor(() => expect(body()).toHaveFocus());
-      const written = updates.length;
-      await user.type(title(), '!');
-      await user.click(body());
-      serverBody = (value) => ({ ...value, title: 'Stamped' });
-      await user.keyboard('{Meta>}s{/Meta}');
-      await waitFor(() => expect(updates).toHaveLength(written + 1));
-      await waitFor(() => expect(title()).toHaveValue('Stamped'));
-      expect(body()).not.toHaveFocus();
-    });
-
     it('keeps the caret in rich text that the save changes', async () => {
       await rebuild({
         saved,
@@ -7464,6 +7451,29 @@ describe('edits typed while the branch changes', () => {
       await waitFor(() => expect(body()).toHaveTextContent('Changed'));
       expect(body()).toHaveFocus();
     });
+  });
+
+  // Only these saves take the rich-text caret back.
+  it('flags the first save of a moved document, and no later one', async () => {
+    const { user, finish } = await saveHeld();
+    await typeIn(user, OTHER);
+    await finish();
+    await onNewBranch();
+    const flagged: unknown[] = [];
+    onTestFinished(
+      useFormStore.subscribe((state, before) => {
+        const save = state.saves[toFormId(OTHER)];
+        if (save?.phase !== 'saving') return;
+        if (before.saves[toFormId(OTHER)]?.phase === 'saving') return;
+        flagged.push(save.movedHere);
+      })
+    );
+    await save(user);
+    await waitFor(() => expect(updates).toHaveLength(1));
+    await user.type(title(), '!');
+    await save(user);
+    await waitFor(() => expect(updates).toHaveLength(2));
+    expect(flagged).toEqual([true, undefined]);
   });
 
   it('leaves the caret as before when an ordinary Save redraws rich text', async () => {
