@@ -7170,6 +7170,23 @@ describe('edits typed while the branch changes', () => {
       }
     );
 
+    it('saves typing added after a write whose reply was lost', async () => {
+      const { user, put } = await move(was);
+      await waitFor(() => expect(title()).toHaveValue(typed));
+      updateError = new Error('offline');
+      await save(user);
+      await waitFor(() =>
+        expect(within(statusBar()).getByText('Save failed')).toBeVisible()
+      );
+      put(typed);
+      updateError = undefined;
+      await user.type(title(), '!');
+      await save(user);
+      await waitFor(() => expect(updates).toHaveLength(1));
+      expect(updates[0].value).toMatchObject({ title: `${typed}!` });
+      expect(screen.queryByText(/Someone else saved/)).toBeNull();
+    });
+
     it('saves on Retry when the file already holds the edits', async () => {
       const { user, put } = await move(was);
       await waitFor(() => expect(title()).toHaveValue(typed));

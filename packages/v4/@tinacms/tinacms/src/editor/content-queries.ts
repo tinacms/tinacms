@@ -273,7 +273,12 @@ export const useSaveDocument = (): DocumentSave => {
         schema && useFormStore.getState().carriedBase[toFormId(request.path)]
           ? {
               ...request,
-              isNew: await checkCarriedBase(runtime, schema, request.path),
+              isNew: await checkCarriedBase(
+                runtime,
+                schema,
+                request.path,
+                request.value
+              ),
             }
           : request;
       if (savesThroughServer(input.collection)) return saveThroughServer(input);

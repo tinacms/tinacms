@@ -42,6 +42,7 @@ import type { DraftUserScope, StoredDraft } from '../form/drafts';
 import {
   type FieldErrors,
   type FormId,
+  formStatus,
   isBehindDocument,
   isEdited,
   offeredCopies,
@@ -564,6 +565,36 @@ function useSeededFormSync(
   return { seedKey, advanceSeedKey, discardEdits, dropFieldTargets, view };
 }
 
+/**
+ * A moved form with no edits can have its text swapped for this branch's, by
+ * several writers. It drops focus then, or a held Backspace would delete from it.
+ */
+function useDropFocusOnSwap(formId: FormId) {
+  useEffect(
+    () =>
+      useFormStore.subscribe((state, previous) => {
+        if (!previous.carriedBase[formId]) return;
+        const before = previous.forms[formId];
+        const after = state.forms[formId];
+        if (!before || !after) return;
+        if (formStatus(before) === 'dirty' || formStatus(after) === 'dirty') {
+          return;
+        }
+        if (valuesEqual(before.values, after.values, after.equal)) return;
+        const focused = document.activeElement;
+        if (
+          focused instanceof HTMLElement &&
+          focused.closest('[data-form-id]')?.getAttribute('data-form-id') ===
+            formId
+        ) {
+          focused.blur();
+        }
+        state.setActive(formId, null);
+      }),
+    [formId]
+  );
+}
+
 function useFormMethodSubscriptions(
   formId: FormId,
   path: string,
@@ -724,8 +755,6 @@ function BranchForm({
     // The seed sync above may have taken it already.
     if (!isBehindDocument(readFormStore(), formId, incoming)) return;
     readFormStore().registerForm(formId, incoming, equal);
-    // The rebuilt field must not take focus, or a held Backspace deletes this branch's text.
-    readFormStore().setActive(formId, null);
     methods.reset(ingested);
     advanceSeedKey(formId);
     dropFieldTargets();
@@ -733,6 +762,7 @@ function BranchForm({
   useEffect(() => {
     if (behindDocument) takeDocument();
   }, [behindDocument]);
+  useDropFocusOnSwap(formId);
 
   const waiting = useFormStore((state) => offeredCopies(state, formId));
   const staleDraftActions = useMemo(
