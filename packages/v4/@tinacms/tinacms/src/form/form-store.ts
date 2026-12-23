@@ -302,21 +302,32 @@ export const keepsValues = (
 
 type EditedForm = Extract<OpenForm, { status: 'edited' }>;
 
-const holdsFocus = (formId: FormId): boolean => {
-  const root = document.activeElement?.closest(FORM_ROOT_SELECTOR);
+const isInForm = (node: unknown, formId: FormId): boolean => {
+  if (!(node instanceof Element)) return false;
+  const root = node.closest(FORM_ROOT_SELECTOR);
   return root ? formIdOf(root) === formId : false;
 };
 
 // The new branch's read can rebuild a form after the switch, so focus can leave
-// before its active field mounts again.
+// before its active field mounts again. A click on the page body or into the
+// preview sends no `focusin`.
 const releaseOnLeave = (formId: FormId) => {
-  const onFocus = () => {
-    if (holdsFocus(formId)) return;
-    document.removeEventListener('focusin', onFocus);
+  const onTarget = ({ target }: Event) => {
+    if (!isInForm(target, formId)) release();
+  };
+  const onBlur = () => {
+    if (document.activeElement instanceof HTMLIFrameElement) release();
+  };
+  const release = () => {
+    document.removeEventListener('focusin', onTarget, true);
+    document.removeEventListener('pointerdown', onTarget, true);
+    window.removeEventListener('blur', onBlur);
     const { active, setActive } = useFormStore.getState();
     if (active?.formId === formId) setActive(formId, null);
   };
-  document.addEventListener('focusin', onFocus);
+  document.addEventListener('focusin', onTarget, true);
+  document.addEventListener('pointerdown', onTarget, true);
+  window.addEventListener('blur', onBlur);
 };
 
 // A form opens on this tab's own edits when they still match the document. A stored
@@ -869,7 +880,7 @@ export const useFormStore = create<FormStore>()(
               active:
                 state.active &&
                 carried.includes(state.active.formId) &&
-                holdsFocus(state.active.formId)
+                isInForm(document.activeElement, state.active.formId)
                   ? state.active
                   : null,
               hovered: null,

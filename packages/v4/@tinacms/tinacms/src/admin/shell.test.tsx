@@ -7275,6 +7275,44 @@ describe('edits typed while the branch changes', () => {
     }
   );
 
+  // Neither move sends the page a `focusin`.
+  it.each([
+    [
+      'a click on the status bar',
+      (user: ReturnType<typeof userEvent.setup>) => user.click(statusBar()),
+    ],
+    [
+      'focus going into the preview',
+      async () => {
+        const frame = document.body.appendChild(
+          document.createElement('iframe')
+        );
+        const active = vi
+          .spyOn(document, 'activeElement', 'get')
+          .mockReturnValue(frame);
+        fireEvent.blur(window);
+        active.mockRestore();
+        frame.remove();
+        (document.activeElement as HTMLElement).blur();
+      },
+    ],
+  ])(
+    'gives no focus back after %s while the new branch is read',
+    async (_how, leave) => {
+      const { user, finish } = await saveHeld();
+      await user.click(title());
+      const read = holdRead();
+      await finish();
+      await onNewBranch();
+      await leave(user);
+      await read();
+      await waitFor(() => expect(title()).toHaveValue('Hello!'));
+      await user.keyboard('al');
+      expect(title()).not.toHaveFocus();
+      expect(title()).toHaveValue('Hello!');
+    }
+  );
+
   it.each([
     ['Discard', (user: ReturnType<typeof userEvent.setup>) => discard(user)],
     [
