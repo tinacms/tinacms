@@ -37,12 +37,6 @@ declare module '@tinacms/graphql' {
     };
   }
 
-  export function parseFile(
-    content: string,
-    extension: string,
-    yupSchema: (yup: { object(shape: object): unknown }) => unknown
-  ): { $_body: string };
-
   export function createDatabaseInternal(config: {
     bridge: FilesystemBridge;
     level: Level;

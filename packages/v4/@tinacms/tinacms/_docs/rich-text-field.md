@@ -166,7 +166,7 @@ The adapter refuses some files, and does not read them as body:
   (`<<<<<<<` or `>>>>>>>`). A block with no closing `---` runs to the end of the
   file, thus a marker line anywhere in such a file makes the adapter refuse it.
 - Broken YAML that looks like fields.
-- A broken block in braces, such as `{title: Draft`.
+- A broken block in braces that looks like a field, such as `{title: Draft`.
 - A block in braces that could be fields or body text. The adapter refuses it if
   it holds fields and one of its lines starts with `#`. It also refuses braces
   used as a field name (`{user.name}: hi`). To keep the block as body text, add
@@ -183,10 +183,12 @@ The pipeline uses the same rule to find the body of a `md` or `mdx` file, unless
 `formatAdapters` replaces the adapter for that format.
 
 The website can show less than the editor does. A leading block that is body
-text can break the page: the whole body does not parse, or the block takes in
+text can break the page. The whole body does not parse, or the block takes in
 the text under it. Examples are an MDX expression in `mdx`, an HTML tag directly
 above the closing `---` in `md`, and an open code fence. The website then shows
-only the text after the block. This continues until you change the file.
+only the text after the block. This continues until you change the file. A save
+through the API can break such a page, because the leading block then becomes
+part of the saved body.
 
 ## Render the value
 

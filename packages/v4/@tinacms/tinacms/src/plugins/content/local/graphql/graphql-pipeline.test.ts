@@ -633,6 +633,29 @@ describe('a body that starts with --- through the v3 pipeline', () => {
     }
   );
 
+  it.each(['md', 'mdx'] as const)(
+    'indexes a %s block with apostrophes around the closing brace',
+    async (format) => {
+      await write(
+        `a.${format}`,
+        under("{/* don't edit */} **Author's note:** hi")
+      );
+      expect(await served(notes(format))).toHaveProperty([`a.${format}`]);
+    }
+  );
+
+  it.each(['md', 'mdx'] as const)(
+    'logs no error for a %s file that it serves correctly',
+    async (format) => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      await write(`bold.${format}`, under('**Note:** hi'));
+      await write(`named.${format}`, '---Intro\nRest\n');
+      await served(notes(format));
+      expect(error).not.toHaveBeenCalled();
+      error.mockRestore();
+    }
+  );
+
   it('serves an empty body for a file that is only a comment block', async () => {
     await write('a.mdx', '---\n{/* note */}\n---\n');
     expect((await served(notes('mdx')))['a.mdx'].body).toEqual([]);

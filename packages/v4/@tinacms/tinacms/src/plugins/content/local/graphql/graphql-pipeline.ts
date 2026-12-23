@@ -6,7 +6,6 @@ import {
   FilesystemBridge,
   type GraphQLResult,
   type Level,
-  parseFile,
   resolve,
   type TinaSchema,
 } from '@tinacms/graphql';
@@ -32,7 +31,11 @@ import {
   type FormatAdapter,
   formatAdapterFor,
 } from '../adapters/format-adapters';
-import { markdownForIndex } from '../adapters/markdown.adapter';
+import {
+  bodyForIndex,
+  EMPTY_BLOCK,
+  markdownForIndex,
+} from '../adapters/markdown.adapter';
 
 export type { GraphQLResult } from '@tinacms/graphql';
 export type GraphQLVariables = Record<string, unknown>;
@@ -233,9 +236,6 @@ const hasKnownTemplate = async (
   return false;
 };
 
-// What `markdownForIndex` puts before a file that is all body.
-const EMPTY_BLOCK = '---\n---\n';
-
 class SeedingFilesystemBridge extends FilesystemBridge {
   constructor(
     rootDir: string,
@@ -256,7 +256,7 @@ class SeedingFilesystemBridge extends FilesystemBridge {
     if (!usesBuiltIn) return raw;
     const text = markdownForIndex(raw);
     if (text === raw || !text.startsWith(EMPTY_BLOCK)) return text;
-    // The whole body is served only if the page keeps all it shows now.
+    // Serve the whole body only if it keeps every node that the raw file gives.
     const before = this.bodyNodes(filepath, raw);
     const after = this.bodyNodes(filepath, text);
     const keepsPage =
@@ -274,14 +274,8 @@ class SeedingFilesystemBridge extends FilesystemBridge {
       .getCollection(owner.schema.name)
       .fields?.find((candidate) => candidate.isBody);
     if (field?.type !== 'rich-text') return undefined;
-    let body: string;
-    try {
-      body = parseFile(text, path.posix.extname(filepath), (yup) =>
-        yup.object({})
-      ).$_body;
-    } catch {
-      return undefined;
-    }
+    const body = bodyForIndex(text);
+    if (body === undefined) return undefined;
     const { children } = parseMDX(body, field, (url) => url);
     return children[0]?.type === 'invalid_markdown' ? undefined : children;
   }

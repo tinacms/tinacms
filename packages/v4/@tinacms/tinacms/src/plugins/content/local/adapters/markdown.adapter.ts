@@ -97,10 +97,14 @@ const OPENS_BLOCK = /^---(?!-)/;
 const YAML_NAMES = new Set(['', 'yaml', 'yml']);
 const DATA_NAMES = new Set(['json', 'cson', 'toml']);
 const CONFLICT_MARKER = /^(<<<<<<<|>>>>>>>)(\s|$)/m;
+// A quoted key follows `{` or `,`, and only it may hold a `}`. The lookahead
+// keeps the branches apart, so that the match stays linear.
 const FIELD_LINE =
-  /^\s*(\{(?:[^}"']|"[^"\n]*"|'[^'\n]*')*|\{[^}]*|"[^"]*"|'[^']*'|[\p{L}\p{N}_][\p{L}\p{N}_. -]*):(?!\/\/)/u;
+  /^\s*((?=\{)(?:[^}{,]|[{,](?:\s*(?:"[^"\n]*"|'[^'\n]*')|(?!\s*(?:"[^"\n]*"|'[^'\n]*'))))+|\{[^}]*|"[^"]*"|'[^']*'|[\p{L}\p{N}_][\p{L}\p{N}_. -]*):(?!\/\/)/u;
 const LEADING_BOMS = /^\uFEFF+/;
 const ONLY_COMMENT = /^\{\s*\/\*[^*]*\*\/\s*\}\s*$/;
+/** Put before a body that starts with `---`, so that it reads as body. */
+export const EMPTY_BLOCK = '---\n---\n';
 // js-yaml names a mapping used as a key `[object Object]`.
 const MAPPING_AS_KEY = /\[object Object\][^"]*":/;
 const HASH_LINE = /^[ \t]*#/m;
@@ -190,17 +194,30 @@ export const markdownForIndex = (raw: string): string => {
   try {
     // v3 skips one BOM only, and would read a block behind a second as body.
     return isAllBody(toLineFeeds(text))
-      ? `---\n---\n${text}`
+      ? `${EMPTY_BLOCK}${text}`
       : raw.replace(LEADING_BOMS, '\uFEFF');
   } catch {
     return raw;
   }
 };
 
+/**
+ * The body the v3 indexer takes from a file, or undefined if it cannot split
+ * it. Unlike v3's `parseFile`, it logs nothing.
+ */
+export const bodyForIndex = (raw: string): string | undefined => {
+  try {
+    refuseCodeOpener(raw.replace(LEADING_BOMS, ''));
+    return matter(raw, MATTER_OPTIONS).content;
+  } catch {
+    return undefined;
+  }
+};
+
 // With an empty block first, the next read takes a `---` body as body.
 const guardBody = (content: string): string =>
   OPENS_BLOCK.test(content.replace(LEADING_BOMS, ''))
-    ? `---\n---\n${content}`
+    ? `${EMPTY_BLOCK}${content}`
     : content;
 
 const isSameValue = (next: unknown, previous: unknown): boolean =>
