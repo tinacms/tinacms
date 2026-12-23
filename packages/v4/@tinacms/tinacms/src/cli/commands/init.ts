@@ -2,10 +2,12 @@
 // rule in packages/v4/README.md): the starter tina/config.ts with the plugin
 // registration, and one document to open. It does not wrap a process, and it does not
 // edit a file that exists. A file belongs to the project once it is written, so a
-// second run keeps every one of them. The admin route is codegen's, not init's.
+// second run keeps every one of them. Any config that codegen looks for counts as the
+// project's config, whatever its extension. The admin route is codegen's, not init's.
 
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { lookupConfigPath } from './codegen';
 
 const CONFIG_TEMPLATE = `// The content model of this project. Two consumers import it: the Vite plugin runs it
 // in node to serve the local data layer, and the admin imports it in the browser. One
@@ -43,8 +45,10 @@ title: Hello World
 Write your first post here. A save in the admin writes this file back to disk.
 `;
 
+const CONFIG_PATH = path.join('tina', 'config.ts');
+
 export const INIT_FILES: { relativePath: string; content: string }[] = [
-  { relativePath: path.join('tina', 'config.ts'), content: CONFIG_TEMPLATE },
+  { relativePath: CONFIG_PATH, content: CONFIG_TEMPLATE },
   {
     relativePath: path.join('content', 'posts', 'hello-world.mdx'),
     content: FIRST_DOCUMENT_TEMPLATE,
@@ -88,8 +92,13 @@ export interface InitResult {
 }
 
 export const runInit = async (options: InitOptions): Promise<InitResult> => {
+  const existingConfig = await lookupConfigPath(options.rootDir);
   const files: InitResult['files'] = [];
   for (const { relativePath, content } of INIT_FILES) {
+    if (existingConfig && relativePath === CONFIG_PATH) {
+      files.push({ path: existingConfig, outcome: 'kept' });
+      continue;
+    }
     const target = path.join(options.rootDir, relativePath);
     await mkdir(path.dirname(target), { recursive: true });
     try {

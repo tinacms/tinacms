@@ -1,4 +1,11 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -85,6 +92,21 @@ describe('runCli', () => {
     expect(await runCli(['init'], second.context)).toBe(0);
     expect(second.out.join('\n')).toMatch(/Kept .*tina[/\\]config\.ts/);
   });
+
+  it.each(['config.tsx', 'config.js', 'config.mjs'])(
+    'init keeps tina/%s as the only config',
+    async (name) => {
+      const { out, context } = capture();
+      const existing = path.join(rootDir, 'tina', name);
+      await writeFile(existing, 'export default {}');
+
+      expect(await runCli(['init'], context)).toBe(0);
+      expect(out).toContain(`Kept ${existing} (it already exists)`);
+      expect(out.join('\n')).toMatch(/Wrote .*hello-world\.mdx/);
+      expect(await readFile(existing, 'utf8')).toBe('export default {}');
+      expect(await readdir(path.join(rootDir, 'tina'))).toEqual([name]);
+    }
+  );
 
   it('resolves init --root relative to the working directory', async () => {
     const { context } = capture();

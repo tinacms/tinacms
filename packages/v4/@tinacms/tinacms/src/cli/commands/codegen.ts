@@ -58,10 +58,13 @@ const firstExisting = async (candidates: string[]): Promise<string | null> => {
   return null;
 };
 
-export const findConfigPath = async (rootDir: string): Promise<string> => {
-  const found = await firstExisting(
+export const lookupConfigPath = (rootDir: string): Promise<string | null> =>
+  firstExisting(
     CONFIG_FILENAMES.map((name) => path.join(rootDir, TINA_DIRECTORY, name))
   );
+
+export const findConfigPath = async (rootDir: string): Promise<string> => {
+  const found = await lookupConfigPath(rootDir);
   invariant(
     found,
     'config-not-found',
