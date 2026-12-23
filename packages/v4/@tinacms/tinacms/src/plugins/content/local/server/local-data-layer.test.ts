@@ -878,6 +878,13 @@ describe('update with a baseRef', () => {
     expect((await dataLayer.get('post', HELLO))?.document.title).toBe('Over');
   });
 
+  it('has no type for options in both fourth and fifth', () => {
+    const both = () =>
+      // @ts-expect-error options go fourth or fifth, never both
+      dataLayer.update('post', HELLO, {}, {}, { mayCreate: true });
+    expect(both).toBeTypeOf('function');
+  });
+
   it('saves with no baseRef when a JS caller passes null fourth', async () => {
     const saved = await dataLayer.update(
       'post',

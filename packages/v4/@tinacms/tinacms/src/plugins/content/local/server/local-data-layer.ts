@@ -84,12 +84,18 @@ export interface RenameOptions {
 }
 
 export interface LocalDataLayer extends ContentProvider {
+  // Options may still be passed fourth, as before there was a `baseRef`.
   update(
     collection: string,
     path: string,
     value: TinaDocument,
-    // Options may still be passed fourth, as before there was a `baseRef`.
-    baseRefOrOptions?: string | UpdateOptions,
+    options: UpdateOptions
+  ): Promise<DocumentEntry>;
+  update(
+    collection: string,
+    path: string,
+    value: TinaDocument,
+    baseRef?: string,
     options?: UpdateOptions
   ): Promise<DocumentEntry>;
   create(
@@ -1052,7 +1058,13 @@ export const createLocalDataLayer = (
       return queryDocuments({ summaries, root, emptyFolders, query });
     },
 
-    async update(collectionName, documentPath, value, fourth, fifth) {
+    async update(
+      collectionName: string,
+      documentPath: string,
+      value: TinaDocument,
+      fourth?: string | UpdateOptions,
+      fifth?: UpdateOptions
+    ) {
       // `null` is an object too: JS callers that pass it get no `baseRef`.
       const [baseRef, updateOptions] =
         typeof fourth === 'object'
