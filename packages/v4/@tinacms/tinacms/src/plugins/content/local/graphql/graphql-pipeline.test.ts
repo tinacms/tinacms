@@ -1014,7 +1014,7 @@ describe('a body that starts with --- through the v3 pipeline', () => {
   });
 
   const leftOut = (name: string) => [
-    `Serving "content/notes/${name}" from GraphQL index without the first "---" block of its body: with that block, the body does not parse correctly.`,
+    `Serving "content/notes/${name}" from GraphQL index without the leading "---" text of its body: with that text, the body does not parse correctly.`,
   ];
 
   it.each(['plain', 'templated'] as const)(
@@ -1052,18 +1052,49 @@ describe('a body that starts with --- through the v3 pipeline', () => {
   );
 
   it.each([
-    ['mdx', '{/* note */}'],
-    ['md', '~~~'],
-    ['mdx', '~~~'],
-    ['md', '<img src="b.png" />'],
+    ['mdx', under('{/* note */}')],
+    ['md', under('~~~')],
+    ['mdx', under('~~~')],
+    ['md', under('<img src="b.png" />')],
+    ['mdx', '---\n\nIntro <Foo> text\nRest\n'],
   ] as const)(
-    'warns once for a %s file with no fields, served without %j',
-    async (format, block) => {
-      await write(`a.${format}`, under(block));
+    'warns once for a %s file with no fields holding %j',
+    async (format, raw) => {
+      await write(`a.${format}`, raw);
       await served(notes(format));
       expect(warn.mock.calls).toEqual([leftOut(`a.${format}`)]);
     }
   );
+
+  it('warns once for a rename of a page that refers to itself', async () => {
+    await write(
+      'a.mdx',
+      `---\nself: content/notes/a.mdx\n---\n${under('Intro {x} here')}`
+    );
+    const layer = notes('mdx', {
+      collections: [
+        {
+          name: 'note',
+          path: 'content/notes',
+          format: 'mdx',
+          fields: [
+            { name: 'self', type: 'reference', collections: ['note'] },
+            { name: 'body', type: 'rich-text', isBody: true },
+          ],
+        },
+      ],
+    });
+    await layer.graphql('{ noteConnection { totalCount } }');
+    warn.mockClear();
+    await layer.rename('note', 'content/notes/a.mdx', 'content/notes/b.mdx', {
+      maySave: true,
+    });
+    await layer.graphql('{ noteConnection { totalCount } }');
+    expect(
+      await fs.readFile(path.join(rootDir, 'content/notes/b.mdx'), 'utf8')
+    ).toContain('self: content/notes/b.mdx');
+    expect(warn.mock.calls).toEqual([leftOut('b.mdx')]);
+  });
 
   it.each(['md', 'mdx'] as const)(
     'logs no warning for a %s page served whole or with fields',

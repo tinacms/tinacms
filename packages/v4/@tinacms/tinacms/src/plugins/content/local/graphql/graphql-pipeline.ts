@@ -254,7 +254,7 @@ const hasKnownTemplate = async (
 
 const warnBlockLeftOut = (filepath: string) =>
   console.warn(
-    `Serving "${filepath}" from GraphQL index without the first "---" block of its body: with that block, the body does not parse correctly.`
+    `Serving "${filepath}" from GraphQL index without the leading "---" text of its body: with that text, the body does not parse correctly.`
   );
 
 class SeedingFilesystemBridge extends FilesystemBridge {
@@ -396,7 +396,7 @@ export const createGraphQLPipeline = async (
         .then(async () => {
           const indexable: string[] = [];
           const skipped: string[] = [];
-          for (const filepath of paths) {
+          for (const filepath of new Set(paths)) {
             const owner = ownerForPath(indexed, filepath);
             if (
               !owner?.schema.templates ||

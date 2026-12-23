@@ -201,9 +201,10 @@ The website can show less than the editor does. A leading block that is body
 text can break the page. The whole body does not parse, or the block takes in
 the text under it. Examples are an MDX expression in `mdx`, an HTML tag directly
 above the closing `---` in `md`, and an open code fence. The website then shows
-only the text after the block. This continues until you change the file. The
-server log then has a warning with the path of the file: `Serving "<path>" from
-GraphQL index without the first "---" block of its body`.
+only the text after the block. This continues until you change the file. While the
+website leaves out the block, the server log has a warning with the path of the
+file: `Serving "<path>" from GraphQL index without the leading "---" text of its
+body`.
 
 A save through the API or the form puts such a block into the body. If the whole
 body does not parse, the website continues to show only the text after the
