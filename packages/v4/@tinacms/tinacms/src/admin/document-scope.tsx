@@ -146,13 +146,15 @@ export function DocumentScope({
   const content = useContentSlice();
 
   // An undo by hand ends a moved form's failed save, as Discard does: its words
-  // are about edits that are gone.
+  // are about edits that are gone. It waits for the Save button to finish, which
+  // raises its toast after a conflict it could not set aside.
   const failureReverted = useFormStore((state) => {
     if (!formId || !state.carriedBase[formId]) return false;
     const save = state.saves[formId];
     return (
       save?.phase === 'failed' &&
-      save.reason === undefined &&
+      (save.reason === undefined || save.reason === 'conflict') &&
+      state.savePending[formId] !== true &&
       formStatus(state.forms[formId]) !== 'dirty'
     );
   });

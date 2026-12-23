@@ -6975,6 +6975,49 @@ describe('edits typed while the branch changes', () => {
       expect(updates).toHaveLength(0);
     });
 
+    it.each([
+      ['after the save fails', false],
+      ['while the check reads', true],
+    ])(
+      'drops the refused set-aside failure after an undo by hand %s',
+      async (_when, early) => {
+        const { user } = await move('Newer');
+        await waitFor(() => expect(title()).toHaveValue(typed));
+        const real = localStorage.setItem.bind(localStorage);
+        const spy = vi
+          .spyOn(localStorage, 'setItem')
+          .mockImplementation((key, value) => {
+            if (key.endsWith('#waiting')) {
+              throw new DOMException('full', 'QuotaExceededError');
+            }
+            real(key, value);
+          });
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        onTestFinished(() => {
+          spy.mockRestore();
+          warn.mockRestore();
+        });
+        const read = early ? holdRead() : undefined;
+        const failure = 'Save failed: someone else saved first';
+        await save(user);
+        if (!read) {
+          await waitFor(() =>
+            expect(within(statusBar()).getByText(failure)).toBeVisible()
+          );
+        }
+        await user.type(title(), '{Backspace}'.repeat(' typed'.length));
+        await read?.();
+        await waitFor(() => expect(title()).toHaveValue('Newer'));
+        await waitFor(() => {
+          expect(within(statusBar()).queryByText(failure)).toBeNull();
+          expect(
+            screen.queryByText(/Someone else saved this document first/)
+          ).toBeNull();
+        });
+        expect(updates).toHaveLength(0);
+      }
+    );
+
     it('shows a document with no file, and creates it on Save', async () => {
       canCreate = true;
       const { user } = await move(null);
