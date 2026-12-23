@@ -98,7 +98,7 @@ const YAML_NAMES = new Set(['', 'yaml', 'yml']);
 const DATA_NAMES = new Set(['json', 'cson', 'toml']);
 const CONFLICT_MARKER = /^(<<<<<<<|>>>>>>>)(\s|$)/m;
 const FIELD_LINE =
-  /^\s*(\{(?:[^}"']|"[^"]*"|'[^']*')*|\{[^}]*|"[^"]*"|'[^']*'|[\p{L}\p{N}_][\p{L}\p{N}_. -]*):(?!\/\/)/u;
+  /^\s*(\{(?:[^}"']|"[^"\n]*"|'[^'\n]*')*|\{[^}]*|"[^"]*"|'[^']*'|[\p{L}\p{N}_][\p{L}\p{N}_. -]*):(?!\/\/)/u;
 const LEADING_BOMS = /^\uFEFF+/;
 const ONLY_COMMENT = /^\{\s*\/\*[^*]*\*\/\s*\}\s*$/;
 // js-yaml names a mapping used as a key `[object Object]`.
