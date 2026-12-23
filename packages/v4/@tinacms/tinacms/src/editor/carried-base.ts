@@ -29,7 +29,8 @@ export class CarriedTemplateError extends Error {
 /**
  * Run before writing a form in `carriedBase`. It reads the path on the current
  * branch. It throws `conflict` when the document there is not the one the edits
- * started from, and `CarriedTemplateError` when it uses another template. It
+ * started from, unless it already holds the form's values (a write whose reply
+ * was lost), and `CarriedTemplateError` when it uses another template. It
  * resolves true when the save has to create the file.
  */
 export async function checkCarriedBase(
@@ -62,8 +63,10 @@ export async function checkCarriedBase(
     documentPath: path,
     registry: runtime.registry,
   });
+  const file = toFormValues(theirs);
+  if (valuesEqual(file, scope.values, scope.equal)) return false;
   const base = isEdited(scope) ? scope.baseline : scope.values;
-  if (isNew || !valuesEqual(toFormValues(theirs), base, scope.equal)) {
+  if (isNew || !valuesEqual(file, base, scope.equal)) {
     throw new ContentError('conflict');
   }
   return false;

@@ -146,7 +146,8 @@ export interface FormStore {
   instances: Partial<Record<FormId, number>>;
   /**
    * Forms moved here from another branch. Their baseline is the other branch's
-   * document, so each writer calls `checkCarriedBase` before it writes one:
+   * document until a Discard or an undo takes this branch's, and the mark stays
+   * until a save, so each writer calls `checkCarriedBase` before it writes one:
    * `useSaveDocument` and the save to a new branch. A custom `onSave` does not.
    */
   carriedBase: Partial<Record<FormId, true>>;
@@ -210,6 +211,7 @@ export interface FormStore {
   /**
    * Stores the form's edits as a waiting copy marked `conflict`, then resets the
    * form to `theirs`. Returns false, and changes nothing, when the copy cannot be stored.
+   * A form with no edits only takes `theirs`, and its save state is cleared.
    */
   setAsideForConflict: (formId: FormId, theirs: FormValues) => boolean;
   restoreSavePhase: (
@@ -311,6 +313,7 @@ const openingScopeOf = (
   incoming: FormValues
 ): EditedForm | undefined => {
   const scope = state.forms[formId];
+  // A running save still compares with a moved form's baseline, which `openingScope` would drop.
   return isEdited(scope) && hasCarriedEdits(state, formId)
     ? scope
     : openingScope(scope, incoming);
@@ -892,6 +895,22 @@ export const useFormStore = create<FormStore>()(
           const { userId, branch, forms } = readFormStore();
           const scope = forms[formId];
           if (!scope) return false;
+          const taken: OpenForm = {
+            status: 'pristine',
+            values: { ...theirs },
+            equal: scope.equal,
+          };
+          if (formStatus(scope) !== 'dirty') {
+            apply(
+              (state) => ({
+                forms: { ...state.forms, [formId]: taken },
+                saves: withoutKey(state.saves, formId),
+                carriedBase: withoutKey(state.carriedBase, formId),
+              }),
+              DEVTOOLS_ACTION.setAsideForConflict
+            );
+            return true;
+          }
           const copy: StoredDraft = {
             values: toDocument(scope.values),
             // What the editor started from, so Resume puts back only their changes.
@@ -906,14 +925,7 @@ export const useFormStore = create<FormStore>()(
           }
           apply(
             (state) => ({
-              forms: {
-                ...state.forms,
-                [formId]: {
-                  status: 'pristine',
-                  values: { ...theirs },
-                  equal: scope.equal,
-                },
-              },
+              forms: { ...state.forms, [formId]: taken },
               waiting: { ...state.waiting, [formId]: copies },
               carriedBase: withoutKey(state.carriedBase, formId),
               hidden: withoutKey(state.hidden, formId),

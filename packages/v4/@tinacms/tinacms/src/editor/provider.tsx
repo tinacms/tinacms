@@ -724,6 +724,8 @@ function BranchForm({
     // The seed sync above may have taken it already.
     if (!isBehindDocument(readFormStore(), formId, incoming)) return;
     readFormStore().registerForm(formId, incoming, equal);
+    // The rebuilt field must not take focus, or a held Backspace deletes this branch's text.
+    readFormStore().setActive(formId, null);
     methods.reset(ingested);
     advanceSeedKey(formId);
     dropFieldTargets();

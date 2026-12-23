@@ -145,8 +145,9 @@ export function DocumentScope({
   );
   const content = useContentSlice();
 
-  // An undo by hand ends a moved form's failed save, as Discard does: its words
-  // are about edits that are gone. It waits for the Save button to finish, which
+  // An undo by hand ends a moved form's failed save, as Discard does. The failure
+  // message is about edits that are gone, so its toast, its Status bar words and
+  // its Save All row go. This waits for the Save button to finish, which
   // raises its toast after a conflict it could not set aside.
   const failureReverted = useFormStore((state) => {
     if (!formId || !state.carriedBase[formId]) return false;
@@ -162,6 +163,7 @@ export function DocumentScope({
     if (!(failureReverted && formId)) return;
     toast.dismiss(saveFailedToastId(formId));
     readFormStore().clearSavePhase(formId);
+    readFormStore().clearFailedResult(formId);
   }, [failureReverted, formId]);
 
   const draftTemplate = useMemo(() => {

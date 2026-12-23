@@ -2,7 +2,13 @@ import { toast } from '@tinacms/ui/components/toast';
 import { useEffect, useRef } from 'react';
 import { useBranchView } from '../editor/branch';
 import type { ReferenceStep } from '../editor/preview-activate';
-import { formStatus, readFormStore, toFormId } from '../form/form-store';
+import {
+  type FormId,
+  formStatus,
+  readFormStore,
+  toFormId,
+  useFormStore,
+} from '../form/form-store';
 import { documentTitle } from './document-title';
 import type { AdminRoute } from './routing';
 
@@ -18,7 +24,7 @@ const noticeId = (path: string) => `kept-edits:${path}`;
  * Waiting copies the editor leaves keep their Resume prompt down until reload
  * or until a new copy joins the waiting list (ADR-026 §2).
  * A branch change takes the notices down, because each names the branch it was
- * raised on.
+ * raised on. A save of the document takes its notice down.
  */
 export function useKeptEditsNotice(
   route: AdminRoute,
@@ -30,13 +36,25 @@ export function useKeptEditsNotice(
     step,
   });
   const branch = useBranchView()?.name;
-  const raised = useRef({ branch, ids: new Set<string>() });
+  const raised = useRef({ branch, ids: new Map<string, FormId>() });
+  useEffect(
+    () =>
+      useFormStore.subscribe(({ forms, saves }) => {
+        for (const [id, formId] of raised.current.ids) {
+          if (saves[formId]?.phase !== 'saved') continue;
+          if (formStatus(forms[formId]) === 'dirty') continue;
+          toast.dismiss(id);
+          raised.current.ids.delete(id);
+        }
+      }),
+    []
+  );
   useEffect(() => {
     // The name is unknown while the branch list loads, which is not a change.
     const last = raised.current.branch;
     if (branch !== undefined && branch !== last) {
       if (last !== undefined) {
-        for (const id of raised.current.ids) toast.dismiss(id);
+        for (const id of raised.current.ids.keys()) toast.dismiss(id);
         raised.current.ids.clear();
       }
       raised.current.branch = branch;
@@ -55,7 +73,7 @@ export function useKeptEditsNotice(
       if (formStatus(scope) !== 'dirty') return;
       if (readFormStore().unstored[toFormId(target.path)]) return;
       const title = documentTitle(target.path, scope?.values);
-      raised.current.ids.add(noticeId(target.path));
+      raised.current.ids.set(noticeId(target.path), toFormId(target.path));
       toast({
         id: noticeId(target.path),
         tone: 'info',

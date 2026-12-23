@@ -7092,6 +7092,9 @@ describe('edits typed while the branch changes', () => {
         await revert(user);
         await waitFor(() => expect(title()).toHaveValue('Newer'));
         expect(within(statusBar()).queryByText('Unsaved')).toBeNull();
+        // A held Backspace must not go on into this branch's text.
+        await user.keyboard('{Backspace}');
+        expect(title()).toHaveValue('Newer');
         await user.type(title(), '!');
         await save(user);
         await waitFor(() => expect(updates).toHaveLength(1));
@@ -7135,6 +7138,53 @@ describe('edits typed while the branch changes', () => {
       await release();
       await waitFor(() => expect(title()).toHaveValue('Newer'));
       expect(updates).toHaveLength(0);
+    });
+
+    it.each([
+      ['Save', save],
+      ['Save All', saveAll],
+    ])(
+      'reports no conflict when %s finds one after the edit was undone',
+      async (_how, run) => {
+        const { user } = await move('Newer');
+        await waitFor(() => expect(title()).toHaveValue(typed));
+        const read = holdRead();
+        await run(user);
+        await erase(user);
+        await read();
+        await waitFor(() => expect(title()).toHaveValue('Newer'));
+        await waitFor(() =>
+          expect(useFormStore.getState().savesRunning).toBe(0)
+        );
+        await waitFor(() =>
+          expect(useFormStore.getState().saveAll.running).toBeNull()
+        );
+        expect(screen.queryByText(/Someone else saved/)).toBeNull();
+        expect(within(statusBar()).queryByText(/Save failed/)).toBeNull();
+        expect(useFormStore.getState().waiting[toFormId(path)] ?? []).toEqual(
+          []
+        );
+        expect(
+          useFormStore.getState().saveAll.results[toFormId(path)]
+        ).toBeUndefined();
+      }
+    );
+
+    it('saves on Retry when the file already holds the edits', async () => {
+      const { user, put } = await move(was);
+      await waitFor(() => expect(title()).toHaveValue(typed));
+      updateError = new Error('offline');
+      await save(user);
+      await waitFor(() =>
+        expect(within(statusBar()).getByText('Save failed')).toBeVisible()
+      );
+      // The write landed, and only its reply was lost.
+      put(typed);
+      updateError = undefined;
+      await save(user);
+      await waitFor(() => expect(updates).toHaveLength(1));
+      expect(screen.queryByText(/Someone else saved/)).toBeNull();
+      expect(title()).toHaveValue(typed);
     });
 
     it('says the document is not found once its edits are discarded', async () => {
@@ -7905,6 +7955,18 @@ describe('edits typed while the branch changes', () => {
         await saveAll(user);
         await waitFor(() => expect(isNew ? creates : updates).toHaveLength(1));
       });
+    });
+
+    it('drops the Save All failed row after an undo by hand', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { user, show } = await moveBlock('opened after it');
+      await show();
+      await saveAll(user);
+      const row = () =>
+        useFormStore.getState().saveAll.results[toFormId(BLOCK)];
+      await waitFor(() => expect(row()).toMatchObject({ status: 'failed' }));
+      await user.type(title(), '{Backspace}'.repeat(' typed'.length));
+      await waitFor(() => expect(row()).toBeUndefined());
     });
 
     it.each(['on screen', 'opened after it', 'reopened before it'] as const)(

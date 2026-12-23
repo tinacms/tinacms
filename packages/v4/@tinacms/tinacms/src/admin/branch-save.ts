@@ -256,7 +256,8 @@ const settleConflict = async (
   }
   if (taken === false) return false;
   // The open form shows Resume. With no form open, the card has to say it.
-  if (taken === 'dropped' || readFormBindings(formId)) {
+  const failureEnded = !useFormStore.getState().saves[formId];
+  if (taken === 'dropped' || failureEnded || readFormBindings(formId)) {
     if (live(record.run)) closeCard();
     return true;
   }

@@ -1,3 +1,4 @@
+import { toast } from '@tinacms/ui/components/toast';
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { toFieldAddress } from '../core/field/address';
@@ -99,5 +100,29 @@ describe('kept-edits notice through a reference step', () => {
     rerender({ route: author, step });
     rerender({ route: author, step: null });
     expect(ids()).toEqual([`kept-edits:${POST}`]);
+  });
+});
+
+describe('kept-edits notice of a document that is then saved', () => {
+  beforeEach(() => {
+    shown.mockClear();
+    vi.mocked(toast.dismiss).mockClear();
+    act(() => useFormStore.setState({ forms: {}, saves: {} }));
+  });
+
+  it('is taken down, with the branch name unchanged', () => {
+    dirty(POST);
+    const { rerender } = renderHook(
+      ({ route }: { route: AdminRoute }) => useKeptEditsNotice(route, vi.fn()),
+      { initialProps: { route: post } }
+    );
+    rerender({ route: other });
+    expect(ids()).toEqual([`kept-edits:${POST}`]);
+    vi.mocked(toast.dismiss).mockClear();
+    act(() => {
+      useFormStore.getState().markSaved(toFormId(POST));
+      useFormStore.getState().setSavePhase(toFormId(POST), { phase: 'saved' });
+    });
+    expect(toast.dismiss).toHaveBeenCalledWith(`kept-edits:${POST}`);
   });
 });
