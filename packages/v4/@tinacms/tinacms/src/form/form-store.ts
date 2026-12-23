@@ -217,7 +217,6 @@ export interface FormStore {
     values: FormValues,
     equal?: FieldEquality
   ) => void;
-  /** A file holds this form's path, so no stored copy of it is a new document. */
   setFieldValue: (
     formId: FormId,
     address: FieldAddress,
@@ -516,6 +515,13 @@ const stillHeld = (
     setDraftAside(formId, live, userId, branch) === 'failed'
   );
 };
+
+// Such a form opens on its own values over a file that arrives at its path (#8210).
+export const hasNoFileUnder = (scope: OpenForm | undefined): boolean =>
+  isEdited(scope) &&
+  (scope.isNew === true ||
+    (Object.keys(scope.baseline).length === 0 &&
+      formStatus(scope) === 'dirty'));
 
 export const fieldDirty = (
   scope: OpenForm | undefined,
@@ -1722,4 +1728,48 @@ export const useHasNewDocument = (formId: FormId | undefined): boolean =>
     const scope = state.forms[formId];
     if (isEdited(scope) && scope.isNew) return true;
     return readDraft(formId, state.userId, state.branch)?.new === true;
+  });
+
+/**
+ * Makes sure that a stored copy holds the form's values. A held form writes a
+ * waiting copy, because its live slot belongs to another copy. Returns false
+ * when the browser cannot keep the values.
+ */
+export const keepFormText = (formId: FormId): boolean => {
+  const { userId, branch, forms, held, draftsVersion } = readFormStore();
+  const scope = forms[formId];
+  if (!isEdited(scope)) return true;
+  const draft = draftOfScope(scope);
+  const live = readDraft(formId, userId, branch);
+  const waiting = readWaitingDrafts(formId, userId, branch);
+  if ([...waiting, live].some((copy) => copy && sameDraft(copy, draft))) {
+    return true;
+  }
+  const result = held[formId]
+    ? writeWaitingDrafts(formId, [...waiting, draft], userId, branch)
+    : writeDraft(formId, draft, userId, branch);
+  if (result !== 'ok') return false;
+  useFormStore.setState({
+    unstored: withoutKey(readFormStore().unstored, formId),
+    draftsVersion: draftsVersion + 1,
+  });
+  return true;
+};
+
+/**
+ * Removes a form from memory and keeps its stored copies. The next open of the
+ * path shows the file and offers the copies.
+ */
+export const releaseForm = (formId: FormId) =>
+  useFormStore.setState((state) => {
+    const released: Partial<FormStore> = {
+      saveAll: withoutFailedResult(state.saveAll, formId),
+    };
+    for (const key of PER_FORM_KEYS) {
+      if (key === 'collections') continue;
+      Object.assign(released, {
+        [key]: withoutKey<unknown>(state[key], formId),
+      });
+    }
+    return released;
   });

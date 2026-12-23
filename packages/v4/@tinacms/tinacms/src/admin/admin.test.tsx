@@ -2,6 +2,7 @@ import { QueryClient } from '@tanstack/react-query';
 import { warnedStorage } from './use-gone-form-toasts';
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -1126,7 +1127,7 @@ describe('TinaAdmin stale drafts', () => {
 
     await user.click(screen.getByRole('button', { name: 'Discard' }));
     const dialog = await screen.findByRole('alertdialog', {
-      name: 'Discard earlier unsaved edits to “Hello”?',
+      name: 'Discard earlier unsaved edits in “Hello”?',
     });
     expect(dialog).toHaveTextContent(
       'Discarded edits can’t be brought back. What you typed since stays.'
@@ -1204,6 +1205,48 @@ describe('TinaAdmin Discard of several sets of edits', () => {
     const user = await openHello(() => {
       writeDraft(second, copyOf('Renamed'));
       writeWaitingDrafts(hello, [copyOf('Leftover')]);
+      useFormStore.getState().moveForm(second, hello);
+    });
+    await confirm(user, await askToDiscard(user));
+    expect(readWaitingDrafts(hello)).toEqual([]);
+    expect(readDraft(hello)).toBeUndefined();
+  });
+
+  const oneSet = {
+    name: 'Discard earlier unsaved edits in “Hello”?',
+  };
+  const ONE_SET_TEXT =
+    'They may include edits from another document. Discarded edits can’t be brought back. What you typed since stays.';
+  const askOne = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByRole('button', { name: 'Discard' }));
+    return screen.findByRole('alertdialog', oneSet);
+  };
+
+  it('says the same after a rename brings one set from another document, and after a reload', async () => {
+    const user = await openHello(() => {
+      writeDraft(second, copyOf('Leftover'));
+      useFormStore.getState().moveForm(second, hello);
+    });
+    expect(await askOne(user)).toHaveTextContent(ONE_SET_TEXT);
+    cleanup();
+    useFormStore.setState(useFormStore.getInitialState(), true);
+    const again = await openHello(() => {});
+    await confirm(again, await askOne(again));
+    expect(readWaitingDrafts(hello)).toEqual([]);
+    expect(readDraft(hello)).toBeUndefined();
+  });
+
+  it('says the same for a leftover copy after Resume', async () => {
+    const user = await openHello(() =>
+      writeWaitingDrafts(hello, [{ ...copyOf('One'), leftover: true }])
+    );
+    expect(await askOne(user)).toHaveTextContent(ONE_SET_TEXT);
+  });
+
+  it('counts both sets when the renamed document had stored edits and was not open', async () => {
+    const user = await openHello(() => {
+      writeDraft(second, copyOf('Renamed'));
+      writeDraft(hello, copyOf('Leftover'));
       useFormStore.getState().moveForm(second, hello);
     });
     await confirm(user, await askToDiscard(user));

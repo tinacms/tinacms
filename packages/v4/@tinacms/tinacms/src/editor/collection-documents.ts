@@ -36,9 +36,12 @@ import {
 } from '../form/drafts';
 import {
   type FormId,
+  hasNoFileUnder,
+  keepFormText,
   openFormIds,
   readFormStore,
   readUnsavedDocuments,
+  releaseForm,
   toFormId,
   useNewDocumentIds,
   useUnsavedFormIds,
@@ -380,6 +383,16 @@ const unmarkMovedDrafts = (paths: readonly string[]) => {
   }
 };
 
+// A file has moved from this path. A form with no file under it must not follow
+// the file, so its values wait in storage for Resume.
+const releaseMovedForms = (paths: readonly string[]) => {
+  for (const path of paths) {
+    const formId = toFormId(path);
+    if (!hasNoFileUnder(readFormStore().forms[formId])) continue;
+    if (keepFormText(formId)) releaseForm(formId);
+  }
+};
+
 const newDraftIdsUnder = (directory: string): FormId[] => {
   const { userId, branch, forms } = readFormStore();
   const open = openFormIds(forms).filter((id) => {
@@ -433,12 +446,17 @@ export const useCollectionActions = (collection: string): CollectionActions => {
     renameDocument: async (from, to) => {
       assertRenameTarget(to);
       refuseUnsavedReferrers((path) => path === from);
+      const id = toFormId(from);
+      if (hasNoFileUnder(readFormStore().forms[id]) && !keepFormText(id)) {
+        throw new ContentError('draft-not-stored');
+      }
       return attempt(async () => {
         const result = await requireOperation(content.rename)(
           collection,
           from,
           to
         );
+        releaseMovedForms([from]);
         unmarkMovedDrafts([from]);
         readFormStore().moveForm(toFormId(from), toFormId(to));
         invalidate(
@@ -501,15 +519,27 @@ export const useCollectionActions = (collection: string): CollectionActions => {
       }
       refuseUnsavedReferrers((path) => isUnder(path, fromDirectory));
       return attempt(async () => {
+        const { forms } = readFormStore();
+        for (const id of openFormIds(forms)) {
+          if (!isUnder(id, fromDirectory) || !hasNoFileUnder(forms[id])) {
+            continue;
+          }
+          if (keepFormText(id)) continue;
+          // With no file at the path, no file moves and the form keeps its text.
+          if (await content.get(collection, id)) {
+            throw new ContentError('draft-not-stored');
+          }
+        }
         const result = await requireOperation(content.renameFolder)(
           collection,
           from,
           to
         );
         const movedFiles = new Set(result.moved.map((pair) => pair.from));
+        releaseMovedForms([...movedFiles]);
         unmarkMovedDrafts([...movedFiles]);
         const store = readFormStore();
-        // An open form can still be marked new at a path where a file moved.
+        // A stored copy stays marked new when the browser refuses the rewrite.
         const copies = newDraftIdsUnder(fromDirectory)
           .filter((path) => !movedFiles.has(path))
           .map((path) => ({

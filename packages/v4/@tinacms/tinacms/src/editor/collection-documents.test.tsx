@@ -1694,3 +1694,302 @@ describe('unsaved copies', () => {
     ).toBe(1);
   });
 });
+
+describe('a form with no file under it, when a rename moves a file from its path', () => {
+  const folderFrom = 'content/posts/a/hello.mdx';
+  const TITLE = toFieldAddress('title');
+  const titleAt = (path: string) =>
+    readFormStore().forms[toFormId(path)]?.values[TITLE];
+  const copiesOf = (path: string) => [
+    ...(draftOf(path) ? [draftOf(path)] : []),
+    ...readWaitingDrafts(toFormId(path), undefined),
+  ];
+  const titlesOf = (path: string) =>
+    copiesOf(path).map((copy) => copy?.values.title);
+  const markedAt = (path: string) => copiesOf(path).filter((copy) => copy?.new);
+  const type = (path: string, title: string) =>
+    readFormStore().setFieldValue(toFormId(path), TITLE, title);
+  const openNew = (path: string, title = 'Mine') => {
+    const id = toFormId(path);
+    const values = toFormValues({ title });
+    readFormStore().storeNewDocumentDraft(id, values);
+    readFormStore().seedNewDocument(id, values);
+  };
+  const open = (path: string) =>
+    readFormStore().registerForm(
+      toFormId(path),
+      toFormValues({ title: 'Theirs' })
+    );
+  const actionsOf = (content = provider()) => {
+    const { wrapper } = setup(content);
+    const { result } = renderHook(() => useCollectionActions('post'), {
+      wrapper,
+    });
+    return { content, result };
+  };
+
+  const KINDS = [
+    [
+      'document',
+      'content/posts/hello.mdx',
+      'content/posts/other.mdx',
+      'rename',
+    ],
+    ['folder', folderFrom, 'content/posts/b/hello.mdx', 'renameFolder'],
+  ] as const;
+
+  describe.each(KINDS)('%s rename', (kind, from, to, operation) => {
+    const rename = (
+      result: ReturnType<typeof actionsOf>['result'],
+      back = false
+    ) =>
+      act(async () => {
+        if (kind === 'document') {
+          await result.current.renameDocument(
+            back ? to : from,
+            back ? from : to
+          );
+        } else {
+          await result.current.renameFolder(back ? 'b' : 'a', back ? 'a' : 'b');
+        }
+      });
+
+    const expectOffered = (title: string) => {
+      expect(readFormStore().forms[toFormId(from)]).toBeUndefined();
+      expect(readFormStore().forms[toFormId(to)]).toBeUndefined();
+      expect(titlesOf(to)).toEqual([title]);
+      expect(markedAt(to)).toEqual([]);
+      open(to);
+      expect(titleAt(to)).toBe('Theirs');
+      expect(readFormStore().waiting[toFormId(to)]).toMatchObject([
+        { values: { title } },
+      ]);
+      type(to, 'After');
+      expect(markedAt(to)).toEqual([]);
+    };
+
+    it.each([
+      ['typed in', () => type(from, 'Typed'), 'Typed'],
+      ['never typed in', () => {}, 'Mine'],
+      [
+        'with a failed Save and Save all',
+        () => {
+          const id = toFormId(from);
+          readFormStore().setSavePhase(id, {
+            phase: 'failed',
+            reason: 'refused',
+          } as never);
+          readFormStore().recordSaveAllResult(id, {
+            status: 'failed',
+          } as never);
+        },
+        'Mine',
+      ],
+    ])(
+      'releases a new-document form %s, and its text waits',
+      async (_n, edit, title) => {
+        openNew(from);
+        edit();
+        const { result } = actionsOf();
+        await rename(result);
+        expect(readFormStore().saves[toFormId(to)]).toBeUndefined();
+        expect(readFormStore().saveAll.results[toFormId(to)]).toBeUndefined();
+        expectOffered(title);
+      }
+    );
+
+    it('releases a form that lost its mark to Discard and was typed in again', async () => {
+      openNew(from);
+      readFormStore().discardEdits(toFormId(from));
+      type(from, 'Again');
+      const { result } = actionsOf();
+      await rename(result);
+      expectOffered('Again');
+    });
+
+    it('releases a form that lost its mark to Resume', async () => {
+      openNew(from);
+      writeWaitingDrafts(toFormId(from), [
+        { values: { title: 'Older' }, baseline: {} },
+      ]);
+      readFormStore().discardEdits(toFormId(from));
+      writeWaitingDrafts(toFormId(from), [
+        { values: { title: 'Older' }, baseline: {} },
+      ]);
+      useFormStore.setState({
+        waiting: {
+          [toFormId(from)]: [
+            { values: toFormValues({ title: 'Older' }), baseline: {} },
+          ],
+        },
+      });
+      readFormStore().resumeWaiting(toFormId(from));
+      const { result } = actionsOf();
+      await rename(result);
+      expect(readFormStore().forms[toFormId(to)]).toBeUndefined();
+      open(to);
+      expect(titleAt(to)).toBe('Theirs');
+      expect(titlesOf(to)).toContain('Older');
+    });
+
+    it('stores no copy for an unmarked form that is clean again', async () => {
+      openNew(from);
+      readFormStore().discardEdits(toFormId(from));
+      type(from, 'Again');
+      readFormStore().setFieldValue(toFormId(from), TITLE, undefined);
+      const { result } = actionsOf();
+      await rename(result);
+      expect(copiesOf(to)).toEqual([]);
+    });
+
+    it('keeps the text at the old path when the new one cannot be written', async () => {
+      openNew(from);
+      const restore = refuseWrites((key) => key.includes(to));
+      const { result } = actionsOf();
+      await rename(result);
+      expect(titlesOf(from)).toEqual(['Mine']);
+      expect(markedAt(from)).toEqual([]);
+      expect(readFormStore().failures[toFormId(to)]).toBe(1);
+      restore();
+      await rename(result, true);
+      expect(titlesOf(from)).toEqual(['Mine']);
+    });
+
+    it('stores typing that was refused before it renames', async () => {
+      openNew(from);
+      const lift = refuseWrites((key) => key.includes(from));
+      type(from, 'Newest');
+      lift();
+      const { result } = actionsOf();
+      await rename(result);
+      expectOffered('Newest');
+    });
+
+    it.each([
+      ['writes are refused', () => refuseWrites((key) => key.includes(from))],
+      [
+        'storage cannot be read',
+        () => {
+          const spy = vi
+            .spyOn(window, 'localStorage', 'get')
+            .mockImplementation(() => {
+              throw new Error('blocked');
+            });
+          onTestFinished(() => spy.mockRestore());
+          return () => spy.mockRestore();
+        },
+      ],
+    ])(
+      'refuses the rename when the text cannot be kept (%s)',
+      async (_n, refuse) => {
+        openNew(from);
+        const lift = refuse();
+        type(from, 'Newest');
+        const content = provider({
+          get: vi.fn(async () => ({ path: from, document: {} })),
+        });
+        const { result } = actionsOf(content);
+        await expect(rename(result)).rejects.toMatchObject({
+          code: 'draft-not-stored',
+        });
+        lift();
+        expect(content[operation]).not.toHaveBeenCalled();
+        expect(titleAt(from)).toBe('Newest');
+        expect(titlesOf(from)).toEqual(['Mine']);
+      }
+    );
+
+    it('stores a held form beside the held copy', async () => {
+      writeDraft(toFormId(from), {
+        values: { title: 'Held' },
+        baseline: {},
+      });
+      const lift = refuseWrites((key) => key.includes(`${from}#waiting`));
+      open(from);
+      lift();
+      expect(readFormStore().held[toFormId(from)]).toBe(true);
+      // The form has no file under it, as after Discard and new typing.
+      useFormStore.setState((state) => ({
+        forms: {
+          ...state.forms,
+          [toFormId(from)]: {
+            status: 'edited',
+            values: toFormValues({ title: 'Typed' }),
+            baseline: {},
+            errors: {},
+            equal: Object.is as never,
+            isNew: true,
+          },
+        },
+      }));
+      const { result } = actionsOf();
+      await rename(result);
+      expect(titlesOf(to).sort()).toEqual(['Held', 'Typed']);
+      open(to);
+      readFormStore().resumeWaiting(toFormId(to));
+      expect(titleAt(to)).toBe('Held');
+      expect(readFormStore().waiting[toFormId(to)]).toMatchObject([
+        { values: { title: 'Typed' } },
+      ]);
+    });
+
+    it('leaves the form and its mark when the provider refuses', async () => {
+      openNew(from);
+      const refused = vi.fn(async () => {
+        throw new ContentError('not-found');
+      });
+      const { result } = actionsOf(provider({ [operation]: refused }));
+      await expect(rename(result)).rejects.toMatchObject({ code: 'not-found' });
+      expect(readFormStore().forms[toFormId(from)]).toMatchObject({
+        isNew: true,
+      });
+      expect(markedAt(from)).toHaveLength(1);
+    });
+  });
+
+  const draftOnly = (overrides: Partial<ContentProvider> = {}) =>
+    provider({
+      renameFolder: vi.fn(async (_c, _from, to) => ({
+        folder: { path: to, name: to, documentCount: 0 },
+        moved: [],
+        referrers: [],
+      })),
+      ...overrides,
+    });
+
+  it('keeps a draft with no file open and marked through a folder rename', async () => {
+    openNew(folderFrom);
+    const { result } = actionsOf(draftOnly());
+    await act(() => result.current.renameFolder('a', 'b'));
+    const to = 'content/posts/b/hello.mdx';
+    expect(readFormStore().forms[toFormId(to)]).toMatchObject({ isNew: true });
+    expect(markedAt(to)).toHaveLength(1);
+  });
+
+  it('moves a draft with no file although its text cannot be stored', async () => {
+    openNew(folderFrom);
+    refuseWrites(() => true);
+    type(folderFrom, 'Newest');
+    const { result } = actionsOf(draftOnly());
+    await act(() => result.current.renameFolder('a', 'b'));
+    expect(
+      readFormStore().forms[toFormId('content/posts/b/hello.mdx')]
+    ).toMatchObject({ isNew: true });
+  });
+
+  it('renames nothing when the check for a file fails', async () => {
+    openNew(folderFrom);
+    refuseWrites(() => true);
+    type(folderFrom, 'Newest');
+    const content = draftOnly({
+      get: vi.fn(async () => {
+        throw new ContentError('forbidden');
+      }),
+    });
+    const { result } = actionsOf(content);
+    await expect(
+      act(() => result.current.renameFolder('a', 'b'))
+    ).rejects.toMatchObject({ code: 'forbidden' });
+    expect(content.renameFolder).not.toHaveBeenCalled();
+  });
+});

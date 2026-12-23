@@ -1087,20 +1087,20 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
   // A change of wording replaces the toast in place; only an empty list or a
   // different document takes it away.
   useToastOwner(toastId, cause !== undefined);
-  // The app cannot tell whose a set is, so two or more say that some may be another's.
+  // The app cannot tell whose a set is, so each wording allows for another's.
   const several = shown.length > 1;
   const earlier = several ? `${shown.length} sets of earlier` : 'earlier';
   const others = several
-    ? 'All of them are removed, including any from another document. '
-    : '';
+    ? 'All of them are removed, including any from another document.'
+    : 'They may include edits from another document.';
   return (
     <DiscardConfirm
       open={confirming}
       onOpenChange={setConfirming}
       onConfirm={confirmDiscard}
       returnFocusTo={discardButton}
-      title={`Discard ${earlier} unsaved edits ${several ? 'in' : 'to'} “${documentTitle(values, scope.path)}”?`}
-      description={`${others}Discarded edits can’t be brought back. What you typed since stays.`}
+      title={`Discard ${earlier} unsaved edits in “${documentTitle(values, scope.path)}”?`}
+      description={`${others} Discarded edits can’t be brought back. What you typed since stays.`}
     />
   );
 }
