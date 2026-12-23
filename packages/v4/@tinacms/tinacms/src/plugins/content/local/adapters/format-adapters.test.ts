@@ -490,6 +490,10 @@ describe.each(['md', 'mdx'] as const)(
       '{a: {b: 1}, c: 2',
       '{title: Draft}\nauthor: Bob',
       '# a comment\n{title: Draft',
+      '{ # meta\n  title: Draft',
+      '{$schema: x',
+      '{title: Draft}, author: Bob',
+      '{x: {y: 1}} text',
     ])('refuses the broken flow mapping %j', (block) => {
       for (const close of ['\n---\nRest\n', '\nRest\n']) {
         const raw = `---\n${block}${close}`;
@@ -501,37 +505,74 @@ describe.each(['md', 'mdx'] as const)(
 
     it.each([
       ['{title: Draft}', { title: 'Draft' }],
-      ['{title: null}', { title: null }],
       ['{"title" : "x"}', { title: 'x' }],
       ['{title: "a \\"} b"}', { title: 'a "} b' }],
+      ['{"a \\"b\\"": 1, title: T}', { 'a "b"': 1, title: 'T' }],
       ['{\n  "a": {\n    "b": 1\n  }\n}', { a: { b: 1 } }],
       ['{}', {}],
-      ['{"a \\"b\\"": 1}', { 'a "b"': 1 }],
-    ])('reads the flow mapping %j as fields', (block, fields) => {
-      expect(read(`---\n${block}\n---\nRest\n`)).toEqual({
-        ...fields,
-        body: 'Rest\n',
-      });
-    });
+      [
+        '{$schema: x, title: T, draft: true}',
+        { $schema: 'x', title: 'T', draft: true },
+      ],
+      ['{ # meta\n  title: T, draft: true }', { title: 'T', draft: true }],
+      ['{$schema: x, title: T}\n# c', { $schema: 'x', title: 'T' }],
+      ['{title, draft: true}', { title: null, draft: true }],
+      ['{$n: 0}', { $n: 0 }],
+      ['{$b: false}', { $b: false }],
+      ['{$s: ""}', { $s: '' }],
+      [
+        "{title: Don't panic, seo: {note: it's fine}, draft: true}",
+        { title: "Don't panic", seo: { note: "it's fine" }, draft: true },
+      ],
+    ])(
+      'reads the flow mapping %j as fields and keeps them',
+      (block, fields) => {
+        const raw = `---\n${block}\n---\nRest\n`;
+        expect(read(raw)).toEqual({ ...fields, body: 'Rest\n' });
+        const saved = write({ title: 'New', body: 'Rest\n' }, raw);
+        expect(read(saved)).toEqual({
+          ...fields,
+          title: 'New',
+          body: 'Rest\n',
+        });
+        expect(matter(saved, {}).content.trim()).toBe('Rest');
+      }
+    );
 
     it.each([
       '{/* note */}',
-      '{/* note: x */}',
       '{/* note */}\n## Release notes',
-      '{\n  // label: x\n  foo()\n}',
+      '{/* note */} text',
       '{props.title}',
+      '{props.title}\n## Release notes',
       '{props.title} is here',
-      '{user.name}: hi there',
-      '{cond ? a : b} text',
+      '{title}',
+      '{title: null}',
       '{{title}} text',
       '{...props} text',
       '{items.map((item) => (\n  <li>{item}</li>\n))}',
-      '{name: value} is the syntax',
-    ])('reads the brace prose %j as body and keeps it', (block) => {
+    ])('reads the brace block %j as body and keeps it', (block) => {
       const raw = `---\n${block}\n---\nRest\n`;
       expect(read(raw)).toEqual({ body: raw });
       const body = `${raw}Edited.\n`;
       expect(read(write({ body }, raw))).toEqual({ body });
+    });
+
+    const SPACES = ' '.repeat(80_000);
+
+    it.each([
+      ['a key and text', `{title${SPACES}x`, {}],
+      ['a key', `{title${SPACES}`, {}],
+      ['a mapping', `{a${SPACES}?: 1}`, { [`a${SPACES}?`]: 1 }],
+    ])('reads long spaces after %s in under 500 ms', (_name, block, fields) => {
+      const raw = `---\n${block}\n---\nRest\n`;
+      const start = performance.now();
+      const document = read(raw);
+      expect(performance.now() - start).toBeLessThan(500);
+      expect(document).toEqual({
+        ...fields,
+        body: Object.keys(fields).length > 0 ? 'Rest\n' : raw,
+      });
     });
 
     it('says how to keep marker lines that are meant as text', () => {

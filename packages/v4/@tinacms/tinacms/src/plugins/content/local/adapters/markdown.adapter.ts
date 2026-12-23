@@ -98,11 +98,7 @@ const YAML_NAMES = new Set(['', 'yaml', 'yml']);
 const DATA_NAMES = new Set(['json', 'cson', 'toml']);
 const CONFLICT_MARKER = /^(<<<<<<<|>>>>>>>)(\s|$)/m;
 const FIELD_LINE =
-  /^\s*("[^"]*"|'[^']*'|[\p{L}\p{N}_][\p{L}\p{N}_. -]*):(?!\/\/)/u;
-const BRACE_FIELD =
-  /^\s*\{\s*("(?:\\.|[^"\\\n])*"|'[^']*'|[\p{L}\p{N}_][\p{L}\p{N}_. -]*)[ \t]*:(?!\/\/)/u;
-const TEXT_AFTER_BRACE =
-  /^\s*\{(?:"(?:\\.|[^"\\\n])*"|'[^'\n]*'|[^{}"'\n])*\}[ \t]*[^\s#}]/;
+  /^\s*(\{[^}]*|"[^"]*"|'[^']*'|[\p{L}\p{N}_][\p{L}\p{N}_. -]*):(?!\/\/)/u;
 const LEADING_BOMS = /^\uFEFF+/;
 
 const openerName = (text: string): string =>
@@ -125,19 +121,16 @@ const withoutBlanksAndComments = (block: string): string =>
  */
 const isFieldBlock = (block: string): boolean => {
   let data: unknown;
-  let parses = true;
   try {
     data = yaml.safeLoad(block, { schema: FRONTMATTER_SCHEMA });
   } catch {
-    parses = false;
+    return FIELD_LINE.test(withoutBlanksAndComments(block));
   }
-  if (isPlainObject(data) && Object.keys(data).length === 0) return true;
-  const text = withoutBlanksAndComments(block);
-  // YAML reads prose such as `{props.title}` as a mapping.
-  if (text.trimStart().startsWith('{')) {
-    return BRACE_FIELD.test(text) && !TEXT_AFTER_BRACE.test(text);
-  }
-  return parses ? isPlainObject(data) : FIELD_LINE.test(text);
+  if (!isPlainObject(data)) return false;
+  // YAML reads prose such as `{props.title}` as a mapping with no values.
+  if (!withoutBlanksAndComments(block).trimStart().startsWith('{')) return true;
+  const values = Object.values(data);
+  return values.length === 0 || values.some((value) => value !== null);
 };
 
 /** Whether a leading `---` starts the body rather than a frontmatter block. */

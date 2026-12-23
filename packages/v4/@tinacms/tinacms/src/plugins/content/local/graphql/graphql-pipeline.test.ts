@@ -680,4 +680,44 @@ describe('a body that starts with --- through the v3 pipeline', () => {
       expect.stringMatching(/body\.md.*_template/)
     );
   });
+
+  it.each([
+    '{$schema: x, title: T, draft: true}',
+    '{ # meta\n  title: T, draft: true }',
+  ])('serves the fields of the brace block %j', async (block) => {
+    await write('a.md', `---\n${block}\n---\nRest\n`);
+    const layer = notes('md', {
+      collections: [
+        {
+          name: 'note',
+          path: 'content/notes',
+          format: 'md',
+          fields: [
+            { name: 'title', type: 'string' },
+            { name: 'draft', type: 'boolean' },
+            { name: 'body', type: 'rich-text', isBody: true },
+          ],
+        },
+      ],
+    });
+    const result = await layer.graphql(
+      '{ noteConnection { edges { node { title draft body } } } }'
+    );
+    expect(result.errors).toBeUndefined();
+    expect(result.data?.noteConnection).toMatchObject({
+      edges: [
+        {
+          node: {
+            title: 'T',
+            draft: true,
+            body: {
+              children: [
+                { type: 'p', children: [{ type: 'text', text: 'Rest' }] },
+              ],
+            },
+          },
+        },
+      ],
+    });
+  });
 });
