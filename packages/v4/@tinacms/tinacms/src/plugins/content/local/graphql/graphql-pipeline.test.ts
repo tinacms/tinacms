@@ -539,21 +539,145 @@ describe('a body that starts with --- through the v3 pipeline', () => {
     }
   );
 
-  it('serves a brace block whole in md, and as invalid markdown in mdx', async () => {
-    const raw = '---\n{/* note */}\n## Release notes\n---\nRest\n';
-    await write('a.md', raw);
-    expect((await served(notes('md')))['a.md'].body).toEqual([
-      'hr',
-      'p',
-      'h2',
-      'hr',
-      'p',
-    ]);
-    await write('b.mdx', raw);
-    await write('c.mdx', HEADING);
+  const bodies = async (layer: LocalDataLayer) => {
+    const result = await layer.graphql(QUERY);
+    expect(result.errors).toBeUndefined();
+    const { edges } = result.data?.noteConnection as {
+      edges: { node: Node }[];
+    };
+    return Object.fromEntries(
+      edges.map(({ node }) => [
+        node._sys.relativePath,
+        { title: node.title, body: node.body },
+      ])
+    );
+  };
+
+  const under = (block: string) => `---\n${block}\n---\nRest\n`;
+
+  const expectAsMain = async (
+    format: 'md' | 'mdx',
+    files: Record<string, string>
+  ) => {
+    for (const [name, raw] of Object.entries(files)) {
+      await write(`${name}.${format}`, raw);
+    }
+    await write(`plain.${format}`, 'Rest\n');
+    await write(`good.${format}`, HEADING);
+    const layer = notes(format);
+    const check = async (suffix: string) => {
+      const result = await bodies(layer);
+      const main = result[`plain.${format}`];
+      for (const name of Object.keys(files)) {
+        expect(result[`${name}${suffix}.${format}`], name).toEqual(main);
+      }
+      expect(result[`good.${format}`].body?.children).toHaveLength(
+        WHOLE.length
+      );
+    };
+    await check('');
+    for (const [name, raw] of Object.entries(files)) {
+      const file = `content/notes/${name}-moved.${format}`;
+      await layer.rename('note', `content/notes/${name}.${format}`, file);
+      expect(await fs.readFile(path.join(rootDir, file), 'utf8')).toBe(raw);
+      expect((await layer.get('note', file))?.document.body).toBe(
+        raw.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n')
+      );
+    }
+    await check('-moved');
+    expect(warn).not.toHaveBeenCalledWith(
+      expect.stringContaining('Reindex failed'),
+      expect.anything()
+    );
+  };
+
+  it.each([
+    '{/* note */}',
+    '{/* note */}\n## Release notes',
+    '{/* TODO: tidy */}\n## Release notes',
+    '{props.title}',
+    '## Hi {props.title}',
+    '- a {x}',
+    'Intro {x} here',
+    '<Foo',
+    '<!-- c -->',
+  ])(
+    'serves the mdx page as main does when the whole body would break it: %j',
+    async (block) => {
+      const raw = under(block);
+      await expectAsMain('mdx', {
+        lf: raw,
+        crlf: raw.replace(/\n/g, '\r\n'),
+        bom: `\uFEFF${raw}`,
+      });
+    }
+  );
+
+  it.each([
+    ['md', under('<img src="b.png" />')],
+    ['md', under('<script>')],
+    ['md', under('~~~')],
+    ['mdx', under('~~~')],
+    ['md', '---\n## H\n---foo\nRest\n'],
+    ['mdx', '---\n## H\n---foo\nRest\n'],
+  ] as const)(
+    'serves the %s page as main does when the block would swallow the text: %j',
+    async (format, raw) => {
+      await write(`a.${format}`, raw);
+      await write(
+        `main.${format}`,
+        raw.includes('---foo') ? '---\n---\nfoo\nRest\n' : 'Rest\n'
+      );
+      const result = await bodies(notes(format));
+      expect(result[`a.${format}`]).toEqual(result[`main.${format}`]);
+    }
+  );
+
+  it('serves an empty body for a file that is only a comment block', async () => {
+    await write('a.mdx', '---\n{/* note */}\n---\n');
+    expect((await served(notes('mdx')))['a.mdx'].body).toEqual([]);
+  });
+
+  it.each(['{/* note */}', '<!-- c -->'])(
+    'serves the whole md body over %j, which keeps the text under it',
+    async (block) => {
+      await write('a.md', under(block));
+      expect((await served(notes('md')))['a.md'].body.at(0)).toBe('hr');
+    }
+  );
+
+  it('serves the whole body when main has no readable body for the file', async () => {
+    await write('invalid.mdx', '---\n{/* note */}\n---\nRest {x}\n');
+    await write('fails.mdx', under('**Note:** {x}'));
+    await write('named.mdx', '---Intro {x}\nRest\n');
     const result = await served(notes('mdx'));
-    expect(result['b.mdx'].body).toEqual(['invalid_markdown']);
-    expect(result['c.mdx'].body).toEqual(WHOLE);
+    for (const name of ['invalid', 'fails', 'named']) {
+      expect(result[`${name}.mdx`].body, name).toEqual(['invalid_markdown']);
+    }
+  });
+
+  it('keeps every line on an API save, and serves what main serves for it', async () => {
+    const raw = under('{/* note */}');
+    await write('a.mdx', raw);
+    await write('b.md', under('<img src="b.png" />'));
+    const layer = notes('mdx');
+    expect((await served(layer))['a.mdx'].body).toEqual(['p']);
+    await layer.update('note', 'content/notes/a.mdx', { title: 'T' });
+    expect(
+      await fs.readFile(path.join(rootDir, 'content/notes/a.mdx'), 'utf8')
+    ).toBe(`---\ntitle: T\n---\n${raw}`);
+    expect((await served(layer))['a.mdx'].body).toEqual(['invalid_markdown']);
+    await layer.update('note', 'content/notes/a.mdx', {
+      body: `${raw}More\n`,
+    });
+    expect(
+      await fs.readFile(path.join(rootDir, 'content/notes/a.mdx'), 'utf8')
+    ).toContain(`${raw}More\n`);
+    expect((await served(layer))['a.mdx'].body).toEqual(['invalid_markdown']);
+
+    const md = notes('md');
+    await md.update('note', 'content/notes/b.md', { title: 'T' });
+    expect((await served(md))['b.md'].body).toContain('html');
   });
 
   it('serves a heading under an MDX comment, and braces over a # line', async () => {

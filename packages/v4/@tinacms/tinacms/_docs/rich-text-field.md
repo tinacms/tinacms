@@ -182,6 +182,12 @@ format. Thus one file has one shape and two consumers.
 The pipeline uses the same rule to find the body of a `md` or `mdx` file, unless
 `formatAdapters` replaces the adapter for that format.
 
+The website can show less than the editor does. A leading block that is body
+text can break the page: the whole body does not parse, or the block takes in
+the text under it. Examples are an MDX expression in `mdx`, an HTML tag directly
+above the closing `---` in `md`, and an open code fence. The website then shows
+only the text after the block. This continues until you change the file.
+
 ## Render the value
 
 `<TinaMarkdown>` (`src/rich-text/`) renders the AST to React.

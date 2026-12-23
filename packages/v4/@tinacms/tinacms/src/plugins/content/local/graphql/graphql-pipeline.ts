@@ -1,12 +1,16 @@
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import {
   buildDotTinaFiles,
   createDatabaseInternal,
   FilesystemBridge,
   type GraphQLResult,
   type Level,
+  parseFile,
   resolve,
+  type TinaSchema,
 } from '@tinacms/graphql';
+import { parseMDX } from '@tinacms/mdx';
 import { SqliteLevel } from 'sqlite-level';
 import {
   documentShapeOf,
@@ -229,11 +233,15 @@ const hasKnownTemplate = async (
   return false;
 };
 
+// What `markdownForIndex` puts before a file that is all body.
+const EMPTY_BLOCK = '---\n---\n';
+
 class SeedingFilesystemBridge extends FilesystemBridge {
   constructor(
     rootDir: string,
     private readonly indexed: IndexedCollection[],
-    private readonly overrides: GraphQLPipelineOptions['formatAdapters']
+    private readonly overrides: GraphQLPipelineOptions['formatAdapters'],
+    private readonly tinaSchema: TinaSchema
   ) {
     super(rootDir);
   }
@@ -245,7 +253,37 @@ class SeedingFilesystemBridge extends FilesystemBridge {
     // A custom adapter may not split a file the way the built-in one does.
     const usesBuiltIn =
       (format === 'md' || format === 'mdx') && !this.overrides?.[format];
-    return usesBuiltIn ? markdownForIndex(raw) : raw;
+    if (!usesBuiltIn) return raw;
+    const text = markdownForIndex(raw);
+    if (text === raw || !text.startsWith(EMPTY_BLOCK)) return text;
+    // The whole body is served only if the page keeps all it shows now.
+    const before = this.bodyNodes(filepath, raw);
+    const after = this.bodyNodes(filepath, text);
+    const keepsPage =
+      !before ||
+      (after &&
+        isDeepStrictEqual(after.slice(after.length - before.length), before));
+    return keepsPage ? text : raw;
+  }
+
+  /** The nodes v3 would serve for this text, or undefined if it serves none. */
+  private bodyNodes(filepath: string, text: string) {
+    const owner = ownerForPath(this.indexed, filepath);
+    if (!owner) return undefined;
+    const field = this.tinaSchema
+      .getCollection(owner.schema.name)
+      .fields?.find((candidate) => candidate.isBody);
+    if (field?.type !== 'rich-text') return undefined;
+    let body: string;
+    try {
+      body = parseFile(text, path.posix.extname(filepath), (yup) =>
+        yup.object({})
+      ).$_body;
+    } catch {
+      return undefined;
+    }
+    const { children } = parseMDX(body, field, (url) => url);
+    return children[0]?.type === 'invalid_markdown' ? undefined : children;
   }
 
   override async glob(pattern: string, extension: string): Promise<string[]> {
@@ -277,26 +315,27 @@ export const createGraphQLPipeline = async (
     options.collections,
     options.formatAdapters
   );
-  const bridge = new SeedingFilesystemBridge(
-    options.rootDir,
-    indexed,
-    options.formatAdapters
-  );
   const level =
     options.level ??
     new SqliteLevel<string, IndexedDocument>({
       filename: ':memory:',
       valueEncoding: 'json',
     });
-  const database = createDatabaseInternal({
-    bridge,
-    level,
-    tinaDirectory: 'tina',
-  });
   const schema = { collections: options.collections.map(toV3Collection) };
   const { graphQLSchema, tinaSchema, lookup } = await buildDotTinaFiles({
     config: { schema },
     buildSDK: false,
+  });
+  const bridge = new SeedingFilesystemBridge(
+    options.rootDir,
+    indexed,
+    options.formatAdapters,
+    tinaSchema
+  );
+  const database = createDatabaseInternal({
+    bridge,
+    level,
+    tinaDirectory: 'tina',
   });
   await database.indexContent({ graphQLSchema, tinaSchema, lookup });
   let indexing: Promise<void> = Promise.resolve();

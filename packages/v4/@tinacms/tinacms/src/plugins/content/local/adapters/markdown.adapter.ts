@@ -98,7 +98,7 @@ const YAML_NAMES = new Set(['', 'yaml', 'yml']);
 const DATA_NAMES = new Set(['json', 'cson', 'toml']);
 const CONFLICT_MARKER = /^(<<<<<<<|>>>>>>>)(\s|$)/m;
 const FIELD_LINE =
-  /^\s*(\{[^}]*|"[^"]*"|'[^']*'|[\p{L}\p{N}_][\p{L}\p{N}_. -]*):(?!\/\/)/u;
+  /^\s*(\{(?:[^}"']|"[^"]*"|'[^']*')*|\{[^}]*|"[^"]*"|'[^']*'|[\p{L}\p{N}_][\p{L}\p{N}_. -]*):(?!\/\/)/u;
 const LEADING_BOMS = /^\uFEFF+/;
 const ONLY_COMMENT = /^\{\s*\/\*[^*]*\*\/\s*\}\s*$/;
 // js-yaml names a mapping used as a key `[object Object]`.
@@ -141,7 +141,7 @@ const isFieldBlock = (block: string): boolean => {
   if (allNull && !FIELD_LINE.test(text)) return false;
   if (HASH_LINE.test(block) || MAPPING_AS_KEY.test(JSON.stringify(data))) {
     throw new Error(
-      'The frontmatter in braces could be fields or body text (to keep it as text, add an empty --- block at the top of the file; to keep it as fields, remove the # lines and any braces used as a field name)'
+      'The frontmatter in braces could be fields or body text (to keep it as text, add an empty --- block at the top of the file; to keep it as fields, remove or move the # lines, and remove any braces used as a field name)'
     );
   }
   return true;
