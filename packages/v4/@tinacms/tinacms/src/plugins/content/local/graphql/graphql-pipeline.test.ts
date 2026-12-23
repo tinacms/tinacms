@@ -656,6 +656,17 @@ describe('a body that starts with --- through the v3 pipeline', () => {
     }
   );
 
+  it('reads the dates in a leading block as main does', async () => {
+    const block = (first: string, second: string) =>
+      under(`- ${first}: a\n  ${second}: b\n    <br>`);
+    await write('rolled.mdx', block('2026-02-30', '2026-03-02'));
+    await write('quoted.mdx', block('2026-01-01', '"2026-01-01"'));
+    await write('plain.mdx', 'Rest\n');
+    const result = await served(notes('mdx'));
+    expect(result).toHaveProperty(['rolled.mdx']);
+    expect(result['quoted.mdx']).toEqual(result['plain.mdx']);
+  });
+
   it('serves an empty body for a file that is only a comment block', async () => {
     await write('a.mdx', '---\n{/* note */}\n---\n');
     expect((await served(notes('mdx')))['a.mdx'].body).toEqual([]);

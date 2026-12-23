@@ -187,8 +187,8 @@ text can break the page. The whole body does not parse, or the block takes in
 the text under it. Examples are an MDX expression in `mdx`, an HTML tag directly
 above the closing `---` in `md`, and an open code fence. The website then shows
 only the text after the block. This continues until you change the file. A save
-through the API can break such a page, because the leading block then becomes
-part of the saved body.
+through the API, or in `md` through the form, can break such a page. The leading
+block then becomes part of the saved body.
 
 ## Render the value
 
