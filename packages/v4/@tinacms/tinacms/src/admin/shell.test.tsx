@@ -7453,6 +7453,28 @@ describe('edits typed while the branch changes', () => {
     });
   });
 
+  it('leaves the caret as before when an ordinary Save redraws rich text', async () => {
+    rich = true;
+    const branch = DATA['feature/news'];
+    DATA['feature/news'] = [
+      { path: HELLO, document: { title: 'Hello', body: 'Words' } },
+    ];
+    onTestFinished(() => {
+      DATA['feature/news'] = branch;
+    });
+    useUnprotectedBranch();
+    serverBody = (value) => ({ ...value, title: 'Stamped' });
+    const user = userEvent.setup();
+    window.location.hash = hashOf(HELLO);
+    renderAdmin();
+    await user.type(await screen.findByLabelText(/^Title\b/), '!');
+    await user.click(body());
+    await user.keyboard('{Meta>}s{/Meta}');
+    await waitFor(() => expect(updates).toHaveLength(1));
+    await waitFor(() => expect(title()).toHaveValue('Stamped'));
+    expect(body()).not.toHaveFocus();
+  });
+
   it.each([
     [
       'Save',

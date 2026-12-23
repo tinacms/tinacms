@@ -16,7 +16,10 @@ import {
   useInvalidFieldCounts,
 } from '../../../editor';
 import { FormScopeContext } from '../../../editor/context';
-import { useOptionalMediaSlice } from '../../../editor/hooks';
+import {
+  useOptionalMediaSlice,
+  keepsCaretThroughRedraw,
+} from '../../../editor/hooks';
 import { useMediaPicker, useOwnedPicker } from '../../../editor/media-picker';
 import { useParentLabel } from '../image/image-picker';
 import { UneditableValue } from '../uneditable-value';
@@ -76,7 +79,9 @@ function RichTextEditor() {
   if (seededFor.current !== seedKey) {
     seededFor.current = seedKey;
     redrawnWithFocus.current =
-      containerRef.current?.contains(document.activeElement) ?? false;
+      !!scope &&
+      keepsCaretThroughRedraw(scope.formId) &&
+      !!containerRef.current?.contains(document.activeElement);
     lastValue.current = value ?? EMPTY_RICH_TEXT;
   }
 
