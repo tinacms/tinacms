@@ -8,10 +8,12 @@ import { LeafDirective } from 'mdast-util-directive/lib';
 */
 import type { MdxJsxFlowElement, MdxJsxTextElement } from 'mdast-util-mdx-jsx';
 import { source } from 'unist-util-source';
+import { visit } from 'unist-util-visit';
 import { toTinaMarkdown } from '../stringify';
 import { extractAttributes } from './acorn';
 import type * as Plate from './plate';
 import { RichTextParseError, remarkToSlate } from './remarkToPlate';
+import { UnsupportedEmbedError } from './unsupported-embed';
 
 export function mdxJsxElement(
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -46,6 +48,22 @@ export function mdxJsxElement(
       throw new Error('Global templates not yet supported');
     }
     if (!template) {
+      // Shortcodes have already become JSX. Treating their parent as HTML
+      // would save those generated tags instead of the original shortcodes.
+      const shortcodes = field.templates?.filter((item) => item.match);
+      if (shortcodes?.length) {
+        const checkShortcode = (
+          child: MdxJsxTextElement | MdxJsxFlowElement
+        ) => {
+          if (shortcodes.some((item) => item.name === child.name)) {
+            throw new UnsupportedEmbedError(
+              `Cannot preserve the ${child.name} shortcode inside ${node.name}.`
+            );
+          }
+        };
+        visit(node, 'mdxJsxFlowElement', checkShortcode);
+        visit(node, 'mdxJsxTextElement', checkShortcode);
+      }
       const string = toTinaMarkdown({ type: 'root', children: [node] }, field);
       return {
         type: node.type === 'mdxJsxFlowElement' ? 'html' : 'html_inline',
@@ -55,30 +73,34 @@ export function mdxJsxElement(
     }
 
     // FIXME: these should be passed through to the field resolver in @tinacms/graphql (via dependency injection)
-    const props = extractAttributes(
-      node.attributes,
+    const { props, richTextIndent } = extractAttributes(
+      node,
       template.fields,
       imageCallback
     );
     const childField = template.fields.find(
       (field) => field.name === 'children'
     );
-    if (childField) {
-      if (childField.type === 'rich-text') {
-        if (node.type === 'mdxJsxTextElement') {
-          // @ts-ignore FIXME: frontend rich-text needs top-level elements to be wrapped in `paragraph`
-          node.children = [{ type: 'paragraph', children: node.children }];
-        }
-        props.children = remarkToSlate(node, childField, imageCallback);
+    if (childField?.type === 'rich-text') {
+      if (node.type === 'mdxJsxTextElement') {
+        // @ts-ignore FIXME: frontend rich-text needs top-level elements to be wrapped in `paragraph`
+        node.children = [{ type: 'paragraph', children: node.children }];
       }
+      props.children = remarkToSlate(node, childField, imageCallback);
+    } else if (node.children.length) {
+      throw new UnsupportedEmbedError(
+        `Cannot edit the content inside ${template.name} without a rich-text children field.`
+      );
     }
     return {
       type: node.type,
       name: node.name,
       children: [{ type: 'text', text: '' }],
       props,
+      ...(Object.keys(richTextIndent).length ? { richTextIndent } : {}),
     };
   } catch (e) {
+    if (e instanceof UnsupportedEmbedError) throw e;
     if (e instanceof Error) {
       throw new RichTextParseError(e.message, node.position);
     }

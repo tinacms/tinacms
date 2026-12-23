@@ -23,14 +23,14 @@ import {
   runOnChange,
   serverHookNamesOf,
 } from '../core/form/hooks';
-import { ingestDocument } from '../core/form/ingest';
+import { ingestShape } from '../core/form/ingest';
 import {
   type PluginManifest,
   resolveClientSegments,
   type TinaStoreState,
 } from '../core/plugin';
 import { initializePlugins, validateCapabilityGraph } from '../core/resolve';
-import type { CollectionSchema, TinaDocument } from '../core/schema/types';
+import type { DocumentShape, TinaDocument } from '../core/schema/types';
 import { createScreenRegistry } from '../core/screen/registry';
 import { createGlobalNav } from '../core/slot/global-nav';
 import { addressesWithValidators } from '../core/validation';
@@ -347,7 +347,7 @@ const buildStaleDraftActions = (
   copies: readonly StoredDraft[] | undefined,
   formId: FormId,
   ingested: TinaDocument,
-  collection: CollectionSchema,
+  collection: DocumentShape,
   equal: ReturnType<typeof fieldEqualityFor>,
   resetForm: (values: TinaDocument) => void,
   advanceSeedKey: (formId: FormId) => void,
@@ -420,7 +420,7 @@ const notifyWatchedFieldChange = (
   formHooks: ReturnType<typeof resolveFormHooks>,
   formId: FormId,
   path: string,
-  collection: CollectionSchema,
+  collection: DocumentShape,
   trigger: (names: string[]) => Promise<boolean>,
   revalidate: () => void,
   registry: ReturnType<typeof createFieldRegistry>
@@ -469,7 +469,7 @@ const resolveSeedValues = (
 function useDocumentIngestion(
   path: string,
   document: TinaDocument | undefined,
-  collection: CollectionSchema,
+  collection: DocumentShape,
   registry: ReturnType<typeof createFieldRegistry>,
   hooks: ReturnType<typeof createFormHookRegistry>
 ) {
@@ -482,7 +482,7 @@ function useDocumentIngestion(
     [path, registry]
   );
   const ingested = useMemo(
-    () => ingestDocument(document, collection.fields, transformContext),
+    () => ingestShape(document, collection, transformContext),
     [document, collection, transformContext]
   );
   const equal = useMemo(
@@ -565,7 +565,7 @@ function useSeededFormSync(
 function useFormMethodSubscriptions(
   formId: FormId,
   path: string,
-  collection: CollectionSchema,
+  collection: DocumentShape,
   formHooks: ReturnType<typeof resolveFormHooks>,
   methods: ReturnType<typeof useForm<TinaDocument>>,
   registry: ReturnType<typeof createFieldRegistry>
@@ -606,7 +606,7 @@ function useFormMethodSubscriptions(
 }
 
 export interface FormProviderProps {
-  collection: CollectionSchema;
+  collection: DocumentShape;
   path: string;
   document?: TinaDocument;
   onSave?: SaveHandler;
@@ -776,6 +776,7 @@ export function FormProvider({
       reseedFields,
       view,
       collection,
+      registry,
       rememberSaved,
       advanceSeedKey,
       dropFieldTargets,
@@ -791,7 +792,7 @@ export function FormProvider({
     if (Object.keys(heldServerErrors(formId, methods.getValues())).length > 0) {
       blockOnFormErrors(formId, view, collection, methods.getValues, registry);
     }
-  }, [formId, view, methods, collection]);
+  }, [formId, view, methods, collection, registry]);
   const keepLevelsThroughSave = useEffectEvent(() => {
     const before = savedOver.current;
     savedOver.current = null;

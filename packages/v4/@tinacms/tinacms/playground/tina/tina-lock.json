@@ -834,6 +834,285 @@
             "type": "string"
           }
         ]
+      },
+      {
+        "name": "templates",
+        "label": "Templates",
+        "path": "content/templates",
+        "description": "One collection whose documents use different templates.",
+        "format": "mdx",
+        "templates": [
+          {
+            "name": "article",
+            "label": "Article",
+            "fields": [
+              {
+                "name": "title",
+                "label": "Title",
+                "validators": [
+                  {
+                    "name": "required"
+                  }
+                ],
+                "type": "string"
+              },
+              {
+                "name": "summary",
+                "label": "Summary",
+                "type": "string"
+              },
+              {
+                "name": "body",
+                "label": "Body",
+                "isBody": true,
+                "type": "rich-text"
+              }
+            ]
+          },
+          {
+            "name": "announcement",
+            "label": "Announcement",
+            "fields": [
+              {
+                "name": "headline",
+                "label": "Headline",
+                "type": "string"
+              },
+              {
+                "name": "pinned",
+                "label": "Pinned",
+                "type": "boolean"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "variants",
+        "label": "Variants",
+        "path": "content/variants",
+        "description": "Twelve templates, so the New document template list scrolls on a phone.",
+        "format": "mdx",
+        "templates": [
+          {
+            "name": "variant1",
+            "label": "Variant 1",
+            "fields": [
+              {
+                "name": "title",
+                "label": "Title",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "name": "variant2",
+            "label": "Variant 2",
+            "fields": [
+              {
+                "name": "title",
+                "label": "Title",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "name": "variant3",
+            "label": "Variant 3",
+            "fields": [
+              {
+                "name": "title",
+                "label": "Title",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "name": "variant4",
+            "label": "Variant 4",
+            "fields": [
+              {
+                "name": "title",
+                "label": "Title",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "name": "variant5",
+            "label": "Variant 5",
+            "fields": [
+              {
+                "name": "title",
+                "label": "Title",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "name": "variant6",
+            "label": "Variant 6",
+            "fields": [
+              {
+                "name": "title",
+                "label": "Title",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "name": "variant7",
+            "label": "Variant 7",
+            "fields": [
+              {
+                "name": "title",
+                "label": "Title",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "name": "variant8",
+            "label": "Variant 8",
+            "fields": [
+              {
+                "name": "title",
+                "label": "Title",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "name": "variant9",
+            "label": "Variant 9",
+            "fields": [
+              {
+                "name": "title",
+                "label": "Title",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "name": "variant10",
+            "label": "Variant 10",
+            "fields": [
+              {
+                "name": "title",
+                "label": "Title",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "name": "variant11",
+            "label": "Variant 11",
+            "fields": [
+              {
+                "name": "title",
+                "label": "Title",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "name": "variant12",
+            "label": "Variant 12",
+            "fields": [
+              {
+                "name": "title",
+                "label": "Title",
+                "type": "string"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "display",
+        "label": "Display options",
+        "path": "content/display",
+        "description": "The display option on blocks, lists and deep objects.",
+        "format": "mdx",
+        "fields": [
+          {
+            "name": "title",
+            "label": "Title",
+            "type": "string"
+          },
+          {
+            "name": "blocks",
+            "label": "Collapsible blocks",
+            "display": "collapsible",
+            "templates": [
+              {
+                "name": "features",
+                "label": "Features",
+                "fields": [
+                  {
+                    "name": "heading",
+                    "label": "Heading",
+                    "type": "string"
+                  },
+                  {
+                    "name": "features",
+                    "label": "Feature list",
+                    "display": "collapsible",
+                    "fields": [
+                      {
+                        "name": "name",
+                        "label": "Name",
+                        "type": "string"
+                      }
+                    ],
+                    "type": "array"
+                  }
+                ]
+              }
+            ],
+            "type": "array"
+          },
+          {
+            "name": "links",
+            "label": "Links that drill in",
+            "display": "drillIn",
+            "fields": [
+              {
+                "name": "label",
+                "label": "Label",
+                "type": "string"
+              }
+            ],
+            "type": "array"
+          },
+          {
+            "name": "seo",
+            "label": "SEO",
+            "fields": [
+              {
+                "name": "social",
+                "label": "Social",
+                "fields": [
+                  {
+                    "name": "card",
+                    "label": "Deep collapsible card",
+                    "display": "collapsible",
+                    "fields": [
+                      {
+                        "name": "handle",
+                        "label": "Handle",
+                        "type": "string"
+                      }
+                    ],
+                    "type": "object"
+                  }
+                ],
+                "type": "object"
+              }
+            ],
+            "type": "object"
+          }
+        ]
       }
     ],
     "version": {

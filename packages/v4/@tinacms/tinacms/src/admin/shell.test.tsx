@@ -965,7 +965,7 @@ describe('save state', () => {
     holdUpdates = true;
     await user.type(input, '!');
     await waitFor(() =>
-      expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible()
+      expect(within(statusBar()).getByText('Unsaved')).toBeVisible()
     );
     await user.click(screen.getByRole('button', { name: 'Save' }));
 
@@ -1195,6 +1195,33 @@ describe('save state', () => {
       await screen.findByText(FAILED);
     };
 
+    const closingToast = () =>
+      document.querySelector('[data-sonner-toast][data-removed="true"]');
+    // Sonner removes a closing toast shortly after, so act on it without another timed step.
+    const waitForOldToastClosing = () =>
+      waitFor(() => expect(closingToast()).toHaveTextContent(FAILED), {
+        timeout: 4000,
+      });
+    // For each Save failure that reaches the form, whether a toast was closing then.
+    const watchFailures = () => {
+      const whileClosing: boolean[] = [];
+      const errors = vi
+        .spyOn(console, 'error')
+        .mockImplementation((message) => {
+          if (message === '[tinacms] Save failed:') {
+            whileClosing.push(closingToast() !== null);
+          }
+        });
+      return { errors, whileClosing };
+    };
+    // No timed step, unlike userEvent, so the save ends before the old toast goes.
+    const editAndSave = () => {
+      fireEvent.change(screen.getByLabelText(/^Title\b/), {
+        target: { value: 'Hello!Z' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /^Save$/ }));
+    };
+
     it('shows the failure toast with Retry when the document opens, and Retry runs only the step', async () => {
       const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
       failAfterSave = true;
@@ -1222,7 +1249,7 @@ describe('save state', () => {
       await waitFor(() =>
         expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Breaking')
       );
-      await act(async () => new Promise((r) => setTimeout(r, 480)));
+      await waitForOldToastClosing();
       goTo('hello');
       await waitFor(
         () =>
@@ -1234,13 +1261,17 @@ describe('save state', () => {
       expect(
         await screen.findByRole('button', { name: 'Retry' }, { timeout: 5000 })
       ).toBeInTheDocument();
-      await new Promise((r) => setTimeout(r, 800));
-      expect(screen.getByText(FAILED)).toBeInTheDocument();
+      await expect(
+        waitFor(
+          () => expect(screen.queryAllByText(FAILED)).not.toHaveLength(1),
+          { timeout: 800 }
+        )
+      ).rejects.toThrow();
       expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
       errors.mockRestore();
     });
 
-    it('does not bring the toast back when a Retry, Discard or full Save ends the step while the reopen waits', async () => {
+    it('does not bring the toast back when a Retry ends the step while the reopen waits', async () => {
       const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
       failAfterSave = true;
       const { user, input } = await openHello();
@@ -1251,12 +1282,16 @@ describe('save state', () => {
       await waitFor(() =>
         expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Breaking')
       );
-      await act(async () => new Promise((r) => setTimeout(r, 480)));
+      await waitForOldToastClosing();
       goTo('hello');
       failAfterSave = false;
-      await user.click(await screen.findByRole('button', { name: 'Retry' }));
-      await act(async () => new Promise((r) => setTimeout(r, 1500)));
-      expect(screen.queryByText(FAILED)).toBeNull();
+      // The closing toast has the only Retry while the reopen waits.
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      await waitFor(() => expect(screen.queryByText(FAILED)).toBeNull());
+      await expect(
+        screen.findAllByText(FAILED, undefined, { timeout: 1500 })
+      ).rejects.toThrow();
+      expect(afterSaveCalls).toBe(2);
       expect(updates).toHaveLength(1);
       errors.mockRestore();
     });
@@ -1315,7 +1350,7 @@ describe('save state', () => {
     });
 
     it('keeps the toast of a new failure that lands while the old one is still closing', async () => {
-      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { errors, whileClosing } = watchFailures();
       failAfterSave = true;
       const { user, input } = await openHello();
       await user.type(input, '!');
@@ -1325,10 +1360,10 @@ describe('save state', () => {
       await waitFor(() =>
         expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Breaking')
       );
-      await act(async () => new Promise((r) => setTimeout(r, 450)));
+      await waitForOldToastClosing();
       goTo('hello');
-      await user.type(await screen.findByLabelText(/^Title\b/), 'Z');
-      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      editAndSave();
+      await waitFor(() => expect(whileClosing).toEqual([false, true]));
       await waitFor(
         () =>
           expect(
@@ -1403,7 +1438,7 @@ describe('save state', () => {
     });
 
     it('shows a server hook warning that lands while the old failure toast is still closing', async () => {
-      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { errors, whileClosing } = watchFailures();
       failAfterSave = true;
       const { user, input } = await openHello();
       await user.type(input, '!');
@@ -1413,12 +1448,12 @@ describe('save state', () => {
       await waitFor(() =>
         expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Breaking')
       );
-      await act(async () => new Promise((r) => setTimeout(r, 450)));
+      await waitForOldToastClosing();
       goTo('hello');
       failAfterSave = false;
       hookWarnings = ['server hook says hi'];
-      await user.type(await screen.findByLabelText(/^Title\b/), 'Z');
-      await user.click(await screen.findByRole('button', { name: /^Save$/ }));
+      editAndSave();
+      await waitFor(() => expect(whileClosing).toEqual([false, true]));
       await waitFor(
         () =>
           expect(
@@ -1512,7 +1547,7 @@ describe('save state', () => {
       await user.click(await screen.findByRole('button', { name: 'Retry' }));
       await waitFor(() => expect(screen.queryByText(FAILED)).toBeNull());
       expect(screen.queryByText(/Changes made while saving/)).toBeNull();
-      expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible();
+      expect(within(statusBar()).getByText('Unsaved')).toBeVisible();
       expect(updates).toHaveLength(1);
       errors.mockRestore();
     });
@@ -1776,7 +1811,7 @@ describe('save state', () => {
     await user.click(await screen.findByRole('button', { name: /^Save$/ }));
     await screen.findByRole('button', { name: 'Resolve 1 error' });
     expect(within(statusBar()).queryByText('Save failed')).toBeNull();
-    expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible();
+    expect(within(statusBar()).getByText('Unsaved')).toBeVisible();
     expect(
       useFormStore.getState().saves[toFormId('content/posts/hello.mdx')]
     ).toMatchObject({ phase: 'failed', message: 'earlier failure' });
@@ -2088,7 +2123,7 @@ describe('Save to new branch', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     const status = screen.getByRole('contentinfo', { name: 'Status bar' });
     expect(within(status).queryByText('Save failed')).toBeNull();
-    expect(within(status).getByText('Unsaved changes')).toBeVisible();
+    expect(within(status).getByText('Unsaved')).toBeVisible();
     await user.type(input, 'Fixed');
     await user.click(
       await screen.findByRole('button', { name: 'Save to new branch' })
@@ -2736,7 +2771,7 @@ describe('Save to new branch', () => {
       ).toBeVisible();
       expect(toastShown()).toBeNull();
       await waitFor(() =>
-        expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible()
+        expect(within(statusBar()).getByText('Unsaved')).toBeVisible()
       );
       expect(storedOn('docs/hello-edits')).toBe('Hello!?');
       expect(storedOn('main')).toBeUndefined();
@@ -2861,7 +2896,7 @@ describe('Save to new branch', () => {
         expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Hello!?')
       );
       await waitFor(() =>
-        expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible()
+        expect(within(statusBar()).getByText('Unsaved')).toBeVisible()
       );
     });
   });
@@ -3333,7 +3368,7 @@ describe('Save to new branch', () => {
       );
       await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
       expect(toastShown()).toBeNull();
-      expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible();
+      expect(within(statusBar()).getByText('Unsaved')).toBeVisible();
       await pressSave(user);
       await waitFor(() => expect(updates).toHaveLength(1));
       expect(updates[0]?.branch).toBe('docs/hello-edits');
@@ -6119,7 +6154,7 @@ describe('saving state transitions', () => {
       ).toBeVisible();
       expect(screen.getByText('Save again to include them.')).toBeVisible();
       expect(input).toHaveValue('Hello!?');
-      expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible();
+      expect(within(statusBar()).getByText('Unsaved')).toBeVisible();
       holdUpdates = false;
       await user.click(screen.getByRole('button', { name: 'Save again' }));
       await waitFor(() => expect(updates).toHaveLength(2));
@@ -6270,7 +6305,7 @@ describe('saving state transitions', () => {
       await screen.findByDisplayValue('Breaking');
       act(() => releaseUpdate?.());
       await waitFor(() =>
-        expect(within(statusBar()).getByText('Unsaved changes')).toBeVisible()
+        expect(within(statusBar()).getByText('Unsaved')).toBeVisible()
       );
       expect(newerToast()).toBeNull();
       go(helloHash);

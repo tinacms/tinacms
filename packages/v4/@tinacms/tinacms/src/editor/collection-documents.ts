@@ -19,9 +19,15 @@ import {
   type RenameFolderResult,
   type RenameResult,
 } from '../core/content/contract';
-import { ingestDocument } from '../core/form/ingest';
+import { ingestShape } from '../core/form/ingest';
 import { invariant } from '../core/invariant';
-import type { CollectionSchema } from '../core/schema/types';
+import { documentShapeOf, TEMPLATE_KEY } from '../core/schema/children';
+import {
+  type CollectionSchema,
+  collectionFormats,
+  FORMAT_EXTENSIONS,
+} from '../core/schema/types';
+import { seedItem } from '../plugins/fields/array/seed-item';
 import { listStoredDraftIds, readDraft } from '../form/drafts';
 import {
   type FormId,
@@ -153,7 +159,6 @@ const userMay = (auth: AuthSlice | null, permission: string): boolean => {
 
 export interface CollectionCapabilities {
   canCreateFolder: boolean;
-  /** The provider's `create`, the permission and `canCreate`. New > Document stays disabled until its own change. */
   canCreateDocument: boolean;
   canRename: boolean;
   canDuplicate: boolean;
@@ -174,8 +179,9 @@ const useCollectionSchema = (name: string): CollectionSchema | undefined => {
 
 /**
  * What the signed-in user may do in a collection. The result is false when the
- * provider lacks the operation, `can` denies the permission, or the
- * collection's `allowedActions` switch is off. The server stays the boundary.
+ * provider lacks the operation, `can` denies the permission, the collection's
+ * `allowedActions` switch is off, or (for New document and Duplicate) the collection has
+ * `templates` and the provider does not set `templateSaves`. The server stays the boundary.
  */
 export const useCollectionCapabilities = (
   collection: string,
@@ -183,12 +189,14 @@ export const useCollectionCapabilities = (
 ): CollectionCapabilities => {
   const content: ContentProvider = useContentSlice();
   const auth = useOptionalAuthSlice();
-  const switches = useCollectionSchema(collection)?.allowedActions;
+  const schema = useCollectionSchema(collection);
+  const switches = schema?.allowedActions;
   const may = (permission: string) => userMay(auth, permission);
   const mayCreateDocument =
     content.create !== undefined &&
     may(CONTENT_CREATE_PERMISSION) &&
-    switches?.canCreate !== false;
+    switches?.canCreate !== false &&
+    (schema?.templates === undefined || content.templateSaves === true);
   return {
     canCreateFolder:
       content.createFolder !== undefined &&
@@ -301,7 +309,17 @@ export interface CollectionActions {
    * Nothing is written to the provider. The caller opens the document route.
    */
   duplicateDocument(from: string, to: string): Promise<void>;
+  /**
+   * Stores a new-document draft at `path`, seeded with the defaults of the collection's fields
+   * or of the chosen template. A `templates` collection needs a template, a `fields` collection
+   * refuses one. Nothing is written to the provider. The caller opens the document route.
+   */
+  createDocument(path: string, template?: string): Promise<void>;
 }
+
+/** The extension of a new file: the first format of the collection, the one indexing uses. */
+export const extensionOfNewDocument = (collection: CollectionSchema): string =>
+  FORMAT_EXTENSIONS[collectionFormats(collection.format)[0]];
 
 const invalidateCollection = (
   queryClient: QueryClient,
@@ -387,7 +405,7 @@ export const useCollectionActions = (collection: string): CollectionActions => {
 
   return {
     renameDocument: async (from, to) => {
-      if (holdsNewDraft(to)) throw new ContentError('name-taken');
+      assertNoDraft(to);
       refuseUnsavedReferrers((path) => path === from);
       return attempt(async () => {
         const result = await requireOperation(content.rename)(
@@ -509,33 +527,89 @@ export const useCollectionActions = (collection: string): CollectionActions => {
         ) {
           throw new ContentError('invalid-path');
         }
-        if ((await content.get(collection, to)) !== null || holdsNewDraft(to)) {
+        if ((await content.get(collection, to)) !== null) {
           throw new ContentError('name-taken');
         }
+        assertNoDraft(to);
         const original = await content.get(collection, from);
         if (!original || !schema) throw new ContentError('not-found');
-        const values = ingestDocument(original.document, schema.fields, {
+        const shape = documentShapeOf(schema, original.document[TEMPLATE_KEY]);
+        if (!shape) {
+          throw new ContentError(
+            'invalid-template',
+            'This document names no template of this collection, so it cannot be duplicated.'
+          );
+        }
+        const values = ingestShape(original.document, shape, {
           documentPath: to,
           registry: runtime.registry,
         });
+        assertNoDraft(to);
         const stored = readFormStore().storeNewDocumentDraft(
           toFormId(to),
           values
         );
         if (stored !== 'ok') {
-          throw new ContentError(
-            'backend-failure',
-            'This browser cannot keep the copy.'
-          );
+          throw new ContentError('draft-not-stored');
+        }
+      }),
+
+    createDocument: (path, template) =>
+      attempt(async () => {
+        requireOperation(content.create);
+        if (!schema) throw new ContentError('not-found');
+        const shape = documentShapeOf(schema, template);
+        if (!shape || (template !== undefined && !schema.templates)) {
+          throw new ContentError('invalid-template');
+        }
+        const root = directoryOf(schema, '');
+        if (
+          !isValidFileName(nameOf(path), extensionOfNewDocument(schema)) ||
+          !(parentOf(path) === root || isUnder(parentOf(path), root))
+        ) {
+          throw new ContentError('invalid-path');
+        }
+        assertNoDraft(path);
+        if (await content.get(collection, path)) {
+          throw new ContentError('name-taken');
+        }
+        const defaultItem = schema.templates?.find(
+          (candidate) => candidate.name === template
+        )?.defaultItem;
+        const seeded = seedItem(defaultItem, shape.fields, {
+          documentPath: path,
+          registry: runtime.registry,
+        });
+        const values =
+          shape.template === undefined
+            ? seeded
+            : { [TEMPLATE_KEY]: shape.template, ...seeded };
+        assertNoDraft(path);
+        const stored = readFormStore().storeNewDocumentDraft(
+          toFormId(path),
+          values
+        );
+        if (stored !== 'ok') {
+          throw new ContentError('draft-not-stored');
         }
       }),
   };
 };
 
-const holdsNewDraft = (path: string): boolean => {
+/**
+ * Refuses a name that holds a draft of this editor, open or stored, new or not.
+ * Callers run it again right before they store, after their awaited lookups: a stale
+ * create or Duplicate must not overwrite a draft that appeared meanwhile.
+ */
+const assertNoDraft = (path: string): void => {
+  if (holdsAnyDraft(path)) throw new ContentError('name-taken');
+};
+
+const holdsAnyDraft = (path: string): boolean => {
   const { userId, branch, forms } = readFormStore();
   const id = toFormId(path);
-  const open = forms[id];
-  if (open?.status === 'edited' && open.isNew) return true;
-  return readDraft(id, userId, branch)?.new === true;
+  return (
+    forms[id]?.status === 'edited' ||
+    readDraft(id, userId, branch) !== undefined
+  );
 };

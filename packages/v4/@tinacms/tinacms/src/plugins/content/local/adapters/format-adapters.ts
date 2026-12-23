@@ -1,6 +1,7 @@
 import {
   type CollectionFormat,
   type CollectionSchema,
+  collectionFormats,
   FORMAT_EXTENSIONS,
   type TinaDocument,
 } from '../../../../core/schema/types';
@@ -44,9 +45,7 @@ export const formatAdapterFor = (
   return adapter;
 };
 
-export const collectionFormats = (
-  format: CollectionSchema['format']
-): CollectionFormat[] => (Array.isArray(format) ? format : [format]);
+export { collectionFormats };
 
 export const formatAdaptersFor = (
   format: CollectionSchema['format'],

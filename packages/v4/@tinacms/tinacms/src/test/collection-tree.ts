@@ -16,14 +16,14 @@ export const openCollectionTree = async (collection: string) => {
   await findCollectionTree();
 };
 
-/** Back from a document: the Location trail's collection step lands on the table of its folder. */
+/** Back from a document: the Location trail's last step is the table that holds it. */
 export const backToFolder = async (
   user: ReturnType<typeof userEvent.setup>
 ) => {
-  const [, collectionStep] = within(
-    screen.getByRole('navigation', { name: 'Location' })
-  ).getAllByRole('button');
-  if (collectionStep) await user.click(collectionStep);
+  const nearest = within(screen.getByRole('navigation', { name: 'Location' }))
+    .getAllByRole('button')
+    .at(-1);
+  if (nearest) await user.click(nearest);
 };
 
 /** Back lands on the maximised table. Restore returns to the tree. */

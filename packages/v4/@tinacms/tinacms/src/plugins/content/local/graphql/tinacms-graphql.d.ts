@@ -9,6 +9,8 @@ declare module '@tinacms/graphql' {
 
   export class FilesystemBridge {
     constructor(rootPath: string, outputPath?: string);
+    glob(pattern: string, extension: string): Promise<string[]>;
+    get(filepath: string): Promise<string>;
   }
 
   export interface Database {

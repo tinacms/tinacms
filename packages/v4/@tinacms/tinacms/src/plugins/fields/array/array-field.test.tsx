@@ -769,6 +769,7 @@ describe('ArrayField metadata wrapping', () => {
       layout: 'block',
       labelable: false,
       drillable: true,
+      drillsIn: expect.any(Function),
     });
     expect(descriptor?.defaultValue).toBeUndefined();
   });

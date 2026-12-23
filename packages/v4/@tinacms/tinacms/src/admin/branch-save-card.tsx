@@ -20,6 +20,7 @@ import {
   setBranchSaveCollapsed,
   useBranchSaveStore,
 } from './branch-save';
+import { revealForm } from './one-view';
 import { useAdminRoute } from './use-admin-route';
 
 const elapsedWords = (ms: number) => {
@@ -114,8 +115,10 @@ function BranchSaveCard({ record }: { record: BranchSave }) {
         () => undefined
       ) ?? Promise.resolve(undefined),
     write: ({ collection, path, value }) => save({ collection, path, value }),
-    openDocument: ({ collection, path }) =>
-      navigate({ view: 'document', collection, path }),
+    openDocument: ({ collection, path }) => {
+      revealForm();
+      navigate({ view: 'document', collection, path });
+    },
     takeSavedVersion,
   };
   const dismiss = () => {

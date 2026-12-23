@@ -70,6 +70,7 @@ A template of a templates array has `name`, `label?`, `fields`, `defaultItem?`,
 |---|---|---|
 | `defaultItem` | a `fields` array, a scalar array, a template | The starting value of a new item. |
 | `itemLabel` | a `fields` array, a template | `(item) => string`. The row heading. |
+| `display` | a `fields` array, a `templates` array | `'collapsible'` or `'drillIn'`. How the items open. |
 | `picker` | a `templates` array | `'list'` or `'grid'`. How an editor picks a block to add. |
 | `previewImage` | a template | The image the grid picker shows. |
 
@@ -84,6 +85,12 @@ A template of a templates array has `name`, `label?`, `fields`, `defaultItem?`,
   written to `tina-lock.json`.
 - `picker` defaults to `'grid'` when any template has a `previewImage`, and to
   `'list'` otherwise. It replaces the v3 `visualSelector`.
+- `display: 'collapsible'` keeps the list and its items in place at any depth.
+  Items start closed. `display: 'drillIn'` opens each item as the next form
+  level at any depth. With no `display`, refer to
+  [Opening an item](#opening-an-item). The setting is for one field only: a list
+  inside a list keeps its own. A scalar (`of`) list has no items to open, so it
+  takes no `display`, and a wrong value fails the build.
 - `previewImage` is a path relative to the media root, with no URL scheme. It
   replaces the v3 `previewSrc`.
 
@@ -228,6 +235,12 @@ value that is not a list at all is shown read-only for the whole field. For `of`
 `parse` and `serialize` call the `parse`/`serialize` of the `of` field type on
 each item.
 
+The form writes an empty list into a list that it draws and that has no value.
+`parse` records the lists that a stored item does not state, and `serialize`
+leaves them out while they are empty. A stored `[]` stays. A nested empty list
+also compares as a missing one (`core/form/compare.ts`), so a card that opens
+does not show as unsaved.
+
 The registry is necessary: `invariant` throws `array-field-no-registry` if
 `context.registry` is absent when `parse` or `serialize` runs.
 
@@ -293,17 +306,19 @@ sets with `group`. Templates without a `group` come first.
 - Focus goes to the search box when the panel opens. Escape, a press outside the
   panel or a pick closes it. After Escape or an outside press, focus returns to
   "Add a block".
-- A pick adds the block and closes the panel. The block opens as its own form
-  level at any depth, and focus moves to its first field.
+- A pick adds the block and closes the panel. The new block opens. It opens as
+  its own form level, and focus moves to its first field, unless the list sets
+  `display: 'collapsible'`.
 - The panel does not open when the list is full or the field is disabled.
 
 ### Opening an item
 
 The depth of an item is the depth of its fields: the depth of the array plus
-one (`itemOpensNextLevel` in `editor/form-view-state.ts`). Array positions are
-not levels.
+one. Array positions are not levels. The `display` of the list wins
+(`itemOpensNextLevel` in `editor/form-view-state.ts`). With no `display`, these
+rules apply:
 
-- A block always opens as the next form level, at any depth. Going Up returns
+- A block opens as the next form level, at any depth. Going Up returns
   focus to its card and scrolls it into view.
 - At depth 1 and 2, any other card opens in place. Its head sticks to the top while
   its fields scroll, two deep at most (`FormLevel` `pinHeaders`).

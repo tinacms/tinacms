@@ -1,8 +1,8 @@
 import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadTinaLock } from '@tinacms/graphql';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { compileSchema } from '../../../../codegen/compile-schema';
 import { asResolvedConfig } from '../../../../config';
 import { corePlugins, required, t } from '../../../../plugins/fields';
@@ -35,12 +35,26 @@ it('loads the current compiler output with the installed field contracts', async
               t.richText({ name: 'body', isBody: true }),
             ],
           },
+          {
+            name: 'doc',
+            path: 'content/docs',
+            format: 'mdx',
+            templates: [
+              { name: 'article', fields: [t.string({ name: 'title' })] },
+              { name: 'note', fields: [t.string({ name: 'text' })] },
+            ],
+          },
         ],
       },
     })
   );
   const loaded = await loadTinaLock(JSON.parse(JSON.stringify(lock)));
-  expect(loaded.schema).toMatchObject({ collections: [{ name: 'page' }] });
+  expect(loaded.schema).toMatchObject({
+    collections: [
+      { name: 'page' },
+      { name: 'doc', templates: [{ name: 'article' }, { name: 'note' }] },
+    ],
+  });
 });
 
 const HELLO_RAW = `---
@@ -356,5 +370,138 @@ describe('arrays through the v3 pipeline', () => {
         { __typename: 'PageBlocksCta', link: '/start' },
       ],
     });
+  });
+});
+
+describe('graphql over a collection with templates', () => {
+  it('returns the documents of each template', async () => {
+    await fs.mkdir(path.join(rootDir, 'content/docs'), { recursive: true });
+    await fs.writeFile(
+      path.join(rootDir, 'content/docs/a.mdx'),
+      '---\n_template: article\ntitle: Alpha\n---\n\nBody prose.\n'
+    );
+    await fs.writeFile(
+      path.join(rootDir, 'content/docs/b.mdx'),
+      '---\n_template: note\ntext: Beta\n---\n'
+    );
+    const layer = createLocalDataLayer({
+      rootDir,
+      collections: [
+        {
+          name: 'doc',
+          path: 'content/docs',
+          format: 'mdx',
+          templates: [
+            {
+              name: 'article',
+              fields: [
+                t.string({ name: 'title' }),
+                { name: 'body', type: 'rich-text', isBody: true },
+              ],
+            },
+            { name: 'note', fields: [t.string({ name: 'text' })] },
+          ],
+        },
+      ],
+    });
+    const result = await layer.graphql(
+      '{ docConnection { edges { node { ... on DocArticle { title } ... on DocNote { text } } } } }'
+    );
+    expect(result.errors).toBeUndefined();
+    expect(result.data?.docConnection).toMatchObject({
+      edges: [{ node: { title: 'Alpha' } }, { node: { text: 'Beta' } }],
+    });
+    await layer.close();
+  });
+
+  it('skips and reports files with an unknown or missing _template so valid documents remain queryable', async () => {
+    await fs.mkdir(path.join(rootDir, 'content/docs'), { recursive: true });
+    await fs.writeFile(
+      path.join(rootDir, 'content/docs/a.mdx'),
+      '---\n_template: article\ntitle: Alpha\n---\n\nBody prose.\n'
+    );
+    await fs.writeFile(
+      path.join(rootDir, 'content/docs/retired.mdx'),
+      '---\n_template: retired\ntitle: Old\n---\n'
+    );
+    await fs.writeFile(
+      path.join(rootDir, 'content/docs/missing.mdx'),
+      '---\ntitle: Untemplated\n---\n'
+    );
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const layer = createLocalDataLayer({
+      rootDir,
+      collections: [
+        {
+          name: 'doc',
+          path: 'content/docs',
+          format: 'mdx',
+          templates: [
+            {
+              name: 'article',
+              fields: [
+                t.string({ name: 'title' }),
+                { name: 'body', type: 'rich-text', isBody: true },
+              ],
+            },
+          ],
+        },
+        {
+          name: 'author',
+          path: 'content/authors',
+          format: 'md',
+          fields: [{ name: 'name', type: 'string', validators: [required()] }],
+        },
+      ],
+    });
+    try {
+      const other = await layer.graphql(
+        '{ authorConnection { edges { node { name } } } }'
+      );
+      expect(other.errors).toBeUndefined();
+      expect(other.data?.authorConnection).toMatchObject({
+        edges: [{ node: { name: 'Ada' } }],
+      });
+
+      const docs = await layer.graphql(
+        '{ docConnection { edges { node { ... on DocArticle { title } } } } }'
+      );
+      expect(docs.errors).toBeUndefined();
+      expect(docs.data?.docConnection).toMatchObject({
+        edges: [{ node: { title: 'Alpha' } }],
+      });
+
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringMatching(/content\/docs\/retired\.mdx.*template "retired"/)
+      );
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringMatching(/content\/docs\/missing\.mdx.*_template/)
+      );
+      expect(warn).not.toHaveBeenCalledWith(
+        expect.stringContaining('content/docs/a.mdx')
+      );
+
+      warn.mockClear();
+      await layer.rename(
+        'doc',
+        'content/docs/retired.mdx',
+        'content/docs/retired-moved.mdx'
+      );
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /content\/docs\/retired-moved\.mdx.*template "retired"/
+        )
+      );
+      const afterRename = await layer.graphql(
+        '{ docConnection { edges { node { ... on DocArticle { title } } } } }'
+      );
+      expect(afterRename.errors).toBeUndefined();
+      expect(afterRename.data?.docConnection).toMatchObject({
+        edges: [{ node: { title: 'Alpha' } }],
+      });
+    } finally {
+      warn.mockRestore();
+      await layer.close();
+    }
   });
 });

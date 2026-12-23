@@ -10,7 +10,9 @@ const fields = z.array(z.unknown()).min(1);
 const named = z.object({ name, label: z.string().optional() });
 const template = named.extend({ fields });
 const format = z.enum(['md', 'mdx', 'json', 'yaml']);
-const collection = template.extend({
+const collection = named.extend({
+  fields: fields.optional(),
+  templates: z.array(template).min(1).optional(),
   path: z.string().regex(/\S/),
   format: z.union([format, z.array(format).min(1)]),
 });
@@ -234,21 +236,31 @@ export async function buildV4GraphQL(
   };
   const mapped = parsed.map((c): Collection => {
     const primary = Array.isArray(c.format) ? c.format[0] : c.format;
-    const mappedFields = mapFields(
-      c.fields,
-      c.name,
-      true,
-      primary === 'md',
-      false
-    );
-    if (!mappedFields.length)
-      throw new Error(`No supported fields in collection "${c.name}"`);
-    return {
+    const base = {
       name: c.name,
       label: c.label,
       path: c.path,
       format: primary,
-      fields: mappedFields,
+    };
+    const documentFields = (input: unknown[], owner: string) => {
+      const result = mapFields(input, owner, true, primary === 'md', false);
+      if (!result.length)
+        throw new Error(`No supported fields in collection "${owner}"`);
+      return result;
+    };
+    if (c.fields && !c.templates)
+      return { ...base, fields: documentFields(c.fields, c.name) };
+    if (!c.templates || c.fields)
+      throw new Error(`Expected fields or templates at ${c.name}`);
+    if (new Set(c.templates.map((t) => t.name)).size !== c.templates.length)
+      throw new Error(`Duplicate template at ${c.name}`);
+    return {
+      ...base,
+      templates: c.templates.map((t) => ({
+        name: t.name,
+        label: t.label,
+        fields: documentFields(t.fields, `${c.name}.${t.name}`),
+      })),
     };
   });
   return buildDotTinaFiles({

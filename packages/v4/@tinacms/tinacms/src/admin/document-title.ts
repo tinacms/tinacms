@@ -12,3 +12,12 @@ export const documentTitle = (
     ? named
     : fileName(path);
 };
+
+/** `documentTitle` for the form head: a file name drops its extension there. */
+export const headerTitle = (
+  path: string,
+  values: Record<string, unknown> | undefined
+): string => {
+  const title = documentTitle(path, values);
+  return title === fileName(path) ? title.replace(/(?<=.)\.[^.]+$/, '') : title;
+};

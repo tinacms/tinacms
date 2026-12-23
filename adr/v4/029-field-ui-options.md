@@ -50,6 +50,7 @@ An option that only applies to one field type sits on that type's builder, and t
 - datetime: `dateFormat`, `timeFormat`
 - color: `colorFormat`, `widget`, `width`, `colors`
 - object: `display`
+- array: `display` (`'collapsible'` or `'drillIn'`), how the list's items open
 - reference: `collectionFilter`
 - rich-text: `toolbarOverride`, `overrides`
 
