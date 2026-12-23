@@ -111,7 +111,7 @@ const ONLY_COMMENT = /^\{\s*\/\*[^*]*\*\/\s*\}\s*$/;
 export const EMPTY_BLOCK = '---\n---\n';
 // js-yaml names a mapping used as a key `[object Object]`.
 const MAPPING_AS_KEY = /\[object Object\][^"]*":/;
-const HASH_LINE = /^[ \t]*#/m;
+const COMMENT = /^[ \t]*#/;
 
 const openerName = (text: string): string =>
   text.split('\n', 1)[0].slice(3).trim().toLowerCase();
@@ -121,23 +121,28 @@ const refuseCodeOpener = (text: string): void => {
   if (Object.hasOwn(CODE_LANGUAGES, name)) rejectCode(CODE_LANGUAGES[name]);
 };
 
+/** The lines of a block that are not blank, split where YAML splits them. */
+const linesOf = (block: string): string[] =>
+  block.split(/\r|\n/).filter((line) => line.trim() !== '');
+
 const withoutBlanksAndComments = (block: string): string =>
-  block
-    .split('\n')
-    .filter((line) => !/^\s*(#|$)/.test(line))
+  linesOf(block)
+    .filter((line) => !COMMENT.test(line))
     .join('\n');
 
 /**
  * Whether each line of a block is a `#` comment, and the text without the `#`
- * is fields. `## Heading` is not.
+ * is fields. `## Heading` is not. Braces that `isFieldBlock` would refuse count.
  */
 const isDisabledFields = (block: string): boolean => {
-  const lines = block.split('\n').filter((line) => line.trim() !== '');
+  const lines = linesOf(block);
   if (lines.length === 0) return false;
-  if (!lines.every((line) => /^\s*#(?!\s*#)/.test(line))) return false;
+  const isSingleHash = (line: string) =>
+    COMMENT.test(line) && !/^[ \t]*#\s*#/.test(line);
+  if (!lines.every(isSingleHash)) return false;
   try {
     return isFieldBlock(
-      lines.map((line) => line.replace(/^\s*# ?/, '')).join('\n')
+      lines.map((line) => line.replace(/^[ \t]*# ?/, '')).join('\n')
     );
   } catch {
     return true;
@@ -149,10 +154,10 @@ const disabledFieldsOf = (raw: string): string => {
   const text = toLineFeeds(raw).replace(LEADING_BOMS, '');
   if (!OPENS_BLOCK.test(text) || !YAML_NAMES.has(openerName(text))) return '';
   if (isAllBody(text)) return '';
-  const [run] = /^(?:[ \t]*(?:#.*)?\n)*/.exec(
-    `${text.slice(text.indexOf('\n') + 1)}\n`
-  ) ?? [''];
-  return isDisabledFields(run) ? run.replace(/^(?:[ \t]*\n)+/gm, '') : '';
+  const lines = linesOf(text.slice(text.indexOf('\n') + 1));
+  const end = lines.findIndex((line) => !COMMENT.test(line));
+  const run = lines.slice(0, end === -1 ? undefined : end).join('\n');
+  return isDisabledFields(run) ? `${run}\n` : '';
 };
 
 /**
@@ -176,7 +181,8 @@ const isFieldBlock = (block: string): boolean => {
   const values = Object.values(data);
   const allNull = values.length > 0 && values.every((value) => value === null);
   if (allNull && !FIELD_LINE.test(text)) return false;
-  if (HASH_LINE.test(block) || MAPPING_AS_KEY.test(JSON.stringify(data))) {
+  const hasComment = linesOf(block).some((line) => COMMENT.test(line));
+  if (hasComment || MAPPING_AS_KEY.test(JSON.stringify(data))) {
     throw new Error(
       'The frontmatter in braces could be fields or body text (to keep it as text, add an empty --- block at the top of the file; to keep it as fields, remove or move the # lines, and remove any braces used as a field name)'
     );
@@ -269,10 +275,10 @@ const guardBody = (content: string): string =>
 const withDisabledFields = (
   text: string,
   disabled: string,
-  hasFrontmatter: boolean
+  hasBlock: boolean
 ): string => {
   if (!disabled) return text;
-  return hasFrontmatter
+  return hasBlock
     ? `---\n${disabled}${text.slice(4)}`
     : `---\n${disabled}---\n${text}`;
 };
@@ -373,7 +379,8 @@ export const markdownAdapter = (extension: string): FormatAdapter => ({
           MATTER_OPTIONS
         ),
         disabled,
-        hasFrontmatter
+        // gray-matter drops a `__proto__` key, and then can write no block.
+        matter.stringify({ content: '' }, frontmatter, MATTER_OPTIONS) !== '\n'
       ),
       crlf
     );

@@ -759,7 +759,6 @@ describe('a body that starts with --- through the v3 pipeline', () => {
       expect(textOf(saved[name].body), name).toContain('More');
       expect(textOf(saved[name].body), name).not.toContain('invalid_markdown');
     }
-    // Clearing the last field.
     await layer.update('note', 'content/notes/bom.mdx', {});
     expect((await bodies(layer))['bom.mdx']).toEqual({
       title: null,
@@ -772,7 +771,7 @@ describe('a body that starts with --- through the v3 pipeline', () => {
     ['no closing line', '---\n{/* note */}\nRest\n'],
     ['a block main cannot read', '---\n**Note:** {x}\n---\nRest\n'],
   ])(
-    'leaves a saved mdx page invalid, as main does, with %s',
+    'leaves a saved mdx page invalid when no text under the block can be read, with %s',
     async (_name, raw) => {
       await write('a.mdx', raw);
       const layer = notes('mdx');
@@ -919,6 +918,14 @@ describe('a body that starts with --- through the v3 pipeline', () => {
       expect(await fileOf(`b.${format}`)).toContain('\n# title: My post\n');
     }
   );
+
+  it('says that a templated file with a null block has no _template', async () => {
+    await write('a.md', under('~'));
+    expect(await templatedPages(templated('md'))).toEqual({});
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringMatching(/a\.md.*requires `_template`/)
+    );
+  });
 
   it('skips a templated file of disabled fields, which has no _template', async () => {
     await write('a.md', under('# title: My post'));

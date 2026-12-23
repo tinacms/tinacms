@@ -163,7 +163,11 @@ the body if it is on its own. An expression with no colon, such as
 A block of only disabled fields, such as `# title: My post`, is frontmatter.
 Each line that is not blank starts with one `#`, and the block without the `#`
 signs holds fields. A save keeps these lines at the top of the frontmatter, also
-above fields. A save removes other comments in the frontmatter.
+above fields. A save removes other comments in the frontmatter. A heading with
+one `#` and a colon, such as `# Chapter 1: Start`, counts as a disabled field.
+The editor does not show it, and a save keeps it. All the comment lines at the
+top must be disabled fields. If one is not, a save removes them all, or the
+block reads as body if it holds no fields.
 
 The adapter refuses some files, and does not read them as body:
 
@@ -200,7 +204,7 @@ A save through the API or the form puts such a block into the body. If the whole
 body does not parse, the website continues to show only the text after the
 block. Thus a file with fields, whose body starts with a block that does not
 parse, also shows only the text under that block. A save can change the page for
-an HTML tag in `md`, an open code fence, or a `---foo` closing line: the page
+an HTML tag in `md`, an open code fence, or a `---foo` closing line. The page
 then shows the block too.
 
 ## Render the value

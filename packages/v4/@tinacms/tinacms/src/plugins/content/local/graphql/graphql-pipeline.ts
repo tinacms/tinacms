@@ -158,6 +158,11 @@ interface IndexedCollection {
   usesBuiltIn: boolean;
 }
 
+const usesBuiltInAdapter = (
+  format: string,
+  overrides: GraphQLPipelineOptions['formatAdapters']
+): boolean => (format === 'md' || format === 'mdx') && !overrides?.[format];
+
 const indexedCollectionsOf = (
   collections: CollectionSchema[],
   overrides?: Partial<Record<CollectionFormat, FormatAdapter>>
@@ -174,9 +179,7 @@ const indexedCollectionsOf = (
       adapter: schema.templates
         ? formatAdapterFor(primaryFormat, overrides)
         : undefined,
-      usesBuiltIn:
-        (primaryFormat === 'md' || primaryFormat === 'mdx') &&
-        !overrides?.[primaryFormat],
+      usesBuiltIn: usesBuiltInAdapter(primaryFormat, overrides),
     });
   }
   return indexed;
@@ -264,9 +267,7 @@ class SeedingFilesystemBridge extends FilesystemBridge {
     const raw = await super.get(filepath);
     const format = path.posix.extname(filepath).slice(1).toLowerCase();
     // A custom adapter may not split a file the way the built-in one does.
-    const usesBuiltIn =
-      (format === 'md' || format === 'mdx') && !this.overrides?.[format];
-    if (!usesBuiltIn) return raw;
+    if (!usesBuiltInAdapter(format, this.overrides)) return raw;
     const text = markdownForIndex(raw);
     if (text === raw || !text.startsWith(EMPTY_BLOCK)) {
       return this.withReadableBody(filepath, text);
@@ -312,7 +313,7 @@ class SeedingFilesystemBridge extends FilesystemBridge {
     );
     const shape =
       fields ??
-      templates?.find(({ name }) => name === file.data[TEMPLATE_KEY])?.fields;
+      templates?.find(({ name }) => name === file.data?.[TEMPLATE_KEY])?.fields;
     const field = shape?.find((candidate) => candidate.isBody);
     if (field?.type !== 'rich-text') return undefined;
     const { children } = parseMDX(file.content, field, (url) => url);

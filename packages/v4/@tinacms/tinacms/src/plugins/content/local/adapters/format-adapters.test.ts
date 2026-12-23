@@ -734,6 +734,37 @@ describe.each(['md', 'mdx'] as const)(
     });
 
     it.each([
+      ['a lone CR', '# a: 1\r# b: 2'],
+      ['a U+2028', '# a: 1\u2028\n# b: 2'],
+      ['a no-break space line', '# a: 1\n\u00a0\n# b: 2'],
+    ])('keeps disabled fields split by %s', (_name, block) => {
+      for (const fields of ['', 'title: A\n']) {
+        const raw = `---\n${block}\n${fields}---\nRest\n`;
+        // YAML reads a no-break space line as text, so fields cannot follow it.
+        if (fields && block.includes('\u00a0')) {
+          expect(() => read(raw)).toThrow();
+          continue;
+        }
+        const saved = write({ title: 'New', body: 'More\n' }, raw);
+        expect(saved).toContain('# a: 1');
+        expect(saved).toContain('# b: 2');
+        expect(read(saved)).toEqual({ title: 'New', body: 'More\n' });
+      }
+    });
+
+    it('reads a comment and text split by a lone CR as body', () => {
+      const raw = '---\n# a: 1\rtext\n---\nRest\n';
+      expect(read(raw)).toEqual({ body: raw });
+    });
+
+    it('keeps the body when gray-matter writes no block for the fields', () => {
+      const raw = '---\n# a: b\n__proto__: x\n---\nRest\n';
+      const saved = write({ body: 'New body\n' }, raw);
+      expect(saved).toContain('# a: b');
+      expect(read(saved)).toEqual({ body: 'New body\n' });
+    });
+
+    it.each([
       '## Release notes',
       '# Release notes',
       '## Note: hi',
