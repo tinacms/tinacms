@@ -649,6 +649,126 @@ describe.each(['md', 'mdx'] as const)(
       });
     });
 
+    it.each([
+      '$schema: "unclosed',
+      '@context: x',
+      '@type: x\ntitle: y',
+      '.hidden: "x',
+      '/path: "x',
+      'og/title: "x',
+      'price(eu): "x',
+      'C#: "x',
+      '"a\\"b": "x',
+      '"C:\\": x',
+      '"title: Draft\nauthor: Bob',
+      "'title: Draft",
+    ])('refuses the broken frontmatter %j', (block) => {
+      expectRefused(block);
+    });
+
+    it.each([
+      '**Note:** x',
+      '*Updated: today*',
+      '`cmd: x`: y',
+      '[a: b](x): c: d',
+      '> q: a: b"',
+      '- a: "x',
+      '~~x: y~~: z',
+      '![a](https://x.y): c: d',
+    ])('reads the block %j, which starts as Markdown, as body', (block) => {
+      const raw = `---\n${block}\n---\nRest\n`;
+      expect(read(raw)).toEqual({ body: raw });
+    });
+
+    it('reads a prefixed key that is valid YAML as a field', () => {
+      expect(read('---\n$ref: x\n---\nRest\n')).toEqual({
+        $ref: 'x',
+        body: 'Rest\n',
+      });
+    });
+
+    it.each([
+      ['{"a\\"}": null}', { 'a"}': null }],
+      ['{x, "a\\"}": null}', { x: null, 'a"}': null }],
+    ])('reads %j, an escaped quote in a key, as fields', (block, fields) => {
+      const raw = `---\n${block}\n---\nRest\n`;
+      expect(read(raw)).toEqual({ ...fields, body: 'Rest\n' });
+      const saved = write({ ...fields, title: 'New', body: 'Rest\n' }, raw);
+      expect(saved).not.toContain('{');
+      expect(read(saved)).toEqual({ ...fields, title: 'New', body: 'Rest\n' });
+      expectRefused(`${block}\n## H`, /could be fields or body text/);
+    });
+
+    it('refuses a broken flow mapping with an escaped quote in its key', () => {
+      expectRefused('{"a\\"}": "x');
+    });
+
+    it.each([
+      '# title: My post',
+      '#title: My post',
+      '# title: A\n# draft: true',
+      '# title: A\n\n# draft: true',
+      '# tags:\n#   - a',
+      '# title: "unclosed',
+      '# $schema: x',
+      '# {{ site.name }}: x',
+      '# Note: hi',
+    ])('keeps the disabled fields %j through every save', (block) => {
+      const raw = `---\n${block}\n---\nRest\n`;
+      const lines = block.replace(/\n\n/g, '\n');
+      expect(read(raw)).toEqual({ body: 'Rest\n' });
+      let file = raw;
+      for (const [title, body] of [
+        ['A', 'Rest\n'],
+        ['B', 'Rest\n'],
+        ['B', 'More\n'],
+        ['B', '---\nMore\n'],
+        [undefined, '---\nMore\n'],
+      ] as const) {
+        const document = title ? { title, body } : { body };
+        // The schema field `title` is removed when a save leaves it out.
+        file = adapter.serialize(document, file, 'body', ['title']);
+        expect(file.startsWith(`---\n${lines}\n`), file).toBe(true);
+        expect(read(file)).toEqual(document);
+      }
+    });
+
+    it.each([
+      '## Release notes',
+      '# Release notes',
+      '## Note: hi',
+      '# # title: x',
+      '# title: a\n## H',
+      '# My settings\n# title: x',
+      '# https://x.y',
+      '# title: x\ntext',
+    ])('reads the comment block %j as body', (block) => {
+      const raw = `---\n${block}\n---\nRest\n`;
+      expect(read(raw)).toEqual({ body: raw });
+    });
+
+    it.each([
+      ['fields', '---\n# note: x\ntitle: A\n---\nRest\n'],
+      ['templated fields', '---\n# {{ site.name }}: x\ntitle: A\n---\nRest\n'],
+      ['CRLF', '---\r\n# note: x\r\ntitle: A\r\n---\r\nRest\r\n'],
+      ['a BOM', '\uFEFF---\n# note: x\ntitle: A\n---\nRest\n'],
+      ['---yaml', '---yaml\n# note: x\ntitle: A\n---\nRest\n'],
+      ['no closing line', '---\n# note: x\ntitle: A\n'],
+      ['no last newline', '---\n# note: x'],
+    ])('keeps disabled fields on a save with %s', (_name, raw) => {
+      const saved = write({ title: 'New', body: 'Rest\n' }, raw);
+      expect(saved).toMatch(/# (note: x|\{\{ site\.name \}\}: x)/);
+      expect(read(saved)).toEqual({ title: 'New', body: 'Rest\n' });
+    });
+
+    it.each(['# My settings\n# title: x\ntitle: A', 'title: A\n# old: x'])(
+      'drops the other comments of %j on a save, as before',
+      (block) => {
+        const raw = `---\n${block}\n---\nRest\n`;
+        expect(write({ title: 'New', body: 'Rest\n' }, raw)).not.toContain('#');
+      }
+    );
+
     it('says how to keep marker lines that are meant as text', () => {
       const raw = '---\n>>>>>>> a quote\n';
       expect(() => read(raw)).toThrow(

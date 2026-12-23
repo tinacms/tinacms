@@ -160,12 +160,18 @@ too. An MDX comment with no `*` inside, such as `{/* note: x */}`, is part of
 the body if it is on its own. An expression with no colon, such as
 `{props.title}`, is also part of the body.
 
+A block of only disabled fields, such as `# title: My post`, is frontmatter.
+Each line that is not blank starts with one `#`, and the block without the `#`
+signs holds fields. A save keeps these lines at the top of the frontmatter, also
+above fields. A save removes other comments in the frontmatter.
+
 The adapter refuses some files, and does not read them as body:
 
 - A leading `yaml`, `yml` or unnamed block with a merge conflict marker line
   (`<<<<<<<` or `>>>>>>>`). A block with no closing `---` runs to the end of the
   file, thus a marker line anywhere in such a file makes the adapter refuse it.
-- Broken YAML that looks like fields.
+- Broken YAML that looks like fields: its first line has a `:`, and does not
+  start with a Markdown sign (`*`, `` ` ``, `[`, `<`, `>`, `|`, `-`, `+`, `~`).
 - A broken block in braces that looks like a field, such as `{title: Draft`.
 - A block in braces that could be fields or body text. The adapter refuses it if
   it holds fields and one of its lines starts with `#`. It also refuses braces
@@ -186,9 +192,14 @@ The website can show less than the editor does. A leading block that is body
 text can break the page. The whole body does not parse, or the block takes in
 the text under it. Examples are an MDX expression in `mdx`, an HTML tag directly
 above the closing `---` in `md`, and an open code fence. The website then shows
-only the text after the block. This continues until you change the file. A save
-through the API or the form can break such a page. The leading block then
-becomes part of the saved body.
+only the text after the block. This continues until you change the file.
+
+A save through the API or the form puts such a block into the body. If the whole
+body does not parse, the website continues to show only the text after the
+block. Thus a file with fields, whose body starts with a block that does not
+parse, also shows only the text under that block. A save can change the page for
+an HTML tag in `md`, an open code fence, or a `---foo` closing line: the page
+then shows the block too.
 
 ## Render the value
 

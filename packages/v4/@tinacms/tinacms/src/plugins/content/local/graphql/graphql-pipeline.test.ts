@@ -694,28 +694,237 @@ describe('a body that starts with --- through the v3 pipeline', () => {
     }
   });
 
-  it('keeps every line on an API save, and serves what main serves for it', async () => {
-    const raw = under('{/* note */}');
-    await write('a.mdx', raw);
-    await write('b.md', under('<img src="b.png" />'));
-    const layer = notes('mdx');
-    expect((await served(layer))['a.mdx'].body).toEqual(['p']);
-    await layer.update('note', 'content/notes/a.mdx', { title: 'T' });
-    expect(
-      await fs.readFile(path.join(rootDir, 'content/notes/a.mdx'), 'utf8')
-    ).toBe(`---\ntitle: T\n---\n${raw}`);
-    expect((await served(layer))['a.mdx'].body).toEqual(['invalid_markdown']);
-    await layer.update('note', 'content/notes/a.mdx', {
-      body: `${raw}More\n`,
-    });
-    expect(
-      await fs.readFile(path.join(rootDir, 'content/notes/a.mdx'), 'utf8')
-    ).toContain(`${raw}More\n`);
-    expect((await served(layer))['a.mdx'].body).toEqual(['invalid_markdown']);
+  const textOf = (body: unknown) => JSON.stringify(body);
 
-    const md = notes('md');
-    await md.update('note', 'content/notes/b.md', { title: 'T' });
-    expect((await served(md))['b.md'].body).toContain('html');
+  const fileOf = (name: string) =>
+    fs.readFile(path.join(rootDir, 'content/notes', name), 'utf8');
+
+  it.each([
+    '{/* note */}',
+    '{/* note */}\n## Release notes',
+    '{/* TODO: tidy */}\n## Release notes',
+    '{props.title}',
+    '## Hi {props.title}',
+    '- a {x}',
+    'Intro {x} here',
+    '<Foo',
+    '<!-- c -->',
+  ])('keeps the mdx page readable after API saves over %j', async (block) => {
+    const raw = under(block);
+    const files = {
+      'lf.mdx': raw,
+      'crlf.mdx': raw.replace(/\n/g, '\r\n'),
+      'bom.mdx': `\uFEFF${raw}`,
+    };
+    for (const [name, content] of Object.entries(files)) {
+      await write(name, content);
+    }
+    await write('plain.mdx', 'Rest\n');
+    const layer = notes('mdx');
+    const expectPages = async (from: LocalDataLayer, title: string | null) => {
+      const { 'plain.mdx': main, ...pages } = await bodies(from);
+      for (const [name, page] of Object.entries(pages)) {
+        expect(page, name).toEqual({ title, body: main.body });
+      }
+    };
+    await expectPages(layer, null);
+    for (const title of ['T', 'U']) {
+      for (const name of Object.keys(files)) {
+        await layer.update('note', `content/notes/${name}`, { title });
+        expect(await fileOf(name)).toContain(block.split('\n')[0]);
+        expect(
+          (await layer.get('note', `content/notes/${name}`))?.document.body
+        ).toBe(raw);
+      }
+      await expectPages(layer, title);
+    }
+    await layer.rename(
+      'note',
+      'content/notes/lf.mdx',
+      'content/notes/moved.mdx'
+    );
+    await expectPages(layer, 'U');
+    await expectPages(notes('mdx'), 'U');
+
+    const whole = `${raw}More\n`;
+    await layer.update('note', 'content/notes/moved.mdx', { body: whole });
+    await layer.update('note', 'content/notes/crlf.mdx', { body: whole });
+    await layer.create('note', 'content/notes/new.mdx', {
+      title: 'N',
+      body: whole,
+    });
+    const saved = await bodies(layer);
+    for (const name of ['moved.mdx', 'crlf.mdx', 'new.mdx']) {
+      expect((await fileOf(name)).replace(/\r\n/g, '\n')).toContain(whole);
+      expect(textOf(saved[name].body), name).toContain('More');
+      expect(textOf(saved[name].body), name).not.toContain('invalid_markdown');
+    }
+    // Clearing the last field.
+    await layer.update('note', 'content/notes/bom.mdx', {});
+    expect((await bodies(layer))['bom.mdx']).toEqual({
+      title: null,
+      body: saved['plain.mdx'].body,
+    });
+  });
+
+  it.each([
+    ['text that does not parse', '---\n{/* note */}\n---\nRest {x}\n'],
+    ['no closing line', '---\n{/* note */}\nRest\n'],
+    ['a block main cannot read', '---\n**Note:** {x}\n---\nRest\n'],
+  ])(
+    'leaves a saved mdx page invalid, as main does, with %s',
+    async (_name, raw) => {
+      await write('a.mdx', raw);
+      const layer = notes('mdx');
+      await layer.update('note', 'content/notes/a.mdx', { title: 'T' });
+      expect((await served(layer))['a.mdx'].body).toEqual(['invalid_markdown']);
+    }
+  );
+
+  it.each([
+    ['md', '<img src="b.png" />', 'html'],
+    ['md', '~~~', 'code_block'],
+    ['mdx', '~~~', 'code_block'],
+  ] as const)(
+    'shows the whole saved %s page where a title save changes it: %j',
+    async (format, block, type) => {
+      await write(`a.${format}`, under(block));
+      const layer = notes(format);
+      await layer.update('note', `content/notes/a.${format}`, { title: 'T' });
+      const body = (await served(layer))[`a.${format}`].body;
+      expect(body).toContain(type);
+      expect(body).not.toContain('invalid_markdown');
+      expect(await fileOf(`a.${format}`)).toContain(under(block));
+    }
+  );
+
+  const templated = (format: 'md' | 'mdx') =>
+    notes(format, {
+      collections: [
+        {
+          name: 'note',
+          path: 'content/notes',
+          format,
+          templates: [
+            {
+              name: 'a',
+              fields: [
+                { name: 'title', type: 'string' },
+                { name: 'body', type: 'rich-text', isBody: true },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+
+  const templatedPages = async (layer: LocalDataLayer) => {
+    const result = await layer.graphql(
+      '{ noteConnection { edges { node { ... on NoteA { _sys { relativePath } title body } } } } }'
+    );
+    expect(result.errors).toBeUndefined();
+    const { edges } = result.data?.noteConnection as {
+      edges: { node: Node }[];
+    };
+    return Object.fromEntries(
+      edges.map(({ node }) => [
+        node._sys.relativePath,
+        { title: node.title, body: textOf(node.body) },
+      ])
+    );
+  };
+
+  it('keeps a templated mdx page readable after a title save', async () => {
+    await write(
+      'a.mdx',
+      `---\n_template: a\ntitle: D\n---\n${under('{/* note */}')}`
+    );
+    const layer = templated('mdx');
+    await layer.update('note', 'content/notes/a.mdx', {
+      _template: 'a',
+      title: 'T',
+    });
+    const page = (await templatedPages(layer))['a.mdx'];
+    expect(page.title).toBe('T');
+    expect(page.body).toContain('Rest');
+    expect(page.body).not.toContain('invalid_markdown');
+  });
+
+  it.each(['md', 'mdx'] as const)(
+    'serves templated %s files that only the editor refuses',
+    async (format) => {
+      const files = {
+        comment: '{_template: a, title: D}\n# c',
+        mapping: '{_template: a, title: D, x: {{y}}}',
+        braces: '{_template: a, title: D, x: "\n\n<<<<<<< HEAD\n\n"}',
+        quoted: '_template: a\ntitle: D\nx: "\n<<<<<<< HEAD\n"',
+      };
+      for (const [name, block] of Object.entries(files)) {
+        await write(`${name}.${format}`, under(block));
+      }
+      await write(
+        `dates.${format}`,
+        under('_template: a\n2026-02-30: a\n2026-03-02: b')
+      );
+      const layer = templated(format);
+      const check = async (suffix: string) => {
+        const pages = await templatedPages(layer);
+        for (const name of Object.keys(files)) {
+          const page = pages[`${name}${suffix}.${format}`];
+          expect(page?.title, name).toBe('D');
+          expect(page.body, name).toContain('Rest');
+        }
+      };
+      await check('');
+      for (const [name, block] of Object.entries(files)) {
+        const to = `content/notes/${name}-moved.${format}`;
+        await layer.rename('note', `content/notes/${name}.${format}`, to);
+        await expect(layer.get('note', to)).rejects.toThrow();
+        await expect(
+          layer.update('note', to, { title: 'E' })
+        ).rejects.toThrow();
+        expect(await fileOf(`${name}-moved.${format}`)).toBe(under(block));
+      }
+      await check('-moved');
+      for (const [message] of warn.mock.calls) {
+        expect(message).toMatch(/dates\..*does not parse/);
+      }
+      expect(warn).toHaveBeenCalled();
+    }
+  );
+
+  it.each(['md', 'mdx'] as const)(
+    'serves a %s file of disabled fields as main does, through saves',
+    async (format) => {
+      await write(`a.${format}`, under('# title: My post'));
+      await write(`plain.${format}`, 'Rest\n');
+      const layer = notes(format);
+      const expectPage = async (name: string, title: string | null) => {
+        const result = await bodies(layer);
+        expect(result[name]).toEqual({
+          title,
+          body: result[`plain.${format}`].body,
+        });
+      };
+      await expectPage(`a.${format}`, null);
+      await layer.update('note', `content/notes/a.${format}`, { title: 'T' });
+      await expectPage(`a.${format}`, 'T');
+      await layer.rename(
+        'note',
+        `content/notes/a.${format}`,
+        `content/notes/b.${format}`
+      );
+      await expectPage(`b.${format}`, 'T');
+      expect(await fileOf(`b.${format}`)).toContain('\n# title: My post\n');
+    }
+  );
+
+  it('skips a templated file of disabled fields, which has no _template', async () => {
+    await write('a.md', under('# title: My post'));
+    expect(await templatedPages(templated('md'))).toEqual({});
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringMatching(/a\.md.*_template/)
+    );
   });
 
   it('serves a heading under an MDX comment, and braces over a # line', async () => {

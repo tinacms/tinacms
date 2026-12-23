@@ -98,12 +98,12 @@ const DATA_NAMES = new Set(['json', 'cson', 'toml']);
 const CONFLICT_MARKER = /^(<<<<<<<|>>>>>>>)(\s|$)/m;
 // A quoted key has `:`, `,` or `}` after it. Thus an apostrophe in text does
 // not count as a key.
-const QUOTED_KEY = /(?:"[^"\n]*"|'(?:[^'\n]|'')*'(?!'))(?=\s*[:,}])/.source;
+const QUOTED_KEY = /(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\n]|'')*'(?!'))(?=\s*[:,}])/
+  .source;
 // A quoted key follows `{` or `,`, and only it may hold a `}`. The lookaheads
 // keep the branches apart, so that the match stays linear.
 const FIELD_LINE = new RegExp(
-  String.raw`^\s*((?=\{)(?:[^}{,]|[{,](?:\s*${QUOTED_KEY}|(?!\s*${QUOTED_KEY})))+|\{[^}]*|"[^"]*"|'[^']*'|[\p{L}\p{N}_][\p{L}\p{N}_. -]*):(?!\/\/)`,
-  'u'
+  String.raw`^\s*((?=\{)(?:[^}{,]|[{,](?:\s*${QUOTED_KEY}|(?!\s*${QUOTED_KEY})))+|\{[^}]*|"[^"]*"|'[^']*'|[^\s{*\x60[<>|+~:-][^:\n]*):(?!\/\/)`
 );
 const LEADING_BOMS = /^\uFEFF+/;
 const ONLY_COMMENT = /^\{\s*\/\*[^*]*\*\/\s*\}\s*$/;
@@ -128,12 +128,41 @@ const withoutBlanksAndComments = (block: string): string =>
     .join('\n');
 
 /**
+ * Whether each line of a block is a `#` comment, and the text without the `#`
+ * is fields. `## Heading` is not.
+ */
+const isDisabledFields = (block: string): boolean => {
+  const lines = block.split('\n').filter((line) => line.trim() !== '');
+  if (lines.length === 0) return false;
+  if (!lines.every((line) => /^\s*#(?!\s*#)/.test(line))) return false;
+  try {
+    return isFieldBlock(
+      lines.map((line) => line.replace(/^\s*# ?/, '')).join('\n')
+    );
+  } catch {
+    return true;
+  }
+};
+
+/** The disabled fields at the top of a file's frontmatter, or ''. */
+const disabledFieldsOf = (raw: string): string => {
+  const text = toLineFeeds(raw).replace(LEADING_BOMS, '');
+  if (!OPENS_BLOCK.test(text) || !YAML_NAMES.has(openerName(text))) return '';
+  if (isAllBody(text)) return '';
+  const [run] = /^(?:[ \t]*(?:#.*)?\n)*/.exec(
+    `${text.slice(text.indexOf('\n') + 1)}\n`
+  ) ?? [''];
+  return isDisabledFields(run) ? run.replace(/^(?:[ \t]*\n)+/gm, '') : '';
+};
+
+/**
  * Whether a block that is not empty holds fields, or was meant to. A block that
  * is not YAML but looks like fields counts, so that gray-matter throws on it.
  * Throws on braces that could be either, since a save would lose text.
  */
 const isFieldBlock = (block: string): boolean => {
   const text = withoutBlanksAndComments(block).trimStart();
+  if (text === '') return isDisabledFields(block);
   if (ONLY_COMMENT.test(text)) return false;
   let data: unknown;
   try {
@@ -205,19 +234,30 @@ export const markdownForIndex = (raw: string): string => {
   }
 };
 
-/**
- * The body the v3 indexer takes from a file, or undefined if it cannot split
- * it. Unlike v3's `parseFile`, it logs nothing.
- */
+/** Splits a file as the v3 indexer does. Unlike v3's `parseFile`, logs nothing. */
+export const readForIndex = (raw: string) => {
+  refuseCodeOpener(raw.replace(LEADING_BOMS, ''));
+  // v3 reads a date as a Date value, not as text. Thus two different dates can
+  // be the same key, and v3 rejects the file.
+  const { data, content } = matter(raw, { engines: CODE_ENGINES });
+  return { data, content };
+};
+
+/** The body the v3 indexer takes from a file, or undefined if it cannot. */
 export const bodyForIndex = (raw: string): string | undefined => {
   try {
-    refuseCodeOpener(raw.replace(LEADING_BOMS, ''));
-    // v3 reads a date as a Date value, not as text. Thus two different dates can
-    // be the same key, and v3 rejects the file.
-    return matter(raw, { engines: CODE_ENGINES }).content;
+    return readForIndex(raw).content;
   } catch {
     return undefined;
   }
+};
+
+/** What v3 reads under a closed block at the start of a body, if there is one. */
+export const bodyUnderBlock = (body: string): string | undefined => {
+  const text = body.replace(/^[\r\n]+/, '');
+  return OPENS_BLOCK.test(text) && text.includes('\n---')
+    ? bodyForIndex(text)
+    : undefined;
 };
 
 // With an empty block first, the next read takes a `---` body as body.
@@ -225,6 +265,17 @@ const guardBody = (content: string): string =>
   OPENS_BLOCK.test(content.replace(LEADING_BOMS, ''))
     ? `${EMPTY_BLOCK}${content}`
     : content;
+
+const withDisabledFields = (
+  text: string,
+  disabled: string,
+  hasFrontmatter: boolean
+): string => {
+  if (!disabled) return text;
+  return hasFrontmatter
+    ? `---\n${disabled}${text.slice(4)}`
+    : `---\n${disabled}---\n${text}`;
+};
 
 const isSameValue = (next: unknown, previous: unknown): boolean =>
   JSON.stringify(next) === JSON.stringify(previous);
@@ -311,12 +362,18 @@ export const markdownAdapter = (extension: string): FormatAdapter => ({
     ) {
       return previousRaw;
     }
+    const disabled = disabledFieldsOf(previousRaw ?? '');
+    const guard = !hasFrontmatter && !disabled;
     // gray-matter parses a string for frontmatter again, so pass an object.
     return toDocumentEol(
-      matter.stringify(
-        { content: hasFrontmatter ? content : guardBody(content) },
-        frontmatter,
-        MATTER_OPTIONS
+      withDisabledFields(
+        matter.stringify(
+          { content: guard ? guardBody(content) : content },
+          frontmatter,
+          MATTER_OPTIONS
+        ),
+        disabled,
+        hasFrontmatter
       ),
       crlf
     );

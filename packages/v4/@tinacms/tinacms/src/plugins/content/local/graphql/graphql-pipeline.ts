@@ -33,8 +33,10 @@ import {
 } from '../adapters/format-adapters';
 import {
   bodyForIndex,
+  bodyUnderBlock,
   EMPTY_BLOCK,
   markdownForIndex,
+  readForIndex,
 } from '../adapters/markdown.adapter';
 
 export type { GraphQLResult } from '@tinacms/graphql';
@@ -153,6 +155,7 @@ interface IndexedCollection {
   path: string;
   primaryFormat: CollectionFormat;
   adapter?: FormatAdapter;
+  usesBuiltIn: boolean;
 }
 
 const indexedCollectionsOf = (
@@ -171,6 +174,9 @@ const indexedCollectionsOf = (
       adapter: schema.templates
         ? formatAdapterFor(primaryFormat, overrides)
         : undefined,
+      usesBuiltIn:
+        (primaryFormat === 'md' || primaryFormat === 'mdx') &&
+        !overrides?.[primaryFormat],
     });
   }
   return indexed;
@@ -214,7 +220,10 @@ const hasKnownTemplate = async (
   }
   let parsed: unknown;
   try {
-    parsed = collection.adapter.parse(raw);
+    // The editor refuses files that v3 can index, so read this one as v3 does.
+    parsed = collection.usesBuiltIn
+      ? readForIndex(raw).data
+      : collection.adapter.parse(raw);
   } catch (cause) {
     console.warn(
       `Skipping "${filepath}" from GraphQL index: it does not parse.`,
@@ -255,7 +264,9 @@ class SeedingFilesystemBridge extends FilesystemBridge {
       (format === 'md' || format === 'mdx') && !this.overrides?.[format];
     if (!usesBuiltIn) return raw;
     const text = markdownForIndex(raw);
-    if (text === raw || !text.startsWith(EMPTY_BLOCK)) return text;
+    if (text === raw || !text.startsWith(EMPTY_BLOCK)) {
+      return this.withReadableBody(filepath, text);
+    }
     // Serve the whole body only if it keeps every node that the raw file gives.
     const before = this.bodyNodes(filepath, raw);
     const after = this.bodyNodes(filepath, text);
@@ -266,17 +277,41 @@ class SeedingFilesystemBridge extends FilesystemBridge {
     return keepsPage ? text : raw;
   }
 
+  /**
+   * A save puts a leading block that v3 cannot parse under the fields. Leave it
+   * out, as v3 did before the save, so that the page keeps the text under it.
+   */
+  private withReadableBody(filepath: string, text: string): string {
+    const body = bodyForIndex(text);
+    const under = body && bodyUnderBlock(body);
+    if (!body || under === undefined) return text;
+    const head =
+      text.slice(0, -body.length).replace(/^\uFEFF/, '') || EMPTY_BLOCK;
+    const readable = `${head}${under}`;
+    return !this.bodyNodes(filepath, text) && this.bodyNodes(filepath, readable)
+      ? readable
+      : text;
+  }
+
   /** The nodes v3 would serve for this text, or undefined if it serves none. */
   private bodyNodes(filepath: string, text: string) {
     const owner = ownerForPath(this.indexed, filepath);
     if (!owner) return undefined;
-    const field = this.tinaSchema
-      .getCollection(owner.schema.name)
-      .fields?.find((candidate) => candidate.isBody);
+    let file: ReturnType<typeof readForIndex>;
+    try {
+      file = readForIndex(text);
+    } catch {
+      return undefined;
+    }
+    const { fields, templates } = this.tinaSchema.getCollection(
+      owner.schema.name
+    );
+    const shape =
+      fields ??
+      templates?.find(({ name }) => name === file.data[TEMPLATE_KEY])?.fields;
+    const field = shape?.find((candidate) => candidate.isBody);
     if (field?.type !== 'rich-text') return undefined;
-    const body = bodyForIndex(text);
-    if (body === undefined) return undefined;
-    const { children } = parseMDX(body, field, (url) => url);
+    const { children } = parseMDX(file.content, field, (url) => url);
     return children[0]?.type === 'invalid_markdown' ? undefined : children;
   }
 

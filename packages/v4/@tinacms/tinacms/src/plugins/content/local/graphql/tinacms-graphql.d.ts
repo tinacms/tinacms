@@ -25,15 +25,14 @@ declare module '@tinacms/graphql' {
     deleteIndexEntriesForPaths(documentPaths: string[]): Promise<void>;
   }
 
+  type SchemaField =
+    | (Parameters<typeof parseMDX>[1] & { type: 'rich-text'; isBody?: boolean })
+    | { type: 'other'; isBody?: boolean };
+
   export interface TinaSchema {
     getCollection(name: string): {
-      fields?: Array<
-        | (Parameters<typeof parseMDX>[1] & {
-            type: 'rich-text';
-            isBody?: boolean;
-          })
-        | { type: 'other'; isBody?: boolean }
-      >;
+      fields?: SchemaField[];
+      templates?: Array<{ name: string; fields: SchemaField[] }>;
     };
   }
 
