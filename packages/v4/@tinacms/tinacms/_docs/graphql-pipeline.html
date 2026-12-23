@@ -51,7 +51,7 @@ bridge and the Level store for the index.
 <table>
   <tr><th>Piece</th><th>Why it's there</th></tr>
   <tr><td><code>buildV4GraphQL</code></td>
-      <td>Map v4 fields into the schema used for indexing and querying.</td></tr>
+      <td>Map collection fields or document templates into the shared GraphQL schema. Each template keeps its name, label and fields.</td></tr>
   <tr><td><code>SqliteLevel(':memory:')</code></td>
       <td>The engine needs a Level store for its index. In-memory sqlite = zero files on disk, fresh index per dev-server boot, injectable (<code>options.level</code>) for tests.</td></tr>
   <tr><td><code>FilesystemBridge</code></td>

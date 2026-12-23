@@ -5,7 +5,14 @@ export type AdminRoute =
   | { view: 'collections'; unsavedOnly?: boolean; maximised?: true }
   | { view: 'collection'; collection: string; maximised?: true }
   | { view: 'folder'; collection: string; folder: string }
-  | { view: 'document'; collection: string; path: string; navigator?: true }
+  | {
+      view: 'document';
+      collection: string;
+      path: string;
+      navigator?: true;
+      /** Opened from the table: the form takes the table's maximised pane. */
+      maximised?: true;
+    }
   | { view: 'screen'; screen: string; segments: string[] };
 
 export const COLLECTIONS_ROUTE: AdminRoute = { view: 'collections' };
@@ -15,7 +22,6 @@ const COLLECTIONS_PREFIX = 'collections';
 const SCREENS_PREFIX = 'screens';
 const UNSAVED_ONLY = '?unsaved';
 const MAXIMISED = '?max';
-const NAVIGATOR = '?nav';
 const FOLDER_SEGMENT = 'folder';
 
 export const formatAdminRoute = (route: AdminRoute): string => {
@@ -41,7 +47,12 @@ export const formatAdminRoute = (route: AdminRoute): string => {
     const parts = route.folder.split('/').map(encodeURIComponent);
     return `#/${COLLECTIONS_PREFIX}/${collection}/${FOLDER_SEGMENT}/${parts.join('/')}`;
   }
-  return `#/${COLLECTIONS_PREFIX}/${collection}/${encodeURIComponent(route.path)}${route.navigator ? NAVIGATOR : ''}`;
+  const flags = [
+    ...(route.navigator ? ['nav'] : []),
+    ...(route.maximised ? ['max'] : []),
+  ];
+  const query = flags.length > 0 ? `?${flags.join('&')}` : '';
+  return `#/${COLLECTIONS_PREFIX}/${collection}/${encodeURIComponent(route.path)}${query}`;
 };
 
 const decodeSegment = (segment: string): string | null => {
@@ -87,7 +98,12 @@ export const parseAdminRoute = (hash: string): AdminRoute => {
       return { view: 'collection', collection: head, maximised: true };
     return { view: 'folder', collection: head, folder: folderParts.join('/') };
   }
-  return (query ?? '').split('&').includes('nav')
-    ? { view: 'document', collection: head, path: docPath, navigator: true }
-    : { view: 'document', collection: head, path: docPath };
+  const flags = (query ?? '').split('&');
+  return {
+    view: 'document',
+    collection: head,
+    path: docPath,
+    ...(flags.includes('nav') ? { navigator: true as const } : {}),
+    ...(flags.includes('max') ? { maximised: true as const } : {}),
+  };
 };

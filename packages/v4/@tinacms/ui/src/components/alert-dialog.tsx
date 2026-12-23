@@ -98,8 +98,8 @@ function AlertDialogContent({
     <AlertDialogPrimitive.Portal data-slot='alert-dialog-portal'>
       <AlertDialogOverlay {...scrim} />
       <AlertDialogPrimitive.Popup {...popup} aria-modal='true' {...props}>
-        {children}
         {chrome}
+        {children}
       </AlertDialogPrimitive.Popup>
     </AlertDialogPrimitive.Portal>
   );

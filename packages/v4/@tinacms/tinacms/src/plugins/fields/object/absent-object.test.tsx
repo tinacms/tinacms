@@ -22,6 +22,7 @@ import {
 } from '../../../core/plugin';
 import type {
   CollectionSchema,
+  DocumentShape,
   TinaDocument,
 } from '../../../core/schema/types';
 import { createValidatorRegistry } from '../../../core/validator/registry';
@@ -144,7 +145,7 @@ function SeededFields() {
 }
 
 const renderForm = (
-  collection: CollectionSchema,
+  collection: DocumentShape,
   document?: TinaDocument,
   options?: {
     onSave?: SaveHandler;
@@ -183,7 +184,7 @@ const renderForm = (
 const statusOf = (path = DOCUMENT_PATH) =>
   formStatus(useFormStore.getState().forms[toFormId(path)]);
 
-const itemsCollection = (): CollectionSchema => ({
+const itemsCollection = (): DocumentShape => ({
   name: 'page',
   label: 'Pages',
   format: 'mdx',
@@ -236,7 +237,7 @@ afterEach(() => {
 
 describe('AC1: removing a list item with a populated object never leaks into the next absent item', () => {
   it('clears every subfield type in a fields array when item 0 is removed', async () => {
-    const collection: CollectionSchema = {
+    const collection: DocumentShape = {
       name: 'page',
       label: 'Pages',
       format: 'mdx',
@@ -338,7 +339,7 @@ describe('AC1: removing a list item with a populated object never leaks into the
   });
 
   it('clears subfields in a templates blocks array across same and different templates', async () => {
-    const collection: CollectionSchema = {
+    const collection: DocumentShape = {
       name: 'page',
       label: 'Pages',
       format: 'mdx',
@@ -701,7 +702,7 @@ describe('AC3: reorder, add/insert, duplicate, and clear wrong-shape in a list',
 
 describe('AC4: display modes (fieldset, collapsible, drillIn) inside a list item', () => {
   it('shows empty subfields in fieldset and "Not set" in collapsible and drillIn after removing item 0', async () => {
-    const collection: CollectionSchema = {
+    const collection: DocumentShape = {
       name: 'page',
       label: 'Pages',
       format: 'mdx',
@@ -838,7 +839,7 @@ describe('AC5 & AC6: absent objects omit on save while explicitly stored objects
 
 describe('AC7 & AC8: live edit, save adoption, and dirty tracking', () => {
   it('starts pristine with absent objects, dirties on edit, saves cleanly without sentinel, and returns to clean on undo', async () => {
-    const collection: CollectionSchema = {
+    const collection: DocumentShape = {
       name: 'page',
       label: 'Pages',
       format: 'mdx',
@@ -919,7 +920,7 @@ describe('AC9 & AC10: required object validation and list item error isolation',
       t.boolean({ name: 'flag' }),
       t.richText({ name: 'body' }),
     ];
-    const collection: CollectionSchema = {
+    const collection: DocumentShape = {
       ...itemsCollection(),
       fields: [
         t.object({ name: 'seo', fields, validators: [{ name: 'inspect' }] }),
@@ -976,7 +977,7 @@ describe('AC9 & AC10: required object validation and list item error isolation',
   });
 
   it('fails required on absent objects (top-level, nested, list) and passes once a subfield is set', async () => {
-    const collection: CollectionSchema = {
+    const collection: DocumentShape = {
       name: 'page',
       label: 'Pages',
       format: 'mdx',
@@ -1042,7 +1043,7 @@ describe('AC9 & AC10: required object validation and list item error isolation',
   });
 
   it('reveals a required object message only once the editor leaves the cleared subfield', async () => {
-    const collection: CollectionSchema = {
+    const collection: DocumentShape = {
       name: 'page',
       label: 'Pages',
       format: 'mdx',
@@ -1079,7 +1080,7 @@ describe('AC9 & AC10: required object validation and list item error isolation',
   });
 
   it('isolates required object errors to the absent list item before and after removing item 0', async () => {
-    const collection: CollectionSchema = {
+    const collection: DocumentShape = {
       name: 'page',
       label: 'Pages',
       format: 'mdx',
@@ -1164,7 +1165,7 @@ describe('AC9 & AC10: required object validation and list item error isolation',
 
 describe('AC16: post-save drill-in stability and in-flight edit dirty tracking', () => {
   it('stays on the drill-in level on save and returns to clean if an in-flight edit is undone', async () => {
-    const collection: CollectionSchema = {
+    const collection: DocumentShape = {
       name: 'page',
       label: 'Pages',
       format: 'mdx',
@@ -1231,7 +1232,7 @@ describe('AC16: post-save drill-in stability and in-flight edit dirty tracking',
   });
 
   it('stays on the drill-in level when saving an edited absent object with no in-flight edits', async () => {
-    const collection: CollectionSchema = {
+    const collection: DocumentShape = {
       name: 'page',
       label: 'Pages',
       format: 'mdx',
@@ -1283,7 +1284,7 @@ describe('AC16: post-save drill-in stability and in-flight edit dirty tracking',
   });
 
   it('keeps drill-in open and returns to clean after in-flight undo when untouched siblings have descriptor defaults (string, boolean, richText)', async () => {
-    const collection: CollectionSchema = {
+    const collection: DocumentShape = {
       name: 'page',
       label: 'Pages',
       format: 'mdx',
@@ -1375,7 +1376,7 @@ describe('AC16: post-save drill-in stability and in-flight edit dirty tracking',
   });
 
   it('keeps drill-in open for nested objects and templates list items with default-bearing siblings', async () => {
-    const collection: CollectionSchema = {
+    const collection: DocumentShape = {
       name: 'page',
       label: 'Pages',
       format: 'mdx',
@@ -1451,7 +1452,7 @@ describe('AC16: post-save drill-in stability and in-flight edit dirty tracking',
   });
 
   it('adopts genuine server modifications (trimmed field or non-default untouched sibling) on first save', async () => {
-    const collection: CollectionSchema = {
+    const collection: DocumentShape = {
       name: 'page',
       label: 'Pages',
       format: 'mdx',
@@ -1522,7 +1523,7 @@ describe('AC16: post-save drill-in stability and in-flight edit dirty tracking',
   });
 
   it('gives the store the saved object when the form unmounts while the save runs', async () => {
-    const collection: CollectionSchema = {
+    const collection: DocumentShape = {
       name: 'page',
       label: 'Pages',
       format: 'mdx',
@@ -1614,7 +1615,7 @@ describe('AC16: post-save drill-in stability and in-flight edit dirty tracking',
 
 describe('AC17: array subfield inside an initially absent object', () => {
   it('shows an empty nested list after removing a populated sibling and marks parent present on Add', async () => {
-    const collection: CollectionSchema = {
+    const collection: DocumentShape = {
       name: 'page',
       label: 'Pages',
       format: 'mdx',
@@ -1689,7 +1690,7 @@ describe('AC18: edited-absent v3 draft restore and save', () => {
   it('restores a v3 draft of an edited initially-absent object and saves without sentinel', async () => {
     onTestFinished(syncDrafts());
 
-    const collection: CollectionSchema = {
+    const collection: DocumentShape = {
       name: 'page',
       label: 'Pages',
       format: 'mdx',
@@ -1752,7 +1753,7 @@ describe('AC18: edited-absent v3 draft restore and save', () => {
 
 describe('Post-save clearing of nullable subfields', () => {
   it('reverts to absent when cleared before first save, and keeps {} (and passes required) when cleared after first save', async () => {
-    const collection: CollectionSchema = {
+    const collection: DocumentShape = {
       name: 'page',
       label: 'Pages',
       format: 'mdx',
@@ -1803,7 +1804,7 @@ describe('Post-save clearing of nullable subfields', () => {
   });
 
   it('keeps a saved object present, and an unsaved one absent, across edits made while the save runs and a remount', async () => {
-    const collection: CollectionSchema = {
+    const collection: DocumentShape = {
       name: 'page',
       label: 'Pages',
       format: 'mdx',
@@ -1900,7 +1901,7 @@ describe('Post-save clearing of nullable subfields', () => {
   });
 
   it('AC19 & AC20: passes required() after remount, sibling server change, and in-flight clear', async () => {
-    const collection: CollectionSchema = {
+    const collection: DocumentShape = {
       name: 'page',
       label: 'Pages',
       format: 'mdx',
@@ -2050,7 +2051,7 @@ describe('Round 3: render, stated objects, required recovery, and reorder safety
   });
 
   it('unblocks the Save button once a refused required object is filled (AC4 recovery)', async () => {
-    const collection: CollectionSchema = {
+    const collection: DocumentShape = {
       name: 'page',
       label: 'Pages',
       format: 'mdx',

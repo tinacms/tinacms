@@ -147,7 +147,7 @@ describe('RichTextField holding a stored value that is not a string', () => {
     );
   }
 
-  const renderSummary = (stored: TinaDocument) => {
+  const renderSummary = (stored: TinaDocument, schema = withSummary) => {
     const onSave = vi.fn<(values: TinaDocument) => void>();
     render(
       <TinaProvider
@@ -161,7 +161,7 @@ describe('RichTextField holding a stored value that is not a string', () => {
         })}
       >
         <FormProvider
-          collection={withSummary}
+          collection={schema}
           path='content/posts/summary.mdx'
           document={{ title: 'Hello', ...stored }}
           onSave={onSave}
@@ -184,6 +184,26 @@ describe('RichTextField holding a stored value that is not a string', () => {
 
   const editTitle = async () =>
     userEvent.type(await screen.findByLabelText(/^Title\b/), '!');
+
+  it('lets an editor save source around an unsupported embed', async () => {
+    const body = 'Before.\n\n<Callout text="hi">\nKeep me\n</Callout>\n';
+    const onSave = renderSummary(
+      { body },
+      { ...withCallout, fields: [withSummary.fields[0], ...withCallout.fields] }
+    );
+    const source = await screen.findByRole('textbox', { name: /^Body\b/ });
+    expect(source).toHaveValue(body);
+    expect(screen.getByRole('alert')).toHaveTextContent('Callout');
+    await userEvent.type(source, '<');
+    await userEvent.click(screen.getByText('save'));
+    expect(await screen.findByText('Unable to parse rich-text')).toBeVisible();
+    expect(onSave).not.toHaveBeenCalled();
+    await userEvent.type(source, '{Backspace}After.');
+    expect(await saveAndRead(onSave)).toEqual({
+      title: 'Hello',
+      body: body + 'After.',
+    });
+  });
 
   it('opens a stored null in the editor and keeps it when another field changes', async () => {
     const onSave = renderSummary({ summary: null });
