@@ -17,7 +17,6 @@ import {
 import { SessionCheckUnavailableError } from '../toolkit/core';
 import { AUTH_REDIRECTING, PKCE_STORAGE_KEY } from './authenticate';
 import { TinaCloudProvider } from './TinaCloudProvider';
-import { NO_PROJECT_ACCESS_MESSAGE } from './useTinaAuthRedirect';
 
 vi.mock('../lib/posthog/posthogProvider', () => ({ captureEvent: vi.fn() }));
 vi.mock('./tina-login.png', () => ({ default: '' }));
@@ -392,27 +391,6 @@ describe('TinaCloudProvider account selection', () => {
       b.getAttribute('data-test')
     );
 
-  const returnWithoutAccess = () => {
-    localStorage.setItem(
-      PKCE_STORAGE_KEY,
-      JSON.stringify({
-        code_verifier: 'verifier',
-        state: 'the-state',
-        client_id: 'client-id',
-        identity_api_url: 'https://api.example.com',
-      })
-    );
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue({
-        ok: false,
-        status: 403,
-        json: async () => ({ message: 'no access' }),
-      })
-    );
-    window.history.pushState({}, '', '/?code=the-code&state=the-state');
-  };
-
   beforeEach(() => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
   });
@@ -472,26 +450,5 @@ describe('TinaCloudProvider account selection', () => {
 
     await screen.findByRole('button', { name: 'Login' });
     expect(differentAccount()).toBeNull();
-  });
-
-  it('leads with a different account alongside the no-access message', async () => {
-    const { cms } = makeCms(async () => undefined);
-    const { selectAccount } = withTinaCloudAuth(cms);
-    returnWithoutAccess();
-
-    renderWithCms(cms);
-
-    expect(await screen.findByText(NO_PROJECT_ACCESS_MESSAGE)).toBeTruthy();
-    await waitFor(() => expect(differentAccount()!.disabled).toBe(false));
-    expect(selectAccount).not.toHaveBeenCalled();
-    expect(buttonOrder()).toEqual(['log-in', 'use-a-different-account']);
-    expect(isPrimary(differentAccount())).toBe(true);
-    expect(isPrimary(loginButton())).toBe(false);
-
-    await act(async () => {
-      fireEvent.click(differentAccount()!);
-    });
-    expect(selectAccount).toHaveBeenCalledTimes(1);
-    expect(selectAccount).toHaveBeenCalledWith();
   });
 });

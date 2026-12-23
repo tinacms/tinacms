@@ -92,7 +92,6 @@ describe('authenticate (PKCE redirect)', () => {
       `${IDENTITY_API_URL}/v2/auth/tinacms`
     );
     expect(redirectUrl.searchParams.get('prompt')).toBe('select_account');
-    expect(redirectUrl.searchParams.has('reason')).toBe(false);
     const stored = JSON.parse(localStorage.getItem(PKCE_STORAGE_KEY));
     expect(stored.state).toBe(redirectUrl.searchParams.get('state'));
   });

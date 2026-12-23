@@ -1324,6 +1324,5 @@ describe('TinaCloudAuthProvider sign-in', () => {
     );
     expect(redirectUrl.searchParams.get('client_id')).toBe('client-id');
     expect(redirectUrl.searchParams.get('prompt')).toBe('select_account');
-    expect(redirectUrl.searchParams.has('reason')).toBe(false);
   });
 });

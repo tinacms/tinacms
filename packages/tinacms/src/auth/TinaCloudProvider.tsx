@@ -31,7 +31,6 @@ import { AUTH_REDIRECTING } from './authenticate';
 import loginLlama from './tina-login.png';
 import {
   type AuthRedirectParams,
-  NO_PROJECT_ACCESS_MESSAGE,
   useTinaAuthRedirect,
 } from './useTinaAuthRedirect';
 
@@ -286,30 +285,22 @@ const AuthWallInner = ({
         }
       : null;
 
-  const redirectError = sessionExpired
-    ? SESSION_EXPIRED_MESSAGE
-    : authRedirectError;
   const logInAction = {
     name: isTinaCloud ? 'Log in' : 'Enter Edit Mode',
     action: handleAuthenticate,
     primary: true,
   };
-  let redirectActions = [...otherModalActions, logInAction];
-  if (selectAccount) {
-    const differentAccountAction = {
-      name: 'Use a different account',
-      action: selectAccount,
-      primary: false,
-    };
-    redirectActions =
-      redirectError === NO_PROJECT_ACCESS_MESSAGE
-        ? [
-            ...otherModalActions,
-            { ...logInAction, primary: false },
-            { ...differentAccountAction, primary: true },
-          ]
-        : [...otherModalActions, differentAccountAction, logInAction];
-  }
+  const redirectActions = selectAccount
+    ? [
+        ...otherModalActions,
+        {
+          name: 'Use a different account',
+          action: selectAccount,
+          primary: false,
+        },
+        logInAction,
+      ]
+    : [...otherModalActions, logInAction];
 
   let modalTitle = 'Let’s get you editing with TinaCMS!';
   if (
@@ -336,7 +327,7 @@ const AuthWallInner = ({
       {activeModal === 'authenticate' && loginStrategy === 'Redirect' && (
         <ModalBuilder
           title={modalTitle}
-          error={redirectError}
+          error={sessionExpired ? SESSION_EXPIRED_MESSAGE : authRedirectError}
           message={
             isTinaCloud ? (
               <img
