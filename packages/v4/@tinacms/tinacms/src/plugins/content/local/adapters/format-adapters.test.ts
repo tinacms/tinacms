@@ -752,9 +752,30 @@ describe.each(['md', 'mdx'] as const)(
       }
     });
 
-    it('reads a comment and text split by a lone CR as body', () => {
-      const raw = '---\n# a: 1\rtext\n---\nRest\n';
+    it.each(['', 'title: A\n'])(
+      'reads a comment and text split by a lone CR as body, over %j',
+      (fields) => {
+        const raw = `---\n# a: 1\rtext\n${fields}---\nRest\n`;
+        expect(read(raw)).toEqual({ body: raw });
+      }
+    );
+
+    it.each([
+      ['a heading behind a no-break space', '\u00a0## Note: x'],
+      [
+        'a comment behind a no-break space under a heading',
+        '## Release notes\n\u00a0# Note: x',
+      ],
+      ['a heading, a lone CR and a field', '## Release\rtitle: x'],
+      ['a comment, a lone CR and a field', '# a: 1\rtitle: A'],
+    ])('reads %s as body and keeps it all', (_name, block) => {
+      const raw = `---\n${block}\n---\nRest\n`;
       expect(read(raw)).toEqual({ body: raw });
+      const titled = write({ title: 'New', body: raw }, raw);
+      expect(read(titled)).toEqual({ title: 'New', body: raw });
+      const body = `${raw}More\n`;
+      const saved = write({ title: 'New', body }, titled);
+      expect(read(saved)).toEqual({ title: 'New', body });
     });
 
     it('keeps the body when gray-matter writes no block for the fields', () => {

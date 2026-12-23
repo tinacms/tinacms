@@ -948,6 +948,15 @@ describe('a body that starts with --- through the v3 pipeline', () => {
     expect(result['c.md'].body).toEqual(['p']);
   });
 
+  it.each(['md', 'mdx'] as const)(
+    'serves a %s heading behind a no-break space',
+    async (format) => {
+      await write(`a.${format}`, under('\u00a0## Note: x'));
+      const result = await served(notes(format));
+      expect(result[`a.${format}`].body).toContain('h2');
+    }
+  );
+
   it('serves the whole body after a rename and after a save', async () => {
     await write('a.md', HEADING);
     const layer = notes('md');

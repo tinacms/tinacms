@@ -132,7 +132,8 @@ const withoutBlanksAndComments = (block: string): string =>
 
 /**
  * Whether each line of a block is a `#` comment, and the text without the `#`
- * is fields. `## Heading` is not. Braces that `isFieldBlock` would refuse count.
+ * is fields. `## Heading` is not. A block that `isFieldBlock` refuses also counts
+ * as disabled fields.
  */
 const isDisabledFields = (block: string): boolean => {
   const lines = linesOf(block);
@@ -167,7 +168,9 @@ const disabledFieldsOf = (raw: string): string => {
  */
 const isFieldBlock = (block: string): boolean => {
   const text = withoutBlanksAndComments(block).trimStart();
-  if (text === '') return isDisabledFields(block);
+  // gray-matter reads no fields from a block it finds empty by this pattern.
+  const emptyToGrayMatter = block.replace(/^\s*#[^\n]+/gm, '').trim() === '';
+  if (text === '' || emptyToGrayMatter) return isDisabledFields(block);
   if (ONLY_COMMENT.test(text)) return false;
   let data: unknown;
   try {
@@ -355,6 +358,9 @@ export const markdownAdapter = (extension: string): FormatAdapter => ({
       delete frontmatter[bodyField];
     }
     const hasFrontmatter = Object.keys(frontmatter).length > 0;
+    // gray-matter drops a `__proto__` key, and then can write no block.
+    const writesBlock =
+      matter.stringify({ content: '' }, frontmatter, MATTER_OPTIONS) !== '\n';
     const content = bodyToWrite(
       document,
       previous.content,
@@ -379,8 +385,7 @@ export const markdownAdapter = (extension: string): FormatAdapter => ({
           MATTER_OPTIONS
         ),
         disabled,
-        // gray-matter drops a `__proto__` key, and then can write no block.
-        matter.stringify({ content: '' }, frontmatter, MATTER_OPTIONS) !== '\n'
+        writesBlock
       ),
       crlf
     );
