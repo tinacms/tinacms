@@ -1731,13 +1731,12 @@ export const useHasNewDocument = (formId: FormId | undefined): boolean =>
   });
 
 /**
- * Makes sure that a stored copy holds the form's values. A live copy that
- * belongs to another writer stays, and the values wait beside it. Returns false
- * when the browser cannot keep the values.
+ * Makes sure that a stored copy holds the form's values, and overwrites no copy:
+ * another tab can share the live slot. Returns false when the browser cannot
+ * keep the values.
  */
 export const keepFormText = (formId: FormId): boolean => {
-  const { userId, branch, forms, held, unstored, draftsVersion } =
-    readFormStore();
+  const { userId, branch, forms, held, draftsVersion } = readFormStore();
   const scope = forms[formId];
   if (!isEdited(scope)) return true;
   const draft = draftOfScope(scope);
@@ -1746,11 +1745,14 @@ export const keepFormText = (formId: FormId): boolean => {
   if ([...waiting, live].some((copy) => copy && sameDraft(copy, draft))) {
     return true;
   }
-  // With every write confirmed, a different live copy is from another tab.
-  const othersLive = held[formId] || (live && !unstored[formId]);
-  const result = othersLive
-    ? writeWaitingDrafts(formId, [...waiting, draft], userId, branch)
-    : writeDraft(formId, draft, userId, branch);
+  let result: StoreResult;
+  if (held[formId]) {
+    result = writeWaitingDrafts(formId, [...waiting, draft], userId, branch);
+  } else if (live && setDraftAside(formId, live, userId, branch) === 'failed') {
+    result = 'failed';
+  } else {
+    result = writeDraft(formId, draft, userId, branch);
+  }
   if (result !== 'ok') return false;
   useFormStore.setState({
     unstored: withoutKey(readFormStore().unstored, formId),

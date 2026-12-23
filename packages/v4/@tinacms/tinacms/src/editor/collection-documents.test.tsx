@@ -1728,6 +1728,8 @@ describe('a form with no file under it, when a rename moves a file from its path
     return { content, result };
   };
 
+  const MARKED_MINE = { values: { title: 'Mine' }, new: true };
+
   const KINDS = [
     [
       'document',
@@ -1862,7 +1864,10 @@ describe('a form with no file under it, when a rename moves a file from its path
       lift();
       const { result } = actionsOf();
       await rename(result);
-      expectOffered('Newest');
+      expect(titlesOf(to).sort()).toEqual(['Mine', 'Newest']);
+      open(to);
+      readFormStore().resumeWaiting(toFormId(to));
+      expect(titleAt(to)).toBe('Newest');
     });
 
     it.each([
@@ -1948,8 +1953,31 @@ describe('a form with no file under it, when a rename moves a file from its path
       await expect(rename(result)).rejects.toMatchObject({
         code: 'name-taken',
       });
-      expect(draftOf(from)).toEqual(theirs);
-      expect(titlesOf(from)).toEqual(['Mine, longer', 'Mine']);
+      expect(copiesOf(from)).toEqual(
+        expect.arrayContaining([theirs, expect.objectContaining(MARKED_MINE)])
+      );
+      expect(copiesOf(from)).toHaveLength(2);
+    });
+
+    it('keeps the text of another tab after writes were refused here', async () => {
+      openNew(from);
+      const lift = refuseWrites((key) => key.includes(from));
+      type(from, 'Newest');
+      lift();
+      const theirs = {
+        values: { title: 'From another tab' },
+        baseline: {},
+        new: true as const,
+      };
+      writeDraft(toFormId(from), theirs);
+      const refused = vi.fn(async () => {
+        throw new ContentError('name-taken');
+      });
+      const { result } = actionsOf(provider({ [operation]: refused }));
+      await expect(rename(result)).rejects.toMatchObject({
+        code: 'name-taken',
+      });
+      expect(titlesOf(from).sort()).toEqual(['From another tab', 'Newest']);
     });
 
     it('leaves the form and its mark when the provider refuses', async () => {
