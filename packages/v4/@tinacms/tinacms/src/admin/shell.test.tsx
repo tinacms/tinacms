@@ -7170,10 +7170,20 @@ describe('edits typed while the branch changes', () => {
       }
     );
 
-    it('saves typing added after a write whose reply was lost', async () => {
+    it.each([
+      [
+        'the reply to a write was lost and the editor types on',
+        new Error('offline'),
+      ],
+      [
+        'someone else saved what a refused save sent',
+        new ContentError('forbidden'),
+      ],
+    ])('writes nothing when %s', async (_why, error) => {
       const { user, put } = await move(was);
       await waitFor(() => expect(title()).toHaveValue(typed));
-      updateError = new Error('offline');
+      updateError = error;
+      vi.spyOn(console, 'error').mockImplementation(() => {});
       await save(user);
       await waitFor(() =>
         expect(within(statusBar()).getByText('Save failed')).toBeVisible()
@@ -7182,9 +7192,24 @@ describe('edits typed while the branch changes', () => {
       updateError = undefined;
       await user.type(title(), '!');
       await save(user);
+      await resume(user);
+      expect(updates).toHaveLength(0);
+      await waitFor(() => expect(title()).toHaveValue(`${typed}!`));
+      await save(user);
       await waitFor(() => expect(updates).toHaveLength(1));
-      expect(updates[0].value).toMatchObject({ title: `${typed}!` });
-      expect(screen.queryByText(/Someone else saved/)).toBeNull();
+    });
+
+    it('keeps the caret after a keyboard save', async () => {
+      const { user } = await move(was);
+      await waitFor(() => expect(title()).toHaveValue(typed));
+      expect(title()).toHaveFocus();
+      await user.keyboard('{Control>}s{/Control}');
+      await waitFor(() => expect(updates).toHaveLength(1));
+      await waitFor(() =>
+        expect(within(statusBar()).queryByText('Unsaved')).toBeNull()
+      );
+      await user.keyboard('!');
+      expect(title()).toHaveValue(`${typed}!`);
     });
 
     it('saves on Retry when the file already holds the edits', async () => {

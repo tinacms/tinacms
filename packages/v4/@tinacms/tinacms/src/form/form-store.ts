@@ -147,7 +147,7 @@ export interface FormStore {
   /**
    * Forms moved here from another branch. Their baseline is the other branch's
    * document until a Discard or an undo takes this branch's, and the mark stays
-   * until a save, so each writer calls `checkCarriedBase` before it writes one:
+   * until a save or a conflict set-aside, so each writer calls `checkCarriedBase` before it writes one:
    * `useSaveDocument` and the save to a new branch. A custom `onSave` does not.
    */
   carriedBase: Partial<Record<FormId, true>>;
@@ -845,7 +845,11 @@ export const useFormStore = create<FormStore>()(
               ),
               failures: unmoved.reduce(withFailure, kept.failures),
               ...withMoved(kept, marked),
-              active: null,
+              // A moved form stays mounted, so its caret is still in the field.
+              active:
+                state.active && carried.includes(state.active.formId)
+                  ? state.active
+                  : null,
               hovered: null,
               saveAll: IDLE_SAVE_ALL,
             };

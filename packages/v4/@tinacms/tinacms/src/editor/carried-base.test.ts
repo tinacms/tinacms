@@ -36,7 +36,7 @@ describe('checking a carried document whose template the schema lacks', () => {
     useFormStore.getState().setFieldValue(formId, title, 'Typed');
 
     await expect(
-      checkCarriedBase(runtime, collection, PATH)
+      checkCarriedBase(runtime, collection, PATH, { title: 'Typed' })
     ).rejects.toMatchObject({ code: 'backend-failure' });
     expect(useFormStore.getState().forms[formId]?.values[title]).toBe('Typed');
   });

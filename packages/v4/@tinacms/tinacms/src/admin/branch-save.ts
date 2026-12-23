@@ -377,7 +377,12 @@ async function sendToNewBranch(
         // Before the marker and the provider call, so no branch is made.
         if (useFormStore.getState().carriedBase[record.formId]) {
           try {
-            await checkCarriedBase(runtime, target.collection, record.path);
+            await checkCarriedBase(
+              runtime,
+              target.collection,
+              record.path,
+              value
+            );
           } catch (cause) {
             // On the deleted route the read is of the deleted branch itself. If
             // the form was carried there, nothing is left to compare with.
