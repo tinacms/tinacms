@@ -33,7 +33,9 @@ import {
 } from '../core/schema/types';
 import {
   type FormId,
+  type FormStore,
   type FormValues,
+  readFormStore,
   toFormValues,
   useFormErrors,
   useFormStore,
@@ -81,6 +83,7 @@ import {
   saveDocument,
   unofferKeptAfterSave,
 } from './save-pipeline';
+import { FORM_ROOT_SELECTOR, formIdOf } from './outline-markup';
 import { countRevealedErrors, isRevealed, itemLevel } from './form-view-state';
 
 export {
@@ -558,6 +561,27 @@ export function useExpansion() {
   return useStore(view, (state) => state.expansion);
 }
 
+/**
+ * Call before a form's fields are rebuilt, while they still hold the focus. A form
+ * that a branch change brought along is rebuilt when the editor did not ask for it,
+ * so it must not take focus from where they are now.
+ */
+export const noteFocusBeforeRebuild = (formId: FormId) => {
+  const { active, carriedFocus } = readFormStore();
+  if (carriedFocus?.formId !== formId || carriedFocus.active) return;
+  if (active?.formId !== formId) return;
+  const root = document.activeElement?.closest(FORM_ROOT_SELECTOR);
+  const refocus = root ? formIdOf(root) === formId : false;
+  useFormStore.setState({ carriedFocus: { formId, active, refocus } });
+};
+
+/** Whether `active` only shows its field, because its rebuilt form had lost the focus. */
+export const isShownOnly = (active: FormStore['active']): boolean => {
+  const { carriedFocus } = readFormStore();
+  if (!active || carriedFocus?.active !== active) return false;
+  return !carriedFocus.refocus || document.activeElement !== document.body;
+};
+
 export function useFieldActivation(handler: () => void): void {
   const address = use(FieldAddressContext);
   const formId = use(FormScopeContext)?.formId ?? null;
@@ -568,6 +592,7 @@ export function useFieldActivation(handler: () => void): void {
       address != null &&
       active?.formId === formId &&
       active.address === address &&
+      !isShownOnly(active) &&
       // A form that remounts as a save lands must not take focus from a toast
       // the editor has reached, such as "Save again" or Resume, or from the
       // held Save that "Save again" returns it to. An enabled Resolve button

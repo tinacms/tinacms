@@ -56,6 +56,7 @@ import {
   useFormStore,
   valuesEqual,
 } from '../form/form-store';
+import { noteFocusBeforeRebuild } from './hooks';
 import { MediaPickerHost } from '../plugins/media-manager/media-picker-host';
 import { SELF_CONTAINED_VALIDATORS } from '../plugins/validators/core-validators.schema';
 import { DEFAULT_RPC_URL } from '../rpc/proxy';
@@ -307,6 +308,7 @@ const syncSeededForm = (
     if (holdsIncoming) return;
     if (savedHere) rememberSaved(toDocument(before.values));
     resetForm(seedValues, { keepErrors: seedValues === keptSeed });
+    noteFocusBeforeRebuild(formId);
     advanceSeedKey(formId);
     if (!savedHere) dropFieldTargets();
   }
@@ -756,6 +758,7 @@ function BranchForm({
     if (!isBehindDocument(readFormStore(), formId, incoming)) return;
     readFormStore().registerForm(formId, incoming, equal);
     methods.reset(ingested);
+    noteFocusBeforeRebuild(formId);
     advanceSeedKey(formId);
     dropFieldTargets();
   });
@@ -810,10 +813,10 @@ function BranchForm({
     [uploads, uploadForm, methods]
   );
   const [fieldReseeds, setFieldReseeds] = useState(0);
-  const reseedFields = useCallback(
-    () => setFieldReseeds((count) => count + 1),
-    []
-  );
+  const reseedFields = useCallback(() => {
+    noteFocusBeforeRebuild(formId);
+    setFieldReseeds((count) => count + 1);
+  }, [formId]);
   const fieldSeedKey = `${seedKey}~${fieldReseeds}`;
   useEffect(
     () =>

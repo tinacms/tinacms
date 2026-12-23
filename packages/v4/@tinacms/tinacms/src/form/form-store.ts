@@ -11,7 +11,6 @@ import {
 } from '../core/form/compare';
 import { invariant } from '../core/invariant';
 import type { TinaDocument } from '../core/schema/types';
-import { FORM_ROOT_SELECTOR, formIdOf } from '../editor/outline-markup';
 import {
   type DraftUserScope,
   listStoredDraftIds,
@@ -226,6 +225,16 @@ export interface FormStore {
     address: FieldAddress;
     source?: 'page';
   } | null;
+  /**
+   * The form a branch change brought along. `active` is its active field when its
+   * fields were first rebuilt after that (null until then), and `refocus` says
+   * whether the form had focus. The next save after that rebuild ends it.
+   */
+  carriedFocus: {
+    formId: FormId;
+    active: FormStore['active'];
+    refocus: boolean;
+  } | null;
   /** The field under the pointer. Transient: never written to a draft. */
   hovered: { formId: FormId; address: FieldAddress } | null;
   setUserId: (userId: DraftUserScope) => void;
@@ -301,38 +310,6 @@ export const keepsValues = (
 };
 
 type EditedForm = Extract<OpenForm, { status: 'edited' }>;
-
-const isInForm = (node: unknown, formId: FormId): boolean => {
-  if (!(node instanceof Element)) return false;
-  const root = node.closest(FORM_ROOT_SELECTOR);
-  return root ? formIdOf(root) === formId : false;
-};
-
-// The new branch's read can rebuild a form after the switch, so focus can leave
-// before its active field mounts again. A click on the page body or into the
-// preview sends no `focusin`.
-const releaseOnLeave = (formId: FormId) => {
-  const onTarget = ({ target }: Event) => {
-    if (!isInForm(target, formId)) release();
-  };
-  // A prevented press leaves focus where it is, as on the column resize handle.
-  const onPress = (event: Event) => {
-    if (!event.defaultPrevented) onTarget(event);
-  };
-  const onBlur = () => {
-    if (document.activeElement instanceof HTMLIFrameElement) release();
-  };
-  const release = () => {
-    document.removeEventListener('focusin', onTarget, true);
-    document.removeEventListener('mousedown', onPress);
-    window.removeEventListener('blur', onBlur);
-    const { active, setActive } = useFormStore.getState();
-    if (active?.formId === formId) setActive(formId, null);
-  };
-  document.addEventListener('focusin', onTarget, true);
-  document.addEventListener('mousedown', onPress);
-  window.addEventListener('blur', onBlur);
-};
 
 // A form opens on this tab's own edits when they still match the document. A stored
 // draft never applies on open: it waits for Resume.
@@ -640,6 +617,7 @@ export const useFormStore = create<FormStore>()(
         hidden: {},
         promptDown: {},
         active: null,
+        carriedFocus: null,
         hovered: null,
         collections: {},
         revealOnOpen: {},
@@ -847,6 +825,10 @@ export const useFormStore = create<FormStore>()(
           apply((state) => {
             if (state.branch === branch) return state;
             const kept = carriedEntries(state, carried);
+            const active =
+              state.active && carried.includes(state.active.formId)
+                ? state.active
+                : null;
             return {
               ...kept,
               branch,
@@ -879,20 +861,16 @@ export const useFormStore = create<FormStore>()(
               ),
               failures: unmoved.reduce(withFailure, kept.failures),
               ...withMoved(kept, marked),
-              // A rebuilt active field takes focus, so it must not pull focus
-              // from outside its form.
-              active:
-                state.active &&
-                carried.includes(state.active.formId) &&
-                isInForm(document.activeElement, state.active.formId)
-                  ? state.active
-                  : null,
+              active,
+              carriedFocus: active && {
+                formId: active.formId,
+                active: null,
+                refocus: false,
+              },
               hovered: null,
               saveAll: IDLE_SAVE_ALL,
             };
           }, DEVTOOLS_ACTION.setBranch);
-          const { active } = readFormStore();
-          if (active) releaseOnLeave(active.formId);
         },
 
         beginSave: () =>
@@ -1138,6 +1116,11 @@ export const useFormStore = create<FormStore>()(
               : scope.values;
             return {
               carriedBase: withoutKey(state.carriedBase, formId),
+              carriedFocus:
+                state.carriedFocus?.formId === formId &&
+                state.carriedFocus.active
+                  ? null
+                  : state.carriedFocus,
               forms: {
                 ...state.forms,
                 [formId]: {
@@ -1307,6 +1290,10 @@ export const useFormStore = create<FormStore>()(
                 state.active?.formId === from
                   ? { ...state.active, formId: to }
                   : state.active,
+              carriedFocus:
+                state.carriedFocus?.formId === from
+                  ? { ...state.carriedFocus, formId: to }
+                  : state.carriedFocus,
               draftsVersion: state.draftsVersion + 1,
             };
           }, DEVTOOLS_ACTION.moveForm);

@@ -60,6 +60,7 @@ beforeEach(() => {
     hidden: {},
     promptDown: {},
     active: null,
+    carriedFocus: null,
     collections: {},
     revealOnOpen: {},
     savePending: {},

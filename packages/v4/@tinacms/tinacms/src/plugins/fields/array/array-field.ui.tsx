@@ -22,7 +22,7 @@ import {
   templateTitle,
 } from '../../../core/schema/children';
 import type { FieldSchema, TinaDocument } from '../../../core/schema/types';
-import { useCardOutline } from '../../../editor/hooks';
+import { isShownOnly, useCardOutline } from '../../../editor/hooks';
 import {
   itemOpensNextLevel,
   NestedFieldRow,
@@ -638,7 +638,9 @@ function ScalarItems({
     cards[index]?.querySelector('input')?.focus();
   });
   useEffect(() => {
-    if (activation && box) focusActivated(activation.address);
+    if (activation && box && !isShownOnly(activation)) {
+      focusActivated(activation.address);
+    }
   }, [activation, box]);
   const max = limitOf(field, 'max');
   const full = max !== undefined && items.length >= max;

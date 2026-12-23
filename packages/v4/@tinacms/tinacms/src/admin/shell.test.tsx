@@ -51,8 +51,12 @@ import {
 import { readAnyFormDirty, toFormId, useFormStore } from '../form/form-store';
 import { simulateReload } from '../test/simulate-reload';
 import { required } from '../plugins/fields';
+import arrayFieldPlugin from '../plugins/fields/array/array-field.plugin';
+import { array } from '../plugins/fields/array/array-field.schema';
 import objectFieldPlugin from '../plugins/fields/object/object-field.plugin';
 import { object } from '../plugins/fields/object/object-field.schema';
+import '../plugins/fields/rich-text/rich-text-field.client';
+import richTextFieldPlugin from '../plugins/fields/rich-text/rich-text-field.plugin';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import homePlugin from '../plugins/home/home.plugin';
 import coreValidatorsPlugin from '../plugins/validators/core-validators.plugin';
@@ -98,6 +102,10 @@ let listOmits: string | undefined;
 let canCreate: boolean;
 // Adds a collection with templates and an object field.
 let templated: boolean;
+// Adds a list of cards and a rich-text body to posts.
+let rich: boolean;
+// What the server makes of a saved body.
+let serverBody: ((value: TinaDocument) => TinaDocument) | undefined;
 let creates: { branch: string; path: string; value: TinaDocument }[];
 let holdNextList: Promise<void> | undefined;
 let heldDefault: Promise<void> | undefined;
@@ -195,6 +203,9 @@ const contentPlugin = () =>
                 if (updateError) throw updateError;
               }
               updates.push({ branch: branch(), path, value });
+              if (serverBody) {
+                return { path, document: serverBody(value) };
+              }
               return hookWarnings
                 ? { path, document: value, hookWarnings }
                 : { path, document: value };
@@ -372,7 +383,8 @@ const renderAdmin = (
           stringFieldPlugin,
           coreValidatorsPlugin,
           homePlugin,
-          ...(templated ? [objectFieldPlugin] : []),
+          ...(templated || rich ? [objectFieldPlugin] : []),
+          ...(rich ? [arrayFieldPlugin, richTextFieldPlugin] : []),
         ],
         ...(projectName ? { projectName } : {}),
         schema: {
@@ -390,6 +402,23 @@ const renderAdmin = (
                   type: 'string',
                   validators: [required()],
                 },
+                ...(rich
+                  ? [
+                      array({
+                        name: 'links',
+                        label: 'Links',
+                        fields: [
+                          { name: 'label', label: 'Label', type: 'string' },
+                        ],
+                      }),
+                      {
+                        name: 'body',
+                        label: 'Body',
+                        type: 'rich-text' as const,
+                        isBody: true,
+                      },
+                    ]
+                  : []),
               ],
             },
             ...(templated ? [BLOCKS] : []),
@@ -449,6 +478,8 @@ beforeEach(() => {
   updateCalls = 0;
   canCreate = false;
   templated = false;
+  rich = false;
+  serverBody = undefined;
   creates = [];
   holdUpdates = false;
   releaseUpdate = undefined;
@@ -6710,7 +6741,9 @@ describe('edits typed while the branch changes', () => {
   const saveHeld = async ({
     landed = [{ path: OTHER, document: { title: 'Second' } }],
     before,
+    answer = (value: TinaDocument) => value,
   }: {
+    answer?: (value: TinaDocument) => TinaDocument;
     landed?: DocumentEntry[];
     before?: (user: ReturnType<typeof userEvent.setup>) => Promise<void>;
   } = {}) => {
@@ -6720,8 +6753,9 @@ describe('edits typed while the branch changes', () => {
       await new Promise<void>((resolve) => {
         release = resolve;
       });
-      created[name] = [{ path, document: value }, ...landed];
-      return { path, document: value };
+      const document = answer(value);
+      created[name] = [{ path, document }, ...landed];
+      return { path, document };
     });
     const user = userEvent.setup();
     window.location.hash = '#/screens/branch-action';
@@ -7251,67 +7285,200 @@ describe('edits typed while the branch changes', () => {
     expect(title()).toHaveValue('Hello!?');
   });
 
-  it.each([
-    ['before the save ends', false],
-    ['while the new branch is read', true],
-  ])(
-    'leaves focus outside the form when it moves there %s',
-    async (_when, late) => {
+  const outsideInput = () => {
+    const input = document.body.appendChild(document.createElement('input'));
+    onTestFinished(() => input.remove());
+    return input;
+  };
+  const RENAMED = 'content/posts/renamed.mdx';
+
+  describe.each([
+    'the saved document',
+    'a moved document',
+    'a renamed moved document',
+  ])('%s', (doc) => {
+    it.each([
+      'before the save ends',
+      'while the new branch is read',
+      'and again after going back into a field',
+    ])('leaves focus outside the form when it moves there %s', async (when) => {
+      const saved = doc === 'the saved document';
       const { user, finish } = await saveHeld();
-      await user.click(title());
-      const outside = document.body.appendChild(
-        document.createElement('input')
-      );
-      onTestFinished(() => outside.remove());
+      if (saved) await user.click(title());
+      else await typeIn(user, OTHER);
+      const outside = outsideInput();
       const read = holdRead();
-      if (!late) await user.click(outside);
+      if (when === 'before the save ends') await user.click(outside);
       await finish();
       await onNewBranch();
-      if (late) await user.click(outside);
+      if (doc === 'a renamed moved document') {
+        await read();
+        created[NEW_BRANCH].push({
+          path: RENAMED,
+          document: { title: 'Second' },
+        });
+        act(() =>
+          useFormStore.getState().moveForm(toFormId(OTHER), toFormId(RENAMED))
+        );
+        open(RENAMED);
+        await waitFor(() => expect(title()).toHaveValue('Second typed'));
+      }
+      // Renaming reopens the form, so the editor leaves it again afterwards.
+      const renamed = doc === 'a renamed moved document';
+      if (renamed || when !== 'before the save ends') {
+        await user.click(outside);
+      }
+      if (when === 'and again after going back into a field') {
+        await user.click(title());
+        await user.click(outside);
+      }
+      const before = title();
       await read();
-      await waitFor(() => expect(title()).toHaveValue('Hello!'));
+      if (!saved) {
+        await user.keyboard('{Meta>}s{/Meta}');
+        await waitFor(() => expect(updates).toHaveLength(1));
+      }
+      // A renamed document was rebuilt when it opened on its new path.
+      if (doc !== 'a renamed moved document') {
+        await waitFor(() => expect(title()).not.toBe(before));
+      }
       await user.keyboard('al');
       expect(outside).toHaveFocus();
       expect(outside).toHaveValue('al');
-      expect(title()).toHaveValue('Hello!');
-    }
-  );
+      expect(title()).toHaveValue(saved ? 'Hello!' : 'Second typed');
+    });
+  });
 
-  // Neither move sends the page a `focusin`.
+  const card = () => screen.getByRole('button', { name: /^(Edit )?First/ });
+  const label = () => screen.getByLabelText(/^Label\b/);
+  const body = () => screen.getByRole('textbox', { name: /^Body/ });
+  const richDocs = () => {
+    rich = true;
+    const main = DATA.main;
+    const document = {
+      title: 'Hello',
+      links: [{ label: 'First' }],
+      body: 'Words',
+    };
+    DATA.main = [{ path: HELLO, document }];
+    onTestFinished(() => {
+      DATA.main = main;
+    });
+  };
+
+  // Saves A to the new branch, or moves B and then saves it, with `field` last used.
+  const rebuild = async ({
+    saved,
+    field,
+    leave,
+    changesBody = false,
+  }: {
+    saved: boolean;
+    field: (user: ReturnType<typeof userEvent.setup>) => Promise<HTMLElement>;
+    leave: boolean;
+    changesBody?: boolean;
+  }) => {
+    richDocs();
+    const second = {
+      title: 'Second',
+      links: [{ label: 'First' }],
+      body: 'Words',
+    };
+    const change = (value: TinaDocument) => ({ ...value, body: 'Changed' });
+    const { user, finish } = await saveHeld({
+      landed: [{ path: OTHER, document: second }],
+      answer: saved && changesBody ? change : undefined,
+    });
+    if (!saved) {
+      DATA.main = [...DATA.main.slice(0, 1), { path: OTHER, document: second }];
+      open(OTHER);
+      await screen.findByDisplayValue('Second');
+      await user.type(title(), ' typed');
+    }
+    const used = await field(user);
+    const outside = outsideInput();
+    const read = holdRead();
+    if (leave) await user.click(outside);
+    await finish();
+    await onNewBranch();
+    const before = title();
+    await read();
+    if (!saved) {
+      if (changesBody) serverBody = change;
+      await user.keyboard('{Meta>}s{/Meta}');
+      await waitFor(() => expect(updates).toHaveLength(1));
+    }
+    await waitFor(() => expect(title()).not.toBe(before));
+    return { user, outside, used };
+  };
+
+  const useLabel = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(await screen.findByText('First'));
+    await user.click(label());
+    return label();
+  };
+  const useBody = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(await screen.findByRole('textbox', { name: /^Body/ }));
+    return body();
+  };
+
+  describe.each([
+    ['the saved document', true],
+    ['a moved document', false],
+  ])('%s', (_doc, saved) => {
+    it('keeps the open card, without its focus, after the editor left', async () => {
+      const { outside } = await rebuild({
+        saved,
+        field: useLabel,
+        leave: true,
+      });
+      await waitFor(() => expect(label()).toHaveValue('First'));
+      expect(outside).toHaveFocus();
+    });
+
+    it('keeps the caret in a card the editor stayed in', async () => {
+      await rebuild({ saved, field: useLabel, leave: false });
+      await waitFor(() => expect(label()).toHaveFocus());
+    });
+
+    it('keeps the caret in rich text that the save changes', async () => {
+      await rebuild({
+        saved,
+        field: useBody,
+        leave: false,
+        changesBody: true,
+      });
+      await waitFor(() => expect(body()).toHaveTextContent('Changed'));
+      expect(body()).toHaveFocus();
+    });
+  });
+
   it.each([
     [
-      'a click on the status bar',
-      (user: ReturnType<typeof userEvent.setup>) => user.click(statusBar()),
+      'Save',
+      (user: ReturnType<typeof userEvent.setup>) =>
+        user.click(screen.getByRole('button', { name: 'Save' })),
     ],
     [
-      'focus going into the preview',
-      async () => {
-        const frame = document.body.appendChild(
-          document.createElement('iframe')
-        );
-        const active = vi
-          .spyOn(document, 'activeElement', 'get')
-          .mockReturnValue(frame);
-        fireEvent.blur(window);
-        active.mockRestore();
-        frame.remove();
-        (document.activeElement as HTMLElement).blur();
+      'Cmd+S from another box',
+      async (user: ReturnType<typeof userEvent.setup>) => {
+        await user.click(outsideInput());
+        await user.keyboard('{Meta>}s{/Meta}');
       },
     ],
   ])(
-    'gives no focus back after %s while the new branch is read',
-    async (_how, leave) => {
-      const { user, finish } = await saveHeld();
-      await user.click(title());
-      const read = holdRead();
-      await finish();
-      await onNewBranch();
-      await leave(user);
-      await read();
-      await waitFor(() => expect(title()).toHaveValue('Hello!'));
-      await user.keyboard('al');
-      expect(title()).not.toHaveFocus();
-      expect(title()).toHaveValue('Hello!');
+    'gives the caret back after an ordinary %s, as before',
+    async (_how, run) => {
+      useUnprotectedBranch();
+      const user = userEvent.setup();
+      window.location.hash = hashOf(HELLO);
+      renderAdmin();
+      await user.type(await screen.findByLabelText(/^Title\b/), '!');
+      const before = title();
+      await run(user);
+      await waitFor(() => expect(updates).toHaveLength(1));
+      await waitFor(() => expect(title()).not.toBe(before));
+      await waitFor(() => expect(title()).toHaveFocus());
     }
   );
 

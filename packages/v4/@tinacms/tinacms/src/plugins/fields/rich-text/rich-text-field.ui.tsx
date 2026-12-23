@@ -1,6 +1,6 @@
 import { EMPTY_RICH_TEXT, type RichTextValue } from '@tinacms/rich-text';
 import type { AnchorInfo } from '@tinacms/rich-text/editor';
-import { use, useCallback, useMemo, useRef, useState } from 'react';
+import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFormContext } from 'react-hook-form';
 import { toFieldAddress } from '../../../core/field/address';
 import {
@@ -72,8 +72,11 @@ function RichTextEditor() {
 
   const lastValue = useRef<RichTextValue>(EMPTY_RICH_TEXT);
   const seededFor = useRef<string | null>(null);
+  const redrawnWithFocus = useRef(false);
   if (seededFor.current !== seedKey) {
     seededFor.current = seedKey;
+    redrawnWithFocus.current =
+      containerRef.current?.contains(document.activeElement) ?? false;
     lastValue.current = value ?? EMPTY_RICH_TEXT;
   }
 
@@ -147,6 +150,13 @@ function RichTextEditor() {
     containerRef.current?.querySelector<HTMLElement>(
       '[role="textbox"], textarea'
     );
+
+  // A new seed key redraws the editable, which drops the caret.
+  useEffect(() => {
+    if (!redrawnWithFocus.current) return;
+    redrawnWithFocus.current = false;
+    if (document.activeElement === document.body) editable()?.focus();
+  }, [seedKey]);
 
   const picker = useMediaPicker();
   const media = useOptionalMediaSlice();

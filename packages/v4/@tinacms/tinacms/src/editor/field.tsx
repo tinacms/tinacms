@@ -16,6 +16,7 @@ import { useStore } from 'zustand';
 import { centerInScroller } from '../utils/center-in-scroller';
 import { type FormStore, useFormStore } from '../form/form-store';
 import { listDisplayOf } from '../plugins/fields/array/array-field.schema';
+import { isShownOnly } from './hooks';
 import { DrillInField } from './drill-in-field';
 import { drillsInAt, fieldsAlong } from './form-view-state';
 import {
@@ -127,7 +128,9 @@ export function FieldNode({ address, node }: FieldNodeProps) {
     // it, so the subscription misses that click. `revealed` stops a later
     // remount from a second scroll.
     const { active } = useFormStore.getState();
-    if (
+    if (isTarget(active) && isShownOnly(active)) {
+      reveal();
+    } else if (
       active?.source === 'page' &&
       isTarget(active) &&
       !revealed.has(active) &&
