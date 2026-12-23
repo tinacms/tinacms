@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { required, t } from '../../../../plugins/fields';
+import { formatAdapterFor } from '../adapters/format-adapters';
 import { dispatchContentRequest } from '../server/content-request';
 import {
   createLocalDataLayer,
@@ -439,5 +440,242 @@ describe('graphql over a collection with templates', () => {
       warn.mockRestore();
       await layer.close();
     }
+  });
+});
+
+describe('a body that starts with --- through the v3 pipeline', () => {
+  const HEADING = '---\n## Release notes\n---\nRest\n';
+  const WHOLE = ['hr', 'h2', 'hr', 'p'];
+  const QUERY =
+    '{ noteConnection { edges { node { _sys { relativePath } title body } } } }';
+
+  interface Node {
+    _sys: { relativePath: string };
+    title: string | null;
+    body: { children: { type: string }[] } | null;
+  }
+
+  const layers: LocalDataLayer[] = [];
+  let warn: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(async () => {
+    warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await fs.mkdir(path.join(rootDir, 'content/notes'), { recursive: true });
+  });
+
+  afterEach(async () => {
+    warn.mockRestore();
+    await Promise.all(layers.splice(0).map((layer) => layer.close()));
+  });
+
+  const write = (name: string, raw: string) =>
+    fs.writeFile(path.join(rootDir, 'content/notes', name), raw);
+
+  const notes = (
+    format: 'md' | 'mdx' | 'json',
+    options: Partial<Parameters<typeof createLocalDataLayer>[0]> = {}
+  ) => {
+    const layer = createLocalDataLayer({
+      rootDir,
+      collections: [
+        {
+          name: 'note',
+          path: 'content/notes',
+          format,
+          fields: [
+            { name: 'title', type: 'string' },
+            { name: 'body', type: 'rich-text', isBody: true },
+          ],
+        },
+      ],
+      ...options,
+    });
+    layers.push(layer);
+    return layer;
+  };
+
+  const served = async (layer: LocalDataLayer) => {
+    const result = await layer.graphql(QUERY);
+    expect(result.errors).toBeUndefined();
+    const { edges } = result.data?.noteConnection as {
+      edges: { node: Node }[];
+    };
+    return Object.fromEntries(
+      edges.map(({ node }) => [
+        node._sys.relativePath,
+        {
+          title: node.title,
+          body: node.body?.children.map((child) => child.type) ?? [],
+        },
+      ])
+    );
+  };
+
+  it.each(['md', 'mdx'] as const)(
+    'serves the whole %s body on the first query, leaving the files alone',
+    async (format) => {
+      const files = {
+        heading: HEADING,
+        crlf: HEADING.replace(/\n/g, '\r\n'),
+        bom: `\uFEFF${HEADING}`,
+        unclosed: '---\nRest\n',
+        named: '---Intro\nRest\n',
+        bold: '---\n**Note:** x\n---\nRest\n',
+      };
+      for (const [name, raw] of Object.entries(files)) {
+        await write(`${name}.${format}`, raw);
+      }
+      const result = await served(notes(format));
+      for (const name of ['heading', 'crlf', 'bom']) {
+        expect(result[`${name}.${format}`].body).toEqual(WHOLE);
+      }
+      expect(result[`unclosed.${format}`].body).toEqual(['hr', 'p']);
+      expect(result[`named.${format}`].body).toEqual(['p']);
+      expect(result[`bold.${format}`].body).toEqual(['hr', 'h2', 'p']);
+      for (const [name, raw] of Object.entries(files)) {
+        const file = path.join(rootDir, `content/notes/${name}.${format}`);
+        expect(await fs.readFile(file, 'utf8')).toBe(raw);
+      }
+    }
+  );
+
+  it('serves a brace block whole in md, and as invalid markdown in mdx', async () => {
+    const raw = '---\n{/* note */}\n## Release notes\n---\nRest\n';
+    await write('a.md', raw);
+    expect((await served(notes('md')))['a.md'].body).toEqual([
+      'hr',
+      'p',
+      'h2',
+      'hr',
+      'p',
+    ]);
+    await write('b.mdx', raw);
+    await write('c.mdx', HEADING);
+    const result = await served(notes('mdx'));
+    expect(result['b.mdx'].body).toEqual(['invalid_markdown']);
+    expect(result['c.mdx'].body).toEqual(WHOLE);
+  });
+
+  it('serves the whole body after a rename and after a save', async () => {
+    await write('a.md', HEADING);
+    const layer = notes('md');
+    await served(layer);
+    await layer.rename('note', 'content/notes/a.md', 'content/notes/b.md');
+    expect((await served(layer))['b.md'].body).toEqual(WHOLE);
+    await layer.update('note', 'content/notes/b.md', {
+      body: `${HEADING}\nMore\n`,
+    });
+    expect((await served(layer))['b.md'].body).toEqual([...WHOLE, 'p']);
+    expect(warn).not.toHaveBeenCalledWith(
+      expect.stringContaining('Reindex failed'),
+      expect.anything()
+    );
+  });
+
+  it('gives a custom md adapter, and its index, the file as it is', async () => {
+    await write('a.md', HEADING);
+    const custom = formatAdapterFor('md');
+    const parse = vi.fn(custom.parse);
+    const overrides = { md: { ...custom, parse } };
+    expect(
+      (await served(notes('md', { formatAdapters: overrides })))['a.md'].body
+    ).toEqual(['p']);
+
+    const templated = notes('md', {
+      formatAdapters: overrides,
+      collections: [
+        {
+          name: 'note',
+          path: 'content/notes',
+          format: 'md',
+          templates: [{ name: 'a', fields: [{ name: 'x', type: 'string' }] }],
+        },
+      ],
+    });
+    await templated.graphql('{ noteConnection { totalCount } }');
+    expect(parse).toHaveBeenCalledWith(HEADING);
+  });
+
+  it('serves field, empty-block, plain and json files as before', async () => {
+    await write('fields.md', '---\ntitle: T\n---\n\nRest\n');
+    await write('empty.md', '---\n---\n## H\n');
+    await write('plain.md', 'Rest\n');
+    expect(await served(notes('md'))).toEqual({
+      'empty.md': { title: null, body: ['h2'] },
+      'fields.md': { title: 'T', body: ['p'] },
+      'plain.md': { title: null, body: ['p'] },
+    });
+    await write('data.json', '{ "title": "J" }\n');
+    expect((await served(notes('json')))['data.json'].title).toBe('J');
+  });
+
+  it.each([
+    ['---js\n{}\n---\nRest\n'],
+    ['---\ntitle: "x\n---\nRest\n'],
+    ['---\n{title: Draft\n---\nRest\n'],
+    ['---\ntitle: "x\n>>>>>>> y\n---\nRest\n'],
+  ])('fails the index on the refused file %j, naming it', async (raw) => {
+    await write('bad.md', raw);
+    await expect(notes('md').graphql(QUERY)).rejects.toThrow(
+      /Unable to seed content\/notes\/bad\.md/
+    );
+  });
+
+  it('keeps serving the others when a renamed file is refused', async () => {
+    await write('good.md', HEADING);
+    const layer = notes('md');
+    await served(layer);
+    await write('bad.md', '---\n{title: Draft\n---\nRest\n');
+    await layer.rename(
+      'note',
+      'content/notes/bad.md',
+      'content/notes/worse.md'
+    );
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('Reindex failed'),
+      expect.anything()
+    );
+    expect((await served(layer))['good.md'].body).toEqual(WHOLE);
+  });
+
+  it('indexes a parsable conflict block and a toml block as before', async () => {
+    await write(
+      'conflict.md',
+      '---\n<<<<<<< HEAD\nfoo\n>>>>>>> x\n---\nRest\n'
+    );
+    await write('toml.md', '---toml\ntitle = "T"\n---\nRest\n');
+    expect(await served(notes('md'))).toEqual({
+      'conflict.md': { title: null, body: ['p'] },
+      'toml.md': { title: 'T', body: ['p'] },
+    });
+  });
+
+  it('skips refused and untemplated files in a templated collection', async () => {
+    await write('good.md', '---\n_template: a\nx: ok\n---\n');
+    await write('bad.md', '---\n{title: Draft\n---\n');
+    await write('body.md', HEADING);
+    const layer = notes('md', {
+      collections: [
+        {
+          name: 'note',
+          path: 'content/notes',
+          format: 'md',
+          templates: [{ name: 'a', fields: [{ name: 'x', type: 'string' }] }],
+        },
+      ],
+    });
+    const result = await layer.graphql(
+      '{ noteConnection { edges { node { ... on NoteA { x } } } } }'
+    );
+    expect(result.data?.noteConnection).toMatchObject({
+      edges: [{ node: { x: 'ok' } }],
+    });
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringMatching(/bad\.md.*does not parse/),
+      expect.anything()
+    );
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringMatching(/body\.md.*_template/)
+    );
   });
 });

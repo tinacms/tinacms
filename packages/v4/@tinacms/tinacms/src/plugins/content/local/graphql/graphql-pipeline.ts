@@ -28,6 +28,7 @@ import {
   type FormatAdapter,
   formatAdapterFor,
 } from '../adapters/format-adapters';
+import { markdownForIndex } from '../adapters/markdown.adapter';
 
 export type { GraphQLResult } from '@tinacms/graphql';
 export type GraphQLVariables = Record<string, unknown>;
@@ -231,9 +232,20 @@ const hasKnownTemplate = async (
 class SeedingFilesystemBridge extends FilesystemBridge {
   constructor(
     rootDir: string,
-    private readonly indexed: IndexedCollection[]
+    private readonly indexed: IndexedCollection[],
+    private readonly overrides: GraphQLPipelineOptions['formatAdapters']
   ) {
     super(rootDir);
+  }
+
+  /** v3 reads each content file through here before it parses it. */
+  override async get(filepath: string): Promise<string> {
+    const raw = await super.get(filepath);
+    const format = path.posix.extname(filepath).slice(1).toLowerCase();
+    // A custom adapter may not split a file the way the built-in one does.
+    const usesBuiltIn =
+      (format === 'md' || format === 'mdx') && !this.overrides?.[format];
+    return usesBuiltIn ? markdownForIndex(raw) : raw;
   }
 
   override async glob(pattern: string, extension: string): Promise<string[]> {
@@ -265,7 +277,11 @@ export const createGraphQLPipeline = async (
     options.collections,
     options.formatAdapters
   );
-  const bridge = new SeedingFilesystemBridge(options.rootDir, indexed);
+  const bridge = new SeedingFilesystemBridge(
+    options.rootDir,
+    indexed,
+    options.formatAdapters
+  );
   const level =
     options.level ??
     new SqliteLevel<string, IndexedDocument>({

@@ -477,6 +477,79 @@ describe.each(['md', 'mdx'] as const)(
       expect(() => write({ body: 'New.\n' }, raw)).toThrow();
     });
 
+    it.each([
+      '{title: Draft',
+      '{title: Draft,',
+      '{title: Draft\nauthor: Bob',
+      '{\n  title: Draft',
+      '{"title": "x"',
+      '{"title" : "x"',
+      '{title:Draft',
+      '{title: "Draft}',
+      '{title: Draft, tags: [a, b}',
+      '{a: {b: 1}, c: 2',
+      '{title: Draft}\nauthor: Bob',
+      '# a comment\n{title: Draft',
+    ])('refuses the broken flow mapping %j', (block) => {
+      for (const close of ['\n---\nRest\n', '\nRest\n']) {
+        const raw = `---\n${block}${close}`;
+        expect(() => read(raw)).toThrow();
+        expect(() => write({ body: 'New.\n' }, raw)).toThrow();
+        expect(() => write({ title: 'New' }, raw)).toThrow();
+      }
+    });
+
+    it.each([
+      ['{title: Draft}', { title: 'Draft' }],
+      ['{title: null}', { title: null }],
+      ['{"title" : "x"}', { title: 'x' }],
+      ['{title: "a \\"} b"}', { title: 'a "} b' }],
+      ['{\n  "a": {\n    "b": 1\n  }\n}', { a: { b: 1 } }],
+      ['{}', {}],
+    ])('reads the flow mapping %j as fields', (block, fields) => {
+      expect(read(`---\n${block}\n---\nRest\n`)).toEqual({
+        ...fields,
+        body: 'Rest\n',
+      });
+    });
+
+    it.each([
+      '{/* note */}',
+      '{/* note: x */}',
+      '{/* note */}\n## Release notes',
+      '{\n  // label: x\n  foo()\n}',
+      '{props.title}',
+      '{props.title} is here',
+      '{user.name}: hi there',
+      '{cond ? a : b} text',
+      '{{title}} text',
+      '{...props} text',
+      '{items.map((item) => (\n  <li>{item}</li>\n))}',
+      '{name: value} is the syntax',
+    ])('reads the brace prose %j as body and keeps it', (block) => {
+      const raw = `---\n${block}\n---\nRest\n`;
+      expect(read(raw)).toEqual({ body: raw });
+      const body = `${raw}Edited.\n`;
+      expect(read(write({ body }, raw))).toEqual({ body });
+    });
+
+    it('says how to keep marker lines that are meant as text', () => {
+      const raw = '---\n>>>>>>> a quote\n';
+      expect(() => read(raw)).toThrow(
+        /merge conflict markers \(.*add an empty --- block above them\)$/
+      );
+      expect(read(`---\n---\n${raw}`)).toEqual({ body: raw });
+    });
+
+    it('ignores every leading BOM, on a body and on a file', () => {
+      const body = '\uFEFF\uFEFF---js\nRest\n';
+      const saved = write({ body });
+      expect(read(saved)).toEqual({ body });
+      expect(read('\uFEFF\uFEFF---\nIntro\n---\nRest\n')).toEqual({
+        body: '---\nIntro\n---\nRest\n',
+      });
+    });
+
     it('reads a block of prose with a colon as a field, and keeps it', () => {
       const raw = '---\nNote: x\n---\n';
       expect(read(raw)).toEqual({ Note: 'x', body: '' });

@@ -99,6 +99,11 @@ const DATA_NAMES = new Set(['json', 'cson', 'toml']);
 const CONFLICT_MARKER = /^(<<<<<<<|>>>>>>>)(\s|$)/m;
 const FIELD_LINE =
   /^\s*("[^"]*"|'[^']*'|[\p{L}\p{N}_][\p{L}\p{N}_. -]*):(?!\/\/)/u;
+const BRACE_FIELD =
+  /^\s*\{\s*("[^"]*"|'[^']*'|[\p{L}\p{N}_][\p{L}\p{N}_. -]*)[ \t]*:(?!\/\/)/u;
+const TEXT_AFTER_BRACE =
+  /^\s*\{(?:"(?:\\.|[^"\\\n])*"|'[^'\n]*'|[^{}"'\n])*\}[ \t]*[^\s#}]/;
+const LEADING_BOMS = /^\uFEFF+/;
 
 const openerName = (text: string): string =>
   text.split('\n', 1)[0].slice(3).trim().toLowerCase();
@@ -108,10 +113,31 @@ const refuseCodeOpener = (text: string): void => {
   if (Object.hasOwn(CODE_LANGUAGES, name)) rejectCode(CODE_LANGUAGES[name]);
 };
 
-// gray-matter throws on a broken block that looks like fields.
-const looksLikeFields = (block: string): boolean => {
-  const first = block.split('\n').find((line) => !/^\s*(#|$)/.test(line));
-  return first !== undefined && FIELD_LINE.test(first);
+const withoutBlanksAndComments = (block: string): string =>
+  block
+    .split('\n')
+    .filter((line) => !/^\s*(#|$)/.test(line))
+    .join('\n');
+
+/**
+ * Whether a block that is not empty holds fields, or was meant to. A block that
+ * is not YAML but looks like fields counts, so that gray-matter throws on it.
+ */
+const isFieldBlock = (block: string): boolean => {
+  let data: unknown;
+  let parses = true;
+  try {
+    data = yaml.safeLoad(block, { schema: FRONTMATTER_SCHEMA });
+  } catch {
+    parses = false;
+  }
+  if (isPlainObject(data) && Object.keys(data).length === 0) return true;
+  const text = withoutBlanksAndComments(block);
+  // YAML reads prose such as `{props.title}` as a mapping.
+  if (text.trimStart().startsWith('{')) {
+    return BRACE_FIELD.test(text) && !TEXT_AFTER_BRACE.test(text);
+  }
+  return parses ? isPlainObject(data) : FIELD_LINE.test(text);
 };
 
 /** Whether a leading `---` starts the body rather than a frontmatter block. */
@@ -128,7 +154,7 @@ const isAllBody = (text: string): boolean => {
   const block = close === -1 ? rest : rest.slice(0, close);
   if (CONFLICT_MARKER.test(block)) {
     throw new Error(
-      'The frontmatter has merge conflict markers. Resolve the conflict, then save again.'
+      'The frontmatter has merge conflict markers (if they are meant as text, add an empty --- block above them)'
     );
   }
   if (block.trim() === '') {
@@ -136,25 +162,34 @@ const isAllBody = (text: string): boolean => {
       close === -1 || !/^---\s*$/.test(rest.slice(close + 1).split('\n', 1)[0])
     );
   }
-  try {
-    return !isPlainObject(yaml.safeLoad(block, { schema: FRONTMATTER_SCHEMA }));
-  } catch {
-    return !looksLikeFields(block);
-  }
+  return !isFieldBlock(block);
 };
 
 const readMarkdown = (
   raw: string
 ): { data: Record<string, unknown>; content: string } => {
-  const text = toLineFeeds(raw).replace(/^\uFEFF/, '');
+  const text = toLineFeeds(raw).replace(LEADING_BOMS, '');
   return isAllBody(text)
     ? { data: {}, content: text }
     : matter(text, MATTER_OPTIONS);
 };
 
+/**
+ * The file text to hand the v3 indexer, which drops a leading block this
+ * adapter reads as body. A file the adapter refuses is passed on as it is.
+ */
+export const markdownForIndex = (raw: string): string => {
+  const text = raw.replace(LEADING_BOMS, '');
+  try {
+    return isAllBody(toLineFeeds(text)) ? `---\n---\n${text}` : raw;
+  } catch {
+    return raw;
+  }
+};
+
 // With an empty block first, the next read takes a `---` body as body.
 const guardBody = (content: string): string =>
-  OPENS_BLOCK.test(content.replace(/^\uFEFF/, ''))
+  OPENS_BLOCK.test(content.replace(LEADING_BOMS, ''))
     ? `---\n---\n${content}`
     : content;
 

@@ -154,6 +154,8 @@ A body can start with `---`, the same line that opens frontmatter. If the file
 has no frontmatter fields, the adapter writes an empty block (`---` and `---`)
 before such a body. At read, a leading block is frontmatter if it is empty or
 holds fields. A block that holds prose, a list or a heading is part of the body.
+A block that opens with `{` but is not a flow mapping, such as an MDX
+expression (`{props.title}`), is also part of the body.
 
 The adapter refuses some files, and does not read them as body:
 
@@ -161,6 +163,7 @@ The adapter refuses some files, and does not read them as body:
   (`<<<<<<<` or `>>>>>>>`). A block with no closing `---` runs to the end of the
   file, thus a marker line anywhere in such a file makes the adapter refuse it.
 - Broken YAML that looks like fields.
+- A broken YAML flow mapping, such as `{title: Draft`.
 - A `toml` or `cson` block that has content. An empty block, or a block with only
   comments, reads.
 - A block with the name `js`, `javascript`, `coffee` or `coffeescript`.
@@ -168,6 +171,8 @@ The adapter refuses some files, and does not read them as body:
 The form edits the body as the MDX AST. The local GraphQL pipeline
 (`graphql-pipeline.ts`) gives the same body to the website in the v3 MDX AST
 format. Thus one file has one shape and two consumers.
+The pipeline uses the same rule to find the body of a `md` or `mdx` file, unless
+`formatAdapters` replaces the adapter for that format.
 
 ## Render the value
 
