@@ -506,6 +506,7 @@ describe.each(['md', 'mdx'] as const)(
       ['{title: "a \\"} b"}', { title: 'a "} b' }],
       ['{\n  "a": {\n    "b": 1\n  }\n}', { a: { b: 1 } }],
       ['{}', {}],
+      ['{"a \\"b\\"": 1}', { 'a "b"': 1 }],
     ])('reads the flow mapping %j as fields', (block, fields) => {
       expect(read(`---\n${block}\n---\nRest\n`)).toEqual({
         ...fields,
@@ -536,7 +537,7 @@ describe.each(['md', 'mdx'] as const)(
     it('says how to keep marker lines that are meant as text', () => {
       const raw = '---\n>>>>>>> a quote\n';
       expect(() => read(raw)).toThrow(
-        /merge conflict markers \(.*add an empty --- block above them\)$/
+        /merge conflict markers \(.*add an empty --- block at the top of the file\)$/
       );
       expect(read(`---\n---\n${raw}`)).toEqual({ body: raw });
     });

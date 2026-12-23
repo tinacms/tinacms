@@ -600,7 +600,9 @@ describe('a body that starts with --- through the v3 pipeline', () => {
     await write('fields.md', '---\ntitle: T\n---\n\nRest\n');
     await write('empty.md', '---\n---\n## H\n');
     await write('plain.md', 'Rest\n');
+    await write('boms.md', '\uFEFF\uFEFF---\ntitle: B\n---\nRest\n');
     expect(await served(notes('md'))).toEqual({
+      'boms.md': { title: 'B', body: ['p'] },
       'empty.md': { title: null, body: ['h2'] },
       'fields.md': { title: 'T', body: ['p'] },
       'plain.md': { title: null, body: ['p'] },

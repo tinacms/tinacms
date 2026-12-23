@@ -100,7 +100,7 @@ const CONFLICT_MARKER = /^(<<<<<<<|>>>>>>>)(\s|$)/m;
 const FIELD_LINE =
   /^\s*("[^"]*"|'[^']*'|[\p{L}\p{N}_][\p{L}\p{N}_. -]*):(?!\/\/)/u;
 const BRACE_FIELD =
-  /^\s*\{\s*("[^"]*"|'[^']*'|[\p{L}\p{N}_][\p{L}\p{N}_. -]*)[ \t]*:(?!\/\/)/u;
+  /^\s*\{\s*("(?:\\.|[^"\\\n])*"|'[^']*'|[\p{L}\p{N}_][\p{L}\p{N}_. -]*)[ \t]*:(?!\/\/)/u;
 const TEXT_AFTER_BRACE =
   /^\s*\{(?:"(?:\\.|[^"\\\n])*"|'[^'\n]*'|[^{}"'\n])*\}[ \t]*[^\s#}]/;
 const LEADING_BOMS = /^\uFEFF+/;
@@ -154,7 +154,7 @@ const isAllBody = (text: string): boolean => {
   const block = close === -1 ? rest : rest.slice(0, close);
   if (CONFLICT_MARKER.test(block)) {
     throw new Error(
-      'The frontmatter has merge conflict markers (if they are meant as text, add an empty --- block above them)'
+      'The frontmatter has merge conflict markers (if they are meant as text, add an empty --- block at the top of the file)'
     );
   }
   if (block.trim() === '') {
@@ -181,7 +181,10 @@ const readMarkdown = (
 export const markdownForIndex = (raw: string): string => {
   const text = raw.replace(LEADING_BOMS, '');
   try {
-    return isAllBody(toLineFeeds(text)) ? `---\n---\n${text}` : raw;
+    // v3 skips one BOM only, and would read a block behind a second as body.
+    return isAllBody(toLineFeeds(text))
+      ? `---\n---\n${text}`
+      : raw.replace(LEADING_BOMS, '\uFEFF');
   } catch {
     return raw;
   }
