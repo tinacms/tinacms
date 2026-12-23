@@ -2,12 +2,46 @@ import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { required, t } from '../../../../plugins/fields';
+import { loadTinaLock } from '@tinacms/graphql';
+import { compileSchema } from '../../../../codegen/compile-schema';
+import { asResolvedConfig } from '../../../../config';
+import { corePlugins, required, t } from '../../../../plugins/fields';
 import { dispatchContentRequest } from '../server/content-request';
 import {
   createLocalDataLayer,
   type LocalDataLayer,
 } from '../server/local-data-layer';
+
+it('loads the current compiler output with the installed field contracts', async () => {
+  const lock = compileSchema(
+    asResolvedConfig({
+      plugins: corePlugins,
+      schema: {
+        collections: [
+          {
+            name: 'page',
+            path: 'content/pages',
+            format: 'mdx',
+            fields: [
+              t.string({ name: 'title' }),
+              t.boolean({ name: 'featured' }),
+              t.datetime({ name: 'date' }),
+              t.number({ name: 'score' }),
+              t.image({ name: 'hero' }),
+              t.select({ name: 'status', options: [{ value: 'draft' }] }),
+              t.array({ name: 'tags', of: t.string({ name: 'tag' }) }),
+              t.object({ name: 'meta', fields: [t.string({ name: 'label' })] }),
+              t.reference({ name: 'related', collections: ['page'] }),
+              t.richText({ name: 'body', isBody: true }),
+            ],
+          },
+        ],
+      },
+    })
+  );
+  const loaded = await loadTinaLock(JSON.parse(JSON.stringify(lock)));
+  expect(loaded.schema).toMatchObject({ collections: [{ name: 'page' }] });
+});
 
 const HELLO_RAW = `---
 title: Hello World

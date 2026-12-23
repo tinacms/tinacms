@@ -14,7 +14,10 @@ const collection = template.extend({
   path: z.string().regex(/\S/),
   format: z.union([format, z.array(format).min(1)]),
 });
-const header = named.extend({ type: identifier });
+const header = named.extend({
+  type: identifier,
+  storageType: z.unknown().optional(),
+});
 const supported = new Set([
   'object',
   'array',
@@ -27,8 +30,11 @@ const supported = new Set([
   'datetime',
   'image',
 ]);
-const field = header.extend({
+const scalar = named.extend({
   validators: z.array(z.object({ name: identifier })).optional(),
+});
+const field = header.extend({
+  validators: scalar.shape.validators,
   isBody: z.boolean().optional(),
   of: z.unknown(),
   fields: fields.optional(),
@@ -85,7 +91,23 @@ export async function buildV4GraphQL(
     nested: boolean
   ): TinaField | undefined => {
     const meta = header.parse(input, { path: [parent] });
-    if (!supported.has(meta.type)) {
+    const custom = !supported.has(meta.type);
+    if (custom && meta.storageType === 'number') {
+      if (primitives && primitives[meta.type] !== 1) {
+        throw new Error(
+          `Missing or unsupported contract for ${meta.type} at ${parent}.${meta.name}`
+        );
+      }
+      const numeric = scalar.parse(input);
+      return {
+        name: numeric.name,
+        label: numeric.label,
+        type: 'number',
+        required:
+          numeric.validators?.some((v) => v.name === 'required') ?? false,
+      };
+    }
+    if (custom) {
       const path = `${parent}.${meta.name}`;
       if (!primitives && nested) {
         console.warn(
@@ -141,13 +163,23 @@ export async function buildV4GraphQL(
           if (item.type === 'object' || item.list) {
             throw new Error(`Unsupported array item at ${location}`);
           }
+          if (item.type === 'rich-text') {
+            return {
+              ...base,
+              type: 'rich-text',
+              list: true,
+              itemRequired: item.required,
+              parser: item.parser,
+              templates: item.templates,
+              isBody: item.isBody,
+            };
+          }
           // The engine accepts list fields even where the legacy UI's
           // discriminated union only describes the scalar input control.
           return {
             ...item,
             ...base,
             list: true,
-            ...(item.type === 'rich-text' && { itemRequired: item.required }),
           } as TinaField;
         }
         const list = f.type === 'array';

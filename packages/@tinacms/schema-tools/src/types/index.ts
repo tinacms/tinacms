@@ -534,10 +534,13 @@ type RichTextAst = { type: 'root'; children: Record<string, unknown>[] };
 export type RichTextField<WithNamespace extends boolean = false> = (
   | FieldGeneric<RichTextAst, undefined>
   | FieldGeneric<RichTextAst, false>
+  | FieldGeneric<RichTextAst, true>
 ) &
   BaseField &
   SearchableTextField & {
     type: 'rich-text';
+    /** Whether each entry of a rich-text list is required independently of the list. */
+    itemRequired?: boolean;
     /**
      * When using Markdown or MDX formats, this field's value
      * will be saved to the markdown body, while all other values

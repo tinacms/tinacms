@@ -159,10 +159,15 @@ export const resolveFieldData = async (
         return tree;
       };
       if (field.list) {
-        if (value == null) return;
+        if (value == null) {
+          if (field.required && field.itemRequired !== undefined)
+            accumulator[field.name] = [];
+          return;
+        }
+        const emptyItem = () => (field.itemRequired ? parse('') : null);
         assertShape<unknown[]>(value, (yup) => yup.array());
         accumulator[field.name] = value.map((item) => {
-          if (item == null) return null;
+          if (item == null) return emptyItem();
           // The Slate JSON parser consumes the stored tree directly.
           if (
             field.parser?.type === 'slatejson' &&
@@ -172,7 +177,7 @@ export const resolveFieldData = async (
           ) {
             return parse(item);
           }
-          return typeof item === 'string' ? parse(item) : null;
+          return typeof item === 'string' ? parse(item) : emptyItem();
         });
       } else {
         accumulator[field.name] = parse(value);
@@ -1794,12 +1799,13 @@ export class Resolver {
       if (
         field.type !== 'rich-text' ||
         !field.list ||
-        !('itemRequired' in field)
+        field.itemRequired === undefined
       )
         continue;
       const value = fieldParams[field.name];
-      if (value === undefined && existingData?.[field.name] !== undefined) {
-        accum[field.name] = existingData[field.name];
+      if (value === undefined && existingData) {
+        if (existingData[field.name] !== undefined)
+          accum[field.name] = existingData[field.name];
         continue;
       }
       if (field.required && value == null)
