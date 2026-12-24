@@ -94,6 +94,7 @@ let saveToNewBranch:
   | ReturnType<typeof vi.fn<NonNullable<BranchSlice['saveToNewBranch']>>>
   | undefined;
 let created: Record<string, DocumentEntry[]>;
+let getVersion: string | undefined;
 let switchCalls: string[];
 let beforeSaveCalls: number;
 let afterSaveCalls: number;
@@ -153,7 +154,9 @@ const contentPlugin = () =>
               holdNextGet = undefined;
               await held;
               if (failGet) throw getError ?? new Error('disk unreadable');
-              return entries().find((entry) => entry.path === path) ?? null;
+              const found = entries().find((entry) => entry.path === path);
+              if (!found) return null;
+              return getVersion ? { ...found, version: getVersion } : found;
             },
             update: async (
               _collection: string,
@@ -412,6 +415,7 @@ beforeEach(() => {
   heldDefault = undefined;
   duplicateLabels = false;
   saveToNewBranch = undefined;
+  getVersion = undefined;
   pullRequestUrls = {};
   createBranch = undefined;
   created = {};
@@ -3714,6 +3718,62 @@ describe('Save to new branch', () => {
     });
   });
 
+  describe('with a versioned provider', () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    it('sends the version with the first request', async () => {
+      getVersion = 'v1';
+      const action = withAction();
+      const { user, dialog } = await openProtectedDialog();
+      await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(action).toHaveBeenCalledOnce());
+      expect(action.mock.calls[0]?.[0].baseRef).toBe('v1');
+    });
+
+    it('stays on the branch and offers Resume when the first request is refused', async () => {
+      getVersion = 'v1';
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const action = withAction();
+      action.mockRejectedValueOnce(new ContentError('conflict'));
+      const { user, dialog } = await openProtectedDialog();
+      await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+      expect(
+        await screen.findByRole('button', { name: 'Resume' })
+      ).toBeVisible();
+      expect(screen.getByText('Couldn’t save your changes')).toBeVisible();
+      expect(switchCalls).toEqual([]);
+      expect(screen.getByRole('textbox', { name: /^Title\b/ })).toHaveValue(
+        'Hello'
+      );
+    });
+
+    it('sends no version from a deleted branch, on the first try and on Retry', async () => {
+      getVersion = 'v1';
+      useUnprotectedBranch();
+      updateError = new ContentError('branch-not-found');
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const action = withAction();
+      action.mockRejectedValueOnce(new ContentError('network'));
+      const { user, input } = await openHello();
+      await user.type(input, '!');
+      await pressSave(user);
+      const dialog = await screen.findByRole('dialog', {
+        name: 'feature/news was deleted',
+      });
+      listOmits = 'feature/news';
+      await user.click(
+        within(dialog).getByRole('button', { name: 'Save to new branch' })
+      );
+      await user.click(
+        await within(await findCard()).findByRole('button', { name: /Retry/ })
+      );
+      await waitFor(() => expect(action).toHaveBeenCalledTimes(2));
+      for (const [request] of action.mock.calls) {
+        expect(request).not.toHaveProperty('baseRef');
+      }
+    });
+  });
+
   describe('when the branch was deleted', () => {
     const failOnce = async () => {
       useUnprotectedBranch();
@@ -6412,7 +6472,7 @@ describe('saving state transitions', () => {
       );
       expect(
         await screen.findByText(
-          'Someone else saved first. Resume puts your changes on top of theirs.'
+          'Someone else saved this document first. Your edits are safe. Select Resume to apply them to the latest version.'
         )
       ).toBeVisible();
       expect(
@@ -6510,7 +6570,7 @@ describe('saving state transitions', () => {
       await act(async () => endRead());
       expect(
         await screen.findByText(
-          'Someone else saved first. Resume puts your changes on top of theirs.'
+          'Someone else saved this document first. Your edits are safe. Select Resume to apply them to the latest version.'
         )
       ).toBeVisible();
       errors.mockRestore();

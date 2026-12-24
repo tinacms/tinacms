@@ -19,10 +19,14 @@ import type { GlobalNavSection } from '../core/slot/contract';
 export interface SavedDocument {
   document: TinaDocument;
   hookWarnings?: string[];
+  /** The version the write made. A save that returns none ends the form's version check. */
+  version?: string;
 }
 
+/** `baseRef` is the version the form's values came from, when the form has one. */
 export type SaveHandler = (
-  document: TinaDocument
+  document: TinaDocument,
+  baseRef?: string
 ) => void | SavedDocument | Promise<void | SavedDocument>;
 
 export interface TinaRuntime {
@@ -59,19 +63,47 @@ export interface FormScope extends FormHookScope {
 }
 
 /**
- * Why a draft waits: kept since the last visit, the file changed since, a
- * leftover of an earlier Resume, or someone else saved the document first.
+ * Why a draft waits:
+ * - `kept`: it stays from the last visit.
+ * - `changed`: the file changes after the edits.
+ * - `leftover`: an earlier Resume leaves it.
+ * - `conflict`: someone else saves the document first.
+ * - `template`: the document's template can hold none of the waiting edits.
  */
-export type WaitingCause = 'kept' | 'changed' | 'leftover' | 'conflict';
+export type WaitingCause =
+  | 'kept'
+  | 'changed'
+  | 'leftover'
+  | 'conflict'
+  | 'template';
+
+/** Waiting edits that the document's template cannot hold. Resume leaves them. */
+export interface UnfitEdits {
+  /** The label of the template the document uses now. */
+  template: string;
+  /** Labels of the fields, from the template on which the editor typed each edit. */
+  fields: string[];
+  /**
+   * Field name to waiting value. One object per copy, oldest first, when two
+   * copies hold different values for a field.
+   */
+  values: Record<string, unknown> | Record<string, unknown>[];
+}
 
 export interface StaleDraftActions {
   cause: WaitingCause;
   /** Labels of the fields held in the newest leftover copy. */
   leftoverFields: string[];
-  /** The waiting copies the editor sees now. Discard removes the ones it was shown. */
+  unfit: UnfitEdits | null;
+  /** A copy still waits because the server refused a save. */
+  refused: boolean;
+  /** The copies the prompt acts on. Discard takes the ones that the prompt shows. */
   copies: readonly StoredDraft[];
   resume: () => void;
-  /** Removes the given copies. The caller confirms first. */
+  /**
+   * Removes the given copies. While the prompt offers Resume, edits that the
+   * template cannot hold stay waiting. The caller confirms first.
+   */
   discard: (copies: readonly StoredDraft[]) => void;
 }
 export const FormScopeContext = createContext<FormScope | null>(null);

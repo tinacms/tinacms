@@ -1,4 +1,5 @@
 import { Button } from '@tinacms/ui/components/button';
+import { toast } from '@tinacms/ui/components/toast';
 import {
   Popover,
   PopoverContent,
@@ -6,7 +7,17 @@ import {
 } from '@tinacms/ui/components/popover';
 import { cn } from '@tinacms/ui/lib/utils';
 import { Save } from 'lucide-react';
-import { type ReactNode, use, useId, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  type RefObject,
+  use,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { ContentError } from '../core/content/contract';
 import { resolveFormHooks } from '../core/form/hooks';
 import type { CollectionSchema } from '../core/schema/types';
@@ -33,6 +44,7 @@ import {
   isStaleTicket,
   summarizeSaves,
   takeScopeTicket,
+  unresolvedConflictIds,
   useAnyFormDirty,
   useAnySaveRunning,
   useFormStore,
@@ -43,7 +55,7 @@ import { formatAdminRoute } from './routing';
 import { firstInvalidField } from './first-invalid-field';
 import { revealForm } from './one-view';
 import { saveFailureWords } from './save-failure';
-import { dismissSaveFailedToast } from './document-form';
+import { dismissSaveFailedToast, leaveToaster } from './document-form';
 import { statusWords } from './status-words';
 
 const FOCUS_CLICK_MS = 400;
@@ -56,6 +68,34 @@ const STOPPING_CODES: readonly string[] = [
   'forbidden',
   'network',
 ];
+
+// A new id each time: Sonner drops a new toast that reuses the id of one it is still removing.
+let conflictToasts = 0;
+let conflictToastId: string | undefined;
+
+// `toast.dismiss` with no id closes every toast.
+const dismissConflictToast = () => {
+  if (conflictToastId) toast.dismiss(conflictToastId);
+};
+
+const showConflictToast = (count: number, viewResults: () => void) => {
+  conflictToasts += 1;
+  conflictToastId = `save-all-conflict:${conflictToasts}`;
+  toast({
+    id: conflictToastId,
+    tone: 'error',
+    title: `Save All: ${count} ${count === 1 ? 'document' : 'documents'} not saved`,
+    text: 'Someone else saved first. Your edits are kept.',
+    action: {
+      label: 'View results',
+      onClick: () => {
+        // Sonner puts focus back when it leaves the toasts, so it leaves first.
+        leaveToaster();
+        viewResults();
+      },
+    },
+  });
+};
 
 const documentName = (formId: FormId) => formId.split('/').at(-1) ?? formId;
 
@@ -88,10 +128,14 @@ const failureOf = (
   }
   if (cause instanceof ContentError) {
     const stop = STOPPING_CODES.includes(cause.code);
+    const { title, text } = saveFailureWords(cause);
     const words =
-      cause.code === 'not-found' || cause.code === 'invalid-template'
+      cause.code === 'invalid-template'
         ? cause.message
-        : saveFailureWords(cause).title;
+        : cause.code === 'not-found'
+          ? // The toast's title without "Couldn't save.": the row says "Failed".
+            `This document no longer exists. ${text}`
+          : title;
     return { result: { status: 'failed', words }, stop };
   }
   return {
@@ -100,7 +144,7 @@ const failureOf = (
   };
 };
 
-function useSaveAllRun(): () => Promise<string> {
+function useSaveAllRun(viewResults: () => void): () => Promise<string> {
   const runtime = use(TinaRuntimeContext);
   const { save } = useSaveDocument();
   const takeSavedVersion = useTakeSavedVersion();
@@ -132,6 +176,7 @@ function useSaveAllRun(): () => Promise<string> {
       .filter(([, form]) => formStatus(form) === 'dirty')
       .map(([formId]) => formId);
     const ticket = takeScopeTicket();
+    dismissConflictToast();
     startStore.startSaveAll(snapshot.length);
     const record = (formId: FormId, result: SaveAllResult) => {
       if (!isStaleTicket(ticket)) {
@@ -171,12 +216,13 @@ function useSaveAllRun(): () => Promise<string> {
             },
             () => readFormBindings(formId),
             {
-              write: (value) =>
+              write: (value, baseRef) =>
                 save({
                   collection: collection.name,
                   path: formId,
                   value,
                   isNew,
+                  baseRef,
                 }),
               onStage: (next) => {
                 stage = next;
@@ -196,6 +242,7 @@ function useSaveAllRun(): () => Promise<string> {
             record(formId, {
               status: 'not-saved',
               words: saveFailureWords(cause).title,
+              conflict: true,
             });
             continue;
           }
@@ -206,8 +253,12 @@ function useSaveAllRun(): () => Promise<string> {
         }
         record(formId, outcome.result);
         if (!outcome.stop) continue;
+        const unresolved = unresolvedConflictIds(context());
         for (const rest of snapshot.slice(index + 1)) {
-          if (formStatus(context().forms[rest]) === 'dirty') {
+          if (
+            formStatus(context().forms[rest]) === 'dirty' &&
+            !unresolved.includes(rest)
+          ) {
             record(rest, { status: 'not-saved', words: RUN_STOPPED });
           }
         }
@@ -216,6 +267,10 @@ function useSaveAllRun(): () => Promise<string> {
     } finally {
       // A run that a user change left ends without ending a newer user's run.
       if (!isStaleTicket(ticket)) useFormStore.getState().endSaveAll();
+    }
+    if (!isStaleTicket(ticket)) {
+      const count = unresolvedConflictIds(useFormStore.getState()).length;
+      if (count > 0) showConflictToast(count, viewResults);
     }
     return statusWords(summarizeSaves(useFormStore.getState()), branch?.mode);
   };
@@ -228,14 +283,84 @@ const STATUS_WORDS = {
   'not-saved': 'Not saved',
 } as const;
 
-function SaveResults() {
-  const [open, setOpen] = useState(false);
+function SaveResultRow({
+  formId,
+  result,
+  close,
+}: {
+  formId: FormId;
+  result: SaveAllResult;
+  close: () => void;
+}) {
+  const collection = useFormStore((state) => state.collections[formId]);
+  // The editor left this document's prompt unanswered, so only a reload brings it.
+  const promptGone = useFormStore(
+    (state) =>
+      state.promptDown[formId] === true &&
+      unresolvedConflictIds(state).includes(formId)
+  );
+  const words = promptGone
+    ? 'Your edits are kept. Reload, then open the document to get them back.'
+    : result.status === 'failed' || result.status === 'not-saved'
+      ? result.words
+      : result.status === 'saved-with-warning'
+        ? 'Saved, but an afterSave hook failed'
+        : undefined;
+  return (
+    <li className='flex flex-col gap-0.5'>
+      <span className='min-w-0 truncate font-medium' title={formId}>
+        {documentName(formId)}
+      </span>
+      <span>
+        <strong className='font-semibold'>{STATUS_WORDS[result.status]}</strong>
+        {words ? `: ${words}` : null}
+      </span>
+      {result.status !== 'saved' && collection ? (
+        <span className='flex items-center gap-3'>
+          <a
+            className='text-primary underline'
+            onClick={() => {
+              close();
+              revealForm();
+            }}
+            href={formatAdminRoute({
+              view: 'document',
+              collection,
+              path: formId,
+            })}
+            aria-label={`Open ${documentName(formId)}`}
+          >
+            Open
+          </a>
+        </span>
+      ) : null}
+    </li>
+  );
+}
+
+function SaveResults({
+  open,
+  setOpen,
+  trigger,
+  onGone,
+}: {
+  open: boolean;
+  setOpen: (open: boolean) => void;
+  trigger: RefObject<HTMLButtonElement | null>;
+  /** The last row goes while the list, or its button, has the editor's attention. */
+  onGone: () => void;
+}) {
   const { results } = useSaveAllState();
-  const collections = useFormStore((state) => state.collections);
   const entries = formEntries(results);
+  const leave = useEffectEvent(() => {
+    if (open || document.activeElement === trigger.current) onGone();
+  });
+  // A layout cleanup runs while the button is still in the page.
+  useLayoutEffect(() => () => leave(), []);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
+        ref={trigger}
         render={
           <Button
             variant='icon'
@@ -248,53 +373,30 @@ function SaveResults() {
       <PopoverContent
         aria-label='Save results'
         align='end'
+        // Opened from the toast, focus still returns here.
+        finalFocus={trigger}
         className='w-80 max-w-[calc(100vw-1rem)]'
       >
         <ul className='m-0 flex list-none flex-col gap-2 p-0'>
-          {entries.map(([formId, result]) => {
-            const words =
-              result.status === 'failed' || result.status === 'not-saved'
-                ? result.words
-                : result.status === 'saved-with-warning'
-                  ? 'Saved, but an afterSave hook failed'
-                  : undefined;
-            const collection = collections[formId];
-            return (
-              <li key={formId} className='flex flex-col gap-0.5'>
-                <span className='min-w-0 truncate font-medium' title={formId}>
-                  {documentName(formId)}
-                </span>
-                <span>
-                  <strong className='font-semibold'>
-                    {STATUS_WORDS[result.status]}
-                  </strong>
-                  {words ? `: ${words}` : null}
-                </span>
-                {result.status !== 'saved' && collection ? (
-                  <a
-                    className='text-primary underline'
-                    onClick={() => {
-                      setOpen(false);
-                      revealForm();
-                    }}
-                    href={formatAdminRoute({
-                      view: 'document',
-                      collection,
-                      path: formId,
-                    })}
-                    aria-label={`Open ${documentName(formId)}`}
-                  >
-                    Open
-                  </a>
-                ) : null}
-              </li>
-            );
-          })}
+          {entries.map(([formId, result]) => (
+            <SaveResultRow
+              key={formId}
+              formId={formId}
+              result={result}
+              close={() => setOpen(false)}
+            />
+          ))}
         </ul>
       </PopoverContent>
     </Popover>
   );
 }
+
+const focusAfterResults = (saveAll: HTMLElement | null) => {
+  const active = document.activeElement;
+  if (active && active !== document.body && active.isConnected) return;
+  saveAll?.focus();
+};
 
 /** Why Save All is off, when the editor can act on it. Disabled with no words means a save runs or nothing is dirty. */
 const useBlockedMessage = (): string | undefined => {
@@ -311,7 +413,16 @@ const useBlockedMessage = (): string | undefined => {
 };
 
 export function SaveAllControl() {
-  const run = useSaveAllRun();
+  const [resultsOpen, setResultsOpen] = useState(false);
+  const resultsButton = useRef<HTMLButtonElement | null>(null);
+  const saveAllButton = useRef<HTMLButtonElement | null>(null);
+  const run = useSaveAllRun(() => setResultsOpen(true));
+  const anyConflict = useFormStore(
+    (state) => unresolvedConflictIds(state).length > 0
+  );
+  useEffect(() => {
+    if (!anyConflict) dismissConflictToast();
+  }, [anyConflict]);
   const running = useAnySaveRunning();
   const dirty = useAnyFormDirty();
   const message = useBlockedMessage();
@@ -325,6 +436,7 @@ export function SaveAllControl() {
   const label = failed > 0 ? `Save all, ${failed} failed` : 'Save all';
   const button: ReactNode = (
     <Button
+      ref={saveAllButton}
       variant='primary'
       size='sm'
       icon={failed > 0 ? 'error' : Save}
@@ -394,7 +506,18 @@ export function SaveAllControl() {
       ) : (
         button
       )}
-      {Object.keys(results).length > 0 ? <SaveResults /> : null}
+      {Object.keys(results).length > 0 ? (
+        <SaveResults
+          open={resultsOpen}
+          setOpen={setResultsOpen}
+          trigger={resultsButton}
+          onGone={() => {
+            setResultsOpen(false);
+            // After the popover's own focus return.
+            setTimeout(() => focusAfterResults(saveAllButton.current));
+          }}
+        />
+      ) : null}
       <span
         role='status'
         aria-live='polite'

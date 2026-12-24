@@ -125,6 +125,7 @@ export type SaveWrite = (input: {
   collection: string;
   path: string;
   value: TinaDocument;
+  baseRef?: string;
 }) => Promise<SavedDocument | void>;
 
 export interface BranchSaveDeps {
@@ -370,7 +371,7 @@ async function sendToNewBranch(
     await saveDocument(target, () => readFormBindings(record.formId), {
       ticket,
       toNewBranch: true,
-      write: async (value) => {
+      write: async (value, baseRef) => {
         writeSaveMarker({
           name: record.name,
           collection: record.collection,
@@ -384,6 +385,11 @@ async function sendToNewBranch(
             collection: record.collection,
             path: record.path,
             value,
+            // With no `from`, the branch starts at the default one, where the
+            // server refuses the form's version on every retry.
+            ...(record.from === undefined || baseRef === undefined
+              ? {}
+              : { baseRef }),
           });
           clearSaveMarker();
           return entry;
@@ -541,8 +547,13 @@ async function saveOnNewBranch(
     await saveDocument(target, () => readFormBindings(record.formId), {
       ticket,
       toNewBranch: true,
-      write: (value) =>
-        write({ collection: record.collection, path: record.path, value }),
+      write: (value, baseRef) =>
+        write({
+          collection: record.collection,
+          path: record.path,
+          value,
+          baseRef,
+        }),
     });
     patch(run, { state: 'done', heldOn: branchNow(runtime) });
   } catch (cause) {

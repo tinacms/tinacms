@@ -309,7 +309,7 @@ describe('setAsideForConflict', () => {
       message: 'x',
       reason: 'conflict',
     });
-    const values = store.getState().resumeWaiting(postA);
+    const values = store.getState().resumeWaiting(postA, () => true);
     expect(values).toEqual({ title: 'Mine', body: 'Theirs' });
     expect(formStatus(store.getState().forms[postA])).toBe('dirty');
     expect(store.getState().saves[postA]).toBeUndefined();

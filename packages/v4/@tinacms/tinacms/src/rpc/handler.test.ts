@@ -831,6 +831,55 @@ describe('createRpcHandler content saves with server hooks', () => {
     consoleError.mockRestore();
   });
 
+  it.each(['', null, 7])(
+    'completes a save whose provider returns an invalid version (%j)',
+    async (version) => {
+      const consoleError = vi
+        .spyOn(console, 'error')
+        .mockImplementation(() => {});
+      audited.mockClear();
+      const { save, update } = saving([{ name: 'audit' }]);
+      update.mockImplementationOnce(async (input) => ({
+        path: input.path,
+        document: input.value,
+        version: version as string,
+      }));
+
+      const response = await save({ title: 'Hi' });
+      expect(response.status).toBe(200);
+      const { entry, hookWarnings } = await response.json();
+      expect(entry).not.toHaveProperty('version');
+      expect(hookWarnings).toEqual([]);
+      expect(audited).toHaveBeenCalledTimes(1);
+      expect(consoleError).toHaveBeenCalledWith(
+        expect.stringContaining('invalid document version'),
+        version
+      );
+      consoleError.mockRestore();
+    }
+  );
+
+  it('fails a save whose written entry is invalid beyond its version, with no afterSave', async () => {
+    const consoleError = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+    audited.mockClear();
+    const { save, update } = saving([{ name: 'audit' }]);
+    update.mockImplementationOnce(
+      async (input) =>
+        ({ document: input.value, version: '' }) as unknown as {
+          path: string;
+          document: Record<string, unknown>;
+        }
+    );
+
+    expect((await save({ title: 'Hi' })).status).not.toBe(200);
+    expect(audited).not.toHaveBeenCalled();
+    expect((await save({ title: 'Hi' })).status).toBe(200);
+    expect(audited).toHaveBeenCalledTimes(1);
+    consoleError.mockRestore();
+  });
+
   it('hands the hooks the session getSession verified, with one getSession per save', async () => {
     const { save, update, getSession } = saving([{ name: 'whoSaves' }]);
     await save({});

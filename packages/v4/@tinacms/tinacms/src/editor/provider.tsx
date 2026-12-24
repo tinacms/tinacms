@@ -16,7 +16,8 @@ import { authSliceOf } from '../core/auth/slice';
 import { currentBranchOf } from '../core/branch/contract';
 import { toFieldAddress } from '../core/field/address';
 import { createFieldRegistry } from '../core/field/registry';
-import { fieldEqualityFor } from '../core/form/compare';
+import { ABSENT_OBJECT_KEY } from '../core/form/absent';
+import { fieldEqualityFor, sameValue } from '../core/form/compare';
 import {
   createFormHookRegistry,
   resolveFormHooks,
@@ -30,7 +31,12 @@ import {
   type TinaStoreState,
 } from '../core/plugin';
 import { initializePlugins, validateCapabilityGraph } from '../core/resolve';
-import type { DocumentShape, TinaDocument } from '../core/schema/types';
+import { templateTitle } from '../core/schema/children';
+import type {
+  CollectionSchema,
+  DocumentShape,
+  TinaDocument,
+} from '../core/schema/types';
 import { createScreenRegistry } from '../core/screen/registry';
 import { createGlobalNav } from '../core/slot/global-nav';
 import { addressesWithValidators } from '../core/validation';
@@ -42,6 +48,7 @@ import type { DraftUserScope, StoredDraft } from '../form/drafts';
 import {
   type FieldErrors,
   type FormId,
+  formStatus,
   isEdited,
   offeredCopies,
   readFormStore,
@@ -50,9 +57,14 @@ import {
   toDocument,
   toFormId,
   toFormValues,
+  toStoredDraft,
+  toWaitingCopy,
   useFormStore,
   valuesEqual,
 } from '../form/form-store';
+import { isRecord } from '../utils/is-record';
+import { editsOf, holdsOnlyUnfit, unfitPartOf } from '../form/resume';
+import { type CopyFit, editFits, originTemplateOf } from '../form/template-fit';
 import { MediaPickerHost } from '../plugins/media-manager/media-picker-host';
 import { SELF_CONTAINED_VALIDATORS } from '../plugins/validators/core-validators.schema';
 import { DEFAULT_RPC_URL } from '../rpc/proxy';
@@ -65,6 +77,7 @@ import {
   type TinaRuntime,
   TinaRuntimeContext,
   type WaitingCause,
+  type UnfitEdits,
 } from './context';
 import {
   flattenFieldErrors,
@@ -248,19 +261,6 @@ const seedSignatureOf = (
     seedValues,
   ]);
 
-const readKeptSeed = (
-  formId: FormId,
-  ingested: TinaDocument,
-  equal: ReturnType<typeof fieldEqualityFor>
-) => {
-  const scope = readOpeningScope(formId, toFormValues(ingested));
-  if (!scope) return { seed: null, errors: {} };
-  return {
-    seed: toDocument(scope.values),
-    errors: nestFieldErrors(scope.errors),
-  };
-};
-
 const syncSeededForm = (
   seededSignature: { current: string | null },
   seededFormId: { current: FormId },
@@ -274,7 +274,8 @@ const syncSeededForm = (
   advanceSeedKey: (formId: FormId) => void,
   dropFieldTargets: () => void,
   collectionName: string,
-  rememberSaved: (values: TinaDocument) => void
+  rememberSaved: (values: TinaDocument) => void,
+  version: string | undefined
 ) => {
   const incoming = toFormValues(ingested);
   const before = useFormStore.getState().forms[formId];
@@ -288,11 +289,13 @@ const syncSeededForm = (
   // different keys.
   const holdsIncoming =
     savedHere &&
-    seedValues === ingested &&
     valuesEqual(incoming, before.values, equal) &&
     JSON.stringify(incoming) !== JSON.stringify(before.values);
+  // Unsaved edits are in the form already. A reset would only remount the fields.
+  const holdsEdits =
+    seededFormId.current === formId && formStatus(before) === 'dirty';
   seededFormId.current = formId;
-  useFormStore.getState().registerForm(formId, incoming, equal);
+  useFormStore.getState().registerForm(formId, incoming, equal, version);
   useFormStore.getState().registerCollection(formId, collectionName);
   const signature = seedSignatureOf(formId, userId, seedValues);
   if (seededSignature.current === null) {
@@ -300,6 +303,9 @@ const syncSeededForm = (
     return;
   }
   if (seededSignature.current !== signature) {
+    // A skipped reseed records nothing, so a later run cannot mistake the same
+    // document for a new one.
+    if (holdsEdits) return;
     seededSignature.current = signature;
     if (holdsIncoming) return;
     if (savedHere) rememberSaved(toDocument(before.values));
@@ -313,7 +319,10 @@ const discardFormEdits = (
   formId: FormId,
   resetForm: (values: TinaDocument) => void,
   advanceSeedKey: (formId: FormId) => void,
-  dropFieldTargets: () => void
+  dropFieldTargets: () => void,
+  ingested: TinaDocument,
+  equal: ReturnType<typeof fieldEqualityFor>,
+  version: string | undefined
 ) => {
   const store = readFormStore();
   const scope = store.forms[formId];
@@ -323,9 +332,13 @@ const discardFormEdits = (
   toast.dismiss(saveFailedToastId(formId));
   unofferKeptAfterSave(formId);
   forgetServerErrors(formId);
-  const baseline = toDocument(scope.baseline);
+  // The document changed while the form kept its edits, so the form takes it now.
+  const newer = scope.received !== version;
   store.discardEdits(formId);
-  resetForm(baseline);
+  if (newer) {
+    store.registerForm(formId, toFormValues(ingested), equal, version);
+  }
+  resetForm(newer ? ingested : toDocument(scope.baseline));
   advanceSeedKey(formId);
   dropFieldTargets();
 };
@@ -343,30 +356,104 @@ const causeOf = (
   return same ? 'kept' : 'changed';
 };
 
+// What "Copy edits" writes. In a nested object, it leaves out a key that the
+// editor never filled. It leaves out an empty object too. List items go as stored.
+const filledOnly = (value: unknown, baseline: unknown): unknown => {
+  if (!isRecord(value)) return value;
+  const before = isRecord(baseline) ? baseline : {};
+  const kept = Object.entries(value).flatMap(([key, nested]) => {
+    const neverFilled = nested === null && (before[key] ?? null) === null;
+    if (key === ABSENT_OBJECT_KEY || neverFilled) return [];
+    const filled = filledOnly(nested, before[key]);
+    return filled === undefined ? [] : [[key, filled] as const];
+  });
+  return kept.length > 0 ? Object.fromEntries(kept) : undefined;
+};
+
+const mergeCopied = (
+  perCopy: Record<string, unknown>[]
+): UnfitEdits['values'] => {
+  const merged: Record<string, unknown> = {};
+  let differ = false;
+  for (const fields of perCopy) {
+    for (const [name, value] of Object.entries(fields)) {
+      if (name in merged && !sameValue(merged[name], value)) differ = true;
+      merged[name] = value;
+    }
+  }
+  if (!differ) return merged;
+  return perCopy.filter(
+    (fields, index) =>
+      Object.keys(fields).length > 0 &&
+      perCopy.findIndex((other) => sameValue(other, fields)) === index
+  );
+};
+
+const unfitEditsOf = (
+  copies: readonly StoredDraft[],
+  template: string | undefined,
+  schema: CollectionSchema | undefined,
+  equal: ReturnType<typeof fieldEqualityFor>,
+  fits: CopyFit
+): UnfitEdits | null => {
+  const templates = schema?.templates ?? [];
+  const labels = new Map<string, string>();
+  const perCopy = copies.map((copy) => {
+    const waiting = toWaitingCopy(copy);
+    const origin = templates.find(
+      ({ name }) => name === originTemplateOf(copy)
+    );
+    const values: Record<string, unknown> = {};
+    for (const address of editsOf(waiting, equal, fits).unfit) {
+      const field = origin?.fields.find(({ name }) => name === address);
+      labels.set(address, field?.label ?? address);
+      const value = filledOnly(
+        waiting.values[address],
+        waiting.baseline[address]
+      );
+      if (value !== undefined) values[address] = value;
+    }
+    return values;
+  });
+  if (labels.size === 0) return null;
+  const current = templates.find(({ name }) => name === template);
+  return {
+    template: current ? templateTitle(current) : (template ?? ''),
+    fields: [...new Set(labels.values())],
+    values: mergeCopied(perCopy),
+  };
+};
+
 const buildStaleDraftActions = (
   copies: readonly StoredDraft[] | undefined,
   formId: FormId,
   ingested: TinaDocument,
   collection: DocumentShape,
+  schema: CollectionSchema | undefined,
   equal: ReturnType<typeof fieldEqualityFor>,
+  fits: CopyFit,
   resetForm: (values: TinaDocument) => void,
   advanceSeedKey: (formId: FormId) => void,
   dropFieldTargets: () => void
 ): StaleDraftActions | null => {
-  const newest = copies?.at(-1);
-  if (!copies || !newest) return null;
+  if (!copies?.length) return null;
+  const resumable = copies.filter(
+    (copy) => !holdsOnlyUnfit(toWaitingCopy(copy), equal, fits)
+  );
+  const newest = resumable.at(-1);
   const labels = new Map(
     collection.fields.map((field) => [field.name, field.label ?? field.name])
   );
   // The swap restores the newest leftover, so the words name every field the
   // trailing leftover copies hold.
   const leftoverFields: string[] = [];
-  if (newest.leftover) {
-    for (const copy of copies.toReversed()) {
+  if (newest?.leftover) {
+    for (const copy of resumable.toReversed()) {
       if (!copy.leftover) break;
       for (const name of Object.keys(copy.values)) {
         const address = toFieldAddress(name);
         const held =
+          fits(toWaitingCopy(copy), address) &&
           !equal(address, copy.values[name], copy.baseline[name]) &&
           !equal(address, copy.values[name], ingested[name]);
         const label = labels.get(name) ?? name;
@@ -378,18 +465,28 @@ const buildStaleDraftActions = (
     leftoverFields.length > 5
       ? [...leftoverFields.slice(0, 5), `${leftoverFields.length - 5} more`]
       : leftoverFields;
+  // While the prompt offers Resume, its Discard leaves the edits Resume cannot take.
+  const remainderOf = newest
+    ? (copy: StoredDraft) => {
+        const kept = unfitPartOf(toWaitingCopy(copy), equal, fits);
+        return kept ? toStoredDraft(kept) : undefined;
+      }
+    : undefined;
   return {
-    cause: causeOf(newest, ingested, equal),
+    cause: newest ? causeOf(newest, ingested, equal) : 'template',
     leftoverFields: shown,
+    unfit: unfitEditsOf(copies, collection.template, schema, equal, fits),
+    refused: copies.some((copy) => copy.cause === 'conflict'),
     resume: () => {
-      const values = readFormStore().resumeWaiting(formId);
+      const values = readFormStore().resumeWaiting(formId, fits);
       if (!values) return;
       resetForm(toDocument(values));
       advanceSeedKey(formId);
       dropFieldTargets();
     },
-    copies,
-    discard: (shown) => readFormStore().discardWaiting(formId, shown),
+    copies: newest ? resumable : copies,
+    discard: (shown) =>
+      readFormStore().discardWaiting(formId, shown, remainderOf),
   };
 };
 
@@ -457,15 +554,6 @@ const notifyWatchedFieldChange = (
   if (dependents.length > 0) void trigger(dependents);
 };
 
-const resolveSeedValues = (
-  keepsIncoming: boolean,
-  keptSeed: TinaDocument | null,
-  ingested: TinaDocument
-): TinaDocument => {
-  if (!keepsIncoming || keptSeed === null) return ingested;
-  return keptSeed;
-};
-
 function useDocumentIngestion(
   path: string,
   document: TinaDocument | undefined,
@@ -502,7 +590,9 @@ function useSeededFormSync(
   resetForm: (values: TinaDocument, options?: { keepErrors?: boolean }) => void,
   dropUploadTargets: () => void,
   collectionName: string,
-  rememberSaved: (values: TinaDocument) => void
+  rememberSaved: (values: TinaDocument) => void,
+  version: string | undefined,
+  resample: () => void
 ) {
   const reseeds = useRef(0);
   const [seedKey, setSeedKey] = useState(() => `${formId}#${reseeds.current}`);
@@ -536,7 +626,8 @@ function useSeededFormSync(
       advanceSeedKey,
       dropFieldTargets,
       collectionName,
-      rememberSaved
+      rememberSaved,
+      version
     );
   }, [
     formId,
@@ -550,14 +641,34 @@ function useSeededFormSync(
     dropFieldTargets,
     collectionName,
     rememberSaved,
+    version,
   ]);
 
   const discardEdits = useCallback(() => {
     const { showLevels, resetReveal } = view.getState();
     showLevels([]);
     resetReveal();
-    discardFormEdits(formId, resetForm, advanceSeedKey, dropFieldTargets);
-  }, [formId, resetForm, advanceSeedKey, dropFieldTargets, view]);
+    discardFormEdits(
+      formId,
+      resetForm,
+      advanceSeedKey,
+      dropFieldTargets,
+      ingested,
+      equal,
+      version
+    );
+    resample();
+  }, [
+    resample,
+    formId,
+    resetForm,
+    advanceSeedKey,
+    dropFieldTargets,
+    view,
+    ingested,
+    equal,
+    version,
+  ]);
 
   return { seedKey, advanceSeedKey, discardEdits, dropFieldTargets, view };
 }
@@ -609,6 +720,8 @@ export interface FormProviderProps {
   collection: DocumentShape;
   path: string;
   document?: TinaDocument;
+  /** The version of `document`, when its provider has one. A save sends it back. */
+  version?: string;
   onSave?: SaveHandler;
   /** Set for a document that has no file yet: Discard drops its copy and calls this. */
   onDiscardNew?: () => void;
@@ -619,6 +732,7 @@ export function FormProvider({
   collection,
   path,
   document,
+  version,
   onSave,
   onDiscardNew,
   children,
@@ -638,25 +752,44 @@ export function FormProvider({
     registry,
     hooks
   );
-  // What a fresh form instance adopts from the store. It samples the store one time,
-  // because RHF replaces its full error state each time the `errors` option changes
-  // identity — a rebuild on each document would overwrite the live errors of the user.
-  const kept = useMemo(
-    () => readKeptSeed(formId, ingested, equal),
+  const schema = runtime.schema.collections.find(
+    ({ name }) => name === collection.name
+  );
+  const fits = useMemo<CopyFit>(
+    () => (copy, name) =>
+      editFits(
+        schema ?? collection,
+        originTemplateOf(copy),
+        collection.template,
+        name
+      ),
+    [schema, collection]
+  );
+  // The edits the store holds for this document. A new `document` value samples
+  // them again, so a save never puts older values back in the form.
+  // A Discard samples them again too, because the old sample holds the edits
+  // that it drops.
+  const [discards, setDiscards] = useState(0);
+  const resample = useCallback(() => setDiscards((count) => count + 1), []);
+  const opening = useMemo(
+    () => readOpeningScope(formId, toFormValues(ingested)),
+    [formId, userId, ingested, discards]
+  );
+  const keptSeed = useMemo(
+    () => (opening ? toDocument(opening.values) : null),
+    [opening]
+  );
+  // This samples one time. RHF replaces its full error state when the `errors` option
+  // changes identity, so a new sample would overwrite the live errors.
+  const keptErrors = useMemo(
+    () => nestFieldErrors(opening?.errors ?? {}),
     [formId, userId]
   );
-  // Whether the scope still keeps its values against the document of this render. A
-  // clean scope stops keeping them when another writer changes the file, so the test
-  // must follow the document, not only the form id.
-  const keepsIncoming = useMemo(
-    () => readOpeningScope(formId, toFormValues(ingested)) !== undefined,
-    [formId, userId, ingested, equal]
-  );
-  const seedValues = resolveSeedValues(keepsIncoming, kept.seed, ingested);
+  const seedValues = keptSeed ?? ingested;
   const resolver = buildFormResolver(collection, registry, validators, formId);
   const methods = useForm<TinaDocument>({
     defaultValues: seedValues,
-    errors: kept.errors,
+    errors: keptErrors,
     resolver,
     mode: 'onChange',
     shouldFocusError: false,
@@ -682,11 +815,13 @@ export function FormProvider({
       ingested,
       equal,
       seedValues,
-      kept.seed,
+      keptSeed,
       methods.reset,
       dropUploadTargets,
       collection.name,
-      rememberSaved
+      rememberSaved,
+      version,
+      resample
     );
 
   const waiting = useFormStore((state) => offeredCopies(state, formId));
@@ -697,7 +832,9 @@ export function FormProvider({
         formId,
         ingested,
         collection,
+        schema,
         equal,
+        fits,
         methods.reset,
         advanceSeedKey,
         dropFieldTargets
@@ -707,7 +844,9 @@ export function FormProvider({
       formId,
       ingested,
       collection,
+      schema,
       equal,
+      fits,
       methods,
       advanceSeedKey,
       dropFieldTargets,

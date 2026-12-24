@@ -60,9 +60,9 @@ TinaCloud project settings.
 |---|---|---|
 | `list_collections` | none | Each collection: `name`, `label`, `format`, `path`, `hidden`, `canCreate`, and a nested summary of its fields. |
 | `list_documents` | `collection`, `cursor?`, `limit?` (1 to 50, default 20), `branch?` | `{ documents: [{ path, title?, updatedAt?, lastAuthor? }], nextCursor? }` |
-| `get_document` | `collection`, `path`, `branch?` | `{ path, value }`, with `value` in the stored form. |
-| `update_document` | `collection`, `path`, `values`, `branch?` | `{ path, hookWarnings }` |
-| `create_document` | `collection`, `path`, `value`, `branch?` | `{ path, hookWarnings }` |
+| `get_document` | `collection`, `path`, `branch?` | `{ path, value, version? }`, with `value` in the stored form. |
+| `update_document` | `collection`, `path`, `values`, `baseRef?`, `branch?` | `{ path, hookWarnings, version? }` |
+| `create_document` | `collection`, `path`, `value`, `branch?` | `{ path, hookWarnings, version? }` |
 
 - `update_document` reads the document, puts `values` over its top-level
   fields, and saves the result. Fields that `values` does not name keep their
@@ -84,7 +84,14 @@ TinaCloud project settings.
   writes nothing.
 - On a host with many server instances (serverless), two calls at the same
   time can go to different instances, and one edit can be lost.
-- An MCP save and an admin save at the same time follow last write wins.
+- Send the `version` that you read as the `baseRef` of `update_document`.
+  If the document changed since, the tool answers `conflict` and writes
+  nothing. Read the document again. Without a `baseRef`, the save overwrites.
+- The admin sends the version of its form. The server refuses an admin save
+  from a form that still holds the document from before an MCP save. The editor
+  can Resume the changes.
+- A content provider with no versions returns no `version`. Its saves
+  overwrite.
 - The `path` of `create_document` has the form
   `<collection.path>/<name>.<ext>`, the same form that `list_documents`
   returns. For example: `content/pages/new-page.md`.

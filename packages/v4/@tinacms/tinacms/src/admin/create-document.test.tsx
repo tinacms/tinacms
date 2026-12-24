@@ -1,3 +1,4 @@
+import { toast } from '@tinacms/ui/components/toast';
 import { QueryClient } from '@tanstack/react-query';
 import {
   act,
@@ -20,6 +21,7 @@ import {
 import { asResolvedConfig } from '../config';
 import type { ContentProvider, DocumentEntry } from '../core/content/contract';
 import { definePlugin } from '../core/plugin';
+import type { TinaDocument } from '../core/schema/types';
 import { readDraft } from '../form/drafts';
 import { toFormId, useFormStore } from '../form/form-store';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
@@ -27,6 +29,10 @@ import coreValidatorsPlugin from '../plugins/validators/core-validators.plugin';
 import { connectionOf } from '../test/connection';
 import { TinaAdmin } from './admin';
 import { awaitsFirstView, markJustCreated } from './created-document';
+
+// The toast's action button captures the pointer, which happy-dom does not implement.
+Element.prototype.setPointerCapture = () => undefined;
+Element.prototype.releasePointerCapture = () => undefined;
 
 const files = new Map<string, DocumentEntry>();
 const create = vi.fn<NonNullable<ContentProvider['create']>>();
@@ -121,16 +127,14 @@ const config = asResolvedConfig({
   },
 });
 
-const renderAdmin = (hash: string) => {
+const renderAdmin = (
+  hash: string,
+  queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+) => {
   window.location.hash = hash;
-  return render(
-    <TinaAdmin
-      config={config}
-      queryClient={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    />
-  );
+  return render(<TinaAdmin config={config} queryClient={queryClient} />);
 };
 
 const documentStatus = (): HTMLElement => {
@@ -456,6 +460,28 @@ describe('a dismissed create never wipes a later opening at the same path', () =
       });
     });
 
+    it('keeps a value equal to the default of a copy when a file appears', async () => {
+      const user = userEvent.setup();
+      const path = 'content/posts/copy.mdx';
+      renderAdmin('#/collections/post?max');
+      await duplicateAs(user, await startDuplicate(user), 'copy');
+      const field = await screen.findByRole('textbox', { name: /^Title\b/ });
+      await user.clear(field);
+      await user.type(field, 'Untitled');
+
+      cleanup();
+      act(() => toast.dismiss());
+      useFormStore.setState(useFormStore.getInitialState(), true);
+      files.set(path, { path, document: { title: 'Theirs' } });
+      renderAdmin(`#/collections/post/${encodeURIComponent(path)}`);
+
+      await user.click(await screen.findByRole('button', { name: 'Resume' }));
+      await user.click(screen.getByRole('button', { name: /^Save$/ }));
+      await waitFor(() =>
+        expect(files.get(path)?.document).toEqual({ title: 'Untitled' })
+      );
+    });
+
     it('opens no copy and keeps no draft when the dialog is dismissed first', async () => {
       const user = userEvent.setup();
       let release: () => void = () => {};
@@ -636,10 +662,54 @@ describe('a document of a collection with templates', () => {
     await user.type(venue, '!');
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
-    expect(update).toHaveBeenCalledWith('page', 'content/pages/gala.mdx', {
-      _template: 'event',
-      venue: 'Town hall!',
+    expect(update).toHaveBeenCalledWith(
+      'page',
+      'content/pages/gala.mdx',
+      { _template: 'event', venue: 'Town hall!' },
+      undefined
+    );
+  });
+
+  it('keeps a new document on its own template and on create when a file appears at its path', async () => {
+    const user = userEvent.setup();
+    const path = 'content/pages/launch.mdx';
+    const client = new QueryClient();
+    renderAdmin('#/collections/page?max', client);
+    const dialog = await startDialog(user);
+    await user.click(
+      within(dialog).getByRole('combobox', { name: 'Template' })
+    );
+    await user.click(await screen.findByRole('option', { name: 'event' }));
+    await user.type(
+      within(dialog).getByRole('textbox', { name: 'File name' }),
+      'launch'
+    );
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Create document' })
+    );
+    await user.type(
+      await screen.findByRole('textbox', { name: /^Venue\b/ }),
+      'Town hall'
+    );
+    files.set(path, {
+      path,
+      document: { _template: 'article', headline: 'Theirs' },
     });
+    const before = getsDone;
+    await act(() => client.invalidateQueries());
+    await waitFor(() => expect(getsDone).toBeGreaterThan(before));
+    expect(screen.queryByRole('textbox', { name: /^Headline\b/ })).toBeNull();
+    expect(screen.getByRole('textbox', { name: /^Venue\b/ })).toHaveValue(
+      'Town hall'
+    );
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls[0]?.slice(0, 3)).toEqual([
+      'page',
+      path,
+      { _template: 'event', venue: 'Town hall' },
+    ]);
+    expect(update).not.toHaveBeenCalled();
   });
 
   it('names the templates when the file has none, and shows no form', async () => {
@@ -1030,5 +1100,106 @@ describe('after Create document', () => {
     await waitFor(() =>
       expect(screen.getByRole('heading', { name: 'say-"hi"' })).toHaveFocus()
     );
+  });
+});
+
+describe('a new document whose file appears before it is saved', () => {
+  const path = 'content/pages/launch.mdx';
+
+  const createPage = async (template: string, typed?: [RegExp, string]) => {
+    const user = userEvent.setup();
+    const view = renderAdmin('#/collections/page?max');
+    const dialog = await startDialog(user);
+    await user.click(
+      within(dialog).getByRole('combobox', { name: 'Template' })
+    );
+    await user.click(await screen.findByRole('option', { name: template }));
+    await user.type(
+      within(dialog).getByRole('textbox', { name: 'File name' }),
+      'launch'
+    );
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Create document' })
+    );
+    const [label, text] = typed ?? [];
+    const field = await screen.findByRole('textbox', {
+      name: label ?? /^(Headline|Venue)\b/,
+    });
+    if (text) await user.type(field, text);
+    return view;
+  };
+
+  const reload = (document: TinaDocument) => {
+    cleanup();
+    act(() => toast.dismiss());
+    useFormStore.setState(useFormStore.getInitialState(), true);
+    files.set(path, { path, document });
+    renderAdmin(`#/collections/page/${encodeURIComponent(path)}`);
+  };
+
+  const waiting = () => useFormStore.getState().waiting[toFormId(path)] ?? [];
+
+  it('keeps a copy with no edits, and Resume leaves the file as it is', async () => {
+    const user = userEvent.setup();
+    await createPage('event');
+    reload({ _template: 'event', venue: 'Theirs' });
+
+    await user.click(await screen.findByRole('button', { name: 'Resume' }));
+    expect(
+      await screen.findByRole('textbox', { name: /^Venue\b/ })
+    ).toHaveValue('Theirs');
+    await waitFor(() => expect(waiting()).toEqual([]));
+  });
+
+  it('keeps a copy with a typed value and offers it', async () => {
+    await createPage('event', [/^Venue\b/, 'Town hall']);
+    reload({ _template: 'event', venue: 'Theirs' });
+
+    expect(await screen.findByRole('button', { name: 'Resume' })).toBeVisible();
+    expect(waiting()).toHaveLength(1);
+  });
+
+  it('names neither _template nor a blank field on another template', async () => {
+    await createPage('event', [/^Venue\b/, 'Town hall']);
+    reload({ _template: 'article', headline: 'Theirs' });
+
+    expect(
+      await screen.findByText(
+        'This document now uses the Article template. Kept in this browser: Venue.'
+      )
+    ).toBeVisible();
+  });
+});
+
+describe('a new document at the path of a file deleted outside', () => {
+  it('opens as new, not as the cached read of the old file', async () => {
+    const user = userEvent.setup();
+    const path = 'content/pages/launch.mdx';
+    files.set(path, {
+      path,
+      document: { _template: 'article', headline: 'Old' },
+    });
+    renderAdmin(`#/collections/page/${encodeURIComponent(path)}`);
+    await screen.findByRole('textbox', { name: /^Headline\b/ });
+    goTo('#/collections/page?max');
+    files.delete(path);
+    const dialog = await startDialog(user);
+    await user.click(
+      within(dialog).getByRole('combobox', { name: 'Template' })
+    );
+    await user.click(await screen.findByRole('option', { name: 'event' }));
+    await user.type(
+      within(dialog).getByRole('textbox', { name: 'File name' }),
+      'launch'
+    );
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Create document' })
+    );
+
+    expect(
+      await screen.findByRole('textbox', { name: /^Venue\b/ })
+    ).toHaveValue('');
+    expect(screen.queryByRole('textbox', { name: /^Headline\b/ })).toBeNull();
+    expect(readDraft(toFormId(path))?.new).toBe(true);
   });
 });

@@ -1,12 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
 import { toUserId } from '../core/auth/contract';
+import { createFieldRegistry } from '../core/field/registry';
 import { toFieldAddress } from '../core/field/address';
+import { createFormHookRegistry } from '../core/form/hooks';
 import type { CollectionSchema } from '../core/schema/types';
 import type { TinaRuntime } from '../editor/context';
 import { toFormId, toFormValues, useFormStore } from '../form/form-store';
 import {
   closeBranchSave,
   dropStaleBranchRequests,
+  retryBranchSave,
   startBranchSave,
   useBranchSaveStore,
 } from './branch-save';
@@ -127,6 +130,49 @@ describe('one-shot requests', () => {
       saveAgain: null,
     });
     useFormStore.getState().setUserId(null);
+  });
+});
+
+describe('"Save again" from the card', () => {
+  const runtime = {
+    ...runtimeWith(() => new Promise<never>(() => {})),
+    registry: createFieldRegistry([]),
+    hooks: createFormHookRegistry([]),
+    validators: new Map(),
+    schema: { collections: [{ name: 'post', fields: [] }] },
+  } as unknown as TinaRuntime;
+
+  it('sends the form version, then the one that save returned', async () => {
+    const store = useFormStore.getState();
+    store.registerForm(formId, {}, undefined, 'v7');
+    const write = vi.fn(async () => ({ document: {}, version: 'v8' }));
+    const saveAgain = async (title: string) => {
+      store.setFieldValue(formId, toFieldAddress('title'), title);
+      useBranchSaveStore.setState({
+        record: {
+          ...request,
+          run: 1,
+          startedOn: undefined,
+          startedAt: 0,
+          step: 3,
+          state: 'failed',
+          failure: { step: 3, text: 'x', retry: { kind: 'save' } },
+        },
+      });
+      await retryBranchSave({
+        runtime,
+        write,
+        readBranchNames: async () => undefined,
+        openDocument: () => {},
+        takeSavedVersion: async () => false,
+      });
+    };
+    await saveAgain('one');
+    await saveAgain('two');
+    expect(write.mock.calls).toMatchObject([
+      [{ baseRef: 'v7' }],
+      [{ baseRef: 'v8' }],
+    ]);
   });
 });
 

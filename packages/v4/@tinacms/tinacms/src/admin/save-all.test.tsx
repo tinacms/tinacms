@@ -652,7 +652,7 @@ describe('Save All guards', () => {
     expect(
       within(await openResults(user)).getAllByRole('listitem')[0]
     ).toHaveTextContent(
-      'Failed: This document no longer exists. Refresh and try again.'
+      'Failed: This document no longer exists. Your edits are kept under Review unsaved.'
     );
     expect(useFormStore.getState().forms[toFormId(POST)]?.status).toBe(
       'edited'
@@ -677,10 +677,87 @@ describe('Save All guards', () => {
     await goTo('post', POST);
     expect(
       await screen.findByText(
-        'Someone else saved first. Resume puts your changes on top of theirs.'
+        'Someone else saved this document first. Your edits are safe. Select Resume to apply them to the latest version.'
       )
     ).toBeVisible();
     expect(await screen.findByLabelText(/^Slug\b/)).toHaveValue('their-slug');
+  });
+
+  it('raises a toast whose View results opens Save results and gives focus back', async () => {
+    failWrite.set(POST, new ContentError('conflict'));
+    const user = userEvent.setup();
+    await editSlugs(user, [POST, POST_B]);
+    files[POST] = { title: 'Hello', slug: 'their-slug' };
+    await user.click(saveAll());
+    expect(
+      await screen.findByText('Save All: 1 document not saved')
+    ).toBeVisible();
+    expect(
+      screen.getByText('Someone else saved first. Your edits are kept.')
+    ).toBeVisible();
+
+    act(() => screen.getByRole('button', { name: 'View results' }).focus());
+    await user.keyboard('{Enter}');
+    const results = await screen.findByRole('dialog', {
+      name: 'Save results',
+    });
+    await waitFor(() =>
+      expect(results.contains(document.activeElement)).toBe(true)
+    );
+    act(() => toast.dismiss());
+    await user.keyboard('{Escape}');
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Save results' })).toHaveFocus()
+    );
+  });
+
+  it('raises a new toast for a run that starts while the last one still shows', async () => {
+    failWrite.set(POST, new ContentError('conflict'));
+    failWrite.set(POST_B, new ContentError('conflict'));
+    const user = userEvent.setup();
+    await editSlugs(user, [POST]);
+    files[POST] = { title: 'Hello', slug: 'their-slug' };
+    await user.click(saveAll());
+    await screen.findByText('Save All: 1 document not saved');
+    await goTo('post', POST_B);
+    await user.type(
+      await screen.findByRole('textbox', { name: /^Slug/ }),
+      '-x'
+    );
+    files[POST_B] = { title: 'Second', slug: 'their-slug' };
+    // Sonner removes a dismissed toast a frame later. Hold that frame past the run.
+    const frames: FrameRequestCallback[] = [];
+    const frame = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((callback) => frames.push(callback));
+    await user.click(saveAll());
+    await waitFor(() =>
+      expect(useFormStore.getState().saveAll.running).toBeNull()
+    );
+    frame.mockRestore();
+    act(() => {
+      for (const callback of frames.splice(0)) callback(0);
+    });
+    // The last run's toast leaves on a timer that starts once `act` has
+    // flushed, so wait for one toast here, outside it.
+    await waitFor(() =>
+      expect(screen.getAllByText(/^Save All: /)).toHaveLength(1)
+    );
+    expect(screen.getByText('Save All: 2 documents not saved')).toBeVisible();
+  });
+
+  it('raises no toast when a failed run had no conflict', async () => {
+    consoleGuard.expect(/Save failed/);
+    failWrite.set(POST, new ContentError('not-found'));
+    const user = userEvent.setup();
+    await editSlugs(user, [POST, POST_B]);
+    await user.click(saveAll());
+    await waitFor(() =>
+      expect(
+        within(statusBar()).getByText('Save failed: 1 of 2 documents')
+      ).toBeVisible()
+    );
+    expect(screen.queryByText(/^Save All: /)).toBeNull();
   });
 
   it('keeps Discard off while a Save All conflict sets the open document aside', async () => {
@@ -704,7 +781,7 @@ describe('Save All guards', () => {
     await act(async () => endRead());
     expect(
       await screen.findByText(
-        'Someone else saved first. Resume puts your changes on top of theirs.'
+        'Someone else saved this document first. Your edits are safe. Select Resume to apply them to the latest version.'
       )
     ).toBeVisible();
   });
@@ -761,7 +838,7 @@ describe('Save All guards', () => {
       expect(screen.getByLabelText(/^Slug\b/)).toHaveValue(mine);
       expect(mine).not.toBe('their-slug');
       if (_what === 'branch') expect(mine).toBe('y-slug');
-      expect(screen.queryByText(/Someone else saved first/)).toBeNull();
+      expect(screen.queryByText(/Your edits are safe\./)).toBeNull();
       expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull();
       expect(toastShown()).toBeNull();
     }
@@ -886,7 +963,7 @@ describe('Save All guards', () => {
         await endSecond();
         expect(
           await screen.findByText(
-            'Someone else saved first. Resume puts your changes on top of theirs.'
+            'Someone else saved this document first. Your edits are safe. Select Resume to apply them to the latest version.'
           )
         ).toBeVisible();
         expect(slug()).toHaveValue('their-2');
@@ -934,7 +1011,7 @@ describe('Save All guards', () => {
       await waitFor(() => expect(useFormStore.getState().savesRunning).toBe(0));
       expect(gets).toHaveLength(reads);
       expect(toastShown()).toBeNull();
-      expect(screen.queryByText(/Someone else saved first/)).toBeNull();
+      expect(screen.queryByText(/Your edits are safe\./)).toBeNull();
       expect(within(statusBar()).queryByText(/Save failed/)).toBeNull();
     });
 

@@ -21,6 +21,7 @@ import { FormProvider } from '../editor/provider';
 import { readDraft } from '../form/drafts';
 import {
   formStatus,
+  isEdited,
   offeredCopies,
   readFormStore,
   toFormId,
@@ -101,18 +102,33 @@ export function DocumentScope({
   const holdsNewDocument = useHasNewDocument(
     collection && path ? toFormId(path) : undefined
   );
-  const isNew = !isLoading && loaded === null && holdsNewDocument;
+  const hasNoFile = !isLoading && loaded === null && holdsNewDocument;
+  // A form that is still new creates. If a file appeared at its path, the save
+  // answers `name-taken` and does not overwrite that file.
+  const formIsNew = useFormStore((state) => {
+    if (!path) return false;
+    const form = state.forms[toFormId(path)];
+    return isEdited(form) && form.isNew === true;
+  });
+  const isNew = hasNoFile || formIsNew;
+  const formTemplate = useFormStore((state) =>
+    path && formIsNew
+      ? state.forms[toFormId(path)]?.values[TEMPLATE_KEY]
+      : undefined
+  );
   const content = useContentSlice();
 
   const draftTemplate = useMemo(() => {
-    if (!(path && isNew)) return undefined;
+    if (!(path && hasNoFile)) return undefined;
     const { userId, branch } = readFormStore();
     return readDraft(toFormId(path), userId, branch)?.values[TEMPLATE_KEY];
-  }, [path, isNew]);
+  }, [path, hasNoFile]);
   const shape = collection
     ? documentShapeOf(
         collection,
-        entry ? entry.document[TEMPLATE_KEY] : draftTemplate
+        entry && !formIsNew
+          ? entry.document[TEMPLATE_KEY]
+          : (formTemplate ?? draftTemplate)
       )
     : undefined;
   const hasTemplates = collection?.templates !== undefined;
@@ -153,7 +169,7 @@ export function DocumentScope({
       setSeededPath(undefined);
       return;
     }
-    if (!(collection && shape && path && runtime && isNew)) return;
+    if (!(collection && shape && path && runtime && hasNoFile)) return;
     const formId = toFormId(path);
     const { userId, branch } = readFormStore();
     const stored = readDraft(formId, userId, branch);
@@ -168,7 +184,7 @@ export function DocumentScope({
       );
     }
     setSeededPath(path);
-  }, [collection, shape, path, runtime, isNew, holdsNewDocument]);
+  }, [collection, shape, path, runtime, hasNoFile, holdsNewDocument]);
 
   const ghostDraft = notice?.kind === 'vanished-template';
   useEffect(() => {
@@ -185,9 +201,15 @@ export function DocumentScope({
   const { save: saveDocument } = useSaveDocument();
   const collectionName = collection?.name;
   const save = useCallback(
-    async (value: TinaDocument) => {
+    async (value: TinaDocument, baseRef?: string) => {
       if (!(collectionName && path)) return;
-      return saveDocument({ collection: collectionName, path, isNew, value });
+      return saveDocument({
+        collection: collectionName,
+        path,
+        isNew,
+        value,
+        baseRef,
+      });
     },
     [collectionName, path, isNew, saveDocument]
   );
@@ -270,6 +292,7 @@ export function DocumentScope({
       collection={shape}
       path={path}
       document={entry?.document}
+      version={entry?.version}
       onSave={save}
       onDiscardNew={isNew ? onDiscardNew : undefined}
     >

@@ -5,6 +5,8 @@ import {
   useQueries,
   useQuery,
   useQueryClient,
+  type QueryClient,
+  type QueryKey,
 } from '@tanstack/react-query';
 import { use } from 'react';
 import { currentBranchOf } from '../core/branch/contract';
@@ -114,6 +116,25 @@ export const useCollectionsDocumentPaths = (
   };
 };
 
+/**
+ * The `queryFn` of a document key. A save can write the cache while a read
+ * runs. The read then returns the saved document.
+ */
+export const readDocument =
+  (
+    queryClient: QueryClient,
+    queryKey: QueryKey,
+    read: () => Promise<DocumentEntry | null>
+  ) =>
+  async (): Promise<DocumentEntry | null> => {
+    const writes = () =>
+      queryClient.getQueryState(queryKey)?.dataUpdateCount ?? 0;
+    const before = writes();
+    const entry = await read();
+    if (writes() === before) return entry;
+    return queryClient.getQueryData<DocumentEntry | null>(queryKey) ?? null;
+  };
+
 export interface DocumentRead {
   entry: DocumentEntry | null;
   isLoading: boolean;
@@ -126,10 +147,16 @@ export const useDocument = (
 ): DocumentRead => {
   const content = useContentSlice();
   const branch = useCurrentBranch();
+  const queryClient = useQueryClient();
+  const queryKey = contentKeys.document(collection ?? '', path ?? '', branch);
   const query = useQuery({
-    queryKey: contentKeys.document(collection ?? '', path ?? '', branch),
+    queryKey,
     queryFn:
-      collection && path ? () => content.get(collection, path) : skipToken,
+      collection && path
+        ? readDocument(queryClient, queryKey, () =>
+            content.get(collection, path)
+          )
+        : skipToken,
     staleTime: CONTENT_STALE_TIME,
   });
   return {
@@ -156,6 +183,8 @@ export interface SaveDocumentInput {
   value: TinaDocument;
   /** The document has no file yet, so Save creates it. */
   isNew?: boolean;
+  /** The version the value started from. The provider refuses the save when the document has another. */
+  baseRef?: string;
 }
 
 export type SavedEntry = DocumentEntry & SavedDocument;
@@ -248,6 +277,7 @@ export const useSaveDocument = (): DocumentSave => {
   };
   const saveThroughServer = async ({
     isNew,
+    baseRef,
     ...input
   }: SaveDocumentInput): Promise<SavedEntry> => {
     const branch = currentBranchOf(runtime.store.getState());
@@ -255,6 +285,7 @@ export const useSaveDocument = (): DocumentSave => {
     try {
       const { entry, hookWarnings } = await write({
         ...input,
+        ...(isNew || baseRef === undefined ? {} : { baseRef }),
         ...(typeof branch === 'string' && branch ? { branch } : {}),
       });
       return { ...entry, hookWarnings };
@@ -278,14 +309,19 @@ export const useSaveDocument = (): DocumentSave => {
           ? content.create(input.collection, input.path, input.value, template)
           : content.create(input.collection, input.path, input.value);
       }
-      return content.update(input.collection, input.path, input.value);
+      return content.update(
+        input.collection,
+        input.path,
+        input.value,
+        input.baseRef
+      );
     },
     onMutate: () => ({
       branch: currentBranchOf(runtime.store.getState()),
       ticket: takeScopeTicket(),
     }),
     onSuccess: (
-      { document, hookWarnings, ...summary },
+      { document, hookWarnings, version, ...summary },
       { collection },
       { branch, ticket }
     ) => {
@@ -296,7 +332,7 @@ export const useSaveDocument = (): DocumentSave => {
       );
       queryClient.setQueryData<DocumentEntry>(
         contentKeys.document(collection, summary.path, branch),
-        { ...summary, document }
+        { ...summary, document, ...(version === undefined ? {} : { version }) }
       );
       void queryClient.invalidateQueries({
         queryKey: [...contentKeys.list(collection, branch), PAGE_KEY_PART],

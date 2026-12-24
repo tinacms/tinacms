@@ -208,6 +208,18 @@ describe('referrers after a rename', () => {
     expect(await layer.referrers('author', ADA)).toEqual([]);
   });
 
+  it('refuses a save of a referrer from before the rename, and keeps the new reference', async () => {
+    const referrer = 'content/posts/nested.md';
+    const opened = await layer.get('post', referrer);
+    await layer.rename('author', ADA, 'content/authors/ada-l.md', {
+      maySave: true,
+    });
+    await expect(
+      layer.update('post', referrer, { title: 'Mine' }, opened?.version)
+    ).rejects.toMatchObject({ code: 'conflict' });
+    expect(await read(referrer)).toContain('content/authors/ada-l.md');
+  });
+
   it('rewrites a self-reference in the renamed target too', async () => {
     const renamed = 'content/posts/goal.md';
     const result = await layer.rename(

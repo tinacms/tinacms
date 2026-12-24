@@ -36,6 +36,7 @@ import {
 import {
   CONTENT_STALE_TIME,
   contentKeys,
+  readDocument,
   useCurrentBranch,
 } from './content-queries';
 import { fieldsAlong } from './form-view-state';
@@ -237,7 +238,9 @@ function createHandlers(deps: Deps) {
       queryClient
         .fetchQuery({
           queryKey: key,
-          queryFn: () => content.get(reference.collection, reference.path),
+          queryFn: readDocument(queryClient, key, () =>
+            content.get(reference.collection, reference.path)
+          ),
           staleTime: CONTENT_STALE_TIME,
         })
         .then(publishAll)
@@ -460,7 +463,9 @@ function createHandlers(deps: Deps) {
       try {
         entry = await queryClient.fetchQuery({
           queryKey: key,
-          queryFn: () => content.get(ref.collection, ref.path),
+          queryFn: readDocument(queryClient, key, () =>
+            content.get(ref.collection, ref.path)
+          ),
           staleTime: CONTENT_STALE_TIME,
         });
       } catch (cause) {

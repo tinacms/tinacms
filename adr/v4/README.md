@@ -34,8 +34,8 @@ The ADRs are the canonical decisions. Read them in order; each one's `Status` fi
 - [ADR-015: Execution Boundary — What Runs Where](./015-execution-boundary.md)
 - [ADR-016: Schema as the Compiled Core Artifact](./016-schema-compiled-artifact.md)
 - [ADR-017: Content Model — Collections, Documents, Templates, Fields](./017-content-model.md)
-- [ADR-018: Save Flow](./018-save-flow.md) — *amended by ADR-028*
-- [ADR-019: Content Capability Contract](./019-content-capability-contract.md)
+- [ADR-018: Save Flow](./018-save-flow.md) — *amended by ADR-028; amended for #8210*
+- [ADR-019: Content Capability Contract](./019-content-capability-contract.md) — *amended for #8210*
 - [ADR-020: `tina doctor` — Static Audit](./020-tina-doctor-audit.md)
 - [ADR-021: Search Capability Contract](./021-search-capability-contract.md)
 - [ADR-022: Media Capability Contract](./022-media-capability-contract.md) — *resolves ADR-007's binary sub-decision*

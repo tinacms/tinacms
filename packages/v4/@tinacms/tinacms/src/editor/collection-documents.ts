@@ -388,6 +388,12 @@ export const useCollectionActions = (collection: string): CollectionActions => {
   const schema = useCollectionSchema(collection);
   const queryClient = useQueryClient();
   const branch = useCurrentBranch();
+  // A read of a file since deleted outside would open as the new document.
+  const forgetCachedRead = (path: string) =>
+    queryClient.removeQueries({
+      queryKey: contentKeys.document(collection, path, branch),
+      exact: true,
+    });
 
   const refuseUnsavedReferrers = (isMoved: (path: string) => boolean) => {
     const referrers = findUnsavedReferrers(
@@ -543,6 +549,7 @@ export const useCollectionActions = (collection: string): CollectionActions => {
           registry: runtime.registry,
         });
         assertNoDraft(to);
+        forgetCachedRead(to);
         const stored = readFormStore().storeNewDocumentDraft(
           toFormId(to),
           values
@@ -583,6 +590,7 @@ export const useCollectionActions = (collection: string): CollectionActions => {
             ? seeded
             : { [TEMPLATE_KEY]: shape.template, ...seeded };
         assertNoDraft(path);
+        forgetCachedRead(path);
         const stored = readFormStore().storeNewDocumentDraft(
           toFormId(path),
           values

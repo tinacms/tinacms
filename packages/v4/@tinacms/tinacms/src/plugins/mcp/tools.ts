@@ -195,6 +195,9 @@ const collectionNamed = (
   return collection;
 };
 
+const versionField = ({ version }: { version?: string }) =>
+  version === undefined ? {} : { version };
+
 const branchInput = (branch: string | undefined) =>
   branch === undefined ? {} : { branch };
 
@@ -312,7 +315,7 @@ export const registerContentTools = (
     'get_document',
     {
       description:
-        'Reads one document. `value` is its saved value. `path` comes from list_documents.',
+        'Reads one document. `value` is its saved value, and `version` names that value. `path` comes from list_documents.',
       inputSchema: {
         collection: z.string(),
         path: z.string(),
@@ -328,7 +331,11 @@ export const registerContentTools = (
         if (!entry) {
           throw new ToolError('not-found', `No document at "${path}".`);
         }
-        return { path: entry.path, value: entry.document };
+        return {
+          path: entry.path,
+          value: entry.document,
+          ...versionField(entry),
+        };
       })
   );
 
@@ -336,15 +343,16 @@ export const registerContentTools = (
     'update_document',
     {
       description:
-        'Changes top-level fields of one document. Fields you do not send keep their saved value. To change one nested field, send the whole object or list. Send all changes to one document in one call, not in parallel calls. The save runs the validators and the server save hooks.',
+        'Changes top-level fields of one document. Fields you do not send keep their saved value. To change one nested field, send the whole object or list. Send all changes to one document in one call, not in parallel calls. The save runs the validators and the server save hooks. Send the `version` you read as `baseRef`: the save is then refused with `conflict` if the document changed since. Read it again before you retry.',
       inputSchema: {
         collection: z.string(),
         path: z.string(),
         values: z.record(z.string(), z.unknown()),
+        baseRef: z.string().min(1).optional(),
         branch: z.string().optional(),
       },
     },
-    ({ collection, path, values, branch }) =>
+    ({ collection, path, values, baseRef, branch }) =>
       runTool('update_document', async () => {
         const schema = collectionNamed(route, collection);
         const refusal = valuesError(schema, values);
@@ -357,6 +365,14 @@ export const registerContentTools = (
           );
           if (!saved) {
             throw new ToolError('not-found', `No document at "${path}".`);
+          }
+          // Before the template checks: a changed template is a changed document.
+          if (
+            baseRef !== undefined &&
+            saved.version !== undefined &&
+            saved.version !== baseRef
+          ) {
+            throw new ToolError('conflict', CONTENT_ERROR_MESSAGES.conflict);
           }
           const shape = documentShapeOf(schema, saved.document[TEMPLATE_KEY]);
           if (!shape) {
@@ -372,10 +388,11 @@ export const registerContentTools = (
               collection,
               path,
               value: { ...savedFieldsOf(shape, saved.document), ...values },
+              ...(baseRef === undefined ? {} : { baseRef }),
               ...branchInput(branch),
             })
           );
-          return { path: entry.path, hookWarnings };
+          return { path: entry.path, hookWarnings, ...versionField(entry) };
         });
       })
   );
@@ -398,7 +415,7 @@ export const registerContentTools = (
         const { entry, hookWarnings } = await callOp('create', () =>
           content.create({ collection, path, value, ...branchInput(branch) })
         );
-        return { path: entry.path, hookWarnings };
+        return { path: entry.path, hookWarnings, ...versionField(entry) };
       })
   );
 };

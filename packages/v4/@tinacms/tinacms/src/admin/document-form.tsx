@@ -67,6 +67,7 @@ import {
   useOptionalContentSlice,
   useStaleDraft,
 } from '../editor/hooks';
+import type { UnfitEdits } from '../editor/context';
 import {
   type FormId,
   useFormErrors,
@@ -78,9 +79,11 @@ import {
   useIsFormDirty,
   useSaveOrSaveAllRunning,
   type FormStore,
+  readFormStore,
   type ScopeTicket,
   isStaleTicket,
   takeScopeTicket,
+  offeredCopies,
 } from '../form/form-store';
 import {
   startBranchSave,
@@ -103,6 +106,8 @@ import { ContentError } from '../core/content/contract';
 import { ErrorSuccessBubble, useErrorSummary } from './error-summary';
 import { saveFailureWords } from './save-failure';
 import { leftoverText } from './leftover-text';
+import { ABSENT_OBJECT_KEY } from '../core/schema/children';
+import { copyPath as copyText } from './copy-path';
 import { Segmented } from '@tinacms/ui/components/segmented';
 import { useTier } from '@tinacms/ui/hooks/use-tier';
 import { OneViewContext } from './one-view';
@@ -144,10 +149,21 @@ const retryableHookFailure = (cause: unknown): boolean => {
   return false;
 };
 
-/** Forgets when toasts last closed. For tests that share the module. */
+// The id of the Resume or template prompt that is up, by document path. The
+// form can remount under a prompt, so this outlives it.
+const promptsUp = new Map<string, string>();
+
+const forgetPrompt = (toastId: string) => {
+  for (const [path, up] of promptsUp) {
+    if (up === toastId) promptsUp.delete(path);
+  }
+};
+
+/** Forgets when toasts last closed, and which prompts are up. For tests that share the module. */
 export const resetToastClocks = () => {
   closedAt.clear();
   ownerLeftAt.clear();
+  promptsUp.clear();
 };
 
 const dismissTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -163,6 +179,7 @@ const dismissNowIfUnowned = (toastId: string) => {
   clearDismissTimer(toastId);
   if (toastOwners.get(toastId)) return;
   toast.dismiss(toastId);
+  forgetPrompt(toastId);
   closedAt.set(toastId, Date.now());
   if (toastId.startsWith(FAILED_TOAST_PREFIX)) {
     unofferKeptAfterSave(toastId.slice(FAILED_TOAST_PREFIX.length) as FormId);
@@ -223,7 +240,7 @@ const isBranchGoneError = (cause: unknown) => {
 
 // Sonner puts focus back where it was when focus leaves the toasts. A dialog a
 // toast action opens would lose its focus to that, so focus leaves first.
-const leaveToaster = () => {
+export const leaveToaster = () => {
   const active = document.activeElement;
   if (
     active instanceof HTMLElement &&
@@ -981,12 +998,31 @@ function FormBar() {
   );
 }
 
+const REFUSED_TITLE = 'Couldn’t save your changes';
+
 const RESUME_TEXT = {
   kept: 'Kept in this browser since your last visit.',
   changed: 'The document changed since. Resume puts your edits on top.',
   conflict:
-    'Someone else saved first. Resume puts your changes on top of theirs.',
+    'Someone else saved this document first. Your edits are safe. Select Resume to apply them to the latest version.',
 } as const;
+
+// The prompt stays up after a copy, so the editor can still Discard.
+const copyEdits = async (values: UnfitEdits['values']) => {
+  const copied = await copyText(
+    JSON.stringify(
+      values,
+      // The marker of an absent object is form state, also inside a list item.
+      (key, value) => (key === ABSENT_OBJECT_KEY ? undefined : value),
+      2
+    )
+  );
+  toast(
+    copied
+      ? { title: 'Edits copied' }
+      : { tone: 'error', title: 'Couldn’t copy your edits' }
+  );
+};
 
 const documentTitle = (values: TinaDocument | undefined, path: string) => {
   const named = values?.title;
@@ -994,10 +1030,23 @@ const documentTitle = (values: TinaDocument | undefined, path: string) => {
   return path.split('/').at(-1) ?? path;
 };
 
-// After Resume of edits set aside by a conflict: they sit on top of the saved version, unsaved.
-const showResumed = (formId: FormId, narrow: boolean) =>
+// After Resume of edits from a conflict: they sit on top of the saved document,
+// unsaved. The toast closes when the form's next save starts, from any control.
+const showResumed = (formId: FormId, narrow: boolean) => {
+  // Sonner drops a toast that reuses the id of one it is still removing.
+  const id = `resumed:${formId}:${readFormStore().refusals[formId] ?? 0}`;
+  const stop = useFormStore.subscribe((state, previous) => {
+    if (state.saves[formId]?.phase !== 'saving') return;
+    if (previous.saves[formId]?.phase === 'saving') return;
+    stop();
+    const focused = document.activeElement?.closest('[data-sonner-toast]');
+    if (focused?.querySelector('[data-resumed]')) leaveToaster();
+    toast.dismiss(id);
+  });
   toast({
-    id: `resumed:${formId}`,
+    ...{ 'data-resumed': true },
+    id,
+    onDismiss: stop,
     tone: 'neutral',
     title: 'Your changes are back on top of the saved version.',
     text: 'Save again to add them.',
@@ -1006,12 +1055,11 @@ const showResumed = (formId: FormId, narrow: boolean) =>
       label: 'Save again',
       onClick: () => {
         leaveToaster();
-        if (saveGates.get(formId)?.again()) {
-          toast.dismiss(`resumed:${formId}`);
-        }
+        saveGates.get(formId)?.again();
       },
     },
   });
+};
 
 // The prompt is a bottom-right toast, so the form stays editable behind it. One
 // toast per document: its id holds the path, and leaving the document removes it
@@ -1027,6 +1075,9 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
   const cause = stale?.cause;
   const fields = stale?.leftoverFields.join(', ');
   const fieldCount = stale?.leftoverFields.length ?? 0;
+  const template = stale?.unfit?.template;
+  const unfitFields = stale?.unfit?.fields.join(', ');
+  const refused = stale?.refused === true;
   // `stale` is a new object whenever the form changes. The toast must not show
   // again for that, so the effect keys on what the toast says, and the buttons
   // read the latest actions. While the confirm is open the buttons do nothing.
@@ -1035,7 +1086,15 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
     // Sonner returns focus to its toast; the new form column must find focus on `body`.
     leaveToaster();
     stale?.resume();
-    if (cause === 'conflict') showResumed(scope.formId, narrow);
+    const store = readFormStore();
+    const unsaved = formStatus(store.forms[scope.formId]) === 'dirty';
+    // A prompt that follows needs an answer first, and two would stack. A save
+    // already running reports its own result.
+    const prompted = offeredCopies(store, scope.formId) !== undefined;
+    const saving = store.saves[scope.formId]?.phase === 'saving';
+    if (refused && unsaved && !prompted && !saving) {
+      showResumed(scope.formId, narrow);
+    }
   });
   // The picker closes with the discard. The toast's Discard button goes away with the copies,
   // so focus returns to the picker's opener, else to the form's scroll region.
@@ -1057,31 +1116,73 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
     shown.current = stale?.copies ?? [];
     setConfirming(true);
   });
-  const toastId = `resume-draft:${scope.path}`;
+  const copy = useEffectEvent(() => {
+    if (confirming || !stale?.unfit) return;
+    void copyEdits(stale.unfit.values);
+  });
+  // Sonner drops a toast that reuses the id of one it is still removing. So a
+  // prompt that closed takes a new id after a refused save. A prompt that is
+  // up keeps its id and changes in place, so two never show together.
+  const refusals = useFormStore((state) => state.refusals[scope.formId]);
+  const nextId = refusals
+    ? `resume-draft:${scope.path}:${refusals}`
+    : `resume-draft:${scope.path}`;
+  const toastId = (cause && promptsUp.get(scope.path)) || nextId;
+  const raisedId = useRef(toastId);
   useEffect(() => {
+    if (raisedId.current !== toastId) {
+      toast.dismiss(raisedId.current);
+      forgetPrompt(raisedId.current);
+    }
+    raisedId.current = toastId;
     if (!cause) {
       toast.dismiss(toastId);
+      forgetPrompt(toastId);
+      return;
+    }
+    const discard = {
+      label: 'Discard',
+      destructive: true,
+      onClick: askToDiscard,
+    };
+    promptsUp.set(scope.path, toastId);
+    const shared = {
+      id: toastId,
+      actionsInline: !narrow,
+      dismissible: false,
+      duration: Number.POSITIVE_INFINITY,
+      secondaryAction: discard,
+    };
+    if (cause === 'template') {
+      toast({
+        ...shared,
+        tone: refused ? 'error' : 'warning',
+        title: refused ? REFUSED_TITLE : 'Some edits don’t fit this template',
+        text: `This document now uses the ${template} template. Kept in this browser: ${unfitFields}.`,
+        action: { label: 'Copy edits', onClick: copy },
+      });
       return;
     }
     toast({
-      id: toastId,
-      tone: 'warning',
-      actionsInline: !narrow,
-      title: 'Resume your unsaved edits?',
+      ...shared,
+      tone: refused ? 'error' : 'warning',
+      title: refused ? REFUSED_TITLE : 'Resume your unsaved edits?',
       text:
         cause === 'leftover'
           ? leftoverText(fields ?? '', fieldCount)
-          : RESUME_TEXT[cause],
-      dismissible: false,
-      duration: Number.POSITIVE_INFINITY,
+          : RESUME_TEXT[refused ? 'conflict' : cause],
       action: { label: 'Resume', onClick: resume },
-      secondaryAction: {
-        label: 'Discard',
-        destructive: true,
-        onClick: askToDiscard,
-      },
     });
-  }, [cause, fields, fieldCount, toastId, narrow]);
+  }, [
+    cause,
+    fields,
+    fieldCount,
+    template,
+    unfitFields,
+    refused,
+    toastId,
+    narrow,
+  ]);
   // A change of wording replaces the toast in place; only an empty list or a
   // different document takes it away.
   useToastOwner(toastId, cause !== undefined);
@@ -1269,6 +1370,9 @@ function FormScroller({
   const remembered = useRef(0);
   const branchCard = useBranchSaveStore((state) => state.record !== null);
   const cardTop = useCardTop();
+  // A waiting-draft prompt covers the last field on a narrow screen.
+  const prompted = useStaleDraft() !== null;
+  const narrow = useTier() !== 'desktop';
   useEffect(() => {
     const element = scroller.current;
     if (!element) return;
@@ -1296,6 +1400,7 @@ function FormScroller({
       hidden={hidden}
       className={cn(
         'min-h-0 flex-1 overflow-y-auto outline-none',
+        prompted && narrow && 'pb-72',
         hidden && 'hidden'
       )}
       style={

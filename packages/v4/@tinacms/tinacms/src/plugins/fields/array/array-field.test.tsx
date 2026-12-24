@@ -361,7 +361,10 @@ describe('ArrayField value updates', () => {
     expect(screen.getByTestId('form-status')).toHaveTextContent('dirty');
 
     await userEvent.click(screen.getByText('save'));
-    expect(onSave).toHaveBeenCalledWith({ authors: [{ name: 'Ivana' }] });
+    expect(onSave).toHaveBeenCalledWith(
+      { authors: [{ name: 'Ivana' }] },
+      undefined
+    );
     expect(await screen.findByTestId('form-status')).toHaveTextContent('clean');
 
     await userEvent.type(name, 'b');

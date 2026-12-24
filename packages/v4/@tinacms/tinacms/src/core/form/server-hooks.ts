@@ -92,6 +92,7 @@ const contentSaveInputSchema = z.object({
   path: z.string(),
   value: z.record(z.string(), z.unknown()),
   branch: z.string().optional(),
+  baseRef: z.string().min(1).optional(),
 });
 
 const documentEntrySchema = z.object({
@@ -100,6 +101,19 @@ const documentEntrySchema = z.object({
   updatedAt: z.string().optional(),
   lastAuthor: z.object({ name: z.string() }).optional(),
   document: z.record(z.string(), z.unknown()),
+  // This reads the answer after the write. So it drops a bad version, which must
+  // not fail a save that the file already holds.
+  version: z
+    .string()
+    .min(1)
+    .optional()
+    .catch((ctx) => {
+      console.error(
+        '[tinacms] Ignored an invalid document version from the content provider. A version is a non-empty string or is left out:',
+        ctx.input
+      );
+      return undefined;
+    }),
 });
 
 export interface ServerSaveConfig {
@@ -203,6 +217,7 @@ export const createServerSave =
         path: documentPath,
         value,
         branch,
+        ...(save.baseRef === undefined ? {} : { baseRef: save.baseRef }),
       })
     );
     const entry: DocumentEntry = {
@@ -213,6 +228,7 @@ export const createServerSave =
         ? { name: written.lastAuthor.name }
         : undefined,
       document: written.document,
+      ...(written.version === undefined ? {} : { version: written.version }),
     };
     const hookWarnings: string[] = [];
     if (scope) {

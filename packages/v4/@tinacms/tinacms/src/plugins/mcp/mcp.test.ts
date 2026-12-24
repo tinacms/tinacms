@@ -1177,6 +1177,98 @@ describe('the MCP tools: round 2 checks', () => {
   });
 });
 
+describe('a versioned content provider behind the RPC handler', () => {
+  const PATH = 'content/posts/a.md';
+  let revision: number;
+  let stored: TinaDocument | null;
+
+  const entry = () =>
+    stored ? { path: PATH, document: stored, version: `v${revision}` } : null;
+
+  const versioned = definePlugin({
+    name: 'test-versioned-content',
+    provides: ['content'],
+    server: async () => ({
+      default: defineServerPlugin({
+        get: async () => entry(),
+        update: async ({ value, baseRef }: ContentSaveInput) => {
+          if (baseRef !== undefined) {
+            if (!stored) throw new ProviderRefusalError('not-found', 'gone');
+            if (baseRef !== `v${revision}`) {
+              throw new ProviderRefusalError('conflict', 'stale');
+            }
+          }
+          revision += 1;
+          stored = value;
+          return entry();
+        },
+      }),
+    }),
+  });
+
+  const start = () => {
+    revision = 1;
+    stored = { title: 'Alpha' };
+    const handler = handlerWith([authPlugin(), versioned]);
+    const rpc = async (baseRef: unknown) => {
+      const response = await handler(
+        new Request(MCP_URL.replace('/mcp', '/content/update'), {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: 'Bearer editor-token',
+          },
+          body: JSON.stringify({
+            collection: 'post',
+            path: PATH,
+            value: { title: 'Mine' },
+            baseRef,
+          }),
+        })
+      );
+      return { status: response.status, body: await response.json() };
+    };
+    return { client: tools('editor-token', handler), rpc };
+  };
+
+  it('checks the baseRef of an RPC content/update, through the server hooks', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { rpc } = start();
+    for (const invalid of ['', null, 1]) {
+      expect(JSON.stringify((await rpc(invalid)).body)).toContain(
+        'invalid-input'
+      );
+    }
+    expect((await rpc('old')).status).toBe(409);
+    expect(stored).toEqual({ title: 'Alpha' });
+    expect((await rpc('v1')).body).toMatchObject({
+      entry: { version: 'v2' },
+    });
+    stored = null;
+    expect(JSON.stringify((await rpc('v2')).body)).toContain('not-found');
+    expect(stored).toBeNull();
+  });
+
+  it('refuses an update_document with an old or invalid baseRef and writes nothing', async () => {
+    const { client } = start();
+    const update = (baseRef: unknown) =>
+      client.callTool('update_document', {
+        collection: 'post',
+        path: PATH,
+        values: { title: 'Mine' },
+        baseRef,
+      });
+    expect(await update('old')).toMatchObject({
+      isError: true,
+      value: { code: 'conflict' },
+    });
+    for (const invalid of ['', null, 1]) {
+      expect(await update(invalid)).toMatchObject({ isError: true });
+    }
+    expect(stored).toEqual({ title: 'Alpha' });
+  });
+});
+
 describe('the MCP tools: templated collections', () => {
   const templatedSchema: TinaSchema = {
     collections: [
@@ -1214,6 +1306,38 @@ describe('the MCP tools: templated collections', () => {
 
   const client = () =>
     tools('editor-token', handlerWith(undefined, { schema: templatedSchema }));
+
+  it('answers conflict, not invalid-input, when the template changed since the version', async () => {
+    const update = vi.fn();
+    const changed = definePlugin({
+      name: 'test-changed-template',
+      provides: ['content'],
+      server: async () => ({
+        default: defineServerPlugin({
+          get: async () => ({
+            path: 'content/docs/start.mdx',
+            document: { _template: 'reference', title: 'Start' },
+            version: 'v2',
+          }),
+          update,
+        }),
+      }),
+    });
+    const answer = await tools(
+      'editor-token',
+      handlerWith([authPlugin(), changed], { schema: templatedSchema })
+    ).callTool('update_document', {
+      collection: 'doc',
+      path: 'content/docs/start.mdx',
+      values: { summary: 'Mine' },
+      baseRef: 'v1',
+    });
+    expect(answer).toMatchObject({
+      isError: true,
+      value: { code: 'conflict' },
+    });
+    expect(update).not.toHaveBeenCalled();
+  });
 
   it('lists templates instead of fields for a templated collection', async () => {
     const { isError, value } = await client().callTool('list_collections');

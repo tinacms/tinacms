@@ -119,7 +119,8 @@ describe('hidden field', () => {
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(onSave).toHaveBeenCalled());
     expect(onSave).toHaveBeenCalledWith(
-      expect.objectContaining({ title: 'Ab', meta: { k: '' } })
+      expect.objectContaining({ title: 'Ab', meta: { k: '' } }),
+      undefined
     );
   });
 });

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Dirent } from 'node:fs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -84,10 +84,18 @@ export interface RenameOptions {
 }
 
 export interface LocalDataLayer extends ContentProvider {
+  // A caller can still pass options fourth, as before `baseRef`.
   update(
     collection: string,
     path: string,
     value: TinaDocument,
+    options: UpdateOptions
+  ): Promise<DocumentEntry>;
+  update(
+    collection: string,
+    path: string,
+    value: TinaDocument,
+    baseRef?: string,
     options?: UpdateOptions
   ): Promise<DocumentEntry>;
   create(
@@ -206,6 +214,9 @@ const REFUSAL_MESSAGES = {
 
 const refusal = (code: ProviderRefusalCode, message: string) =>
   new ProviderRefusalError(code, message);
+
+const versionOf = (raw: string): string =>
+  createHash('sha256').update(raw).digest('hex');
 
 const invalidTemplate = () =>
   refusal('invalid-template', CONTENT_ERROR_MESSAGES['invalid-template']);
@@ -969,6 +980,7 @@ export const createLocalDataLayer = (
       return {
         path: documentIdFor(absolute),
         ...(await modifiedTimeOf(absolute)),
+        version: versionOf(raw),
         document: adapter.parse(raw, collection.bodyField),
       };
     },
@@ -1046,7 +1058,18 @@ export const createLocalDataLayer = (
       return queryDocuments({ summaries, root, emptyFolders, query });
     },
 
-    async update(collectionName, documentPath, value, updateOptions) {
+    async update(
+      collectionName: string,
+      documentPath: string,
+      value: TinaDocument,
+      fourth?: string | UpdateOptions,
+      fifth?: UpdateOptions
+    ) {
+      // `null` is an object too: JS callers that pass it get no `baseRef`.
+      const [baseRef, updateOptions] =
+        typeof fourth === 'object'
+          ? [undefined, fourth ?? fifth]
+          : [fourth, fifth];
       const collection = collectionFor(collectionName);
       const target = await resolveOwnedPath(collection, documentPath);
       const { realAbsolute, adapter, canonicalPath } = target;
@@ -1061,6 +1084,14 @@ export const createLocalDataLayer = (
             previousRaw = await fs.readFile(realAbsolute, 'utf8');
           } catch (cause) {
             if (!isMissingFileError(cause)) throw refusedWrite(cause);
+          }
+          if (baseRef !== undefined) {
+            if (previousRaw === undefined) {
+              throw refusal('not-found', CONTENT_ERROR_MESSAGES['not-found']);
+            }
+            if (versionOf(previousRaw) !== baseRef) {
+              throw refusal('conflict', CONTENT_ERROR_MESSAGES.conflict);
+            }
           }
           if (previousRaw === undefined) {
             // A save to a missing path is a create (ADR-019 §5).
@@ -1084,11 +1115,14 @@ export const createLocalDataLayer = (
             throw refusedWrite(cause);
           }
           await syncIndex({ changed: [canonicalPath] });
-          return entryOf(
-            canonicalPath,
-            realAbsolute,
-            adapter.parse(raw, collection.bodyField)
-          );
+          return {
+            ...(await entryOf(
+              canonicalPath,
+              realAbsolute,
+              adapter.parse(raw, collection.bodyField)
+            )),
+            version: versionOf(raw),
+          };
         })
       );
     },
@@ -1135,11 +1169,14 @@ export const createLocalDataLayer = (
           );
         }
         await syncIndex({ changed: [canonicalPath] });
-        return entryOf(
-          canonicalPath,
-          realAbsolute,
-          adapter.parse(raw, collection.bodyField)
-        );
+        return {
+          ...(await entryOf(
+            canonicalPath,
+            realAbsolute,
+            adapter.parse(raw, collection.bodyField)
+          )),
+          version: versionOf(raw),
+        };
       });
     },
 
