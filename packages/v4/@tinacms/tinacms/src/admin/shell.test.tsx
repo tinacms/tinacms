@@ -4167,6 +4167,16 @@ describe('Save to new branch', () => {
       }
     );
 
+    it('reads the saved document again after a save that reuses the deleted name', async () => {
+      const { finish } = await startBranchSave(undefined, undefined, {
+        deletedBranchTo: 'feature/news',
+      });
+      await finish();
+      await goTo(hashOf(B));
+      await goTo(helloHash);
+      expect(titleField()).toHaveValue('Hello!');
+    });
+
     it('checks a document edited before a save that reuses the deleted name', async () => {
       const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
       onTestFinished(() => errors.mockRestore());

@@ -54,7 +54,10 @@ describe('startBranchSave', () => {
   ])('refuses to start while %s runs', async (_name, run) => {
     const action = vi.fn(() => new Promise<never>(() => {}));
     run();
-    await startBranchSave(runtimeWith(action), request, async () => false);
+    await startBranchSave(runtimeWith(action), request, {
+      takeSavedVersion: async () => false,
+      forgetContent: () => {},
+    });
     expect(useBranchSaveStore.getState().record).toBeNull();
     expect(action).not.toHaveBeenCalled();
   });

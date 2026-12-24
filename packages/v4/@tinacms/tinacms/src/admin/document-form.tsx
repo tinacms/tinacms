@@ -92,6 +92,7 @@ import {
   useBranchSaveStore,
 } from './branch-save';
 import { useCardTop } from './use-card-top';
+import { useForgetContent } from '../editor/content-queries';
 import { isConflictError, useTakeSavedVersion } from '../editor/save-conflict';
 import type { TinaDocument } from '../core/schema/types';
 import type { StoredDraft } from '../form/drafts';
@@ -343,6 +344,7 @@ function SaveButton() {
   const setPending = (next: boolean) =>
     useFormStore.getState().setSavePending(formId, next);
   const takeSavedVersion = useTakeSavedVersion();
+  const forgetContent = useForgetContent();
   const [dialog, setDialog] = useState<DialogState | null>(null);
   // What the dialog shows, kept while it fades out.
   const [shownDialog, setShownDialog] = useState<DialogState | null>(null);
@@ -692,7 +694,7 @@ function SaveButton() {
         collection: scope.collection.name,
         document: documentTitle(values, scope.path),
       },
-      takeSavedVersion
+      { takeSavedVersion, forgetContent }
     );
   };
 
