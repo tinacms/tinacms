@@ -1918,11 +1918,13 @@ export class Resolver {
         continue;
       }
       if (field.type === 'datetime' && !field.list) {
-        if (
-          fieldParams[field.name] === undefined &&
-          existingData?.[field.name] !== undefined
-        )
-          accum[field.name] = existingData[field.name];
+        // V3 editors clear dates by omission. V4 partial updates clear them with null.
+        if (field.partialUpdates && fieldParams[field.name] === undefined) {
+          if (!existingData && field.required)
+            throw new Error(`Required datetime: ${field.name}`);
+          if (existingData?.[field.name] !== undefined)
+            accum[field.name] = existingData[field.name];
+        }
         continue;
       }
       if (

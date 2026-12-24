@@ -29,4 +29,4 @@ Reference filters now use the submitted target collections. Reference lists coun
 
 Image filters compare stored paths, including entries in image lists. The `exists` filter checks whether a field has a non-null value.
 
-Explicit null clears an optional datetime and is rejected for a required datetime. Partial updates preserve omitted scalar datetimes.
+Explicit null clears an optional datetime and is rejected for a required datetime. V4 creates reject missing required datetimes and partial updates preserve omitted dates. V3 editors can still clear optional dates by omitting them.

@@ -228,7 +228,7 @@ export async function buildV4GraphQL(
       case 'boolean':
         return { ...base, type: 'boolean' };
       case 'datetime':
-        return { ...base, type: 'datetime' };
+        return { ...base, type: 'datetime', partialUpdates: true };
       case 'image':
         return { ...base, type: 'image' };
     }

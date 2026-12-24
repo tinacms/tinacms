@@ -728,6 +728,86 @@ it.each([
   expect(JSON.parse(readFile()).publishDate).toBeNull();
 });
 
+it('clears an omitted optional scalar date on a v3 editor save', async () => {
+  const {
+    graphQLSchema: graphql,
+    tinaSchema,
+    lookup,
+  } = await buildDotTinaFiles({
+    config: {
+      build: { publicFolder: 'public', outputFolder: 'admin' },
+      schema: {
+        collections: [
+          {
+            name: 'post',
+            path: 'posts',
+            format: 'json',
+            fields: [
+              { name: 'title', type: 'string' },
+              { name: 'publishDate', type: 'datetime', required: false },
+            ],
+          },
+        ],
+      },
+    },
+  });
+  const { database, readFile } = await indexDocument(
+    { schema: tinaSchema.schema, graphql, lookup },
+    'posts/old.json',
+    JSON.stringify({ title: 'Old', publishDate: '2026-04-01' })
+  );
+  const saved = await resolve({
+    database,
+    variables: {},
+    query:
+      'mutation { updateDocument(collection:"post",relativePath:"old.json",params:{post:{title:"Edited"}}){... on Post{title publishDate}} }',
+  });
+  expect(saved.errors).toBeUndefined();
+  expect(JSON.parse(readFile())).toEqual({ title: 'Edited' });
+});
+
+it('requires scalar dates on v4 creation and preserves omitted dates on updates', async () => {
+  const fields = [
+    post.fields[0],
+    {
+      name: 'publishDate',
+      type: 'datetime',
+      validators: [{ name: 'required' }],
+    },
+  ];
+  const original = JSON.stringify({ title: 'Old', publishDate: '2026-04-01' });
+  const { database, readFile } = await indexDocument(
+    {
+      ...lock,
+      primitives: { datetime: 1, string: 1 },
+      schema: { collections: [{ ...post, fields }] },
+    },
+    'posts/old.json',
+    original
+  );
+  const run = (query: string) =>
+    resolve({ database, variables: {}, silenceErrors: true, query });
+  for (const mutation of [
+    'createPost(relativePath:"new.json",params:{title:"New"}){title}',
+    'createDocument(collection:"post",relativePath:"new.json",params:{post:{title:"New"}}){... on Post{title}}',
+  ]) {
+    const result = await run(`mutation { ${mutation} }`);
+    expect(result.errors?.[0].message).toContain(
+      'Required datetime: publishDate'
+    );
+    expect(readFile()).toBe(original);
+    expect(await database.documentExists('posts/new.json')).toBe(false);
+  }
+  const saved = await run(
+    'mutation {updatePost(relativePath:"old.json",params:{title:"Edited"}){title publishDate}}'
+  );
+  expect(saved.errors).toBeUndefined();
+  expect(JSON.parse(readFile())).toEqual({
+    title: 'Edited',
+    publishDate: '2026-04-01',
+  });
+});
+
 it('resolves ordered reference lists and nested targets before and after mutation', async () => {
   const title = { name: 'title', type: 'string' };
   const related = {

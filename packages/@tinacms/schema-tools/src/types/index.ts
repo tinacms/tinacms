@@ -275,6 +275,8 @@ export type DateTimeField = (
 ) &
   BaseField & {
     type: 'datetime';
+    /** V4 distinguishes an omitted date on update from an explicit null. */
+    partialUpdates?: boolean;
     /** Whether each datetime entry is required independently of the list. */
     itemRequired?: boolean;
   };
