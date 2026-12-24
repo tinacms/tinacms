@@ -84,3 +84,26 @@ describe('TinaCloudCloudinaryMediaStore.list', () => {
     });
   });
 });
+
+describe('TinaCloudCloudinaryMediaStore.delete', () => {
+  it('adds clientID after the kind of file', async () => {
+    const fetchWithToken = vi.fn().mockResolvedValue(new Response('{}'));
+    const Store = createTinaCloudCloudinaryMediaStore();
+    const store = new Store({
+      clientId: 'abc',
+      authProvider: { fetchWithToken },
+    } as never);
+
+    await store.delete({
+      type: 'file',
+      id: 'clip',
+      filename: 'clip',
+      directory: '/',
+      src: 'https://res.cloudinary.com/demo/video/upload/v1/clip.mp4',
+    });
+
+    expect(fetchWithToken.mock.calls[0][0]).toBe(
+      '/api/cloudinary/media/clip?resource_type=video&type=upload&clientID=abc'
+    );
+  });
+});

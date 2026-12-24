@@ -99,8 +99,16 @@ export class CloudinaryMediaStore implements MediaStore {
     return newFiles;
   }
   async delete(media: Media) {
+    // Cloudinary keeps ids apart by kind of file, which its addresses name.
+    const [, resourceType, deliveryType] =
+      media.src?.match(
+        /\/(image|video|raw)\/(upload|private|authenticated)\//
+      ) ?? [];
+    const query = resourceType
+      ? `?${new URLSearchParams({ resource_type: resourceType, type: deliveryType })}`
+      : '';
     await this.fetchFunction(
-      `${this.baseUrl}/${encodeURIComponent(media.id)}`,
+      `${this.baseUrl}/${encodeURIComponent(media.id)}${query}`,
       {
         method: 'DELETE',
       }

@@ -324,6 +324,26 @@ const findErrorMessage = (e: any) => {
   return 'an error occurred';
 };
 
+const RESOURCE_TYPES = ['image', 'video', 'raw'];
+const DELIVERY_TYPES = ['upload', 'private', 'authenticated'];
+
+/**
+ * Which of the files sharing an id to destroy. The SDK puts `resource_type` in
+ * the address it calls, so only known values pass.
+ */
+function destroyOptions(req: NextApiRequest) {
+  const { resource_type, type } = req.query;
+  if (
+    typeof resource_type !== 'string' ||
+    typeof type !== 'string' ||
+    !RESOURCE_TYPES.includes(resource_type) ||
+    !DELIVERY_TYPES.includes(type)
+  ) {
+    return {};
+  }
+  return { resource_type, type };
+}
+
 async function deleteAsset(req: NextApiRequest, res: NextApiResponse) {
   const { media } = req.query;
   const [, rawPublicId] = media as string[];
@@ -340,7 +360,7 @@ async function deleteAsset(req: NextApiRequest, res: NextApiResponse) {
     throw e;
   }
 
-  cloudinary.uploader.destroy(public_id, {}, (err: any) => {
+  cloudinary.uploader.destroy(public_id, destroyOptions(req), (err: any) => {
     if (err) res.status(500);
     res.json({
       err,

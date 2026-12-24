@@ -197,4 +197,62 @@ describe('the Cloudinary store behind the manager', () => {
     expect(failure).toBeInstanceOf(Error);
     expect(sent).toEqual([]);
   });
+
+  it.each([
+    [
+      'https://res.cloudinary.com/demo/video/upload/v1/clip.mp4',
+      '?resource_type=video&type=upload',
+    ],
+    [
+      'https://demo-res.cloudinary.com/raw/authenticated/v1/a.csv',
+      '?resource_type=raw&type=authenticated',
+    ],
+    [
+      'https://res.cloudinary.com/raw/image/private/video/upload/clip.jpg',
+      '?resource_type=image&type=private',
+    ],
+    ['https://res.cloudinary.com/demo/image/fetch/https://x.test/a.jpg', ''],
+    [undefined, ''],
+  ])('deletes a listed item at %s', async (src, query) => {
+    const store = new CloudinaryMediaStore();
+    const fetchFunction = vi.fn().mockResolvedValue(Response.json({}));
+    store.fetchFunction = fetchFunction;
+
+    await store.delete({
+      type: 'file',
+      id: 'a/clip',
+      filename: 'clip',
+      directory: 'a',
+      src,
+    });
+
+    expect(fetchFunction).toHaveBeenCalledWith(
+      `/api/cloudinary/media/a%2Fclip${query}`,
+      { method: 'DELETE' }
+    );
+  });
+
+  it('deletes the file it just uploaded, by its kind', async () => {
+    const store = new CloudinaryMediaStore();
+    const fetchFunction = vi.fn().mockResolvedValue(
+      Response.json({
+        public_id: 'clip-1',
+        secure_url:
+          'https://res.cloudinary.com/demo/video/upload/v1/clip-1.mp4',
+      })
+    );
+    store.fetchFunction = fetchFunction;
+    const persisted = store.persist([
+      { directory: '', file: new File(['x'], 'clip.mp4') },
+    ]);
+    await vi.runAllTimersAsync();
+    const [saved] = await persisted;
+
+    await store.delete(saved);
+
+    expect(fetchFunction).toHaveBeenLastCalledWith(
+      '/api/cloudinary/media/clip-1?resource_type=video&type=upload',
+      { method: 'DELETE' }
+    );
+  });
 });

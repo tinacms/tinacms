@@ -5,7 +5,7 @@ import { PassThrough } from 'node:stream';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { uploader, api } = vi.hoisted(() => ({
-  uploader: { upload: vi.fn() },
+  uploader: { upload: vi.fn(), destroy: vi.fn() },
   api: { resources: vi.fn() },
 }));
 
@@ -34,8 +34,8 @@ beforeEach(() => {
     const { name, ext } = path.parse(filePath);
     const id =
       options.public_id ??
-      `${name}${resource_type === 'raw' ? ext : ''}`.replace('+', '_');
-    const folder = options.folder.replace('&', '_');
+      `${name}${resource_type === 'raw' ? ext : ''}`.replaceAll('+', '_');
+    const folder = options.folder.replaceAll('&', '_');
     const public_id = folder ? `${folder}/${id}` : id;
     if (assets.has(public_id)) {
       return { public_id, resource_type, existing: true };
@@ -221,4 +221,82 @@ describe('next-tinacms-cloudinary upload', () => {
       expect(tempFolders()).toEqual(before);
     }
   );
+});
+
+describe('next-tinacms-cloudinary delete', () => {
+  /** Files keyed as Cloudinary keys them, with the SDK's defaults. */
+  let held: Set<string>;
+
+  beforeEach(() => {
+    uploader.destroy.mockImplementation((id, options, done) => {
+      held.delete(
+        `${options.resource_type ?? 'image'}/${options.type ?? 'upload'}/${id}`
+      );
+      done();
+    });
+  });
+
+  const remove = async (id: string, query: Record<string, unknown> = {}) => {
+    const res = { status: vi.fn(), json: vi.fn() };
+    res.status.mockReturnValue(res);
+    const handler = createMediaHandler({
+      cloud_name: 'test-cloud',
+      api_key: 'test-key',
+      api_secret: 'test-secret',
+      authorized: async () => true,
+    });
+    await handler(
+      {
+        method: 'DELETE',
+        query: { media: ['media', id], ...query },
+      } as never,
+      res as never
+    );
+    return res;
+  };
+
+  it.each([
+    ['video/upload/clip', 'image/upload/clip'],
+    ['image/upload/clip', 'video/upload/clip'],
+    ['raw/upload/a.csv', 'image/upload/a.csv'],
+    ['image/upload/a.csv', 'raw/upload/a.csv'],
+    ['image/authenticated/clip', 'image/upload/clip'],
+    ['image/upload/clip', 'image/authenticated/clip'],
+  ])('removes %s and leaves %s', async (picked, other) => {
+    held = new Set([picked, other]);
+    const [resource_type, type, id] = picked.split('/');
+
+    await remove(id, { resource_type, type });
+
+    expect([...held]).toEqual([other]);
+  });
+
+  it.each([
+    ['no kind', {}],
+    ['only a resource type', { resource_type: 'video' }],
+    ['a repeated value', { resource_type: ['video', 'video'], type: 'upload' }],
+    ['an unknown resource type', { resource_type: '../x', type: 'upload' }],
+    ['an unknown delivery type', { resource_type: 'video', type: 'fetch' }],
+  ])('removes the uploaded image with %s', async (_case, query) => {
+    held = new Set(['image/upload/clip', 'video/upload/clip']);
+
+    const res = await remove('clip', query);
+
+    expect([...held]).toEqual(['video/upload/clip']);
+    expect(uploader.destroy.mock.calls[0][1]).toEqual({});
+    expect(res.json).toHaveBeenCalledWith({
+      err: undefined,
+      public_id: 'clip',
+    });
+  });
+
+  it('refuses a path it refused before, whatever the kind', async () => {
+    const answer = await remove('../clip', {
+      resource_type: 'video',
+      type: 'upload',
+    });
+
+    expect(answer.status).toHaveBeenCalledWith(400);
+    expect(uploader.destroy).not.toHaveBeenCalled();
+  });
 });
