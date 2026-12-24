@@ -48,7 +48,7 @@ import {
   useDraftCounts,
   useNewDocumentDrafts,
 } from './collection-documents';
-import { contentKeys } from './content-queries';
+import { contentKeys, useDocument } from './content-queries';
 import { type TinaRuntime, TinaRuntimeContext } from './context';
 
 const unsavedScan = vi.hoisted(() => ({ fails: false }));
@@ -543,6 +543,36 @@ describe('useCollectionActions', () => {
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: contentKeys.list('post', undefined),
     });
+  });
+
+  it('shows the moved file to a screen that is open on the new name', async () => {
+    const from = 'content/posts/a/hello.mdx';
+    const to = 'content/posts/a/renamed.mdx';
+    let filePath = from;
+    const { wrapper } = setup(
+      provider({
+        get: vi.fn(async (_c, path) =>
+          path === filePath ? { ...ORIGINAL, path } : null
+        ),
+        rename: vi.fn(async (_c, _from, path) => {
+          filePath = path;
+          return { entry: { path }, referrers: [] };
+        }),
+      })
+    );
+    const { result } = renderHook(
+      () => ({
+        read: useDocument('post', to),
+        actions: useCollectionActions('post'),
+      }),
+      { wrapper }
+    );
+    await waitFor(() => expect(result.current.read.isLoading).toBe(false));
+    expect(result.current.read.entry).toBeNull();
+    await act(() => result.current.actions.renameDocument(from, to));
+    await waitFor(() =>
+      expect(result.current.read.entry).toEqual({ ...ORIGINAL, path: to })
+    );
   });
 
   it('resolves a rename and keeps the draft when storage refuses writes', async () => {

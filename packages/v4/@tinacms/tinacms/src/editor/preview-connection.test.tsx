@@ -287,8 +287,8 @@ describe('usePreviewConnection after a rename', () => {
       return null;
     }
     const iframe = fakeIframe();
-    // The page that references `target` mounts anew on each open.
-    function Ui({ target, visit }: { target: string; visit: number }) {
+    // The document that references `target` mounts anew on each open.
+    const Ui = ({ target, visit }: { target: string; visit: number }) => {
       return (
         <TinaProvider config={config}>
           <Actions />
@@ -311,7 +311,7 @@ describe('usePreviewConnection after a rename', () => {
           </FormProvider>
         </TinaProvider>
       );
-    }
+    };
     let visit = 0;
     const view = render(<Ui target={at('a/x')} visit={visit} />);
     const open = async (target: string, title: string) => {
