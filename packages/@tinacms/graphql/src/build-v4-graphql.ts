@@ -54,6 +54,13 @@ const field = header.extend({
         fields: z.array(z.unknown()),
         key: z.string().optional(),
         inline: z.boolean().optional(),
+        match: z
+          .object({
+            start: identifier,
+            end: identifier,
+            name: identifier.optional(),
+          })
+          .optional(),
       })
     )
     .optional(),
@@ -182,6 +189,11 @@ export async function buildV4GraphQL(
     const templates = f.templates?.map((t) => ({
       ...t,
       name: t.name,
+      match: t.match && {
+        start: t.match.start,
+        end: t.match.end,
+        name: t.match.name,
+      },
       fields: mapFields(t.fields, `${location}.${t.name}`, pinned, markdown),
     }));
     if (

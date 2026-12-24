@@ -2285,6 +2285,49 @@ it('reads stored Slate JSON list items alongside empty entries', async () => {
   expect(result.data?.post).toEqual(data);
 });
 
+it('reads a configured Markdown shortcode as a component locally and from a lock', async () => {
+  const match = { start: '{{<', end: '>}}', name: 'pin' };
+  const templates = [
+    {
+      name: 'Pin',
+      key: 'Pin',
+      match,
+      fields: [{ name: 'kind', type: 'string' }],
+    },
+  ];
+  const collections = [
+    {
+      ...post,
+      format: 'md',
+      fields: [{ name: 'body', type: 'rich-text', isBody: true, templates }],
+    },
+  ];
+  const local = await buildV4GraphQL(collections);
+  expect(local.tinaSchema.getCollection('post').fields[0]).toMatchObject({
+    templates: [{ match }],
+  });
+  const { database } = await indexDocument(
+    {
+      ...lock,
+      primitives: { string: 1, 'rich-text': 1 },
+      schema: { collections },
+    },
+    'posts/post.md',
+    '---\n---\n\n{{< pin kind="featured" >}}\n'
+  );
+  const result = await resolve({
+    database,
+    variables: {},
+    query: '{post(relativePath:"post.md"){body}}',
+  });
+  expect(result.errors).toBeUndefined();
+  expect(result.data?.post.body.children[0]).toMatchObject({
+    type: 'mdxJsxFlowElement',
+    name: 'Pin',
+    props: { kind: 'featured' },
+  });
+});
+
 it('round-trips preserved Markdown source in a v4 rich-text list', async () => {
   const source = '<Greeting message={isOpen ? "Open" : "Closed"} />';
   const templates = [

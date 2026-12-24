@@ -737,10 +737,7 @@ export class Resolver {
     return this.getDocument(realPath);
   };
 
-  /**
-   * Returns top-level fields which are not defined in the collection, so their
-   * values are not eliminated from Tina when new values are saved
-   */
+  // Keep stored fields that are no longer in the schema.
   public resolveLegacyValues = (oldDoc, collection: Collection<true>) => {
     const legacyValues = {};
     Object.entries(oldDoc).forEach(([key, value]) => {
@@ -1006,7 +1003,7 @@ export class Resolver {
     }
   };
 
-  /** Validate collection boundaries and format, then return the POSIX path used by stored references. */
+  // Stored references use POSIX paths.
   private getValidatedPath = (
     collectionName: string,
     relativePath: string,
@@ -1229,10 +1226,7 @@ export class Resolver {
     return this.getDocument(realPath);
   };
 
-  /**
-   * Rewrites the auth collection's user store without the admin check, so the
-   * caller must check the request user.
-   */
+  // The caller must authorize the request user. This internal write skips the admin check.
   public updateAuthDocumentInternal = async (
     update: (rawData: Record<string, any>) => Record<string, any>
   ) => {
@@ -1869,7 +1863,7 @@ export class Resolver {
     return false;
   };
 
-  /** Group reference locations by collection and referring document. */
+  // Group reference locations by collection and referring document.
   private findReferences = async (id: string, c: Collection) => {
     const references: Record<string, Record<string, string[]>> = {};
     await this.database.query(

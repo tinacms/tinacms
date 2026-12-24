@@ -66,3 +66,5 @@ Object list filters apply sibling conditions to the same entry. Numeric membersh
 Legacy locks are checked for a valid GraphQL schema and matching query lookup entries before indexing.
 
 V4 collections can explicitly select the repository root with `path: ""`. Legacy connection lookups must include every filter target.
+
+V4 rich-text templates preserve Markdown shortcode delimiters and aliases locally and when indexing a lock.
