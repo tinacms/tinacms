@@ -1,5 +1,5 @@
 import type { Schema } from '@tinacms/schema-tools';
-import type { DocumentNode } from 'graphql';
+import { assertValidSchema, buildASTSchema, type DocumentNode } from 'graphql';
 import { z } from 'zod';
 import { buildV4GraphQL } from './build-v4-graphql';
 import type { LookupMapType } from './database';
@@ -49,8 +49,8 @@ export async function loadTinaLock(input: unknown): Promise<IndexableLock> {
     );
     return { schema: tinaSchema.schema, graphql: graphQLSchema, lookup };
   }
-  // Preserve legacy metadata and pre-generated definitions exactly. The
-  // indexer still validates the GraphQL document before indexing.
   legacyLock.parse(input);
-  return input as IndexableLock;
+  const legacy = input as IndexableLock;
+  assertValidSchema(buildASTSchema(legacy.graphql));
+  return legacy;
 }

@@ -65,6 +65,16 @@ it('keeps the generated v3 schema, lookup and document intact', async () => {
   expect(await loadTinaLock(legacy)).toBe(legacy);
 });
 
+it('rejects a malformed legacy document before indexing', async () => {
+  await expect(
+    loadTinaLock({
+      schema: { collections: [post] },
+      lookup: {},
+      graphql: { kind: 'Document', definitions: [null] },
+    })
+  ).rejects.toThrow();
+});
+
 it('indexes and queries a serialized v4 schema with the generated lookup', async () => {
   expect(needsSchemaBuild(lock)).toBe(true);
   const loaded = await loadTinaLock(lock);
@@ -1590,6 +1600,35 @@ it('checks all required references before deleting and removes repeated targets 
   expect(JSON.parse(readFile()).related).toEqual([bob]);
   expect(await database.get('posts/first.json')).toMatchObject({
     related: [bob, 'posts/main.json'],
+  });
+});
+
+it('rejects an overlapping patch on the same post and allows a retry', async () => {
+  const { database } = await indexDocument(
+    lock,
+    'posts/main.json',
+    '{"title":"Old"}'
+  );
+  const edit = (params: Record<string, string>) =>
+    resolve({
+      database,
+      variables: { params },
+      silenceErrors: true,
+      query:
+        'mutation($params:PostMutation!){updatePost(relativePath:"main.json",params:$params){title}}',
+    });
+  const put = database.put.bind(database);
+  let conflict: string | undefined;
+  vi.spyOn(database, 'put').mockImplementationOnce(async (...args) => {
+    conflict = (await edit({ status: 'draft' })).errors?.[0].message;
+    return put(...args);
+  });
+  expect((await edit({ title: 'New' })).errors).toBeUndefined();
+  expect(conflict).toContain('retry');
+  expect((await edit({ status: 'draft' })).errors).toBeUndefined();
+  expect(await database.get('posts/main.json')).toMatchObject({
+    title: 'New',
+    status: 'draft',
   });
 });
 

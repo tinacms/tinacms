@@ -69,11 +69,8 @@ export type CtxUser = { sub?: string } | null | undefined;
 // write back a copy read before another one. Per process, so instances can race.
 const authCollectionWrites = new WeakMap<Database, Promise<unknown>>();
 
-// Refuse stale overlapping edits instead of replaying them after a reference rewrite.
-const activeWrites = new WeakMap<
-  Database,
-  { edits: number; rewriting: boolean }
->();
+// A rename or delete can rewrite references in any document, so it holds the whole database.
+const activeWrites = new WeakMap<Database, Set<string | null>>();
 
 type DocumentPath = { collectionName: string; relativePath: string };
 type CreateDocumentArgs = DocumentPath & { body: Record<string, unknown> };
@@ -903,23 +900,24 @@ export class Resolver {
   }
 
   private async withDocumentWrite<T>(
-    rewrite: boolean,
+    document: DocumentPath | null,
     write: () => Promise<T>
   ) {
     if (!this.hasPartialUpdates()) return write();
-    const state = activeWrites.get(this.database) ?? {
-      edits: 0,
-      rewriting: false,
-    };
-    if (state.rewriting || (rewrite && state.edits))
-      throw new Error('Concurrent reference rewrite. Refresh and retry.');
-    activeWrites.set(this.database, state);
-    state.rewriting = rewrite;
-    state.edits++;
+    const key = document
+      ? this.getValidatedPath(document.collectionName, document.relativePath)
+          .realPath
+      : null;
+    const writes = activeWrites.get(this.database) ?? new Set<string | null>();
+    if (writes.has(null) || (key === null ? writes.size : writes.has(key)))
+      throw new Error('Concurrent document write. Refresh and retry.');
+    activeWrites.set(this.database, writes);
+    writes.add(key);
     try {
       return await write();
     } finally {
-      if (--state.edits === 0) activeWrites.delete(this.database);
+      writes.delete(key);
+      if (!writes.size) activeWrites.delete(this.database);
     }
   }
 
@@ -1097,7 +1095,7 @@ export class Resolver {
   };
 
   public resolveCreateDocument = (args: CreateDocumentArgs) =>
-    this.withDocumentWrite(false, () => this.createDocument(args));
+    this.withDocumentWrite(args, () => this.createDocument(args));
 
   private createDocument = async ({
     collectionName,
@@ -1131,7 +1129,7 @@ export class Resolver {
       args.collectionName,
       args.relativePath
     );
-    return this.withDocumentWrite(!!args.newRelativePath, () =>
+    return this.withDocumentWrite(args.newRelativePath ? null : args, () =>
       this.withAuthCollectionLock(realPath, () => this.updateDocument(args))
     );
   };
@@ -1252,7 +1250,7 @@ export class Resolver {
   };
 
   public resolveDeleteDocument = (args: DocumentPath) =>
-    this.withDocumentWrite(true, () => this.removeDocument(args));
+    this.withDocumentWrite(null, () => this.removeDocument(args));
 
   private removeDocument = async ({
     collectionName,
@@ -1791,13 +1789,8 @@ export class Resolver {
     };
   };
 
-  /**
-   * Repoints every reference to `from` at `to`, or clears it when `to` is null.
-   *
-   * Each referring document is re-walked rather than addressed by the locators the index stored,
-   * since a stored path cannot address a reference inside rich text. Only a document the walk
-   * changed is written back.
-   */
+  // Re-walk each document because index paths cannot locate references inside rich text.
+  // A null destination clears the reference. Only changed documents are saved.
   private rewriteReferences = async (
     from: string,
     to: string | null,
