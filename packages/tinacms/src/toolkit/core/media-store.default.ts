@@ -1268,7 +1268,8 @@ export class TinaMediaStore implements MediaStore {
         throw E_UNAUTHORIZED;
       }
     } else {
-      await this.fetchFunction(`${this.url}/${path}`, {
+      const encodedPath = path.split('/').map(encodeURIComponent).join('/');
+      await this.fetchFunction(`${this.url}/${encodedPath}`, {
         method: 'DELETE',
       });
     }

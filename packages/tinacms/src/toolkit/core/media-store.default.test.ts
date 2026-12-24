@@ -2759,3 +2759,20 @@ describe('TinaMediaStore — upload and delete prompt behaviour is unchanged', (
     expect(prompt.mock.calls[0][0].allowSaveToProtectedBranch).toBe(true);
   });
 });
+
+describe('TinaMediaStore — local delete', () => {
+  it.each([
+    ['', 'upload#1.png', '/media/upload%231.png'],
+    ['', 'upload%20one.png', '/media/upload%2520one.png'],
+    ['cats', 'a?b.png', '/media/cats/a%3Fb.png'],
+  ])('encodes each part of %s/%s', async (directory, filename, expected) => {
+    const { store } = buildStore({ branch: 'main' });
+    Object.assign(store, { isLocal: true, url: '/media' });
+    const fetchFunction = vi.fn().mockResolvedValue(new Response());
+    store.fetchFunction = fetchFunction;
+
+    await store.delete({ type: 'file', id: filename, directory, filename });
+
+    expect(fetchFunction.mock.calls[0][0]).toBe(expected);
+  });
+});

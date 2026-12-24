@@ -1,6 +1,7 @@
 ---
 "@tinacms/cli": patch
 "tinacms": patch
+"@tinacms/app": patch
 "next-tinacms-azure": patch
 "next-tinacms-dos": patch
 ---
@@ -11,6 +12,8 @@ When several files are uploaded together, the local, Azure and DigitalOcean medi
 
 The other media stores, custom ones included, are unchanged and still stop at the first failed file, but a failed upload of several files now shows the same new alert and lists the folder again. This also reaches custom alerts, `media:upload:failure` listeners and code that calls `cms.media.persist` with several files.
 
-On the local dev server, a file or top media folder whose name starts with "upload" no longer blocks deleting.
+On the local dev server, a file or top media folder whose name starts with "upload" no longer blocks deleting, and deleting a local file whose name holds "#" or "%" removes that file only.
 
-The DigitalOcean handler now also uses a separate temp folder per upload, and answers a failed write with a fixed message.
+Azure uploads now carry a random `tinaupload` id in their metadata. The Azure and DigitalOcean handlers answer a failed write with a fixed message.
+
+The DigitalOcean handler now also uses a separate temp folder per upload.

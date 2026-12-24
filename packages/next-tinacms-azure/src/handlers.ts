@@ -6,6 +6,7 @@ import {
 } from '@azure/storage-blob';
 import type { AzureBlobStorageConfig } from './types';
 import type { MediaListOptions } from 'tinacms';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { type NextRequest, NextResponse } from 'next/server';
 import { resolveKey, resolveDirectory, MediaKeyError } from './media-key';
@@ -89,18 +90,29 @@ async function uploadMedia(req: NextRequest, config: AzureBlobStorageConfig) {
   }
 
   const blockBlobClient = containerClient.getBlockBlobClient(blobName);
+  const uploadId = randomUUID();
   try {
-    await blockBlobClient.uploadData(buffer, {
-      conditions: { ifNoneMatch: '*' },
-    });
-  } catch (e) {
-    // By code, not status: a leased blob also answers 409 or 412.
-    if (e instanceof RestError && TAKEN_CODES.includes(e.code)) {
-      return NextResponse.json(
-        { message: `File already exists: '${filename}'` },
-        { status: 409 }
-      );
+    try {
+      await blockBlobClient.uploadData(buffer, {
+        conditions: { ifNoneMatch: '*' },
+        metadata: { tinaupload: uploadId },
+      });
+    } catch (e) {
+      // By code, not status: a leased blob also answers 409 or 412.
+      if (!(e instanceof RestError && TAKEN_CODES.includes(e.code))) {
+        throw e;
+      }
+      // The SDK retries a write whose answer it lost, and then finds the blob
+      // this upload has just saved.
+      const { metadata } = await blockBlobClient.getProperties();
+      if (metadata?.tinaupload !== uploadId) {
+        return NextResponse.json(
+          { message: `File already exists: '${filename}'` },
+          { status: 409 }
+        );
+      }
     }
+  } catch (e) {
     console.error(e);
     return NextResponse.json(
       { message: 'Failed to upload file' },

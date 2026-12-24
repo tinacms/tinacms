@@ -1050,8 +1050,7 @@ describe('createMediaRouter', () => {
     describe('a name that is taken or cannot be written', () => {
       const uploads = () => path.join(tmpDir, 'public', 'uploads');
 
-      // Sends a form up to the middle of the file and leaves it open.
-      const startUpload = async (name: string) => {
+      const startUnfinishedUpload = async (name: string) => {
         const router = createMediaRouter(config);
         const boundary = 'tina-test-boundary';
         const req = Object.assign(new PassThrough(), {
@@ -1154,7 +1153,7 @@ describe('createMediaRouter', () => {
         ['the connection drops', (req: PassThrough) => req.destroy()],
         ['the form ends early', (req: PassThrough) => req.end()],
       ])('writes nothing when %s', async (_case, breakOff) => {
-        const { req } = await startUpload('big.txt');
+        const { req } = await startUnfinishedUpload('big.txt');
         expect(await fs.readdir(uploads())).toEqual([]);
         breakOff(req);
         await settle();
@@ -1170,7 +1169,7 @@ describe('createMediaRouter', () => {
       ])(
         'keeps another upload of the name when %s',
         async (_case, breakOff) => {
-          const { req } = await startUpload('big.txt');
+          const { req } = await startUnfinishedUpload('big.txt');
           expect(
             (await postUpload('/media/upload/big.txt', 'second')).statusCode
           ).toBe(200);
@@ -1183,7 +1182,7 @@ describe('createMediaRouter', () => {
       );
 
       it('gives the name to the upload that arrives completely first', async () => {
-        const { finish } = await startUpload('big.txt');
+        const { finish } = await startUnfinishedUpload('big.txt');
         expect(
           (await postUpload('/media/upload/big.txt', 'second')).statusCode
         ).toBe(200);
