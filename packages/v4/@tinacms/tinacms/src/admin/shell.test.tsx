@@ -42,7 +42,12 @@ import {
   forgetKeptAfterSaves,
   hasKeptAfterSave,
 } from '../editor/save-pipeline';
-import { draftKey, readDraft, readWaitingDrafts } from '../form/drafts';
+import {
+  draftKey,
+  readDraft,
+  readWaitingDrafts,
+  writeDraft,
+} from '../form/drafts';
 import { readAnyFormDirty, toFormId, useFormStore } from '../form/form-store';
 import { required } from '../plugins/fields';
 import richTextFieldPlugin from '../plugins/fields/rich-text/rich-text-field.plugin';
@@ -4108,6 +4113,22 @@ describe('Save to new branch', () => {
       await pressSave(user);
       await expectWritten();
       expect(useFormStore.getState().moved[formId]).toBeUndefined();
+    });
+
+    it('leaves another tab’s draft of an untouched document on the old branch', async () => {
+      const { user, finish } = await startBranchSave();
+      await goTo(hashOf(B));
+      const formId = toFormId(B);
+      const theirs = {
+        values: { title: 'Second tab' },
+        baseline: { title: fileB.title },
+      };
+      writeDraft(formId, theirs);
+      await finish();
+      await user.type(titleField(), ' typed');
+      await pressSave(user);
+      await expectWritten();
+      expect(readDraft(formId)).toMatchObject(theirs);
     });
 
     it('keeps text typed before the new branch has been read', async () => {

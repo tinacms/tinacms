@@ -269,17 +269,19 @@ const restoreQuietly = (key: string, raw: string | null | undefined) => {
  * old keys keep the copies until every write under the new keys is confirmed.
  * A failed write puts back only the keys this move wrote, each to the text it
  * held. A remove that throws leaves a copy under the old keys, and never throws
- * on.
+ * on. With `keepSource`, the old keys are neither read nor removed, and a live
+ * copy under the new keys still waits.
  */
 export const moveDraftsToBranch = (
   formId: FormId,
   userId: DraftUserScope,
   from: string | undefined,
-  to: string | undefined
+  to: string | undefined,
+  { keepSource = false } = {}
 ): StoreResult => {
   if (userId === null || from === to) return 'off';
-  const live = readDraft(formId, userId, from);
-  const waiting = readWaitingDrafts(formId, userId, from);
+  const live = keepSource ? undefined : readDraft(formId, userId, from);
+  const waiting = keepSource ? [] : readWaitingDrafts(formId, userId, from);
   const older = readDraft(formId, userId, to);
   if (!live && waiting.length === 0 && !older) return 'ok';
   const liveKey = draftKey(formId, userId, to);
@@ -309,6 +311,8 @@ export const moveDraftsToBranch = (
     restoreQuietly(liveKey, before.live);
     return 'failed';
   }
-  removeQuietly(() => removeAllDrafts(formId, userId, from));
+  if (!keepSource) {
+    removeQuietly(() => removeAllDrafts(formId, userId, from));
+  }
   return results.includes('off') ? 'off' : 'ok';
 };

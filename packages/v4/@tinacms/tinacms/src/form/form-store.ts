@@ -183,10 +183,10 @@ export interface FormStore {
   /**
    * Resets the per-branch state on a branch change. The `carry` forms move to
    * the new branch with their save state and their stored drafts. The `moved`
-   * forms move with their drafts, but not with their save result. The store
-   * marks each `moved` form, and its first save then checks the file. A
-   * `moved` form also gets the mark and loses old save results when the branch
-   * name stays the same.
+   * forms move too, but they lose their save state. A `moved` form takes its
+   * stored drafts only when it has unsaved edits. The store marks each `moved`
+   * form. Its first save then checks the file. When the branch name stays the
+   * same, a `moved` form still loses its save state and gets the mark.
    */
   setBranch: (
     branch: string | undefined,
@@ -342,8 +342,8 @@ const toStoredDraft = (copy: {
   ...(copy.leftover ? { leftover: true } : {}),
 });
 
-// The per-form entries of a branch's state. A carried or moved form takes each one
-// with it, except that a moved form drops its save result.
+// The per-form entries of a branch's state. A carried or moved form takes them
+// with it. A moved form drops its save state.
 const PER_FORM_KEYS = [
   'forms',
   'saves',
@@ -741,6 +741,10 @@ export const useFormStore = create<FormStore>()(
           const carried = [...carry, ...moved].filter(
             (formId) => before.forms[formId]
           );
+          // The stored drafts of a form without edits are not this tab's to move.
+          const untouched = moved.filter(
+            (formId) => formStatus(before.forms[formId]) !== 'dirty'
+          );
           const moves = carried.map(
             (formId) =>
               [
@@ -749,7 +753,8 @@ export const useFormStore = create<FormStore>()(
                   formId,
                   before.userId,
                   before.branch,
-                  branch
+                  branch,
+                  { keepSource: untouched.includes(formId) }
                 ),
               ] as const
           );
@@ -766,7 +771,8 @@ export const useFormStore = create<FormStore>()(
                       formId,
                       before.userId,
                       branch,
-                      before.held[formId] === true
+                      before.held[formId] === true &&
+                        !untouched.includes(formId)
                     ),
                   ] as const,
                 ]
@@ -785,7 +791,7 @@ export const useFormStore = create<FormStore>()(
                   copies.length > 0
                     ? { ...waiting, [formId]: copies }
                     : waiting,
-                unmoved.reduce(withoutKey, kept.waiting)
+                [...unmoved, ...untouched].reduce(withoutKey, kept.waiting)
               ),
               unstored: unmoved.reduce(
                 (unstored, formId) => ({
@@ -800,7 +806,7 @@ export const useFormStore = create<FormStore>()(
                   readDraft(formId, before.userId, branch)
                     ? { ...held, [formId]: true as const }
                     : withoutKey(held, formId),
-                kept.held
+                untouched.reduce(withoutKey, kept.held)
               ),
               failures: unmoved.reduce(withFailure, kept.failures),
               active: null,
