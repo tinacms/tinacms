@@ -1266,20 +1266,66 @@ it.each([
   expect((await read()).data?.post).toEqual(expected);
 });
 
-it('rejects clearing a required datetime list before writing', async () => {
-  const { database, readFile } = await indexDates(true);
-  const previous = readFile();
-  for (const query of [
-    'mutation { updatePost(relativePath:"dates.json",params:{dates:null}){title} }',
-    'mutation { updateDocument(collection:"post",relativePath:"dates.json",params:{post:{dates:null}}){ ... on Post { title } } }',
-  ]) {
-    const result = await resolve({
-      database,
-      variables: {},
-      query,
-      silenceErrors: true,
+it.each([
+  'updatePost(relativePath:"dates.json",params:$params)',
+  'updateDocument(collection:"post",relativePath:"dates.json",params:{post:$params})',
+])(
+  'checks list and item requirements independently through %s',
+  async (mutation) => {
+    const validators = [{ name: 'required' }];
+    const date = { name: 'date', type: 'datetime' };
+    const fields = [
+      { name: 'title', type: 'string' },
+      { ...notes, validators },
+      { name: 'dates', type: 'array', of: date, validators },
+      { name: 'optionalDates', type: 'array', of: { ...date, validators } },
+    ];
+    const original = JSON.stringify({
+      title: 'Old',
+      notes: ['Hello'],
+      dates: ['2026-04-03'],
     });
-    expect(result.errors?.[0].message).toContain('Required list: dates');
-    expect(readFile()).toBe(previous);
+    const { database, readFile } = await indexDocument(
+      {
+        version: 5,
+        primitives: { array: 1, datetime: 1, string: 1, 'rich-text': 1 },
+        schema: { collections: [{ ...post, fields }] },
+      },
+      'posts/dates.json',
+      original
+    );
+    const save = (params: Record<string, unknown>) =>
+      resolve({
+        database,
+        variables: { params },
+        query: `mutation($params: PostMutation!) { saved: ${mutation} { ... on Post { title dates } } }`,
+        silenceErrors: true,
+      });
+    for (const [params, reason] of [
+      [
+        { optionalDates: [null, '2026-04-03'] },
+        /optionalDates.*not to be null/,
+      ],
+      [{ dates: null }, /Required list: dates/],
+      [{ dates: [] }, /Required list: dates/],
+      [{ notes: [] }, /Required list: notes/],
+    ] as const) {
+      expect((await save(params)).errors?.[0].message).toMatch(reason);
+      expect(readFile()).toBe(original);
+    }
+    expect((await save({ title: 'Edited' })).errors).toBeUndefined();
+    expect(JSON.parse(readFile())).toEqual({
+      ...JSON.parse(original),
+      title: 'Edited',
+    });
+    const saved = await save({
+      dates: [null, '2026-04-03'],
+      optionalDates: [],
+    });
+    expect(saved.errors).toBeUndefined();
+    expect(saved.data?.saved).toMatchObject({
+      dates: [null, '2026-04-03T00:00:00.000Z'],
+    });
+    expect(JSON.parse(readFile()).optionalDates).toEqual([]);
   }
-});
+);

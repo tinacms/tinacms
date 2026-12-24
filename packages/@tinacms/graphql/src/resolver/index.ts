@@ -1828,7 +1828,7 @@ export class Resolver {
         continue;
       }
       if (
-        field.type !== 'rich-text' ||
+        (field.type !== 'rich-text' && field.type !== 'datetime') ||
         !field.list ||
         field.itemRequired === undefined
       )
@@ -1839,7 +1839,10 @@ export class Resolver {
           accum[field.name] = existingData[field.name];
         continue;
       }
-      if (field.required && value == null)
+      if (
+        field.required &&
+        (value == null || (Array.isArray(value) && value.length === 0))
+      )
         throw new Error(`Required list: ${field.name}`);
       if (
         field.itemRequired &&
@@ -1887,7 +1890,8 @@ export class Resolver {
         case 'datetime':
           if (field.list && Array.isArray(fieldValue)) {
             accum[fieldName] = fieldValue.map((item: unknown) => {
-              if (item === null && !field.required) return null;
+              if (item === null && !(field.itemRequired ?? field.required))
+                return null;
               if (typeof item !== 'string') throw new Error('Invalid Date');
               // Match the serialized document so reindexing removes the
               // same list sort key that the mutation wrote.

@@ -1351,7 +1351,7 @@ export class Builder {
         return astBuilder.InputValueDefinition({
           name: field.name,
           list: field.list,
-          required: field.type === 'string' && field.list && field.itemRequired,
+          required: field.list && 'itemRequired' in field && field.itemRequired,
           type: astBuilder.TYPES.String,
         });
       case 'password':
@@ -1624,7 +1624,7 @@ Visit https://tina.io/docs/r/content-fields/#list-fields/ for more information
           list: field.list,
           required: field.required,
           itemRequired:
-            field.type === 'string' ? field.itemRequired : undefined,
+            'itemRequired' in field ? field.itemRequired : undefined,
           type: astBuilder.TYPES.Scalar(field.type),
         });
       case 'password':

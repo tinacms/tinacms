@@ -273,6 +273,8 @@ export type DateTimeField = (
 ) &
   BaseField & {
     type: 'datetime';
+    /** Whether each datetime entry is required independently of the list. */
+    itemRequired?: boolean;
   };
 
 /**
