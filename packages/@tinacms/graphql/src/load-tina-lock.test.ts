@@ -726,6 +726,21 @@ it.each([
   expect(saved.errors).toBeUndefined();
   expect(saved.data?.saved).toMatchObject({ publishDate: null });
   expect(JSON.parse(readFile()).publishDate).toBeNull();
+  const filtered = await resolve({
+    database,
+    variables: {},
+    query: `{
+    epoch:postConnection(filter:{publishDate:{eq:"1970-01-01"}}){totalCount}
+    missing:postConnection(filter:{publishDate:{exists:false}}){totalCount}
+    present:postConnection(filter:{publishDate:{exists:true}}){totalCount}
+  }`,
+  });
+  expect(filtered.errors).toBeUndefined();
+  expect(filtered.data).toEqual({
+    epoch: { totalCount: 0 },
+    missing: { totalCount: 1 },
+    present: { totalCount: 0 },
+  });
 });
 
 it('clears an omitted optional scalar date on a v3 editor save', async () => {
@@ -1083,6 +1098,39 @@ it('filters stored image paths and distinguishes missing images', async () => {
     included: { totalCount: 1 },
     absent: { edges: [{ node: { id: 'posts/missing.json' } }] },
     present: { edges: [{ node: { id: 'posts/main.json' } }] },
+  });
+});
+
+it('compares full image paths when sorted keys have the same prefix', async () => {
+  const prefix = 'x'.repeat(100);
+  const hero = prefix + '/hero.png';
+  const { database } = await indexDocument(
+    {
+      ...lock,
+      primitives: { image: 1 },
+      schema: {
+        collections: [{ ...post, fields: [{ name: 'hero', type: 'image' }] }],
+      },
+    },
+    'posts/hero.json',
+    JSON.stringify({ hero }),
+    { 'posts/other.json': JSON.stringify({ hero: prefix + '/other.png' }) }
+  );
+  const result = await resolve({
+    database,
+    variables: { hero, prefix },
+    query: `query($hero:String!,$prefix:String!){
+    plain:postConnection(filter:{hero:{eq:$hero}}){edges{node{id}}}
+    sorted:postConnection(sort:"hero",filter:{hero:{eq:$hero}}){edges{node{id}}}
+    exact:postConnection(sort:"hero",filter:{hero:{eq:$prefix}}){totalCount}
+  }`,
+  });
+  expect(result.errors).toBeUndefined();
+  const match = { edges: [{ node: { id: 'posts/hero.json' } }] };
+  expect(result.data).toEqual({
+    plain: match,
+    sorted: match,
+    exact: { totalCount: 0 },
   });
 });
 

@@ -413,9 +413,9 @@ export const makeFilter = ({
         if (present !== filter.rightOperand) return false;
         continue;
       }
-      const resolvedValues = isList
-        ? matchesAtPath?.filter((value: unknown) => value != null)
-        : matchesAtPath;
+      const resolvedValues = matchesAtPath?.filter(
+        (value: unknown) => value != null
+      );
       if (!resolvedValues || !resolvedValues.length) {
         return false;
       }
@@ -612,6 +612,12 @@ export const makeFilterSuffixes = (
       // A list has a single sort key. A later item may match even when
       // the key prefix does not.
       if (filter.list) return;
+      // A full-width key may be the prefix of a longer stored value.
+      if (
+        typeof filter.rightOperand === 'string' &&
+        filter.rightOperand.length >= INDEX_FIELD_MAX_LENGTH
+      )
+        return;
       const idx = indexFields.indexOf(filter.pathExpression);
       if (idx === -1) {
         // filter chain path expression not present on index
