@@ -6,6 +6,7 @@ import {
   type MediaUploadOptions,
   type PluginType,
 } from '@toolkit/core';
+import { MediaUploadUnconfirmedError } from '@toolkit/core/media-upload-unconfirmed-error';
 import {
   BlocksFieldPlugin,
   ButtonToggleFieldPlugin,
@@ -101,7 +102,11 @@ export class TinaCMS extends CMS {
         return {
           error: event.error,
           level: 'error',
-          message: `Failed to upload file(s) ${event?.uploaded
+          message: `${
+            event.error instanceof MediaUploadUnconfirmedError
+              ? "Couldn't confirm the upload of"
+              : 'Failed to upload'
+          } file(s) ${event?.uploaded
             .map((x) => x.file.name)
             .join(', ')}. \n\n ${event?.error.toString()}`,
         };

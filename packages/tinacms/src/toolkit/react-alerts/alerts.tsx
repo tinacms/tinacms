@@ -58,7 +58,11 @@ export function Alerts({ alerts }: AlertsProps) {
                 {alert.level === 'warn' && (
                   <TriangleAlert className='w-5 h-auto text-yellow-500' />
                 )}
-                <p className='m-0 flex-1 max-w-[680px] text-left break-all'>
+                <p
+                  className='m-0 flex-1 max-w-[680px] max-h-[calc(50vh-2rem)] overflow-y-auto text-left break-all'
+                  // A long message that stays until closed must scroll by keyboard.
+                  tabIndex={alert.timeout === 0 ? 0 : undefined}
+                >
                   {parseUrlsInText(alert.message.toString())}
                 </p>
                 <CloseAlert

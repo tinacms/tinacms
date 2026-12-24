@@ -25,6 +25,7 @@ import {
   MediaStore,
   MediaUploadOptions,
 } from './media';
+import { MediaUploadUnconfirmedError } from './media-upload-unconfirmed-error';
 
 interface MediaBranchContext {
   branchName: string;
@@ -547,13 +548,12 @@ export class TinaMediaStore implements MediaStore {
       return this.persistCloudViaWorkflow(media, decision.context);
     }
 
-    const branchQuery = this.branchQueryParam();
+    // Read once: another upload's workflow can move the branch while we wait.
+    const branch = this.encodedBranchParam();
     for (const item of media) {
-      await this.uploadCloudMediaItem(item, branchQuery, {
-        waitForStatus: true,
-      });
+      await this.uploadCloudMediaItem(item, branch, { waitForStatus: true });
     }
-    return this.fetchUploadedEntries(media);
+    return this.fetchUploadedEntries(media, branch);
   }
 
   /**
@@ -569,16 +569,14 @@ export class TinaMediaStore implements MediaStore {
     branchContext: MediaBranchContext
   ): Promise<Media[]> {
     try {
-      const branchQuery = this.branchQueryParam();
+      const branch = this.encodedBranchParam();
       for (const item of media) {
-        await this.uploadCloudMediaItem(item, branchQuery, {
-          waitForStatus: false,
-        });
+        await this.uploadCloudMediaItem(item, branch, { waitForStatus: false });
       }
 
       let entries: Media[] | undefined;
       await this.finalizeMediaWorkflow(branchContext, async () => {
-        entries = await this.fetchUploadedEntries(media);
+        entries = await this.fetchUploadedEntries(media, branch);
       });
       if (!entries) {
         const names = media
@@ -599,7 +597,7 @@ export class TinaMediaStore implements MediaStore {
 
   private async uploadCloudMediaItem(
     item: MediaUploadOptions,
-    branchQuery: string,
+    encodedBranch: string,
     { waitForStatus = true }: { waitForStatus?: boolean } = {}
   ): Promise<void> {
     // Sanitize the new file's name so the upload URL, the stored asset, and the
@@ -611,7 +609,9 @@ export class TinaMediaStore implements MediaStore {
     const contentType = item.file.type || 'application/octet-stream';
     const contentTypeQuery = `?contentType=${encodeURIComponent(contentType)}`;
     const res = await this.api.authProvider.fetchWithToken(
-      `${this.url}/upload_url/${path}${contentTypeQuery}${branchQuery.replace('?', '&')}`,
+      `${this.url}/upload_url/${path}${contentTypeQuery}${
+        encodedBranch ? `&branch=${encodedBranch}` : ''
+      }`,
       { method: 'GET' }
     );
 
@@ -630,14 +630,19 @@ export class TinaMediaStore implements MediaStore {
       throw new Error('Unexpected error generating upload url');
     }
 
-    const uploadRes = await this.fetchFunction(signedUrl, {
-      method: 'PUT',
-      body: item.file,
-      headers: {
-        'Content-Type': signedContentType ?? contentType,
-        'Content-Length': String(item.file.size),
-      },
-    });
+    let uploadRes: Response;
+    try {
+      uploadRes = await this.fetchFunction(signedUrl, {
+        method: 'PUT',
+        body: item.file,
+        headers: {
+          'Content-Type': signedContentType ?? contentType,
+          'Content-Length': String(item.file.size),
+        },
+      });
+    } catch (err) {
+      throw new MediaUploadUnconfirmedError(filename, err);
+    }
 
     if (!uploadRes.ok) {
       const xmlRes = await uploadRes.text();
@@ -658,11 +663,7 @@ export class TinaMediaStore implements MediaStore {
         );
       } catch (err) {
         if (err instanceof MediaRequestFailedError) throw err;
-        let reason = String(err);
-        if (err instanceof Error) reason = err.message;
-        throw new Error(
-          `${reason.replace(/\.$/, '')}. "${filename}" may still have been saved.`
-        );
+        throw new MediaUploadUnconfirmedError(filename, err);
       }
     }
   }
@@ -690,41 +691,46 @@ export class TinaMediaStore implements MediaStore {
    * routing and CDN-host logic, which is fragile to keep in sync.
    *
    * Best-effort: the upload has already succeeded, so a file that can't be
-   * listed is left out of the result and named in a warning instead.
+   * listed is left out of the result and named in one warning instead.
    */
   private async fetchUploadedEntries(
-    media: MediaUploadOptions[]
+    media: MediaUploadOptions[],
+    encodedBranch: string
   ): Promise<Media[]> {
     const byDirectory = this.groupMediaByDirectory(media);
 
     const results: Media[] = [];
+    const unlisted = new Set<string>();
     for (const [directory, items] of byDirectory) {
       // The server stores the file under the sanitized name we sent at upload
       // time, so match the canonical listing on the same value.
       const names = items.map((item) => sanitizeFilename(item.file.name));
-      const found = await this.findListedFiles(directory, names);
+      const found = await this.findListedFiles(directory, names, encodedBranch);
       for (const name of names) {
         const entry = found.get(name);
         if (entry) {
           results.push(entry);
         } else {
-          this.cms.alerts.warn(
-            `"${name}" was uploaded but couldn't be listed. Refresh the media library to find it.`,
-            0
-          );
+          unlisted.add(name);
         }
       }
+    }
+    if (unlisted.size) {
+      const names = [...unlisted].map((name) => `"${name}"`).join(', ');
+      const [verb, pronoun] =
+        unlisted.size === 1 ? ['was', 'it'] : ['were', 'them'];
+      this.cms.alerts.warn(
+        `${names} ${verb} uploaded but couldn't be listed. Refresh the media library to find ${pronoun}.`,
+        0
+      );
     }
     return results;
   }
 
-  /**
-   * Pages through `directory` until every name in `names` is found, the pages
-   * run out, or a page fails. Returns whatever was found by then.
-   */
   private async findListedFiles(
     directory: string,
-    names: string[]
+    names: string[],
+    encodedBranch: string
   ): Promise<Map<string, Media>> {
     const missing = new Set(names);
     const found = new Map<string, Media>();
@@ -733,16 +739,15 @@ export class TinaMediaStore implements MediaStore {
 
     try {
       for (let page = 0; page < MAX_UPLOADED_ENTRY_PAGES; page++) {
-        const { items, nextOffset } = await this.list({
-          directory,
-          offset,
-          limit: Math.max(100, names.length * 4),
-          thumbnailSizes: [
-            { w: 75, h: 75 },
-            { w: 400, h: 400 },
-            { w: 1000, h: 1000 },
-          ],
-        });
+        const { items, nextOffset } = await this.listFromServer(
+          {
+            directory,
+            offset,
+            limit: Math.max(100, names.length * 4),
+            thumbnailSizes: CANONICAL_THUMBNAIL_SIZES,
+          },
+          encodedBranch
+        );
         for (const entry of items) {
           if (entry.type === 'file' && missing.delete(entry.filename)) {
             found.set(entry.filename, entry);
@@ -1174,9 +1179,18 @@ export class TinaMediaStore implements MediaStore {
       };
     }
 
+    return this.listFromServer(
+      options,
+      this.isLocal ? '' : this.encodedBranchParam()
+    );
+  }
+
+  private async listFromServer(
+    options: MediaListOptions | undefined,
+    encodedBranch: string
+  ): Promise<MediaList> {
     let res;
     if (!this.isLocal) {
-      const encodedBranch = this.encodedBranchParam();
       res = await this.api.authProvider.fetchWithToken(
         `${this.listUrl}/list/${options.directory || ''}?limit=${
           options.limit || 20

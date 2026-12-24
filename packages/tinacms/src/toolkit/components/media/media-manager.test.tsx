@@ -425,3 +425,90 @@ describe('MediaPicker refresh subscription after paging', () => {
     );
   });
 });
+
+describe('MediaPicker shows one tile per uploaded file', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const absolute = (filename: string, id = filename): Media => ({
+    ...file(filename),
+    id,
+    src: `https://assets.example/${filename}`,
+  });
+  // The listing encodes `src`; the store's `persist` does not.
+  const listed = () => ({
+    ...absolute('näme.png'),
+    src: 'https://assets.example/n%C3%A4me.png',
+  });
+  const uploaded = () => absolute('näme.png');
+
+  const upload = () =>
+    userEvent.upload(
+      document.querySelector<HTMLInputElement>('input[type="file"]')!,
+      new File(['x'], 'näme.png', { type: 'image/png' })
+    );
+
+  const setup = (firstPage: Media[], secondPage: Media[]) => {
+    const scrollToBottom = withInfiniteScroll();
+    const list = vi.fn(async ({ offset }: any) =>
+      offset
+        ? { items: secondPage, nextOffset: undefined }
+        : { items: firstPage.map((x) => ({ ...x })), nextOffset: 'page-2' }
+    );
+    const { cms } = buildCms({
+      list,
+      persist: async () => [uploaded()],
+    });
+    renderPicker(cms);
+    return { scrollToBottom, list };
+  };
+
+  const tiles = () => screen.queryAllByTitle('näme.png');
+
+  it('when its page loads after the upload', async () => {
+    const { scrollToBottom } = setup(
+      [absolute('a.png')],
+      [listed(), absolute('z.png')]
+    );
+    await screen.findByTitle('a.png');
+    await upload();
+    await waitFor(() => expect(tiles()).toHaveLength(1));
+    act(() => scrollToBottom());
+    await screen.findByTitle('z.png');
+
+    expect(tiles()).toHaveLength(1);
+    const tile = tiles()[0].closest('button')!;
+    expect(tile.textContent).toContain('NEW');
+    expect(tile.className).toContain('border-tina-orange ring-2');
+    expect(tile.closest('li')).toBe(tile.closest('ul')!.firstElementChild);
+  });
+
+  it('when its page loaded before the upload finished', async () => {
+    const { scrollToBottom } = setup([absolute('a.png')], [listed()]);
+    await screen.findByTitle('a.png');
+    act(() => scrollToBottom());
+    await waitFor(() => expect(tiles()).toHaveLength(1));
+    await upload();
+    await screen.findByText('NEW');
+
+    expect(tiles()).toHaveLength(1);
+  });
+
+  it('keeps folders and different files that share a name or id', async () => {
+    const video = { ...absolute('clip.mp4', 'same'), filename: 'same' };
+    const image = { ...absolute('clip.png', 'same'), filename: 'same' };
+    const folder: Media = {
+      type: 'dir',
+      id: 'same',
+      filename: 'same',
+      directory: '',
+    };
+    const { scrollToBottom } = setup([folder, image], [video]);
+    await screen.findByText('FOLDERS');
+    act(() => scrollToBottom());
+    await waitFor(() => expect(screen.getAllByTitle('same')).toHaveLength(3));
+    await upload();
+    await screen.findByText('NEW');
+
+    expect(screen.getAllByTitle('same')).toHaveLength(3);
+  });
+});

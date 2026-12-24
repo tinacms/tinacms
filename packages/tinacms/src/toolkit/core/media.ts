@@ -1,19 +1,7 @@
 import type { MediaAccept, MediaExtension } from '@tinacms/schema-tools';
+import { encodeUrlIfNeeded } from './encode-url';
 import { EventBus } from './event';
 import { DummyMediaStore } from './media-store.default';
-
-const encodeUrlIfNeeded = (url: string) => {
-  if (url) {
-    try {
-      return new URL(url).toString();
-    } catch (e) {
-      // If URL parsing fails, return the original URL
-      return url;
-    }
-  } else {
-    return url;
-  }
-};
 
 /**
  * Represents an individual file in the MediaStore

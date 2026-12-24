@@ -38,6 +38,21 @@ describe('Alerts', () => {
         output.getByText(alertMessage);
       }
     });
+    it.each([
+      [0, '0'],
+      [4000, null],
+    ])('bounds and scrolls the message (timeout %s)', (timeout, tabIndex) => {
+      const alerts = createMockAlerts([
+        { id: '1', level: 'warn', message: 'Long', timeout },
+      ]);
+
+      const message = render(<Alerts alerts={alerts} />).getByText('Long');
+
+      expect(message.className).toContain(
+        'max-h-[calc(50vh-2rem)] overflow-y-auto'
+      );
+      expect(message.getAttribute('tabindex')).toBe(tabIndex);
+    });
     describe('clicking an alert', () => {
       it('calls dismiss on the collection', () => {
         const alert: Alert = {

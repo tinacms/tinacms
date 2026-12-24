@@ -4,6 +4,7 @@ import { EventBus } from './event';
 import type { Media, MediaUploadOptions } from './media';
 import { MediaRenameError } from './media';
 import { TinaMediaStore } from './media-store.default';
+import { MediaUploadUnconfirmedError } from './media-upload-unconfirmed-error';
 
 /** Runs `fn`, returning the value it throws/rejects with (or fails the test). */
 const captureRejection = async (fn: () => Promise<unknown>): Promise<any> => {
@@ -2817,6 +2818,76 @@ describe('TinaMediaStore — finding what was just uploaded', () => {
     expect(alerts.warn).toHaveBeenCalledExactlyOnceWith(unlisted, 0);
     expect(fetchWithToken.mock.calls.length).toBeLessThanOrEqual(3);
   });
+
+  const persistTwo = async (store: TinaMediaStore) => {
+    stubS3PutOk();
+    const settled = store.persist(
+      ['a.png', 'b.png'].map((name) => ({
+        directory: 'uploads',
+        file: new File(['x'], name, { type: 'image/png' }),
+      }))
+    );
+    await vi.advanceTimersByTimeAsync(32_000);
+    return settled;
+  };
+
+  it('names every unlisted file in one warning', async () => {
+    const { store, fetchWithToken, alerts } = buildStore();
+    fetchWithToken
+      .mockResolvedValueOnce(signedUrl())
+      .mockResolvedValueOnce(signedUrl())
+      .mockResolvedValue(page([]));
+
+    await persistTwo(store);
+
+    expect(alerts.warn).toHaveBeenCalledExactlyOnceWith(
+      `"a.png", "b.png" were uploaded but couldn't be listed. Refresh the media library to find them.`,
+      0
+    );
+  });
+
+  it('stays on the branch it sent to when another workflow starts', async () => {
+    const { store, fetchWithToken, api } = buildStore();
+    fetchWithToken
+      .mockResolvedValueOnce(signedUrl())
+      .mockImplementationOnce(async () => {
+        api.branch = 'other';
+        return page(['0.png'], 'next');
+      })
+      .mockResolvedValueOnce(page(['a.png']));
+
+    await persistPng(store);
+
+    expect(fetchWithToken.mock.calls[2][0]).toContain('&branch=main');
+  });
+
+  it.each([false, true])(
+    'says a file may be saved when storage never answers (branch workflow: %s)',
+    async (usingProtectedBranch) => {
+      const { store, fetchWithToken } = buildStore({ usingProtectedBranch });
+      fetchWithToken.mockResolvedValueOnce(signedUrl());
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockRejectedValue(new Error('Failed to fetch'))
+      );
+
+      const settled = store
+        .persist([
+          {
+            directory: 'uploads',
+            file: new File(['x'], 'a.png', { type: 'image/png' }),
+          },
+        ])
+        .catch((error: Error) => error);
+      await vi.advanceTimersByTimeAsync(1_000);
+      const error = await settled;
+
+      expect(error).toBeInstanceOf(MediaUploadUnconfirmedError);
+      expect(error).toMatchObject({
+        message: 'Failed to fetch. "a.png" may still have been saved.',
+      });
+    }
+  );
 
   it('stops after 1000 pages', async () => {
     const { store, fetchWithToken, alerts } = buildStore();
