@@ -15,6 +15,7 @@ import {
 import { isErrorNamed } from '@toolkit/core/errors';
 import React, { useEffect, useState } from 'react';
 import { TinaAdminApi } from '../admin/api';
+import { AnnouncementsBanner } from '../admin/components/AnnouncementsBanner';
 import {
   Client,
   isSessionCheckUnavailable,
@@ -295,13 +296,16 @@ const AuthWallInner = ({
           error={sessionExpired ? SESSION_EXPIRED_MESSAGE : authRedirectError}
           message={
             isTinaCloud ? (
-              <img
-                src={loginLlama}
-                alt='Tina the Llama playing a large orange key like a guitar.'
-                width={816}
-                height={816}
-                style={{ width: '16rem', margin: '0 auto', display: 'block' }}
-              />
+              <>
+                <AnnouncementsBanner className='px-0' />
+                <img
+                  src={loginLlama}
+                  alt='Tina the Llama playing a large orange key like a guitar.'
+                  width={816}
+                  height={816}
+                  style={{ width: '16rem', margin: '0 auto', display: 'block' }}
+                />
+              </>
             ) : (
               'When you save, changes will be saved to the local filesystem.'
             )
