@@ -24,7 +24,10 @@ import {
   serverHookNamesOf,
 } from '../core/form/hooks';
 import { ingestShape } from '../core/form/ingest';
-import { withoutStoredItemMarks } from '../core/form/stored-items';
+import {
+  AmbiguousItemsError,
+  withoutStoredItemMarks,
+} from '../core/form/stored-items';
 import {
   type PluginManifest,
   resolveClientSegments,
@@ -386,11 +389,17 @@ const buildStaleDraftActions = (
     cause: causeOf(newest, ingested, equal),
     leftoverFields: shown,
     resume: () => {
-      const values = readFormStore().resumeWaiting(formId, collection.fields);
-      if (!values) return;
-      resetForm(toDocument(values));
-      advanceSeedKey(formId);
-      dropFieldTargets();
+      try {
+        const values = readFormStore().resumeWaiting(formId, collection.fields);
+        if (!values) return true;
+        resetForm(toDocument(values));
+        advanceSeedKey(formId);
+        dropFieldTargets();
+        return true;
+      } catch (cause) {
+        if (cause instanceof AmbiguousItemsError) return false;
+        throw cause;
+      }
     },
     copies,
     discard: (shown) => readFormStore().discardWaiting(formId, shown),

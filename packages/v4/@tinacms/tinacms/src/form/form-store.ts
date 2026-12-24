@@ -246,7 +246,10 @@ export interface FormStore {
     revision?: string
   ) => void;
   discardEdits: (formId: FormId) => void;
-  /** Puts the waiting copies in the form. Returns the form's new values. */
+  /**
+   * Puts the waiting copies in the form. Returns the form's new values. Throws
+   * `AmbiguousItemsError`, with nothing changed, when a list item has no clear place.
+   */
   resumeWaiting: (
     formId: FormId,
     fields?: readonly FieldSchema[]
@@ -1088,6 +1091,7 @@ export const useFormStore = create<FormStore>()(
             copies: old.map(toWaitingCopy),
             equal: scope.equal,
             rebase: (address, value, was, now) => {
+              if (scope.revision === undefined) return value;
               const node = fields.find(({ name }) => name === address);
               return node ? rebaseItems(value, was, now, node) : value;
             },

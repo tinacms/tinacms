@@ -80,7 +80,8 @@ export interface StaleDraftActions {
   leftoverFields: string[];
   /** The waiting copies the editor sees now. Discard removes the ones it was shown. */
   copies: readonly StoredDraft[];
-  resume: () => void;
+  /** False when the copies cannot go on the document. They then keep waiting. */
+  resume: () => boolean;
   /** Removes the given copies. The caller confirms first. */
   discard: (copies: readonly StoredDraft[]) => void;
 }

@@ -6,7 +6,7 @@ import { documentValuesOf } from '../core/form/document-values';
 import type { FormHooks } from '../core/form/hooks';
 import { ingestShape } from '../core/form/ingest';
 import { createServerSave } from '../core/form/server-hooks';
-import { duplicateItem } from '../core/form/stored-items';
+import { AmbiguousItemsError, duplicateItem } from '../core/form/stored-items';
 import { documentShapeOf } from '../core/schema/children';
 import type { CollectionSchema, TinaDocument } from '../core/schema/types';
 import { readDraft } from '../form/drafts';
@@ -476,5 +476,140 @@ describe('The origins of a draft that waits for Resume', () => {
       '/blocks/0/items': [null, null],
     });
     expect(JSON.stringify(document)).not.toMatch(/tracking|rel|"id"/);
+  });
+
+  describe('on a document whose undeclared fields changed', () => {
+    const go = cta('Go', { tracking: 'old' });
+    const resumeOver = async (
+      before: TinaDocument[],
+      change: (items: TinaDocument[]) => TinaDocument[],
+      after: TinaDocument[]
+    ) => {
+      useFormStore.getState().removeForm(formId);
+      await open({ blocks: before }, 'r1');
+      const stop = syncDrafts();
+      edit(change);
+      stop();
+      useFormStore.getState().removeForm(formId);
+      await open({ blocks: after }, 'r9');
+      useFormStore.getState().resumeWaiting(formId, shape.fields);
+      return save();
+    };
+    const relabel = ([first, ...rest]: TinaDocument[]) => [
+      { ...first, label: 'Click' },
+      ...rest,
+    ];
+
+    it('keep the place of the only item with the same declared content', async () => {
+      const { document, origin } = await resumeOver([go], relabel, [
+        cta('Other', { tracking: 'x' }),
+        { ...go, tracking: 'new' },
+      ]);
+      expect(origin).toMatchObject({
+        baseRef: 'r9',
+        blockOrigins: { '/blocks': [1] },
+      });
+      expect(document.blocks).toMatchObject([
+        { label: 'Click', tracking: 'new' },
+      ]);
+    });
+
+    it('take what the document holds now in an object field', async () => {
+      const block = (rel: string) => cta('Go', { link: { url: '/', rel } });
+      const { document } = await resumeOver([block('old')], relabel, [
+        block('new'),
+      ]);
+      expect(document.blocks).toEqual([{ ...block('new'), label: 'Click' }]);
+    });
+
+    it('keep the place of a nested item, and of its parent', async () => {
+      const section = (id: string) =>
+        cta('Section', { items: [{ text: 'Go', id }, { text: 'Stop' }] });
+      const { origin } = await resumeOver(
+        [section('old')],
+        ([block]) => {
+          const [first, second] = block.items as TinaDocument[];
+          return [{ ...block, items: [second, { ...first, text: 'Click' }] }];
+        },
+        [cta('First'), section('new')]
+      );
+      expect(origin?.blockOrigins).toEqual({
+        '/blocks': [1],
+        '/blocks/0/items': [1, 0],
+      });
+    });
+
+    it('tell a deletion plus an insertion in the draft from an edit', async () => {
+      const { origin } = await resumeOver([go], () => [cta('Go')], [
+        { ...go, tracking: 'new' },
+      ]);
+      expect(origin?.blockOrigins).toMatchObject({ '/blocks': [null] });
+    });
+
+    it('make an item new when no item left in the file can lose a field', async () => {
+      const { origin } = await resumeOver([go], relabel, [cta('Other')]);
+      expect(origin?.blockOrigins).toMatchObject({ '/blocks': [null] });
+    });
+
+    it.each<[string, TinaDocument[], TinaDocument[]]>([
+      [
+        'two items have its declared content',
+        [go],
+        [
+          { ...go, tracking: '1' },
+          { ...go, tracking: '2' },
+        ],
+      ],
+      [
+        'two stored items had its declared content',
+        [go, { ...go, tracking: 'b' }],
+        [{ ...go, tracking: 'c' }],
+      ],
+      ['one of two equal items is gone', [go, go], [go]],
+      [
+        'its content and its undeclared fields are now on two items',
+        [go],
+        [
+          { ...go, tracking: 'new' },
+          { ...go, label: 'Other' },
+        ],
+      ],
+      [
+        'its content and its undeclared fields changed',
+        [go],
+        [cta('Other', { tracking: 'new' })],
+      ],
+      [
+        'another item now looks the same',
+        [
+          cta('Go', { items: [{ text: 'x', id: '1' }] }),
+          cta('Go', { items: [{ text: 'x', id: '2' }, { text: 'y' }] }),
+        ],
+        [cta('Go', { items: [{ text: 'x', id: '2' }] })],
+      ],
+      [
+        'only a nested item holds an undeclared field',
+        [cta('A', { items: [{ text: 'x', id: '1' }] })],
+        [cta('B', { items: [{ text: 'x', id: '2' }] })],
+      ],
+    ])('refuse to guess when %s', async (_name, before, after) => {
+      await expect(resumeOver(before, relabel, after)).rejects.toThrow(
+        AmbiguousItemsError
+      );
+      const { forms, waiting } = useFormStore.getState();
+      expect(forms[formId]?.status).toBe('pristine');
+      expect(waiting[formId]).toHaveLength(1);
+    });
+
+    it('refuse to guess about a nested item', async () => {
+      const section = (...ids: string[]) =>
+        cta('Section', {
+          tracking: 's',
+          items: ids.map((id) => ({ text: 'Go', id })),
+        });
+      await expect(
+        resumeOver([section('1')], relabel, [section('2', '3')])
+      ).rejects.toThrow(AmbiguousItemsError);
+    });
   });
 });

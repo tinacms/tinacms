@@ -287,4 +287,47 @@ describe('Blocks saved to TinaCloud from the form', () => {
       blocks: [{ label: 'B', tracking: 'b' }],
     });
   });
+
+  const editLabel = async (label: string) => {
+    openDocument();
+    await userEvent.click(
+      await screen.findByRole('button', { name: /^Item 1:/ })
+    );
+    const input = await screen.findByRole('textbox', { name: /^Label/ });
+    await userEvent.clear(input);
+    await userEvent.type(input, label);
+  };
+  const resume = async () =>
+    userEvent.click(await screen.findByRole('button', { name: 'Resume' }));
+
+  it('take the undeclared fields that the document holds at Resume', async () => {
+    await editLabel('Click');
+    const [a, b] = stored.blocks as Values[];
+    stored = { ...stored, blocks: [{ ...a, tracking: 'new' }, b] };
+    await save();
+    await resume();
+    await save();
+    await saved();
+    expect(stored.blocks).toMatchObject([
+      { label: 'Click', tracking: 'new' },
+      { label: 'B', tracking: 'b' },
+    ]);
+  });
+
+  it('keep waiting when Resume cannot place them', async () => {
+    await editLabel('Click');
+    const [a, b] = stored.blocks as Values[];
+    const theirs = { ...a, label: 'Theirs', tracking: 'new' };
+    stored = { ...stored, blocks: [theirs, b] };
+    await save();
+    await resume();
+    await screen.findByText('Your edits can’t be resumed on this version.');
+    expect(screen.queryByText(/Your changes are back/)).toBeNull();
+    expect(await screen.findByRole('button', { name: 'Resume' })).toBeVisible();
+    const { forms, waiting } = useFormStore.getState();
+    expect(forms[toFormId(PATH)]?.values).toMatchObject({
+      blocks: [{ label: 'Theirs' }, { label: 'B' }],
+    });
+    expect(waiting[toFormId(PATH)]).toHaveLength(1);
+  });
 });
