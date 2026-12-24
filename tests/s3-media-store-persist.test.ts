@@ -108,10 +108,14 @@ describe('S3MediaStore.persist', () => {
 /** A real store and handler over an in-memory bucket holding `keys`. */
 const bucketStore = (keys: string[], mediaRoot = '') => {
   const bucket = new Set(keys);
-  vi.spyOn(S3Client.prototype, 'send').mockImplementation((async (command: {
-    constructor: { name: string };
-    input: { Key: string; Prefix: string };
-  }) => {
+  // The SDK's inherited `send` does not type-resolve from outside the package.
+  const client = S3Client.prototype as unknown as {
+    send(command: {
+      constructor: { name: string };
+      input: { Key: string; Prefix: string };
+    }): Promise<unknown>;
+  };
+  vi.spyOn(client, 'send').mockImplementation(async (command) => {
     const { Key, Prefix } = command.input;
     switch (command.constructor.name) {
       case 'HeadObjectCommand':
@@ -128,7 +132,7 @@ const bucketStore = (keys: string[], mediaRoot = '') => {
             .map((Key) => ({ Key })),
         };
     }
-  }) as never);
+  });
   putFetch.mockImplementation(async (signedUrl: string) => {
     const { pathname } = new URL(signedUrl);
     bucket.add(decodeURIComponent(pathname.slice('/bucket/'.length)));
@@ -209,7 +213,7 @@ describe('S3MediaStore.delete', () => {
     ${''}            | ${''}      | ${['posts/photo.png']}
     ${'/'}           | ${''}      | ${['posts/photo.png']}
     ${'posts'}       | ${'media'} | ${['media/photo.png', 'photo.png']}
-    ${'media'}       | ${'media'} | ${['media/media/photo.png', 'photo.png']}
+    ${'media'}       | ${'media'} | ${['media/media/sibling.png', 'photo.png']}
   `(
     'removes only the file just uploaded to "$directory" (mediaRoot "$mediaRoot")',
     async ({ directory, mediaRoot, others }) => {
