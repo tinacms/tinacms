@@ -1,9 +1,9 @@
 // The `tinacms init` command. It writes the files that a v4 project commits (the CLI
 // rule in packages/v4/README.md): the starter tina/config.ts with the plugin
 // registration, and one document to open. Init writes the document only when it goes on
-// to write that config. It writes the document first, so if a file cannot be created, a
-// second run writes what is missing. Init does not wrap a process, and it does not edit
-// a file that exists. A file belongs to the project once it is written, so a second run
+// to write that config. It writes the document first. If init cannot create a file, a
+// second run writes what is missing. Init does not wrap a process. It does not edit a
+// file that exists. A file belongs to the project after init writes it, so a second run
 // keeps every one of them. Any entry under a name codegen looks for, a broken link
 // included, counts as the project's config. The admin route is codegen's, not init's.
 
@@ -102,8 +102,10 @@ const writeNewFile = async (
     await writeFile(target, content, { flag: 'wx' });
     return { path: target, outcome: 'created' };
   } catch (cause) {
-    if ((cause as NodeJS.ErrnoException).code !== 'EEXIST') throw cause;
-    return { path: target, outcome: 'kept' };
+    if (cause instanceof Error && 'code' in cause && cause.code === 'EEXIST') {
+      return { path: target, outcome: 'kept' };
+    }
+    throw cause;
   }
 };
 
@@ -112,13 +114,14 @@ export const runInit = async (options: InitOptions): Promise<InitResult> => {
   if (existingConfig) {
     return { files: [{ path: existingConfig, outcome: 'kept' }] };
   }
-  // Fails on a broken tina/ link, before the sample lands in a site whose config
-  // init cannot see.
+  // This call fails on a broken tina/ link. Thus init adds no document to a project
+  // whose config it cannot see.
   await mkdir(path.join(options.rootDir, path.dirname(CONFIG_PATH)), {
     recursive: true,
   });
   const files: InitResult['files'] = [];
-  // Last file first: the config, once written, means the rest succeeded.
+  // Init writes the last file first. Thus a config from init means that the other
+  // writes succeeded.
   for (const { relativePath, content } of INIT_FILES.toReversed()) {
     const target = path.join(options.rootDir, relativePath);
     files.unshift(await writeNewFile(target, content));

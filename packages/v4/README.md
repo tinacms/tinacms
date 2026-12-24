@@ -82,9 +82,9 @@ The rule gives the commands that the bin can supply:
 | Command | What it writes | Allowed |
 |---|---|---|
 | `tinacms init` | `tina/config.ts` (with the plugin registration) and a first document, both only when `tina/` has no config under a name codegen looks for | Yes |
-| `tinacms codegen` | `tina/tina-lock.json`, plus `tina/admin.tsx`, `tina/admin.css` and the admin page when they do not exist; the page is `public/admin/index.html` by default, and `build.publicFolder` and `build.outputFolder` set its location | Yes |
+| `tinacms codegen` | `tina/tina-lock.json`, plus `tina/admin.tsx`, `tina/admin.css` and the admin page when they do not exist. The page is `public/admin/index.html` by default. `build.publicFolder` and `build.outputFolder` set its location. | Yes |
 | `tinacms codegen --check` | nothing; it exits 1 when the committed lock is stale | Yes |
-| `tinacms search reindex` | nothing in the repository; it replaces the project's search index with every document of the searchable collections; it writes nothing when the search provider indexes itself | Yes |
+| `tinacms search reindex` | nothing in the repository. It replaces the project's search index with every document of the searchable collections. It writes nothing when the search provider indexes itself. | Yes |
 | `tinacms dev` | — | No. Run the dev server of the framework. The Vite plugin and the adapter do the rest. |
 | `tinacms build` | — | No. The lock is committed, so there is nothing to build. |
 
@@ -101,8 +101,8 @@ Each capability therefore mounts into the server that the project already runs:
 `tina-lock.json` is a committed file and not a build output (ADR-016). Thus CI
 and the deploy of a project do not need the `tinacms` bin to build it. CI can
 run `tinacms search reindex` from the published branch to backfill the search
-index (ADR-021). `tinacms codegen --check` is available as a guard against drift, and it stays a check
-that a project opts into.
+index (ADR-021). `tinacms codegen --check` is available as a guard against
+drift, and it stays a check that a project opts into.
 
 ## Publish rules
 

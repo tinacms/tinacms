@@ -72,8 +72,8 @@ const firstExisting = async (
   return null;
 };
 
-// The config codegen would load. With none to load, an entry that only carries a config
-// name, such as a broken link, still belongs to the project.
+// The config that codegen loads. If codegen can load none, an entry with a config name,
+// such as a broken link, is the project's config.
 export const findProjectConfig = async (
   rootDir: string
 ): Promise<string | null> => {
