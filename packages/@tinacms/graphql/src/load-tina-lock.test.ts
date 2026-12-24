@@ -17,6 +17,7 @@ import {
   createDatabaseInternal,
   createSchema,
   loadTinaLock,
+  needsSchemaBuild,
   resolve,
 } from './index';
 import { visitReferences, MDX_SEGMENT } from './references/visit';
@@ -55,10 +56,12 @@ it('keeps the generated v3 schema, lookup and document intact', async () => {
     import.meta.url
   );
   const legacy = JSON.parse(await readFile(file, 'utf8'));
+  expect(needsSchemaBuild(legacy)).toBe(false);
   expect(await loadTinaLock(legacy)).toBe(legacy);
 });
 
 it('indexes and queries a serialized v4 schema with the generated lookup', async () => {
+  expect(needsSchemaBuild(lock)).toBe(true);
   const loaded = await loadTinaLock(lock);
   expect(loaded.schema.version?.fullVersion).toBeTruthy();
   expect(loaded.schema.meta?.flags).toContain('experimentalData');

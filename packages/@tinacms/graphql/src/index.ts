@@ -39,7 +39,7 @@ export {
   transformDocument,
 } from './database/util';
 export { getChangedFiles, getSha, shaExists } from './git';
-export { loadTinaLock } from './load-tina-lock';
+export { loadTinaLock, needsSchemaBuild } from './load-tina-lock';
 export { createSchema } from './schema/createSchema';
 export { assertShape, sequential } from './util';
 export { buildDotTinaFiles };
