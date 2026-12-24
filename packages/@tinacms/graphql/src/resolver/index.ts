@@ -69,9 +69,15 @@ export type CtxUser = { sub?: string } | null | undefined;
 // write back a copy read before another one. Per process, so instances can race.
 const authCollectionWrites = new WeakMap<Database, Promise<unknown>>();
 
-type UpdateDocumentArgs = {
-  collectionName: string;
-  relativePath: string;
+// Refuse stale overlapping edits instead of replaying them after a reference rewrite.
+const activeWrites = new WeakMap<
+  Database,
+  { edits: number; rewriting: boolean }
+>();
+
+type DocumentPath = { collectionName: string; relativePath: string };
+type CreateDocumentArgs = DocumentPath & { body: Record<string, unknown> };
+type UpdateDocumentArgs = DocumentPath & {
   newRelativePath?: string;
   newBody?: Record<string, unknown>;
 };
@@ -886,19 +892,44 @@ export class Resolver {
     throw new Error('Not authorized');
   };
 
+  private hasPartialUpdates() {
+    return this.tinaSchema
+      .getCollections()
+      .some(
+        (c) =>
+          c.fields?.some((f) => f.partialUpdates) ||
+          c.templates?.some((t) => t.fields.some((f) => f.partialUpdates))
+      );
+  }
+
+  private async withDocumentWrite<T>(
+    rewrite: boolean,
+    write: () => Promise<T>
+  ) {
+    if (!this.hasPartialUpdates()) return write();
+    const state = activeWrites.get(this.database) ?? {
+      edits: 0,
+      rewriting: false,
+    };
+    if (state.rewriting || (rewrite && state.edits))
+      throw new Error('Concurrent reference rewrite. Refresh and retry.');
+    activeWrites.set(this.database, state);
+    state.rewriting = rewrite;
+    state.edits++;
+    try {
+      return await write();
+    } finally {
+      if (--state.edits === 0) activeWrites.delete(this.database);
+    }
+  }
+
   private assertReferenceUpdates = async (
     realPath: string,
     collection: Collection<true>,
     operation: 'rename' | 'delete'
   ) => {
     const collections = this.tinaSchema.getCollections();
-    const validateRemoval =
-      operation === 'delete' &&
-      collections.some(
-        (c) =>
-          c.fields?.some((f) => f.partialUpdates) ||
-          c.templates?.some((t) => t.fields.some((f) => f.partialUpdates))
-      );
+    const validateRemoval = operation === 'delete' && this.hasPartialUpdates();
     if (!validateRemoval && !collections.some((c) => c.isAuthCollection))
       return;
     const collRefs = await this.findReferences(realPath, collection);
@@ -1065,15 +1096,14 @@ export class Resolver {
     return this.getDocument(realPath);
   };
 
-  public resolveCreateDocument = async ({
+  public resolveCreateDocument = (args: CreateDocumentArgs) =>
+    this.withDocumentWrite(false, () => this.createDocument(args));
+
+  private createDocument = async ({
     collectionName,
     relativePath,
     body,
-  }: {
-    collectionName: string;
-    relativePath: string;
-    body: Record<string, unknown>;
-  }) => {
+  }: CreateDocumentArgs) => {
     const { collection, realPath } = this.getValidatedPath(
       collectionName,
       relativePath
@@ -1101,8 +1131,8 @@ export class Resolver {
       args.collectionName,
       args.relativePath
     );
-    return this.withAuthCollectionLock(realPath, () =>
-      this.updateDocument(args)
+    return this.withDocumentWrite(!!args.newRelativePath, () =>
+      this.withAuthCollectionLock(realPath, () => this.updateDocument(args))
     );
   };
 
@@ -1221,13 +1251,13 @@ export class Resolver {
     });
   };
 
-  public resolveDeleteDocument = async ({
+  public resolveDeleteDocument = (args: DocumentPath) =>
+    this.withDocumentWrite(true, () => this.removeDocument(args));
+
+  private removeDocument = async ({
     collectionName,
     relativePath,
-  }: {
-    collectionName: string;
-    relativePath: string;
-  }) => {
+  }: DocumentPath) => {
     const { collection, realPath } = this.getValidatedPath(
       collectionName,
       relativePath

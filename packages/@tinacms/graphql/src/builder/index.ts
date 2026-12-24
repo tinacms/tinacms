@@ -162,17 +162,6 @@ export class Builder {
     });
   };
 
-  /**
-   * ```graphql
-   * # ex.
-   * {
-   *   node(id: $id) {
-   *     id
-   *     data {...}
-   *   }
-   * }
-   * ```
-   */
   public multiNodeDocument = async () => {
     const name = 'node';
     const args = [
@@ -329,19 +318,6 @@ export class Builder {
       type: astBuilder.TYPES.MultiCollectionDocument,
     });
   };
-  /**
-   * ```graphql
-   * # ex.
-   * {
-   *   createFolder(folderName: $folderName, params: $params) {
-   *     id
-   *     data {...}
-   *   }
-   * }
-   * ```
-   *
-   * @param collections
-   */
   public buildCreateCollectionFolderMutation = async () => {
     return astBuilder.FieldDefinition({
       name: 'createFolder',
@@ -361,19 +337,6 @@ export class Builder {
       type: astBuilder.TYPES.MultiCollectionDocument,
     });
   };
-  /**
-   * ```graphql
-   * # ex.
-   * {
-   *   getPostDocument(relativePath: $relativePath) {
-   *     id
-   *     data {...}
-   *   }
-   * }
-   * ```
-   *
-   * @param collection
-   */
   public collectionDocument = async (collection: Collection<true>) => {
     const name = NAMER.queryName([collection.name]);
     const type = await this._buildCollectionDocumentType(collection);
@@ -710,10 +673,6 @@ export class Builder {
     });
   };
 
-  /**
-   * GraphQL type definitions which remain unchanged regardless
-   * of the supplied Tina schema. Ex. "node" interface
-   */
   public buildStaticDefinitions = () => staticDefinitions;
 
   private _buildCollectionDocumentType = async (

@@ -1557,6 +1557,60 @@ it('checks all required references before deleting and removes repeated targets 
   });
 });
 
+it('rejects an overlapping edit while removing required references', async () => {
+  const validators = [{ name: 'required' }];
+  const related = {
+    name: 'related',
+    type: 'array',
+    validators,
+    of: {
+      name: 'target',
+      type: 'reference',
+      collections: ['post'],
+      validators,
+    },
+  };
+  const ada = 'posts/ada.json',
+    bob = 'posts/bob.json';
+  const { database } = await indexDocument(
+    {
+      ...lock,
+      primitives: { string: 1, array: 1, reference: 1 },
+      schema: { collections: [{ ...post, fields: [post.fields[0], related] }] },
+    },
+    'posts/main.json',
+    JSON.stringify({ title: 'Main', related: [ada, bob] }),
+    { [ada]: '{"title":"Ada"}', [bob]: '{"title":"Bob"}' }
+  );
+  const edit = (target: string) =>
+    resolve({
+      database,
+      variables: { params: { related: [target] } },
+      silenceErrors: true,
+      query:
+        'mutation($params:PostMutation!){updatePost(relativePath:"main.json",params:$params){title}}',
+    });
+  const remove = database.delete.bind(database);
+  let conflict: string | undefined;
+  vi.spyOn(database, 'delete').mockImplementationOnce(async (path) => {
+    conflict = (await edit(ada)).errors?.[0].message;
+    return remove(path);
+  });
+  const result = await resolve({
+    database,
+    variables: {},
+    silenceErrors: true,
+    query:
+      'mutation{deleteDocument(collection:"post",relativePath:"ada.json"){__typename}}',
+  });
+  expect(result.errors).toBeUndefined();
+  expect(conflict).toContain('retry');
+  expect(await database.get('posts/main.json')).toMatchObject({
+    related: [bob],
+  });
+  expect((await edit(bob)).errors).toBeUndefined();
+});
+
 it('resolves ordered reference lists and nested targets before and after mutation', async () => {
   const title = { name: 'title', type: 'string' };
   const related = {
