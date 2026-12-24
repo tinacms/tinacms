@@ -1,6 +1,6 @@
 import path from 'path';
 import fs from 'fs-extra';
-import { Readable } from 'stream';
+import { PassThrough, Readable } from 'stream';
 import { PathTraversalError } from '../../../../utils/path';
 import { MediaModel, PathConfig, createMediaRouter } from './media';
 
@@ -382,6 +382,17 @@ describe('MediaModel (Vite dev server)', () => {
   });
 
   describe('deleteMedia', () => {
+    it('keeps a folder and what is in it', async () => {
+      const folder = path.join(tmpDir, 'public', 'uploads', 'photo.png');
+      await fs.outputFile(path.join(folder, 'inside.png'), 'x');
+      const model = new MediaModel(config);
+
+      const result = await model.deleteMedia({ searchPath: 'photo.png' });
+
+      expect(result.ok).toBe(false);
+      expect(await fs.pathExists(path.join(folder, 'inside.png'))).toBe(true);
+    });
+
     it('deletes a valid file', async () => {
       const mediaDir = path.join(tmpDir, 'public', 'uploads');
       const filePath = path.join(mediaDir, 'remove-me.txt');
@@ -901,11 +912,15 @@ describe('createMediaRouter', () => {
      * Builds a minimal multipart/form-data request stream that busboy can
      * parse.  The stream contains a single file field named "file".
      */
-    function makeMultipartReq(url: string, fileContent: string = 'hello') {
+    function makeMultipartReq(
+      url: string,
+      fileContent: string = 'hello',
+      filename = 'test.txt'
+    ) {
       const boundary = '----TestBoundary' + Date.now();
       const payload = [
         `--${boundary}`,
-        'Content-Disposition: form-data; name="file"; filename="test.txt"',
+        `Content-Disposition: form-data; name="file"; filename="${filename}"`,
         'Content-Type: text/plain',
         '',
         fileContent,
@@ -1042,6 +1057,186 @@ describe('createMediaRouter', () => {
       });
       return { statusCode, body: JSON.parse(body) };
     };
+
+    describe('a name that is taken or cannot be written', () => {
+      const uploads = () => path.join(tmpDir, 'public', 'uploads');
+
+      const startUnfinishedUpload = async (name: string) => {
+        const router = createMediaRouter(config);
+        const boundary = 'tina-test-boundary';
+        const req = Object.assign(new PassThrough(), {
+          url: `/media/upload/${name}`,
+          headers: {
+            'content-type': `multipart/form-data; boundary=${boundary}`,
+          },
+        });
+        const answer = { statusCode: 0 };
+        const res = Object.assign(answer, { end: () => {} });
+        router.handlePost(req as any, res as any);
+        req.write(
+          [
+            `--${boundary}`,
+            `Content-Disposition: form-data; name="file"; filename="${name}"`,
+            'Content-Type: text/plain',
+            '',
+            'x'.repeat(4096),
+          ].join('\r\n')
+        );
+        await settle();
+        const finish = async () => {
+          req.end(`\r\n--${boundary}--\r\n`);
+          await settle();
+          return answer.statusCode;
+        };
+        return { req, finish };
+      };
+
+      const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+      afterEach(() => jest.restoreAllMocks());
+
+      it('returns 409 and keeps the existing file', async () => {
+        await fs.writeFile(path.join(uploads(), 'a.txt'), 'original');
+        const { statusCode, body } = await postUpload(
+          '/media/upload/a.txt',
+          'replacement'
+        );
+        expect(statusCode).toBe(409);
+        expect(body).toEqual({ message: "File already exists: 'a.txt'" });
+        expect(await fs.readFile(path.join(uploads(), 'a.txt'), 'utf8')).toBe(
+          'original'
+        );
+      });
+
+      it('returns 409 for the name of a folder', async () => {
+        await fs.mkdirp(path.join(uploads(), 'photos'));
+        const { statusCode } = await postUpload('/media/upload/photos');
+        expect(statusCode).toBe(409);
+      });
+
+      it('accepts only one of two uploads of one name', async () => {
+        const results = await Promise.all(
+          ['first', 'second'].map((content) =>
+            postUpload('/media/upload/a.txt', content)
+          )
+        );
+        expect(results.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+        const winner = results[0].statusCode === 200 ? 'first' : 'second';
+        expect(await fs.readFile(path.join(uploads(), 'a.txt'), 'utf8')).toBe(
+          winner
+        );
+      });
+
+      it.each(['a.txt/b.txt', 'evil%00.md'])(
+        'returns 500 without a server path for %s, then keeps serving',
+        async (name) => {
+          await fs.writeFile(path.join(uploads(), 'a.txt'), 'original');
+          const { statusCode, body } = await postUpload(
+            `/media/upload/${name}`
+          );
+          expect(statusCode).toBe(500);
+          expect(body).toEqual({ message: 'Failed to write upload' });
+          expect((await postUpload('/media/upload/c.txt')).statusCode).toBe(
+            200
+          );
+        }
+      );
+
+      it('returns the same message for a form it cannot read', async () => {
+        const router = createMediaRouter(config);
+        let statusCode = 0;
+        const body = await new Promise<string>((resolve) => {
+          router.handlePost(
+            makeMultipartReq('/media/upload/evil%00.md', 'x', 'evil\0.md'),
+            {
+              set statusCode(code: number) {
+                statusCode = code;
+              },
+              end: resolve,
+            } as any
+          );
+        });
+        expect(statusCode).toBe(500);
+        expect(JSON.parse(body)).toEqual({ message: 'Failed to write upload' });
+      });
+
+      it.each([
+        ['the connection drops', (req: PassThrough) => req.destroy()],
+        ['the form ends early', (req: PassThrough) => req.end()],
+      ])('writes nothing when %s', async (_case, breakOff) => {
+        const { req } = await startUnfinishedUpload('big.txt');
+        expect(await fs.readdir(uploads())).toEqual([]);
+        breakOff(req);
+        await settle();
+        expect(await fs.readdir(uploads())).toEqual([]);
+        expect((await postUpload('/media/upload/big.txt')).statusCode).toBe(
+          200
+        );
+      });
+
+      it.each([
+        ['the connection drops', (req: PassThrough) => req.destroy()],
+        ['the form ends early', (req: PassThrough) => req.end()],
+      ])(
+        'keeps another upload of the name when %s',
+        async (_case, breakOff) => {
+          const { req } = await startUnfinishedUpload('big.txt');
+          expect(
+            (await postUpload('/media/upload/big.txt', 'second')).statusCode
+          ).toBe(200);
+          breakOff(req);
+          await settle();
+          expect(
+            await fs.readFile(path.join(uploads(), 'big.txt'), 'utf8')
+          ).toBe('second');
+        }
+      );
+
+      it('gives the name to the upload that arrives completely first', async () => {
+        const { finish } = await startUnfinishedUpload('big.txt');
+        expect(
+          (await postUpload('/media/upload/big.txt', 'second')).statusCode
+        ).toBe(200);
+        expect(await finish()).toBe(409);
+        expect(await fs.readFile(path.join(uploads(), 'big.txt'), 'utf8')).toBe(
+          'second'
+        );
+      });
+
+      it('saves an empty file', async () => {
+        const { statusCode } = await postUpload('/media/upload/e.txt', '');
+        expect(statusCode).toBe(200);
+        expect((await fs.stat(path.join(uploads(), 'e.txt'))).size).toBe(0);
+      });
+
+      it('leaves no file and frees the name when a write fails', async () => {
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+        const write = fs.writeFileSync;
+        jest.spyOn(fs, 'writeFileSync').mockImplementationOnce((fd) => {
+          write(fd, 'part');
+          throw new Error('disk full');
+        });
+        const { statusCode, body } = await postUpload('/media/upload/d.txt');
+        expect(statusCode).toBe(500);
+        expect(body).toEqual({ message: 'Failed to write upload' });
+        expect(await fs.readdir(uploads())).toEqual([]);
+        expect((await postUpload('/media/upload/d.txt')).statusCode).toBe(200);
+      });
+
+      it('keeps the existing file when it cannot be opened for another reason', async () => {
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+        await fs.writeFile(path.join(uploads(), 'a.txt'), 'original');
+        jest.spyOn(fs, 'openSync').mockImplementationOnce(() => {
+          throw Object.assign(new Error('no access'), { code: 'EACCES' });
+        });
+        const { statusCode, body } = await postUpload('/media/upload/a.txt');
+        expect(statusCode).toBe(500);
+        expect(body).toEqual({ message: 'Failed to write upload' });
+        expect(await fs.readFile(path.join(uploads(), 'a.txt'), 'utf8')).toBe(
+          'original'
+        );
+      });
+    });
 
     it.each([
       'evil.html',

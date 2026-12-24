@@ -111,10 +111,72 @@ export const createMediaRouter = (config: PathConfig) => {
     req: Connect.IncomingMessage,
     res: ServerResponse
   ) {
-    const bb = busboy({ headers: req.headers });
+    // Tina sends one file per request.
+    const bb = busboy({ headers: req.headers, limits: { files: 1 } });
     let responded = false;
+    let upload: { saveTo: string; chunks: Buffer[] } | undefined;
 
-    bb.on('file', async (_name, file, _info) => {
+    const respond = (statusCode: number, body: object) => {
+      if (responded) return;
+      responded = true;
+      res.statusCode = statusCode;
+      res.end(JSON.stringify(body));
+    };
+    const failWrite = (error: unknown) => {
+      console.error(error);
+      respond(500, { message: 'Failed to write upload' });
+    };
+
+    // Runs without yielding, so no other request sees an unfinished file.
+    const save = (saveTo: string, chunks: Buffer[]) => {
+      // An unknown or absent extension passes the name check but is served with
+      // no content-type, so a body that reads as HTML would still run. Sniff the
+      // leading bytes of only those uploads and refuse that case.
+      if (shouldInspectBody(saveTo)) {
+        const size = chunks.reduce((total, chunk) => total + chunk.length, 0);
+        if (looksLikeHtml(Buffer.concat(chunks, Math.min(size, 512)))) {
+          respond(415, { error: 'Unsupported file type' });
+          return;
+        }
+      }
+      try {
+        fs.ensureDirSync(path.dirname(saveTo));
+      } catch (error) {
+        failWrite(error);
+        return;
+      }
+      let fd: number;
+      try {
+        // 'wx' never replaces what is already there.
+        fd = fs.openSync(saveTo, 'wx');
+      } catch (error) {
+        if (error.code === 'EEXIST') {
+          respond(409, {
+            message: `File already exists: '${path.basename(saveTo)}'`,
+          });
+        } else {
+          failWrite(error);
+        }
+        return;
+      }
+      try {
+        try {
+          // Unlike writeSync, writeFileSync writes the whole chunk.
+          for (const chunk of chunks) fs.writeFileSync(fd, chunk);
+        } finally {
+          fs.closeSync(fd);
+        }
+      } catch (error) {
+        fs.rmSync(saveTo, { force: true });
+        failWrite(error);
+        return;
+      }
+      respond(200, { success: true });
+    };
+
+    bb.on('file', (_name, file, _info) => {
+      // busboy errors the part of a form that ends early; bb answers for it.
+      file.on('error', () => {});
       // @security User-controlled path — decoded here, validated immediately
       // below via resolveStrictlyWithinBase.
       const fullPath = decodeURIComponent(
@@ -124,92 +186,26 @@ export const createMediaRouter = (config: PathConfig) => {
       try {
         saveTo = resolveStrictlyWithinBase(fullPath, mediaFolder);
       } catch {
-        responded = true;
         file.resume(); // drain the stream to avoid hanging
-        res.statusCode = 403;
-        res.end(
-          JSON.stringify({
-            error: `Path traversal detected: ${fullPath}`,
-          })
-        );
+        respond(403, { error: `Path traversal detected: ${fullPath}` });
         return;
       }
       // Check the resolved path that gets written, never the raw request path.
       if (isDisallowedUploadType(saveTo)) {
-        responded = true;
         file.resume(); // drain the stream to avoid hanging
-        res.statusCode = 415;
-        res.end(JSON.stringify({ error: 'Unsupported file type' }));
+        respond(415, { error: 'Unsupported file type' });
         return;
       }
-      // An unknown or absent extension passes the name check but is served with
-      // no content-type, so a body that reads as HTML would still run. Sniff the
-      // leading bytes of only those uploads and refuse that case.
-      const inspect = shouldInspectBody(saveTo);
-      const head: Buffer[] = [];
-      let headLen = 0;
-      let decided = false;
-      let blocked = false;
-      let out: fs.WriteStream | null = null;
-
-      const start = (bytes: Buffer) => {
-        decided = true;
-        if (inspect && looksLikeHtml(bytes)) {
-          blocked = true;
-          file.resume(); // drain the rest without writing it
-          return;
-        }
-        fs.ensureDirSync(path.dirname(saveTo));
-        out = fs.createWriteStream(saveTo);
-        // Without this a write failure (a name that is an existing directory,
-        // a full disk) is an unhandled 'error' that would exit the dev server.
-        out.on('error', () => {
-          if (!responded) {
-            responded = true;
-            res.statusCode = 500;
-            res.end(JSON.stringify({ message: 'Failed to write upload' }));
-          }
-          file.resume();
-        });
-        out.write(bytes);
-      };
-
-      file.on('data', (chunk: Buffer) => {
-        if (blocked) return;
-        if (!decided) {
-          head.push(chunk);
-          headLen += chunk.length;
-          if (headLen >= 512) start(Buffer.concat(head));
-          return;
-        }
-        if (out && !out.write(chunk)) {
-          file.pause();
-          out.once('drain', () => file.resume());
-        }
-      });
-      file.on('end', () => {
-        if (!decided) start(Buffer.concat(head));
-        if (out) out.end();
-        if (blocked && !responded) {
-          responded = true;
-          res.statusCode = 415;
-          res.end(JSON.stringify({ error: 'Unsupported file type' }));
-        }
-      });
+      const chunks: Buffer[] = [];
+      upload = { saveTo, chunks };
+      file.on('data', (chunk: Buffer) => chunks.push(chunk));
     });
-    bb.on('error', (error) => {
-      responded = true;
-      res.statusCode = 500;
-      if (error instanceof Error) {
-        res.end(JSON.stringify({ message: error }));
-      } else {
-        res.end(JSON.stringify({ message: 'Unknown error while uploading' }));
-      }
-    });
+    bb.on('error', failWrite);
+    // Not reached when the connection drops, so nothing is written.
     bb.on('close', () => {
       if (responded) return;
-      res.statusCode = 200;
-      res.end(JSON.stringify({ success: true }));
+      if (upload) save(upload.saveTo, upload.chunks);
+      else respond(200, { success: true });
     });
     req.pipe(bb);
   };
@@ -771,9 +767,7 @@ export class MediaModel {
     try {
       const mediaBase = join(this.rootPath, this.publicFolder, this.mediaRoot);
       const file = resolveStrictlyWithinBase(args.searchPath, mediaBase);
-      // ensure the file exists because fs.remove does not throw an error if the file does not exist
-      await fs.stat(file);
-      await fs.remove(file);
+      await fs.unlink(file);
       return { ok: true };
     } catch (error) {
       // @security PathTraversalError must propagate to the route handler
