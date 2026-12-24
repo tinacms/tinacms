@@ -96,7 +96,7 @@
     "cmdk": "catalog:",
     "color-string": "catalog:",
     "date-fns": "4.1.0",
-    "es-toolkit": "^1.42.0",
+    "es-toolkit": "^1.53.1",
     "final-form": "catalog:",
     "final-form-arrays": "catalog:",
     "final-form-set-field-data": "catalog:",
