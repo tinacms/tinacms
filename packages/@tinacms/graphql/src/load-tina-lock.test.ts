@@ -413,6 +413,42 @@ it('omits rich-text lists and prop-free component filters from connections and g
   ).toHaveLength(1);
 });
 
+it('omits plain v4 rich-text filters while keeping body queries and scalar filters', async () => {
+  const plain = { name: 'body', type: 'rich-text', isBody: true };
+  const { graphql } = await loadTinaLock({
+    ...richLock,
+    primitives: { 'rich-text': 1, string: 1 },
+    schema: {
+      collections: [
+        { ...richPost, fields: [plain] },
+        {
+          ...richPost,
+          name: 'page',
+          path: 'pages',
+          fields: [post.fields[0], plain],
+        },
+      ],
+    },
+  });
+  const api = buildASTSchema(graphql);
+  expect(validateSchema(api)).toEqual([]);
+  expect(api.getType('PostFilter')).toBeUndefined();
+  expect(
+    validate(
+      api,
+      parse('{ pageConnection(filter:{body:{eq:"Welcome"}}){totalCount} }')
+    )
+  ).toHaveLength(1);
+  expect(
+    validate(
+      api,
+      parse(
+        '{ pageConnection(filter:{title:{eq:"Welcome"}}){edges{node{body}}} }'
+      )
+    )
+  ).toEqual([]);
+});
+
 async function indexDocument(
   lock: unknown,
   path: string,
@@ -1105,14 +1141,14 @@ it('requires content in each required rich-text entry', async () => {
     ...notes,
     of: { ...notes.of, validators: [{ name: 'required' }] },
   };
-  const original = JSON.stringify({ notes: ['Old'] });
+  const original = '---\nnotes:\n  - Old\n---\n\nBody\n';
   const { database, readFile } = await indexDocument(
     {
       ...richLock,
       primitives: { array: 1, 'rich-text': 1 },
-      schema: { collections: [{ ...post, fields: [field] }] },
+      schema: { collections: [{ ...richPost, fields: [body, field] }] },
     },
-    'posts/article.json',
+    'posts/article.mdx',
     original
   );
   const save = (children: unknown[]) =>
@@ -1121,9 +1157,12 @@ it('requires content in each required rich-text entry', async () => {
       silenceErrors: true,
       variables: { params: { notes: [{ type: 'root', children }] } },
       query:
-        'mutation($params:PostMutation!){updatePost(relativePath:"article.json",params:$params){notes}}',
+        'mutation($params:PostMutation!){updatePost(relativePath:"article.mdx",params:$params){notes}}',
     });
   for (const children of [
+    [{ type: 'invalid_markdown', value: '' }],
+    [{ type: 'invalid_markdown', value: '   ' }],
+    [{ type: 'invalid_markdown' }],
     [],
     [{ type: 'p', children: [{ text: '' }] }],
     [{ type: 'p', children: [{ type: 'text', text: '' }] }],
@@ -1141,7 +1180,7 @@ it('requires content in each required rich-text entry', async () => {
       ])
     ).errors
   ).toBeUndefined();
-  expect(JSON.parse(readFile()).notes[0]).toContain('New');
+  expect(readFile()).toContain('New');
 });
 
 it('keeps legacy datetime sort keys through incremental indexing and deletion', async () => {

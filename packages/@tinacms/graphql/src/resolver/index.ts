@@ -84,7 +84,7 @@ interface ResolverConfig {
   ctxUser?: CtxUser;
 }
 
-// Match v4's isRichTextEmpty without importing the editor into the server.
+// The editor may append a blank paragraph after the document content.
 const hasRichTextContent = (value: unknown): boolean => {
   if (
     !value ||
@@ -96,14 +96,9 @@ const hasRichTextContent = (value: unknown): boolean => {
   )
     return false;
   const first = value.children[0];
-  if (
-    first?.type === 'invalid_markdown' &&
-    first.editableSource === true &&
-    typeof first.message === 'string' &&
-    typeof first.value === 'string' &&
-    !first.value.trim()
-  )
-    return false;
+  // The MDX serializer writes the first raw node's value verbatim.
+  if (first?.type === 'invalid_markdown')
+    return typeof first.value === 'string' && first.value.trim().length > 0;
   return value.children.some((node) => {
     if (node?.type !== 'p') return node != null;
     return (

@@ -1015,7 +1015,11 @@ export class Builder {
       );
     }
     return collection.fields.some((field) => {
-      if (field.type === 'rich-text' && field.list) return false;
+      if (
+        field.type === 'rich-text' &&
+        (field.list || field.filterable === false)
+      )
+        return false;
       if (field.type === 'displayOnly' || field.type === 'password')
         return false;
       if (
@@ -1283,7 +1287,7 @@ export class Builder {
           type: await this._filterCollectionDocumentType(field),
         });
       case 'rich-text': {
-        if (field.list) return;
+        if (field.list || field.filterable === false) return;
         if (!field.templates?.length) {
           return astBuilder.InputValueDefinition({
             name: field.name,

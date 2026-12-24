@@ -549,6 +549,8 @@ export type RichTextField<WithNamespace extends boolean = false> = (
   BaseField &
   SearchableTextField & {
     type: 'rich-text';
+    /** Omit unsupported rich-text predicates from generated GraphQL filters. */
+    filterable?: boolean;
     /** Whether each entry of a rich-text list is required independently of the list. */
     itemRequired?: boolean;
     /**
