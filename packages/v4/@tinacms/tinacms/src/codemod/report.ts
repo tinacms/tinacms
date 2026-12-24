@@ -42,7 +42,7 @@ export const ACTIONS: Record<string, string> = {
   formifyCallback: CALLBACK,
   documentCreatorCallback: CALLBACK,
   'ui.allowedActions':
-    'Write `allowedActions` beside `ui`. If it is there already, add to it. `create` becomes `canCreate`, `delete` becomes `canDelete`, `createFolder` becomes `canCreateFolder`, `createNestedFolder` becomes `canCreateNestedFolder`. Then delete this.',
+    'Write `allowedActions` beside `ui`. If it is there already, add to it. `create` becomes `canCreate`. `delete` becomes `canDelete`. `createFolder` becomes `canCreateFolder`. `createNestedFolder` becomes `canCreateNestedFolder`. Then delete this.',
   'ui.router': 'Set `preview` on `<TinaAdmin>` in `tina/admin.tsx`.',
   'ui.beforeSubmit': 'Use a collection hook with `defineHook`.',
   'ui.filename': NOT_YET,
@@ -57,7 +57,7 @@ export const ACTIONS: Record<string, string> = {
 };
 
 export const REASONS = {
-  spread: 'Write the settings out, then run again.',
+  spread: 'Write the settings out. Then run again.',
   unresolved: 'The command cannot resolve the name. Check the import.',
   outside:
     'The command does not edit this code. Move it into a file of the project that the command edits. You can also ask its package for a v4 version.',
@@ -74,14 +74,14 @@ export const REASONS = {
   unreadPath:
     'This command cannot read the value. v4 does not strip a slash at an end. Check that the value has none.',
   format:
-    "The local content plugin reads md, mdx and json. Convert the documents to one of these, and write that format here. To keep YAML, name the files `.yaml` and write `format: 'yaml'`. Then give `tinaLocalDataLayerVitePlugin` your own adapter in `formatAdapters`. If you already do, leave this.",
+    "The local content plugin reads md, mdx and json. Convert the documents to one of these. Write that format here. To keep YAML, name the files `.yaml`. Then write `format: 'yaml'`. Also give `tinaLocalDataLayerVitePlugin` your own adapter in `formatAdapters`. If you already do, leave this.",
   noPlugins:
     "v4 needs `plugins`. The command adds none here, because another config can read this object. If another config spreads this object, first write that config's own `plugins` after the spread. Then add `plugins: [localContentPlugin(), localMediaPlugin()]` here. Import both from `@tinacms/tinacms`.",
   noFormat:
     "The v3 default is `md`. v4 has no default. Another collection can take its format from this one, as `{ format: 'mdx', ...Post }` or `Post.format ?? 'mdx'` does. Give that one its own literal `format` first, after any `...Post`. Then write `format: 'md'` here.",
   build:
     'v4 takes only `publicFolder` and `outputFolder` in `build`. Check that it holds nothing else.',
-  plainObject: 'Write it as a plain object, then run again.',
+  plainObject: 'Write it as a plain object. Then run again.',
   v3Import: 'v4 has no `tinacms` package. Replace this import.',
   env: 'v4 also loads the config in the browser. Use what your bundler exposes there. This list covers only the files that hold the config. Check the files that the config imports too.',
 };

@@ -4,12 +4,12 @@
 
 ## The one rule for edits
 
-The command never adds, changes or removes a setting of a collection or a field. It never changes a value that you wrote. It only does these:
+The command never adds, changes or removes a setting of a collection or a field. It never changes a value of yours. It makes only these changes:
 
 - It changes a v3 import name to the v4 name.
 - It changes the type `Collection` to `CollectionSchema`.
 - It takes `defineSchema(...)` off the object that it returns.
-- It adds `plugins` to a config that has none, when you wrote its object inside the `defineConfig` call.
+- It adds `plugins` to a config that has none, when its object is inside the `defineConfig` call.
 
 It adds no `plugins` to an object that has a name, such as a `const` or an import. Another config can read that object. The list says what to write.
 
@@ -34,7 +34,7 @@ Code that reads your collections gets the same values as before. Some things cha
 1. `tinacms codemod --dry-run` prints a diff and the list. It leaves your source files unchanged. Run `git apply` on the diff from the root of the repository. It gives the same files as a run without `--dry-run`.
 2. `tinacms codemod` writes the files and prints each path.
 3. Format the changed files.
-4. Run `tinacms codegen` and the type checker until both pass. Give `codegen` the same `--root` and `--config`.
+4. Run `tinacms codegen` until it passes. Run the type checker until it passes. Give `codegen` the same `--root` and `--config`.
 5. `codegen` keeps an `index.html` in the admin folder (`<publicFolder>/<outputFolder>`). If that file is the v3 admin, delete that one file. Then run `codegen` again. The v4 file loads `/tina/admin.tsx`. The v3 file does not.
 6. If the admin folder has a `.gitignore` with an `index.html` line, remove the line.
 
@@ -53,7 +53,7 @@ The exit code is 1 only when the command cannot run.
 - `defineConfig` and `defineStaticConfig` from `tinacms`.
 - `defineSchema(...)`.
 - A config with no `plugins`, when its object is inside the `defineConfig` call. It gets `localContentPlugin()` and `localMediaPlugin()`.
-- A `media.tina.mediaRoot` that you wrote as a string in place. It also goes to the `localMediaPlugin` that the command adds.
+- A `media.tina.mediaRoot` that is a string in place. It also goes to the `localMediaPlugin` that the command adds.
 - The type `Collection`.
 
 ## What you do by hand
@@ -61,7 +61,7 @@ The exit code is 1 only when the command cannot run.
 - Fields, templates, blocks and embeds. Write them with the `t.*` builders.
 - All settings in the list. Each group says what to do.
 - A missing `plugins` that the command does not add.
-- A collection with no `format`. v4 needs one, and the v3 default is `md`. The command adds no `format`, because it can change another collection. Take `{ format: 'mdx', ...Post }`. A `format` on `Post` wins over `mdx`. First, give that collection its own `format` after `...Post`.
+- A collection with no `format`. v4 needs one, and the v3 default is `md`. The command adds no `format`, because it can change another collection. For example, another collection is `{ format: 'mdx', ...Post }`. A `format` on `Post` wins over `mdx`. First, give that other collection its own `format` after `...Post`. Then write `format: 'md'` on `Post`.
 - `media`, a `path` with a slash at an end and `ui.allowedActions`. They stay until you change them.
 - Code that the command cannot read: function calls, ternaries, computed keys and `let`.
 - Code in `node_modules`, in a file that git ignores, or outside the root.

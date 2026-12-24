@@ -242,6 +242,10 @@ const reportKept = (
   }
 };
 
+// A comment behind an import stays on its line.
+const afterComments = (source: ts.SourceFile, pos: number): number =>
+  ts.getTrailingCommentRanges(source.text, pos)?.at(-1)?.end ?? pos;
+
 const migrateFile = (pass: Pass, source: ts.SourceFile) => {
   const wanted: Wanted[] = [...(pass.additions.get(source) ?? [])].map(
     ([imported, local]) => ({ imported, local })
@@ -323,9 +327,10 @@ const migrateFile = (pass: Pass, source: ts.SourceFile) => {
         text: comments && ` ${comments}`,
       });
       if (added) {
+        const at = afterComments(source, declaration.end);
         addEdits(pass, source, {
-          start: declaration.end,
-          end: declaration.end,
+          start: at,
+          end: at,
           text: `${eolOf(source)}${added}`,
         });
       }
@@ -349,9 +354,10 @@ const migrateFile = (pass: Pass, source: ts.SourceFile) => {
     }
     addEdits(pass, source, ...removeSpecifiers(source, elements, removed));
     if (added) {
+      const at = afterComments(source, declaration.end);
       addEdits(pass, source, {
-        start: declaration.end,
-        end: declaration.end,
+        start: at,
+        end: at,
         text: `${eolOf(source)}${added}`,
       });
     }
@@ -361,9 +367,10 @@ const migrateFile = (pass: Pass, source: ts.SourceFile) => {
   // `defineConfig`, or the v3 one.
   if (pending.length) {
     const last = declarations.at(-1)!;
+    const at = afterComments(source, last.end);
     addEdits(pass, source, {
-      start: last.end,
-      end: last.end,
+      start: at,
+      end: at,
       text: `${eolOf(source)}${declarationText(pending, last, source)}`,
     });
   }

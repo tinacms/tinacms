@@ -67,7 +67,7 @@ export interface Followed {
   types: ts.TypeNode[];
 }
 
-/** Returns `undefined` for a name that it cannot follow, and reports it. */
+/** Reports a name that it cannot follow. Returns `undefined` for it. */
 export const follow = (
   pass: Pass,
   expression: ts.Expression,

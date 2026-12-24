@@ -242,7 +242,7 @@ describe('runCli codemod', () => {
     const items = (out: string) =>
       out.slice(out.indexOf('Left for you'), out.indexOf(NOTE));
     expect(second.out.slice(second.out.indexOf('Left for you'))).toBe(
-      `${items(first.out)}No files changed.\n\n${NOTE}`
+      `${items(first.out)}The command changes no file.\n\n${NOTE}`
     );
   });
 
@@ -583,7 +583,7 @@ export default defineConfig({
     const { code, err } = await codemod();
 
     expect(code).toBe(1);
-    expect(err).toContain('Commit these files,');
+    expect(err).toContain('Commit these files.');
     expect(err).toContain('tina/post.ts');
     expect(await read('tina/config.ts')).toBe(TYPED['tina/config.ts']);
   });
@@ -658,7 +658,7 @@ export default defineConfig({
     [
       'there is no defineConfig',
       { 'tina/config.ts': 'export default {};\n' },
-      'found no `defineConfig`',
+      'finds no `defineConfig`',
     ],
     [
       'the argument cannot be read',
@@ -987,8 +987,8 @@ export default [t.string({ name: 'title' })];
       const same = flags.filter((flag) => flag.startsWith('--'));
       expect(out).toContain(
         same.length
-          ? `started this command, with the same ${same.map((flag) => `\`${flag}\``).join(' and ')}.`
-          : 'started this command.'
+          ? `start this command, with the same ${same.map((flag) => `\`${flag}\``).join(' and ')}.`
+          : 'start this command.'
       );
     }
   );
@@ -1017,7 +1017,7 @@ export default defineConfig({
 
   it('says in a dry run that the next steps come after a real run', async () => {
     const dry = await run(SMALL, '--dry-run');
-    const note = 'Dry run: the command wrote nothing.';
+    const note = 'Dry run: the command writes nothing.';
 
     expect(dry.out).toContain(note);
     expect((await codemod()).out).not.toContain(note);
@@ -1042,7 +1042,7 @@ export default defineConfig({
       const { code, err } = await codemod('--config', file);
 
       expect(code).toBe(1);
-      expect(err).toContain('The command wrote no file.');
+      expect(err).toContain('The command writes no file.');
       clean();
     }
   );
@@ -1193,7 +1193,7 @@ export default defineConfig({ ...base });
     });
 
     expect(code).toBe(1);
-    expect(err.join('\n')).toContain('changed during the run.');
+    expect(err.join('\n')).toContain('changes during the run.');
     expect(err.join('\n')).toContain(`Git can restore them:\n  ${first}`);
     const files =
       (await read('tina/config.ts')) + (await read('tina/collections/post.ts'));
@@ -1256,8 +1256,8 @@ export default defineConfig({
       ),
     });
 
-    expect(out).toContain('ui: Write the settings out, then run again.');
-    expect(out).toContain('ui: Write it as a plain object, then run again.');
+    expect(out).toContain('ui: Write the settings out. Then run again.');
+    expect(out).toContain('ui: Write it as a plain object. Then run again.');
   });
 
   it('lists what is inside a literal array', async () => {
@@ -1340,7 +1340,7 @@ export const Post: Collection</* why */ false> = { name: 'a', path: 'a', format:
       'tina/config.ts': fieldsOf("{ type: 'string', name: 'x' }"),
     });
 
-    expect(out).toContain('No files changed.');
+    expect(out).toContain('The command changes no file.');
   });
 });
 
@@ -1618,7 +1618,10 @@ describe('runCli codemod and what else it reads', () => {
     });
 
     expect(code).toBe(1);
-    expect(err.join('\n')).toContain('tina/post.ts changed during the run.');
+    expect(err.join('\n')).toContain('tina/post.ts changes during the run.');
+    expect(err.join('\n')).toContain(
+      'Run the same command again, with the same options'
+    );
     expect(out.join('\n')).toContain('Next steps:');
   });
 
@@ -1638,11 +1641,13 @@ describe('runCli codemod and what else it reads', () => {
   it('takes a type from a file with a `.js` twin', async () => {
     await project({
       'tina/config.ts': configWith(
-        "import type { Name } from './types.js';\nimport { Post } from './post';",
+        "import { Post } from './post';",
         '{ collections: [Post] }'
       ),
-      'tina/post.ts': collection(),
-      'tina/types.ts': 'export type Name = string;\n',
+      'tina/post.ts': `import type { PostType } from './types.js';
+export const Post: PostType = { name: 'post', path: '/posts/', fields: [] };
+`,
+      'tina/types.ts': 'export type PostType = object;\n',
       'tina/types.js': 'throw new Error();\n',
     });
 
@@ -1651,6 +1656,54 @@ describe('runCli codemod and what else it reads', () => {
     expect(code).toBe(0);
     expect(await read('tina/config.ts')).toContain('localContentPlugin()');
   });
+
+  it.each([
+    [
+      'a new import',
+      "import { Post } from './post'; // the blog\nexport const helper = () => defineConfig({});",
+      '// the blog\nimport { ',
+    ],
+    [
+      'a block comment that runs on',
+      "import { Post } from './post'; /* the\nblog */\nexport const helper = () => defineConfig({});",
+      "import { Post } from './post'; /* the\nblog */\nimport { ",
+    ],
+  ])('keeps a comment on its line beside %s', async (_, imports, kept) => {
+    await project({
+      'tina/config.ts': configWith(imports, '{ collections: [Post] }'),
+      'tina/post.ts': collection(),
+    });
+
+    await codemod();
+
+    expect(await read('tina/config.ts')).toContain(kept);
+  });
+
+  it.each([
+    [
+      'a partial import',
+      'import { defineConfig, wrapFieldsWithMeta }',
+      'import { wrapFieldsWithMeta }',
+    ],
+    ['a default import', 'import tina, { defineConfig }', 'import tina'],
+  ])(
+    'keeps a comment on its line beside %s of `tinacms`',
+    async (_, v3, v4) => {
+      await project({
+        ...SMALL,
+        'tina/config.ts': SMALL['tina/config.ts'].replace(
+          "import { defineConfig } from 'tinacms';",
+          `${v3} from 'tinacms'; // tina`
+        ),
+      });
+
+      await codemod();
+
+      expect(await read('tina/config.ts')).toContain(
+        `${v4} from 'tinacms'; // tina\nimport { `
+      );
+    }
+  );
 
   it('points `contentApiUrlOverride` to the content plugin', async () => {
     await project({

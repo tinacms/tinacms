@@ -98,7 +98,7 @@ export const runCodemod = async (options: CodemodOptions): Promise<void> => {
   const configPath = await configFile(options);
   if (!EDITABLE.test(configPath)) {
     throw new Error(
-      `tinacms codemod converts only .ts, .tsx, .js, .jsx and .mjs files. It cannot convert ${configPath}. The command wrote no file.`
+      `tinacms codemod converts only .ts, .tsx, .js, .jsx and .mjs files. It cannot convert ${configPath}. The command writes no file.`
     );
   }
   const root = await realpath(options.rootDir);
@@ -159,10 +159,10 @@ export const runCodemod = async (options: CodemodOptions): Promise<void> => {
   for (const [file, text] of expected) {
     // The lines and the advice in the list are wrong for a new text.
     if (readText(file) !== text) {
-      // A second run finds nothing to write, so it prints no steps.
+      // A second run finds nothing to write. It prints no steps.
       if (changed.length && !options.dryRun) logNextSteps(options);
       throw new Error(
-        `${file} changed during the run. Run \`tinacms codemod\` again to get the list.`
+        `${file} changes during the run. Run the same command again, with the same options, to get the list.`
       );
     }
     texts.set(file, text);
@@ -180,7 +180,7 @@ const readOriginal = async ({ file, source }: Rewrite) => {
     raw.slice(bom.length) !== source.text
   ) {
     throw new Error(
-      `${file} is not UTF-8, or it changed during the run. The command wrote no file.`
+      `${file} is not UTF-8, or it changes during the run. The command writes no file.`
     );
   }
   return { raw, bom };
@@ -197,7 +197,7 @@ const write = async (
   const dirty = await findDirty();
   if (dirty.length) {
     throw new Error(
-      `Cannot convert files with uncommitted changes. The command wrote no file. Commit these files, so that git can undo the change. Then run the command again:\n  ${dirty.join('\n  ')}`
+      `Cannot convert files with uncommitted changes. The command leaves source files unchanged. Commit these files. Then git can undo the change. Run the command again:\n  ${dirty.join('\n  ')}`
     );
   }
   const done: string[] = [];
@@ -205,9 +205,9 @@ const write = async (
     // The check above is old by now: an editor can save a later file.
     if ((await readFile(file, 'utf8')) !== raw) {
       const already = done.length
-        ? `\nThe command wrote these files. Git can restore them:\n  ${done.join('\n  ')}`
-        : ' The command wrote no file.';
-      throw new Error(`${file} changed during the run.${already}`);
+        ? `\nThese files have new text. Git can restore them:\n  ${done.join('\n  ')}`
+        : ' The command writes no file.';
+      throw new Error(`${file} changes during the run.${already}`);
     }
     await writeFile(file, bom + text);
     done.push(file);
@@ -272,13 +272,13 @@ const logReport = async (
       };
     })
   );
-  if (!changed.length) log('\nNo files changed.');
+  if (!changed.length) log('\nThe command changes no file.');
   log(`\n${INCOMPLETE}`);
 };
 
 const logNextSteps = ({ sameFlags, dryRun, log }: CodemodOptions) => {
   const preview = dryRun
-    ? '\nDry run: the command wrote nothing. These steps apply after a real run, without `--dry-run`.'
+    ? '\nDry run: the command writes nothing. These steps apply after a real run, without `--dry-run`.'
     : '';
   const same = sameFlags.length
     ? `, with the same ${sameFlags.map((flag) => `\`${flag}\``).join(' and ')}`
@@ -286,7 +286,7 @@ const logNextSteps = ({ sameFlags, dryRun, log }: CodemodOptions) => {
   log(`
 Next steps:${preview}
   1. Format the changed files.
-  2. Run \`tinacms codegen\` and your type checker until both pass. Start \`codegen\` the way you started this command${same}. The type checker reads a JavaScript file only with \`// @ts-check\` or \`checkJs\`. Give each \`const\` with a field, a template or a collection its v4 type. Without the type, the checker misses v3 settings.
+  2. Run \`tinacms codegen\` and your type checker until both pass. Start \`codegen\` the way you start this command${same}. The type checker reads a JavaScript file only with \`// @ts-check\` or \`checkJs\`. Give each \`const\` with a field, a template or a collection its v4 type. Without the type, the checker misses v3 settings.
   3. \`codegen\` keeps an \`index.html\` that is already in the admin folder (\`<publicFolder>/<outputFolder>\` in \`build\`). If that file is v3's admin, delete that one file. Then run \`codegen\` again. The v4 file loads \`/tina/admin.tsx\`. The v3 file does not.
   4. If that folder has a \`.gitignore\` with an \`index.html\` line, remove the line. Then you can commit the v4 file.
   5. \`defineConfig\` from v4 returns only \`plugins\`, \`schema\`, \`build\`, \`rpcUrl\` and \`projectName\`. Code that reads another setting from your config, such as \`clientId\`, must get it from another place. A config that spreads this result also gets its \`plugins\`. Write that config's own \`plugins\` after the spread. \`CollectionSchema\` has fewer names than v3's \`Collection\`. Your type checker finds the code that needs one of those names.

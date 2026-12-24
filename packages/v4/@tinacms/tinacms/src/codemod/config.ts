@@ -70,7 +70,7 @@ export const findDefineConfig = (
     if ((v3 || v4) && editable.has(call.getSourceFile())) return { call, v4 };
   }
   throw new Error(
-    `tinacms codemod found no \`defineConfig\` call from \`tinacms\` behind the default export of ${source.fileName}. Export the call as the default from a file of your project. You can also pass the config with \`--config <path>\`. The command wrote no file.`
+    `tinacms codemod finds no \`defineConfig\` call from \`tinacms\` behind the default export of ${source.fileName}. Export the call as the default from a file of your project. You can also pass the config with \`--config <path>\`. The command writes no file.`
   );
 };
 
@@ -112,7 +112,6 @@ const cannotRead = (
   );
 };
 
-// For a value that the command reaches but cannot read.
 const unreadableAt = (pass: Pass, node: ts.Node, what: string): Error => {
   const before = pass.items.length;
   const kind = what.replaceAll('`', '');
@@ -152,7 +151,7 @@ export const walkConfig = (
   if (!scanned.has(config.getSourceFile())) {
     reportEnvironment(pass, config.getSourceFile());
   }
-  // The command leaves this object whole, so its call keeps the v3 name.
+  // The command leaves this object whole. Its call keeps the v3 name.
   if (hasSpreadOrComputed(config)) {
     report(pass, config, {
       kind: 'config',
@@ -164,7 +163,7 @@ export const walkConfig = (
   if (!pass.v4 && ts.isIdentifier(call.expression)) {
     pass.replaced.set(call.expression, 'defineConfig');
   }
-  // Other code can read an object that has a name, so nothing goes into it.
+  // Other code can read an object that has a name. Nothing goes into it.
   convertConfig(pass, config, unwrap(argument!) === config);
 };
 
