@@ -171,8 +171,29 @@ export const setDraftAside = (
     userId,
     branch
   );
-  if (result === 'ok') removeDraft(formId, userId, branch);
+  if (result === 'ok') {
+    removeQuietly(() => removeDraft(formId, userId, branch));
+  }
   return result;
+};
+
+/**
+ * Rewrites every stored copy of a form without its `new` mark, once a rename
+ * has shown that a file held the name. A refused write leaves that key as it was.
+ */
+export const unmarkStoredDrafts = (
+  formId: FormId,
+  userId: DraftUserScope,
+  branch: string | undefined
+) => {
+  const unmarked = ({ new: _created, ...copy }: StoredDraft): StoredDraft =>
+    copy;
+  const live = readDraft(formId, userId, branch);
+  if (live?.new) writeDraft(formId, unmarked(live), userId, branch);
+  const waiting = readWaitingDrafts(formId, userId, branch);
+  if (waiting.some((copy) => copy.new)) {
+    writeWaitingDrafts(formId, waiting.map(unmarked), userId, branch);
+  }
 };
 
 /** Removes the live copy and every waiting copy. Only a confirmed Discard calls this. */
@@ -218,29 +239,6 @@ export const listStoredDraftIds = (
   return [...ids];
 };
 
-/**
- * Moves every stored copy of a form, live and waiting, to a new form id. The
- * copies of `to` stay; a moved live copy waits behind a live copy already there.
- */
-export const moveDrafts = (
-  from: FormId,
-  to: FormId,
-  userId?: DraftUserScope,
-  branch?: string
-): void => {
-  if (userId === null || from === to) return;
-  const live = readDraft(from, userId, branch);
-  const waiting = readWaitingDrafts(from, userId, branch);
-  if (!live && waiting.length === 0) return;
-  const keptWaiting = readWaitingDrafts(to, userId, branch);
-  const movedLive = live && !readDraft(to, userId, branch) ? live : undefined;
-  const aside = live && !movedLive ? [live] : [];
-  if (movedLive) writeDraft(to, movedLive, userId, branch);
-  const copies = [...keptWaiting, ...waiting, ...aside];
-  if (copies.length > 0) writeWaitingDrafts(to, copies, userId, branch);
-  removeAllDrafts(from, userId, branch);
-};
-
 const removeQuietly = (remove: () => void): StoreResult => {
   try {
     remove();
@@ -263,27 +261,63 @@ const restoreQuietly = (key: string, raw: string | null | undefined) => {
 };
 
 /**
- * Moves a form's live and waiting copies from one branch's keys to another's.
- * Copies already under the new keys stay: a moved live copy takes the live
- * slot, and the live copy it replaces waits behind the older waiting copies. The
- * old keys keep the copies until every write under the new keys is confirmed.
- * A failed write puts back only the keys this move wrote, each to the text it
- * held. A remove that throws leaves a copy under the old keys, and never throws
- * on.
+ * Writes over the live copy after the waiting list holds it, so the live slot is
+ * never empty. A waiting copy identical to the new live text leaves the list. A
+ * refused write leaves both keys as they were.
  */
-export const moveDraftsToBranch = (
+export const replaceLiveDraft = (
   formId: FormId,
+  draft: StoredDraft,
+  live: StoredDraft,
   userId: DraftUserScope,
-  from: string | undefined,
-  to: string | undefined
+  branch: string | undefined
 ): StoreResult => {
-  if (userId === null || from === to) return 'off';
-  const live = readDraft(formId, userId, from);
-  const waiting = readWaitingDrafts(formId, userId, from);
-  const older = readDraft(formId, userId, to);
+  const waitingAt = waitingKey(formId, userId, branch);
+  const before = storage()?.getItem(waitingAt);
+  const kept = writeWaitingDrafts(
+    formId,
+    [
+      ...readWaitingDrafts(formId, userId, branch).filter(
+        (copy) => JSON.stringify(copy) !== JSON.stringify(draft)
+      ),
+      live,
+    ],
+    userId,
+    branch
+  );
+  if (kept !== 'ok') return kept;
+  const result = writeDraft(formId, draft, userId, branch);
+  if (result !== 'ok') restoreQuietly(waitingAt, before);
+  return result;
+};
+
+/** Where the stored copies of one form sit. */
+export interface DraftLocation {
+  readonly formId: FormId;
+  readonly branch: string | undefined;
+}
+
+/**
+ * Moves the live and waiting copies of a rename or a branch switch. Copies
+ * already under the new keys stay: a moved live copy takes the live slot, and
+ * the live copy it replaces waits behind the older waiting copies. The old keys
+ * keep the copies until every write under the new keys is confirmed. A failed
+ * write puts back only the keys this move wrote, each to the text it held. A
+ * remove that throws leaves a copy under the old keys, and never throws on.
+ */
+export const moveStoredDrafts = (
+  userId: DraftUserScope,
+  from: DraftLocation,
+  to: DraftLocation
+): StoreResult => {
+  if (userId === null) return 'off';
+  if (from.formId === to.formId && from.branch === to.branch) return 'off';
+  const live = readDraft(from.formId, userId, from.branch);
+  const waiting = readWaitingDrafts(from.formId, userId, from.branch);
+  const older = readDraft(to.formId, userId, to.branch);
   if (!live && waiting.length === 0 && !older) return 'ok';
-  const liveKey = draftKey(formId, userId, to);
-  const waitingAt = waitingKey(formId, userId, to);
+  const liveKey = draftKey(to.formId, userId, to.branch);
+  const waitingAt = waitingKey(to.formId, userId, to.branch);
   const before = {
     live: storage()?.getItem(liveKey),
     waiting: storage()?.getItem(waitingAt),
@@ -291,24 +325,27 @@ export const moveDraftsToBranch = (
   // An older live copy never stays under a form that carries none: the next
   // keystroke would overwrite it.
   const copies = [
-    ...readWaitingDrafts(formId, userId, to),
+    ...readWaitingDrafts(to.formId, userId, to.branch),
     ...(older ? [older] : []),
     ...waiting,
   ];
   // The waiting list goes first: a failure before the live write leaves the
   // older live copy where it was.
   const results = [
-    copies.length > 0 ? writeWaitingDrafts(formId, copies, userId, to) : 'ok',
+    copies.length > 0
+      ? writeWaitingDrafts(to.formId, copies, userId, to.branch)
+      : 'ok',
   ];
   if (!results.includes('failed')) {
-    if (live) results.push(writeDraft(formId, live, userId, to));
-    else if (older) removeQuietly(() => removeDraft(formId, userId, to));
+    if (live) results.push(writeDraft(to.formId, live, userId, to.branch));
+    else if (older)
+      removeQuietly(() => removeDraft(to.formId, userId, to.branch));
   }
   if (results.includes('failed')) {
     restoreQuietly(waitingAt, before.waiting);
     restoreQuietly(liveKey, before.live);
     return 'failed';
   }
-  removeQuietly(() => removeAllDrafts(formId, userId, from));
+  removeQuietly(() => removeAllDrafts(from.formId, userId, from.branch));
   return results.includes('off') ? 'off' : 'ok';
 };

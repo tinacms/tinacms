@@ -1,10 +1,11 @@
 import { QueryClient } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { asResolvedConfig } from '../config';
 import type { ContentProvider } from '../core/content/contract';
 import { definePlugin } from '../core/plugin';
-import { writeDraft } from '../form/drafts';
+import { readDraft, writeDraft } from '../form/drafts';
 import { toFormId, useFormStore } from '../form/form-store';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import { connectionOf } from '../test/connection';
@@ -96,6 +97,40 @@ describe('the unsaved-only navigator and documents with no file yet', () => {
     });
     expect(within(missing).getByText('gone.mdx')).toBeVisible();
     expect(within(missing).queryByText('hello-copy.mdx')).toBeNull();
+  });
+
+  it('lists the copy a failed rename left behind, and Discard removes it', async () => {
+    const renamed = 'content/posts/renamed.mdx';
+    writeDraft(toFormId(GONE), {
+      values: { title: 'Edited' },
+      baseline: { title: 'Was' },
+    });
+    const real = localStorage.setItem.bind(localStorage);
+    const spy = vi
+      .spyOn(localStorage, 'setItem')
+      .mockImplementation((key, value) => {
+        if (key.includes('renamed')) throw new DOMException('full');
+        real(key, value);
+      });
+    onTestFinished(() => spy.mockRestore());
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    onTestFinished(() => warn.mockRestore());
+    useFormStore.getState().moveForm(toFormId(GONE), toFormId(renamed));
+    window.location.hash = '#/collections?unsaved';
+    renderAdmin();
+
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole('button', {
+        name: 'Discard edits to gone.mdx',
+      })
+    );
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', {
+        name: /Discard/,
+      })
+    );
+    await waitFor(() => expect(readDraft(toFormId(GONE))).toBeUndefined());
   });
 
   it('still reads a draft stored without the new marker as an edit to a missing file', async () => {

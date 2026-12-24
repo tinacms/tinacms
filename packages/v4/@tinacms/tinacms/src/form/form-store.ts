@@ -10,12 +10,12 @@ import type { TinaDocument } from '../core/schema/types';
 import {
   type DraftUserScope,
   listStoredDraftIds,
-  moveDrafts,
-  moveDraftsToBranch,
+  moveStoredDrafts,
   readDraft,
   readWaitingDrafts,
   removeAllDrafts,
   removeDraft,
+  replaceLiveDraft,
   type StoredDraft,
   type StoreResult,
   setDraftAside,
@@ -150,7 +150,9 @@ export interface FormStore {
   failures: Partial<Record<FormId, number>>;
   /** Counts failed swaps per form. A swap that does nothing must say so every time. */
   swapFailures: Partial<Record<FormId, number>>;
-  /** Forms whose Resume prompt is hidden after a failed Resume. Leaving the document keeps it down until reload (ADR-026 §2). */
+  /** Marks a rename that could not move or set aside its stored copies. A mark never repeats, so each one warns again. */
+  moveFailures: Partial<Record<FormId, number>>;
+  /** Forms whose Resume prompt is hidden after a failed Resume. Leaving the document keeps it down until reload (ADR-026 §2). A rename lifts it when more copies wait at the new path than before, or when one of them is new to the form. */
   hidden: Partial<Record<FormId, true>>;
   /** Forms the editor left while copies waited. Their Resume prompt stays down until reload or until a new copy joins the waiting list (ADR-026 §2). */
   promptDown: Partial<Record<FormId, true>>;
@@ -343,6 +345,7 @@ const PER_FORM_KEYS = [
   'unstored',
   'failures',
   'swapFailures',
+  'moveFailures',
   'hidden',
   'promptDown',
   'revealOnOpen',
@@ -374,13 +377,17 @@ const carriedEntries = (
   unstored: pickForms(state.unstored, carry),
   failures: pickForms(state.failures, carry),
   swapFailures: pickForms(state.swapFailures, carry),
+  moveFailures: pickForms(state.moveFailures, carry),
   hidden: pickForms(state.hidden, carry),
   promptDown: pickForms(state.promptDown, carry),
   revealOnOpen: pickForms(state.revealOnOpen, carry),
 });
 
-const sameDraft = (a: StoredDraft, b: StoredDraft) =>
-  JSON.stringify(a) === JSON.stringify(b);
+// The `new` mark can end while a copy is on screen, so it does not tell copies apart.
+const sameDraft = (
+  { new: _first, ...a }: StoredDraft,
+  { new: _second, ...b }: StoredDraft
+) => JSON.stringify(a) === JSON.stringify(b);
 
 const withFailure = (
   failures: Partial<Record<FormId, number>>,
@@ -464,6 +471,47 @@ const waitingOf = (
   return live ? [...waiting, live] : waiting;
 };
 
+let moveFailureClock = 0;
+
+// After a rename, the live copy at a form's path can be another tab's, another
+// document's or older text of this form. It waits before the form writes there.
+const settleLiveCopy = (
+  formId: FormId,
+  scope: OpenForm,
+  userId: DraftUserScope,
+  branch: string | undefined
+): StoreResult => {
+  const live = readDraft(formId, userId, branch);
+  if (!live) return 'ok';
+  if (isEdited(scope) && (scope.isNew || formStatus(scope) === 'dirty')) {
+    const draft = draftOfScope(scope);
+    return sameDraft(live, draft)
+      ? 'ok'
+      : replaceLiveDraft(formId, draft, live, userId, branch);
+  }
+  // A document with no file opens only from its live copy.
+  return live.new ? 'ok' : setDraftAside(formId, live, userId, branch);
+};
+
+// True when the live copy at the path is the form's own text, or none is there.
+const ownsLiveCopy = (
+  formId: FormId,
+  scope: OpenForm,
+  userId: DraftUserScope,
+  branch: string | undefined
+): boolean => {
+  const live = readDraft(formId, userId, branch);
+  return !live || (isEdited(scope) && sameDraft(live, draftOfScope(scope)));
+};
+
+// A form with no file under it opens on its own values over a file that arrives
+// at its path (#8210).
+export const hasNoFileUnder = (scope: OpenForm | undefined): boolean =>
+  isEdited(scope) &&
+  (scope.isNew === true ||
+    (Object.keys(scope.baseline).length === 0 &&
+      formStatus(scope) === 'dirty'));
+
 export const fieldDirty = (
   scope: OpenForm | undefined,
   address: FieldAddress
@@ -498,6 +546,7 @@ const DEVTOOLS_ACTION = {
   discardEdits: 'form/discardEdits',
   resumeWaiting: 'form/resumeWaiting',
   removeForm: 'form/removeForm',
+  releaseForm: 'form/releaseForm',
   lowerPrompt: 'form/lowerPrompt',
   registerCollection: 'form/registerCollection',
   revealOnOpen: 'form/revealOnOpen',
@@ -534,6 +583,7 @@ export const useFormStore = create<FormStore>()(
         unstored: {},
         failures: {},
         swapFailures: {},
+        moveFailures: {},
         hidden: {},
         promptDown: {},
         active: null,
@@ -645,6 +695,7 @@ export const useFormStore = create<FormStore>()(
               waiting,
               held,
               unstored,
+              promptDown: withoutKey(state.promptDown, formId),
               revealOnOpen: withoutKey(state.revealOnOpen, formId),
               saveAll: withoutFailedResult(state.saveAll, formId),
               draftsVersion: state.draftsVersion + 1,
@@ -706,11 +757,10 @@ export const useFormStore = create<FormStore>()(
             (formId) =>
               [
                 formId,
-                moveDraftsToBranch(
-                  formId,
+                moveStoredDrafts(
                   before.userId,
-                  before.branch,
-                  branch
+                  { formId, branch: before.branch },
+                  { formId, branch }
                 ),
               ] as const
           );
@@ -867,6 +917,7 @@ export const useFormStore = create<FormStore>()(
               unstored: {},
               failures: {},
               swapFailures: {},
+              moveFailures: {},
               hidden: {},
               promptDown: {},
               active: null,
@@ -1060,6 +1111,8 @@ export const useFormStore = create<FormStore>()(
           });
           const next = copies.map(toStoredDraft);
           const dirty = !valuesEqual(values, document, scope.equal);
+          const mark =
+            isEdited(scope) && scope.isNew ? { isNew: true as const } : {};
           // Each step runs only when the one before is confirmed, and the old copies
           // go last, so a failed write at any point leaves every value stored.
           const added = next.filter(
@@ -1076,6 +1129,7 @@ export const useFormStore = create<FormStore>()(
                   {
                     values: toDocument(values),
                     baseline: toDocument(document),
+                    ...(mark.isNew ? { new: true } : {}),
                   },
                   userId,
                   branch
@@ -1107,6 +1161,7 @@ export const useFormStore = create<FormStore>()(
                           baseline: document,
                           errors: {},
                           equal: scope.equal,
+                          ...mark,
                         }
                       : {
                           status: 'pristine',
@@ -1143,22 +1198,109 @@ export const useFormStore = create<FormStore>()(
         },
 
         moveForm: (from, to) => {
-          const { userId, branch } = readFormStore();
-          moveDrafts(from, to, userId, branch);
+          if (from === to) return;
+          // The form that comes along replaces one left at the new path.
+          const { forms } = readFormStore();
+          if (forms[from] && forms[to]) releaseForm(to);
+          const before = readFormStore();
+          const { userId, branch } = before;
+          const inMemory = before.forms[from] !== undefined;
+          const movesLive = readDraft(from, userId, branch) !== undefined;
+          const waitedAtTarget = readWaitingDrafts(to, userId, branch).length;
+          // A held copy is offered too, although it still sits in the live slot.
+          const offeredAtSource = waitingOf(
+            from,
+            userId,
+            branch,
+            before.held[from] === true
+          );
+          const moves = movesLive || offeredAtSource.length > 0;
+          let result: StoreResult = userId === null ? 'off' : 'ok';
+          if (moves) {
+            result = moveStoredDrafts(
+              userId,
+              { formId: from, branch },
+              { formId: to, branch }
+            );
+          }
+          // A form left at the new path takes over copies that move onto it.
+          const scope =
+            before.forms[from] ?? (moves ? before.forms[to] : undefined);
+          const failed =
+            result === 'failed' ||
+            (result === 'ok' &&
+              scope !== undefined &&
+              settleLiveCopy(to, scope, userId, branch) === 'failed');
+          const overTarget = !inMemory && !failed && scope !== undefined;
+          // Set when storage now decides what the form at the new path holds and offers.
+          const settled =
+            result !== 'off' && scope
+              ? { held: failed && !ownsLiveCopy(to, scope, userId, branch) }
+              : undefined;
+          const copies = settled
+            ? waitingOf(to, userId, branch, settled.held)
+            : [];
+          const waitsNow = readWaitingDrafts(to, userId, branch);
+          const joined = waitsNow.length > waitedAtTarget;
+          // The copies that came along with the form are not new to its editor.
+          const newToForm =
+            failed ||
+            overTarget ||
+            (settled ? copies : waitsNow).some(
+              (copy) => !offeredAtSource.some((own) => sameDraft(own, copy))
+            );
           apply((state) => {
             const rekey = <T>(record: Partial<Record<FormId, T>>) => {
               const { [from]: moved, ...rest } = record;
               return moved === undefined ? record : { ...rest, [to]: moved };
             };
+            const dropBoth = <T>(record: Partial<Record<FormId, T>>) =>
+              withoutKey(withoutKey(record, from), to);
+            // A failed move leaves the old path's copies behind, so their entries go.
+            const carried = <T>(record: Partial<Record<FormId, T>>) =>
+              failed ? withoutKey(record, from) : rekey(record);
+            let waiting = carried(state.waiting);
+            let held = carried(state.held);
+            if (settled) {
+              waiting =
+                copies.length > 0
+                  ? { ...waiting, [to]: copies }
+                  : withoutKey(waiting, to);
+              held = settled.held
+                ? { ...held, [to]: true }
+                : withoutKey(held, to);
+            }
+            // After a good move an old failure says nothing about the new path.
+            const settledMarks = result === 'ok' && !held[to];
+            const marks = settledMarks ? dropBoth : rekey;
             return {
               forms: rekey(state.forms),
               saves: rekey(state.saves),
-              waiting: rekey(state.waiting),
-              held: rekey(state.held),
-              unstored: rekey(state.unstored),
-              failures: rekey(state.failures),
-              swapFailures: rekey(state.swapFailures),
-              hidden: rekey(state.hidden),
+              waiting,
+              held,
+              unstored: failed
+                ? { ...rekey(state.unstored), [to]: true }
+                : marks(state.unstored),
+              failures: failed
+                ? withFailure(rekey(state.failures), to)
+                : marks(state.failures),
+              swapFailures: marks(state.swapFailures),
+              moveFailures: failed
+                ? {
+                    ...withoutKey(state.moveFailures, from),
+                    [to]: ++moveFailureClock,
+                  }
+                : settledMarks
+                  ? dropBoth(state.moveFailures)
+                  : withoutKey(state.moveFailures, from),
+              hidden:
+                joined || newToForm
+                  ? withoutKey(rekey(state.hidden), to)
+                  : rekey(state.hidden),
+              // A prompt the editor lowered stays down unless the form meets a new copy.
+              promptDown: newToForm
+                ? withoutKey(carried(state.promptDown), to)
+                : rekey(withoutKey(state.promptDown, to)),
               collections: rekey(state.collections),
               revealOnOpen: rekey(state.revealOnOpen),
               savePending: rekey(state.savePending),
@@ -1202,10 +1344,17 @@ export const useFormStore = create<FormStore>()(
             userId,
             branch
           );
-          apply(
-            (state) => ({ draftsVersion: state.draftsVersion + 1 }),
-            DEVTOOLS_ACTION.storeNewDocumentDraft
-          );
+          apply((state) => {
+            const draftsVersion = state.draftsVersion + 1;
+            if (result !== 'ok') return { draftsVersion };
+            // A failure left on this path says nothing about the copy just stored.
+            return {
+              draftsVersion,
+              unstored: withoutKey(state.unstored, formId),
+              failures: withoutKey(state.failures, formId),
+              moveFailures: withoutKey(state.moveFailures, formId),
+            };
+          }, DEVTOOLS_ACTION.storeNewDocumentDraft);
           return result;
         },
 
@@ -1264,10 +1413,19 @@ export const syncDrafts = () =>
       const scope = next.forms[formId];
       const before = prev.forms[formId];
       if (scope === before) continue;
+      const dirty = isEdited(scope) && formStatus(scope) === 'dirty';
       // A held draft still owns the live slot: edits stay in memory until the
-      // editor resumes or discards it.
-      if (next.held[formId]) continue;
-      if (isEdited(scope) && formStatus(scope) === 'dirty') {
+      // editor resumes or discards it. One that a rename held tries again.
+      if (next.held[formId]) {
+        if (!dirty || next.moveFailures[formId] === undefined) continue;
+        const settled = settleLiveCopy(formId, scope, next.userId, next.branch);
+        if (settled !== 'ok') {
+          markStorage(formId, settled === 'failed');
+          continue;
+        }
+        releaseHeld(formId);
+      }
+      if (dirty) {
         const result = writeDraft(
           formId,
           draftOfScope(scope),
@@ -1281,6 +1439,21 @@ export const syncDrafts = () =>
       }
     }
   });
+
+const releaseHeld = (formId: FormId) =>
+  useFormStore.setState(
+    (state) => ({
+      held: withoutKey(state.held, formId),
+      hidden: withoutKey(state.hidden, formId),
+      waiting: {
+        ...state.waiting,
+        [formId]: readWaitingDrafts(formId, state.userId, state.branch),
+      },
+      draftsVersion: state.draftsVersion + 1,
+    }),
+    false,
+    DEVTOOLS_ACTION.storage
+  );
 
 // Records whether the newest edits of a form are confirmed stored. Only a change
 // updates the store, so the subscriber does not loop.
@@ -1582,3 +1755,59 @@ export const useHasNewDocument = (formId: FormId | undefined): boolean =>
     if (isEdited(scope) && scope.isNew) return true;
     return readDraft(formId, state.userId, state.branch)?.new === true;
   });
+
+/**
+ * Makes sure that a stored copy holds the form's values, and overwrites no copy:
+ * another tab can share the live slot. Returns false when the browser cannot
+ * keep the values.
+ */
+export const keepFormText = (formId: FormId): boolean => {
+  const { userId, branch, forms, held, draftsVersion } = readFormStore();
+  const scope = forms[formId];
+  if (!isEdited(scope)) return true;
+  const draft = draftOfScope(scope);
+  const live = readDraft(formId, userId, branch);
+  const waiting = readWaitingDrafts(formId, userId, branch);
+  if ([...waiting, live].some((copy) => copy && sameDraft(copy, draft))) {
+    return true;
+  }
+  const result = held[formId]
+    ? writeWaitingDrafts(formId, [...waiting, draft], userId, branch)
+    : live
+      ? replaceLiveDraft(formId, draft, live, userId, branch)
+      : writeDraft(formId, draft, userId, branch);
+  if (result !== 'ok') return false;
+  useFormStore.setState(
+    {
+      unstored: withoutKey(readFormStore().unstored, formId),
+      draftsVersion: draftsVersion + 1,
+    },
+    false,
+    DEVTOOLS_ACTION.storage
+  );
+  return true;
+};
+
+/**
+ * Removes a form from memory and keeps its stored copies. Call `keepFormText`
+ * first, or the form's text is lost. `collections` stays, because it names the
+ * collection of the stored copy. A rename then moves the copies to the new path
+ * with `moveForm`, and the next open shows the file and offers them.
+ */
+export const releaseForm = (formId: FormId) =>
+  useFormStore.setState(
+    (state) => {
+      const released: Partial<FormStore> = {
+        saveAll: withoutFailedResult(state.saveAll, formId),
+      };
+      for (const key of PER_FORM_KEYS) {
+        if (key === 'collections') continue;
+        Object.assign(released, {
+          [key]: withoutKey<unknown>(state[key], formId),
+        });
+      }
+      return released;
+    },
+    false,
+    DEVTOOLS_ACTION.releaseForm
+  );

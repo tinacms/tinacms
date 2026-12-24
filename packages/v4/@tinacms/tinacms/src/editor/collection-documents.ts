@@ -28,12 +28,20 @@ import {
   FORMAT_EXTENSIONS,
 } from '../core/schema/types';
 import { seedItem } from '../plugins/fields/array/seed-item';
-import { listStoredDraftIds, readDraft } from '../form/drafts';
+import {
+  listStoredDraftIds,
+  readDraft,
+  readWaitingDrafts,
+  unmarkStoredDrafts,
+} from '../form/drafts';
 import {
   type FormId,
+  hasNoFileUnder,
+  keepFormText,
   openFormIds,
   readFormStore,
   readUnsavedDocuments,
+  releaseForm,
   toFormId,
   useNewDocumentIds,
   useUnsavedFormIds,
@@ -93,6 +101,35 @@ export class UnsavedReferrersError extends Error {
     super('Save or discard your unsaved edits to these documents first.');
     this.name = 'UnsavedReferrersError';
     this.referrers = referrers;
+  }
+}
+
+export interface UnstoredDocument {
+  collection: string;
+  path: string;
+  title?: string;
+}
+
+/**
+ * The browser cannot store unsaved edits, so the rename does not run. A folder
+ * rename lists the documents with those edits in `documents`. A document rename lists none,
+ * because its dialog names the document.
+ */
+export class UnstoredEditsError extends Error {
+  readonly documents: UnstoredDocument[];
+
+  constructor(documents: UnstoredDocument[] = []) {
+    const what =
+      documents.length === 0
+        ? 'this document'
+        : documents.length === 1
+          ? 'the document below'
+          : 'the documents below';
+    super(
+      `This browser can’t store your unsaved edits to ${what}, so nothing was renamed. Free some space or discard the edits, then try again.`
+    );
+    this.name = 'UnstoredEditsError';
+    this.documents = documents;
   }
 }
 
@@ -363,6 +400,27 @@ const draftIdsUnder = (directory: string): FormId[] => {
   );
 };
 
+// A rename the provider reports as done shows that a file held each old path, so
+// a copy stored there as a new document is not one. Left marked, it would block
+// the rename back after a failed move.
+const unmarkMovedDrafts = (paths: readonly string[]) => {
+  const { userId, branch } = readFormStore();
+  for (const path of paths) {
+    unmarkStoredDrafts(toFormId(path), userId, branch);
+  }
+};
+
+// A file has moved from this path. A form with no file under it must not follow
+// the file, so its values wait in storage for Resume. A form whose values cannot
+// be stored stays in memory and follows the file.
+const releaseMovedForms = (paths: readonly string[]) => {
+  for (const path of paths) {
+    const formId = toFormId(path);
+    if (!hasNoFileUnder(readFormStore().forms[formId])) continue;
+    if (keepFormText(formId)) releaseForm(formId);
+  }
+};
+
 const newDraftIdsUnder = (directory: string): FormId[] => {
   const { userId, branch, forms } = readFormStore();
   const open = openFormIds(forms).filter((id) => {
@@ -401,16 +459,43 @@ export const useCollectionActions = (collection: string): CollectionActions => {
   const invalidate = (touched: readonly string[], rewrote: boolean) =>
     invalidateCollection(queryClient, collection, branch, touched, rewrote);
 
+  // A delete or rename only marks a cached document as out of date, so a new
+  // document at that name would open on the old file and set its draft aside.
+  // Call it once the provider has found no file there. The cancel stops a read
+  // that is already running from putting the old file back.
+  const forgetFile = (path: string) => {
+    const queryKey = contentKeys.document(collection, path, branch);
+    if (!queryClient.getQueryState(queryKey)) return;
+    void queryClient.cancelQueries({ queryKey, exact: true });
+    queryClient.setQueryData(queryKey, null);
+  };
+
+  // A file moves to this path, and a cached read shows the old file there. A
+  // stored draft equal to it then looks saved. A reset entry holds no data, and
+  // the preview does not read it again, so remove each entry with no observer.
+  const forgetRead = (path: string) => {
+    const queryKey = contentKeys.document(collection, path, branch);
+    queryClient.removeQueries({ queryKey, exact: true, type: 'inactive' });
+    void queryClient.resetQueries({ queryKey, exact: true });
+  };
+
   return {
     renameDocument: async (from, to) => {
-      assertNoDraft(to);
+      assertRenameTarget(to);
       refuseUnsavedReferrers((path) => path === from);
+      const id = toFormId(from);
+      if (hasNoFileUnder(readFormStore().forms[id]) && !keepFormText(id)) {
+        throw new UnstoredEditsError();
+      }
       return attempt(async () => {
         const result = await requireOperation(content.rename)(
           collection,
           from,
           to
         );
+        forgetRead(to);
+        releaseMovedForms([from]);
+        unmarkMovedDrafts([from]);
         readFormStore().moveForm(toFormId(from), toFormId(to));
         invalidate(
           [from, to, ...result.referrers],
@@ -471,17 +556,48 @@ export const useCollectionActions = (collection: string): CollectionActions => {
         throw new ContentError('name-taken');
       }
       refuseUnsavedReferrers((path) => isUnder(path, fromDirectory));
+      const unstored = await attempt(async () => {
+        const { forms, collections } = readFormStore();
+        const blocked: UnstoredDocument[] = [];
+        for (const id of openFormIds(forms)) {
+          if (!isUnder(id, fromDirectory) || !hasNoFileUnder(forms[id])) {
+            continue;
+          }
+          if (keepFormText(id)) continue;
+          // With no file at the path, no file moves and the form keeps its text.
+          const owner = collections[id] ?? collection;
+          const file = await content.get(owner, id);
+          if (!file) continue;
+          const { title } = file.document;
+          blocked.push({
+            collection: owner,
+            path: id,
+            ...(typeof title === 'string' && title ? { title } : {}),
+          });
+        }
+        return blocked;
+      });
+      if (unstored.length > 0) throw new UnstoredEditsError(unstored);
       return attempt(async () => {
         const result = await requireOperation(content.renameFolder)(
           collection,
           from,
           to
         );
+        for (const pair of result.moved) forgetRead(pair.to);
+        const movedFiles = new Set(result.moved.map((pair) => pair.from));
+        releaseMovedForms([...movedFiles]);
+        unmarkMovedDrafts([...movedFiles]);
         const store = readFormStore();
-        const copies = newDraftIdsUnder(fromDirectory).map((path) => ({
-          from: path,
-          to: `${toDirectory}${path.slice(fromDirectory.length)}`,
-        }));
+        // A stored copy stays marked new when the browser refuses the rewrite.
+        const copies = newDraftIdsUnder(fromDirectory)
+          .filter((path) => !movedFiles.has(path))
+          .map((path) => ({
+            from: path,
+            to: `${toDirectory}${path.slice(fromDirectory.length)}`,
+          }));
+        // No file moved to these paths, and the folder did not exist before.
+        for (const copy of copies) forgetFile(copy.to);
         const pairs = [...result.moved, ...copies];
         for (const pair of pairs) {
           store.moveForm(toFormId(pair.from), toFormId(pair.to));
@@ -543,6 +659,7 @@ export const useCollectionActions = (collection: string): CollectionActions => {
           registry: runtime.registry,
         });
         assertNoDraft(to);
+        forgetFile(to);
         const stored = readFormStore().storeNewDocumentDraft(
           toFormId(to),
           values
@@ -583,6 +700,7 @@ export const useCollectionActions = (collection: string): CollectionActions => {
             ? seeded
             : { [TEMPLATE_KEY]: shape.template, ...seeded };
         assertNoDraft(path);
+        forgetFile(path);
         const stored = readFormStore().storeNewDocumentDraft(
           toFormId(path),
           values
@@ -608,6 +726,24 @@ const holdsAnyDraft = (path: string): boolean => {
   const id = toFormId(path);
   return (
     forms[id]?.status === 'edited' ||
-    readDraft(id, userId, branch) !== undefined
+    readDraft(id, userId, branch) !== undefined ||
+    readWaitingDrafts(id, userId, branch).length > 0
   );
+};
+
+/**
+ * Refuses a rename that would replace an edited form or take a new document's draft.
+ * It allows a saved document's stored edits, because the move keeps both copies.
+ * The editor uses this to get back edits that a failed rename left behind.
+ */
+const assertRenameTarget = (path: string): void => {
+  const { userId, branch, forms } = readFormStore();
+  const id = toFormId(path);
+  if (
+    forms[id]?.status === 'edited' ||
+    readDraft(id, userId, branch)?.new ||
+    readWaitingDrafts(id, userId, branch).some((copy) => copy.new)
+  ) {
+    throw new ContentError('name-taken');
+  }
 };

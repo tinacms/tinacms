@@ -8,7 +8,7 @@ import type { AdminRoute } from './routing';
 
 type DocumentRoute = Extract<AdminRoute, { view: 'document' }>;
 
-const noticeId = (path: string) => `kept-edits:${path}`;
+export const keptNoticeId = (path: string) => `kept-edits:${path}`;
 
 /**
  * Leaving a document that holds unsaved edits never asks and never blocks. A
@@ -31,7 +31,7 @@ export function useKeptEditsNotice(
   useEffect(() => {
     const { route: left, step: leftStep } = previous.current;
     previous.current = { route, step };
-    if (route.view === 'document') toast.dismiss(noticeId(route.path));
+    if (route.view === 'document') toast.dismiss(keptNoticeId(route.path));
     if (left.view !== 'document') return;
     const sameDocument =
       route.view === 'document' &&
@@ -44,7 +44,7 @@ export function useKeptEditsNotice(
       if (readFormStore().unstored[toFormId(target.path)]) return;
       const title = documentTitle(target.path, scope?.values);
       toast({
-        id: noticeId(target.path),
+        id: keptNoticeId(target.path),
         tone: 'info',
         title: `Edits to “${title}” are kept in this browser`,
         text: branch ? `Still unsaved on ${branch}.` : undefined,

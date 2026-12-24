@@ -14,8 +14,13 @@ import { definePlugin } from '../core/plugin';
 import type { CollectionSchema } from '../core/schema/types';
 import { contentKeys, useDocument } from '../editor/content-queries';
 import { TinaProvider } from '../editor/index';
+import { readDraft, readWaitingDrafts, writeDraft } from '../form/drafts';
 import { toFormId, useFormStatus } from '../form/form-store';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
+import {
+  type CollectionActions,
+  useCollectionActions,
+} from '../editor/collection-documents';
 import { DocumentForm } from './document-form';
 import { DocumentScope } from './document-scope';
 import { connectionOf } from '../test/connection';
@@ -52,14 +57,21 @@ const contentPlugin = (provider: ContentProvider) =>
           list: provider.list,
           get: provider.get,
           update: provider.update,
+          rename: provider.rename,
         }),
       },
     }),
   });
 
-const configReading = (read: ContentProvider['get']) =>
+const configReading = (
+  read: ContentProvider['get'],
+  rename?: ContentProvider['rename']
+) =>
   asResolvedConfig({
-    plugins: [contentPlugin(providerReading(read)), stringFieldPlugin],
+    plugins: [
+      contentPlugin({ ...providerReading(read), rename }),
+      stringFieldPlugin,
+    ],
     schema: { collections: [collection] },
   });
 
@@ -256,5 +268,73 @@ describe('DocumentScope on a collection with a server hook', () => {
     ).toContain(message);
     expect(screen.getByTestId('status')).toHaveTextContent('dirty');
     expect(update).not.toHaveBeenCalled();
+  });
+});
+
+describe('DocumentScope on a cached document with a draft marked new', () => {
+  afterEach(() => localStorage.clear());
+
+  it('keeps the new mark of a draft when the cached document is fresh but its file is gone', async () => {
+    const id = toFormId(path);
+    const queryClient = makeQueryClient();
+    queryClient.setQueryData(
+      contentKeys.document(collection.name, path),
+      ON_LOAD
+    );
+    writeDraft(id, { values: { title: 'Mine' }, baseline: {}, new: true });
+    const read = vi.fn(async () => null);
+    const rename = vi.fn(async () => ({ entry: { path }, referrers: [] }));
+    let actions: CollectionActions | undefined;
+    function Actions() {
+      actions = useCollectionActions(collection.name);
+      return null;
+    }
+    render(
+      <TinaProvider
+        config={configReading(read, rename)}
+        queryClient={queryClient}
+      >
+        <DocumentScope collection={collection} path={path}>
+          <DocumentForm />
+        </DocumentScope>
+        <Actions />
+      </TinaProvider>
+    );
+    await screen.findByRole('textbox', { name: /^Title/ });
+
+    expect(read).not.toHaveBeenCalled();
+    const copies = [readDraft(id), ...readWaitingDrafts(id)].filter(Boolean);
+    expect(copies.map((copy) => copy?.new)).toEqual([true]);
+    await expect(
+      actions?.renameDocument('content/posts/other.mdx', path)
+    ).rejects.toMatchObject({ code: 'name-taken' });
+    expect(rename).not.toHaveBeenCalled();
+  });
+});
+
+describe('DocumentScope on a cached document whose file is gone', () => {
+  afterEach(() => localStorage.clear());
+
+  it('keeps the new mark of a new-document draft at that path', async () => {
+    const id = toFormId(path);
+    const queryClient = makeQueryClient();
+    queryClient.setQueryData(
+      contentKeys.document(collection.name, path),
+      ON_LOAD
+    );
+    await queryClient.invalidateQueries();
+    writeDraft(id, { values: { title: 'Mine' }, baseline: {}, new: true });
+    render(
+      host(
+        queryClient,
+        configReading(async () => null)
+      )
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('cached')).toHaveTextContent(/^$/)
+    );
+
+    const copies = [readDraft(id), ...readWaitingDrafts(id)].filter(Boolean);
+    expect(copies.map((copy) => copy?.new)).toEqual([true]);
   });
 });
