@@ -1,11 +1,15 @@
 // The `tinacms init` command. It writes the files that a v4 project commits (the CLI
 // rule in packages/v4/README.md): the starter tina/config.ts with the plugin
-// registration, and one document to open. It does not wrap a process, and it does not
-// edit a file that exists. A file belongs to the project once it is written, so a
-// second run keeps every one of them. The admin route is codegen's, not init's.
+// registration, and one document to open. Init writes the document only when it goes on
+// to write that config. It writes the document first. If init cannot create a file, a
+// second run writes what is missing. Init does not wrap a process. It does not edit a
+// file that exists. A file belongs to the project after init writes it, so a second run
+// keeps every one of them. Any entry under a name codegen looks for, a broken link
+// included, counts as the project's config. The admin route is codegen's, not init's.
 
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { findProjectConfig } from './codegen';
 
 const CONFIG_TEMPLATE = `// The content model of this project. Two consumers import it: the Vite plugin runs it
 // in node to serve the local data layer, and the admin imports it in the browser. One
@@ -15,6 +19,7 @@ import {
   type CollectionSchema,
   defineConfig,
   localContentPlugin,
+  required,
   t,
 } from '@tinacms/tinacms';
 
@@ -42,8 +47,10 @@ title: Hello World
 Write your first post here. A save in the admin writes this file back to disk.
 `;
 
+const CONFIG_PATH = path.join('tina', 'config.ts');
+
 export const INIT_FILES: { relativePath: string; content: string }[] = [
-  { relativePath: path.join('tina', 'config.ts'), content: CONFIG_TEMPLATE },
+  { relativePath: CONFIG_PATH, content: CONFIG_TEMPLATE },
   {
     relativePath: path.join('content', 'posts', 'hello-world.mdx'),
     content: FIRST_DOCUMENT_TEMPLATE,
@@ -86,18 +93,37 @@ export interface InitResult {
   files: { path: string; outcome: InitFileOutcome }[];
 }
 
-export const runInit = async (options: InitOptions): Promise<InitResult> => {
-  const files: InitResult['files'] = [];
-  for (const { relativePath, content } of INIT_FILES) {
-    const target = path.join(options.rootDir, relativePath);
-    await mkdir(path.dirname(target), { recursive: true });
-    try {
-      await writeFile(target, content, { flag: 'wx' });
-      files.push({ path: target, outcome: 'created' });
-    } catch (cause) {
-      if ((cause as NodeJS.ErrnoException).code !== 'EEXIST') throw cause;
-      files.push({ path: target, outcome: 'kept' });
+const writeNewFile = async (
+  target: string,
+  content: string
+): Promise<InitResult['files'][number]> => {
+  await mkdir(path.dirname(target), { recursive: true });
+  try {
+    await writeFile(target, content, { flag: 'wx' });
+    return { path: target, outcome: 'created' };
+  } catch (cause) {
+    if (cause instanceof Error && 'code' in cause && cause.code === 'EEXIST') {
+      return { path: target, outcome: 'kept' };
     }
+    throw cause;
+  }
+};
+
+export const runInit = async (options: InitOptions): Promise<InitResult> => {
+  const existingConfig = await findProjectConfig(options.rootDir);
+  if (existingConfig) {
+    return { files: [{ path: existingConfig, outcome: 'kept' }] };
+  }
+  // This call fails on a broken tina/ link. Thus init adds no document to a project
+  // whose config it cannot see.
+  await mkdir(path.join(options.rootDir, path.dirname(CONFIG_PATH)), {
+    recursive: true,
+  });
+  const files: InitResult['files'] = [];
+  // Init writes the config last so a retry can create a missing document.
+  for (const { relativePath, content } of INIT_FILES.toReversed()) {
+    const target = path.join(options.rootDir, relativePath);
+    files.unshift(await writeNewFile(target, content));
   }
   return { files };
 };

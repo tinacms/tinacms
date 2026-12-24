@@ -1,5 +1,12 @@
 import { constants } from 'node:fs';
-import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import {
+  access,
+  lstat,
+  mkdir,
+  readFile,
+  rename,
+  writeFile,
+} from 'node:fs/promises';
 import path from 'node:path';
 import {
   type TinaLock,
@@ -46,10 +53,17 @@ export interface CodegenResult {
   warning?: string;
 }
 
-const firstExisting = async (candidates: string[]): Promise<string | null> => {
+const configPaths = (rootDir: string): string[] =>
+  CONFIG_FILENAMES.map((name) => path.join(rootDir, TINA_DIRECTORY, name));
+
+const firstExisting = async (
+  candidates: string[],
+  probe: (candidate: string) => Promise<unknown> = (candidate) =>
+    access(candidate, constants.R_OK)
+): Promise<string | null> => {
   for (const candidate of candidates) {
     try {
-      await access(candidate, constants.R_OK);
+      await probe(candidate);
       return candidate;
     } catch (cause) {
       if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') throw cause;
@@ -58,10 +72,17 @@ const firstExisting = async (candidates: string[]): Promise<string | null> => {
   return null;
 };
 
+// The config that codegen loads. If codegen can load none, an entry with a config name,
+// such as a broken link, is the project's config.
+export const findProjectConfig = async (
+  rootDir: string
+): Promise<string | null> => {
+  const paths = configPaths(rootDir);
+  return (await firstExisting(paths)) ?? firstExisting(paths, lstat);
+};
+
 export const findConfigPath = async (rootDir: string): Promise<string> => {
-  const found = await firstExisting(
-    CONFIG_FILENAMES.map((name) => path.join(rootDir, TINA_DIRECTORY, name))
-  );
+  const found = await firstExisting(configPaths(rootDir));
   invariant(
     found,
     'config-not-found',
