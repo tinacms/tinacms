@@ -113,8 +113,18 @@ export const createMediaRouter = (config: PathConfig) => {
   ) {
     const bb = busboy({ headers: req.headers });
     let responded = false;
+    // Removes the file this request created, for an upload that did not finish.
+    let discard = () => {};
+    let out: fs.WriteStream | null = null;
 
-    bb.on('file', async (_name, file, _info) => {
+    const fail = (statusCode: number, message: string) => {
+      if (responded) return;
+      responded = true;
+      res.statusCode = statusCode;
+      res.end(JSON.stringify({ message }));
+    };
+
+    bb.on('file', (_name, file, _info) => {
       // @security User-controlled path — decoded here, validated immediately
       // below via resolveStrictlyWithinBase.
       const fullPath = decodeURIComponent(
@@ -150,7 +160,6 @@ export const createMediaRouter = (config: PathConfig) => {
       let headLen = 0;
       let decided = false;
       let blocked = false;
-      let out: fs.WriteStream | null = null;
 
       const start = (bytes: Buffer) => {
         decided = true;
@@ -159,21 +168,45 @@ export const createMediaRouter = (config: PathConfig) => {
           file.resume(); // drain the rest without writing it
           return;
         }
-        fs.ensureDirSync(path.dirname(saveTo));
-        out = fs.createWriteStream(saveTo);
-        // Without this a write failure (a name that is an existing directory,
-        // a full disk) is an unhandled 'error' that would exit the dev server.
-        out.on('error', () => {
-          if (!responded) {
-            responded = true;
-            res.statusCode = 500;
-            res.end(JSON.stringify({ message: 'Failed to write upload' }));
+        let fd: number;
+        try {
+          fs.ensureDirSync(path.dirname(saveTo));
+          try {
+            // 'wx' never replaces what is already there.
+            fd = fs.openSync(saveTo, 'wx');
+          } catch (error) {
+            if (error.code !== 'EEXIST') throw error;
+            fail(409, `File already exists: '${path.basename(saveTo)}'`);
+            file.resume();
+            return;
           }
+        } catch (error) {
+          console.error(error);
+          fail(500, 'Failed to write upload');
+          file.resume();
+          return;
+        }
+        const stream = fs.createWriteStream(saveTo, { fd });
+        out = stream;
+        discard = () => {
+          discard = () => {};
+          const remove = () => fs.rm(saveTo, { force: true }, () => {});
+          if (stream.closed) remove();
+          else stream.once('close', remove);
+          stream.destroy();
+        };
+        // Without this a write failure (a full disk) is an unhandled 'error'
+        // that would exit the dev server.
+        stream.on('error', () => {
+          discard();
+          fail(500, 'Failed to write upload');
           file.resume();
         });
-        out.write(bytes);
+        stream.write(bytes);
       };
 
+      // busboy errors the part of a form that ends early; bb answers for it.
+      file.on('error', () => discard());
       file.on('data', (chunk: Buffer) => {
         if (blocked) return;
         if (!decided) {
@@ -198,6 +231,8 @@ export const createMediaRouter = (config: PathConfig) => {
       });
     });
     bb.on('error', (error) => {
+      discard();
+      if (responded) return;
       responded = true;
       res.statusCode = 500;
       if (error instanceof Error) {
@@ -207,9 +242,18 @@ export const createMediaRouter = (config: PathConfig) => {
       }
     });
     bb.on('close', () => {
-      if (responded) return;
-      res.statusCode = 200;
-      res.end(JSON.stringify({ success: true }));
+      const succeed = () => {
+        if (responded) return;
+        responded = true;
+        res.statusCode = 200;
+        res.end(JSON.stringify({ success: true }));
+      };
+      // A write can still fail after the body has been read.
+      if (out && !out.closed) out.once('close', succeed);
+      else succeed();
+    });
+    req.on('close', () => {
+      if (!req.readableEnded) discard();
     });
     req.pipe(bb);
   };

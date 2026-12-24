@@ -1,6 +1,6 @@
 import path from 'path';
 import fs from 'fs-extra';
-import { Readable } from 'stream';
+import { PassThrough, Readable } from 'stream';
 import { PathTraversalError } from '../../../../utils/path';
 import { MediaModel, PathConfig, createMediaRouter } from './media';
 
@@ -1042,6 +1042,92 @@ describe('createMediaRouter', () => {
       });
       return { statusCode, body: JSON.parse(body) };
     };
+
+    describe('a name that is taken or cannot be written', () => {
+      const uploads = () => path.join(tmpDir, 'public', 'uploads');
+
+      // Resolves once the file is there (or gone); times out with the test.
+      const waitForFile = async (file: string, exists: boolean) => {
+        while (fs.existsSync(file) !== exists) {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+      };
+
+      it('returns 409 and keeps the existing file', async () => {
+        await fs.writeFile(path.join(uploads(), 'a.txt'), 'original');
+        const { statusCode, body } = await postUpload(
+          '/media/upload/a.txt',
+          'replacement'
+        );
+        expect(statusCode).toBe(409);
+        expect(body).toEqual({ message: "File already exists: 'a.txt'" });
+        expect(await fs.readFile(path.join(uploads(), 'a.txt'), 'utf8')).toBe(
+          'original'
+        );
+      });
+
+      it('returns 409 for the name of a folder', async () => {
+        await fs.mkdirp(path.join(uploads(), 'photos'));
+        const { statusCode } = await postUpload('/media/upload/photos');
+        expect(statusCode).toBe(409);
+      });
+
+      it('accepts only one of two uploads of one name', async () => {
+        const results = await Promise.all(
+          ['first', 'second'].map((content) =>
+            postUpload('/media/upload/a.txt', content)
+          )
+        );
+        expect(results.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+        const winner = results[0].statusCode === 200 ? 'first' : 'second';
+        expect(await fs.readFile(path.join(uploads(), 'a.txt'), 'utf8')).toBe(
+          winner
+        );
+      });
+
+      it.each(['a.txt/b.txt', 'evil%00.md'])(
+        'returns 500 without a server path for %s, then keeps serving',
+        async (name) => {
+          await fs.writeFile(path.join(uploads(), 'a.txt'), 'original');
+          const { statusCode, body } = await postUpload(
+            `/media/upload/${name}`
+          );
+          expect(statusCode).toBe(500);
+          expect(body).toEqual({ message: 'Failed to write upload' });
+          expect((await postUpload('/media/upload/c.txt')).statusCode).toBe(
+            200
+          );
+        }
+      );
+
+      it.each([
+        ['the connection drops', (req: PassThrough) => req.destroy()],
+        ['the form ends early', (req: PassThrough) => req.end()],
+      ])('leaves no partial file when %s', async (_case, breakOff) => {
+        const router = createMediaRouter(config);
+        const boundary = 'tina-test-boundary';
+        const req = Object.assign(new PassThrough(), {
+          url: '/media/upload/big.txt',
+          headers: {
+            'content-type': `multipart/form-data; boundary=${boundary}`,
+          },
+        });
+        router.handlePost(req as any, { end: () => {} } as any);
+        req.write(
+          [
+            `--${boundary}`,
+            'Content-Disposition: form-data; name="file"; filename="big.txt"',
+            'Content-Type: text/plain',
+            '',
+            'x'.repeat(4096),
+          ].join('\r\n')
+        );
+        const saved = path.join(uploads(), 'big.txt');
+        await waitForFile(saved, true);
+        breakOff(req);
+        await waitForFile(saved, false);
+      });
+    });
 
     it.each([
       'evil.html',

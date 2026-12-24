@@ -2,6 +2,7 @@ import {
   type BlobDeleteOptions,
   type BlobPrefix,
   BlobServiceClient,
+  RestError,
 } from '@azure/storage-blob';
 import type { AzureBlobStorageConfig } from './types';
 import type { MediaListOptions } from 'tinacms';
@@ -11,6 +12,8 @@ import { resolveKey, resolveDirectory, MediaKeyError } from './media-key';
 import { isDisallowedUploadType } from './upload-type';
 
 type RouteParams = { params: { media: string[] } };
+
+const TAKEN_CODES = ['BlobAlreadyExists', 'ConditionNotMet'];
 
 export const createMediaHandlers = (config: AzureBlobStorageConfig) => {
   function withAuth(
@@ -86,7 +89,24 @@ async function uploadMedia(req: NextRequest, config: AzureBlobStorageConfig) {
   }
 
   const blockBlobClient = containerClient.getBlockBlobClient(blobName);
-  await blockBlobClient.uploadData(buffer);
+  try {
+    await blockBlobClient.uploadData(buffer, {
+      conditions: { ifNoneMatch: '*' },
+    });
+  } catch (e) {
+    // By code, not status: a leased blob also answers 409 or 412.
+    if (e instanceof RestError && TAKEN_CODES.includes(e.code)) {
+      return NextResponse.json(
+        { message: `File already exists: '${filename}'` },
+        { status: 409 }
+      );
+    }
+    console.error(e);
+    return NextResponse.json(
+      { message: 'Failed to upload file' },
+      { status: 500 }
+    );
+  }
 
   return NextResponse.json({
     name: blobName,
