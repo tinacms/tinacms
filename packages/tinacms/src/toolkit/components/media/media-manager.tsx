@@ -705,9 +705,9 @@ export function MediaPicker({
 
                 {viewMode === 'list' ? (
                   <ul className='w-full flex flex-col -mb-px'>
-                    {visibleItems.map((item: Media) => (
+                    {visibleItems.map((item: Media, index) => (
                       <ListMediaItem
-                        key={item.id}
+                        key={`${index}-${item.id}`}
                         item={item}
                         onClick={onClickMediaItem}
                         active={activeItem && activeItem.id === item.id}
