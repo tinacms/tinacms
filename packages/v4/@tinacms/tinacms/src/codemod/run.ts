@@ -54,6 +54,6 @@ export const rewrites = (pass: Pass): Rewrite[] => {
         `The rewrite of ${source.fileName} would not parse. No file was written.`
       );
     }
-    return [{ file: source.fileName, source, edits, text }];
+    return [{ file: editable.get(source)!, source, edits, text }];
   });
 };

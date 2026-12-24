@@ -75,7 +75,7 @@ export const report = (
   pass.files.add(source);
   pass.items.push({
     ...item,
-    file: source.fileName,
+    file: pass.project.editable.get(source) ?? source.fileName,
     pos: node.getStart(source),
   });
 };

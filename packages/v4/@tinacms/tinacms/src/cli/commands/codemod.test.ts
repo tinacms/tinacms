@@ -491,6 +491,24 @@ export default defineConfig({
     expect(await read('tina/config.ts')).toBe(SMALL['tina/config.ts']);
   });
 
+  // These disks ignore letter case, so an import can spell a file another way.
+  it.runIf(['darwin', 'win32'].includes(process.platform))(
+    'sees a change in a file that an import spells in another case',
+    async () => {
+      await project({
+        ...SMALL,
+        'tina/config.ts': SMALL['tina/config.ts'].replace('./post', './Post'),
+      });
+      await writeFile(path.join(root, 'tina/post.ts'), collection(','));
+
+      const { code, err } = await codemod();
+
+      expect(code).toBe(1);
+      expect(err).toContain('tina/post.ts');
+      expect(await read('tina/post.ts')).toBe(collection(','));
+    }
+  );
+
   it('runs when only other files have uncommitted changes', async () => {
     await project({ ...SMALL, 'other.ts': '' });
     await writeFile(path.join(root, 'other.ts'), 'export {};\n');

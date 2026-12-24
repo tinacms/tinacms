@@ -130,8 +130,11 @@ export interface Project {
   program: ts.Program;
   checker: ts.TypeChecker;
   optionsFor: OptionsFor;
-  /** The files that the codemod may edit. Compare them as objects, never paths. */
-  editable: Set<ts.SourceFile>;
+  /**
+   * The files that the codemod may edit, each with its path as git lists it. Its
+   * `fileName` can differ in letter case, as the first import spells it.
+   */
+  editable: Map<ts.SourceFile, string>;
 }
 
 export const openProject = (
@@ -155,8 +158,11 @@ export const openProject = (
     program,
     checker: program.getTypeChecker(),
     optionsFor,
-    editable: new Set(
-      files.flatMap((file) => program.getSourceFile(file) ?? [])
+    editable: new Map(
+      files.flatMap((file) => {
+        const source = program.getSourceFile(file);
+        return source ? [[source, file.replaceAll('\\', '/')] as const] : [];
+      })
     ),
   };
 };
