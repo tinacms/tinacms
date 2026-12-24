@@ -1274,7 +1274,10 @@ it.each([
   async (mutation) => {
     const validators = [{ name: 'required' }];
     const date = { name: 'date', type: 'datetime' };
+    const tag = { name: 'tag', type: 'string' };
     const fields = [
+      { name: 'tags', type: 'array', of: { ...tag, validators } },
+      { name: 'requiredTags', type: 'array', of: tag, validators },
       { name: 'title', type: 'string' },
       { ...notes, validators },
       { name: 'dates', type: 'array', of: date, validators },
@@ -1282,6 +1285,8 @@ it.each([
     ];
     const original = JSON.stringify({
       title: 'Old',
+      tags: ['news'],
+      requiredTags: [null, 'news'],
       notes: ['Hello'],
       dates: ['2026-04-03'],
     });
@@ -1298,7 +1303,7 @@ it.each([
       resolve({
         database,
         variables: { params },
-        query: `mutation($params: PostMutation!) { saved: ${mutation} { ... on Post { title dates } } }`,
+        query: `mutation($params: PostMutation!) { saved: ${mutation} { ... on Post { title dates tags requiredTags } } }`,
         silenceErrors: true,
       });
     for (const [params, reason] of [
@@ -1306,6 +1311,9 @@ it.each([
         { optionalDates: [null, '2026-04-03'] },
         /optionalDates.*not to be null/,
       ],
+      [{ tags: ['news', null] }, /tags.*not to be null/],
+      [{ tags: [''] }, /each item in tags/],
+      [{ requiredTags: [] }, /Required list: requiredTags/],
       [{ dates: null }, /Required list: dates/],
       [{ dates: [] }, /Required list: dates/],
       [{ notes: [] }, /Required list: notes/],
@@ -1321,9 +1329,13 @@ it.each([
     const saved = await save({
       dates: [null, '2026-04-03'],
       optionalDates: [],
+      tags: [],
+      requiredTags: ['edited', null],
     });
     expect(saved.errors).toBeUndefined();
     expect(saved.data?.saved).toMatchObject({
+      tags: [],
+      requiredTags: ['edited', null],
       dates: [null, '2026-04-03T00:00:00.000Z'],
     });
     expect(JSON.parse(readFile()).optionalDates).toEqual([]);

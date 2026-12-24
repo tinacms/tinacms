@@ -172,11 +172,12 @@ export async function buildV4GraphQL(
               itemRequired: item.required,
             };
           }
-          if (item.type === 'string' && item.isSelect) {
+          if (item.type === 'string') {
             return {
               ...base,
               type: 'string',
-              isSelect: true,
+              isSelect: item.isSelect,
+              isBody: item.isBody,
               options: item.options,
               list: true,
               itemRequired: item.required,

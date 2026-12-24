@@ -233,7 +233,7 @@ export type StringField = (
     options?: Option[];
     /** A v4 select restricts writes to the configured option values. */
     isSelect?: boolean;
-    /** Whether each select list entry is required independently of the list. */
+    /** Whether each string list entry is required independently of the list. */
     itemRequired?: boolean;
     width?: 'full' | 'half';
   };
