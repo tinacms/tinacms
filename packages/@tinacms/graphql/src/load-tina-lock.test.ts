@@ -282,25 +282,32 @@ it('rejects generated query collisions while loading v4 collections', async () =
   ).rejects.toThrow(/Query.postConnection/);
 });
 
-it.each(['id', '_sys', '_values'])(
-  'reserves %s on v4 documents and their templates',
-  async (name) => {
-    const field = { name, type: 'string' };
-    await expect(loadTinaLock(lockWithField(field))).rejects.toThrow(
-      `Reserved document field at post.${name}`
-    );
-    const collections = [
-      {
-        ...post,
-        fields: undefined,
-        templates: [{ name: 'article', fields: [field] }],
-      },
-    ];
-    await expect(
-      loadTinaLock({ ...lock, schema: { collections } })
-    ).rejects.toThrow(`Reserved document field at post.article.${name}`);
-  }
-);
+it.each([
+  'id',
+  '_sys',
+  '_values',
+  '_collection',
+  '_id',
+  '_relativePath',
+  '_template',
+  '_keepTemplateKey',
+  '_rawData',
+])('reserves %s on v4 documents and their templates', async (name) => {
+  const field = { name, type: 'string' };
+  await expect(loadTinaLock(lockWithField(field))).rejects.toThrow(
+    `Reserved document field at post.${name}`
+  );
+  const collections = [
+    {
+      ...post,
+      fields: undefined,
+      templates: [{ name: 'article', fields: [field] }],
+    },
+  ];
+  await expect(
+    loadTinaLock({ ...lock, schema: { collections } })
+  ).rejects.toThrow(`Reserved document field at post.article.${name}`);
+});
 
 it('allows id within a v4 object', async () => {
   const input = lockWithField({
@@ -995,6 +1002,86 @@ it('checks required v4 fields before writing and accepts explicit clears of opti
   expect(loaded.errors).toBeUndefined();
   expect(loaded.data?.post).toEqual({ title: 'Old', seo: null });
 });
+
+it('keeps existing v4 JSON keys in file order before adding new keys', async () => {
+  const fields = ['subtitle', 'title', 'author', 'category'].map((name) => ({
+    name,
+    type: 'string',
+  }));
+  const { database, readFile } = await indexDocument(
+    { ...lock, schema: { collections: [{ ...post, fields }] } },
+    'posts/post.json',
+    '{"title":"Old","legacy":1,"author":"Ada","subtitle":"Intro"}'
+  );
+  const saved = await resolve({
+    database,
+    variables: {},
+    query:
+      'mutation{updatePost(relativePath:"post.json",params:{title:"Edited",category:"News"}){title}}',
+  });
+  expect(saved.errors).toBeUndefined();
+  expect(Object.keys(JSON.parse(readFile()))).toEqual([
+    'title',
+    'legacy',
+    'author',
+    'subtitle',
+    'category',
+  ]);
+});
+
+it.each(['md', 'mdx'] as const)(
+  'checks presence of v3 %s bodies by their stored key',
+  async (format) => {
+    const {
+      graphQLSchema: graphql,
+      tinaSchema,
+      lookup,
+    } = await buildDotTinaFiles({
+      config: {
+        build: { publicFolder: 'public', outputFolder: 'admin' },
+        schema: {
+          collections: [
+            {
+              name: 'post',
+              path: 'posts',
+              format,
+              fields: [
+                { name: 'subtitle', type: 'string' },
+                { name: 'body', type: 'rich-text', isBody: true },
+              ],
+            },
+          ],
+        },
+      },
+    });
+    const { database } = await indexDocument(
+      { schema: tinaSchema.schema, graphql, lookup },
+      'posts/main.' + format,
+      '---\nsubtitle: Intro\n---\nHello'
+    );
+    const result = await resolve({
+      database,
+      variables: {},
+      query:
+        '{present:postConnection(filter:{body:{exists:true}}){totalCount} absent:postConnection(filter:{body:{exists:false}}){totalCount}}',
+    });
+    expect(result.errors).toBeUndefined();
+    expect(result.data).toEqual({
+      present: { totalCount: 1 },
+      absent: { totalCount: 0 },
+    });
+    const invalid = await resolve({
+      database,
+      variables: { present: null },
+      silenceErrors: true,
+      query:
+        'query($present:Boolean){postConnection(filter:{subtitle:{exists:$present}}){totalCount}}',
+    });
+    expect(invalid.errors?.[0].message).toContain(
+      'Expected a boolean for the exists filter on subtitle'
+    );
+  }
+);
 
 it('requires scalar dates on v4 creation and preserves omitted dates on updates', async () => {
   const fields = [
@@ -1999,6 +2086,7 @@ it.each([false, true])(
       });
       expect(result.errors).toBeUndefined();
       expect(JSON.parse(readFile())).toEqual({ ...initial, title });
+      expect(Object.keys(JSON.parse(readFile()))).toEqual(Object.keys(initial));
     }
   }
 );

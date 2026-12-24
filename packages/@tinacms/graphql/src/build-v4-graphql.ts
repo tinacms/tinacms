@@ -2,6 +2,7 @@ import type { Collection, TinaField } from '@tinacms/schema-tools';
 import { assertValidSchema, buildASTSchema } from 'graphql';
 import { z } from 'zod';
 import { buildDotTinaFiles } from './build';
+import { storageKeys } from './util';
 
 const identifier = z.string().min(1);
 const name = identifier
@@ -245,7 +246,10 @@ export async function buildV4GraphQL(
     const documentFields = (input: unknown[], owner: string) => {
       const result = mapFields(input, owner, true, primary === 'md', false);
       for (const field of result) {
-        if (['id', '_sys', '_values'].includes(field.name))
+        if (
+          storageKeys.has(field.name) ||
+          ['id', '_sys', '_values', '_rawData'].includes(field.name)
+        )
           throw new Error(`Reserved document field at ${owner}.${field.name}`);
       }
       if (!result.length)

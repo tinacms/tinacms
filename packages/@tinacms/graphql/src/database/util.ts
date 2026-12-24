@@ -12,7 +12,7 @@ import * as yup from 'yup';
 import path from 'path';
 import { ContentFormat, ContentFrontmatterFormat } from '@tinacms/schema-tools';
 import micromatch from 'micromatch';
-import { assertShape, lastItem, sequential } from '../util';
+import { assertShape, lastItem, sequential, storageKeys } from '../util';
 import { replaceNameOverrides } from './alias-utils';
 import { Bridge } from './bridge';
 
@@ -84,29 +84,22 @@ export const stringifyFile = (
     frontmatterFormat?: ContentFrontmatterFormat;
     frontmatterDelimiters?: [string, string] | string;
     yamlMaxLineWidth?: number;
-  }
+  },
+  preserveTemplateOrder = false
 ): string => {
-  const {
-    _relativePath,
-    _keepTemplateKey,
-    _id,
-    _template,
-    _collection,
-    $_body,
-    ...rest
-  } = content as {
-    _relativePath: string;
-    _keepTemplateKey: string;
-    _id: string;
-    _template: string;
-    _collection: string;
-    $_body: string;
+  const { $_body, _template } = content as {
+    $_body?: string;
+    _template?: string;
   };
-  const extra: { [key: string]: string } = {};
-  if (keepTemplateKey) {
-    extra['_template'] = _template;
-  }
-  const strippedContent = { ...rest, ...extra };
+  const strippedContent = Object.fromEntries(
+    Object.entries(content).filter(
+      ([key]) =>
+        !storageKeys.has(key) ||
+        (key === '_template' && keepTemplateKey && preserveTemplateOrder)
+    )
+  );
+  if (keepTemplateKey && !preserveTemplateOrder)
+    strippedContent._template = _template;
   switch (format) {
     case '.markdown':
     case '.mdx':

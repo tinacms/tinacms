@@ -8,7 +8,7 @@ import { JSONPath } from 'jsonpath-plus';
 import { NAMER } from '../ast-builder';
 import { Database } from '../database';
 import { parseMDX, serializeMDX } from '../mdx';
-import { assertShape, lastItem, sequential } from '../util';
+import { assertShape, lastItem, sequential, storageKeys } from '../util';
 import { visitReferences } from '../references/visit';
 
 import type {
@@ -729,16 +729,7 @@ export class Resolver {
   public resolveLegacyValues = (oldDoc, collection: Collection<true>) => {
     const legacyValues = {};
     Object.entries(oldDoc).forEach(([key, value]) => {
-      const reservedKeys = [
-        '$_body',
-        '_collection',
-        '_keepTemplateKey',
-        '_template',
-        '_relativePath',
-        '_id',
-      ];
-      // ignore reserved keys
-      if (reservedKeys.includes(key)) {
+      if (storageKeys.has(key)) {
         return;
       }
       // if we have a template key and templates in the collection
@@ -1188,11 +1179,20 @@ export class Resolver {
       doc?._rawData || {},
       collection
     );
-    await this.database.put(
-      realPath,
-      { ...legacyValues, ...params },
-      collection.name
-    );
+    let updated = { ...legacyValues, ...params };
+    const fields =
+      collection.fields ??
+      collection.templates?.find((t) => t.name === doc._rawData._template)
+        ?.fields;
+    if (fields?.some((field) => field.partialUpdates)) {
+      const ordered = Object.fromEntries(
+        Object.keys(doc._rawData)
+          .filter((key) => Object.hasOwn(updated, key))
+          .map((key) => [key, updated[key]])
+      );
+      updated = { ...ordered, ...updated };
+    }
+    await this.database.put(realPath, updated, collection.name);
     return this.getDocument(realPath);
   };
 
@@ -1553,7 +1553,8 @@ export class Resolver {
           const conditions = await this.resolveFilterConditions(
             submitted as Record<string, Record<string, object>>,
             template.fields,
-            `${name}.${template.name}`
+            `${name}.${template.name}`,
+            collection.format
           );
           conditions.push({
             filterPath: '_template',
@@ -1567,7 +1568,8 @@ export class Resolver {
         const conditions = await this.resolveFilterConditions(
           criteria as Record<string, Record<string, object>>,
           collection.fields ?? [],
-          name
+          name,
+          collection.format
         );
         matches.push(await this.referencePathsForConditions(name, conditions));
       }
@@ -1634,7 +1636,8 @@ export class Resolver {
   private async resolveFilterConditions(
     filter: Record<string, Record<string, object>>,
     fields: TinaField[],
-    collectionName
+    collectionName: string,
+    format: Collection['format']
   ) {
     const conditions: FilterCondition[] = [];
     const conditionCollector = (condition: FilterCondition) => {
@@ -1652,16 +1655,18 @@ export class Resolver {
     await resolveReferences(filter, fields, this.referenceResolver);
 
     for (const fieldName of Object.keys(filter)) {
-      const field = (fields as any[]).find(
-        (field) => field.name === fieldName
-      ) as any;
+      const field = fields.find((field) => field.name === fieldName);
       if (!field) {
         throw new Error(
           `${fieldName} not found in collection ${collectionName}`
         );
       }
+      const body =
+        'isBody' in field &&
+        field.isBody &&
+        (format === 'md' || format === 'mdx');
       collectConditionsForField(
-        fieldName,
+        body ? '$_body' : fieldName,
         field,
         filter[fieldName],
         '',
@@ -1688,7 +1693,8 @@ export class Resolver {
         conditions = await this.resolveFilterConditions(
           args.filter as Record<string, Record<string, object>>,
           collection.fields as TinaField[],
-          collection.name
+          collection.name,
+          collection.format
         );
       } else if (collection.templates) {
         for (const templateName of Object.keys(args.filter)) {
@@ -1701,7 +1707,8 @@ export class Resolver {
             const predicates = await this.resolveFilterConditions(
               args.filter[templateName],
               template.fields as TinaField[],
-              `${collection.name}.${templateName}`
+              `${collection.name}.${templateName}`,
+              collection.format
             );
             templateFilters.push([
               templateName,

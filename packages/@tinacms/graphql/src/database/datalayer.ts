@@ -482,6 +482,10 @@ export const makeFilterChain = ({
       );
     }
 
+    if ('exists' in keys && typeof keys.exists !== 'boolean')
+      throw new Error(
+        `Expected a boolean for the exists filter on ${filterPath}`
+      );
     if (key1 && !key2) {
       if (key1 === 'in') {
         if (!Array.isArray(filterExpression.in))
