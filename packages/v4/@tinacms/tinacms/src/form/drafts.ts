@@ -269,7 +269,7 @@ const restoreQuietly = (key: string, raw: string | null | undefined) => {
  * old keys keep the copies until every write under the new keys is confirmed.
  * A failed write puts back only the keys this move wrote, each to the text it
  * held. A remove that throws leaves a copy under the old keys, and never throws
- * on. With `keepLive`, the old live copy is neither read nor removed.
+ * on. With `keepLive`, the move does not read or remove the old live copy.
  */
 export const moveDraftsToBranch = (
   formId: FormId,
