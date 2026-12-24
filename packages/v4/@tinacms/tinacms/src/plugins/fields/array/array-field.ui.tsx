@@ -14,6 +14,7 @@ import {
 } from 'react-hook-form';
 import { type FieldAddress, toFieldAddress } from '../../../core/field/address';
 import type { InlineBox } from '../../../core/field/contract';
+import { duplicateItem } from '../../../core/form/stored-items';
 import {
   customItemLabel,
   itemHeadingOf,
@@ -517,7 +518,10 @@ function ObjectItems({
         if (atMax()) return;
         afterChange({ open: index + 1, focus: index + 1 });
         listItems.insert(address, index + 1, () =>
-          insert(index + 1, structuredClone(getValues(`${address}.${index}`)))
+          insert(
+            index + 1,
+            duplicateItem(getValues(`${address}.${index}`), field)
+          )
         );
       }}
       onRemove={(index) => {

@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import type {
+  BlockOrigins,
+  DocumentEntry,
+} from '../../../core/content/contract';
 import {
   TINACLOUD_CONTENT_URL,
   type TinaCloudClient,
@@ -77,12 +81,21 @@ const requestGraphQL = async <Data>(
 };
 
 const documentSchema = z.object({
-  _sys: z.object({ path: z.string() }),
+  _sys: z.object({ path: z.string(), revision: z.string().nullish() }),
   _values: z.record(z.unknown()),
 });
 
+export const toDocumentEntry = ({
+  _sys: { path, revision },
+  _values,
+}: z.infer<typeof documentSchema>): DocumentEntry => ({
+  path,
+  document: _values,
+  ...(revision ? { revision } : {}),
+});
+
 const DOCUMENT_QUERY = `query($collection: String!, $path: String!) {
-  document(collection: $collection, path: $path) { _sys { path } _values }
+  document(collection: $collection, path: $path) { _sys { path revision } _values }
 }`;
 
 export const fetchDocument = async (
@@ -146,8 +159,8 @@ export const fetchDocumentPage = async (
     })
   ).collection.documents;
 
-const UPDATE_MUTATION = `mutation($collection: String!, $path: String!, $params: JSON!) {
-  updateDocument(collection: $collection, path: $path, params: $params) { _sys { path } _values }
+const UPDATE_MUTATION = `mutation($collection: String!, $path: String!, $params: JSON!, $baseRef: String, $blockOrigins: JSON) {
+  updateDocument(collection: $collection, path: $path, params: $params, baseRef: $baseRef, blockOrigins: $blockOrigins) { _sys { path revision } _values }
 }`;
 
 export const updateDocument = async (
@@ -155,7 +168,9 @@ export const updateDocument = async (
   branch: string,
   collection: string,
   path: string,
-  params: Record<string, unknown>
+  params: Record<string, unknown>,
+  baseRef?: string,
+  blockOrigins?: BlockOrigins
 ) =>
   (
     await requestGraphQL(
@@ -163,7 +178,7 @@ export const updateDocument = async (
       branch,
       z.object({ updateDocument: documentSchema }),
       UPDATE_MUTATION,
-      { collection, path, params }
+      { collection, path, params, baseRef, blockOrigins }
     )
   ).updateDocument;
 

@@ -114,7 +114,7 @@ function BranchSaveCard({ record }: { record: BranchSave }) {
         (list) => list.map((entry) => entry.name),
         () => undefined
       ) ?? Promise.resolve(undefined),
-    write: ({ collection, path, value }) => save({ collection, path, value }),
+    write: save,
     openDocument: ({ collection, path }) => {
       revealForm();
       navigate({ view: 'document', collection, path });

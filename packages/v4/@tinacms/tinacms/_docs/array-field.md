@@ -244,6 +244,25 @@ does not show as unsaved.
 The registry is necessary: `invariant` throws `array-field-no-registry` if
 `context.registry` is absent when `parse` or `serialize` runs.
 
+### Where an item was stored
+
+A content provider can give a document a `revision`, as `tinaCloud()` does. The
+form then marks each object item with the place it was read from. A move, an
+edit, a remount and a stored draft keep the mark. A save sends the marks as
+`blockOrigins`, beside the document and never in it. For each list, it gives the
+stored position of each item, or `null` for a new item. TinaCloud uses them to
+keep the fields that the schema does not declare on the right item.
+
+- A duplicate is a new item. It holds the declared fields alone.
+- A list with an item of an unknown template has no origins. TinaCloud refuses a
+  change to such a list.
+- After Resume on a document that changed, an item keeps its place when the
+  document still holds it: the same content, or the same template with the same
+  undeclared fields. Any other item becomes a new item.
+
+A provider with no `revision`, such as the local one, gets no marks. A duplicate
+there copies every field. The code is in `core/form/stored-items.ts`.
+
 ### A stored value of the wrong shape
 
 A hand-edited file can hold a value that is not a list of objects, such as

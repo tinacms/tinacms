@@ -90,7 +90,7 @@ const stubTinaCloud = (
           document: options.absent
             ? null
             : {
-                _sys: { path: variables.path },
+                _sys: { path: variables.path, revision: 'r1' },
                 _values: options.savedValues ?? {
                   title: 'A',
                   summary: 'old',
@@ -205,9 +205,11 @@ describe('the MCP endpoint with tinaCloud()', () => {
       value: { path: 'content/posts/a.mdx', hookWarnings: [] },
     });
     const [write] = writesOf(fetchMock);
-    expect(JSON.parse(String(write?.[1]?.body)).variables.params).toEqual({
-      title: 'A',
-      summary: 'new',
+    expect(JSON.parse(String(write?.[1]?.body)).variables).toEqual({
+      collection: 'post',
+      path: 'content/posts/a.mdx',
+      params: { title: 'A', summary: 'new' },
+      baseRef: 'r1',
     });
     expect(new Headers(write?.[1]?.headers).get('authorization')).toBe(
       `Bearer ${ACCEPTED}`

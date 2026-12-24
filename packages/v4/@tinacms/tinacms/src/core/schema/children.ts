@@ -14,6 +14,10 @@ export const TEMPLATE_KEY = '_template';
 // for an absent object field. Schema fields must not declare this name.
 export const ABSENT_OBJECT_KEY = '__tina_absent__';
 
+// Reserved internal key naming the place a list item was read from. It exists
+// in form state and in drafts, and never in a saved document.
+export const STORED_ITEM_KEY = '__tina_stored__';
+
 /** The document without its `_template` key. */
 export const omitTemplate = (document: TinaDocument): TinaDocument => {
   const { [TEMPLATE_KEY]: _dropped, ...rest } = document;

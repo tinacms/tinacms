@@ -71,7 +71,7 @@ describe('fetchDocument', () => {
     expect(sentHeaders(fetchMock)).toEqual(CONTRACT_HEADERS);
     const { query, variables } = sentBody(fetchMock);
     expect(flat(query)).toBe(
-      'query($collection: String!, $path: String!) { document(collection: $collection, path: $path) { _sys { path } _values } }'
+      'query($collection: String!, $path: String!) { document(collection: $collection, path: $path) { _sys { path revision } _values } }'
     );
     expect(variables).toEqual({
       collection: 'post',
@@ -159,19 +159,27 @@ describe('updateDocument', () => {
       Response.json({ data: { updateDocument: hello } })
     );
     expect(
-      await updateDocument(client, 'main', 'post', 'content/posts/hello.mdx', {
-        title: 'Hello',
-      })
+      await updateDocument(
+        client,
+        'main',
+        'post',
+        'content/posts/hello.mdx',
+        { title: 'Hello' },
+        'r1',
+        { '/blocks': [1, null] }
+      )
     ).toEqual(hello);
     expect(sentHeaders(fetchMock)).toEqual(CONTRACT_HEADERS);
     const { query, variables } = sentBody(fetchMock);
     expect(flat(query)).toBe(
-      'mutation($collection: String!, $path: String!, $params: JSON!) { updateDocument(collection: $collection, path: $path, params: $params) { _sys { path } _values } }'
+      'mutation($collection: String!, $path: String!, $params: JSON!, $baseRef: String, $blockOrigins: JSON) { updateDocument(collection: $collection, path: $path, params: $params, baseRef: $baseRef, blockOrigins: $blockOrigins) { _sys { path revision } _values } }'
     );
     expect(variables).toEqual({
       collection: 'post',
       path: 'content/posts/hello.mdx',
       params: { title: 'Hello' },
+      baseRef: 'r1',
+      blockOrigins: { '/blocks': [1, null] },
     });
   });
 });
