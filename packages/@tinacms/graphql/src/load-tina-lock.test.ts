@@ -321,7 +321,26 @@ it('rejects missing reference targets, duplicate nested fields and collections w
   ).rejects.toThrow(/No supported fields/);
 });
 
-it.each([undefined, '', '   '])(
+it('accepts an explicit repository root for a v4 collection', async () => {
+  const collections = [{ ...post, path: '' }];
+  const local = await buildV4GraphQL(collections);
+  expect(local.tinaSchema.getCollection('post').path).toBe('');
+  const { database } = await indexDocument(
+    { ...lock, schema: { collections } },
+    'root.json',
+    '{"title":"Root"}'
+  );
+  const result = await resolve({
+    database,
+    variables: {},
+    query: '{post(relativePath:"root.json"){title}}',
+    silenceErrors: true,
+  });
+  expect(result.errors).toBeUndefined();
+  expect(result.data?.post.title).toBe('Root');
+});
+
+it.each([undefined, null, '   ', '\t'])(
   'requires a collection path for v4 input %#',
   async (path) => {
     const collections = [{ ...post, path }];
@@ -1908,6 +1927,19 @@ it('generates and executes a v3 SDK query for a reference list', async () => {
       },
     },
   });
+  await expect(
+    loadTinaLock({
+      schema: tinaSchema.schema,
+      graphql,
+      lookup: {
+        ...lookup,
+        StoryWritersConnection: {
+          ...lookup.StoryWritersConnection,
+          collections: [],
+        },
+      },
+    })
+  ).rejects.toThrow(/lookup for StoryWritersConnection/);
   const api = buildASTSchema(graphql);
   expect(validate(api, parse(queryDoc + fragDoc))).toEqual([]);
   const { database } = await indexDocument(

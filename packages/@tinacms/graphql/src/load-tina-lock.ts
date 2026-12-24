@@ -3,6 +3,7 @@ import {
   assertValidSchema,
   buildASTSchema,
   getNamedType,
+  isInputObjectType,
   isObjectType,
   isUnionType,
   type DocumentNode,
@@ -129,8 +130,21 @@ export async function loadTinaLock(input: unknown): Promise<IndexableLock> {
       if (
         isObjectType(type) &&
         type.getInterfaces().some((i) => i.name === 'Connection')
-      )
+      ) {
         check(type.name, 'multiCollectionDocumentList');
+        const filter = getNamedType(
+          field.args.find((arg) => arg.name === 'filter')?.type
+        );
+        const entry = legacy.lookup[type.name];
+        if (
+          isInputObjectType(filter) &&
+          entry.resolveType === 'multiCollectionDocumentList' &&
+          Object.keys(filter.getFields()).some(
+            (target) => !entry.collections.includes(target)
+          )
+        )
+          throw new Error(`Invalid lookup for ${type.name}`);
+      }
     }
   }
   return legacy;

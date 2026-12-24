@@ -260,29 +260,15 @@ export const coerceFilterChainOperands = (
             : parseDate(rightOperand),
         });
       } else if (dataType === 'string') {
-        if ((filter as TernaryFilter).leftOperand !== undefined) {
-          result.push({
-            ...filter,
-            rightOperand: applyPadding(
-              escapeString(filter.rightOperand as string | string[]),
-              filter.pad
-            ),
-            leftOperand: applyPadding(
-              escapeString(
-                (filter as TernaryFilter).leftOperand as string | string[]
-              ),
-              filter.pad
-            ),
-          });
-        } else {
-          result.push({
-            ...filter,
-            rightOperand: applyPadding(
-              escapeString(filter.rightOperand as string | string[]),
-              filter.pad
-            ),
-          });
-        }
+        const encode = (value: FilterOperand) =>
+          applyPadding(escapeString(value as string | string[]), filter.pad);
+        result.push({
+          ...filter,
+          ...('leftOperand' in filter && {
+            leftOperand: encode(filter.leftOperand),
+          }),
+          rightOperand: encode(filter.rightOperand),
+        });
       } else {
         result.push({ ...filter });
       }

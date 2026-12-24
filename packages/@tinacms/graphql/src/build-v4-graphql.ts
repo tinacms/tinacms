@@ -21,7 +21,7 @@ const format = z.enum(['md', 'mdx', 'json', 'yaml']);
 const collection = named.extend({
   fields: fields.optional(),
   templates: z.array(template).min(1).optional(),
-  path: z.string().regex(/\S/),
+  path: z.string().refine((value) => value === '' || value.trim().length > 0),
   format: z.union([format, z.array(format).min(1)]),
 });
 const header = named.extend({
