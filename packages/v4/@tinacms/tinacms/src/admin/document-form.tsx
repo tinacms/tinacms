@@ -149,10 +149,21 @@ const retryableHookFailure = (cause: unknown): boolean => {
   return false;
 };
 
-/** Forgets when toasts last closed. For tests that share the module. */
+// The id of the Resume or template prompt that is up, by document path. The
+// form can remount under a prompt, so this outlives it.
+const promptsUp = new Map<string, string>();
+
+const forgetPrompt = (toastId: string) => {
+  for (const [path, up] of promptsUp) {
+    if (up === toastId) promptsUp.delete(path);
+  }
+};
+
+/** Forgets when toasts last closed, and which prompts are up. For tests that share the module. */
 export const resetToastClocks = () => {
   closedAt.clear();
   ownerLeftAt.clear();
+  promptsUp.clear();
 };
 
 const dismissTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -168,6 +179,7 @@ const dismissNowIfUnowned = (toastId: string) => {
   clearDismissTimer(toastId);
   if (toastOwners.get(toastId)) return;
   toast.dismiss(toastId);
+  forgetPrompt(toastId);
   closedAt.set(toastId, Date.now());
   if (toastId.startsWith(FAILED_TOAST_PREFIX)) {
     unofferKeptAfterSave(toastId.slice(FAILED_TOAST_PREFIX.length) as FormId);
@@ -1108,19 +1120,24 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
     if (confirming || !stale?.unfit) return;
     void copyEdits(stale.unfit.values);
   });
-  // Sonner drops a toast that reuses the id of one it is still removing, so
-  // each refused save raises the prompt under a new id.
+  // Sonner drops a toast that reuses the id of one it is still removing. So a
+  // prompt that closed takes a new id after a refused save. A prompt that is
+  // up keeps its id and changes in place, so two never show together.
   const refusals = useFormStore((state) => state.refusals[scope.formId]);
-  const toastId = refusals
+  const nextId = refusals
     ? `resume-draft:${scope.path}:${refusals}`
     : `resume-draft:${scope.path}`;
+  const toastId = (cause && promptsUp.get(scope.path)) || nextId;
   const raisedId = useRef(toastId);
   useEffect(() => {
-    // The prompt under the last id goes, so two never show together.
-    if (raisedId.current !== toastId) toast.dismiss(raisedId.current);
+    if (raisedId.current !== toastId) {
+      toast.dismiss(raisedId.current);
+      forgetPrompt(raisedId.current);
+    }
     raisedId.current = toastId;
     if (!cause) {
       toast.dismiss(toastId);
+      forgetPrompt(toastId);
       return;
     }
     if (requested) return;
@@ -1129,6 +1146,7 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
       destructive: true,
       onClick: askToDiscard,
     };
+    promptsUp.set(scope.path, toastId);
     const shared = {
       id: toastId,
       actionsInline: !narrow,

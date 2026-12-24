@@ -16,6 +16,7 @@ import { Field, useFormSave } from '../editor';
 import objectFieldPlugin from '../plugins/fields/object/object-field.plugin';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import { guardConsole } from '../test/console-guard';
+import { resetToastClocks } from './document-form';
 import { TinaAdmin } from './admin';
 
 // The toast's action button captures the pointer, which happy-dom does not implement.
@@ -199,6 +200,7 @@ const expectRefused = async () => {
 
 beforeEach(() => {
   act(() => toast.dismiss());
+  resetToastClocks();
   revisions = 0;
   files = {};
   write(PAGE, { title: 'About', tag: 'a' });
@@ -589,6 +591,25 @@ const asReference = (title = 'About') =>
 const TEMPLATE_TEXT =
   'This document now uses the Reference template. Kept in this browser: Summary.';
 
+// The most prompts the page held at one time. A closing toast still counts:
+// the editor can see it and press it.
+const watchPrompts = () => {
+  let most = 0;
+  const count = () => {
+    most = Math.max(
+      most,
+      screen.queryAllByRole('button', { name: 'Discard' }).length
+    );
+  };
+  const observer = new MutationObserver(count);
+  observer.observe(document.body, { subtree: true, childList: true });
+  count();
+  return () => {
+    observer.disconnect();
+    return most;
+  };
+};
+
 const discardPrompt = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.click(screen.getByRole('button', { name: 'Discard' }));
   const dialog = await screen.findByRole('alertdialog');
@@ -686,9 +707,11 @@ describe('waiting edits the new template cannot hold', () => {
     const { user } = await open(GUIDE);
     await type(user, 'Summary', ' mine');
     asReference();
+    const mostPrompts = watchPrompts();
     await user.click(saveButton());
     await waitFor(() => expect(waitingCopies()).toHaveLength(2));
     await resume();
+    expect(mostPrompts()).toBe(1);
     await discardPrompt(user);
 
     expect(await screen.findByText(TEMPLATE_TEXT)).toBeVisible();
