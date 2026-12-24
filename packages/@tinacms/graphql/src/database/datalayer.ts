@@ -235,8 +235,13 @@ export const coerceFilterChainOperands = (
       }
       const dataType: string = filter.type;
       if (dataType === 'datetime') {
-        const parseDate = (value: unknown) =>
-          parseDatetimeUTC(value, filter.list ? ensureUTC : indexDate);
+        const parseDate = (value: unknown) => {
+          if (value == null)
+            throw new Error(
+              'Expected a non-null datetime. Use exists to check presence.'
+            );
+          return parseDatetimeUTC(value, filter.list ? ensureUTC : indexDate);
+        };
         if ((filter as TernaryFilter).leftOperand !== undefined) {
           result.push({
             ...filter,

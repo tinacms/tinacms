@@ -32,3 +32,5 @@ Image filters compare stored paths, including entries in image lists. Sorted que
 Explicit null clears an optional datetime and is rejected for a required datetime. Date comparisons exclude cleared dates. V4 creates reject missing required datetimes and partial updates preserve omitted fields, including the document body. V4 treats dates without a time zone as UTC. V3 editors can still clear optional dates by omitting them.
 
 V4 saves validate required fields before writing. Explicit null clears an optional object. Collection filters apply each template's conditions only to documents of that template.
+
+V4 deletes remove matching list entries and stop before deleting a target if a required reference would be lost. Sorted queries skip missing records. Datetime comparisons reject null operands. Use `exists` to check for missing dates.

@@ -897,19 +897,37 @@ export class Resolver {
 
   private assertReferenceUpdates = async (
     realPath: string,
-    collection: Collection<true>
+    collection: Collection<true>,
+    operation: 'rename' | 'delete'
   ) => {
-    if (!this.tinaSchema.getCollections().some((c) => c.isAuthCollection)) {
+    const collections = this.tinaSchema.getCollections();
+    const validateRemoval =
+      operation === 'delete' &&
+      collections.some(
+        (c) =>
+          c.fields?.some((f) => f.partialUpdates) ||
+          c.templates?.some((t) => t.fields.some((f) => f.partialUpdates))
+      );
+    if (!validateRemoval && !collections.some((c) => c.isAuthCollection))
       return;
-    }
     const collRefs = await this.findReferences(realPath, collection);
     for (const docsWithRefs of Object.values(collRefs)) {
       for (const pathToDocWithRef of Object.keys(docsWithRefs)) {
+        if (operation === 'delete' && pathToDocWithRef === realPath) continue;
+        const source =
+          this.tinaSchema.getCollectionByFullPath(pathToDocWithRef);
         await this.assertAuthCollectionWrite({
-          collection: this.tinaSchema.getCollectionByFullPath(pathToDocWithRef),
+          collection: source,
           realPath: pathToDocWithRef,
           op: 'update',
         });
+        if (validateRemoval) {
+          // Check all rewrites before deleting. The write pass reads fresh data.
+          const copy = structuredClone(await this.getRaw(pathToDocWithRef));
+          visitReferences(copy, source, this.tinaSchema, (reference) => {
+            if (reference.value === realPath) reference.replace(null);
+          });
+        }
       }
     }
   };
@@ -1162,7 +1180,7 @@ export class Resolver {
         realPath: newRealPath,
         op: 'rename',
       });
-      await this.assertReferenceUpdates(realPath, collection);
+      await this.assertReferenceUpdates(realPath, collection, 'rename');
 
       // update the document
       await this.database.put(newRealPath, doc._rawData, collection.name);
@@ -1244,7 +1262,7 @@ export class Resolver {
     });
     const hasReferences = await this.hasReferences(realPath, collection);
     if (hasReferences) {
-      await this.assertReferenceUpdates(realPath, collection);
+      await this.assertReferenceUpdates(realPath, collection, 'delete');
     }
 
     const doc = await this.getDocument(realPath);

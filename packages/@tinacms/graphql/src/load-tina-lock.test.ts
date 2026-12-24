@@ -1,4 +1,8 @@
-import { INDEX_KEY_FIELD_SEPARATOR, SUBLEVEL_OPTIONS } from './database/level';
+import {
+  CONTENT_ROOT_PREFIX,
+  INDEX_KEY_FIELD_SEPARATOR,
+  SUBLEVEL_OPTIONS,
+} from './database/level';
 import { FOLDER_ROOT } from './database/datalayer';
 import { readFile } from 'node:fs/promises';
 import {
@@ -782,7 +786,7 @@ it('rejects null members before comparing date lists', async () => {
       schema: { collections: [{ ...post, fields }] },
     },
     'posts/date.json',
-    JSON.stringify({ dates: ['1970-01-01'] })
+    JSON.stringify({ dates: ['2026-04-03', '1970-01-01'] })
   );
   const result = await resolve({
     database,
@@ -793,6 +797,18 @@ it('rejects null members before comparing date lists', async () => {
   expect(result.errors?.[0].message).toContain(
     'Expected non-null entries for the in filter on dates'
   );
+  for (const sort of [null, 'dates']) {
+    const compared = await resolve({
+      database,
+      variables: { date: null, sort },
+      silenceErrors: true,
+      query:
+        'query($date:String,$sort:String){postConnection(sort:$sort,filter:{dates:{eq:$date}}){totalCount}}',
+    });
+    expect(compared.errors?.[0].message).toContain(
+      'Expected a non-null datetime'
+    );
+  }
 });
 
 it('clears an omitted optional scalar date on a v3 editor save', async () => {
@@ -921,6 +937,59 @@ it('requires scalar dates on v4 creation and preserves omitted dates on updates'
   expect(JSON.parse(readFile())).toEqual({
     title: 'Edited',
     publishDate: '2026-04-01',
+  });
+});
+
+it('checks all required references before deleting and removes repeated targets together', async () => {
+  const validators = [{ name: 'required' }];
+  const related = {
+    name: 'related',
+    type: 'array',
+    validators,
+    of: {
+      name: 'target',
+      type: 'reference',
+      collections: ['post'],
+      validators,
+    },
+  };
+  const fields = [post.fields[0], related];
+  const ada = 'posts/ada.json',
+    bob = 'posts/bob.json';
+  const { database, readFile } = await indexDocument(
+    {
+      ...lock,
+      primitives: { string: 1, array: 1, reference: 1 },
+      schema: { collections: [{ ...post, fields }] },
+    },
+    'posts/main.json',
+    JSON.stringify({ title: 'Main', related: [ada, bob, ada] }),
+    {
+      [ada]: '{"title":"Ada"}',
+      [bob]: '{"title":"Bob"}',
+      'posts/first.json': JSON.stringify({
+        title: 'First',
+        related: [bob, 'posts/main.json'],
+      }),
+    }
+  );
+  const remove = (path: string) =>
+    resolve({
+      database,
+      variables: { path },
+      silenceErrors: true,
+      query:
+        'mutation($path:String!){deleteDocument(collection:"post", relativePath:$path){__typename}}',
+    });
+  expect((await remove('ada.json')).errors).toBeUndefined();
+  expect(JSON.parse(readFile()).related).toEqual([bob]);
+  expect((await remove('bob.json')).errors?.[0].message).toContain(
+    'Required list: related'
+  );
+  expect(await database.documentExists(bob)).toBe(true);
+  expect(JSON.parse(readFile()).related).toEqual([bob]);
+  expect(await database.get('posts/first.json')).toMatchObject({
+    related: [bob, 'posts/main.json'],
   });
 });
 
@@ -2212,4 +2281,17 @@ it('matches the referenced template before counting and paging', async () => {
     },
     both: { totalCount: 1 },
   });
+  await database.contentLevel
+    .sublevel(CONTENT_ROOT_PREFIX, SUBLEVEL_OPTIONS)
+    .del('pages/z.json');
+  const remaining = await resolve({
+    database,
+    variables: {},
+    query:
+      '{pageConnection(sort:"title",filter:{gallery:{title:{exists:true}}}){edges{node{... on PageGallery{title}}}}}',
+  });
+  expect(remaining.errors).toBeUndefined();
+  expect(remaining.data?.pageConnection.edges).toEqual([
+    { node: { title: 'Welcome' } },
+  ]);
 });

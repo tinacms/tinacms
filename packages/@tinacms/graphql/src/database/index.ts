@@ -1230,6 +1230,7 @@ export class Database {
       } else {
         if (indexDefinition) {
           itemRecord = await rootLevel.get(filepath);
+          if (!itemRecord) continue;
         } else {
           itemRecord = value;
         }
