@@ -197,7 +197,7 @@ async function storeUpload(
   } catch (e) {
     console.error('Error uploading media');
     console.error(e);
-    res.status(500).send(findErrorMessage(e));
+    res.status(500).json({ message: 'Failed to upload file' });
   }
 }
 

@@ -18,7 +18,6 @@ const awsError = (status: number) =>
 
 type Command = { constructor: { name: string }; input: any };
 
-// Answers the lookup with `lookup` (404 by default) and lets `write` handle PUTs.
 const bucketWith =
   ({ lookup = 404, write = async (_input: any) => ({}) } = {}) =>
   async (command: Command) => {
@@ -154,7 +153,7 @@ describe('next-tinacms-dos upload content type', () => {
     expect(puts(send)).toEqual([]);
   });
 
-  it('gives each upload its own bytes and leaves no temp folder', async () => {
+  it('uses a separate temp folder per upload', async () => {
     const before = tempFolders();
     const stored: string[] = [];
     const respond = bucketWith({
@@ -170,6 +169,19 @@ describe('next-tinacms-dos upload content type', () => {
     );
     expect(stored.sort()).toEqual(['first', 'second']);
     expect(tempFolders()).toEqual(before);
+  });
+
+  it('answers a failed write with a fixed message', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { res } = await upload('photo.png', 'image/png', {
+      respond: bucketWith({
+        write: async () => {
+          throw awsError(403);
+        },
+      }),
+    });
+    expect(res.statusCode).toBe(500);
+    expect(res.body).toEqual({ message: 'Failed to upload file' });
   });
 
   it('leaves no temp folder when the write fails', async () => {

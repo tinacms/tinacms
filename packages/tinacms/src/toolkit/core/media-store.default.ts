@@ -770,43 +770,60 @@ export class TinaMediaStore implements MediaStore {
   private async persist_local(media: MediaUploadOptions[]): Promise<Media[]> {
     const newFiles: Media[] = [];
 
+    const failures: { name: string; error: unknown }[] = [];
+
     for (const item of media) {
-      const { file, directory } = item;
-      // Normalize/sanitize once and reuse for the FormData filename, the
-      // upload URL, the on-disk path, and the value persisted into content,
-      // so every layer agrees on the same bytes.
-      const safeName = sanitizeFilename(file.name);
-      const strippedDirectory = this.stripDirectorySlashes(directory);
+      try {
+        const { file, directory } = item;
+        // Normalize/sanitize once and reuse for the FormData filename, the
+        // upload URL, the on-disk path, and the value persisted into content,
+        // so every layer agrees on the same bytes.
+        const safeName = sanitizeFilename(file.name);
+        const strippedDirectory = this.stripDirectorySlashes(directory);
 
-      const formData = new FormData();
-      // The third arg of FormData#append overrides the part filename — pass
-      // the sanitized name so the server reads what the client expects.
-      formData.append('file', file, safeName);
-      formData.append('directory', directory);
-      formData.append('filename', safeName);
+        const formData = new FormData();
+        // The third arg of FormData#append overrides the part filename — pass
+        // the sanitized name so the server reads what the client expects.
+        formData.append('file', file, safeName);
+        formData.append('directory', directory);
+        formData.append('filename', safeName);
 
-      let uploadPath = `${
-        strippedDirectory ? `${strippedDirectory}/${safeName}` : safeName
-      }`;
-      if (uploadPath.startsWith('/')) {
-        uploadPath = uploadPath.substr(1);
+        let uploadPath = `${
+          strippedDirectory ? `${strippedDirectory}/${safeName}` : safeName
+        }`;
+        if (uploadPath.startsWith('/')) {
+          uploadPath = uploadPath.substr(1);
+        }
+        const res = await this.fetchFunction(
+          `${this.url}/upload/${uploadPath}`,
+          {
+            method: 'POST',
+            body: formData,
+          }
+        );
+
+        if (res.status != 200) {
+          const responseData = await res.json();
+          throw new Error(responseData.message);
+        }
+
+        const fileRes = await res.json();
+        if (fileRes?.success) {
+          newFiles.push(this.buildLocalMedia(directory, safeName));
+        } else {
+          throw new Error('Unexpected error uploading media');
+        }
+      } catch (error) {
+        failures.push({ name: item.file.name, error });
       }
-      const res = await this.fetchFunction(`${this.url}/upload/${uploadPath}`, {
-        method: 'POST',
-        body: formData,
+    }
+    if (failures.length) {
+      if (media.length === 1) throw failures[0].error;
+      const lines = failures.map(({ name, error }) => {
+        const reason = error instanceof Error ? error.message : '';
+        return reason ? `${name}: ${reason}` : name;
       });
-
-      if (res.status != 200) {
-        const responseData = await res.json();
-        throw new Error(responseData.message);
-      }
-
-      const fileRes = await res.json();
-      if (fileRes?.success) {
-        newFiles.push(this.buildLocalMedia(directory, safeName));
-      } else {
-        throw new Error('Unexpected error uploading media');
-      }
+      throw new Error(lines.join('\n'));
     }
     return newFiles;
   }

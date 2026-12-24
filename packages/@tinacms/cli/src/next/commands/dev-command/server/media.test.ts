@@ -1050,11 +1050,35 @@ describe('createMediaRouter', () => {
     describe('a name that is taken or cannot be written', () => {
       const uploads = () => path.join(tmpDir, 'public', 'uploads');
 
-      // Resolves once the file is there (or gone); times out with the test.
       const waitForFile = async (file: string, exists: boolean) => {
-        while (fs.existsSync(file) !== exists) {
+        for (let i = 0; i < 100 && fs.existsSync(file) !== exists; i++) {
           await new Promise((resolve) => setTimeout(resolve, 10));
         }
+        expect(fs.existsSync(file)).toBe(exists);
+      };
+
+      const startUpload = async (name: string) => {
+        const router = createMediaRouter(config);
+        const boundary = 'tina-test-boundary';
+        const req = Object.assign(new PassThrough(), {
+          url: `/media/upload/${name}`,
+          headers: {
+            'content-type': `multipart/form-data; boundary=${boundary}`,
+          },
+        });
+        router.handlePost(req as any, { end: () => {} } as any);
+        req.write(
+          [
+            `--${boundary}`,
+            `Content-Disposition: form-data; name="file"; filename="${name}"`,
+            'Content-Type: text/plain',
+            '',
+            'x'.repeat(4096),
+          ].join('\r\n')
+        );
+        const saved = path.join(uploads(), name);
+        await waitForFile(saved, true);
+        return { req, saved };
       };
 
       it('returns 409 and keeps the existing file', async () => {
@@ -1126,28 +1150,41 @@ describe('createMediaRouter', () => {
         ['the connection drops', (req: PassThrough) => req.destroy()],
         ['the form ends early', (req: PassThrough) => req.end()],
       ])('leaves no partial file when %s', async (_case, breakOff) => {
-        const router = createMediaRouter(config);
-        const boundary = 'tina-test-boundary';
-        const req = Object.assign(new PassThrough(), {
-          url: '/media/upload/big.txt',
-          headers: {
-            'content-type': `multipart/form-data; boundary=${boundary}`,
-          },
-        });
-        router.handlePost(req as any, { end: () => {} } as any);
-        req.write(
-          [
-            `--${boundary}`,
-            'Content-Disposition: form-data; name="file"; filename="big.txt"',
-            'Content-Type: text/plain',
-            '',
-            'x'.repeat(4096),
-          ].join('\r\n')
-        );
-        const saved = path.join(uploads(), 'big.txt');
-        await waitForFile(saved, true);
+        const { req, saved } = await startUpload('big.txt');
         breakOff(req);
         await waitForFile(saved, false);
+      });
+
+      it.each([
+        ['the connection drops', (req: PassThrough) => req.destroy()],
+        ['the form ends early', (req: PassThrough) => req.end()],
+      ])(
+        'keeps a later upload of the name when %s',
+        async (_case, breakOff) => {
+          const { req, saved } = await startUpload('big.txt');
+          await fs.remove(saved);
+          expect(
+            (await postUpload('/media/upload/big.txt', 'second')).statusCode
+          ).toBe(200);
+          breakOff(req);
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          expect(await fs.readFile(saved, 'utf8')).toBe('second');
+        }
+      );
+
+      it('answers 500 and leaves no file when a write fails late', async () => {
+        jest
+          .spyOn(require('fs'), 'write')
+          .mockImplementation(((...args: any[]) =>
+            setTimeout(
+              () => args.at(-1)(new Error('disk full')),
+              20
+            )) as never);
+        const { statusCode, body } = await postUpload('/media/upload/d.txt');
+        expect(statusCode).toBe(500);
+        expect(body).toEqual({ message: 'Failed to write upload' });
+        await waitForFile(path.join(uploads(), 'd.txt'), false);
+        jest.restoreAllMocks();
       });
     });
 

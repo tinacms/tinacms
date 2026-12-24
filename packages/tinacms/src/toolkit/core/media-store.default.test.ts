@@ -624,6 +624,30 @@ describe('TinaMediaStore — branch query param', () => {
       expect(result[0].filename).toBe(sanitized);
     });
 
+    it('tries every file of a local upload and names the refused ones', async () => {
+      const { store, fetchWithToken } = buildStore({ isLocalMode: true });
+      store.fetchFunction = fetchWithToken;
+      fetchWithToken.mockImplementation(async (url: string) =>
+        url.endsWith('/b.png')
+          ? makeJsonResponse(409, {
+              message: "File already exists: 'b.png'",
+            })
+          : makeJsonResponse(200, { success: true })
+      );
+
+      const persistPromise = store.persist(
+        ['a.png', 'b.png', 'c.png'].map((name) => ({
+          directory: '',
+          file: new File(['x'], name, { type: 'image/png' }),
+        }))
+      );
+
+      await expect(persistPromise).rejects.toThrow(
+        /^b\.png: File already exists: 'b\.png'$/
+      );
+      expect(fetchWithToken).toHaveBeenCalledTimes(3);
+    });
+
     it('returns [] when not authenticated, without making upload calls', async () => {
       const { store, fetchWithToken } = buildStore({ authenticated: false });
 

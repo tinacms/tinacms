@@ -186,13 +186,28 @@ export const createMediaRouter = (config: PathConfig) => {
           file.resume();
           return;
         }
+        const created = fs.fstatSync(fd, { bigint: true });
         const stream = fs.createWriteStream(saveTo, { fd });
         out = stream;
         discard = () => {
           discard = () => {};
-          const remove = () => fs.rm(saveTo, { force: true }, () => {});
-          if (stream.closed) remove();
-          else stream.once('close', remove);
+          // The name may belong to a later upload by now, so check while the
+          // stream still holds this file's inode.
+          try {
+            const found = fs.statSync(saveTo, {
+              bigint: true,
+              throwIfNoEntry: false,
+            });
+            if (
+              found?.dev === created.dev &&
+              found.ino === created.ino &&
+              found.birthtimeNs === created.birthtimeNs
+            ) {
+              fs.rmSync(saveTo, { force: true });
+            }
+          } catch (error) {
+            console.error(error);
+          }
           stream.destroy();
         };
         // Without this a write failure (a full disk) is an unhandled 'error'
