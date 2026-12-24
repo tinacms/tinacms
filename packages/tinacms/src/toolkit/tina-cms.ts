@@ -111,9 +111,7 @@ export class TinaCMS extends CMS {
         return {
           error: event.error,
           level: 'error',
-          message: `${summary} 
-
- ${event.error.toString()}`,
+          message: `${summary} \n\n ${event.error.toString()}`,
         };
       },
       'media:delete:failure': () => ({
