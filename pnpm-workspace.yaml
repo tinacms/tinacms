@@ -214,7 +214,7 @@ catalog:
     normalize-path: ^3.0.0
     ora: ^8.2.0
     parse-entities: 4.0.1
-    picomatch: ^4.0.2
+    picomatch: ^4.0.4
     picomatch-browser: 2.2.6
     postcss: ^8.5.30
     postcss-import: ^14.1.0
