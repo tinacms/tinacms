@@ -455,6 +455,14 @@ describe('MediaManager.persist and what it was given', () => {
     }
   );
 
+  it('leaves a short name alone when a dotted number was taken meanwhile', async () => {
+    const answer = (name: string) =>
+      name === 'a.b-1.csv' ? 'a.b-2.csv' : withoutExtension(name);
+    expect(
+      await drop([file('a.b.csv'), file('a.jpg')], ['a.b.csv'], false, answer)
+    ).toEqual(['Saved under a new name: "a.b-2.csv".']);
+  });
+
   it('names every number given to one File dropped twice', async () => {
     const photo = file('photo.jpg');
     expect(
