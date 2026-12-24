@@ -171,11 +171,13 @@ const inferOperatorFromFilter = (filterOperator: string) => {
   }
 };
 
+export const INDEX_FIELD_MAX_LENGTH = 100;
+
 const makeKeyForField = <T extends object>(
   definition: IndexDefinition,
   data: T,
   stringEscaper: StringEscaper,
-  maxStringLength: number = 100
+  maxStringLength: number = INDEX_FIELD_MAX_LENGTH
 ): string | null => {
   const valueParts = [];
   for (const field of definition.fields) {

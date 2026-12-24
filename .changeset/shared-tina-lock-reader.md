@@ -25,4 +25,4 @@ String lists retain null entries in documents and skip them when building sort k
 
 Reference lists now return page information and a cursor for each entry. Use `first` and `after` or `last` and `before` to page through the stored order. Cursors represent positions and can change when entries move.
 
-Reference filters now use the submitted target collections. Reference lists count and paginate matching entries in stored order, including repeated references. Filtering may scan the target collections.
+Reference filters now use the submitted target collections. Reference lists count and paginate matching entries in stored order, including repeated references. Template filters match only documents of the requested template. Single scalar filters use a matching field index when the key preserves the comparison. Numeric filters compare stored values to avoid rounding errors and may scan the target collection.

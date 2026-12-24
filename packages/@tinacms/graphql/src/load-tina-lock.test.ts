@@ -1632,24 +1632,36 @@ it('filters by the submitted reference target before counting and paging', async
   const collections = [
     { ...post, fields },
     { name: 'page', path: 'pages', format: 'json', fields: [notes] },
-    { name: 'author', path: 'authors', format: 'json', fields: [title] },
+    {
+      name: 'author',
+      path: 'authors',
+      format: 'json',
+      fields: [title, { name: 'score', type: 'number' }],
+    },
   ];
   const ada = 'authors/ada.json';
   const other = 'authors/other.json';
   const { database } = await indexDocument(
     {
       version: 5,
-      primitives: { array: 1, reference: 1, string: 1, 'rich-text': 1 },
+      primitives: {
+        number: 1,
+        array: 1,
+        reference: 1,
+        string: 1,
+        'rich-text': 1,
+      },
       schema: { collections },
     },
     'posts/main.json',
     JSON.stringify({ related: [other, ada, ada], writer: ada }),
     {
-      [ada]: '{"title":"Ada"}',
+      [ada]: '{"title":"Ada","score":-1}',
       [other]: '{"title":"Other"}',
       'posts/other.json': JSON.stringify({ related: [other], writer: other }),
     }
   );
+  const query = vi.spyOn(database, 'query');
   const result = await resolve({
     database,
     variables: {},
@@ -1661,6 +1673,7 @@ it('filters by the submitted reference target before counting and paging', async
       }
     }
     matching:postConnection(filter:{related:{author:{title:{eq:"Ada"}}}}){edges{node{id}}}
+    negative:postConnection(filter:{writer:{author:{score:{eq:-1}}}}){edges{node{id}}}
     writer:postConnection(filter:{writer:{author:{title:{eq:"Ada"}}}}){edges{node{id}}}
   }`,
   });
@@ -1676,5 +1689,68 @@ it('filters by the submitted reference target before counting and paging', async
     },
     matching: match,
     writer: match,
+    negative: match,
+  });
+  expect(query).toHaveBeenCalledWith(
+    expect.objectContaining({ collection: 'author', sort: 'title' }),
+    expect.any(Function)
+  );
+});
+
+it('matches the referenced template before counting and paging', async () => {
+  const fields = [{ name: 'title', type: 'string' }];
+  const page = {
+    name: 'page',
+    path: 'pages',
+    format: 'json',
+    templates: [
+      { name: 'article', fields },
+      { name: 'gallery', fields },
+    ],
+  };
+  const related = {
+    name: 'related',
+    type: 'array',
+    of: { name: 'target', type: 'reference', collections: ['page'] },
+  };
+  const { database } = await indexDocument(
+    {
+      version: 5,
+      primitives: { array: 1, reference: 1, string: 1 },
+      schema: { collections: [{ ...post, fields: [related] }, page] },
+    },
+    'posts/main.json',
+    JSON.stringify({ related: ['pages/gallery.json', 'pages/article.json'] }),
+    {
+      'pages/gallery.json': JSON.stringify({
+        _template: 'gallery',
+        title: 'Welcome',
+      }),
+      'pages/article.json': JSON.stringify({
+        _template: 'article',
+        title: 'Welcome',
+      }),
+    }
+  );
+  const result = await resolve({
+    database,
+    variables: {},
+    query: `{
+    post(relativePath:"main.json"){
+      related(first:1,filter:{page:{article:{title:{eq:"Welcome"}}}}){
+        totalCount pageInfo{hasNextPage} edges{node{__typename}}
+      }
+      both:related(filter:{page:{article:{title:{eq:"Welcome"}},gallery:{title:{eq:"Other"}}}}){totalCount}
+    }
+  }`,
+  });
+  expect(result.errors).toBeUndefined();
+  expect(result.data?.post).toEqual({
+    related: {
+      totalCount: 1,
+      pageInfo: { hasNextPage: false },
+      edges: [{ node: { __typename: 'PageArticle' } }],
+    },
+    both: { totalCount: 1 },
   });
 });

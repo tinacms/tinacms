@@ -36,6 +36,8 @@ import {
   REFS_REFERENCE_FIELD,
   ensureUTC,
   makeFilterChain,
+  OP,
+  INDEX_FIELD_MAX_LENGTH,
 } from '../database/datalayer';
 import { TinaGraphQLError, TinaParseDocumentError } from './error';
 import { collectConditionsForField, resolveReferences } from './filter-utils';
@@ -1548,17 +1550,75 @@ export class Resolver {
     targets: string[],
     filter: Record<string, Record<string, object>>
   ): Promise<string[]> {
-    const paths: string[] = [];
+    const matches: string[][] = [];
     for (const name of targets) {
       if (!Object.hasOwn(filter, name) || filter[name] == null) continue;
-      const { edges } = await this.resolveCollectionConnection({
-        args: { filter: structuredClone(filter[name]), first: -1 },
-        collection: this.tinaSchema.getCollection(name),
-        hydrator: (path: string) => path,
-      });
-      for (const edge of edges) paths.push(edge.node);
+      const collection = this.tinaSchema.getCollection(name);
+      const criteria = structuredClone(filter[name]);
+      if (collection.templates && Object.keys(criteria).length) {
+        for (const template of collection.templates) {
+          const submitted = criteria[template.name];
+          if (!Object.hasOwn(criteria, template.name) || submitted == null)
+            continue;
+          const conditions = await this.resolveFilterConditions(
+            submitted as Record<string, Record<string, object>>,
+            template.fields,
+            `${name}.${template.name}`
+          );
+          conditions.push({
+            filterPath: '_template',
+            filterExpression: { _type: 'string', eq: template.name },
+          });
+          matches.push(
+            await this.referencePathsForConditions(name, conditions)
+          );
+        }
+      } else {
+        const conditions = await this.resolveFilterConditions(
+          criteria as Record<string, Record<string, object>>,
+          collection.fields ?? [],
+          name
+        );
+        matches.push(await this.referencePathsForConditions(name, conditions));
+      }
     }
-    return paths;
+    return matches.flat();
+  }
+
+  private async referencePathsForConditions(
+    collection: string,
+    conditions: FilterCondition[]
+  ) {
+    const filterChain = makeFilterChain({ conditions });
+    const [predicate] = filterChain;
+    let sort: string | undefined;
+    if (
+      filterChain.length === 1 &&
+      !predicate.list &&
+      // Numeric keys round values and can put padding before a minus sign.
+      predicate.type !== 'number' &&
+      (typeof predicate.rightOperand !== 'string' ||
+        (predicate.rightOperand.length > 0 &&
+          predicate.rightOperand.length < INDEX_FIELD_MAX_LENGTH)) &&
+      !('operator' in predicate && predicate.operator === OP.IN)
+    ) {
+      const indexes = await this.database.getIndexDefinitions();
+      const field = predicate.pathExpression;
+      const index = indexes[collection]?.[field];
+      if (
+        index?.fields?.length === 1 &&
+        index.fields[0].name === field &&
+        !index.fields[0].list &&
+        index.fields[0].type === predicate.type
+      ) {
+        sort = field;
+      }
+    }
+    const { edges } = await this.database.query(
+      { collection, filterChain, sort, first: -1 },
+      (path: string) => path
+    );
+    return edges.map((edge) => edge.node);
   }
 
   private referenceResolver = async (
