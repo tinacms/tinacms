@@ -30,6 +30,10 @@ import { connectionOf } from '../test/connection';
 import { TinaAdmin } from './admin';
 import { awaitsFirstView, markJustCreated } from './created-document';
 
+// The toast's action button captures the pointer, which happy-dom does not implement.
+Element.prototype.setPointerCapture = () => undefined;
+Element.prototype.releasePointerCapture = () => undefined;
+
 const files = new Map<string, DocumentEntry>();
 const create = vi.fn<NonNullable<ContentProvider['create']>>();
 const update = vi.fn<ContentProvider['update']>();
@@ -454,6 +458,28 @@ describe('a dismissed create never wipes a later opening at the same path', () =
         path: 'content/posts/hello.mdx',
         document: { title: 'Hello' },
       });
+    });
+
+    it('keeps a value equal to the default of a copy when a file appears', async () => {
+      const user = userEvent.setup();
+      const path = 'content/posts/copy.mdx';
+      renderAdmin('#/collections/post?max');
+      await duplicateAs(user, await startDuplicate(user), 'copy');
+      const field = await screen.findByRole('textbox', { name: /^Title\b/ });
+      await user.clear(field);
+      await user.type(field, 'Untitled');
+
+      cleanup();
+      act(() => toast.dismiss());
+      useFormStore.setState(useFormStore.getInitialState(), true);
+      files.set(path, { path, document: { title: 'Theirs' } });
+      renderAdmin(`#/collections/post/${encodeURIComponent(path)}`);
+
+      await user.click(await screen.findByRole('button', { name: 'Resume' }));
+      await user.click(screen.getByRole('button', { name: /^Save$/ }));
+      await waitFor(() =>
+        expect(files.get(path)?.document).toEqual({ title: 'Untitled' })
+      );
     });
 
     it('opens no copy and keeps no draft when the dialog is dismissed first', async () => {
@@ -1113,17 +1139,16 @@ describe('a new document whose file appears before it is saved', () => {
 
   const waiting = () => useFormStore.getState().waiting[toFormId(path)] ?? [];
 
-  it('drops a copy with no edits when the file opens', async () => {
-    await createPage('Article');
-    reload({ _template: 'article', headline: 'Theirs' });
+  it('keeps a copy with no edits, and Resume leaves the file as it is', async () => {
+    const user = userEvent.setup();
+    await createPage('event');
+    reload({ _template: 'event', venue: 'Theirs' });
 
+    await user.click(await screen.findByRole('button', { name: 'Resume' }));
     expect(
-      await screen.findByRole('textbox', { name: /^Headline\b/ })
+      await screen.findByRole('textbox', { name: /^Venue\b/ })
     ).toHaveValue('Theirs');
-    expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull();
-    expect(screen.queryByText(/Unsaved edits kept/)).toBeNull();
-    expect(waiting()).toEqual([]);
-    expect(readDraft(toFormId(path))).toBeUndefined();
+    await waitFor(() => expect(waiting()).toEqual([]));
   });
 
   it('keeps a copy with a typed value and offers it', async () => {
@@ -1134,7 +1159,7 @@ describe('a new document whose file appears before it is saved', () => {
     expect(waiting()).toHaveLength(1);
   });
 
-  it('names neither _template nor an untouched field on another template', async () => {
+  it('names neither _template nor a blank field on another template', async () => {
     await createPage('event', [/^Venue\b/, 'Town hall']);
     reload({ _template: 'article', headline: 'Theirs' });
 

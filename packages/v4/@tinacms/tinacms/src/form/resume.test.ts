@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { FieldAddress } from '../core/field/address';
+import { toFieldAddress } from '../core/field/address';
 import type { CollectionSchema } from '../core/schema/types';
-import type { FormValues } from './form-store';
+import { toDocument, toFormValues } from './form-store';
 import {
   editsOf,
   resumeWaiting,
@@ -44,9 +44,7 @@ const fits: CopyFit = (copy, name) =>
 const equal = (_: unknown, a: unknown, b: unknown) =>
   JSON.stringify(a) === JSON.stringify(b);
 
-const values = (entries: object) => entries as FormValues;
-
-const baseline = values({
+const baseline = toFormValues({
   _template: 'guide',
   title: 'About',
   summary: 'Short',
@@ -57,21 +55,21 @@ const copyOf = (
   changes: object,
   extra: Partial<WaitingCopy> = {}
 ): WaitingCopy => ({
-  values: values({ ...baseline, ...changes }),
+  values: toFormValues({ ...baseline, ...changes }),
   baseline,
   ...extra,
 });
 
-const document = values({ _template: 'reference', title: 'About' });
+const document = toFormValues({ _template: 'reference', title: 'About' });
 
 const resume = (copies: WaitingCopy[], current = document) =>
-  resumeWaiting({ document, current, copies, equal, rules: { fits } });
-
-const read = (of: FormValues) => of as Record<string, unknown>;
+  resumeWaiting({ document, current, copies, equal, fits });
 
 describe('resume into another template', () => {
   it('applies a field that only differs in label and validators', () => {
-    expect(read(resume([copyOf({ title: 'Mine' })]).values).title).toBe('Mine');
+    expect(toDocument(resume([copyOf({ title: 'Mine' })]).values).title).toBe(
+      'Mine'
+    );
   });
 
   it('keeps a missing or differently shaped field on its own baseline, with no cause', () => {
@@ -92,25 +90,23 @@ describe('resume into another template', () => {
 
   it('applies the edit once the template is back', () => {
     const [kept] = resume([copyOf({ summary: 'Long' })]).copies;
-    const back = values({ ...baseline });
+    const back = toFormValues({ ...baseline });
     const result = resumeWaiting({
       document: back,
       current: back,
       copies: kept ? [kept] : [],
       equal,
-      rules: {
-        fits: (copy, name) =>
-          editFits(collection, originTemplateOf(copy), 'guide', name),
-      },
+      fits: (copy, name) =>
+        editFits(collection, originTemplateOf(copy), 'guide', name),
     });
-    expect(read(result.values).summary).toBe('Long');
+    expect(toDocument(result.values).summary).toBe('Long');
     expect(result.copies).toEqual([]);
   });
 
   it('acts on the older copy when the newest has nothing that applies', () => {
     const newest = copyOf({ summary: 'Long' }, { cause: 'conflict' });
     const result = resume([copyOf({ title: 'Older' }), newest]);
-    expect(read(result.values).title).toBe('Older');
+    expect(toDocument(result.values).title).toBe('Older');
     expect(result.copies).toStrictEqual([newest]);
   });
 
@@ -119,10 +115,10 @@ describe('resume into another template', () => {
     const unfit = copyOf({ summary: 'Long' });
     const result = resume(
       [leftover, unfit],
-      values({ ...document, title: 'Typed' })
+      toFormValues({ ...document, title: 'Typed' })
     );
     expect(result.swapped).toBe(true);
-    expect(read(result.values).title).toBe('Lost');
+    expect(toDocument(result.values).title).toBe('Lost');
     expect(result.copies).toMatchObject([
       unfit,
       { values: { title: 'Typed' }, leftover: true },
@@ -135,56 +131,46 @@ describe('resume into another template', () => {
         { ...collection, templates: undefined, fields: [] },
         'a',
         'b',
-        'x' as FieldAddress
+        toFieldAddress('x')
       )
     ).toBe(true);
   });
 });
 
 describe("a new document's copy", () => {
-  const started = values({ title: '', summary: 'Default', tags: [] });
-  const rules = { fits: () => true, startOf: () => started };
+  const everything: CopyFit = () => true;
   const created = (of: object): WaitingCopy => ({
-    values: values({ _template: 'guide', ...of }),
-    baseline: values({}),
+    values: toFormValues({ _template: 'guide', ...of }),
+    baseline: toFormValues({}),
     new: true,
   });
-  const edits = (copy: WaitingCopy) => editsOf(copy, equal, rules).fitting;
+  const edits = (copy: WaitingCopy) => editsOf(copy, equal, everything).fitting;
 
-  it('counts neither _template nor a field still as it started', () => {
-    expect(edits(created({ title: '', summary: 'Default', tags: [] }))).toEqual(
-      []
-    );
+  it('counts neither _template nor a blank field', () => {
+    const blanks = {
+      title: '',
+      summary: null,
+      tags: [],
+      meta: { note: '' },
+      other: undefined,
+    };
+    expect(edits(created(blanks))).toEqual([]);
   });
 
-  it('counts a typed value and a default that was cleared or changed', () => {
-    expect(edits(created({ title: 'Typed', summary: '' }))).toEqual([
-      'title',
-      'summary',
-    ]);
+  it('counts a typed value, a default and a copied value', () => {
+    expect(
+      edits(created({ title: 'Typed', summary: 'Default', tags: ['copied'] }))
+    ).toEqual(['title', 'summary', 'tags']);
   });
 
-  it("counts a duplicate's copied values, but not its blank ones", () => {
-    expect(edits(created({ title: '', tags: ['copied'] }))).toEqual(['tags']);
-  });
-
-  it('counts no field the copy does not hold', () => {
-    expect(edits(created({}))).toEqual([]);
-  });
-
-  it('counts only non-blank values when the start cannot be known', () => {
-    const copy = created({ title: '', summary: 'x' });
-    expect(editsOf(copy, equal, { fits: () => true }).fitting).toEqual([
-      'summary',
-    ]);
+  it('counts no empty rich text, so it cannot overwrite a body', () => {
+    const body = { type: 'root', children: [] };
+    expect(edits(created({ title: 'Typed', body }))).toEqual(['title']);
   });
 
   it('keeps its template on the part that stays waiting', () => {
     const copy = created({ title: 'Typed', summary: 'Mine' });
-    const kept = unfitPartOf(copy, equal, {
-      ...rules,
-      fits: (_copy, name) => name !== 'summary',
-    });
+    const kept = unfitPartOf(copy, equal, (_copy, name) => name !== 'summary');
     expect(kept?.values).toEqual({ _template: 'guide', summary: 'Mine' });
   });
 

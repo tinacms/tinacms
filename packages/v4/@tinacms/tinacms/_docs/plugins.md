@@ -558,25 +558,27 @@ show, because the dialog also finds screens. Refer to
 A provider can refuse a save of a document that changed since the editor
 opened it (ADR-018 §4).
 
-- `get`, `update` and `create` return `version` on the entry. It is an opaque
+- `get`, `update` and `create` return `version` on the document. It is an opaque
   string that changes when the document changes. `list` does not return it.
-  A `version` is a non-empty string or is left out, never `""`. Any other value
-  in the answer to a save through the server is logged and left out, and the
-  save stands. Any other value from `get` goes back as `baseRef`, and the server
+  A `version` is a non-empty string or is left out, never `""`. In the answer
+  to a save through the server, the server logs any other value and leaves it
+  out. The save stands. Any other value from `get` goes back as `baseRef`, and the server
   refuses the save before the write.
 - `update(collection, path, value, baseRef)` compares `baseRef` with the
   current version in the same step as the write. Another version is
   `ContentError('conflict')`. A missing document is
   `ContentError('not-found')`. Neither writes.
 - With no `baseRef`, `update` saves as before.
-- A version must be equal across branches for the same content, or the
-  provider must accept a `baseRef` on a branch that it has just created.
+- The same content must have the same version on every branch. If it does
+  not, accept the `baseRef` on a branch that you have just created.
 - `saveToNewBranch` can carry `baseRef`. The provider compares it with the
   document on the `from` branch before it creates the branch. Another version
   is `ContentError('conflict')`, and no branch is created.
 - A provider with no `version` needs no change.
 - A custom `FormProvider` passes the `version` of its `document`. Its `onSave`
   gets `baseRef` as the second argument. An `onSave` that uses `baseRef`
-  returns the saved entry. An `onSave` that returns nothing, or an entry with
-  no `version`, ends the check for that form, until a form with no unsaved
-  edits receives a new `version`.
+  returns the saved document. An `onSave` can also return nothing, or a
+  document with no `version`. That ends the check for the form. It starts again
+  when a form with no unsaved edits receives a new `version`.
+- A server hook that rewrites the document's own file gets the next save
+  refused. A `beforeSave` hook that does so gets every save refused.

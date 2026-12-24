@@ -1,10 +1,14 @@
-import type { FieldAddress } from '../core/field/address';
+import { type FieldAddress, toFieldAddress } from '../core/field/address';
 import { ABSENT_OBJECT_KEY } from '../core/form/absent';
 import type { FieldEquality } from '../core/form/compare';
 import { TEMPLATE_KEY } from '../core/schema/children';
+import {
+  isRichTextEmpty,
+  isRichTextValue,
+} from '../plugins/fields/rich-text/rich-text-field.schema';
 import { isRecord } from '../utils/is-record';
 import type { FormValues } from './form-store';
-import type { CopyRules } from './template-fit';
+import type { CopyFit } from './template-fit';
 
 /** A waiting copy as the form sees it: values and the file values it was typed on. */
 export interface WaitingCopy {
@@ -52,6 +56,7 @@ const leftoverOf = (
 const isBlank = (value: unknown): boolean => {
   if (value === undefined || value === null || value === '') return true;
   if (Array.isArray(value)) return value.length === 0;
+  if (isRichTextValue(value)) return isRichTextEmpty(value);
   if (!isRecord(value)) return false;
   return Object.entries(value).every(
     ([key, nested]) => key === ABSENT_OBJECT_KEY || isBlank(nested)
@@ -59,34 +64,24 @@ const isBlank = (value: unknown): boolean => {
 };
 
 // A new document's copy has an empty baseline, so its edits are the fields that
-// no longer hold what the document started with. `_template` is never one.
-const typedInNew = (
-  copy: WaitingCopy,
-  equal: FieldEquality,
-  { startOf }: CopyRules
-): FieldAddress[] => {
-  const started = startOf?.(copy);
-  return addressesOf(copy.values).filter((address) => {
-    if (address === TEMPLATE_KEY) return false;
-    const value = copy.values[address];
-    const start = started?.[address];
-    if (isBlank(value) && isBlank(start)) return false;
-    return start === undefined || !equal(address, value, start);
-  });
-};
+// are not blank. `_template` is never one.
+const typedInNew = (copy: WaitingCopy): FieldAddress[] =>
+  addressesOf(copy.values).filter(
+    (address) => address !== TEMPLATE_KEY && !isBlank(copy.values[address])
+  );
 
 /** The fields a copy changed, split by whether the document's template can hold them. */
 export const editsOf = (
   copy: WaitingCopy,
   equal: FieldEquality,
-  rules: CopyRules
+  fits: CopyFit
 ) => {
   const all = copy.new
-    ? typedInNew(copy, equal, rules)
+    ? typedInNew(copy)
     : changed(equal, copy.values, copy.baseline);
   return {
-    fitting: all.filter((address) => rules.fits(copy, address)),
-    unfit: all.filter((address) => !rules.fits(copy, address)),
+    fitting: all.filter((address) => fits(copy, address)),
+    unfit: all.filter((address) => !fits(copy, address)),
   };
 };
 
@@ -94,28 +89,28 @@ export const editsOf = (
 export const holdsOnlyUnfit = (
   copy: WaitingCopy,
   equal: FieldEquality,
-  rules: CopyRules
+  fits: CopyFit
 ) => {
-  const { fitting, unfit } = editsOf(copy, equal, rules);
+  const { fitting, unfit } = editsOf(copy, equal, fits);
   return fitting.length === 0 && unfit.length > 0;
 };
 
 /**
- * The part of a copy that stays waiting when the rest is taken: the edits the
- * template cannot hold, on their own baseline. It drops `cause`, because the
- * conflict is then answered.
+ * The part of a copy that Resume leaves waiting. It holds the edits the template
+ * cannot take, on their own baseline. It drops `cause`, because Resume answers
+ * the conflict.
  */
 export const unfitPartOf = (
   copy: WaitingCopy,
   equal: FieldEquality,
-  rules: CopyRules
+  fits: CopyFit
 ): WaitingCopy | undefined => {
-  const { unfit } = editsOf(copy, equal, rules);
+  const { unfit } = editsOf(copy, equal, fits);
   if (unfit.length === 0) return undefined;
   const { cause: _answered, ...kept } = copy;
   const values = { ...copy.baseline };
   // A new document's copy names its template in its values only.
-  const template = TEMPLATE_KEY as FieldAddress;
+  const template = toFieldAddress(TEMPLATE_KEY);
   if (copy.new && template in copy.values) {
     values[template] = copy.values[template];
   }
@@ -130,7 +125,7 @@ export const unfitPartOf = (
  * When the newest copy is a leftover, Resume swaps that one copy with what the
  * form holds and leaves the older copies where they are.
  *
- * Only edits the document's template can hold take part (`rules`). The others
+ * Only edits the document's template can hold take part (`fits`). The others
  * stay in waiting copies, ahead of the leftovers.
  */
 export function resumeWaiting({
@@ -138,31 +133,31 @@ export function resumeWaiting({
   current,
   copies,
   equal,
-  rules,
+  fits,
 }: {
   document: FormValues;
   current: FormValues;
   copies: readonly WaitingCopy[];
   equal: FieldEquality;
-  rules: CopyRules;
+  fits: CopyFit;
 }): ResumeResult {
-  const newest = copies.findLast((copy) => !holdsOnlyUnfit(copy, equal, rules));
+  const newest = copies.findLast((copy) => !holdsOnlyUnfit(copy, equal, fits));
   const unfitParts = (of: readonly WaitingCopy[]) =>
     of.flatMap((copy) => {
-      if (holdsOnlyUnfit(copy, equal, rules)) return [copy];
-      return unfitPartOf(copy, equal, rules) ?? [];
+      if (holdsOnlyUnfit(copy, equal, fits)) return [copy];
+      return unfitPartOf(copy, equal, fits) ?? [];
     });
   if (newest?.leftover) {
     const values = { ...current };
     const displaced: Record<string, unknown> = {};
-    for (const address of editsOf(newest, equal, rules).fitting) {
+    for (const address of editsOf(newest, equal, fits).fitting) {
       if (equal(address, current[address], newest.values[address])) continue;
       values[address] = newest.values[address];
       if (!equal(address, current[address], document[address])) {
         displaced[address] = current[address];
       }
     }
-    const unfit = unfitPartOf(newest, equal, rules);
+    const unfit = unfitPartOf(newest, equal, fits);
     return {
       values,
       copies: [
@@ -174,7 +169,7 @@ export function resumeWaiting({
   }
   const values = { ...document };
   for (const copy of copies) {
-    for (const address of editsOf(copy, equal, rules).fitting) {
+    for (const address of editsOf(copy, equal, fits).fitting) {
       values[address] = copy.values[address];
     }
   }
@@ -183,7 +178,7 @@ export function resumeWaiting({
   }
   const leftovers = copies.flatMap((copy) => {
     const lost: Record<string, unknown> = {};
-    for (const address of editsOf(copy, equal, rules).fitting) {
+    for (const address of editsOf(copy, equal, fits).fitting) {
       if (!equal(address, copy.values[address], values[address])) {
         lost[address] = copy.values[address];
       }

@@ -92,7 +92,7 @@ export interface StaleDraftActions {
   /** Labels of the fields held in the newest leftover copy. */
   leftoverFields: string[];
   unfit: UnfitEdits | null;
-  /** A copy still waits because a save was refused. */
+  /** A copy still waits because the server refused a save. */
   refused: boolean;
   /** The copies the prompt acts on. Discard takes the ones it was shown. */
   copies: readonly StoredDraft[];

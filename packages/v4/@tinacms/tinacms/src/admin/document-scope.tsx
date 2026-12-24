@@ -103,8 +103,8 @@ export function DocumentScope({
     collection && path ? toFormId(path) : undefined
   );
   const hasNoFile = !isLoading && loaded === null && holdsNewDocument;
-  // A form that is still new creates, so a file that appeared at its path since
-  // is `name-taken` and not overwritten.
+  // A form that is still new creates. If a file appeared at its path, the save
+  // answers `name-taken` and does not overwrite that file.
   const formIsNew = useFormStore((state) => {
     if (!path) return false;
     const form = state.forms[toFormId(path)];
@@ -241,13 +241,6 @@ export function DocumentScope({
     };
   }, []);
   const loadFailed = loadError != null;
-  // A document that cannot be shown drops the Resume asked of it.
-  useEffect(() => {
-    if (!path || isLoading || formShows) return;
-    if (readFormStore().resumeRequest === toFormId(path)) {
-      readFormStore().requestResume(undefined);
-    }
-  }, [path, isLoading, formShows]);
   useEffect(() => {
     if (!(collection && path) || isLoading) return;
     const formId = toFormId(path);

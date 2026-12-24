@@ -87,9 +87,9 @@ TinaCloud project settings.
 - Send the `version` that you read as the `baseRef` of `update_document`.
   If the document changed since, the tool answers `conflict` and writes
   nothing. Read the document again. Without a `baseRef`, the save overwrites.
-- The admin sends the version of its form. An admin save from a form that
-  still holds the document from before an MCP save is refused. The editor can
-  Resume the changes.
+- The admin sends the version of its form. The server refuses an admin save
+  from a form that still holds the document from before an MCP save. The editor
+  can Resume the changes.
 - A content provider with no versions returns no `version`. Its saves
   overwrite.
 - The `path` of `create_document` has the form

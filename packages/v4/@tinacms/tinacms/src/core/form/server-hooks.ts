@@ -101,8 +101,8 @@ const documentEntrySchema = z.object({
   updatedAt: z.string().optional(),
   lastAuthor: z.object({ name: z.string() }).optional(),
   document: z.record(z.string(), z.unknown()),
-  // Read after the write, so a bad version is dropped: it cannot fail a save that
-  // is already in the file.
+  // This reads the answer after the write. So it drops a bad version, which must
+  // not fail a save that the file already holds.
   version: z
     .string()
     .min(1)

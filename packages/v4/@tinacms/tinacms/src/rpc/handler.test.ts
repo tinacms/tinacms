@@ -875,7 +875,6 @@ describe('createRpcHandler content saves with server hooks', () => {
 
     expect((await save({ title: 'Hi' })).status).not.toBe(200);
     expect(audited).not.toHaveBeenCalled();
-    // An entry with no version still saves.
     expect((await save({ title: 'Hi' })).status).toBe(200);
     expect(audited).toHaveBeenCalledTimes(1);
     consoleError.mockRestore();

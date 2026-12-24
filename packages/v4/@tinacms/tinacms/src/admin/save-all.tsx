@@ -19,13 +19,9 @@ import {
   useState,
 } from 'react';
 import { ContentError } from '../core/content/contract';
-import { toFieldAddress } from '../core/field/address';
-import { fieldEqualityFor } from '../core/form/compare';
 import { resolveFormHooks } from '../core/form/hooks';
-import { documentShapeOf, TEMPLATE_KEY } from '../core/schema/children';
 import type { CollectionSchema } from '../core/schema/types';
 import { useBranchView } from '../editor/branch';
-import { copyRulesFor } from '../editor/copy-rules';
 import { TinaRuntimeContext } from '../editor/context';
 import { useSaveDocument } from '../editor/content-queries';
 import { readFormBindings } from '../editor/form-bindings';
@@ -38,7 +34,6 @@ import {
   isServerFieldRefusal,
   saveDocument,
 } from '../editor/save-pipeline';
-import { editsOf } from '../form/resume';
 import {
   type FormId,
   type SaveAllResult,
@@ -49,7 +44,6 @@ import {
   isStaleTicket,
   summarizeSaves,
   takeScopeTicket,
-  toWaitingCopy,
   unresolvedConflictIds,
   useAnyFormDirty,
   useAnySaveRunning,
@@ -59,15 +53,12 @@ import {
 } from '../form/form-store';
 import { formatAdminRoute } from './routing';
 import { firstInvalidField } from './first-invalid-field';
-import { useAdminRoute } from './use-admin-route';
 import { revealForm } from './one-view';
 import { saveFailureWords } from './save-failure';
 import { dismissSaveFailedToast, leaveToaster } from './document-form';
 import { statusWords } from './status-words';
 
 const FOCUS_CLICK_MS = 400;
-
-const TEMPLATE_ADDRESS = toFieldAddress(TEMPLATE_KEY);
 
 const RUN_STOPPED = 'the run stopped';
 
@@ -252,7 +243,6 @@ function useSaveAllRun(viewResults: () => void): () => Promise<string> {
               status: 'not-saved',
               words: saveFailureWords(cause).title,
               conflict: true,
-              template: context().forms[formId]?.values[TEMPLATE_ADDRESS],
             });
             continue;
           }
@@ -293,44 +283,6 @@ const STATUS_WORDS = {
   'not-saved': 'Not saved',
 } as const;
 
-/** How the row of an unresolved conflict can be answered. */
-function useConflictAnswer(
-  formId: FormId,
-  result: SaveAllResult
-): 'resume' | 'reload' | 'open' | undefined {
-  const runtime = use(TinaRuntimeContext);
-  return useFormStore((state) => {
-    if (result.status !== 'not-saved') return undefined;
-    if (!unresolvedConflictIds(state).includes(formId)) return undefined;
-    const collection = runtime?.schema.collections.find(
-      ({ name }) => name === state.collections[formId]
-    );
-    const shape = collection && documentShapeOf(collection, result.template);
-    if (runtime && collection && shape) {
-      const equal = fieldEqualityFor(shape.fields, {
-        documentPath: formId,
-        registry: runtime.registry,
-      });
-      const rules = copyRulesFor(
-        collection,
-        result.template,
-        formId,
-        runtime.registry
-      );
-      const fits = state.waiting[formId]?.some(
-        (copy) => editsOf(toWaitingCopy(copy), equal, rules).fitting.length > 0
-      );
-      if (fits) return 'resume';
-    }
-    return state.promptDown[formId] ? 'reload' : 'open';
-  });
-}
-
-const UNFIT_ROW_WORDS = {
-  reload: 'Your edits are kept. Reload to copy or discard them.',
-  open: 'Your edits are kept. Open the document to copy or discard them.',
-} as const;
-
 function SaveResultRow({
   formId,
   result,
@@ -341,21 +293,19 @@ function SaveResultRow({
   close: () => void;
 }) {
   const collection = useFormStore((state) => state.collections[formId]);
-  const saving = useFormStore(
+  // The editor left this document's prompt unanswered, so only a reload brings it.
+  const promptGone = useFormStore(
     (state) =>
-      state.savePending[formId] === true ||
-      state.saves[formId]?.phase === 'saving'
+      state.promptDown[formId] === true &&
+      unresolvedConflictIds(state).includes(formId)
   );
-  const answer = useConflictAnswer(formId, result);
-  const { navigate } = useAdminRoute();
-  const words =
-    answer === 'reload' || answer === 'open'
-      ? UNFIT_ROW_WORDS[answer]
-      : result.status === 'failed' || result.status === 'not-saved'
-        ? result.words
-        : result.status === 'saved-with-warning'
-          ? 'Saved, but an afterSave hook failed'
-          : undefined;
+  const words = promptGone
+    ? 'Your edits are kept. Reload, then open the document to get them back.'
+    : result.status === 'failed' || result.status === 'not-saved'
+      ? result.words
+      : result.status === 'saved-with-warning'
+        ? 'Saved, but an afterSave hook failed'
+        : undefined;
   return (
     <li className='flex flex-col gap-0.5'>
       <span className='min-w-0 truncate font-medium' title={formId}>
@@ -382,22 +332,6 @@ function SaveResultRow({
           >
             Open
           </a>
-          {answer === 'resume' ? (
-            <Button
-              variant='outline'
-              size='sm'
-              disabled={saving}
-              aria-label={`Resume ${documentName(formId)}`}
-              onClick={() => {
-                close();
-                revealForm();
-                useFormStore.getState().requestResume(formId);
-                navigate({ view: 'document', collection, path: formId });
-              }}
-            >
-              Resume
-            </Button>
-          ) : null}
         </span>
       ) : null}
     </li>
@@ -458,17 +392,10 @@ function SaveResults({
   );
 }
 
-// Focus goes to Save all, or to the main region when Save all is off.
 const focusAfterResults = (saveAll: HTMLElement | null) => {
   const active = document.activeElement;
   if (active && active !== document.body && active.isConnected) return;
-  if (saveAll && !saveAll.matches(':disabled, [aria-disabled="true"]')) {
-    saveAll.focus();
-    return;
-  }
-  const main = document.querySelector<HTMLElement>('[data-main-region]');
-  main?.setAttribute('tabindex', '-1');
-  main?.focus();
+  saveAll?.focus();
 };
 
 /** Why Save All is off, when the editor can act on it. Disabled with no words means a save runs or nothing is dirty. */

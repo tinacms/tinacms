@@ -118,7 +118,7 @@ export const useCollectionsDocumentPaths = (
 
 /**
  * The `queryFn` of a document key. A save can write the cache while a read
- * runs. The read then returns the saved entry.
+ * runs. The read then returns the saved document.
  */
 export const readDocument =
   (

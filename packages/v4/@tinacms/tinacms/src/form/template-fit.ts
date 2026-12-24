@@ -57,16 +57,3 @@ export type CopyFit = (
   copy: { values: FormValues; baseline: FormValues },
   name: FieldAddress
 ) => boolean;
-
-/** What decides which of a waiting copy's changes are edits, and where they can go. */
-export interface CopyRules {
-  readonly fits: CopyFit;
-  /**
-   * What a new document started with on the template the copy was typed on.
-   * Undefined when the template is gone.
-   */
-  readonly startOf?: (copy: {
-    values: FormValues;
-    baseline: FormValues;
-  }) => FormValues | undefined;
-}

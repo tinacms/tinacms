@@ -37,10 +37,6 @@ export function useKeptEditsNotice(
       route.view === 'document' &&
       route.collection === left.collection &&
       route.path === left.path;
-    // A Resume asked of the document left behind does not wait for a return.
-    if (!sameDocument && readFormStore().resumeRequest === left.path) {
-      readFormStore().requestResume(undefined);
-    }
     const notify = (target: DocumentRoute) => {
       readFormStore().lowerPrompt(toFormId(target.path));
       const scope = readFormStore().forms[toFormId(target.path)];

@@ -1096,28 +1096,6 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
       showResumed(scope.formId, narrow);
     }
   });
-  // Save results asked for this Resume, also while the prompt is down.
-  const requested = useFormStore(
-    (state) => state.resumeRequest === scope.formId
-  );
-  const resumeRequested = useEffectEvent(() => {
-    const store = readFormStore();
-    if (store.resumeRequest !== scope.formId) return;
-    if (stale && stale.cause !== 'template') {
-      store.raisePrompt(scope.formId);
-      // A request still set would offer every copy to the check after Resume.
-      store.requestResume(undefined);
-      resume();
-      return;
-    }
-    store.requestResume(undefined);
-  });
-  useEffect(() => {
-    if (!requested) return;
-    // After the effects that open the form on the document have run.
-    const timer = setTimeout(resumeRequested);
-    return () => clearTimeout(timer);
-  }, [requested]);
   // The picker closes with the discard. The toast's Discard button goes away with the copies,
   // so focus returns to the picker's opener, else to the form's scroll region.
   const confirmDiscard = () => {
@@ -1162,7 +1140,6 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
       forgetPrompt(toastId);
       return;
     }
-    if (requested) return;
     const discard = {
       label: 'Discard',
       destructive: true,
@@ -1205,7 +1182,6 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
     refused,
     toastId,
     narrow,
-    requested,
   ]);
   // A change of wording replaces the toast in place; only an empty list or a
   // different document takes it away.
@@ -1394,8 +1370,8 @@ function FormScroller({
   const remembered = useRef(0);
   const branchCard = useBranchSaveStore((state) => state.record !== null);
   const cardTop = useCardTop();
-  // The template prompt covers the last field on a narrow screen.
-  const unfit = useStaleDraft()?.cause === 'template';
+  // A waiting-draft prompt covers the last field on a narrow screen.
+  const prompted = useStaleDraft() !== null;
   const narrow = useTier() !== 'desktop';
   useEffect(() => {
     const element = scroller.current;
@@ -1424,7 +1400,7 @@ function FormScroller({
       hidden={hidden}
       className={cn(
         'min-h-0 flex-1 overflow-y-auto outline-none',
-        unfit && narrow && 'pb-72',
+        prompted && narrow && 'pb-72',
         hidden && 'hidden'
       )}
       style={

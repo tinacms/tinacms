@@ -3,7 +3,7 @@ import { toast } from '@tinacms/ui/components/toast';
 import { configure } from '@testing-library/dom';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { asResolvedConfig } from '../config';
 import { ContentError, type DocumentEntry } from '../core/content/contract';
 import { definePlugin } from '../core/plugin';
@@ -662,7 +662,6 @@ describe('waiting edits the new template cannot hold', () => {
     expect(
       screen.getByText('Some edits don’t fit this template')
     ).toBeVisible();
-    // The prompt that follows Resume shows alone.
     expect(screen.queryByRole('button', { name: 'Save again' })).toBeNull();
     await user.click(saveButton());
     await waitFor(() => expect(phaseOf(GUIDE)).toBe('saved'));
@@ -1019,98 +1018,36 @@ describe('a Save results row of a refused document', () => {
     );
     return screen.findByRole('dialog', { name: 'Save results' });
   };
-  const refusedAway = async () => {
-    const opened = await open();
-    await type(opened.user, 'Title', ' mine');
+
+  it('has no Resume, and says that a reload brings the prompt back', async () => {
+    const { user, unmount } = await open();
+    await type(user, 'Title', ' mine');
     await goTo(OTHER);
     await input('Title');
     write(PAGE, { title: 'About', tag: 'theirs' });
-    await opened.user.click(saveAll());
-    await screen.findByText('Save All: 1 document not saved');
-    return opened;
-  };
-  const resumeRow = { name: 'Resume about.mdx' };
-
-  it('resumes it after leaving and reopening it, with no prompt before', async () => {
-    const { user } = await refusedAway();
-    await goTo(PAGE);
-    await screen.findByRole('button', { name: 'Resume' });
-    await goTo(OTHER);
-    await goTo(PAGE);
-    await input('Title');
-    await waitFor(() =>
-      expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull()
-    );
-
-    await user.click(
-      within(await results(user)).getByRole('button', resumeRow)
-    );
-    await waitFor(async () =>
-      expect(await input('Title')).toHaveValue('About mine')
-    );
-    await save(user);
-    expect(files[PAGE]?.document).toEqual({
-      title: 'About mine',
-      tag: 'theirs',
-    });
-  });
-
-  it('resumes a document not opened since, from another route', async () => {
-    const { user } = await refusedAway();
-    await user.click(
-      within(await results(user)).getByRole('button', resumeRow)
-    );
-    await waitFor(async () =>
-      expect(await input('Title')).toHaveValue('About mine')
-    );
-    expect(
-      await screen.findByText(
-        'Your changes are back on top of the saved version.'
-      )
-    ).toBeVisible();
-  });
-
-  it('runs no Resume later when the document could not be shown', async () => {
-    const { user, client, refetch } = await refusedAway();
-    client.removeQueries({ queryKey: contentKeys.all() });
-    failGet = true;
-    await user.click(
-      within(await results(user)).getByRole('button', resumeRow)
-    );
-    await waitFor(() =>
-      expect(useFormStore.getState().resumeRequest).toBeUndefined()
-    );
-    failGet = false;
-    await refetch();
-    await waitFor(async () =>
-      expect(await input('Title')).toHaveValue('About')
-    );
-    expect(useFormStore.getState().waiting[toFormId(PAGE)]).toHaveLength(1);
-  });
-
-  it('has no Resume when no edit fits, and says where to answer', async () => {
-    const { user } = await open(GUIDE);
-    await type(user, 'Summary', ' mine');
-    await goTo(OTHER);
-    await input('Title');
-    asReference();
     await user.click(saveAll());
     await screen.findByText('Save All: 1 document not saved');
 
     const dialog = await results(user);
     expect(dialog).toHaveTextContent(
-      'Your edits are kept. Open the document to copy or discard them.'
+      "Not saved: Couldn't save. Someone else saved this document first."
     );
     expect(
       within(dialog).queryByRole('button', { name: /^Resume/ })
     ).toBeNull();
     await user.keyboard('{Escape}');
-    await goTo(GUIDE);
-    await screen.findByText(TEMPLATE_TEXT);
+    await goTo(PAGE);
+    await resume();
     await goTo(OTHER);
     expect(await results(user)).toHaveTextContent(
-      'Your edits are kept. Reload to copy or discard them.'
+      'Not saved: Your edits are kept. Reload, then open the document to get them back.'
     );
+
+    unmount();
+    act(() => toast.dismiss());
+    useFormStore.setState(useFormStore.getInitialState(), true);
+    await open();
+    expect(await resume()).toBeVisible();
   });
 
   it('moves focus off the list when its last row goes, and stays closed', async () => {
@@ -1127,6 +1064,147 @@ describe('a Save results row of a refused document', () => {
     await user.click(saveAll());
     await screen.findByRole('button', { name: 'Save results' });
     expect(screen.queryByRole('dialog', { name: 'Save results' })).toBeNull();
+  });
+});
+
+describe('a form left and opened again', () => {
+  const leaveAndReturn = async (want: string) => {
+    await goTo(OTHER);
+    await waitFor(async () =>
+      expect(await input('Title')).toHaveValue('Other')
+    );
+    await goTo(PAGE);
+    await waitFor(async () => expect(await input('Title')).toHaveValue(want));
+  };
+  const discardUnsaved = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByRole('button', { name: 'Document actions' }));
+    await user.click(
+      await screen.findByRole('menuitem', { name: 'Discard unsaved edits' })
+    );
+    await user.click(await screen.findByRole('button', { name: 'Discard' }));
+  };
+  const holdNextWrite = () => {
+    let release = () => {};
+    holdWrite = new Promise((resolve) => {
+      release = resolve;
+    });
+    return async () => {
+      await act(async () => release());
+      holdWrite = undefined;
+      await waitFor(() => expect(phaseOf()).not.toBe('saving'));
+    };
+  };
+
+  it('keeps their change through a refusal, Resume and two saves', async () => {
+    const { user } = await open();
+    await type(user, 'Title', ' mine');
+    await leaveAndReturn('About mine');
+    write(PAGE, { title: 'About', tag: 'theirs' });
+    await save(user);
+    await expectRefused();
+    await user.click(await resume());
+    await save(user);
+    expect(await input('Tag')).toHaveValue('theirs');
+    await type(user, 'Title', '!');
+    await save(user);
+    expect(await input('Tag')).toHaveValue('theirs');
+    expect(files[PAGE]?.document).toEqual({
+      title: 'About mine!',
+      tag: 'theirs',
+    });
+  });
+
+  it('keeps their change through a save, a refetch and two saves', async () => {
+    const { user, refetch } = await open();
+    await type(user, 'Title', ' mine');
+    await leaveAndReturn('About mine');
+    await save(user);
+    write(PAGE, { title: 'About mine', tag: 'theirs' });
+    await refetch();
+    await waitFor(async () => expect(await input('Tag')).toHaveValue('theirs'));
+    await type(user, 'Title', '1');
+    await save(user);
+    expect(await input('Tag')).toHaveValue('theirs');
+    await type(user, 'Title', '2');
+    await save(user);
+    expect(files[PAGE]?.document).toEqual({
+      title: 'About mine12',
+      tag: 'theirs',
+    });
+  });
+
+  it('shows the current document at once after Discard, with no prompt', async () => {
+    const { user, refetch } = await open();
+    await type(user, 'Title', ' mine');
+    write(PAGE, { title: 'About', tag: 'theirs' });
+    await refetch();
+    await leaveAndReturn('About mine');
+    await discardUnsaved(user);
+    await waitFor(async () => expect(await input('Tag')).toHaveValue('theirs'));
+    expect(await input('Title')).toHaveValue('About');
+    expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull();
+    await type(user, 'Title', ' next');
+    await save(user);
+    expect(files[PAGE]?.document).toEqual({
+      title: 'About next',
+      tag: 'theirs',
+    });
+  });
+
+  it('shows the saved document after Discard of text typed during a save', async () => {
+    const { user } = await open();
+    await type(user, 'Title', ' mine');
+    const release = holdNextWrite();
+    await user.click(saveButton());
+    await type(user, 'Title', ' more');
+    await release();
+    await leaveAndReturn('About mine more');
+    await discardUnsaved(user);
+    await waitFor(async () =>
+      expect(await input('Title')).toHaveValue('About mine')
+    );
+    await type(user, 'Title', '!');
+    await save(user);
+    expect(files[PAGE]?.document).toEqual({ title: 'About mine!', tag: 'a' });
+  });
+
+  it('keeps text typed during a save, and saves it next', async () => {
+    const { user } = await open();
+    await type(user, 'Title', ' mine');
+    await leaveAndReturn('About mine');
+    const release = holdNextWrite();
+    await user.click(saveButton());
+    await type(user, 'Title', ' more');
+    await release();
+    expect(await input('Title')).toHaveValue('About mine more');
+    await save(user);
+    expect(files[PAGE]?.document).toEqual({
+      title: 'About mine more',
+      tag: 'a',
+    });
+  });
+});
+
+describe('a waiting-draft prompt on a phone', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('gives the form room to scroll past it, until it goes', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: 375 >= Number(/min-width: (\d+)px/.exec(query)?.[1] ?? Infinity),
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    const { user } = await open();
+    const scroller = () => document.querySelector('[data-form-part="fields"]');
+    await type(user, 'Title', ' mine');
+    write(PAGE, { title: 'About', tag: 'theirs' });
+    await save(user);
+    await resume();
+    expect(scroller()).toHaveClass('pb-72');
+
+    await discardPrompt(user);
+    await waitFor(() => expect(scroller()).not.toHaveClass('pb-72'));
   });
 });
 

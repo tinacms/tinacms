@@ -135,7 +135,7 @@ describe('draft recovery invariant', () => {
             break;
           }
           case 'resume':
-            store.getState().resumeWaiting(post, { fits: () => true });
+            store.getState().resumeWaiting(post, () => true);
             break;
           case 'discard':
             for (const value of waitingValues()) gone.add(value);
