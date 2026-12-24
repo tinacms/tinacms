@@ -37,6 +37,7 @@ import {
   makeFilter,
   makeFilterSuffixes,
   makeFolderOpsForCollection,
+  makeDateSortedFolderRows,
   makeIndexOpsForDocument,
   makeIndexSublevel,
   makeRefOpsForDocument,
@@ -1159,11 +1160,32 @@ export class Database {
       : new RegExp(`^(?<_filepath_>.+)`);
     const itemFilter = makeFilter({ filterChain });
 
-    // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-    // @ts-ignore
-    // It looks like tslint is confused by the multiple iterator() overloads
-    const iterator = sublevel.iterator<string, Record<string, any>>(query);
-    for await (const [key, value] of iterator) {
+    const isDateSortedFolder =
+      !!folder &&
+      !filterChain.length &&
+      indexDefinition?.fields[0]?.type === 'datetime';
+    type Entry = [string, Record<string, any>?, string?];
+    const entries: AsyncIterable<Entry> | Entry[] = isDateSortedFolder
+      ? (
+          await makeDateSortedFolderRows({
+            folder,
+            collection,
+            folderIndex: sublevel,
+            collectionIndex: makeIndexSublevel(
+              level.sublevel(collection.name, SUBLEVEL_OPTIONS),
+              sort
+            ),
+            keyPattern: valuesRegex,
+            reverse: query.reverse,
+            after: query.gt,
+            before: query.lt,
+          })
+        ).map(([key, recordPath]): Entry => [key, undefined, recordPath])
+      : // eslint-disable-next-line @typescript-eslint/ban-ts-comment
+        // @ts-ignore
+        // It looks like tslint is confused by the multiple iterator() overloads
+        sublevel.iterator<string, Record<string, any>>(query);
+    for await (const [key, value, recordPath] of entries) {
       const matcher = valuesRegex.exec(key);
       if (
         !matcher ||
@@ -1173,7 +1195,7 @@ export class Database {
         continue;
       }
 
-      const filepath = matcher.groups['_filepath_'];
+      const filepath = recordPath ?? matcher.groups['_filepath_'];
       let itemRecord: Record<string, any>;
       if (filterSuffixes) {
         itemRecord = matcher.groups;

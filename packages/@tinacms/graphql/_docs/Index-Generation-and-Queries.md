@@ -165,6 +165,8 @@ For the other indices:
 - Key {{ collectionName }}_{{ shaKeyOfFolderPath }}[\\GS]{{ indexName }}[\\GS]{{ field1Value }}[\\GS]{{ field2Value }}[\\GS]...{{ fieldNValue }}[\\GS]{{ filename }}
 - Value: { }
 
+Folder entries in these indices hold placeholders rather than values, so a folder query sorted by a date (an index whose first field is a datetime, with no filter) takes its order from the collection-wide index instead. A subfolder sits where its newest document would when sorting newest first, and its oldest when sorting oldest first, counting nested documents; a subfolder with no dated document comes first oldest first and last newest first. A cursor from such a query is only valid in the direction that produced it.
+
 ### Reference entries
 
 For every reference value within a field, there will be reference entries as follows:

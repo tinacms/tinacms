@@ -706,35 +706,117 @@ export class FolderTreeBuilder {
   }
 
   update(documentPath: string, collectionPath: string) {
-    let folderPath = path.dirname(normalizePath(documentPath));
-    if (folderPath === '.') {
-      folderPath = '';
-    }
-    if (collectionPath) {
-      folderPath = stripCollectionFromPath(collectionPath, folderPath);
-    }
-    // split folder path into parts
-    // for each part, add to folder paths establishing parent / child relationships
-    const parent = [FOLDER_ROOT];
-    folderPath
-      .split('/')
-      .filter((part) => part.length)
-      .forEach((part) => {
-        const current = parent.join('/');
-        if (!this._tree[current]) {
-          this._tree[current] = new Set<string>();
-        }
-        this._tree[current].add(normalizePath(path.join(current, part)));
-        parent.push(part);
-      });
-    const current = parent.join('/');
-    if (!this._tree[current]) {
-      this._tree[current] = new Set<string>();
-    }
+    const folders = folderNamesForDocument(documentPath, collectionPath);
+    folders.forEach((folder, index) => {
+      this._tree[folder] ??= new Set<string>();
+      const child = folders[index + 1];
+      if (child) {
+        this._tree[folder].add(child);
+      }
+    });
 
+    const current = folders[folders.length - 1];
     return current === FOLDER_ROOT ? FOLDER_ROOT : sha.hex(current);
   }
 }
+
+// The folders holding a document, outermost first: ['~', '~/a', '~/a/deep'].
+const folderNamesForDocument = (
+  documentPath: string,
+  collectionPath: string
+) => {
+  let folderPath = path.dirname(normalizePath(documentPath));
+  if (folderPath === '.') {
+    folderPath = '';
+  }
+  if (collectionPath) {
+    folderPath = stripCollectionFromPath(collectionPath, folderPath);
+  }
+  const folders = [FOLDER_ROOT];
+  for (const part of folderPath.split('/').filter((part) => part.length)) {
+    folders.push(normalizePath(path.join(folders[folders.length - 1], part)));
+  }
+  return folders;
+};
+
+/**
+ * Rows of a folder view sorted by date, as [index key, record path]. The folder
+ * index says which subfolders to list; the collection-wide index says where rows
+ * sit. A subfolder takes the key of its first document in the sort direction, or
+ * keeps its placeholder key if it has no dated document.
+ */
+export const makeDateSortedFolderRows = async ({
+  folder,
+  collection,
+  folderIndex,
+  collectionIndex,
+  keyPattern,
+  reverse,
+  after,
+  before,
+}: {
+  folder: string;
+  collection: Collection<true>;
+  folderIndex: ReturnType<typeof makeIndexSublevel>;
+  collectionIndex: ReturnType<typeof makeIndexSublevel>;
+  keyPattern: RegExp;
+  reverse: boolean;
+  after?: string;
+  before?: string;
+}) => {
+  const pathInKey = (key: string) =>
+    key.slice(key.lastIndexOf(INDEX_KEY_FIELD_SEPARATOR) + 1);
+  // Record path to row key, per subfolder. Only placeholder keys start with \x1C.
+  const folderRows = new Map<string, string>();
+  for await (const key of folderIndex.keys({ gte: '\x1C', lt: '\x1D' })) {
+    if (!folderRows.has(pathInKey(key))) {
+      folderRows.set(pathInKey(key), key);
+    }
+  }
+
+  const rows: [key: string, recordPath: string][] = [];
+  const datedFolderRows = new Map<string, string>();
+  const childRecordPaths = new Map<string, string>();
+  for await (const key of collectionIndex.keys()) {
+    if (!keyPattern.test(key)) {
+      continue;
+    }
+    const documentPath = pathInKey(key);
+    const folders = folderNamesForDocument(documentPath, collection.path || '');
+    const depth = folders.indexOf(folder);
+    if (depth === -1) {
+      continue;
+    }
+    const child = folders[depth + 1];
+    if (!child) {
+      rows.push([key, documentPath]);
+      continue;
+    }
+    let recordPath = childRecordPaths.get(child);
+    if (!recordPath) {
+      recordPath = `${collection.path}/${sha.hex(child)}.${collection.format}`;
+      childRecordPaths.set(child, recordPath);
+    }
+    // Keys arrive ascending, so the last one seen is the newest.
+    if (
+      folderRows.has(recordPath) &&
+      (reverse || !datedFolderRows.has(recordPath))
+    ) {
+      datedFolderRows.set(recordPath, key);
+    }
+  }
+  for (const [recordPath, placeholderKey] of folderRows) {
+    rows.push([datedFolderRows.get(recordPath) ?? placeholderKey, recordPath]);
+  }
+
+  rows.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  if (reverse) {
+    rows.reverse();
+  }
+  return rows.filter(
+    ([key]) => (!after || key > after) && (!before || key < before)
+  );
+};
 
 export const makeFolderOpsForCollection = <T extends object>(
   folderTree: FolderTree,
