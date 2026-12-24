@@ -14,6 +14,7 @@ import { get, FormProvider as RhfFormProvider, useForm } from 'react-hook-form';
 import type { ResolvedConfig } from '../config';
 import { authSliceOf } from '../core/auth/slice';
 import { currentBranchOf } from '../core/branch/contract';
+import type { FieldAddress } from '../core/field/address';
 import { toFieldAddress } from '../core/field/address';
 import { createFieldRegistry } from '../core/field/registry';
 import { fieldEqualityFor } from '../core/form/compare';
