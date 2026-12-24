@@ -4177,6 +4177,33 @@ describe('Save to new branch', () => {
       expect(titleField()).toHaveValue('Hello!');
     });
 
+    it.each(['slow', 'failing'])(
+      'shows no old read of the reused name while the new one is %s',
+      async (state) => {
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        onTestFinished(() => errors.mockRestore());
+        const { finish } = await startBranchSave(undefined, undefined, {
+          deletedBranchTo: 'feature/news',
+        });
+        if (state === 'failing') failGet = true;
+        else {
+          holdGetOf = {
+            path: 'content/posts/hello.mdx',
+            until: new Promise<void>(() => {}),
+          };
+        }
+        await finish();
+        for (const hash of [hashOf(B), helloHash]) {
+          act(() => {
+            window.location.hash = hash;
+            window.dispatchEvent(new PopStateEvent('popstate'));
+          });
+          await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+        }
+        expect(screen.queryByDisplayValue('Hello')).toBeNull();
+      }
+    );
+
     it('checks a document edited before a save that reuses the deleted name', async () => {
       const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
       onTestFinished(() => errors.mockRestore());
