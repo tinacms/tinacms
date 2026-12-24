@@ -409,7 +409,8 @@ async function sendToNewBranch(
         const others = openFormIds(store.forms).filter(
           (formId) =>
             formId !== record.formId &&
-            (readFormBindings(formId) !== undefined ||
+            (store.branch === record.name ||
+              readFormBindings(formId) !== undefined ||
               (store.forms[formId] !== before[formId] &&
                 formStatus(store.forms[formId]) === 'dirty'))
         );

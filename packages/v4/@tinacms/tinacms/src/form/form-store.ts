@@ -161,7 +161,7 @@ export interface FormStore {
   revealOnOpen: Partial<Record<FormId, true>>;
   /** Forms whose Save Document button is between its click and the end of its save. */
   savePending: Partial<Record<FormId, true>>;
-  /** Forms a save to a new branch took along. Their first save there checks the file. */
+  /** The first save on the new branch checks these forms against their files. */
   moved: Partial<Record<FormId, true>>;
   saveAll: SaveAllState;
   registerCollection: (formId: FormId, collection: string) => void;
@@ -182,7 +182,10 @@ export interface FormStore {
   discardWaiting: (formId: FormId, discarded?: readonly StoredDraft[]) => void;
   /**
    * Resets the per-branch state on a branch change. The `carry` forms move to
-   * the new branch with their save state and their stored drafts.
+   * the new branch with their save state and their stored drafts. The `moved`
+   * forms move with their drafts but without their save result, and are marked
+   * so that their first save checks the file. They are marked, and lose old
+   * save results, also when the branch name does not change.
    */
   setBranch: (
     branch: string | undefined,
@@ -338,7 +341,8 @@ const toStoredDraft = (copy: {
   ...(copy.leftover ? { leftover: true } : {}),
 });
 
-// The per-form entries of a branch's state. A carried form takes each one with it.
+// The per-form entries of a branch's state. A carried or moved form takes each one
+// with it, except that a moved form drops its save result.
 const PER_FORM_KEYS = [
   'forms',
   'saves',
@@ -708,6 +712,29 @@ export const useFormStore = create<FormStore>()(
         },
 
         setBranch: (branch, carry = [], moved = []) => {
+          if (moved.length > 0) {
+            apply(
+              (state) => ({
+                saves: moved.reduce(withoutKey, state.saves),
+                saveAll: IDLE_SAVE_ALL,
+                moved: moved.reduce(
+                  (all, formId) => ({ ...all, [formId]: true as const }),
+                  state.moved
+                ),
+                forms: moved.reduce((forms, formId) => {
+                  const scope = forms[formId];
+                  if (!isEdited(scope) || scope.isNew) return forms;
+                  if (formStatus(scope) !== 'clean') return forms;
+                  const { values, equal } = scope;
+                  return {
+                    ...forms,
+                    [formId]: { status: 'pristine' as const, values, equal },
+                  };
+                }, state.forms),
+              }),
+              DEVTOOLS_ACTION.setBranch
+            );
+          }
           const before = readFormStore();
           if (before.branch === branch) return;
           const carried = [...carry, ...moved].filter(
@@ -749,11 +776,6 @@ export const useFormStore = create<FormStore>()(
             const kept = carriedEntries(state, carried);
             return {
               ...kept,
-              saves: pickForms(state.saves, carry),
-              moved: moved.reduce(
-                (all, formId) => ({ ...all, [formId]: true as const }),
-                kept.moved
-              ),
               branch,
               branchEpoch: state.branchEpoch + 1,
               // A copy that stayed under the old branch is not on this one.

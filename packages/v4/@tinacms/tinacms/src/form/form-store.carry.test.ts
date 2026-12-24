@@ -370,6 +370,26 @@ describe('forms a save to a new branch takes along', () => {
     expect(readDraft(postB, undefined, 'main')).toBeUndefined();
   });
 
+  it('drops old Saved and save results when the branch name stays', () => {
+    store.getState().setBranch('main');
+    store.getState().registerForm(postB, { [title]: 'Other' });
+    store.getState().setFieldValue(postB, title, 'Saved there');
+    store.getState().markSaved(postB, { [title]: 'Saved there' });
+    store.getState().setSavePhase(postB, { phase: 'saved' });
+    store.getState().startSaveAll(1);
+    store.getState().recordSaveAllResult(postB, { status: 'saved' });
+    store.getState().endSaveAll();
+    store.getState().setBranch('main', [], [postB]);
+
+    const state = store.getState();
+    expect(formStatus(state.forms[postB])).toBe('pristine');
+    expect(state.saves[postB]).toBeUndefined();
+    expect(state.saveAll.results).toEqual({});
+    expect(state.moved).toEqual({ [postB]: true });
+    store.getState().setFieldValue(postB, title, 'Typed');
+    expect(formStatus(store.getState().forms[postB])).toBe('dirty');
+  });
+
   it('keeps the draft under the old branch when the new write fails', () => {
     const stop = editOnMain();
     const newKey = draftKey(postB, undefined, NEW);

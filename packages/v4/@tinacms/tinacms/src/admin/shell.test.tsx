@@ -360,9 +360,15 @@ const renderAdmin = (
                     label: 'Pages',
                     path: 'content/pages',
                     format: 'mdx' as const,
-                    templates: ['article', 'event'].map((name) => ({
-                      name,
-                      fields: [{ name: 'title', type: 'string' }],
+                    templates: [
+                      ['article', 'summary'],
+                      ['event', 'venue'],
+                    ].map(([name, field]) => ({
+                      name: name as string,
+                      fields: [
+                        { name: 'title', type: 'string' },
+                        { name: field as string, type: 'string' },
+                      ],
                     })),
                   },
                 ]
@@ -3983,9 +3989,8 @@ describe('Save to new branch', () => {
       body: 'Intro.\n\n- one\n- two\n',
       _template: 'stray',
     };
-    // Adds a file to `main` for one test.
-    const onMain = (path: string, document: TinaDocument) => {
-      const entries = DATA.main as DocumentEntry[];
+    const addFile = (path: string, document: TinaDocument, branch = 'main') => {
+      const entries = DATA[branch] as DocumentEntry[];
       const entry = { path, document };
       entries.push(entry);
       onTestFinished(() => {
@@ -4005,38 +4010,68 @@ describe('Save to new branch', () => {
     const saveAll = (user: ReturnType<typeof userEvent.setup>) =>
       user.click(screen.getByRole('button', { name: /^Save all/ }));
 
-    // Starts a save of A to a new branch and leaves it running until `finish`.
-    // `onNewBranch` holds the other files the new branch gets, `null` for none.
     const startBranchSave = async (
       onNewBranch: DocumentEntry[] = [{ path: B, document: fileB }],
       before?: (
         user: ReturnType<typeof userEvent.setup>
-      ) => Promise<unknown> | unknown
+      ) => Promise<unknown> | unknown,
+      { deletedBranchTo }: { deletedBranchTo?: string } = {}
     ) => {
+      const from = deletedBranchTo ? 'feature/news' : 'main';
+      const to = deletedBranchTo ?? NEW;
+      // biome-ignore lint/correctness/useHookAtTopLevel: not a React hook
+      if (deletedBranchTo) useUnprotectedBranch();
       branchSaveSchema = true;
-      onMain(B, fileB);
+      addFile(B, fileB, from);
       let end: () => void = () => {};
       const action = withAction();
       action.mockImplementationOnce(async ({ name, path, value }) => {
         await new Promise<void>((resolve) => {
           end = resolve;
         });
-        created[name] = [{ path, document: value }, ...onNewBranch];
+        const files = [{ path, document: value }, ...onNewBranch];
+        if (name !== from) created[name] = files;
+        else {
+          const entries = DATA[from] as DocumentEntry[];
+          const old = entries.splice(0, entries.length, ...files);
+          onTestFinished(() => {
+            entries.splice(0, entries.length, ...old);
+          });
+        }
         return { path, document: value };
       });
       const { user, input } = await openHello();
       await before?.(user);
       if (before) await goTo(helloHash);
       await user.type(titleField(), '!');
+      if (deletedBranchTo) {
+        updateError = new ContentError('branch-not-found');
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        onTestFinished(() => errors.mockRestore());
+      }
       await pressSave(user);
       const dialog = await screen.findByRole('dialog', {
-        name: 'Save to a new branch',
+        name: deletedBranchTo
+          ? 'feature/news was deleted'
+          : 'Save to a new branch',
       });
-      await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+      if (deletedBranchTo) {
+        listOmits = from;
+        updateError = undefined;
+        await user.clear(nameField(dialog));
+        await user.type(nameField(dialog), to);
+      }
+      await user.click(
+        within(dialog).getByRole('button', {
+          name: deletedBranchTo ? 'Save to new branch' : 'Save',
+        })
+      );
       await waitFor(() => expect(action).toHaveBeenCalledOnce());
       const finish = async () => {
         await act(async () => end());
-        await newBranchShown();
+        await waitFor(() =>
+          expect(progressCard()).toHaveTextContent(`You’re now on ${to}`)
+        );
       };
       return { user, input, finish };
     };
@@ -4049,11 +4084,11 @@ describe('Save to new branch', () => {
       expect(within(statusBar()).getByText('Unsaved')).toBeVisible();
       expect(updates).toHaveLength(0);
     };
-    const expectWritten = async (path = B) => {
+    const expectWritten = async (branch = NEW) => {
       await waitFor(() => expect(updates).toHaveLength(1));
       expect(updates[0]).toMatchObject({
-        branch: NEW,
-        path,
+        branch,
+        path: B,
         value: { title: 'Other typed' },
       });
       await waitFor(() =>
@@ -4103,14 +4138,21 @@ describe('Save to new branch', () => {
       expectUnsaved();
     });
 
-    it.each(['Save', 'Save all'])(
-      'does not write over a file that differs: %s',
-      async (control) => {
+    it.each([
+      ['Save', 'a new name', NEW],
+      ['Save all', 'a new name', NEW],
+      ['Save', 'the deleted name', 'feature/news'],
+      ['Save all', 'the deleted name', 'feature/news'],
+    ])(
+      'does not write over a file that differs: %s, on %s',
+      async (control, _label, branch) => {
         const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
         onTestFinished(() => errors.mockRestore());
-        const { user, finish } = await startBranchSave([
-          { path: B, document: { ...fileB, title: 'Theirs' } },
-        ]);
+        const { user, finish } = await startBranchSave(
+          [{ path: B, document: { ...fileB, title: 'Theirs' } }],
+          undefined,
+          { deletedBranchTo: branch === NEW ? undefined : branch }
+        );
         await typeInB(user);
         await finish();
         if (control === 'Save') await pressSave(user);
@@ -4121,7 +4163,58 @@ describe('Save to new branch', () => {
         await waitFor(() => expect(titleField()).toHaveValue('Other typed'));
         expect(updates).toHaveLength(0);
         await pressSave(user);
-        await expectWritten();
+        await expectWritten(branch);
+      }
+    );
+
+    it('checks a document edited before a save that reuses the deleted name', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      onTestFinished(() => errors.mockRestore());
+      const { user, finish } = await startBranchSave(
+        [{ path: B, document: { ...fileB, title: 'Theirs' } }],
+        typeInB,
+        { deletedBranchTo: 'feature/news' }
+      );
+      await finish();
+      await saveAll(user);
+      expect(
+        await within(statusBar()).findByText(
+          'Save failed: someone else saved first'
+        )
+      ).toBeVisible();
+      expect(updates).toHaveLength(0);
+      await goTo(hashOf(B));
+      expect(titleField()).toHaveValue('Theirs');
+      expect(
+        await screen.findByRole('button', { name: 'Resume' })
+      ).toBeVisible();
+    });
+
+    it.each([
+      ['a new name', NEW],
+      ['the deleted name', 'feature/news'],
+    ])(
+      'drops the old Saved of a document saved before the move to %s',
+      async (_label, branch) => {
+        const formBar = () =>
+          within(document.querySelector('[data-slot=form-bar]') as HTMLElement);
+        const { user, finish } = await startBranchSave(
+          [{ path: B, document: { ...fileB, title: 'Other typed' } }],
+          async (user) => {
+            await typeInB(user);
+            await pressSave(user);
+            await waitFor(() =>
+              expect(formBar().getByText(/^Saved/)).toBeVisible()
+            );
+          },
+          { deletedBranchTo: branch }
+        );
+        await goTo(hashOf(B));
+        await finish();
+        await waitFor(() => expect(titleField()).toHaveValue('Other typed'));
+        expect(formBar().queryByText(/^(Saved|Unsaved)/)).toBeNull();
+        await user.type(titleField(), ' again');
+        expect(formBar().getByText('Unsaved')).toBeVisible();
       }
     );
 
@@ -4181,7 +4274,7 @@ describe('Save to new branch', () => {
 
     it('leaves a document edited before the save on the old branch', async () => {
       const C = 'content/posts/earlier.mdx';
-      onMain(C, { title: 'Earlier' });
+      addFile(C, { title: 'Earlier' });
       const { user, finish } = await startBranchSave(
         [
           { path: B, document: fileB },
@@ -4247,7 +4340,7 @@ describe('Save to new branch', () => {
       onTestFinished(() => errors.mockRestore());
       const path = 'content/pages/home.mdx';
       const page = { _template: 'article', title: 'Other' };
-      onMain(path, page);
+      addFile(path, page);
       const { user, finish } = await startBranchSave([
         { path, document: { ...page, _template: template } },
       ]);
@@ -4266,6 +4359,31 @@ describe('Save to new branch', () => {
       ).toMatchObject({ words: 'Choose a template of this collection.' });
       expect(titleField()).toHaveValue('Other typed');
       expect(readAnyFormDirty()).toBe(true);
+      expect(updates).toHaveLength(0);
+    });
+
+    it('does not send the template of a form opened on it, once the file changes back', async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      onTestFinished(() => errors.mockRestore());
+      const path = 'content/pages/home.mdx';
+      const page = { _template: 'article', title: 'Other', summary: 'Start' };
+      addFile(path, page);
+      const { user, finish } = await startBranchSave([
+        { path, document: { _template: 'event', title: 'Other' } },
+      ]);
+      await goTo(hashOf(path, 'page'));
+      await user.type(
+        screen.getByRole('textbox', { name: /^summary/i }),
+        ' typed'
+      );
+      await finish();
+      await goTo(helloHash);
+      await goTo(hashOf(path, 'page'));
+      await screen.findByRole('textbox', { name: /^venue/i });
+      const entry = created[NEW]?.find((file) => file.path === path);
+      (entry as DocumentEntry).document = page;
+      await pressSave(user);
+      expect(await within(statusBar()).findByText(/Save failed/)).toBeVisible();
       expect(updates).toHaveLength(0);
     });
   });

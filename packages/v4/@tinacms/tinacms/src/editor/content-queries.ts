@@ -277,18 +277,23 @@ export const useSaveDocument = (): DocumentSave => {
   const checkMovedDocument = async ({
     collection,
     path,
+    value,
   }: SaveDocumentInput) => {
     const { moved, forms } = useFormStore.getState();
     const scope = forms[toFormId(path)];
     const schema = schemaOf(collection);
     if (!moved[toFormId(path)] || !isEdited(scope) || !schema) return;
+    const own = documentShapeOf(schema, toDocument(scope.values)[TEMPLATE_KEY]);
+    const sent = documentShapeOf(schema, value[TEMPLATE_KEY]);
+    if (sent?.template !== own?.template) {
+      throw new ContentError('invalid-template');
+    }
     const ticket = takeScopeTicket();
     const stale = () => isStaleTicket(ticket);
     const file = await reread(collection, path, stale);
     if (stale()) throw new ContentError('conflict');
     if (!file) return;
     const shape = documentShapeOf(schema, file.document[TEMPLATE_KEY]);
-    const own = documentShapeOf(schema, toDocument(scope.values)[TEMPLATE_KEY]);
     if (!shape || shape.template !== own?.template) {
       throw new ContentError('invalid-template');
     }
