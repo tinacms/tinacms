@@ -2782,6 +2782,9 @@ describe('TinaMediaStore — finding what was just uploaded', () => {
     return settled;
   };
 
+  const unshown = { title: 'Uploaded but not shown' };
+  const unfinished = { title: 'May have been saved' };
+
   const notShown = `"My-Photo.png" was uploaded but couldn't be shown here. Refresh the media library and look for it.`;
 
   it.each([false, true])(
@@ -2797,7 +2800,7 @@ describe('TinaMediaStore — finding what was just uploaded', () => {
       await expect(persistPng(store)).resolves.toEqual({ media: [] });
 
       expect(fetchWithToken).toHaveBeenCalledTimes(2);
-      expect(alerts.warn).toHaveBeenCalledExactlyOnceWith(notShown, 0);
+      expect(alerts.error).toHaveBeenCalledExactlyOnceWith(notShown, unshown);
     }
   );
 
@@ -2809,7 +2812,7 @@ describe('TinaMediaStore — finding what was just uploaded', () => {
 
     await expect(persistPng(store)).resolves.toEqual({ media: [] });
 
-    expect(alerts.warn).toHaveBeenCalledExactlyOnceWith(notShown, 0);
+    expect(alerts.error).toHaveBeenCalledExactlyOnceWith(notShown, unshown);
   });
 
   const persistTwo = async (store: TinaMediaStore) => {
@@ -2824,7 +2827,7 @@ describe('TinaMediaStore — finding what was just uploaded', () => {
     return settled;
   };
 
-  it('names every file it cannot show in one warning', async () => {
+  it('names every file it cannot show in one dialog', async () => {
     const { store, fetchWithToken, alerts } = buildStore();
     fetchWithToken
       .mockResolvedValueOnce(signedUrl())
@@ -2833,9 +2836,9 @@ describe('TinaMediaStore — finding what was just uploaded', () => {
 
     await persistTwo(store);
 
-    expect(alerts.warn).toHaveBeenCalledExactlyOnceWith(
+    expect(alerts.error).toHaveBeenCalledExactlyOnceWith(
       `"My-Photo.png", "b.png" were uploaded but couldn't be shown here. Refresh the media library and look for them.`,
-      0
+      unshown
     );
   });
 
@@ -2850,9 +2853,9 @@ describe('TinaMediaStore — finding what was just uploaded', () => {
       { filename: 'My-Photo.png' },
     ]);
 
-    expect(alerts.warn).toHaveBeenCalledExactlyOnceWith(
+    expect(alerts.error).toHaveBeenCalledExactlyOnceWith(
       `"b.png" was uploaded but couldn't be shown here. Refresh the media library and look for it.`,
-      0
+      unshown
     );
   });
 
@@ -2900,9 +2903,9 @@ describe('TinaMediaStore — finding what was just uploaded', () => {
       await expect(persistTwo(store)).resolves.toEqual([]);
 
       expect(onError).toHaveBeenCalledOnce();
-      expect(alerts.warn).toHaveBeenCalledExactlyOnceWith(
+      expect(alerts.error).toHaveBeenCalledExactlyOnceWith(
         `The branch workflow didn't finish. "My-Photo.png", "b.png" may have been saved.`,
-        0
+        unfinished
       );
     }
   );
@@ -2933,7 +2936,7 @@ describe('TinaMediaStore — finding what was just uploaded', () => {
       const { error } = await persistPng(store);
 
       expect(error?.message).toBe(message);
-      expect(alerts.warn).not.toHaveBeenCalled();
+      expect(alerts.error).not.toHaveBeenCalled();
     }
   );
 
@@ -2972,7 +2975,7 @@ describe('TinaMediaStore — finding what was just uploaded', () => {
       await vi.advanceTimersByTimeAsync(32_000);
       await settled;
 
-      expect(alerts.warn).toHaveBeenCalledExactlyOnceWith(warning, 0);
+      expect(alerts.error).toHaveBeenCalledExactlyOnceWith(warning, unshown);
     }
   );
 
@@ -2985,9 +2988,9 @@ describe('TinaMediaStore — finding what was just uploaded', () => {
 
     await persistToTwoFolders(store);
 
-    expect(alerts.warn).toHaveBeenCalledExactlyOnceWith(
+    expect(alerts.error).toHaveBeenCalledExactlyOnceWith(
       `The branch workflow didn't finish. "news/My-Photo.png", "events/My-Photo.png" may have been saved.`,
-      0
+      unfinished
     );
   });
 
@@ -3004,7 +3007,7 @@ describe('TinaMediaStore — finding what was just uploaded', () => {
     });
   });
 
-  it('warns about nothing when the upload is cancelled', async () => {
+  it('says nothing when the upload is cancelled', async () => {
     const { store, events, alerts } = buildStore({
       usingProtectedBranch: true,
       autoConfirmMediaBranchPrompt: false,
@@ -3015,6 +3018,6 @@ describe('TinaMediaStore — finding what was just uploaded', () => {
 
     await expect(persistPng(store)).resolves.toEqual({ media: [] });
 
-    expect(alerts.warn).not.toHaveBeenCalled();
+    expect(alerts.error).not.toHaveBeenCalled();
   });
 });

@@ -585,9 +585,9 @@ export class TinaMediaStore implements MediaStore {
       });
       if (!entries) {
         const names = media.map((item) => `"${sentAs.get(item)}"`).join(', ');
-        this.cms.alerts.warn(
+        this.cms.alerts.error(
           `The branch workflow didn't finish. ${names} may have been saved.`,
-          0
+          { title: 'May have been saved' }
         );
       }
       return entries ?? [];
@@ -719,7 +719,7 @@ export class TinaMediaStore implements MediaStore {
    *
    * Best-effort: the upload has already succeeded, so a file that isn't on the
    * first page of its directory (e.g. very large directories), or whose listing
-   * failed, is left out of the result and named in one warning.
+   * failed, is left out of the result and named in one dialog.
    */
   private async fetchUploadedEntries(
     media: MediaUploadOptions[]
@@ -767,9 +767,9 @@ export class TinaMediaStore implements MediaStore {
       const names = [...notShown].map((name) => `"${name}"`).join(', ');
       const [verb, pronoun] =
         notShown.size === 1 ? ['was', 'it'] : ['were', 'them'];
-      this.cms.alerts.warn(
+      this.cms.alerts.error(
         `${names} ${verb} uploaded but couldn't be shown here. Refresh the media library and look for ${pronoun}.`,
-        0
+        { title: 'Uploaded but not shown' }
       );
     }
     return results;
