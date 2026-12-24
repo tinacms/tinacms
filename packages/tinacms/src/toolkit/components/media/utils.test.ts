@@ -8,7 +8,7 @@ import {
   splitFilename,
   filenameKey,
   freeFilename,
-  newNamesMessage,
+  announceNewNames,
 } from './utils';
 
 describe('isImage / isVideo', () => {
@@ -256,12 +256,17 @@ describe('freeFilename', () => {
   });
 });
 
-describe('newNamesMessage', () => {
-  const message = (dropped: string[], saved: string[]) =>
-    newNamesMessage(
+describe('announceNewNames', () => {
+  const announce = (dropped: string[], saved: string[]) => {
+    const alerts = { info: vi.fn(), error: vi.fn() };
+    announceNewNames(
+      alerts,
       dropped.map((name) => new File(['x'], name)),
       saved.map((filename) => ({ filename }))
-    )?.text;
+    );
+    return [...alerts.info.mock.calls, ...alerts.error.mock.calls];
+  };
+  const dialog = { title: 'Saved under new names' };
 
   it.each([
     [['My Photo.jpg'], ['My-Photo.jpg']],
@@ -269,22 +274,33 @@ describe('newNamesMessage', () => {
     [['a.\u0001'], ['a']],
     [['a\u0308.jpg'], ['dir/\u00e4.jpg']],
     [['a.jpg'], []],
-    [['a.jpg', 'b.jpg'], ['b.jpg']],
+    [
+      ['a.jpg', 'b.jpg'],
+      ['b.jpg', 'a.jpg'],
+    ],
   ])('is silent for %j saved as %j', (dropped, saved) => {
-    expect(message(dropped, saved)).toBeUndefined();
+    expect(announce(dropped, saved)).toEqual([]);
   });
 
-  it('gives each new name beside the one dropped', () => {
-    expect(
-      message(['a.jpg', 'b.jpg', 'c.jpg'], ['a-1.jpg', 'b-1.jpg', 'c.jpg'])
-    ).toBe(
-      'These files were saved under new names: "a.jpg" as "a-1.jpg", "b.jpg" as "b-1.jpg".'
-    );
+  it('gives both names for one file', () => {
+    expect(announce(['a.jpg'], ['a-1.jpg'])).toEqual([
+      ['"a.jpg" was saved under a new name: "a-1.jpg".', 10000],
+    ]);
   });
 
-  it('lists only the new names when some files are missing', () => {
-    expect(message(['a.jpg', 'b.jpg'], ['a-1.jpg'])).toBe(
-      'Some files were saved under new names: "a-1.jpg".'
-    );
+  it.each([
+    ['in order', ['a-1.jpg', 'c.jpg']],
+    ['reordered', ['c.jpg', 'a-1.jpg']],
+    ['short', ['a-1.jpg']],
+  ])('names only the new name of a drop answered %s', (_, saved) => {
+    expect(announce(['a.jpg', 'b.jpg', 'c.jpg'], saved)).toEqual([
+      ['Saved under a new name: "a-1.jpg".', 10000],
+    ]);
+  });
+
+  it('lists several new names in a dialog', () => {
+    expect(announce(['a.jpg', 'b.jpg'], ['b-1.jpg', 'a-1.jpg'])).toEqual([
+      ['Saved under a new name: "b-1.jpg", "a-1.jpg".', dialog],
+    ]);
   });
 });

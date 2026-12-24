@@ -462,7 +462,7 @@ describe('MediaPicker upload of a taken name', () => {
 
     await waitFor(() =>
       expect(cms.alerts.error).toHaveBeenCalledWith(
-        'These files were saved under new names: "photo.jpg" as "photo-1.jpg", "Photo.jpg" as "Photo-2.jpg".',
+        'Saved under a new name: "photo-1.jpg", "Photo-2.jpg".',
         { title: 'Saved under new names' }
       )
     );

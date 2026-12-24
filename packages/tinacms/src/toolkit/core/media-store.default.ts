@@ -438,6 +438,9 @@ export class TinaMediaStore implements MediaStore {
       if (onCatalogued) await onCatalogued();
 
       this.resetWorkflowState();
+      // The provider only does this on its next render, after a queued upload
+      // has already listed the folder.
+      this.api.setBranch(result.branchName || branchContext.branchName);
 
       this.cms.events.dispatch({
         type: 'media:workflow:complete',

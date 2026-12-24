@@ -4,7 +4,6 @@ import {
   filenameKey,
   freeFilename,
   lastSegment,
-  listNewNames,
 } from '../components/media/utils';
 import { EventBus } from './event';
 import { DummyMediaStore } from './media-store.default';
@@ -22,7 +21,7 @@ const encodeUrlIfNeeded = (url: string) => {
   }
 };
 
-const folderOf = (directory = ''): string =>
+const folderOf = (directory: string): string =>
   directory
     .split('/')
     .filter((part) => part && part !== '.')
@@ -33,17 +32,19 @@ const withNewNames = (
   cause: unknown,
   renamed: { from: string; to: string }[]
 ): Error => {
+  const error = new Error();
   let reason = String(cause);
-  let name = 'Error';
   if (cause instanceof Error) {
+    // Brings along marks such as `isUploadUnconfirmed`.
+    Object.assign(error, cause);
+    error.name = cause.name;
     reason = cause.message;
-    name = cause.name;
   }
-  const error = new Error(
-    `${reason}\n\nNew names used: ${listNewNames(renamed)}. Check the folder before uploading again.`,
-    { cause }
-  );
-  error.name = name;
+  const names = renamed
+    .map(({ from, to }) => `"${from}" as "${to}"`)
+    .join(', ');
+  error.message = `${reason}\n\nNew names chosen: ${names}. Check the folder to see which files were saved before uploading again.`;
+  error.cause = cause;
   return error;
 };
 
@@ -256,7 +257,11 @@ export class MediaManager implements MediaStore {
    */
   async persist(files: MediaUploadOptions[]): Promise<Media[]> {
     // The caller keeps its array and may change it while we wait.
-    const uploads = files.map(({ directory, file }) => ({ directory, file }));
+    // A field with no folder to give passes `undefined` or `null`.
+    const uploads = files.map(({ directory, file }) => ({
+      directory: directory ?? '',
+      file,
+    }));
     try {
       this.events.dispatch({ type: 'media:upload:start', uploaded: files });
       // One at a time, so that each upload sees the files of the one before.
@@ -298,10 +303,13 @@ export class MediaManager implements MediaStore {
       }
     }
 
+    const inDrop = new Set(
+      uploads.map(({ file }) => filenameKey(cleanFilename(file.name)))
+    );
     const renamed: { from: string; to: string }[] = [];
-    const named = uploads.map(({ directory = '', file }) => {
+    const named = uploads.map(({ directory, file }) => {
       const taken = takenByFolder.get(folderOf(directory))!;
-      const name = freeFilename(file.name, taken);
+      const name = freeFilename(file.name, taken, inDrop);
       taken.add(filenameKey(name));
       if (name !== cleanFilename(file.name)) {
         renamed.push({ from: file.name, to: name });

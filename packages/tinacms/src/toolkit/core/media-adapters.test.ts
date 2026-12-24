@@ -1,127 +1,69 @@
-import type { Mock } from 'vitest';
-import { S3Client } from '../../../../next-tinacms-s3/node_modules/@aws-sdk/client-s3';
-import { createMediaHandlers } from '../../../../next-tinacms-azure/src/handlers';
 import { AzureMediaStore } from '../../../../next-tinacms-azure/src/azure-media-store';
-import { createMediaHandler } from '../../../../next-tinacms-s3/src/handlers';
+import { DOSMediaStore } from '../../../../next-tinacms-dos/src/dos-media-store';
 import { S3MediaStore } from '../../../../next-tinacms-s3/src/s3-media-store';
-import { newNamesMessage } from '../components/media/utils';
+import { announceNewNames } from '../components/media/utils';
 import { EventBus } from './event';
-import { MediaManager, type MediaStore } from './media';
+import { MediaManager } from './media';
 
-// Storage is stubbed; the store, its handler and the manager are the real ones.
-const blobs: string[] = [];
+const listing = { items: [{ type: 'file', filename: 'photo.jpg' }] };
 
-vi.mock('next/server', () => ({ NextResponse: Response }));
-vi.mock(
-  '../../../../next-tinacms-azure/node_modules/@azure/storage-blob',
-  () => {
-    const container = {
-      async *listBlobsByHierarchy(_: string, { prefix }: { prefix: string }) {
-        for (const name of blobs) {
-          if (name.startsWith(prefix)) yield { kind: 'blob', name };
-        }
-      },
-      getBlockBlobClient: (name: string) => ({
-        uploadData: async () => {
-          blobs.push(name);
-        },
-      }),
-    };
-    return {
-      BlobServiceClient: {
-        fromConnectionString: () => ({ getContainerClient: () => container }),
-      },
-    };
-  }
-);
-
-const s3Store = (held: string) => {
-  const handler = createMediaHandler({
-    config: {
-      region: 'us-east-1',
-      credentials: { accessKeyId: 'a', secretAccessKey: 'b' },
-    },
-    bucket: 'media',
-    authorized: async () => true,
-  });
-  (vi.spyOn(S3Client.prototype, 'send') as Mock).mockImplementation(
-    async (command: any) => {
-      const { Key, Prefix } = command.input;
-      if (Key) {
-        if (Key === held) return {};
-        throw { $metadata: { httpStatusCode: 404 } };
-      }
-      const inFolder = held.startsWith(Prefix);
-      return { Contents: inFolder ? [{ Key: held }] : [] };
-    }
-  );
-  vi.stubGlobal('fetch', async () => new Response());
+const s3 = () => {
   const store = new S3MediaStore();
-  store.fetchFunction = async (url) => {
-    const query = new URL(String(url), 'http://localhost').searchParams;
-    let status = 200;
-    let body: unknown;
-    const res = {
-      status(code: number) {
-        status = code;
-        return res;
-      },
-      json(value: unknown) {
-        body = value;
-        return res;
-      },
-      end: () => res,
-    };
-    await handler(
-      { method: 'GET', query: Object.fromEntries(query) } as any,
-      res as any
-    );
-    return Response.json(body, { status });
-  };
-  return store;
-};
-
-const azureStore = (held: string) => {
-  blobs.splice(0, blobs.length, held);
-  const handlers = createMediaHandlers({
-    connectionString: 'stub',
-    containerName: 'media',
-    authorized: async () => true,
-  });
-  const store = new AzureMediaStore();
-  store.fetchFunction = async (input, init) => {
+  let key = '';
+  store.fetchFunction = async (input) => {
     const url = new URL(String(input), 'http://localhost');
-    const request = Object.assign(new Request(url, init), { nextUrl: url });
-    return init?.method === 'POST'
-      ? handlers.POST(request as any)
-      : handlers.GET(request as any);
+    if (!url.pathname.endsWith('/upload_url')) return Response.json(listing);
+    key = url.searchParams.get('key')!;
+    return Response.json({
+      signedUrl: 'https://s3.test',
+      src: `https://cdn.test/${key}`,
+    });
   };
-  return store;
+  vi.stubGlobal('fetch', async () => new Response());
+  return { store, sent: () => key.split('/').pop() };
 };
 
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-});
+const posting = (store: AzureMediaStore | DOSMediaStore) => {
+  let name = '';
+  store.fetchFunction = async (_input, init) => {
+    if (init?.method !== 'POST') return Response.json(listing);
+    name = String((init.body as FormData).get('filename'));
+    // Azure sends `url` and `name`, DigitalOcean a whole media item.
+    return Response.json({ type: 'file', filename: name, name, url: name });
+  };
+  return { store, sent: () => name };
+};
 
-describe.each<[string, (held: string) => MediaStore]>([
-  ['S3', s3Store],
-  ['Azure', azureStore],
-])('the %s store and handler behind the manager', (_, buildStore) => {
+afterEach(() => vi.unstubAllGlobals());
+
+describe.each([
+  ['S3', s3],
+  ['Azure', () => posting(new AzureMediaStore())],
+  ['DigitalOcean', () => posting(new DOSMediaStore())],
+])('the %s store behind the manager', (_, build) => {
   it.each([
-    ['/', 'photo.jpg'],
-    ['/a', 'a/photo.jpg'],
-    ['a', 'a/photo.jpg'],
+    ['/', ''],
+    ['/a', 'a'],
+    ['a', 'a'],
   ])(
     'saves a taken photo.jpg in "%s" under a number',
-    async (directory, held) => {
-      const manager = new MediaManager(buildStore(held), new EventBus());
+    async (directory, folder) => {
+      const { store, sent } = build();
+      const list = vi.spyOn(store, 'list');
+      const info = vi.fn();
       const file = new File(['x'], 'photo.jpg', { type: 'image/jpeg' });
 
-      const saved = await manager.persist([{ directory, file }]);
+      const saved = await new MediaManager(store, new EventBus()).persist([
+        { directory, file },
+      ]);
+      announceNewNames({ info, error: vi.fn() }, [file], saved);
 
-      expect(newNamesMessage([file], saved)?.text).toBe(
-        '"photo.jpg" was saved under a new name: "photo-1.jpg".'
+      expect(list.mock.calls[0][0].directory).toBe(folder);
+      expect(sent()).toBe('photo-1.jpg');
+      expect(saved[0].filename).toBe('photo-1.jpg');
+      expect(info).toHaveBeenCalledWith(
+        '"photo.jpg" was saved under a new name: "photo-1.jpg".',
+        10000
       );
     },
     10_000

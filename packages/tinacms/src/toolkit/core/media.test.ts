@@ -140,6 +140,9 @@ describe('MediaManager.persist', () => {
     ['my photo.jpg', 'My-Photo.jpg', 'my-photo-1.jpg'],
     ['photo.jpg', 'Photo.jpg', 'photo-1.jpg'],
     ['\u00e4.jpg', 'a\u0308.jpg', '\u00e4-1.jpg'],
+    ['ΦΩΣ.jpg', 'φως.jpg', 'ΦΩΣ-1.jpg'],
+    ['ss.png', 'ß.png', 'ss-1.png'],
+    ['ẞ.png', 'ß.png', 'ẞ-1.png'],
     ['trips', 'trips', 'trips-1'],
     ['trips', '/trips', 'trips-1'],
     ['trips', 'trips/', 'trips-1'],
@@ -178,7 +181,25 @@ describe('MediaManager.persist', () => {
   });
 
   it.each([
+    [
+      ['photo.jpg', 'photo-1.jpg'],
+      ['photo-2.jpg', 'photo-1.jpg'],
+    ],
+    [
+      ['photo-1.jpg', 'photo.jpg'],
+      ['photo-1.jpg', 'photo-2.jpg'],
+    ],
+  ])('never numbers onto another file of the drop %o', async (drop, saved) => {
+    const { store, names } = folderStore(['photo.jpg']);
+
+    await buildManager(store).manager.persist(drop.map((name) => upload(name)));
+
+    expect(names()).toEqual([saved]);
+  });
+
+  it.each([
     [undefined, ''],
+    [null, ''],
     ['/', ''],
     ['/a', 'a'],
     ['./a//b/', 'a/b'],
@@ -191,6 +212,7 @@ describe('MediaManager.persist', () => {
 
     expect(list.mock.calls[0][0]).toMatchObject({ directory: folder });
     expect(sent[0][0].directory).toBe(directory ?? '');
+    expect(list).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the file type and date of a numbered file, and an unchanged file', async () => {
@@ -286,7 +308,7 @@ describe('MediaManager.persist', () => {
   });
 
   it('wraps a shared store error afresh each time a numbered drop fails', async () => {
-    const shared = new TypeError('Too large');
+    const shared = Object.assign(new TypeError('Too large'), { status: 413 });
     const { manager, seen } = buildManager(
       buildStore({
         list: async () => ({ items: [media('a.png')] }),
@@ -300,13 +322,31 @@ describe('MediaManager.persist', () => {
     const error = await drop();
 
     expect(error.message).toBe(
-      'Too large\n\nNew names used: "a.png" as "a-1.png". Check the folder before uploading again.'
+      'Too large\n\nNew names chosen: "a.png" as "a-1.png". Check the folder to see which files were saved before uploading again.'
     );
     expect(error.name).toBe('TypeError');
+    expect(error.status).toBe(413);
     expect(error.cause).toBe(shared);
     expect(shared.message).toBe('Too large');
     expect(seen.at(-1)).toMatchObject({ error });
     expect(seen.map((e) => e.type)).not.toContain('media:list:start');
+  });
+
+  it('gives a thrown value that is not an error as the reason', async () => {
+    const { manager } = buildManager(
+      buildStore({
+        list: async () => ({ items: [media('a.png')] }),
+        persist: () => Promise.reject('Quota full'),
+      })
+    );
+
+    await expect(
+      manager.persist([upload('a.png'), upload('b.png')])
+    ).rejects.toMatchObject({
+      name: 'Error',
+      cause: 'Quota full',
+      message: expect.stringMatching(/^Quota full\n\nNew names chosen:/),
+    });
   });
 
   it.each([

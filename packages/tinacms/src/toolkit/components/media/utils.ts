@@ -172,85 +172,68 @@ export const cleanFilename = (filename: string): string => {
   return clean === filename ? clean : cleanFilename(clean);
 };
 
-/** macOS and Windows disks ignore letter case and Unicode form. */
+/**
+ * macOS and Windows disks ignore letter case and Unicode form. Lower case goes
+ * first, or `ẞ` and `ß` would differ.
+ */
 export const filenameKey = (filename: string): string =>
-  filename.normalize('NFC').toLowerCase();
+  filename.normalize('NFC').toLowerCase().toUpperCase();
 
-/** The name a file is saved under: cleaned, and numbered when `taken` has it. */
+/**
+ * The name a file is saved under: cleaned, and numbered when `taken` has it. A
+ * number never lands on a name in `inDrop`, the keys of the other files sent.
+ */
 export const freeFilename = (
   filename: string,
-  taken: ReadonlySet<string>
+  taken: ReadonlySet<string>,
+  inDrop: ReadonlySet<string> = new Set()
 ): string => {
   const clean = cleanFilename(filename);
   const { base, ext } = splitFilename(clean);
   let name = clean;
-  for (let n = 1; taken.has(filenameKey(name)); n++) {
+  if (!taken.has(filenameKey(name))) return name;
+  for (let n = 1; ; n++) {
     const suffix = `-${n}`;
     name = `${cutBase(base, MAX_BASENAME_LENGTH - suffix.length)}${suffix}${ext}`;
+    const key = filenameKey(name);
+    if (!taken.has(key) && !inDrop.has(key)) return name;
   }
-  return name;
 };
 
 export const lastSegment = (path: string): string =>
   path.split('/').filter(Boolean).pop() ?? '';
 
-export const listNewNames = (
-  renamed: readonly { from: string; to: string }[]
-): string => renamed.map(({ from, to }) => `"${from}" as "${to}"`).join(', ');
-
 /**
- * What to tell the editor when the store saved any dropped file under a name
- * other than its own.
- */
-export const newNamesMessage = (
-  files: readonly File[],
-  saved: readonly { filename: string }[]
-): { text: string; count: number } | undefined => {
-  const isSavedAs = (file: File, filename: string): boolean => {
-    const sent = cleanFilename(file.name);
-    const name = lastSegment(filename).normalize('NFC');
-    // Cloudinary reports a name without its extension.
-    return name === sent || name === splitFilename(sent).base;
-  };
-  // With fewer items than files, pairing them by position would be a guess.
-  const paired = files.length === saved.length;
-  const renamed = saved.flatMap(({ filename }, i) => {
-    const kept = paired
-      ? isSavedAs(files[i], filename)
-      : files.some((file) => isSavedAs(file, filename));
-    if (kept) return [];
-    return [{ from: paired ? files[i].name : '', to: lastSegment(filename) }];
-  });
-  const count = renamed.length;
-  if (!count) return;
-  let text: string;
-  if (!paired) {
-    const names = renamed.map(({ to }) => `"${to}"`).join(', ');
-    text = `Some files were saved under new names: ${names}.`;
-  } else if (count === 1) {
-    const [{ from, to }] = renamed;
-    text = `"${from}" was saved under a new name: "${to}".`;
-  } else {
-    text = `These files were saved under new names: ${listNewNames(renamed)}.`;
-  }
-  return { text, count };
-};
-
-/**
- * Shows {@link newNamesMessage} after an upload. Several names go in a dialog,
- * which scrolls and stays open.
+ * After an upload, tells the editor any name the store saved that no dropped
+ * file had. Several names go in a dialog, which scrolls and stays open.
  */
 export const announceNewNames = (
   alerts: Pick<Alerts, 'info' | 'error'>,
   files: readonly File[],
   saved: readonly { filename: string }[]
 ): void => {
-  const message = newNamesMessage(files, saved);
-  if (!message) return;
-  if (message.count === 1) {
-    alerts.info(message.text, 10000);
+  const dropped = new Set(
+    files.flatMap((file) => {
+      const sent = cleanFilename(file.name);
+      // Cloudinary reports a name without its extension.
+      return [sent, splitFilename(sent).base];
+    })
+  );
+  const names = saved
+    .map(({ filename }) => lastSegment(filename).normalize('NFC'))
+    .filter((name) => !dropped.has(name));
+  if (!names.length) return;
+
+  const quoted = names.map((name) => `"${name}"`).join(', ');
+  // Only a single file can be paired with its new name for certain.
+  const text =
+    files.length === 1
+      ? `"${files[0].name}" was saved under a new name: ${quoted}.`
+      : `Saved under a new name: ${quoted}.`;
+  if (names.length === 1) {
+    alerts.info(text, 10000);
   } else {
-    alerts.error(message.text, { title: 'Saved under new names' });
+    alerts.error(text, { title: 'Saved under new names' });
   }
 };
 

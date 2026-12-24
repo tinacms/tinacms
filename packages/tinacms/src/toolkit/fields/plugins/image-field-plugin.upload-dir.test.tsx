@@ -5,6 +5,28 @@ import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { ImageField } from './image-field-plugin';
 
+/** Renders an image field and drops `a.png` on it. */
+const dropOnField = (
+  cms: unknown,
+  field: Record<string, unknown>,
+  onChange = vi.fn()
+) => {
+  const { container } = render(
+    <CMSContext.Provider value={{ cms, dispatch: vi.fn(), state: {} } as any}>
+      <ImageField
+        field={{ name: 'picture', component: 'image', ...field } as any}
+        input={{ name: 'picture', value: '', onChange } as any}
+        meta={{} as any}
+        form={{ getState: () => ({ values: {} }) } as any}
+        tinaForm={{ id: 'page' } as any}
+      />
+    </CMSContext.Provider>
+  );
+  fireEvent.drop(container.querySelector('input[type="file"]')!, {
+    target: { files: [new File(['x'], 'a.png', { type: 'image/png' })] },
+  });
+};
+
 const foldersFor = async (
   uploadDir: string | undefined,
   { isTinaStore = true, isLocalMode = true } = {}
@@ -19,28 +41,8 @@ const foldersFor = async (
     events: { subscribe: () => () => {}, dispatch: vi.fn() },
   };
 
-  const { container } = render(
-    <CMSContext.Provider value={{ cms, dispatch: vi.fn(), state: {} } as any}>
-      <ImageField
-        field={
-          {
-            name: 'picture',
-            component: 'image',
-            uploadDir: () => uploadDir,
-          } as any
-        }
-        input={{ name: 'picture', value: '', onChange: vi.fn() } as any}
-        meta={{} as any}
-        form={{ getState: () => ({ values: {} }) } as any}
-        tinaForm={{ id: 'page' } as any}
-      />
-    </CMSContext.Provider>
-  );
-
+  dropOnField(cms, { uploadDir: () => uploadDir });
   fireEvent.click(screen.getByText(/Drag 'n' drop a file here/));
-  fireEvent.drop(container.querySelector('input[type="file"]')!, {
-    target: { files: [new File(['x'], 'a.png', { type: 'image/png' })] },
-  });
   await waitFor(() => expect(persist).toHaveBeenCalled());
 
   return [
@@ -92,21 +94,7 @@ describe('image field drop of a taken name', () => {
       alerts: { info, error },
       events: { subscribe: () => () => {}, dispatch: vi.fn() },
     };
-    const { container } = render(
-      <CMSContext.Provider value={{ cms, dispatch: vi.fn() } as any}>
-        <ImageField
-          field={{ name: 'picture', component: 'image', accept } as any}
-          input={{ name: 'picture', value: '', onChange } as any}
-          meta={{} as any}
-          form={{ getState: () => ({ values: {} }) } as any}
-          tinaForm={{ id: 'page' } as any}
-        />
-      </CMSContext.Provider>
-    );
-
-    fireEvent.drop(container.querySelector('input[type="file"]')!, {
-      target: { files: [new File(['x'], 'a.png', { type: 'image/png' })] },
-    });
+    dropOnField(cms, { accept }, onChange);
 
     await waitFor(() => expect(info).toHaveBeenCalled());
     expect(info).toHaveBeenCalledWith(

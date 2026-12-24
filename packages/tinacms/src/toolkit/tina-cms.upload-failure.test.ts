@@ -98,7 +98,7 @@ describe('the upload failure dialog', () => {
     };
 
     expect(await failedDrop({ list: holding, persist })).toEqual([
-      `Not every file was uploaded. \n\n Error: b.png: File already exists: 'b.png'\n\nNew names used: "a.png" as "a-1.png". Check the folder before uploading again.`,
+      `Not every file was uploaded. \n\n Error: b.png: File already exists: 'b.png'\n\nNew names chosen: "a.png" as "a-1.png". Check the folder to see which files were saved before uploading again.`,
     ]);
   });
 
@@ -108,7 +108,7 @@ describe('the upload failure dialog', () => {
     };
 
     expect(await failedDrop({ list: holding, persist })).toEqual([
-      `Couldn't confirm that every file was uploaded: a.png, b.png. \n\n Error: Failed to fetch. "b.png" may still have been saved.\n\nNew names used: "a.png" as "a-1.png". Check the folder before uploading again.`,
+      `Couldn't confirm that every file was uploaded: a.png, b.png. \n\n Error: Failed to fetch. "b.png" may still have been saved.\n\nNew names chosen: "a.png" as "a-1.png". Check the folder to see which files were saved before uploading again.`,
     ]);
   });
 
