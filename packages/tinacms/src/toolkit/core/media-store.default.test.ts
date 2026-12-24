@@ -2803,10 +2803,10 @@ describe('TinaMediaStore — finding what was just uploaded', () => {
   );
 
   it.each([
-    ['is not in the listing', () => page(['0.png'])],
-    ['listing fails', () => makeJsonResponse(401, {})],
-    ['listing repeats its cursor', () => page(['0.png'], 'same')],
-  ])('names the file when it %s', async (_, listing) => {
+    ['the file is not listed', () => page(['0.png'])],
+    ['the listing fails', () => makeJsonResponse(401, {})],
+    ['the listing repeats its cursor', () => page(['0.png'], 'same')],
+  ])('names the file when %s', async (_, listing) => {
     const { store, fetchWithToken, alerts } = buildStore();
     fetchWithToken
       .mockResolvedValueOnce(signedUrl())
