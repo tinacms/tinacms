@@ -10,6 +10,7 @@ import * as React from 'react';
 import { useState } from 'react';
 import { FileError } from 'react-dropzone';
 import { ImageUpload, InputProps } from '../components';
+import { announceNewNames } from '../../components/media/utils';
 import { parse } from './text-format';
 import { wrapFieldsWithMeta } from './wrap-field-with-meta';
 
@@ -98,12 +99,14 @@ export const ImageField = wrapFieldsWithMeta<InputProps, ImageProps>(
           setIsImgUploading(true);
           try {
             if (file) {
-              const [media] = await cms.media.persist([
+              const saved = await cms.media.persist([
                 {
                   directory: uploadDirectory(),
                   file,
                 },
               ]);
+              announceNewNames(cms.alerts, [file], saved);
+              const [media] = saved;
               if (media) {
                 await onChange(media);
               }

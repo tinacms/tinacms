@@ -6,7 +6,7 @@
 "next-tinacms-dos": patch
 ---
 
-Uploading a file whose name is taken is now refused instead of replacing the existing file, on the local dev server and Azure. On DigitalOcean Spaces the name is looked up before the write and refused if it is found; two uploads of one name running at the same moment can still replace each other. To replace a file, delete it first.
+The local dev server and Azure now refuse an upload whose name is taken instead of replacing the existing file. On DigitalOcean Spaces the name is looked up before the write and refused if it is found; two uploads of one name running at the same moment can still replace each other. The admin saves such an upload under a number.
 
 When several files are uploaded together, the local, Azure and DigitalOcean media stores now try every file and then report each one that failed. The alert for such a batch starts "Not every file was uploaded.", and the media manager lists the folder again. Release these packages together.
 

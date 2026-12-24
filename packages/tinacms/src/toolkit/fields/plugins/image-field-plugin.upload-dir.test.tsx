@@ -72,3 +72,41 @@ describe('image field uploadDir', () => {
     }
   );
 });
+
+describe('image field drop of a taken name', () => {
+  it('uses the new file and says so, even when it then refuses the type', async () => {
+    const info = vi.fn();
+    const error = vi.fn();
+    const onChange = vi.fn();
+    const persist = vi
+      .fn()
+      .mockResolvedValue([{ filename: 'a-1.png', src: '/a-1.png' }]);
+    const cms = {
+      media: { open: vi.fn(), persist, accept: '*', store: {} },
+      api: { tina: {} },
+      alerts: { info, error },
+      events: { subscribe: () => () => {}, dispatch: vi.fn() },
+    };
+    const { container } = render(
+      <CMSContext.Provider value={{ cms, dispatch: vi.fn() } as any}>
+        <ImageField
+          field={{ name: 'picture', component: 'image' } as any}
+          input={{ name: 'picture', value: '', onChange } as any}
+          meta={{} as any}
+          form={{ getState: () => ({ values: {} }) } as any}
+          tinaForm={{ id: 'page' } as any}
+        />
+      </CMSContext.Provider>
+    );
+
+    fireEvent.drop(container.querySelector('input[type="file"]')!, {
+      target: { files: [new File(['x'], 'a.png', { type: 'image/png' })] },
+    });
+
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith('/a-1.png'));
+    expect(info).toHaveBeenCalledWith(
+      '"a.png" was saved under a new name: "a-1.png".',
+      10000
+    );
+  });
+});

@@ -2,7 +2,7 @@ import type { MediaWorkflowConfirmBranchEvent } from '@toolkit/form-builder/edit
 import type { TinaCMS } from '@toolkit/tina-cms';
 import { EventBus } from './event';
 import type { Media, MediaUploadOptions } from './media';
-import { MediaRenameError } from './media';
+import { MediaManager, MediaRenameError } from './media';
 import { TinaMediaStore } from './media-store.default';
 import {
   MediaUploadUnconfirmedError,
@@ -3353,5 +3353,109 @@ describe('TinaMediaStore — local folder names', () => {
     await expect(
       store.list({ directory: 'a%2fb', thumbnailSizes: [] })
     ).resolves.toEqual({ items: [], nextOffset: 0 });
+  });
+});
+
+describe('TinaMediaStore behind the manager — a taken name', () => {
+  const held = {
+    cursor: 0,
+    directories: [],
+    files: [{ filename: 'photo.jpg', src: 'https://assets/photo.jpg' }],
+  };
+
+  const upload = ({
+    protectedBranch = false,
+    status = async () => ({ error: false }),
+    cancel = false,
+    putFails = false,
+  } = {}) => {
+    const built = buildStore({
+      usingProtectedBranch: protectedBranch,
+      autoConfirmMediaBranchPrompt: !cancel,
+    });
+    const { store, fetchWithToken, api, events, alerts } = built;
+    if (cancel) {
+      events.subscribe('media:workflow:confirm-branch', (event) =>
+        event.onCancel()
+      );
+    }
+    api.getRequestStatus.mockImplementation(status);
+    fetchWithToken.mockImplementation(async (url: string) =>
+      url.includes('/upload_url/')
+        ? makeJsonResponse(200, { signedUrl: 'https://s3', requestId: 'r' })
+        : makeJsonResponse(200, held)
+    );
+    stubS3PutOk();
+    if (putFails) {
+      vi.mocked(fetch).mockRejectedValue(new Error('Failed to fetch'));
+    }
+    const done = new MediaManager(store, events).persist([
+      { directory: '', file: new File(['x'], 'photo.jpg') },
+    ]);
+    const sent = () =>
+      fetchWithToken.mock.calls
+        .map(([url]) => url as string)
+        .filter((url) => url.includes('/upload_url/'));
+    return { done, sent, alerts, api };
+  };
+
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('names the new branch and the upload after the chosen name', async () => {
+    const { done, sent, api } = upload({ protectedBranch: true });
+
+    await vi.runAllTimersAsync();
+    await done;
+
+    expect(sent()).toEqual([
+      expect.stringContaining('/upload_url/photo-1.jpg'),
+    ]);
+    expect(
+      api.startMediaEditorialWorkflow.mock.calls[0][0].branchName
+    ).toContain('photo-1-jpg');
+  });
+
+  it('sends and saves nothing when the branch prompt is cancelled', async () => {
+    const { done, sent } = upload({ protectedBranch: true, cancel: true });
+
+    await expect(done).resolves.toEqual([]);
+    expect(sent()).toEqual([]);
+  });
+
+  it('gives the new name when the file cannot be shown', async () => {
+    const { done, alerts } = upload();
+
+    await vi.runAllTimersAsync();
+    await done;
+
+    expect(alerts.error).toHaveBeenCalledWith(
+      `"photo-1.jpg" was uploaded but couldn't be shown here. Refresh the media library and look for it.`,
+      { title: 'Uploaded but not shown' }
+    );
+  });
+
+  it('gives the new name when the branch workflow does not finish', async () => {
+    const { done, api, alerts } = upload({ protectedBranch: true });
+    api.waitForEditorialWorkflowStatus.mockRejectedValue(new Error('slow'));
+
+    await vi.runAllTimersAsync();
+    await done;
+
+    expect(alerts.error).toHaveBeenCalledWith(
+      `The branch workflow didn't finish. "photo-1.jpg" may have been saved.`,
+      { title: 'May have been saved' }
+    );
+  });
+
+  it('gives the new name when the upload is not confirmed', async () => {
+    const { done } = upload({ putFails: true });
+
+    await expect(done).rejects.toThrow(
+      'Failed to fetch. "photo-1.jpg" may still have been saved.'
+    );
   });
 });

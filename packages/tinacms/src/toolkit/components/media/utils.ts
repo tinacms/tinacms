@@ -4,6 +4,7 @@ import {
   extensionOf,
 } from '@tinacms/schema-tools';
 import type { Accept } from 'react-dropzone';
+import type { Alerts } from '../../alerts';
 
 const supportedFileTypes = [
   'text/*',
@@ -106,6 +107,13 @@ const MAX_BASENAME_LENGTH = 200;
 // Stands in for a base name that sanitizes away to nothing.
 const FALLBACK_NAME = 'file';
 
+// Cutting by length can leave half an emoji, which `encodeURIComponent` rejects.
+const cutBase = (base: string, limit: number): string =>
+  base
+    .slice(0, limit)
+    .replace(/[\uD800-\uDBFF]$/, '')
+    .replace(/[.\-]+$/, '') || FALLBACK_NAME;
+
 /**
  * Splits a filename into its base and extension using the same final-dot rule
  * as {@link sanitizeFilename}, so both agree on what the extension is.
@@ -152,12 +160,98 @@ export const sanitizeFilename = (filename: string): string => {
   if (!base) base = FALLBACK_NAME;
 
   if (base.length > MAX_BASENAME_LENGTH) {
-    base =
-      base.slice(0, MAX_BASENAME_LENGTH).replace(/[.\-]+$/, '') ||
-      FALLBACK_NAME;
+    base = cutBase(base, MAX_BASENAME_LENGTH);
   }
 
   return `${base}${ext}`;
+};
+
+// Some names change again when cleaned twice, and stores clean them again.
+export const cleanFilename = (filename: string): string => {
+  const clean = sanitizeFilename(filename);
+  return clean === filename ? clean : cleanFilename(clean);
+};
+
+/** macOS and Windows disks ignore letter case and Unicode form. */
+export const filenameKey = (filename: string): string =>
+  filename.normalize('NFC').toLowerCase();
+
+/** The name a file is saved under: cleaned, and numbered when `taken` has it. */
+export const freeFilename = (
+  filename: string,
+  taken: ReadonlySet<string>
+): string => {
+  const clean = cleanFilename(filename);
+  const { base, ext } = splitFilename(clean);
+  let name = clean;
+  for (let n = 1; taken.has(filenameKey(name)); n++) {
+    const suffix = `-${n}`;
+    name = `${cutBase(base, MAX_BASENAME_LENGTH - suffix.length)}${suffix}${ext}`;
+  }
+  return name;
+};
+
+export const lastSegment = (path: string): string =>
+  path.split('/').filter(Boolean).pop() ?? '';
+
+export const listNewNames = (
+  renamed: readonly { from: string; to: string }[]
+): string => renamed.map(({ from, to }) => `"${from}" as "${to}"`).join(', ');
+
+/**
+ * What to tell the editor when the store saved any dropped file under a name
+ * other than its own.
+ */
+export const newNamesMessage = (
+  files: readonly File[],
+  saved: readonly { filename: string }[]
+): { text: string; count: number } | undefined => {
+  const isSavedAs = (file: File, filename: string): boolean => {
+    const sent = cleanFilename(file.name);
+    const name = lastSegment(filename).normalize('NFC');
+    // Cloudinary reports a name without its extension.
+    return name === sent || name === splitFilename(sent).base;
+  };
+  // With fewer items than files, pairing them by position would be a guess.
+  const paired = files.length === saved.length;
+  const renamed = saved.flatMap(({ filename }, i) => {
+    const kept = paired
+      ? isSavedAs(files[i], filename)
+      : files.some((file) => isSavedAs(file, filename));
+    if (kept) return [];
+    return [{ from: paired ? files[i].name : '', to: lastSegment(filename) }];
+  });
+  const count = renamed.length;
+  if (!count) return;
+  let text: string;
+  if (!paired) {
+    const names = renamed.map(({ to }) => `"${to}"`).join(', ');
+    text = `Some files were saved under new names: ${names}.`;
+  } else if (count === 1) {
+    const [{ from, to }] = renamed;
+    text = `"${from}" was saved under a new name: "${to}".`;
+  } else {
+    text = `These files were saved under new names: ${listNewNames(renamed)}.`;
+  }
+  return { text, count };
+};
+
+/**
+ * Shows {@link newNamesMessage} after an upload. Several names go in a dialog,
+ * which scrolls and stays open.
+ */
+export const announceNewNames = (
+  alerts: Pick<Alerts, 'info' | 'error'>,
+  files: readonly File[],
+  saved: readonly { filename: string }[]
+): void => {
+  const message = newNamesMessage(files, saved);
+  if (!message) return;
+  if (message.count === 1) {
+    alerts.info(message.text, 10000);
+  } else {
+    alerts.error(message.text, { title: 'Saved under new names' });
+  }
 };
 
 /**

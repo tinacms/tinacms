@@ -6,6 +6,9 @@ import {
   previewRename,
   sanitizeFilename,
   splitFilename,
+  filenameKey,
+  freeFilename,
+  newNamesMessage,
 } from './utils';
 
 describe('isImage / isVideo', () => {
@@ -225,5 +228,63 @@ describe('previewRename', () => {
   it('only previews when the result differs from what was typed', () => {
     expect(previewRename('renamed', 'photo.jpg').preview).toBeNull();
     expect(previewRename('my photo', 'photo.jpg').preview).toBe('my-photo.jpg');
+  });
+});
+
+describe('freeFilename', () => {
+  const long = 'x'.repeat(200);
+
+  it.each([
+    [`${long}.jpg`, `${'x'.repeat(198)}-1.jpg`],
+    ['a.\u0001', 'a-1'],
+    [`${'x'.repeat(199)}\ud83d\ude00.jpg`, `${'x'.repeat(198)}-1.jpg`],
+    [`${'x'.repeat(197)}\ud83d\ude00x.jpg`, `${'x'.repeat(197)}-1.jpg`],
+  ])('keeps the number through another cleaning of %j', (name, numbered) => {
+    const taken = new Set([filenameKey(freeFilename(name, new Set()))]);
+
+    const free = freeFilename(name, taken);
+
+    expect(free).toBe(numbered);
+    expect(sanitizeFilename(free)).toBe(free);
+    expect(() => encodeURIComponent(free)).not.toThrow();
+  });
+
+  it('never leaves half an emoji at the cut', () => {
+    const name = `${'x'.repeat(199)}\ud83d\ude00.jpg`;
+
+    expect(freeFilename(name, new Set())).toBe(`${'x'.repeat(199)}.jpg`);
+  });
+});
+
+describe('newNamesMessage', () => {
+  const message = (dropped: string[], saved: string[]) =>
+    newNamesMessage(
+      dropped.map((name) => new File(['x'], name)),
+      saved.map((filename) => ({ filename }))
+    )?.text;
+
+  it.each([
+    [['My Photo.jpg'], ['My-Photo.jpg']],
+    [['photo.jpg'], ['photo']],
+    [['a.\u0001'], ['a']],
+    [['a\u0308.jpg'], ['dir/\u00e4.jpg']],
+    [['a.jpg'], []],
+    [['a.jpg', 'b.jpg'], ['b.jpg']],
+  ])('is silent for %j saved as %j', (dropped, saved) => {
+    expect(message(dropped, saved)).toBeUndefined();
+  });
+
+  it('gives each new name beside the one dropped', () => {
+    expect(
+      message(['a.jpg', 'b.jpg', 'c.jpg'], ['a-1.jpg', 'b-1.jpg', 'c.jpg'])
+    ).toBe(
+      'These files were saved under new names: "a.jpg" as "a-1.jpg", "b.jpg" as "b-1.jpg".'
+    );
+  });
+
+  it('lists only the new names when some files are missing', () => {
+    expect(message(['a.jpg', 'b.jpg'], ['a-1.jpg'])).toBe(
+      'Some files were saved under new names: "a-1.jpg".'
+    );
   });
 });

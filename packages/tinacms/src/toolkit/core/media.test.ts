@@ -1,5 +1,6 @@
 import { EventBus } from './event';
 import {
+  E_UNAUTHORIZED,
   Media,
   MediaManager,
   MediaRenameError,
@@ -103,5 +104,225 @@ describe('MediaManager.rename', () => {
     expect(error).toBeInstanceOf(MediaRenameError);
     expect(error.code).toBe('UNSUPPORTED');
     expect(seen).toHaveLength(0);
+  });
+});
+
+describe('MediaManager.persist', () => {
+  const upload = (name: string, directory = '') => ({
+    directory,
+    file: new File(['x'], name, { type: 'image/png', lastModified: 5 }),
+  });
+
+  /** A store holding the given listing pages, which records what it is sent. */
+  const folderStore = (...pages: string[][]) => {
+    const sent: MediaUploadOptions[][] = [];
+    const list = vi.fn(
+      async ({ offset }: { offset?: string | number } = {}) => {
+        const page = Number(offset ?? 0);
+        return {
+          items: (pages[page] ?? []).map((name) => media(name)),
+          nextOffset: page + 1 < pages.length ? page + 1 : undefined,
+        };
+      }
+    );
+    const store = buildStore({
+      list,
+      async persist(files) {
+        sent.push(files);
+        return files.map(({ file }) => media(file.name));
+      },
+    });
+    const names = () => sent.map((files) => files.map((f) => f.file.name));
+    return { store, list, sent, names };
+  };
+
+  it.each([
+    ['my photo.jpg', 'My-Photo.jpg', 'my-photo-1.jpg'],
+    ['photo.jpg', 'Photo.jpg', 'photo-1.jpg'],
+    ['\u00e4.jpg', 'a\u0308.jpg', '\u00e4-1.jpg'],
+    ['trips', 'trips', 'trips-1'],
+    ['trips', '/trips', 'trips-1'],
+    ['trips', 'trips/', 'trips-1'],
+  ])('numbers %s when the folder has %s', async (name, held, saved) => {
+    const { store, names } = folderStore([held]);
+
+    await buildManager(store).manager.persist([upload(name)]);
+
+    expect(names()).toEqual([[saved]]);
+  });
+
+  it('reads every page, past an empty one, and takes the first free number', async () => {
+    const { store, names, list } = folderStore(
+      ['other.png'],
+      [],
+      ['a.png', 'a-1.png']
+    );
+    const { manager } = buildManager(store);
+
+    await manager.persist([upload('a.png')]);
+    await manager.persist([upload('a.png')]);
+
+    expect(names()).toEqual([['a-2.png'], ['a-2.png']]);
+    expect(list).toHaveBeenCalledTimes(6);
+  });
+
+  it('numbers two files of one drop that clean to the same name', async () => {
+    const { store, names } = folderStore([]);
+
+    await buildManager(store).manager.persist([
+      upload('a b.png'),
+      upload('a-b.png'),
+    ]);
+
+    expect(names()).toEqual([['a-b.png', 'a-b-1.png']]);
+  });
+
+  it.each([
+    [undefined, ''],
+    ['/', ''],
+    ['/a', 'a'],
+    ['./a//b/', 'a/b'],
+  ])('lists the folder of %s as "%s"', async (directory, folder) => {
+    const { store, list, sent } = folderStore([]);
+
+    await buildManager(store).manager.persist([
+      { directory, file: upload('a.png').file } as MediaUploadOptions,
+    ]);
+
+    expect(list.mock.calls[0][0]).toMatchObject({ directory: folder });
+    expect(sent[0][0].directory).toBe(directory ?? '');
+  });
+
+  it('keeps the file type and date of a numbered file, and an unchanged file', async () => {
+    const { store, sent } = folderStore(['a.png']);
+    const free = upload('b.png');
+
+    await buildManager(store).manager.persist([upload('a.png'), free]);
+
+    expect(sent[0][0].file).toMatchObject({
+      name: 'a-1.png',
+      type: 'image/png',
+      lastModified: 5,
+    });
+    expect(sent[0][1].file).toBe(free.file);
+  });
+
+  it('makes a second upload wait for the first, also when it fails', async () => {
+    const held: string[] = [];
+    let fails = true;
+    const { manager } = buildManager(
+      buildStore({
+        list: async () => ({ items: held.map((name) => media(name)) }),
+        async persist(files) {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          if (fails) {
+            fails = false;
+            throw new Error('offline');
+          }
+          held.push(...files.map((f) => f.file.name));
+          return [];
+        },
+      })
+    );
+
+    await Promise.allSettled(
+      [1, 2, 3].map(() => manager.persist([upload('a.png')]))
+    );
+
+    expect(held).toEqual(['a.png', 'a-1.png']);
+  });
+
+  it('sends the files given at the call when the caller changes its array', async () => {
+    const { store, names, sent } = folderStore([]);
+    const files = [upload('a.png', 'x'), upload('b.png', 'x')];
+
+    const done = buildManager(store).manager.persist(files);
+    files[0].directory = 'y';
+    files[1] = upload('c.png');
+    files.push(upload('d.png'));
+    await done;
+
+    expect(names()).toEqual([['a.png', 'b.png']]);
+    expect(sent[0][0].directory).toBe('x');
+  });
+
+  it.each([
+    ['a static store', { isStatic: true }, [upload('a.png')]],
+    ['an empty drop', {}, []],
+  ])('lists nothing for %s', async (_case, overrides, files) => {
+    const { store, list } = folderStore([]);
+
+    await buildManager({ ...store, ...overrides }).manager.persist(files);
+
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['fails', async () => Promise.reject(new TypeError('x is undefined'))],
+    ['repeats a page', async () => ({ items: [], nextOffset: 'same' })],
+  ])('sends nothing when the listing %s', async (_case, list) => {
+    const persist = vi.fn();
+    const { manager, seen } = buildManager(buildStore({ list, persist }));
+
+    await expect(manager.persist([upload('a.png')])).rejects.toThrow(
+      "Couldn't check the folder for files with the same name"
+    );
+
+    expect(persist).not.toHaveBeenCalled();
+    expect(seen.map((e) => e.type)).toEqual([
+      'media:upload:start',
+      'media:upload:failure',
+    ]);
+  });
+
+  it('passes on a MediaListError from the listing', async () => {
+    const { manager } = buildManager(
+      buildStore({ list: () => Promise.reject(E_UNAUTHORIZED) })
+    );
+
+    await expect(manager.persist([upload('a.png')])).rejects.toBe(
+      E_UNAUTHORIZED
+    );
+  });
+
+  it('wraps a shared store error afresh each time a numbered drop fails', async () => {
+    const shared = new TypeError('Too large');
+    const { manager, seen } = buildManager(
+      buildStore({
+        list: async () => ({ items: [media('a.png')] }),
+        persist: () => Promise.reject(shared),
+      })
+    );
+    const drop = () =>
+      manager.persist([upload('a.png'), upload('b.png')]).catch((e) => e);
+
+    await drop();
+    const error = await drop();
+
+    expect(error.message).toBe(
+      'Too large\n\nNew names used: "a.png" as "a-1.png". Check the folder before uploading again.'
+    );
+    expect(error.name).toBe('TypeError');
+    expect(error.cause).toBe(shared);
+    expect(shared.message).toBe('Too large');
+    expect(seen.at(-1)).toMatchObject({ error });
+    expect(seen.map((e) => e.type)).not.toContain('media:list:start');
+  });
+
+  it.each([
+    ['one file', ['a.png']],
+    ['no new name', ['b.png', 'c.png']],
+  ])('passes on the store error for %s', async (_case, names) => {
+    const refused = new Error('Too large');
+    const { manager } = buildManager(
+      buildStore({
+        list: async () => ({ items: [media('a.png')] }),
+        persist: () => Promise.reject(refused),
+      })
+    );
+
+    await expect(
+      manager.persist(names.map((name) => upload(name)))
+    ).rejects.toBe(refused);
   });
 });
