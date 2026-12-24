@@ -871,15 +871,21 @@ describe('row actions', () => {
     ]);
   });
 
-  it('shows the path alone for a referrer with no title', async () => {
-    world.referrers = [{ collection: 'post', path: `${ROOT}/untitled.md` }];
-    renderTable();
-    const dialog = await openDeleteFor(userEvent.setup(), 'Beta');
-    const list = await within(dialog).findByRole('list');
-    expect(within(list).getByRole('listitem')).toHaveTextContent(
-      new RegExp(`^${ROOT}/untitled\\.md$`)
-    );
-  });
+  it.each([undefined, '   '])(
+    'shows the path alone for a referrer titled %j',
+    async (title) => {
+      world.referrers = [
+        { collection: 'post', path: `${ROOT}/untitled.md`, title },
+      ];
+      renderTable();
+      const dialog = await openDeleteFor(userEvent.setup(), 'Beta');
+      const list = await within(dialog).findByRole('list');
+      // Exact text: `toHaveTextContent` hides a title of spaces.
+      expect(within(list).getByRole('listitem').textContent).toBe(
+        `${ROOT}/untitled.md`
+      );
+    }
+  );
 
   it('keeps the Deleted toast when deleting the last row of the last page drops the table back a page', async () => {
     const user = userEvent.setup();

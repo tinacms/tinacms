@@ -21,6 +21,10 @@ import {
   valuesMessage,
 } from '../preview/protocol';
 import { LabelledFields } from '../test/labelled-fields';
+import {
+  type CollectionActions,
+  useCollectionActions,
+} from './collection-documents';
 import { FormScopeContext } from './context';
 import { itemLevel } from './form-view-state';
 import { FormProvider, TinaProvider } from './index';
@@ -218,6 +222,168 @@ describe('usePreviewConnection reference resolution', () => {
       )
     );
   });
+});
+
+describe('usePreviewConnection after a rename', () => {
+  const at = (name: string) => `content/pages/${name}.mdx`;
+
+  const renderPreviewOfPages = async (files: Map<string, TinaDocument>) => {
+    const move = (from: string, to: string) => {
+      const document = files.get(from);
+      if (!document) return;
+      files.delete(from);
+      files.set(to, document);
+    };
+    const contentPlugin = definePlugin({
+      name: 'test:content:files',
+      provides: ['content'],
+      client: async () => ({
+        default: {
+          slice: (): Partial<ContentProvider> => ({
+            get: async (_c, p) => {
+              const document = files.get(p);
+              return document ? { path: p, document } : null;
+            },
+            list: async () => connectionOf([]),
+            update: async (_c, p, value) => ({ path: p, document: value }),
+            delete: async (_c, p) => {
+              files.delete(p);
+            },
+            rename: async (_c, from, to) => {
+              move(from, to);
+              return { entry: { path: to }, referrers: [] };
+            },
+            renameFolder: async (_c, from, to) => {
+              const prefix = `content/pages/${from}/`;
+              const moved = [...files.keys()]
+                .filter((p) => p.startsWith(prefix))
+                .map((p) => ({
+                  from: p,
+                  to: `content/pages/${to}/${p.slice(prefix.length)}`,
+                }));
+              for (const pair of moved) move(pair.from, pair.to);
+              return {
+                folder: { path: to, name: to, documentCount: moved.length },
+                moved,
+                referrers: [],
+              };
+            },
+          }),
+        },
+      }),
+    });
+    const config = asResolvedConfig({
+      plugins: [
+        stringFieldPlugin,
+        referenceFieldPlugin,
+        contentPlugin,
+        coreValidatorsPlugin,
+      ],
+      schema: { collections: [referenceCollection, pageCollection] },
+    });
+    const actions: { current?: CollectionActions } = {};
+    function Actions() {
+      actions.current = useCollectionActions('page');
+      return null;
+    }
+    const iframe = fakeIframe();
+    // The page that references `target` mounts anew on each open.
+    function Ui({ target, visit }: { target: string; visit: number }) {
+      return (
+        <TinaProvider config={config}>
+          <Actions />
+          <FormProvider
+            key={visit}
+            collection={referenceCollection}
+            path={`content/posts/visit-${visit}.mdx`}
+            document={{ title: 'Hello', page: target }}
+          >
+            <LabelledFields />
+            <Connection
+              iframeRef={iframe.ref}
+              options={{
+                open: {
+                  collection: 'post',
+                  path: `content/posts/visit-${visit}.mdx`,
+                },
+              }}
+            />
+          </FormProvider>
+        </TinaProvider>
+      );
+    }
+    let visit = 0;
+    const view = render(<Ui target={at('a/x')} visit={visit} />);
+    const open = async (target: string, title: string) => {
+      visit += 1;
+      iframe.postMessage.mockClear();
+      view.rerender(<Ui target={target} visit={visit} />);
+      await screen.findByLabelText(/^Title\b/);
+      hear(iframe);
+      await waitFor(() =>
+        expect(iframe.postMessage).toHaveBeenCalledWith(
+          valuesMessage({ title: 'Hello', page: { title } }),
+          window.origin
+        )
+      );
+    };
+    await screen.findByLabelText(/^Title\b/);
+    const run = (action: (to: CollectionActions) => Promise<unknown>) =>
+      act(async () => {
+        if (actions.current) await action(actions.current);
+      });
+    return { open, run };
+  };
+
+  const twoFiles = () =>
+    new Map<string, TinaDocument>([
+      [at('a/x'), { title: 'Mine' }],
+      [at('b/x'), { title: 'Theirs' }],
+    ]);
+
+  it.each([
+    [
+      'document',
+      (to: CollectionActions) => to.renameDocument(at('a/x'), at('a/y')),
+      (to: CollectionActions) => to.renameDocument(at('a/y'), at('a/x')),
+    ],
+    [
+      'folder',
+      (to: CollectionActions) => to.renameFolder('a', 'c'),
+      (to: CollectionActions) => to.renameFolder('c', 'a'),
+    ],
+  ])(
+    'reads a referenced document again after a %s rename there and back',
+    async (_kind, there, back) => {
+      const { open, run } = await renderPreviewOfPages(twoFiles());
+      await open(at('a/x'), 'Mine');
+      await run(there);
+      await run(back);
+      await open(at('a/x'), 'Mine');
+    }
+  );
+
+  it.each([
+    [
+      'document',
+      (to: CollectionActions) => to.deleteDocument(at('b/x')),
+      (to: CollectionActions) => to.renameDocument(at('a/x'), at('b/x')),
+    ],
+    [
+      'folder',
+      (to: CollectionActions) => to.deleteDocument(at('b/x')),
+      (to: CollectionActions) => to.renameFolder('a', 'b'),
+    ],
+  ])(
+    'reads a referenced document again after a %s rename onto a deleted name',
+    async (_kind, remove, rename) => {
+      const { open, run } = await renderPreviewOfPages(twoFiles());
+      await open(at('b/x'), 'Theirs');
+      await run(remove);
+      await run(rename);
+      await open(at('b/x'), 'Mine');
+    }
+  );
 });
 
 describe('usePreviewConnection', () => {

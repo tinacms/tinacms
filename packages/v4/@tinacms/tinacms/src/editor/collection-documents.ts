@@ -106,15 +106,21 @@ export class UnsavedReferrersError extends Error {
   }
 }
 
+export interface UnstoredDocument {
+  collection: string;
+  path: string;
+  title?: string;
+}
+
 /**
- * A rename was refused because the browser cannot store unsaved edits. Nothing
- * was renamed. A folder rename lists the affected documents in `documents`; a
- * document rename lists none, because its dialog already names the document.
+ * The browser cannot store unsaved edits, so the rename does not run. A folder
+ * rename lists those documents in `documents`. A document rename lists none,
+ * because its dialog names the document.
  */
 export class UnstoredEditsError extends Error {
-  readonly documents: DocumentReferrer[];
+  readonly documents: UnstoredDocument[];
 
-  constructor(documents: DocumentReferrer[] = []) {
+  constructor(documents: UnstoredDocument[] = []) {
     const what =
       documents.length === 0
         ? 'this document'
@@ -466,11 +472,12 @@ export const useCollectionActions = (collection: string): CollectionActions => {
     queryClient.setQueryData(queryKey, null);
   };
 
-  // A file has moved to this path. A cached read is of the file that was there
-  // before, and a stored draft equal to it would be removed as saved. The next
-  // open waits for the provider.
+  // A file moves to this path, and a cached read shows the old file there. A
+  // stored draft equal to it then looks saved. A reset entry holds no data, and
+  // the preview does not read it again, so remove each entry with no observer.
   const forgetRead = (path: string) => {
     const queryKey = contentKeys.document(collection, path, branch);
+    queryClient.removeQueries({ queryKey, exact: true, type: 'inactive' });
     void queryClient.resetQueries({ queryKey, exact: true });
   };
 
@@ -553,7 +560,7 @@ export const useCollectionActions = (collection: string): CollectionActions => {
       refuseUnsavedReferrers((path) => isUnder(path, fromDirectory));
       const unstored = await attempt(async () => {
         const { forms, collections } = readFormStore();
-        const blocked: DocumentReferrer[] = [];
+        const blocked: UnstoredDocument[] = [];
         for (const id of openFormIds(forms)) {
           if (!isUnder(id, fromDirectory) || !hasNoFileUnder(forms[id])) {
             continue;

@@ -930,7 +930,7 @@ describe('useCollectionActions', () => {
     });
     await act(() => result.current.renameFolder('a', 'b'));
     // A file is there, so the entry is not "no file".
-    expect(queryClient.getQueryData(cachedKey(to))).not.toBeNull();
+    expect(queryClient.getQueryData(cachedKey(to))).toBeUndefined();
     expect(readFormStore().failures[toFormId(to)]).toBe(1);
   });
 
