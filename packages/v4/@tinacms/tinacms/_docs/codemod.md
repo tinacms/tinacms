@@ -10,7 +10,7 @@ The command never changes or removes a value that you wrote. It only does these:
 - It changes the type `Collection` to `CollectionSchema`.
 - It takes `defineSchema(...)` off the object that it returns.
 - It adds `plugins` to a config that has none.
-- It adds `format: 'md'` to a collection that has none, because v3 assumes it.
+- It adds `format: 'md'` to a collection that has none, because v3 assumes it. See [A missing `format`](#a-missing-format).
 
 Other code reads the same values as before. Two things change for that code:
 
@@ -38,21 +38,38 @@ Other code reads the same values as before. Two things change for that code:
 
 You can run the command again after a change by hand. A second run does not write converted code again.
 
-Options: `--root <dir>` sets the project root. `--config <path>` names the config. The exit code is 1 only when the command cannot run.
+Options:
+
+- `--root <dir>` sets the project root.
+- `--config <path>` names the config.
+
+The exit code is 1 only when the command cannot run.
+
+## A missing `format`
+
+The command adds a `format` only when it can read every collection in the config. A collection that it cannot read can take its `format` from another collection. For example, `{ format: 'mdx', ...Post }` stays `mdx` only while `Post` has no `format`.
+
+If it cannot read one, the command lists each missing `format`. Write out the collection that it cannot read. Then run the command again.
+
+## Two files with the same name
+
+TypeScript can read `post.ts` while `codegen` loads `post.js`. The command then stops and names both files. Delete or rename the file that you do not use. Then run the command again.
 
 ## What it handles
 
 - The config that the default export of the config file leads to.
 - `defineConfig` and `defineStaticConfig` from `tinacms`.
 - `defineSchema(...)`.
-- A config with no `plugins`. It gets `localContentPlugin()` and `localMediaPlugin()`. A literal `media.tina.mediaRoot` goes to the `localMediaPlugin` that the command adds.
+- A config with no `plugins`. It gets `localContentPlugin()` and `localMediaPlugin()`.
+- A literal `media.tina.mediaRoot`. It goes to the `localMediaPlugin` that the command adds.
 - The type `Collection`.
-- A collection with no `format`.
+- A collection with no `format`, when the command can read every collection.
 
 ## What you do by hand
 
 - Fields, templates, blocks and embeds. Write them with the `t.*` builders.
-- All settings in the list. Each group says what to do. For example, `media`, a `path` with a slash at an end and `ui.allowedActions` stay until you change them.
+- All settings in the list. Each group says what to do.
+- `media`, a `path` with a slash at an end and `ui.allowedActions` stay until you change them.
 - Code that the command cannot read: function calls, ternaries, computed keys and `let`.
 - Code in `node_modules`, in a file that git ignores, or outside the root.
 - The site code, the custom field components and `package.json`.
@@ -61,7 +78,8 @@ Other code can read an object that you change. Search your project for its name 
 
 ## Notes for v4
 
-- v3 stores an image as `/uploads/hero.jpg`. v4 stores `hero.jpg`. The codemod changes no document. A `t.image` field cannot save the v3 form.
+- `media.tina.static` and `media.accept` have no setting in v4. A media plugin of your own can do both.
+- v3 stores an image as `/uploads/hero.jpg`. v4 stores `hero.jpg`. The command changes no document. A `t.image` field cannot save the v3 form.
 - `required()` has no effect on a boolean field.
 - The templates of one collection must give their `isBody` field the same name.
 - `codegen` loads the config and every file that it imports without the `paths` of your `tsconfig`. Make an alias import there relative, or move the schema out of the component file.

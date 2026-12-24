@@ -16,7 +16,6 @@ export const git = async (cwd: string, ...args: string[]): Promise<string> => {
 
 export const EDITABLE = /\.(ts|tsx|js|jsx|mjs)$/;
 
-/** The source files that git sees in the root, without links and dependencies. */
 export const listProjectFiles = async (root: string): Promise<string[]> => {
   const listed = await git(
     root,
@@ -127,6 +126,8 @@ export const resolveModule = (
 };
 
 export interface Project {
+  /** A path as the person can open it from the folder of the command. */
+  display: (file: string) => string;
   program: ts.Program;
   checker: ts.TypeChecker;
   optionsFor: OptionsFor;
@@ -140,7 +141,8 @@ export interface Project {
 export const openProject = (
   root: string,
   files: string[],
-  configPath: string
+  configPath: string,
+  cwd = root
 ): Project => {
   const { main, optionsFor } = compilerOptions(root, configPath);
   const host = ts.createCompilerHost(main);
@@ -158,6 +160,7 @@ export const openProject = (
     program,
     checker: program.getTypeChecker(),
     optionsFor,
+    display: (file) => path.relative(cwd, file).replaceAll('\\', '/'),
     editable: new Map(
       files.flatMap((file) => {
         const source = program.getSourceFile(file);

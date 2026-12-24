@@ -15,7 +15,6 @@ export const lineStartOf = (text: string, pos: number): number =>
 export const indentAt = (text: string, pos: number): string =>
   /^[ \t]*/.exec(text.slice(lineStartOf(text, pos)))?.[0] ?? '';
 
-/** Comments inside a range that the caller deletes or replaces. */
 export const commentsIn = (
   source: ts.SourceFile,
   start: number,
@@ -145,7 +144,7 @@ export const applyEdits = (text: string, edits: Edit[]): string => {
   return result + text.slice(copied);
 };
 
-/** Where a position of the original text lands once `edits` are applied. */
+/** Where `edits` move a position of the original text. */
 export const movedPosition = (pos: number, edits: Edit[]): number => {
   let shift = 0;
   for (const edit of ordered(edits)) {

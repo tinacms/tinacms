@@ -6,9 +6,11 @@ import type { Rewrite } from '../../codemod/run';
 import { findConfigPath } from './codegen';
 
 export interface CodemodOptions {
+  /** The folder of the command. Printed paths start here. */
+  cwd: string;
   rootDir: string;
   configPath?: string;
-  /** The flags that `codegen` needs too, such as `--root`. */
+  /** The flags that `codegen` needs too. */
   sameFlags: string[];
   dryRun: boolean;
   log: (message: string) => void;
@@ -62,7 +64,7 @@ const gitProblem = (root: string, cause: unknown): string => {
 const uncommitted = async (
   git: (...args: string[]) => Promise<string>,
   files: string[]
-): Promise<string[]> => {
+): Promise<{ changed: string[]; hidden: string[] }> => {
   const status = await git(
     'status',
     '--porcelain',
@@ -73,16 +75,18 @@ const uncommitted = async (
     ...files
   );
   const flags = await git('ls-files', '-v', '-z', '--', ...files);
-  return [
-    ...status
+  return {
+    // Git lists these from the root of the repository.
+    changed: status
       .split('\0')
       .filter(Boolean)
       .map((entry) => entry.slice(3)),
-    ...flags
+    // And these from the folder that it runs in.
+    hidden: flags
       .split('\0')
       .filter((entry) => /^([a-z]|S) /.test(entry))
       .map((entry) => entry.slice(2)),
-  ];
+  };
 };
 
 export const runCodemod = async (options: CodemodOptions): Promise<void> => {
@@ -99,6 +103,7 @@ export const runCodemod = async (options: CodemodOptions): Promise<void> => {
     );
   }
   const root = await realpath(options.rootDir);
+  const cwd = await realpath(options.cwd);
   const repository = await git(root, 'rev-parse', '--show-toplevel').then(
     (out) => out.trim(),
     (cause) => {
@@ -112,7 +117,10 @@ export const runCodemod = async (options: CodemodOptions): Promise<void> => {
     );
   }
 
-  const pass = walkProject(openProject(root, files, configPath), configPath);
+  const pass = walkProject(
+    openProject(root, files, configPath, cwd),
+    configPath
+  );
   const changed = rewrites(pass);
   const originals = await Promise.all(changed.map(readOriginal));
   const written = changed.map((rewrite, index) => ({
@@ -123,9 +131,27 @@ export const runCodemod = async (options: CodemodOptions): Promise<void> => {
   if (options.dryRun) {
     await logDiffs(written, repository, options.log);
   } else if (written.length) {
-    await write(written, root, (...args) => git(root, ...args), options.log);
+    const place = (base: string, file: string) =>
+      path.relative(cwd, path.resolve(base, file)).replaceAll('\\', '/');
+    await write(
+      written,
+      async () => {
+        const { changed, hidden } = await uncommitted(
+          (...args) => git(root, ...args),
+          written.map(({ file }) => path.relative(root, file))
+        );
+        return [
+          ...changed.map((file) => place(repository, file)),
+          ...hidden.map((file) => place(root, file)),
+        ];
+      },
+      options.log
+    );
   }
-  await logReport(pass.items, changed, root, options);
+  await logReport(pass.items, changed, cwd, options);
+  if (!changed.length && pass.items.length) {
+    options.log('\nNo files changed. These items still need manual edits.');
+  }
   if (changed.length) logNextSteps(options);
   else if (!pass.items.length) {
     options.log(
@@ -153,18 +179,14 @@ type Written = Rewrite & { raw: string; bom: string };
 
 const write = async (
   written: Written[],
-  root: string,
-  git: (...args: string[]) => Promise<string>,
+  findDirty: () => Promise<string[]>,
   log: (message: string) => void
 ) => {
   await Promise.all(written.map(({ file }) => access(file, constants.W_OK)));
-  const dirty = await uncommitted(
-    git,
-    written.map(({ file }) => path.relative(root, file))
-  );
+  const dirty = await findDirty();
   if (dirty.length) {
     throw new Error(
-      `No file was written. Commit these files first, so that git can undo the change:\n  ${dirty.join('\n  ')}`
+      `Cannot convert files with uncommitted changes. No file was written. Commit these files first, so that git can undo the change, and run again:\n  ${dirty.join('\n  ')}`
     );
   }
   const done: string[] = [];
@@ -207,7 +229,7 @@ const logDiffs = async (
 const logReport = async (
   items: Item[],
   changed: Rewrite[],
-  root: string,
+  cwd: string,
   { dryRun, log }: CodemodOptions
 ) => {
   if (!items.length) return;
@@ -228,9 +250,11 @@ const logReport = async (
     formatReport(items, ({ file, pos }) => {
       const rewrite = dryRun ? undefined : rewritten.get(file);
       const at = rewrite ? movedPosition(pos, rewrite.edits) : pos;
+      const lines = texts.get(file)!.slice(0, at).split('\n');
       return {
-        path: path.relative(root, file),
-        line: texts.get(file)!.slice(0, at).split('\n').length,
+        path: path.relative(cwd, file).replaceAll('\\', '/'),
+        line: lines.length,
+        column: lines.at(-1)!.length + 1,
       };
     })
   );

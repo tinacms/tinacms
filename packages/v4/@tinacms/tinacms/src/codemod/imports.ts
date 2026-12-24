@@ -94,7 +94,6 @@ const importsFrom = (source: ts.SourceFile) =>
       ts.isStringLiteral(statement.moduleSpecifier)
   );
 
-// The local name under which a file imports a v4 name.
 const existingName = (
   source: ts.SourceFile,
   imported: string
@@ -105,7 +104,6 @@ const existingName = (
     .find((element) => (element.propertyName ?? element.name).text === imported)
     ?.name.text;
 
-/** The local name of a v4 import that the rewrite adds to a file. */
 export const addImport = (
   pass: Pass,
   source: ts.SourceFile,
@@ -143,7 +141,6 @@ const referencesTo = (
   return found;
 };
 
-// Removes named imports and keeps the comments between them.
 const removeSpecifiers = (
   source: ts.SourceFile,
   elements: ts.NodeArray<ts.ImportSpecifier>,
@@ -182,13 +179,11 @@ const declarationText = (
   return `import ${typeOnly ? 'type ' : ''}{ ${names.join(', ')} } from ${quote}${V4_PACKAGE}${quote}${semicolon}`;
 };
 
-// `a`, `a as b`, or `type a` in a declaration that also imports values.
 const specifierText = ({ imported, local }: Wanted, typeOnly: boolean) => {
   const type = !typeOnly && TYPE_NAMES.has(imported) ? 'type ' : '';
   return `${type}${imported === local ? imported : `${imported} as ${local}`}`;
 };
 
-// Which named imports of a v3 declaration the rewrite renames and removes.
 const planImport = (pass: Pass, declaration: NamedImport) => {
   const { checker } = pass.project;
 
@@ -209,15 +204,89 @@ const planImport = (pass: Pass, declaration: NamedImport) => {
   return { declaration, elements, removed, renames };
 };
 
+const isV3Module = (specifier: ts.Expression | undefined): boolean =>
+  !!specifier &&
+  ts.isStringLiteralLike(specifier) &&
+  (specifier.text === V3_PACKAGE ||
+    specifier.text.startsWith(`${V3_PACKAGE}/`));
+
+const reportImport = (pass: Pass, node: ts.Node, name: string) =>
+  report(pass, node, {
+    kind: 'import',
+    name,
+    title: 'import',
+    action: REASONS.v3Import,
+  });
+
+// `import('tinacms')`, as code, as a type or in a JSDoc comment.
+const importedBy = (node: ts.Node): ts.Expression | undefined => {
+  if (ts.isImportTypeNode(node)) {
+    return ts.isLiteralTypeNode(node.argument) &&
+      ts.isStringLiteral(node.argument.literal)
+      ? node.argument.literal
+      : undefined;
+  }
+  return ts.isCallExpression(node) &&
+    node.expression.kind === ts.SyntaxKind.ImportKeyword
+    ? node.arguments[0]
+    : undefined;
+};
+
+// The v3 package in other places than an `import` statement.
+const reportOtherUses = (pass: Pass, source: ts.SourceFile) => {
+  const visit = (node: ts.Node) => {
+    const specifier = importedBy(node);
+    if (specifier && isV3Module(specifier)) {
+      reportImport(pass, node, (specifier as ts.StringLiteral).text);
+    }
+    // `export * from` waits for the site imports.
+    if (
+      ts.isExportDeclaration(node) &&
+      node.exportClause &&
+      isV3Module(node.moduleSpecifier)
+    ) {
+      const { exportClause } = node;
+      const names = ts.isNamedExports(exportClause)
+        ? exportClause.elements
+        : [exportClause];
+      for (const name of names) reportImport(pass, name, name.name.text);
+    }
+    // `forEachChild` skips JSDoc.
+    for (const child of node.getChildren(source)) visit(child);
+  };
+  visit(source);
+};
+
+const reportKept = (
+  pass: Pass,
+  { declaration, elements, removed }: ReturnType<typeof planImport>
+) => {
+  for (const specifier of elements) {
+    if (!removed.has(specifier)) {
+      reportImport(pass, specifier, specifier.name.text);
+    }
+  }
+  const clause = declaration.importClause;
+  const other =
+    clause?.name ??
+    (clause?.namedBindings && ts.isNamespaceImport(clause.namedBindings)
+      ? clause.namedBindings.name
+      : undefined);
+  if (other) reportImport(pass, other, other.text);
+  // `import 'tinacms'` and `import {} from 'tinacms'` still need the package.
+  else if (!elements.length) {
+    reportImport(pass, declaration, declaration.moduleSpecifier.text);
+  }
+};
+
 const migrateFile = (pass: Pass, source: ts.SourceFile) => {
   const wanted: Wanted[] = [...(pass.additions.get(source) ?? [])].map(
     ([imported, local]) => ({ imported, local })
   );
   const declarations = importsFrom(source);
-  const v3 = declarations.filter((declaration) => {
-    const module = declaration.moduleSpecifier.text;
-    return module === V3_PACKAGE || module.startsWith(`${V3_PACKAGE}/`);
-  });
+  const v3 = declarations.filter((declaration) =>
+    isV3Module(declaration.moduleSpecifier)
+  );
   const existing = declarations.find(
     (declaration) =>
       declaration.moduleSpecifier.text === V4_PACKAGE &&
@@ -269,40 +338,10 @@ const migrateFile = (pass: Pass, source: ts.SourceFile) => {
     pending = [];
   }
 
-  for (const { declaration, elements, removed } of plans) {
+  for (const plan of plans) {
+    const { declaration, elements, removed } = plan;
     const clause = declaration.importClause;
-    for (const specifier of elements) {
-      if (!removed.has(specifier)) {
-        report(pass, specifier, {
-          kind: 'import',
-          name: specifier.name.text,
-          title: 'import',
-          action: REASONS.v3Import,
-        });
-      }
-    }
-    const other =
-      clause?.name ??
-      (clause?.namedBindings && ts.isNamespaceImport(clause.namedBindings)
-        ? clause.namedBindings.name
-        : undefined);
-    // `import 'tinacms'` and `import {} from 'tinacms'` still need the package.
-    if (!elements.length && !other) {
-      report(pass, declaration, {
-        kind: 'import',
-        name: declaration.moduleSpecifier.text,
-        title: 'import',
-        action: REASONS.v3Import,
-      });
-    }
-    if (other) {
-      report(pass, other, {
-        kind: 'import',
-        name: other.text,
-        title: 'import',
-        action: REASONS.v3Import,
-      });
-    }
+    reportKept(pass, plan);
     if (!removed.size) continue;
     const added = pending.length
       ? declarationText(pending, declaration, source)
@@ -311,7 +350,6 @@ const migrateFile = (pass: Pass, source: ts.SourceFile) => {
     const commentsWithin = (start: number, end: number) =>
       keptComments(source, commentsIn(source, start, end), '');
     if (removed.size === elements.length && clause?.name) {
-      // The default import stays: only the braces go.
       const comments = commentsWithin(
         clause.name.end,
         clause.namedBindings!.end
@@ -370,6 +408,8 @@ const migrateFile = (pass: Pass, source: ts.SourceFile) => {
 
 export const migrateImports = (pass: Pass) => {
   for (const source of [...pass.files]) {
-    if (pass.project.editable.has(source)) migrateFile(pass, source);
+    if (!pass.project.editable.has(source)) continue;
+    migrateFile(pass, source);
+    reportOtherUses(pass, source);
   }
 };

@@ -5,7 +5,6 @@ import { migrateImports } from './imports';
 import { newPass, type Pass } from './pass';
 import type { Project } from './project';
 
-/** Follows the schema from the config's default export, and collects edits. */
 export const walkProject = (project: Project, configPath: string): Pass => {
   const source = project.program.getSourceFile(configPath)!;
   const { call, v4 } = findDefineConfig(project, source);

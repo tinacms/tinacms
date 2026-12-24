@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import type { Edit } from './edits';
+import { commentsIn, type Edit, indentAt, keptComments } from './edits';
 import type { Project } from './project';
 import {
   ACTIONS,
@@ -8,6 +8,7 @@ import {
   NO_SUCH_SETTING,
   TEMPLATE_ACTIONS,
 } from './report';
+import { trace } from './trace';
 
 export const V3_PACKAGE = 'tinacms';
 export const V4_PACKAGE = '@tinacms/tinacms';
@@ -33,8 +34,11 @@ export interface Pass {
   /** v4 imports a file needs, as imported name to local name. */
   additions: Map<ts.SourceFile, Map<string, string>>;
   items: Item[];
-  /** Each file that the walk reads. */
   files: Set<ts.SourceFile>;
+  /** An entry of `schema.collections` can give its `format` to another one. */
+  unreadCollection: boolean;
+  /** Read collections that have no `format`. */
+  formatless: Map<ts.ObjectLiteralExpression, string | undefined>;
 }
 
 export const newPass = (project: Project, v4: boolean): Pass => ({
@@ -45,6 +49,8 @@ export const newPass = (project: Project, v4: boolean): Pass => ({
   additions: new Map(),
   items: [],
   files: new Set(),
+  unreadCollection: false,
+  formatless: new Map(),
 });
 
 export const addEdits = (
@@ -53,7 +59,7 @@ export const addEdits = (
   ...edits: Edit[]
 ) => {
   const existing = pass.edits.get(source) ?? [];
-  // A node listed twice is walked twice, and asks for the same edit again.
+  // A node in two lists asks for the same edit twice.
   const added = edits.filter(
     (edit) =>
       !existing.some(
@@ -209,7 +215,6 @@ export const importDeclarationOf = (
   return node as ts.ImportDeclaration | undefined;
 };
 
-/** `Collection`, with or without a type argument, becomes `CollectionSchema`. */
 export const rewriteCollectionType = (pass: Pass, types: ts.TypeNode[]) => {
   const visit = (node: ts.Node) => {
     if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName)) {
@@ -218,14 +223,20 @@ export const rewriteCollectionType = (pass: Pass, types: ts.TypeNode[]) => {
         const source = node.getSourceFile();
         pass.replaced.set(node.typeName, 'CollectionSchema');
         if (node.typeArguments) {
+          const start = node.typeName.end;
           addEdits(pass, source, {
-            start: node.typeName.end,
+            start,
             end: node.end,
-            text: '',
+            text: keptComments(
+              source,
+              commentsIn(source, start, node.end),
+              indentAt(source.text, node.getStart(source))
+            ),
           });
         }
         return;
       }
+      trace(pass, node.typeName);
     }
     ts.forEachChild(node, visit);
   };

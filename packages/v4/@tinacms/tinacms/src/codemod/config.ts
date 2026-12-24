@@ -1,5 +1,6 @@
 import ts from 'typescript';
 import { commentsIn, indentAt, insertProperty, keptComments } from './edits';
+import { addFormats } from './collection';
 import { addImport } from './imports';
 import type { Project } from './project';
 import { REASONS } from './report';
@@ -22,11 +23,11 @@ import {
   V4_PACKAGE,
   valueOf,
 } from './pass';
-import { follow, walkList } from './walk';
+import { traceExport } from './trace';
+import { follow, peek, walkList } from './walk';
 
 const V4_ONLY = ['rpcUrl', 'projectName'];
 
-// What the default export of a module holds, through names and `const`s.
 const defaultExport = (
   checker: ts.TypeChecker,
   source: ts.SourceFile
@@ -93,7 +94,6 @@ const reportEnvironment = (pass: Pass, source: ts.SourceFile) => {
   visit(source);
 };
 
-// Follows a value that the walk cannot do without.
 const need = (
   pass: Pass,
   expression: ts.Expression | undefined,
@@ -112,7 +112,9 @@ export const walkConfig = (
   source: ts.SourceFile,
   call: ts.CallExpression
 ) => {
-  for (const file of new Set([source, call.getSourceFile()])) {
+  traceExport(pass, source, 'default');
+  const scanned = new Set([source, call.getSourceFile()]);
+  for (const file of scanned) {
     pass.files.add(file);
     reportEnvironment(pass, file);
   }
@@ -125,7 +127,11 @@ export const walkConfig = (
     'the argument of `defineConfig`'
   );
   if (!ts.isObjectLiteralExpression(config)) throw new Error(unreadable);
-  // Left whole: its call keeps the v3 name too.
+  // An imported options object goes into the browser too.
+  if (!scanned.has(config.getSourceFile())) {
+    reportEnvironment(pass, config.getSourceFile());
+  }
+  // The command leaves this object whole, so its call keeps the v3 name.
   if (hasSpreadOrComputed(config)) {
     report(pass, config, {
       kind: 'config',
@@ -192,6 +198,7 @@ const walkSchema = (pass: Pass, expression: ts.Expression | undefined) => {
       'tinacms codemod cannot read `schema.collections`. Write it as an array or a `const` array.'
     );
   }
+  addFormats(pass);
   for (const other of schema.properties) {
     const key = propertyName(other);
     if (key && key !== 'collections') {
@@ -212,27 +219,66 @@ const objectOf = (
 const stripSlashes = (value: string): string =>
   value.replace(/^\//, '').replace(/\/$/, '');
 
-// What to do with `media`, and the `mediaRoot` to copy onto an added plugin, as
-// source text with the quotes of the original.
-const readMedia = (
+// An object that the command can read in full.
+const wholeObject = (
+  pass: Pass,
+  property: ts.ObjectLiteralElementLike
+): ts.ObjectLiteralExpression | undefined => {
+  const value = valueOf(property);
+  const node = value && peek(pass, value);
+  return node &&
+    ts.isObjectLiteralExpression(node) &&
+    !hasSpreadOrComputed(node)
+    ? node
+    : undefined;
+};
+
+const quoted = (value: string, quote: string): string => {
+  const escaped = JSON.stringify(value).slice(1, -1).replaceAll('\\"', '"');
+  return `${quote}${escaped.replaceAll(quote, `\\${quote}`)}${quote}`;
+};
+
+/**
+ * Reports `media` and the limits in it, and returns the `mediaRoot` to copy
+ * onto an added plugin, as source text.
+ */
+const reportMedia = (
+  pass: Pass,
   config: ts.ObjectLiteralExpression
-): { action: string; mediaRoot?: string } => {
-  const media = objectOf(config, 'media');
-  const tina = objectOf(media, 'tina');
-  const root = tina && literalValue(tina, 'mediaRoot');
-  if (media && findProperty(media, 'loadCustomStore')) {
-    return { action: REASONS.customStore };
+): string | undefined => {
+  const property = findProperty(config, 'media');
+  if (!property) return undefined;
+  const item = (
+    node: ts.ObjectLiteralElementLike,
+    title: string,
+    action: string
+  ) => reportSetting(pass, node, 'config', undefined, title, action);
+
+  const media = wholeObject(pass, property);
+  const tinaProperty = media && findProperty(media, 'tina');
+  const tina = tinaProperty && wholeObject(pass, tinaProperty);
+  if (!media || (tinaProperty && !tina)) {
+    item(property, 'media', REASONS.unreadableMedia);
+    return undefined;
   }
-  if (!root || !ts.isStringLiteralLike(root)) return { action: REASONS.media };
-  if (!stripSlashes(root.text)) return { action: REASONS.emptyMedia };
-  if (hasSpreadOrComputed(media!) || hasSpreadOrComputed(tina)) {
-    return { action: REASONS.media };
+  const accept = findProperty(media, 'accept');
+  if (accept) item(accept, 'media.accept', REASONS.accept);
+  const readOnly = tina && findProperty(tina, 'static');
+  if (readOnly) item(readOnly, 'media.tina.static', REASONS.static);
+  if (findProperty(media, 'loadCustomStore')) {
+    item(property, 'media', REASONS.customStore);
+    return undefined;
   }
-  const raw = root.getText();
-  return {
-    action: REASONS.media,
-    mediaRoot: raw[0] + stripSlashes(raw.slice(1, -1)) + raw.at(-1),
-  };
+  const value = tina && literalValue(tina, 'mediaRoot');
+  const root = value && peek(pass, value);
+  if (!root || !ts.isStringLiteralLike(root)) {
+    item(property, 'media', REASONS.media);
+    return undefined;
+  }
+  const stripped = stripSlashes(root.text);
+  item(property, 'media', stripped ? REASONS.media : REASONS.emptyMedia);
+  const quote = root.getText().startsWith('"') ? '"' : "'";
+  return stripped ? quoted(stripped, quote) : undefined;
 };
 
 const addPlugins = (
@@ -256,11 +302,7 @@ const addPlugins = (
 };
 
 const convertConfig = (pass: Pass, config: ts.ObjectLiteralExpression) => {
-  const media = findProperty(config, 'media');
-  const { action, mediaRoot } = readMedia(config);
-  if (media) {
-    reportSetting(pass, media, 'config', undefined, 'media', action);
-  }
+  const mediaRoot = reportMedia(pass, config);
 
   for (const property of config.properties) {
     const key = propertyName(property)!;
@@ -286,7 +328,7 @@ const convertConfig = (pass: Pass, config: ts.ObjectLiteralExpression) => {
     need(pass, undefined, 'schema', '`schema`');
   }
 
-  if (!findProperty(config, 'plugins') && !pass.v4) {
+  if (!findProperty(config, 'plugins')) {
     addPlugins(pass, config, mediaRoot);
   }
 };
@@ -299,14 +341,14 @@ const reportKeys = (
   known: string[]
 ) => {
   if (!object || hasSpreadOrComputed(object)) {
-    reportSetting(
-      pass,
-      property,
-      'config',
-      undefined,
-      prefix,
-      REASONS.literal('a plain object')
-    );
+    // v4 has `build`, and has no `ui` to write a value for.
+    const action =
+      prefix === 'build'
+        ? REASONS.literal('a plain object')
+        : object
+          ? REASONS.spread
+          : REASONS.plainObject;
+    reportSetting(pass, property, 'config', undefined, prefix, action);
     return;
   }
   // A `ui` with nothing in it is still a setting that v4 lacks.

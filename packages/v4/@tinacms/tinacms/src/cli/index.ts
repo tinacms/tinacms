@@ -141,6 +141,7 @@ const codemodCommand = async (
   // Only codemod needs TypeScript.
   const { runCodemod } = await import('./commands/codemod');
   await runCodemod({
+    cwd: context.cwd,
     rootDir: values.root ? resolveFrom(context.cwd, values.root) : context.cwd,
     configPath: values.config
       ? resolveFrom(context.cwd, values.config)
