@@ -992,6 +992,65 @@ it('round-trips a zone-free v4 date as UTC', async () => {
   expect(JSON.parse(readFile()).publishDate).toBe('2026-04-03T12:30:00.000Z');
 });
 
+it('matches v4 compact offsets before and after an edit', async () => {
+  const fields = [{ name: 'publishDate', type: 'datetime' }];
+  const date = '2024-06-30T12:00:00+0200';
+  const { database } = await indexDocument(
+    {
+      ...lock,
+      primitives: { datetime: 1 },
+      schema: { collections: [{ ...post, fields }] },
+    },
+    'posts/date.json',
+    JSON.stringify({ publishDate: date })
+  );
+  const check = async () => {
+    for (const sort of [undefined, 'publishDate']) {
+      const result = await resolve({
+        database,
+        variables: { date, sort },
+        query:
+          'query($date:String!,$sort:String){postConnection(sort:$sort,filter:{publishDate:{eq:$date}}){totalCount}}',
+      });
+      expect(result.errors).toBeUndefined();
+      expect(result.data?.postConnection).toEqual({ totalCount: 1 });
+    }
+  };
+  await check();
+  const saved = await resolve({
+    database,
+    variables: { date },
+    query:
+      'mutation($date:String!){updatePost(relativePath:"date.json",params:{publishDate:$date}){publishDate}}',
+  });
+  expect(saved.errors).toBeUndefined();
+  await check();
+});
+
+it.each(['md', 'mdx'])(
+  'keeps undeclared %s body text on partial edits',
+  async (format) => {
+    const { database, readFile } = await indexDocument(
+      {
+        ...lock,
+        schema: {
+          collections: [{ ...post, format, fields: [post.fields[0]] }],
+        },
+      },
+      'posts/main.' + format,
+      '---\ntitle: Old\n---\n\nKeep me\n'
+    );
+    const saved = await resolve({
+      database,
+      variables: { path: 'main.' + format },
+      query:
+        'mutation($path:String!){updatePost(relativePath:$path,params:{title:"Edited"}){title}}',
+    });
+    expect(saved.errors).toBeUndefined();
+    expect(readFile()).toBe('---\ntitle: Edited\n---\n\nKeep me\n');
+  }
+);
+
 it('rejects null members before comparing date lists', async () => {
   const fields = [
     { name: 'dates', type: 'array', of: { name: 'date', type: 'datetime' } },
@@ -1234,7 +1293,7 @@ it('preserves nested key order on partial updates', async () => {
       schema: { collections: [{ ...post, fields }] },
     },
     'posts/post.json',
-    '{"seo":{"title":"Old","description":"Keep"}}'
+    '{"seo":{"title":"Old","legacyDescription":"Retired","description":"Keep"}}'
   );
   const saved = await resolve({
     database,
@@ -1243,8 +1302,10 @@ it('preserves nested key order on partial updates', async () => {
       'mutation{updatePost(relativePath:"post.json",params:{seo:{title:"Edited"}}){seo{title}}}',
   });
   expect(saved.errors).toBeUndefined();
+  expect(JSON.parse(readFile()).seo.legacyDescription).toBe('Retired');
   expect(Object.keys(JSON.parse(readFile()).seo)).toEqual([
     'title',
+    'legacyDescription',
     'description',
   ]);
 });

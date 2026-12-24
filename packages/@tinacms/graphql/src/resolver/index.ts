@@ -1194,7 +1194,8 @@ export class Resolver {
       existing
     );
     const legacyValues = this.resolveLegacyValues(existing, collection);
-    const values = { ...legacyValues, ...params };
+    const values: Record<string, unknown> = { ...legacyValues, ...params };
+    if (partial && '$_body' in existing) values.$_body = existing.$_body;
     const updated = partial ? preserveKeyOrder(existing, values) : values;
     await this.database.put(realPath, updated, collection.name);
     return this.getDocument(realPath);
@@ -2028,13 +2029,29 @@ export class Resolver {
             this.tinaSchema.schema
           );
           break;
-        case 'object':
-          accum[fieldName] = await this.buildObjectMutations(
+        case 'object': {
+          const previous = existingData?.[fieldName];
+          const next = await this.buildObjectMutations(
             fieldValue,
             field,
-            existingData?.[fieldName]
+            previous
           );
+          if (
+            field.partialUpdates &&
+            !field.list &&
+            typeof fieldValue === 'object' &&
+            previous &&
+            typeof previous === 'object' &&
+            !Array.isArray(previous)
+          ) {
+            const retained = Object.entries(previous).filter(
+              ([key]) =>
+                !Object.hasOwn(fieldValue, key) || Object.hasOwn(next, key)
+            );
+            accum[fieldName] = { ...Object.fromEntries(retained), ...next };
+          } else accum[fieldName] = next;
           break;
+        }
         case 'password':
           if (typeof fieldValue !== 'object') {
             throw new Error(

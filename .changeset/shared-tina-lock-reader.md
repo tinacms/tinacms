@@ -52,3 +52,5 @@ V4 checks generated document names against built-in GraphQL types. String fields
 V4 lock loading checks generated mutation input names against generic document inputs and other generated types.
 
 V4 Markdown and MDX string bodies clear on explicit null. V3 scalar boolean and number filters retain their previous behavior for blank YAML values.
+
+V4 partial edits retain undeclared Markdown and MDX bodies and retired nested keys. Datetime filters compare compact offsets and ISO timestamps without changing stored sort keys.

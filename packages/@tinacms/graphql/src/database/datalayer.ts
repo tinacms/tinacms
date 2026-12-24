@@ -92,7 +92,7 @@ export const ensureUTC = (value: string): string => {
   return s;
 };
 
-// Persisted sort keys and scalar comparisons must match existing indexes.
+// Persisted sort keys and v3 scalar comparisons must match existing indexes.
 const indexDate = (value: string) =>
   value.includes('T') && !/[Zz]|[+-]\d{2}:\d{2}$/.test(value)
     ? `${value}Z`
@@ -226,7 +226,8 @@ export const makeKeyForField = <T extends object>(
 
 export const coerceFilterChainOperands = (
   filterChain: (BinaryFilter | TernaryFilter)[],
-  escapeString: StringEscaper = stringEscaper
+  escapeString: StringEscaper = stringEscaper,
+  legacyScalars = true
 ) => {
   const result: (BinaryFilter | TernaryFilter)[] = [];
   if (filterChain.length) {
@@ -243,7 +244,10 @@ export const coerceFilterChainOperands = (
             throw new Error(
               'Expected a non-null datetime. Use exists to check presence.'
             );
-          return parseDatetimeUTC(value, filter.list ? ensureUTC : indexDate);
+          return parseDatetimeUTC(
+            value,
+            filter.list || !legacyScalars ? ensureUTC : indexDate
+          );
         };
         if ((filter as TernaryFilter).leftOperand !== undefined) {
           result.push({
@@ -445,7 +449,10 @@ export const makeFilter = ({
         operands = resolvedValues.map(Number);
       } else if (dataType === 'datetime') {
         operands = resolvedValues.map((value) =>
-          parseDatetimeUTC(value, isList ? ensureUTC : indexDate)
+          parseDatetimeUTC(
+            value,
+            isList || !legacyScalars ? ensureUTC : indexDate
+          )
         );
       } else if (dataType === 'boolean') {
         operands = resolvedValues.map(

@@ -1112,7 +1112,11 @@ export class Database {
     const legacyScalars = !(
       collection.fields ?? collection.templates?.[0]?.fields
     )?.some((field) => field.partialUpdates);
-    const filterChain = coerceFilterChainOperands(rawFilterChain);
+    const filterChain = coerceFilterChainOperands(
+      rawFilterChain,
+      stringEscaper,
+      legacyScalars
+    );
     const templateFilters = new Map(
       queryOptions.templateFilters?.map(
         ([name, chain]) =>
@@ -1120,7 +1124,11 @@ export class Database {
             name,
             makeFilter({
               legacyScalars,
-              filterChain: coerceFilterChainOperands(chain),
+              filterChain: coerceFilterChainOperands(
+                chain,
+                stringEscaper,
+                legacyScalars
+              ),
             }),
           ] as const
       )
@@ -1150,10 +1158,17 @@ export class Database {
     const sortAfterScan =
       sort !== requestedSort &&
       (templateFilters.size > 1 || sortFields.length > 1);
-    const filterSuffixes =
+    let filterSuffixes =
       !templateFilters.size && indexDefinition
         ? makeFilterSuffixes(filterChain, indexDefinition)
         : undefined;
+    // Older sort keys may contain compact offsets. Compare the keys without narrowing to an ISO prefix.
+    if (
+      filterSuffixes &&
+      !legacyScalars &&
+      filterChain.some((f) => f.type === 'datetime')
+    )
+      filterSuffixes = {};
     const level = collection?.isDetached
       ? this.appLevel.sublevel(collection?.name, SUBLEVEL_OPTIONS)
       : this.contentLevel;

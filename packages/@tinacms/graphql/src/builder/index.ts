@@ -196,19 +196,6 @@ export class Builder {
     });
   };
 
-  /**
-   * ```graphql
-   * # ex.
-   * {
-   *   getDocument(collection: $collection, relativePath: $relativePath) {
-   *     id
-   *     data {...}
-   *   }
-   * }
-   * ```
-   *
-   * @param collections
-   */
   public multiCollectionDocument = async (collections: Collection<true>[]) => {
     const name = 'document';
     const args = [
@@ -237,19 +224,6 @@ export class Builder {
     });
   };
 
-  /**
-   * ```graphql
-   * # ex.
-   * {
-   *   addPendingDocument(collection: $collection, relativePath: $relativePath, params: $params) {
-   *     id
-   *     data {...}
-   *   }
-   * }
-   * ```
-   *
-   * @param collections
-   */
   public addMultiCollectionDocumentMutation = async () => {
     return astBuilder.FieldDefinition({
       name: 'addPendingDocument',
@@ -275,19 +249,6 @@ export class Builder {
     });
   };
 
-  /**
-   * ```graphql
-   * # ex.
-   * {
-   *   createDocument(relativePath: $relativePath, params: $params) {
-   *     id
-   *     data {...}
-   *   }
-   * }
-   * ```
-   *
-   * @param collections
-   */
   public buildCreateCollectionDocumentMutation = async (
     collections: Collection<true>[]
   ) => {
@@ -318,19 +279,6 @@ export class Builder {
     });
   };
 
-  /**
-   * ```graphql
-   * # ex.
-   * {
-   *   updateDocument(relativePath: $relativePath, params: $params) {
-   *     id
-   *     data {...}
-   *   }
-   * }
-   * ```
-   *
-   * @param collections
-   */
   public buildUpdateCollectionDocumentMutation = async (
     collections: Collection<true>[]
   ) => {
@@ -360,19 +308,6 @@ export class Builder {
       type: astBuilder.TYPES.MultiCollectionDocument,
     });
   };
-  /**
-   * ```graphql
-   * # ex.
-   * {
-   *   deleteDocument(relativePath: $relativePath, params: $params) {
-   *     id
-   *     data {...}
-   *   }
-   * }
-   * ```
-   *
-   * @param collections
-   */
   public buildDeleteCollectionDocumentMutation = async (
     collections: Collection<true>[]
   ) => {
