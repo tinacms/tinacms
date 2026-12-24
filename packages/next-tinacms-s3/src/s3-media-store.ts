@@ -154,7 +154,7 @@ export class S3MediaStore implements MediaStore {
   private buildQuery(options: MediaListOptions) {
     const params = Object.keys(options)
       .filter((key) => options[key] !== '' && options[key] !== undefined)
-      .map((key) => `${key}=${options[key]}`)
+      .map((key) => `${key}=${encodeURIComponent(String(options[key]))}`)
       .join('&');
 
     return `?${params}`;
