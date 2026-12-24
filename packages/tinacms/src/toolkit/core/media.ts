@@ -324,7 +324,6 @@ export class MediaManager implements MediaStore {
     }
   }
 
-  /** Reads the folders again if the branch changes while they are read. */
   private async takenNamesByFolder(
     uploads: MediaUploadOptions[]
   ): Promise<Map<string, Set<string>>> {
