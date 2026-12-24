@@ -1,5 +1,5 @@
 import { MediaUploadUnconfirmedError } from '@toolkit/core/media-upload-unconfirmed-error';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { TinaCMS } from './tina-cms';
 
 const dialogText = (error: Error) => {
@@ -31,5 +31,17 @@ describe('the upload failure dialog', () => {
     expect(dialogText(new Error('Too large'))).toBe(
       'Failed to upload file(s) a.png, b.png. \n\n Error: Too large'
     );
+  });
+
+  it('recognizes an unconfirmed upload from another copy of the package', async () => {
+    vi.resetModules();
+    const copy = await import('@toolkit/core/media-upload-unconfirmed-error');
+    expect(copy.MediaUploadUnconfirmedError).not.toBe(
+      MediaUploadUnconfirmedError
+    );
+
+    expect(
+      dialogText(new copy.MediaUploadUnconfirmedError('a.png', 'Offline'))
+    ).toContain("Couldn't confirm that every file was uploaded");
   });
 });

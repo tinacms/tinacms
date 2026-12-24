@@ -1,5 +1,7 @@
 /** The file may have reached storage, but nothing confirmed it either way. */
 export class MediaUploadUnconfirmedError extends Error {
+  readonly isUploadUnconfirmed = true;
+
   constructor(filename: string, cause: unknown) {
     let reason = String(cause);
     if (cause instanceof Error) reason = cause.message;
@@ -8,3 +10,7 @@ export class MediaUploadUnconfirmedError extends Error {
     );
   }
 }
+
+// by property so the check survives duplicate module copies in a bundle
+export const isUploadUnconfirmed = (error: unknown): boolean =>
+  error instanceof Error && 'isUploadUnconfirmed' in error;

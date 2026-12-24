@@ -34,6 +34,15 @@ export interface AlertsProps {
 
 export function Alerts({ alerts }: AlertsProps) {
   useSubscribable(alerts);
+  const stack = React.useRef<HTMLDivElement>(null);
+  const newestId = alerts.all
+    .filter((alert) => alert.level !== 'error')
+    .at(-1)?.id;
+
+  // A full stack scrolls, so bring each new message into view.
+  React.useEffect(() => {
+    if (stack.current) stack.current.scrollTop = stack.current.scrollHeight;
+  }, [newestId]);
 
   if (!alerts.all.length) {
     return null;
@@ -41,7 +50,11 @@ export function Alerts({ alerts }: AlertsProps) {
 
   return (
     <>
-      <div className='fixed bottom-6 left-1/2 flex flex-col items-center z-[999999] -translate-x-1/2'>
+      {/* Clicks pass between the messages to whatever is under the stack. */}
+      <div
+        ref={stack}
+        className='pointer-events-none fixed inset-x-0 bottom-6 flex max-h-[calc(50vh+2rem)] flex-col items-center gap-4 overflow-y-auto px-2 py-4 z-[999999]'
+      >
         {alerts.all
           .filter((alert) => {
             return alert.level !== 'error';
@@ -59,7 +72,7 @@ export function Alerts({ alerts }: AlertsProps) {
                   <TriangleAlert className='w-5 h-auto text-yellow-500' />
                 )}
                 <p
-                  className='m-0 flex-1 max-w-[680px] max-h-[calc(50vh-2rem)] overflow-y-auto text-left break-all'
+                  className='m-0 flex-1 max-w-[680px] max-h-[calc(50vh-2rem)] overflow-y-auto text-left [overflow-wrap:anywhere]'
                   // A long message that stays until closed must scroll by keyboard.
                   tabIndex={alert.timeout === 0 ? 0 : undefined}
                 >
@@ -133,7 +146,7 @@ const Alert: React.FC<{ level: AlertLevel; children: React.ReactNode }> = ({
 
   return (
     <div
-      className={`rounded-md shadow-lg font-medium pointer-events-all text-sm transition-all duration-100 ease-out mb-4 max-w-full text-gray-700 ${colorClasses[level]}`}
+      className={`rounded-md shadow-lg font-medium pointer-events-auto shrink-0 text-sm transition-all duration-100 ease-out max-w-full text-gray-700 ${colorClasses[level]}`}
       style={{
         animationName: 'fly-in-up, fade-in',
         animationTimingFunction: 'ease-out',

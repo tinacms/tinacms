@@ -53,6 +53,36 @@ describe('Alerts', () => {
       );
       expect(message.getAttribute('tabindex')).toBe(tabIndex);
     });
+    it('keeps a stack of messages in the window, showing the newest', () => {
+      vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(
+        900
+      );
+      const long = (id: string): Alert => ({
+        id,
+        level: 'warn',
+        message: `Long ${id}`,
+        timeout: 0,
+      });
+      const list = [long('1')];
+      const alerts = createMockAlerts(list);
+      const output = render(<Alerts alerts={alerts} />);
+      const box = output.getByText('Long 1').parentElement!.parentElement!;
+      const stack = box.parentElement!;
+
+      expect(stack.className).toContain(
+        'max-h-[calc(50vh+2rem)] flex-col items-center gap-4 overflow-y-auto'
+      );
+      // Only the messages take clicks, not the space around them.
+      expect(stack.className).toContain('pointer-events-none');
+      expect(box.className).toContain('pointer-events-auto shrink-0');
+
+      stack.scrollTop = 0;
+      list.push(long('2'));
+      output.rerender(<Alerts alerts={alerts} />);
+
+      expect(stack.scrollTop).toBe(900);
+      vi.restoreAllMocks();
+    });
     describe('clicking an alert', () => {
       it('calls dismiss on the collection', () => {
         const alert: Alert = {

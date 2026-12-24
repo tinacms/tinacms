@@ -550,6 +550,7 @@ export class TinaMediaStore implements MediaStore {
     for (const item of media) {
       await this.uploadCloudMediaItem(item, branchQuery, {
         waitForStatus: true,
+        sentAs: this.sentAs(item, media),
       });
     }
     return this.fetchUploadedEntries(media);
@@ -572,6 +573,7 @@ export class TinaMediaStore implements MediaStore {
       for (const item of media) {
         await this.uploadCloudMediaItem(item, branchQuery, {
           waitForStatus: false,
+          sentAs: this.sentAs(item, media),
         });
       }
 
@@ -581,7 +583,7 @@ export class TinaMediaStore implements MediaStore {
       });
       if (!entries) {
         const names = media
-          .map((item) => `"${sanitizeFilename(item.file.name)}"`)
+          .map((item) => `"${this.sentAs(item, media)}"`)
           .join(', ');
         this.cms.alerts.warn(
           `The branch workflow didn't finish. ${names} may have been saved.`,
@@ -596,10 +598,28 @@ export class TinaMediaStore implements MediaStore {
     }
   }
 
+  /**
+   * How a message names an upload: the name it was sent under, with its folder
+   * when the same drop sends that name to another folder too.
+   */
+  private sentAs(
+    item: MediaUploadOptions,
+    media: MediaUploadOptions[]
+  ): string {
+    const name = sanitizeFilename(item.file.name);
+    const path = this.joinMediaPath(item.directory, name);
+    const isShared = media.some(
+      (other) =>
+        sanitizeFilename(other.file.name) === name &&
+        this.joinMediaPath(other.directory, name) !== path
+    );
+    return isShared ? path : name;
+  }
+
   private async uploadCloudMediaItem(
     item: MediaUploadOptions,
     branchQuery: string,
-    { waitForStatus = true }: { waitForStatus?: boolean } = {}
+    { waitForStatus, sentAs }: { waitForStatus: boolean; sentAs: string }
   ): Promise<void> {
     // Sanitize the new file's name so the upload URL, the stored asset, and the
     // value later matched in fetchUploadedEntries all agree (macOS exposes
@@ -640,7 +660,7 @@ export class TinaMediaStore implements MediaStore {
         },
       });
     } catch (err) {
-      throw new MediaUploadUnconfirmedError(filename, err);
+      throw new MediaUploadUnconfirmedError(sentAs, err);
     }
 
     if (!uploadRes.ok) {
@@ -662,7 +682,7 @@ export class TinaMediaStore implements MediaStore {
         );
       } catch (err) {
         if (err instanceof MediaRequestFailedError) throw err;
-        throw new MediaUploadUnconfirmedError(filename, err);
+        throw new MediaUploadUnconfirmedError(sentAs, err);
       }
     }
   }
@@ -730,7 +750,7 @@ export class TinaMediaStore implements MediaStore {
         if (entry) {
           results.push(entry);
         } else {
-          notShown.add(name);
+          notShown.add(this.sentAs(item, media));
         }
       }
     }

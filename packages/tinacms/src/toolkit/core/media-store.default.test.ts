@@ -2771,7 +2771,7 @@ describe('TinaMediaStore — finding what was just uploaded', () => {
       .persist([
         {
           directory: 'uploads',
-          file: new File(['x'], 'a.png', { type: 'image/png' }),
+          file: new File(['x'], 'My Photo.png', { type: 'image/png' }),
         },
       ])
       .then(
@@ -2782,7 +2782,7 @@ describe('TinaMediaStore — finding what was just uploaded', () => {
     return settled;
   };
 
-  const notShown = `"a.png" was uploaded but couldn't be shown here. Refresh the media library and look for it.`;
+  const notShown = `"My-Photo.png" was uploaded but couldn't be shown here. Refresh the media library and look for it.`;
 
   it.each([false, true])(
     'reads one page and names a file beyond it (branch workflow: %s)',
@@ -2815,7 +2815,7 @@ describe('TinaMediaStore — finding what was just uploaded', () => {
   const persistTwo = async (store: TinaMediaStore) => {
     stubS3PutOk();
     const settled = store.persist(
-      ['a.png', 'b.png'].map((name) => ({
+      ['My Photo.png', 'b.png'].map((name) => ({
         directory: 'uploads',
         file: new File(['x'], name, { type: 'image/png' }),
       }))
@@ -2834,7 +2834,7 @@ describe('TinaMediaStore — finding what was just uploaded', () => {
     await persistTwo(store);
 
     expect(alerts.warn).toHaveBeenCalledExactlyOnceWith(
-      `"a.png", "b.png" were uploaded but couldn't be shown here. Refresh the media library and look for them.`,
+      `"My-Photo.png", "b.png" were uploaded but couldn't be shown here. Refresh the media library and look for them.`,
       0
     );
   });
@@ -2844,10 +2844,10 @@ describe('TinaMediaStore — finding what was just uploaded', () => {
     fetchWithToken
       .mockResolvedValueOnce(signedUrl())
       .mockResolvedValueOnce(signedUrl())
-      .mockResolvedValue(page(['a.png']));
+      .mockResolvedValue(page(['My-Photo.png']));
 
     await expect(persistTwo(store)).resolves.toMatchObject([
-      { filename: 'a.png' },
+      { filename: 'My-Photo.png' },
     ]);
 
     expect(alerts.warn).toHaveBeenCalledExactlyOnceWith(
@@ -2857,7 +2857,7 @@ describe('TinaMediaStore — finding what was just uploaded', () => {
   });
 
   it.each([false, true])(
-    'says a file may be saved when storage never answers (branch workflow: %s)',
+    'says a file may be saved when the transfer is rejected (branch workflow: %s)',
     async (usingProtectedBranch) => {
       const { store, fetchWithToken } = buildStore({ usingProtectedBranch });
       fetchWithToken.mockResolvedValueOnce(signedUrl());
@@ -2870,7 +2870,7 @@ describe('TinaMediaStore — finding what was just uploaded', () => {
         .persist([
           {
             directory: 'uploads',
-            file: new File(['x'], 'a.png', { type: 'image/png' }),
+            file: new File(['x'], 'My Photo.png', { type: 'image/png' }),
           },
         ])
         .catch((error: Error) => error);
@@ -2879,7 +2879,7 @@ describe('TinaMediaStore — finding what was just uploaded', () => {
 
       expect(error).toBeInstanceOf(MediaUploadUnconfirmedError);
       expect(error).toMatchObject({
-        message: 'Failed to fetch. "a.png" may still have been saved.',
+        message: 'Failed to fetch. "My-Photo.png" may still have been saved.',
       });
     }
   );
@@ -2901,7 +2901,7 @@ describe('TinaMediaStore — finding what was just uploaded', () => {
 
       expect(onError).toHaveBeenCalledOnce();
       expect(alerts.warn).toHaveBeenCalledExactlyOnceWith(
-        `The branch workflow didn't finish. "a.png", "b.png" may have been saved.`,
+        `The branch workflow didn't finish. "My-Photo.png", "b.png" may have been saved.`,
         0
       );
     }
@@ -2911,12 +2911,12 @@ describe('TinaMediaStore — finding what was just uploaded', () => {
     [
       'times out',
       vi.fn().mockResolvedValue({}),
-      'Time out waiting for upload to complete. "a.png" may still have been saved.',
+      'Time out waiting for upload to complete. "My-Photo.png" may still have been saved.',
     ],
     [
       'fails',
       vi.fn().mockRejectedValue(new Error('Failed to fetch')),
-      'Failed to fetch. "a.png" may still have been saved.',
+      'Failed to fetch. "My-Photo.png" may still have been saved.',
     ],
     [
       'reports a failed upload',
@@ -2936,6 +2936,73 @@ describe('TinaMediaStore — finding what was just uploaded', () => {
       expect(alerts.warn).not.toHaveBeenCalled();
     }
   );
+
+  const persistToTwoFolders = async (store: TinaMediaStore) => {
+    stubS3PutOk();
+    return store.persist(
+      ['news', 'events/'].map((directory) => ({
+        directory,
+        file: new File(['x'], 'My Photo.png', { type: 'image/png' }),
+      }))
+    );
+  };
+
+  it.each([
+    [
+      'neither is shown',
+      [],
+      `"news/My-Photo.png", "events/My-Photo.png" were uploaded but couldn't be shown here. Refresh the media library and look for them.`,
+    ],
+    [
+      'one is shown',
+      ['My-Photo.png'],
+      `"events/My-Photo.png" was uploaded but couldn't be shown here. Refresh the media library and look for it.`,
+    ],
+  ])(
+    'tells same-named files in two folders apart when %s',
+    async (_, inNews, warning) => {
+      const { store, fetchWithToken, alerts } = buildStore();
+      fetchWithToken
+        .mockResolvedValueOnce(signedUrl())
+        .mockResolvedValueOnce(signedUrl())
+        .mockResolvedValueOnce(page(inNews))
+        .mockResolvedValueOnce(page([]));
+
+      const settled = persistToTwoFolders(store);
+      await vi.advanceTimersByTimeAsync(32_000);
+      await settled;
+
+      expect(alerts.warn).toHaveBeenCalledExactlyOnceWith(warning, 0);
+    }
+  );
+
+  it('gives both folders when the branch workflow does not finish', async () => {
+    const { store, fetchWithToken, alerts } = buildStore({
+      usingProtectedBranch: true,
+      waitForEditorialWorkflowStatus: vi.fn().mockRejectedValue(new Error('x')),
+    });
+    fetchWithToken.mockImplementation(async () => signedUrl());
+
+    await persistToTwoFolders(store);
+
+    expect(alerts.warn).toHaveBeenCalledExactlyOnceWith(
+      `The branch workflow didn't finish. "news/My-Photo.png", "events/My-Photo.png" may have been saved.`,
+      0
+    );
+  });
+
+  it('gives the folder of an unconfirmed file whose name is used twice', async () => {
+    const { store, fetchWithToken } = buildStore();
+    fetchWithToken.mockResolvedValueOnce(signedUrl());
+    const put = vi.fn().mockRejectedValue(new Error('Failed to fetch'));
+    const settled = persistToTwoFolders(store).catch((error: Error) => error);
+    vi.stubGlobal('fetch', put);
+
+    await expect(settled).resolves.toMatchObject({
+      message:
+        'Failed to fetch. "news/My-Photo.png" may still have been saved.',
+    });
+  });
 
   it('warns about nothing when the upload is cancelled', async () => {
     const { store, events, alerts } = buildStore({
