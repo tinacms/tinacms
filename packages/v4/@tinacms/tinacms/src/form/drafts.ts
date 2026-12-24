@@ -218,29 +218,6 @@ export const listStoredDraftIds = (
   return [...ids];
 };
 
-/**
- * Moves every stored copy of a form, live and waiting, to a new form id. The
- * copies of `to` stay; a moved live copy waits behind a live copy already there.
- */
-export const moveDrafts = (
-  from: FormId,
-  to: FormId,
-  userId?: DraftUserScope,
-  branch?: string
-): void => {
-  if (userId === null || from === to) return;
-  const live = readDraft(from, userId, branch);
-  const waiting = readWaitingDrafts(from, userId, branch);
-  if (!live && waiting.length === 0) return;
-  const keptWaiting = readWaitingDrafts(to, userId, branch);
-  const movedLive = live && !readDraft(to, userId, branch) ? live : undefined;
-  const aside = live && !movedLive ? [live] : [];
-  if (movedLive) writeDraft(to, movedLive, userId, branch);
-  const copies = [...keptWaiting, ...waiting, ...aside];
-  if (copies.length > 0) writeWaitingDrafts(to, copies, userId, branch);
-  removeAllDrafts(from, userId, branch);
-};
-
 const removeQuietly = (remove: () => void): StoreResult => {
   try {
     remove();
@@ -260,6 +237,21 @@ const restoreQuietly = (key: string, raw: string | null | undefined) => {
   } catch (cause) {
     console.warn('[tinacms] could not put the draft back:', cause);
   }
+};
+
+// Reads the text a form's keys hold now, and returns the way to put it back.
+const snapshotDrafts = (
+  formId: FormId,
+  userId?: DraftUserScope,
+  branch?: string
+) => {
+  const before = [
+    waitingKey(formId, userId, branch),
+    draftKey(formId, userId ?? undefined, branch),
+  ].map((key) => [key, storage()?.getItem(key)] as const);
+  return () => {
+    for (const [key, raw] of before) restoreQuietly(key, raw);
+  };
 };
 
 /**
@@ -282,12 +274,7 @@ export const moveDraftsToBranch = (
   const waiting = readWaitingDrafts(formId, userId, from);
   const older = readDraft(formId, userId, to);
   if (!live && waiting.length === 0 && !older) return 'ok';
-  const liveKey = draftKey(formId, userId, to);
-  const waitingAt = waitingKey(formId, userId, to);
-  const before = {
-    live: storage()?.getItem(liveKey),
-    waiting: storage()?.getItem(waitingAt),
-  };
+  const putBack = snapshotDrafts(formId, userId, to);
   // An older live copy never stays under a form that carries none: the next
   // keystroke would overwrite it.
   const copies = [
@@ -305,10 +292,44 @@ export const moveDraftsToBranch = (
     else if (older) removeQuietly(() => removeDraft(formId, userId, to));
   }
   if (results.includes('failed')) {
-    restoreQuietly(waitingAt, before.waiting);
-    restoreQuietly(liveKey, before.live);
+    putBack();
     return 'failed';
   }
   removeQuietly(() => removeAllDrafts(formId, userId, from));
   return results.includes('off') ? 'off' : 'ok';
+};
+
+/**
+ * Moves every stored copy of a form, live and waiting, to a new form id. The
+ * copies of `to` stay; a moved live copy waits behind a live copy already there.
+ * A failed write puts the keys of `to` back and leaves `from` as it was.
+ */
+export const moveDrafts = (
+  from: FormId,
+  to: FormId,
+  userId?: DraftUserScope,
+  branch?: string
+): StoreResult => {
+  if (userId === null || from === to) return 'off';
+  const live = readDraft(from, userId, branch);
+  const waiting = readWaitingDrafts(from, userId, branch);
+  if (!live && waiting.length === 0) return 'ok';
+  const movedLive = live && !readDraft(to, userId, branch) ? live : undefined;
+  const joining = live && !movedLive ? [...waiting, live] : waiting;
+  const putBack = snapshotDrafts(to, userId, branch);
+  // The waiting list goes first, so a failure there never reaches the live slot.
+  let result: StoreResult = 'ok';
+  if (joining.length > 0) {
+    const copies = [...readWaitingDrafts(to, userId, branch), ...joining];
+    result = writeWaitingDrafts(to, copies, userId, branch);
+  }
+  if (result !== 'failed' && movedLive) {
+    result = writeDraft(to, movedLive, userId, branch);
+  }
+  if (result === 'failed') {
+    putBack();
+    return 'failed';
+  }
+  removeQuietly(() => removeAllDrafts(from, userId, branch));
+  return result;
 };

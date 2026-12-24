@@ -1543,6 +1543,28 @@ describe('TinaAdmin draft recovery contract', () => {
     ).toBeNull();
     spy.mockRestore();
   });
+
+  it('warns on a renamed document whose draft could not be moved', async () => {
+    const second = 'content/posts/second.mdx';
+    store(hello, { title: 'Mine' }, { title: 'Hello' });
+    const real = localStorage.setItem.bind(localStorage);
+    const spy = vi
+      .spyOn(localStorage, 'setItem')
+      .mockImplementation((key, value) => {
+        if (key.includes(second)) throw new DOMException('full');
+        real(key, value);
+      });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    act(() => useFormStore.getState().moveForm(hello, toFormId(second)));
+    await openDoc(/second\.mdx/);
+    await waitFor(() =>
+      expect(
+        screen.getByText('Edits can’t be stored in this browser')
+      ).toBeVisible()
+    );
+    expect(readDraft(hello)?.values).toEqual({ title: 'Mine' });
+    spy.mockRestore();
+  });
 });
 
 describe('TinaAdmin after a save that changes the document', () => {

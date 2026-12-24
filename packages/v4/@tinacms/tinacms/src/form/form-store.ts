@@ -1144,13 +1144,13 @@ export const useFormStore = create<FormStore>()(
 
         moveForm: (from, to) => {
           const { userId, branch } = readFormStore();
-          moveDrafts(from, to, userId, branch);
+          const failed = moveDrafts(from, to, userId, branch) === 'failed';
           apply((state) => {
             const rekey = <T>(record: Partial<Record<FormId, T>>) => {
               const { [from]: moved, ...rest } = record;
               return moved === undefined ? record : { ...rest, [to]: moved };
             };
-            return {
+            const moved = {
               forms: rekey(state.forms),
               saves: rekey(state.saves),
               waiting: rekey(state.waiting),
@@ -1171,6 +1171,24 @@ export const useFormStore = create<FormStore>()(
                   ? { ...state.active, formId: to }
                   : state.active,
               draftsVersion: state.draftsVersion + 1,
+            };
+            if (!failed) return moved;
+            // A live copy left under the new key is not the form's own.
+            const held =
+              moved.forms[to] !== undefined &&
+              readDraft(to, userId, branch) !== undefined;
+            const copies = waitingOf(to, userId, branch, held);
+            return {
+              ...moved,
+              waiting:
+                copies.length > 0
+                  ? { ...moved.waiting, [to]: copies }
+                  : withoutKey(moved.waiting, to),
+              held: held
+                ? { ...moved.held, [to]: true as const }
+                : withoutKey(moved.held, to),
+              unstored: { ...moved.unstored, [to]: true as const },
+              failures: withFailure(moved.failures, to),
             };
           }, DEVTOOLS_ACTION.moveForm);
         },

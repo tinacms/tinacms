@@ -351,3 +351,101 @@ describe('useFormSaveState', () => {
     expect(result.current).toMatchObject({ saving: true, busy: true });
   });
 });
+
+describe('moveForm', () => {
+  const olderLive = {
+    values: { title: 'Older live' },
+    baseline: { title: 'Hello' },
+  };
+  const olderWaiting = {
+    values: { title: 'Older waiting' },
+    baseline: { title: 'Hello' },
+  };
+  const liveA = draftKey(postA);
+  const liveB = draftKey(postB);
+  const raw = (key: string) => [
+    localStorage.getItem(key),
+    localStorage.getItem(`${key}#waiting`),
+  ];
+
+  const editA = () => {
+    const stop = syncDrafts();
+    store.getState().registerForm(postA, { [title]: 'Hello' });
+    store.getState().setFieldValue(postA, title, 'Typed');
+    writeWaitingDrafts(postA, [olderWaiting]);
+    return stop;
+  };
+
+  it.each([`${liveB}#waiting`, liveB])(
+    'keeps every old copy when the write of %s fails',
+    (refused) => {
+      const stop = editA();
+      writeWaitingDrafts(postB, [olderLive]);
+      const before = [raw(liveA), raw(liveB)];
+      failWrites((key) => key === refused);
+      store.getState().moveForm(postA, postB);
+
+      expect(raw(liveA)).toEqual(before[0]);
+      // The live slot was free, so the open form stores its edits there if it can.
+      expect(raw(liveB)[1]).toEqual(before[1][1]);
+      expect(store.getState().unstored[postB] ?? false).toBe(refused === liveB);
+      expect(store.getState().failures[postB]).toBeGreaterThan(0);
+      expect(store.getState().waiting[postB]).toEqual([olderLive]);
+      stop();
+    }
+  );
+
+  it('does not overwrite a live copy under the new path, and offers only the copies there', () => {
+    const stop = editA();
+    writeDraft(postB, olderLive);
+    writeWaitingDrafts(postB, [olderWaiting]);
+    const before = raw(liveB);
+    failWrites((key) => key === `${liveB}#waiting`);
+    store.getState().moveForm(postA, postB);
+
+    expect(raw(liveB)).toEqual(before);
+    expect(store.getState().held[postB]).toBe(true);
+    expect(store.getState().waiting[postB]).toEqual([olderWaiting, olderLive]);
+    store.getState().setFieldValue(postB, title, 'More');
+    stop();
+    expect(raw(liveB)).toEqual(before);
+    expect(readDraft(postA)?.values.title).toBe('Typed');
+  });
+
+  it('stores typing under the new path once there is room, for a form that was held', () => {
+    const stop = editA();
+    useFormStore.setState({ held: { [postA]: true } });
+    let full = true;
+    failWrites(() => full);
+    store.getState().moveForm(postA, postB);
+    expect(store.getState().held[postB]).toBeUndefined();
+
+    full = false;
+    store.getState().setFieldValue(postB, title, 'More');
+    stop();
+    expect(readDraft(postB)?.values.title).toBe('More');
+    expect(store.getState().unstored[postB]).toBeUndefined();
+    expect(readDraft(postA)?.values.title).toBe('Typed');
+  });
+
+  it('moves the copies behind a live copy already there', () => {
+    writeDraft(postA, olderWaiting);
+    writeDraft(postB, olderLive);
+    store.getState().moveForm(postA, postB);
+
+    expect(readDraft(postB)).toEqual(olderLive);
+    expect(readWaitingDrafts(postB)).toEqual([olderWaiting]);
+    expect(raw(liveA)).toEqual([null, null]);
+    expect(store.getState().failures[postB]).toBeUndefined();
+  });
+
+  it('finishes with no warning when removing the old copy throws', () => {
+    writeDraft(postA, olderLive);
+    failRemoves((key) => key === liveA);
+    store.getState().moveForm(postA, postB);
+
+    expect(readDraft(postB)).toEqual(olderLive);
+    expect(readDraft(postA)).toEqual(olderLive);
+    expect(store.getState().failures[postB]).toBeUndefined();
+  });
+});

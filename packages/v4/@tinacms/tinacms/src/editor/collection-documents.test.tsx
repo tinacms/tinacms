@@ -1,7 +1,15 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest';
 import { createStore } from 'zustand';
 import type { AuthSlice, UserId } from '../core/auth/contract';
 import {
@@ -167,6 +175,22 @@ const keepEditsTo = (path: string, title: string) => {
   const store = readFormStore();
   store.registerForm(id, toFormValues({ title: 'Hello' }));
   store.setFieldValue(id, 'title' as never, title);
+};
+
+// Storage refuses writes of the keys that match, for one test.
+const refuseWrites = (match: (key: string) => boolean) => {
+  const real = localStorage.setItem.bind(localStorage);
+  const write = vi
+    .spyOn(localStorage, 'setItem')
+    .mockImplementation((key, value) => {
+      if (match(key)) throw new DOMException('full');
+      real(key, value);
+    });
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  onTestFinished(() => {
+    write.mockRestore();
+    warn.mockRestore();
+  });
 };
 
 let stopSyncingDrafts: () => void;
@@ -576,6 +600,43 @@ describe('useCollectionActions', () => {
     expect(draftOf('content/posts/b/copy.mdx')?.new).toBe(true);
     expect(draftOf(edited)).toBeUndefined();
     expect(draftOf(copy)).toBeUndefined();
+  });
+
+  it('keeps the draft of a renamed document when storage is full', async () => {
+    const { wrapper } = setup(provider());
+    const from = 'content/posts/hello.mdx';
+    const to = 'content/posts/renamed.mdx';
+    keepEditsTo(from, 'Edited');
+    const { result } = renderHook(() => useCollectionActions('post'), {
+      wrapper,
+    });
+    refuseWrites(() => true);
+    await act(() => result.current.renameDocument(from, to));
+    expect(draftOf(from)?.values).toMatchObject({ title: 'Edited' });
+    expect(draftOf(to)).toBeUndefined();
+    expect(readFormStore().failures[toFormId(to)]).toBeGreaterThan(0);
+  });
+
+  it('keeps each draft of a renamed folder that cannot be moved, and moves the rest', async () => {
+    const { wrapper } = setup(provider());
+    const edited = 'content/posts/a/hello.mdx';
+    const copy = 'content/posts/a/copy.mdx';
+    keepEditsTo(edited, 'Edited');
+    useFormStore
+      .getState()
+      .storeNewDocumentDraft(toFormId(copy), { title: 'Copy' });
+    const { result } = renderHook(() => useCollectionActions('post'), {
+      wrapper,
+    });
+    refuseWrites((key) => key.includes('content/posts/b/copy.mdx'));
+    await act(() => result.current.renameFolder('a', 'b'));
+    expect(draftOf(copy)?.new).toBe(true);
+    expect(draftOf('content/posts/b/copy.mdx')).toBeUndefined();
+    expect(draftOf('content/posts/b/hello.mdx')).toBeDefined();
+    expect(draftOf(edited)).toBeUndefined();
+    expect(
+      readFormStore().failures[toFormId('content/posts/b/hello.mdx')]
+    ).toBeUndefined();
   });
 
   it('discards the drafts inside a deleted folder, unsaved copies included', async () => {
