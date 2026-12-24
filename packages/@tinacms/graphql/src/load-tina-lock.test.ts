@@ -1079,6 +1079,16 @@ it('filters stored image paths and distinguishes missing images', async () => {
       'posts/missing.json': '{}',
     }
   );
+  const invalid = await resolve({
+    database,
+    variables: { paths: null },
+    silenceErrors: true,
+    query:
+      'query($paths:[String]){postConnection(filter:{hero:{in:$paths}}){totalCount}}',
+  });
+  expect(invalid.errors?.[0].message).toContain(
+    'Expected a list for the in filter on hero'
+  );
   const result = await resolve({
     database,
     variables: {},

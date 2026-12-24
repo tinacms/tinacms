@@ -27,6 +27,6 @@ New v4 reference connections preserve stored order and omit the unsupported `sor
 
 Reference filters now use the submitted target collections. Reference lists count and paginate matching entries in stored order, including repeated references. Template filters match only documents of the requested template. Single scalar filters use a matching field index when the key preserves the comparison. Numeric filters compare stored values to avoid rounding errors and may scan the target collection.
 
-Image filters compare stored paths, including entries in image lists. Sorted queries compare stored values when the filter reaches the 100-character index key limit. The `exists` filter checks whether a field has a non-null value.
+Image filters compare stored paths, including entries in image lists. Sorted queries compare stored values at the 100-character scalar index limit. Reverse-reference lookups use the full indexed path for renames and deletes. The `in` filter requires a list and rejects null. The `exists` filter checks whether a field has a non-null value.
 
 Explicit null clears an optional datetime and is rejected for a required datetime. Date comparisons exclude cleared dates. V4 creates reject missing required datetimes and partial updates preserve omitted dates. V3 editors can still clear optional dates by omitting them.

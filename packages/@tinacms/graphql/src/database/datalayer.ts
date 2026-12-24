@@ -545,6 +545,8 @@ export const makeFilterChain = ({
     }
 
     if (key1 && !key2) {
+      if (key1 === 'in' && !Array.isArray(filterExpression.in))
+        throw new Error(`Expected a list for the in filter on ${filterPath}`);
       filterChain.push({
         list: _list as boolean,
         pathExpression: filterPath,
@@ -612,8 +614,9 @@ export const makeFilterSuffixes = (
       // A list has a single sort key. A later item may match even when
       // the key prefix does not.
       if (filter.list) return;
-      // A full-width key may be the prefix of a longer stored value.
+      // Reverse references store full paths only in the index, never on the document.
       if (
+        filter.pathExpression !== REFS_REFERENCE_FIELD &&
         typeof filter.rightOperand === 'string' &&
         filter.rightOperand.length >= INDEX_FIELD_MAX_LENGTH
       )
