@@ -295,7 +295,23 @@ const migrateFile = (pass: Pass, source: ts.SourceFile) => {
       ? declarationText(pending, declaration, source)
       : '';
     pending = [];
-    if (removed.size === elements.length && !other) {
+    if (removed.size === elements.length && clause?.name) {
+      // The default import stays: only the braces go.
+      addEdits(pass, source, {
+        start: clause.name.end,
+        end: clause.namedBindings!.end,
+        text: '',
+      });
+      if (added) {
+        addEdits(pass, source, {
+          start: declaration.end,
+          end: declaration.end,
+          text: `${eolOf(source)}${added}`,
+        });
+      }
+      continue;
+    }
+    if (removed.size === elements.length) {
       const start = declaration.getStart(source);
       const rest = /^[ \t]*\r?\n/.exec(source.text.slice(declaration.end));
       const wholeLine =

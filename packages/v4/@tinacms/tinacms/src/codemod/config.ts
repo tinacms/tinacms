@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { stripLiteral, stripSlashes } from './collection';
-import { insertProperty, removeProperty } from './edits';
+import { commentsIn, indentAt, insertProperty, keptComments } from './edits';
 import { addImport } from './imports';
 import { REASONS } from './report';
 import { V3_OPTIONS } from './v3-options';
@@ -131,15 +131,20 @@ const walkSchema = (pass: Pass, expression: ts.Expression | undefined) => {
     ) {
       const source = node.getSourceFile();
       pass.replaced.set(node.expression, null);
+      const unwrapped = (start: number, end: number) => ({
+        start,
+        end,
+        text: keptComments(
+          source,
+          commentsIn(source, start, end),
+          indentAt(source.text, node.getStart(source))
+        ),
+      });
       addEdits(
         pass,
         source,
-        {
-          start: node.getStart(source),
-          end: argument.getStart(source),
-          text: '',
-        },
-        { start: argument.end, end: node.end, text: '' }
+        unwrapped(node.getStart(source), argument.getStart(source)),
+        unwrapped(argument.end, node.end)
       );
       found = need(pass, argument, 'schema', '`schema`');
       if (found === 'left') return;
@@ -184,6 +189,7 @@ const convertConfig = (pass: Pass, config: ts.ObjectLiteralExpression) => {
     buildValue && ts.isObjectLiteralExpression(buildValue)
       ? buildValue
       : undefined;
+  let moved: ts.ObjectLiteralElementLike | undefined;
   let mediaRoot: string | undefined;
   if (build) {
     const folder = (name: string, fallback: string) =>
@@ -202,7 +208,7 @@ const convertConfig = (pass: Pass, config: ts.ObjectLiteralExpression) => {
     } else {
       const root = movableRoot(config)!;
       mediaRoot = stripLiteral(root, source);
-      addEdits(pass, source, removeProperty(source, media));
+      moved = media;
       if (stripSlashes(root.text) !== 'uploads') {
         report(pass, media, {
           kind: 'config',
@@ -246,15 +252,20 @@ const convertConfig = (pass: Pass, config: ts.ObjectLiteralExpression) => {
     const content = addImport(pass, source, 'localContentPlugin');
     const local = addImport(pass, source, 'localMediaPlugin');
     const options = mediaRoot ? `{ mediaRoot: ${mediaRoot} }` : '';
-    addEdits(
-      pass,
-      source,
-      ...insertProperty(
-        source,
-        config,
-        `plugins: [${content}(), ${local}(${options})]`
-      )
-    );
+    const plugins = `plugins: [${content}(), ${local}(${options})]`;
+    if (!moved) {
+      addEdits(pass, source, ...insertProperty(source, config, plugins));
+      return;
+    }
+    // `plugins` takes the place of `media`.
+    const start = moved.getStart(source);
+    const comments = commentsIn(source, start, moved.end);
+    addEdits(pass, source, {
+      start,
+      end: moved.end,
+      text:
+        keptComments(source, comments, indentAt(source.text, start)) + plugins,
+    });
   }
 };
 

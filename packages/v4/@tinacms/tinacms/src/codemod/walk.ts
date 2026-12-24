@@ -77,7 +77,17 @@ export const addEdits = (
   ...edits: Edit[]
 ) => {
   const existing = pass.edits.get(source) ?? [];
-  pass.edits.set(source, [...existing, ...edits]);
+  // A node listed twice is walked twice, and asks for the same edit again.
+  const added = edits.filter(
+    (edit) =>
+      !existing.some(
+        (other) =>
+          other.start === edit.start &&
+          other.end === edit.end &&
+          other.text === edit.text
+      )
+  );
+  pass.edits.set(source, [...existing, ...added]);
 };
 
 export const report = (
@@ -235,12 +245,12 @@ const reportName = (
   declaration: ts.Declaration | undefined,
   kind: string
 ) => {
-  const { checker, editable, options } = pass.project;
+  const { checker, editable, optionsFor } = pass.project;
   const importDeclaration = importDeclarationOf(checker, id);
   const specifier = importDeclaration?.moduleSpecifier;
   const target =
     specifier && ts.isStringLiteral(specifier)
-      ? resolveModule(specifier.text, id.getSourceFile(), options)
+      ? resolveModule(specifier.text, id.getSourceFile().fileName, optionsFor)
       : undefined;
   const declared = declaration?.getSourceFile().fileName;
   const outside =

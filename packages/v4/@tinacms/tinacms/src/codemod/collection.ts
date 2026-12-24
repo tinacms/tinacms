@@ -114,7 +114,10 @@ export const convertCollection = (
         source,
         object,
         "format: 'md'",
-        findProperty(object, 'path')
+        // `ui` can go, so it cannot hold the new property.
+        findProperty(object, 'path') ??
+          findProperty(object, 'name') ??
+          object.properties.find((property) => propertyName(property) !== 'ui')
       )
     );
   }
@@ -262,6 +265,7 @@ const moveActions = (
     pass,
     source,
     { start: at, end: at, text: moved + separator },
-    removeProperty(source, setting)
+    // `moved` took the comments inside the actions with it.
+    removeProperty(source, setting, [])
   );
 };

@@ -14,9 +14,11 @@ export const git = async (cwd: string, ...args: string[]): Promise<string> => {
   return stdout;
 };
 
-const SOURCE = /\.(ts|tsx|js|jsx|mjs)$/;
+// `.mts`, `.cts` and `.cjs` files are read for uses of a const, never edited.
+const SOURCE = /\.([cm]?[tj]s|[tj]sx)$/;
+const EDITABLE = /\.(ts|tsx|js|jsx|mjs)$/;
 
-/** The files the codemod may edit: in the root, in git's view, and not links. */
+/** The source files in the root that git sees, links left out. */
 export const listProjectFiles = async (root: string): Promise<string[]> => {
   const listed = await git(
     root,
@@ -53,60 +55,71 @@ const readTsConfig = (file: string): ts.ParsedCommandLine | undefined =>
     }
   );
 
-// A solution-style config only lists references: take the one with the file.
-const projectWith = (
-  parsed: ts.ParsedCommandLine,
+// The config and every project it references: a solution-style one only lists them.
+const projectsOf = (
   file: string,
-  seen: Set<string>
-): ts.ParsedCommandLine | undefined => {
-  if (parsed.fileNames.some((name) => path.resolve(name) === file)) {
-    return parsed;
-  }
-  for (const reference of parsed.projectReferences ?? []) {
-    const referenced = ts.resolveProjectReferencePath(reference);
-    if (seen.has(referenced)) continue;
-    seen.add(referenced);
-    const next = readTsConfig(referenced);
-    const found = next && projectWith(next, file, seen);
-    if (found) return found;
-  }
-  return undefined;
+  seen: Set<string> = new Set()
+): ts.ParsedCommandLine[] => {
+  if (seen.has(file)) return [];
+  seen.add(file);
+  const parsed = readTsConfig(file);
+  if (!parsed) return [];
+  return [
+    parsed,
+    ...(parsed.projectReferences ?? []).flatMap((reference) =>
+      projectsOf(ts.resolveProjectReferencePath(reference), seen)
+    ),
+  ];
 };
 
+const withDefaults = (options: ts.CompilerOptions): ts.CompilerOptions => ({
+  ...options,
+  module: options.module ?? ts.ModuleKind.ESNext,
+  moduleResolution: options.moduleResolution ?? ts.ModuleResolutionKind.Bundler,
+  jsx: options.jsx ?? ts.JsxEmit.Preserve,
+  allowJs: true,
+  noEmit: true,
+  noLib: true,
+  types: [],
+});
+
+export type OptionsFor = (file: string) => ts.CompilerOptions;
+
+// Each file resolves its imports with the options of the project that holds it,
+// so that the `paths` of one reference do not hide a use in another.
 const compilerOptions = (
   root: string,
   configPath: string
-): ts.CompilerOptions => {
+): { main: ts.CompilerOptions; optionsFor: OptionsFor } => {
   const file = ['tsconfig.json', 'jsconfig.json']
     .map((name) => path.join(root, name))
     .find((name) => ts.sys.fileExists(name));
-  const parsed = file ? readTsConfig(file) : undefined;
-  const options =
-    (parsed && projectWith(parsed, configPath, new Set()))?.options ??
-    parsed?.options ??
-    {};
+  const projects = file ? projectsOf(file) : [];
+  const owners = new Map<string, ts.CompilerOptions>();
+  for (const project of projects) {
+    const options = withDefaults(project.options);
+    for (const name of project.fileNames) {
+      const resolved = path.resolve(name);
+      if (!owners.has(resolved)) owners.set(resolved, options);
+    }
+  }
+  const main =
+    owners.get(configPath) ?? withDefaults(projects[0]?.options ?? {});
   return {
-    ...options,
-    module: options.module ?? ts.ModuleKind.ESNext,
-    moduleResolution:
-      options.moduleResolution ?? ts.ModuleResolutionKind.Bundler,
-    jsx: options.jsx ?? ts.JsxEmit.Preserve,
-    allowJs: true,
-    noEmit: true,
-    noLib: true,
-    types: [],
+    main,
+    optionsFor: (name) => owners.get(path.resolve(name)) ?? main,
   };
 };
 
 export const resolveModule = (
   specifier: string,
-  from: ts.SourceFile,
-  options: ts.CompilerOptions
+  from: string,
+  optionsFor: OptionsFor
 ): string | undefined => {
   const resolved = ts.resolveModuleName(
     specifier,
-    from.fileName,
-    options,
+    from,
+    optionsFor(from),
     ts.sys
   ).resolvedModule?.resolvedFileName;
   return resolved && path.resolve(resolved);
@@ -115,7 +128,7 @@ export const resolveModule = (
 export interface Project {
   program: ts.Program;
   checker: ts.TypeChecker;
-  options: ts.CompilerOptions;
+  optionsFor: OptionsFor;
   editable: Set<string>;
 }
 
@@ -124,12 +137,22 @@ export const openProject = (
   files: string[],
   configPath: string
 ): Project => {
-  const options = compilerOptions(root, configPath);
-  const program = ts.createProgram(files, options);
+  const { main, optionsFor } = compilerOptions(root, configPath);
+  const host = ts.createCompilerHost(main);
+  host.resolveModuleNameLiterals = (literals, containing) =>
+    literals.map((literal) =>
+      ts.resolveModuleName(
+        literal.text,
+        containing,
+        optionsFor(containing),
+        ts.sys
+      )
+    );
+  const program = ts.createProgram(files, main, host);
   return {
     program,
     checker: program.getTypeChecker(),
-    options,
-    editable: new Set(files),
+    optionsFor,
+    editable: new Set(files.filter((file) => EDITABLE.test(file))),
   };
 };

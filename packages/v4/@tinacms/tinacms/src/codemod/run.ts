@@ -2,9 +2,16 @@ import ts from 'typescript';
 import { findDefineConfig, walkConfig } from './config';
 import { applyEdits, type Edit } from './edits';
 import { migrateImports } from './imports';
-import type { Project } from './project';
+import { type Project, resolveModule } from './project';
 import { REASONS } from './report';
-import { declarationOf, type Left, newPass, type Pass, unwrap } from './walk';
+import {
+  declarationOf,
+  type Left,
+  newPass,
+  type Pass,
+  unwrap,
+  symbolAt,
+} from './walk';
 
 const isReference = (id: ts.Identifier): boolean => {
   const { parent } = id;
@@ -23,19 +30,69 @@ const isReference = (id: ts.Identifier): boolean => {
   return !ts.isTypeQueryNode(node);
 };
 
-/** The first use of each reached const that the walk did not get to. */
-const unreachedUses = (pass: Pass): Map<ts.Declaration, ts.Identifier> => {
-  const { checker, program, editable } = pass.project;
+// The module named by `import('…')` or `require('…')`.
+const loadedModule = (node: ts.Node): string | undefined => {
+  if (!ts.isCallExpression(node)) return undefined;
+  const loads =
+    node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+    (ts.isIdentifier(node.expression) && node.expression.text === 'require');
+  const [specifier] = node.arguments;
+  return loads && specifier && ts.isStringLiteralLike(specifier)
+    ? specifier.text
+    : undefined;
+};
+
+// Every name a file can use for a reached const, however it was renamed.
+const usableNames = (pass: Pass, sources: readonly ts.SourceFile[]) => {
   const names = new Set<string>();
   for (const { declaration, refs } of pass.reached.values()) {
     const name = ts.getNameOfDeclaration(declaration);
     if (name && ts.isIdentifier(name)) names.add(name.text);
     for (const ref of refs) names.add(ref.text);
   }
-  const uses = new Map<ts.Declaration, ts.Identifier>();
-  for (const source of program.getSourceFiles()) {
-    if (!editable.has(source.fileName)) continue;
+  for (const source of sources) {
+    for (const statement of source.statements) {
+      if (
+        ts.isExportDeclaration(statement) &&
+        statement.exportClause &&
+        ts.isNamedExports(statement.exportClause)
+      ) {
+        for (const element of statement.exportClause.elements) {
+          names.add(element.name.text);
+        }
+      }
+    }
+  }
+  return names;
+};
+
+/** The first use of each reached const that the walk did not get to. */
+const unreachedUses = (pass: Pass): Map<ts.Declaration, ts.Node> => {
+  const { checker, program, optionsFor } = pass.project;
+  const sources = program
+    .getSourceFiles()
+    .filter((source) => !source.fileName.includes('/node_modules/'));
+  const names = usableNames(pass, sources);
+  const uses = new Map<ts.Declaration, ts.Node>();
+  const markUse = (declaration: ts.Declaration | undefined, node: ts.Node) => {
+    const reach = declaration && pass.reached.get(declaration);
+    if (!reach || uses.has(reach.declaration)) return;
+    if (ts.isIdentifier(node) && reach.refs.has(node)) return;
+    uses.set(reach.declaration, node);
+  };
+  // A module taken as a whole uses each const it exports.
+  const markExports = (module: ts.Symbol | undefined, node: ts.Node) => {
+    if (!module) return;
+    for (let symbol of checker.getExportsOfModule(module)) {
+      if (symbol.flags & ts.SymbolFlags.Alias) {
+        symbol = checker.getAliasedSymbol(symbol);
+      }
+      markUse(symbol.valueDeclaration ?? symbol.declarations?.[0], node);
+    }
+  };
+  for (const source of sources) {
     const local = new Set(names);
+    const namespaces = new Set<string>();
     for (const statement of source.statements) {
       if (!ts.isImportDeclaration(statement)) continue;
       const clause = statement.importClause;
@@ -43,14 +100,28 @@ const unreachedUses = (pass: Pass): Map<ts.Declaration, ts.Identifier> => {
       const bindings = clause?.namedBindings;
       if (bindings && ts.isNamedImports(bindings)) {
         for (const element of bindings.elements) local.add(element.name.text);
+      } else if (bindings && ts.isNamespaceImport(bindings)) {
+        namespaces.add(bindings.name.text);
       }
     }
     const visit = (node: ts.Node) => {
-      if (ts.isIdentifier(node) && local.has(node.text) && isReference(node)) {
-        const declaration = declarationOf(checker, node);
-        const reach = declaration && pass.reached.get(declaration);
-        if (reach && !reach.refs.has(node) && !uses.has(reach.declaration)) {
-          uses.set(reach.declaration, node);
+      const specifier = loadedModule(node);
+      if (specifier) {
+        const target = resolveModule(specifier, source.fileName, optionsFor);
+        const loaded = target && program.getSourceFile(target);
+        if (loaded) markExports(checker.getSymbolAtLocation(loaded), node);
+      } else if (ts.isIdentifier(node) && isReference(node)) {
+        const { parent } = node;
+        const member =
+          ts.isPropertyAccessExpression(parent) && parent.expression === node;
+        if (namespaces.has(node.text) && !member) {
+          let symbol = symbolAt(checker, node);
+          if (symbol && symbol.flags & ts.SymbolFlags.Alias) {
+            symbol = checker.getAliasedSymbol(symbol);
+          }
+          markExports(symbol, node);
+        } else if (local.has(node.text)) {
+          markUse(declarationOf(checker, node), node);
         }
       }
       ts.forEachChild(node, visit);

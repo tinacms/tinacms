@@ -583,3 +583,163 @@ export default defineConfig({
     expect(out.join('\n')).toContain('--dry-run');
   });
 });
+
+describe('runCli codemod on unusual projects', () => {
+  const build = "build: { publicFolder: 'public', outputFolder: 'admin' }";
+  const media = "media: { tina: { mediaRoot: 'img', publicFolder: 'public' } }";
+  const run = async (files: Record<string, string>) => {
+    await project(files);
+    const result = await codemod();
+    expect(result.err).toBe('');
+    return result;
+  };
+  const collectionsOnly = (imports: string, list: string) =>
+    configWith(imports, `{ collections: ${list} }`);
+
+  it('moves media that is the last setting', async () => {
+    await run({
+      'tina/config.ts': `import { defineConfig } from 'tinacms';
+export default defineConfig({ ${build}, schema: { collections: [] }, ${media} });
+`,
+    });
+
+    expect(await read('tina/config.ts')).toContain(
+      "schema: { collections: [] }, plugins: [localContentPlugin(), localMediaPlugin({ mediaRoot: 'img' })] });"
+    );
+  });
+
+  it('rewrites a collection that is listed twice once', async () => {
+    await run({
+      'tina/config.ts': collectionsOnly(
+        "import { Post } from './post';\nconst all = [Post];",
+        '[...all, ...all, Post]'
+      ),
+      'tina/post.ts': `import type { Collection } from 'tinacms';
+export const Post: Collection<true> = { name: 'post', path: '/p/', fields: [] };
+`,
+    });
+
+    expect(await read('tina/post.ts')).toContain(
+      "const Post: CollectionSchema = { name: 'post', path: 'p', format: 'md', fields: [] };"
+    );
+  });
+
+  it('adds format when an empty ui is the last setting', async () => {
+    await run({
+      'tina/config.ts': collectionsOnly(
+        '',
+        "[{ name: 'a', fields: [], path: 'p', ui: {} }, { name: 'b', fields: [], ui: {} }]"
+      ),
+    });
+
+    const config = await read('tina/config.ts');
+    expect(config).toContain(
+      "{ name: 'a', fields: [], path: 'p', format: 'md', }"
+    );
+    expect(config).toContain("{ name: 'b', format: 'md', fields: [], }");
+  });
+
+  it('keeps each comment once, around defineSchema and allowedActions', async () => {
+    await run({
+      'tina/config.ts': `import { defineConfig, defineSchema } from 'tinacms';
+export default defineConfig({
+  schema: defineSchema(
+    // one
+    {
+      collections: [
+        {
+          name: 'a',
+          path: 'a',
+          ui: {
+            allowedActions: {
+              // two
+              delete: false, // three
+            },
+            router: () => 'x',
+          },
+          fields: [],
+        },
+      ],
+    } // four
+  ),
+});
+`,
+    });
+
+    const config = await read('tina/config.ts');
+    for (const comment of ['// one', '// two', '// three', '// four']) {
+      expect(config.split(comment)).toHaveLength(2);
+    }
+  });
+
+  it('keeps a default import beside the named ones it removes', async () => {
+    const { out } = await run({
+      'tina/config.ts': `import tina, { defineConfig } from 'tinacms';
+export default defineConfig({ schema: { collections: [] } });
+`,
+    });
+
+    expect(await read('tina/config.ts')).toContain(
+      "import tina from 'tinacms';"
+    );
+    expect(out).toContain('import "tina"');
+  });
+
+  it.each([
+    [
+      'the alias of another tsconfig reference',
+      {
+        'tsconfig.json': JSON.stringify({
+          files: [],
+          references: [
+            { path: './tsconfig.node.json' },
+            { path: './tsconfig.app.json' },
+          ],
+        }),
+        'tsconfig.node.json': JSON.stringify({ include: ['tina'] }),
+        'tsconfig.app.json': JSON.stringify({
+          compilerOptions: { paths: { '@/*': ['./*'] } },
+          include: ['src'],
+        }),
+        'src/use.ts':
+          "import { Post } from '@/tina/post';\nPost.path.startsWith('/');\n",
+      },
+    ],
+    [
+      'a renamed re-export through a namespace',
+      {
+        'src/index.ts': "export { Post as Article } from '../tina/post';\n",
+        'src/use.ts': "import * as all from './index';\nall.Article.path;\n",
+      },
+    ],
+    [
+      'a whole namespace',
+      {
+        'src/use.ts':
+          "import * as all from '../tina/post';\nObject.values(all);\n",
+      },
+    ],
+    [
+      'a dynamic import',
+      {
+        'src/use.ts':
+          "const { Post: p } = await import('../tina/post');\np.path;\n",
+      },
+    ],
+    [
+      'require',
+      {
+        'src/use.js': "const { Post } = require('../tina/post');\nPost.path;\n",
+      },
+    ],
+    [
+      'an .mts file',
+      { 'src/use.mts': "import { Post } from '../tina/post';\nPost.path;\n" },
+    ],
+  ])('leaves a collection that is read through %s', async (_, files) => {
+    const { out } = await run({ ...SMALL, ...files });
+
+    expect(await read('tina/post.ts')).toBe(collection());
+    expect(out).toContain('(also used at src/');
+  });
+});

@@ -41,23 +41,28 @@ export const commentsIn = (
   return found;
 };
 
-const commentBlock = (
+/** Comments as text that can stand in front of code on the same line. */
+export const keptComments = (
   source: ts.SourceFile,
   comments: string[],
   indent: string
 ): string =>
-  comments.map((comment) => `${comment}${eolOf(source)}${indent}`).join('');
+  comments
+    .map((comment) =>
+      comment.startsWith('//') ? `${comment}${eolOf(source)}${indent}` : comment
+    )
+    .join('');
 
-/** Removes a property and its comma. Comments outside it and inside it stay. */
+/** Removes a property and its comma. `inner` comments are those inside it. */
 export const removeProperty = (
   source: ts.SourceFile,
-  property: ts.ObjectLiteralElementLike
+  property: ts.ObjectLiteralElementLike,
+  inner = commentsIn(source, property.getStart(source), property.end)
 ): Edit => {
   const { text } = source;
-  const start = property.getStart(source);
+  let start = property.getStart(source);
   const comma = /^[ \t]*,/.exec(text.slice(property.end));
   let end = property.end + (comma?.[0].length ?? 0);
-  const inner = commentsIn(source, start, property.end);
   const lineStart = lineStartOf(text, start);
   const startsLine = text.slice(lineStart, start).trim() === '';
   const rest = /^[ \t]*(\r?\n)/.exec(text.slice(end));
@@ -65,18 +70,14 @@ export const removeProperty = (
     return {
       start,
       end,
-      text: commentBlock(source, inner, indentAt(text, start)).trimEnd(),
+      text: keptComments(source, inner, indentAt(text, start)),
     };
   }
   if (startsLine && rest) {
     return { start: lineStart, end: end + rest[0].length, text: '' };
   }
-  const siblings = (property.parent as ts.ObjectLiteralExpression).properties;
-  const previous = siblings[siblings.indexOf(property) - 1];
-  if (!comma && previous && !commentsIn(source, previous.end, start).length) {
-    return { start: previous.end, end, text: '' };
-  }
-  end += /^[ \t]*/.exec(text.slice(end))?.[0].length ?? 0;
+  if (comma) end += /^[ \t]*/.exec(text.slice(end))![0].length;
+  else while (/[ \t]/.test(text[start - 1]!)) start -= 1;
   return { start, end, text: '' };
 };
 
