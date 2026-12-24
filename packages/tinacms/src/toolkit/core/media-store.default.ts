@@ -547,10 +547,11 @@ export class TinaMediaStore implements MediaStore {
     }
 
     const branchQuery = this.branchQueryParam();
+    const sentAs = this.sentNames(media);
     for (const item of media) {
       await this.uploadCloudMediaItem(item, branchQuery, {
         waitForStatus: true,
-        sentAs: this.sentAs(item, media),
+        sentAs: sentAs.get(item)!,
       });
     }
     return this.fetchUploadedEntries(media);
@@ -570,10 +571,11 @@ export class TinaMediaStore implements MediaStore {
   ): Promise<Media[]> {
     try {
       const branchQuery = this.branchQueryParam();
+      const sentAs = this.sentNames(media);
       for (const item of media) {
         await this.uploadCloudMediaItem(item, branchQuery, {
           waitForStatus: false,
-          sentAs: this.sentAs(item, media),
+          sentAs: sentAs.get(item)!,
         });
       }
 
@@ -582,9 +584,7 @@ export class TinaMediaStore implements MediaStore {
         entries = await this.fetchUploadedEntries(media);
       });
       if (!entries) {
-        const names = media
-          .map((item) => `"${this.sentAs(item, media)}"`)
-          .join(', ');
+        const names = media.map((item) => `"${sentAs.get(item)}"`).join(', ');
         this.cms.alerts.warn(
           `The branch workflow didn't finish. ${names} may have been saved.`,
           0
@@ -599,21 +599,29 @@ export class TinaMediaStore implements MediaStore {
   }
 
   /**
-   * How a message names an upload: the name it was sent under, with its folder
+   * How a message names each upload: the name it was sent under, with its folder
    * when the same drop sends that name to another folder too.
    */
-  private sentAs(
-    item: MediaUploadOptions,
+  private sentNames(
     media: MediaUploadOptions[]
-  ): string {
-    const name = sanitizeFilename(item.file.name);
-    const path = this.joinMediaPath(item.directory, name);
-    const isShared = media.some(
-      (other) =>
-        sanitizeFilename(other.file.name) === name &&
-        this.joinMediaPath(other.directory, name) !== path
+  ): Map<MediaUploadOptions, string> {
+    const uploads = media.map((item) => {
+      const name = sanitizeFilename(item.file.name);
+      return { item, name, path: this.joinMediaPath(item.directory, name) };
+    });
+    const firstPaths = new Map<string, string>();
+    const shared = new Set<string>();
+    for (const { name, path } of uploads) {
+      const first = firstPaths.get(name);
+      if (first === undefined) firstPaths.set(name, path);
+      else if (first !== path) shared.add(name);
+    }
+    return new Map(
+      uploads.map(({ item, name, path }) => [
+        item,
+        shared.has(name) ? path : name,
+      ])
     );
-    return isShared ? path : name;
   }
 
   private async uploadCloudMediaItem(
@@ -724,6 +732,7 @@ export class TinaMediaStore implements MediaStore {
       { w: 1000, h: 1000 },
     ];
 
+    const sentAs = this.sentNames(media);
     const results: Media[] = [];
     const notShown = new Set<string>();
     for (const [directory, items] of byDirectory) {
@@ -750,7 +759,7 @@ export class TinaMediaStore implements MediaStore {
         if (entry) {
           results.push(entry);
         } else {
-          notShown.add(this.sentAs(item, media));
+          notShown.add(sentAs.get(item)!);
         }
       }
     }

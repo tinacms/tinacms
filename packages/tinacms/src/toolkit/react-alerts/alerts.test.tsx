@@ -4,6 +4,10 @@ import { Alerts } from './alerts';
 import { Alert } from '../alerts';
 import { describe, it, vi } from 'vitest';
 
+vi.mock('@toolkit/react-modals', () => ({
+  ErrorModal: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+}));
+
 describe('Alerts', () => {
   it('subscribes to the `alerts`', () => {
     const alerts = createMockAlerts();
@@ -72,7 +76,6 @@ describe('Alerts', () => {
       expect(stack.className).toContain(
         'max-h-[calc(50vh+2rem)] flex-col items-center gap-4 overflow-y-auto'
       );
-      // Only the messages take clicks, not the space around them.
       expect(stack.className).toContain('pointer-events-none');
       expect(box.className).toContain('pointer-events-auto shrink-0');
 
@@ -81,7 +84,44 @@ describe('Alerts', () => {
       output.rerender(<Alerts alerts={alerts} />);
 
       expect(stack.scrollTop).toBe(900);
+
+      stack.scrollTop = 0;
+      list.pop();
+      output.rerender(<Alerts alerts={alerts} />);
+
+      expect(stack.scrollTop).toBe(0);
       vi.restoreAllMocks();
+    });
+    it('hides the messages while an error is open, then brings them back', () => {
+      const list: Alert[] = [
+        { id: '1', level: 'warn', message: 'Not shown', timeout: 0 },
+      ];
+      const alerts = createMockAlerts(list);
+      const output = render(<Alerts alerts={alerts} />);
+      const stack =
+        output.getByText('Not shown').parentElement!.parentElement!
+          .parentElement!;
+
+      list.push({ id: '2', level: 'error', message: 'Refused', timeout: 0 });
+      output.rerender(<Alerts alerts={alerts} />);
+
+      output.getByText('Refused');
+      expect(stack.classList).toContain('invisible');
+
+      list.pop();
+      output.rerender(<Alerts alerts={alerts} />);
+
+      expect(stack.classList).not.toContain('invisible');
+    });
+    it('lets an alert be narrower than 350px in a narrower window', () => {
+      const alerts = createMockAlerts([
+        { id: '1', level: 'success', message: 'Saved', timeout: 0 },
+      ]);
+
+      const box = render(<Alerts alerts={alerts} />).getByText('Saved')
+        .parentElement!;
+
+      expect(box.className).toContain('min-w-[min(350px,calc(100vw-1rem))]');
     });
     describe('clicking an alert', () => {
       it('calls dismiss on the collection', () => {

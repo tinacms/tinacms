@@ -12,5 +12,7 @@ export class MediaUploadUnconfirmedError extends Error {
 }
 
 // by property so the check survives duplicate module copies in a bundle
-export const isUploadUnconfirmed = (error: unknown): boolean =>
-  error instanceof Error && 'isUploadUnconfirmed' in error;
+export const isUploadUnconfirmed = (error: unknown): boolean => {
+  if (!(error instanceof Error)) return false;
+  return 'isUploadUnconfirmed' in error && error.isUploadUnconfirmed === true;
+};

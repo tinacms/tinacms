@@ -2805,7 +2805,7 @@ describe('TinaMediaStore — finding what was just uploaded', () => {
     const { store, fetchWithToken, alerts } = buildStore();
     fetchWithToken
       .mockResolvedValueOnce(signedUrl())
-      .mockResolvedValueOnce(makeJsonResponse(401, {}));
+      .mockResolvedValueOnce(makeJsonResponse(404, {}));
 
     await expect(persistPng(store)).resolves.toEqual({ media: [] });
 

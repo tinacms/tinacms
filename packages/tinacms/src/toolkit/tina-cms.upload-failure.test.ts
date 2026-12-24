@@ -33,6 +33,14 @@ describe('the upload failure dialog', () => {
     );
   });
 
+  it('reads as before for an error marked as not unconfirmed', () => {
+    const refused = Object.assign(new Error('Too large'), {
+      isUploadUnconfirmed: false,
+    });
+
+    expect(dialogText(refused)).toContain('Failed to upload file(s)');
+  });
+
   it('recognizes an unconfirmed upload from another copy of the package', async () => {
     vi.resetModules();
     const copy = await import('@toolkit/core/media-upload-unconfirmed-error');
