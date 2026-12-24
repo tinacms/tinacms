@@ -18,7 +18,6 @@ import { t } from '../../../index';
 import { max, min } from '../../../plugins/fields';
 import coreValidatorsPlugin from '../../../plugins/validators/core-validators.plugin';
 import { LabelledFields } from '../../../test/labelled-fields';
-import { openBlockPicker } from '../../../test/open-block-picker';
 import booleanFieldPlugin from '../boolean/boolean-field.plugin';
 import numberFieldPlugin from '../number/number-field.plugin';
 import objectFieldPlugin from '../object/object-field.plugin';
