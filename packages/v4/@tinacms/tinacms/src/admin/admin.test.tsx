@@ -1544,6 +1544,31 @@ describe('TinaAdmin draft recovery contract', () => {
     spy.mockRestore();
   });
 
+  it('warns on a new document whose draft could not leave its old folder', async () => {
+    const from = 'content/posts/a/copy.mdx';
+    const to = 'content/posts/b/copy.mdx';
+    useFormStore
+      .getState()
+      .storeNewDocumentDraft(toFormId(from), { title: 'Copy' });
+    const real = localStorage.setItem.bind(localStorage);
+    const spy = vi
+      .spyOn(localStorage, 'setItem')
+      .mockImplementation((key, value) => {
+        if (key.includes(to)) throw new DOMException('full');
+        real(key, value);
+      });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    act(() => useFormStore.getState().moveForm(toFormId(from), toFormId(to)));
+    window.location.hash = `#/collections/post/${encodeURIComponent(from)}`;
+    renderAdmin();
+    await waitFor(() =>
+      expect(
+        screen.getByText('Edits can’t be stored in this browser')
+      ).toBeVisible()
+    );
+    spy.mockRestore();
+  });
+
   it('warns on a renamed document whose draft could not be moved', async () => {
     const second = 'content/posts/second.mdx';
     store(hello, { title: 'Mine' }, { title: 'Hello' });

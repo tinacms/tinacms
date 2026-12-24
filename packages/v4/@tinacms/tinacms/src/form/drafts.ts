@@ -239,7 +239,6 @@ const restoreQuietly = (key: string, raw: string | null | undefined) => {
   }
 };
 
-// Reads the text a form's keys hold now, and returns the way to put it back.
 const snapshotDrafts = (
   formId: FormId,
   userId?: DraftUserScope,

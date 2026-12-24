@@ -28,7 +28,11 @@ import {
   FORMAT_EXTENSIONS,
 } from '../core/schema/types';
 import { seedItem } from '../plugins/fields/array/seed-item';
-import { listStoredDraftIds, readDraft } from '../form/drafts';
+import {
+  listStoredDraftIds,
+  readDraft,
+  readWaitingDrafts,
+} from '../form/drafts';
 import {
   type FormId,
   openFormIds,
@@ -608,6 +612,7 @@ const holdsAnyDraft = (path: string): boolean => {
   const id = toFormId(path);
   return (
     forms[id]?.status === 'edited' ||
-    readDraft(id, userId, branch) !== undefined
+    readDraft(id, userId, branch) !== undefined ||
+    readWaitingDrafts(id, userId, branch).length > 0
   );
 };

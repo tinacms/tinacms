@@ -449,3 +449,61 @@ describe('moveForm', () => {
     expect(store.getState().failures[postB]).toBeUndefined();
   });
 });
+
+describe('moveForm after a failed move', () => {
+  const postC = toFormId('posts/c.mdx');
+  const kept = { values: { title: 'Kept' }, baseline: { title: 'Hello' } };
+
+  it.each([
+    ['no open form', false],
+    ['an edited open form', true],
+  ])('carries no warning to a later move that works, with %s', (_, open) => {
+    const stop = syncDrafts();
+    if (open) {
+      store.getState().registerForm(postA, { [title]: 'Hello' });
+      store.getState().setFieldValue(postA, title, 'Kept');
+    } else {
+      writeDraft(postA, kept);
+    }
+    let full = true;
+    failWrites(() => full);
+    store.getState().moveForm(postA, postB);
+    expect(store.getState().failures[postB]).toBeGreaterThan(0);
+
+    full = false;
+    if (open) store.getState().setFieldValue(postB, title, 'More');
+    else writeDraft(postB, kept);
+    store.getState().moveForm(postB, postC);
+    stop();
+
+    expect(store.getState().failures[postC]).toBeUndefined();
+    expect(store.getState().unstored[postC]).toBeUndefined();
+    expect(readDraft(postC)?.values.title).toBe(open ? 'More' : 'Kept');
+  });
+
+  it('still warns when the later move cannot store the edits', () => {
+    const stop = syncDrafts();
+    store.getState().registerForm(postA, { [title]: 'Hello' });
+    store.getState().setFieldValue(postA, title, 'Typed');
+    failWrites(() => true);
+    store.getState().moveForm(postA, postB);
+    store.getState().moveForm(postB, postC);
+    stop();
+
+    expect(store.getState().failures[postC]).toBeGreaterThan(0);
+    expect(store.getState().unstored[postC]).toBe(true);
+  });
+
+  it('keeps the warning of a held form on a later move that works', () => {
+    store.getState().registerForm(postA, { [title]: 'Hello' });
+    useFormStore.setState({
+      held: { [postA]: true },
+      unstored: { [postA]: true },
+      failures: { [postA]: 1 },
+    });
+    store.getState().moveForm(postA, postC);
+
+    expect(store.getState().failures[postC]).toBe(1);
+    expect(store.getState().unstored[postC]).toBe(true);
+  });
+});

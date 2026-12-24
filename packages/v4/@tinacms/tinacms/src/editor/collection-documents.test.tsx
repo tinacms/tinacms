@@ -21,7 +21,12 @@ import {
 import type { FieldRegistry } from '../core/field/registry';
 import type { TinaStoreState } from '../core/plugin';
 import type { CollectionSchema, FieldSchema } from '../core/schema/types';
-import { readDraft, writeDraft } from '../form/drafts';
+import {
+  readDraft,
+  readWaitingDrafts,
+  writeDraft,
+  writeWaitingDrafts,
+} from '../form/drafts';
 import {
   readFormStore,
   syncDrafts,
@@ -177,7 +182,6 @@ const keepEditsTo = (path: string, title: string) => {
   store.setFieldValue(id, 'title' as never, title);
 };
 
-// Storage refuses writes of the keys that match, for one test.
 const refuseWrites = (match: (key: string) => boolean) => {
   const real = localStorage.setItem.bind(localStorage);
   const write = vi
@@ -637,7 +641,44 @@ describe('useCollectionActions', () => {
     expect(
       readFormStore().failures[toFormId('content/posts/b/hello.mdx')]
     ).toBeUndefined();
+    expect(readFormStore().failures[toFormId(copy)]).toBeGreaterThan(0);
+    expect(readFormStore().unstored[toFormId(copy)]).toBeUndefined();
   });
+
+  it.each(['rename', 'create', 'duplicate'] as const)(
+    'refuses a %s onto a name that holds only waiting copies, until they are discarded',
+    async (operation) => {
+      const from = 'content/posts/hello.mdx';
+      const to = 'content/posts/kept.mdx';
+      const kept = { values: { title: 'Kept' }, baseline: { title: 'Hello' } };
+      writeWaitingDrafts(toFormId(to), [kept]);
+      const content = provider({
+        get: vi.fn(async (_collection: string, path: string) =>
+          path === from
+            ? { path, document: { _template: 'post', title: 'Hello' } }
+            : null
+        ),
+      });
+      const { wrapper } = setup(content);
+      const { result } = renderHook(() => useCollectionActions('post'), {
+        wrapper,
+      });
+      const use = () =>
+        act(async () => {
+          if (operation === 'rename') {
+            await result.current.renameDocument(from, to);
+          } else if (operation === 'create') {
+            await result.current.createDocument(to);
+          } else {
+            await result.current.duplicateDocument(from, to);
+          }
+        });
+      await expect(use()).rejects.toMatchObject({ code: 'name-taken' });
+      expect(readWaitingDrafts(toFormId(to))).toEqual([kept]);
+      act(() => readFormStore().discardStoredDraft(toFormId(to)));
+      await use();
+    }
+  );
 
   it('discards the drafts inside a deleted folder, unsaved copies included', async () => {
     const { wrapper } = setup(provider());

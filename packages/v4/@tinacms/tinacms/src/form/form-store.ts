@@ -234,7 +234,7 @@ export interface FormStore {
   /** Puts the waiting copies in the form. Returns the form's new values. */
   resumeWaiting: (formId: FormId) => FormValues | undefined;
   removeForm: (formId: FormId) => void;
-  /** Re-keys a form, its save state and every stored copy to a new path. */
+  /** Re-keys a form and its save state to a new path. Stored copies move if storage takes them. */
   moveForm: (from: FormId, to: FormId) => void;
   /** Opens a form on a document that has no file yet. Values are the form's own. */
   seedNewDocument: (
@@ -1145,6 +1145,7 @@ export const useFormStore = create<FormStore>()(
         moveForm: (from, to) => {
           const { userId, branch } = readFormStore();
           const failed = moveDrafts(from, to, userId, branch) === 'failed';
+          const keptNew = failed && readDraft(from, userId, branch)?.new;
           apply((state) => {
             const rekey = <T>(record: Partial<Record<FormId, T>>) => {
               const { [from]: moved, ...rest } = record;
@@ -1172,7 +1173,16 @@ export const useFormStore = create<FormStore>()(
                   : state.active,
               draftsVersion: state.draftsVersion + 1,
             };
-            if (!failed) return moved;
+            if (!failed) {
+              if (moved.held[to]) return moved;
+              // `markStorage` counts a failure only when `unstored` changes.
+              return {
+                ...moved,
+                unstored: withoutKey(moved.unstored, to),
+                failures: withoutKey(moved.failures, to),
+              };
+            }
+            const failures = withFailure(moved.failures, to);
             // A live copy left under the new key is not the form's own.
             const held =
               moved.forms[to] !== undefined &&
@@ -1188,7 +1198,7 @@ export const useFormStore = create<FormStore>()(
                 ? { ...moved.held, [to]: true as const }
                 : withoutKey(moved.held, to),
               unstored: { ...moved.unstored, [to]: true as const },
-              failures: withFailure(moved.failures, to),
+              failures: keptNew ? withFailure(failures, from) : failures,
             };
           }, DEVTOOLS_ACTION.moveForm);
         },
