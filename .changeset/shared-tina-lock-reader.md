@@ -34,3 +34,5 @@ Explicit null clears an optional datetime and is rejected for a required datetim
 V4 saves validate required fields before writing. Explicit null clears an optional object. Collection filters apply each template's conditions only to documents of that template.
 
 V4 deletes remove matching list entries and stop before deleting a target if a required reference would be lost. Sorted queries skip missing records. Datetime comparisons reject null operands. Use `exists` to check for missing dates.
+
+V4 document fields cannot reuse the built-in GraphQL names `id`, `_sys` or `_values`. Image comparisons skip null entries. Filters for missing fields now work with custom sort indexes.

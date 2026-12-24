@@ -431,7 +431,9 @@ export const makeFilter = ({
         dataType === 'image' ||
         dataType === 'reference'
       ) {
-        operands = resolvedValues;
+        operands = isList
+          ? resolvedValues.map((items) => items.filter((item) => item != null))
+          : resolvedValues;
       } else if (dataType === 'number') {
         operands = resolvedValues.map((resolvedValue) => {
           if (isList) {

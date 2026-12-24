@@ -243,6 +243,10 @@ export async function buildV4GraphQL(
     };
     const documentFields = (input: unknown[], owner: string) => {
       const result = mapFields(input, owner, true, primary === 'md', false);
+      for (const field of result) {
+        if (['id', '_sys', '_values'].includes(field.name))
+          throw new Error(`Reserved document field at ${owner}.${field.name}`);
+      }
       if (!result.length)
         throw new Error(`No supported fields in collection "${owner}"`);
       return result;

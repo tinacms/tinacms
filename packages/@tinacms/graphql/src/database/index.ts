@@ -1117,7 +1117,8 @@ export class Database {
       )
     );
 
-    // Missing values have no field index entry and tie on the requested sort.
+    // A missing value omits the document from every index containing that field.
+    const sortFields = indexDefinitions[requestedSort]?.fields;
     const sort = [
       ...filterChain,
       ...(queryOptions.templateFilters?.flatMap(([, chain]) => chain) ?? []),
@@ -1126,7 +1127,7 @@ export class Database {
         'operator' in filter &&
         filter.operator === OP.EXISTS &&
         filter.rightOperand === false &&
-        filter.pathExpression === requestedSort
+        sortFields?.some((field) => field.name === filter.pathExpression)
     )
       ? DEFAULT_COLLECTION_SORT_KEY
       : requestedSort;
@@ -1136,12 +1137,10 @@ export class Database {
     const indexDefinition = (sort && indexDefinitions?.[sort]) as
       | IndexDefinition
       | undefined;
-    // Mixed templates can match both missing and populated sort values.
-    // The field index omits missing keys, so order these matches before paging.
-    const mixedSort =
-      templateFilters.size > 1 && sort !== requestedSort
-        ? indexDefinitions[requestedSort]
-        : undefined;
+    // Other templates or other columns of a compound index can still supply sort values.
+    const sortAfterScan =
+      sort !== requestedSort &&
+      (templateFilters.size > 1 || sortFields.length > 1);
     const filterSuffixes =
       !templateFilters.size && indexDefinition
         ? makeFilterSuffixes(filterChain, indexDefinition)
@@ -1201,7 +1200,7 @@ export class Database {
     // @ts-ignore
     // It looks like tslint is confused by the multiple iterator() overloads
     const iterator = sublevel.iterator<string, Record<string, any>>(
-      mixedSort ? {} : query
+      sortAfterScan ? {} : query
     );
     for await (const [key, value] of iterator) {
       const matcher = valuesRegex.exec(key);
@@ -1244,9 +1243,11 @@ export class Database {
         continue;
       }
 
-      if (mixedSort) {
-        const value = makeKeyForField(mixedSort, itemRecord, stringEscaper);
-        const cursor = `${value ?? ''}${INDEX_KEY_FIELD_SEPARATOR}${filepath}`;
+      if (sortAfterScan) {
+        const parts = sortFields.map((field) =>
+          makeKeyForField({ fields: [field] }, itemRecord, stringEscaper)
+        );
+        const cursor = [...parts, filepath].join(INDEX_KEY_FIELD_SEPARATOR);
         if (
           (query.gt && cursor <= query.gt) ||
           (query.lt && cursor >= query.lt)
@@ -1269,7 +1270,7 @@ export class Database {
       edges = [...edges, { cursor: key, path: filepath, value: itemRecord }];
     }
 
-    if (mixedSort) {
+    if (sortAfterScan) {
       edges.sort((a, b) =>
         a.cursor < b.cursor ? -1 : a.cursor > b.cursor ? 1 : 0
       );

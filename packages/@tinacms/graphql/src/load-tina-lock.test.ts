@@ -271,6 +271,39 @@ it.each([undefined, '', '   '])(
   }
 );
 
+it.each(['id', '_sys', '_values'])(
+  'reserves %s on v4 documents and their templates',
+  async (name) => {
+    const field = { name, type: 'string' };
+    await expect(loadTinaLock(lockWithField(field))).rejects.toThrow(
+      `Reserved document field at post.${name}`
+    );
+    const collections = [
+      {
+        ...post,
+        fields: undefined,
+        templates: [{ name: 'article', fields: [field] }],
+      },
+    ];
+    await expect(
+      loadTinaLock({ ...lock, schema: { collections } })
+    ).rejects.toThrow(`Reserved document field at post.article.${name}`);
+  }
+);
+
+it('allows id within a v4 object', async () => {
+  const input = lockWithField({
+    name: 'seo',
+    type: 'object',
+    fields: [{ name: 'id', type: 'string' }],
+  });
+  const { graphql } = await loadTinaLock({
+    ...input,
+    primitives: { string: 1, object: 1 },
+  });
+  expect(validateSchema(buildASTSchema(graphql))).toEqual([]);
+});
+
 it('validates nested field names while loading a lock', async () => {
   const collections = [
     {
@@ -1231,6 +1264,75 @@ it('uses Markdown inside an object in a block in an md collection', async () => 
   });
 });
 
+it('finds missing fields when a v3 custom sort index omits the document', async () => {
+  const {
+    graphQLSchema: graphql,
+    tinaSchema,
+    lookup,
+  } = await buildDotTinaFiles({
+    config: {
+      build: { publicFolder: 'public', outputFolder: 'admin' },
+      schema: {
+        collections: [
+          {
+            name: 'post',
+            path: 'posts',
+            format: 'json',
+            fields: [
+              { name: 'title', type: 'string' },
+              { name: 'subtitle', type: 'string' },
+            ],
+            indexes: [
+              { name: 'bySubtitle', fields: [{ name: 'subtitle' }] },
+              {
+                name: 'byBoth',
+                fields: [{ name: 'title' }, { name: 'subtitle' }],
+              },
+            ],
+          },
+        ],
+      },
+    },
+  });
+  const { database } = await indexDocument(
+    { schema: tinaSchema.schema, graphql, lookup },
+    'posts/missing.json',
+    '{"title":"Missing"}',
+    {
+      'posts/other.json': '{"title":"Other","subtitle":"Set"}',
+      'posts/z.json': '{"title":"Ada"}',
+    }
+  );
+  for (const sort of ['subtitle', 'bySubtitle']) {
+    const result = await resolve({
+      database,
+      variables: { sort },
+      query:
+        'query($sort:String){postConnection(sort:$sort,filter:{subtitle:{exists:false}}){edges{node{id}}}}',
+    });
+    expect(result.errors).toBeUndefined();
+    expect(result.data?.postConnection.edges).toEqual([
+      { node: { id: 'posts/missing.json' } },
+      { node: { id: 'posts/z.json' } },
+    ]);
+  }
+  const page = (after?: string) =>
+    resolve({
+      database,
+      variables: { after },
+      query:
+        'query($after:String){postConnection(sort:"byBoth",first:1,after:$after,filter:{subtitle:{exists:false}}){pageInfo{endCursor} edges{node{title}}}}',
+    });
+  const first = await page();
+  expect(first.data?.postConnection.edges).toEqual([
+    { node: { title: 'Ada' } },
+  ]);
+  const next = await page(first.data?.postConnection.pageInfo.endCursor);
+  expect(next.data?.postConnection.edges).toEqual([
+    { node: { title: 'Missing' } },
+  ]);
+});
+
 it('filters stored image paths and distinguishes missing images', async () => {
   const image = { name: 'hero', type: 'image' };
   const fields = [image, { name: 'gallery', type: 'array', of: image }];
@@ -1261,9 +1363,11 @@ it('filters stored image paths and distinguishes missing images', async () => {
   );
   const result = await resolve({
     database,
-    variables: {},
+    variables: { path: null },
     silenceErrors: true,
-    query: `{
+    query: `query($path:String){
+    nullPath:postConnection(filter:{gallery:{eq:$path}}){totalCount}
+    hasGallery:postConnection(filter:{gallery:{exists:true}}){totalCount}
     sorted:postConnection(sort:"hero",filter:{hero:{eq:"posts/hero.png"}}){totalCount}
     prefix:postConnection(filter:{gallery:{startsWith:"posts/"}}){totalCount}
     included:postConnection(filter:{gallery:{in:["posts/detail.png"]}}){totalCount}
@@ -1273,6 +1377,8 @@ it('filters stored image paths and distinguishes missing images', async () => {
   });
   expect(result.errors).toBeUndefined();
   expect(result.data).toEqual({
+    nullPath: { totalCount: 0 },
+    hasGallery: { totalCount: 1 },
     sorted: { totalCount: 1 },
     prefix: { totalCount: 1 },
     included: { totalCount: 1 },
