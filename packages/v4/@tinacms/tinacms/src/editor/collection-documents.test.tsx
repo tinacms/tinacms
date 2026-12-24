@@ -1121,6 +1121,17 @@ describe('rename guards', () => {
     }
   );
 
+  it('renames a folder to the name of a removed folder whose open form was saved', async () => {
+    const content = provider();
+    const { actions } = actionsFor(content);
+    const path = 'content/posts/b/src.mdx';
+    keepEditsTo(path, 'Saved');
+    readFormStore().markSaved(toFormId(path));
+
+    await act(() => actions.current.renameFolder('a', 'b'));
+    expect(content.renameFolder).toHaveBeenCalled();
+  });
+
   it('refuses renaming a folder back onto the draft a failed rename kept', async () => {
     const content = provider();
     const { actions } = actionsFor(content);
