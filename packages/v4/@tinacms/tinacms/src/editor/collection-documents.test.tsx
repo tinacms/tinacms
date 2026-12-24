@@ -1,7 +1,15 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest';
 import { createStore } from 'zustand';
 import type { AuthSlice, UserId } from '../core/auth/contract';
 import {
@@ -13,7 +21,12 @@ import {
 import type { FieldRegistry } from '../core/field/registry';
 import type { TinaStoreState } from '../core/plugin';
 import type { CollectionSchema, FieldSchema } from '../core/schema/types';
-import { readDraft, writeDraft } from '../form/drafts';
+import {
+  readDraft,
+  readWaitingDrafts,
+  writeDraft,
+  writeWaitingDrafts,
+} from '../form/drafts';
 import {
   readFormStore,
   syncDrafts,
@@ -167,6 +180,21 @@ const keepEditsTo = (path: string, title: string) => {
   const store = readFormStore();
   store.registerForm(id, toFormValues({ title: 'Hello' }));
   store.setFieldValue(id, 'title' as never, title);
+};
+
+const refuseWrites = (match: (key: string) => boolean) => {
+  const real = localStorage.setItem.bind(localStorage);
+  const write = vi
+    .spyOn(localStorage, 'setItem')
+    .mockImplementation((key, value) => {
+      if (match(key)) throw new DOMException('full');
+      real(key, value);
+    });
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  onTestFinished(() => {
+    write.mockRestore();
+    warn.mockRestore();
+  });
 };
 
 let stopSyncingDrafts: () => void;
@@ -578,6 +606,132 @@ describe('useCollectionActions', () => {
     expect(draftOf(copy)).toBeUndefined();
   });
 
+  it('keeps the draft of a renamed document when storage is full', async () => {
+    const { wrapper } = setup(provider());
+    const from = 'content/posts/hello.mdx';
+    const to = 'content/posts/renamed.mdx';
+    keepEditsTo(from, 'Edited');
+    const { result } = renderHook(() => useCollectionActions('post'), {
+      wrapper,
+    });
+    refuseWrites(() => true);
+    await act(() => result.current.renameDocument(from, to));
+    expect(draftOf(from)?.values).toMatchObject({ title: 'Edited' });
+    expect(draftOf(to)).toBeUndefined();
+    expect(readFormStore().failures[toFormId(to)]).toBeGreaterThan(0);
+  });
+
+  it('keeps each draft of a renamed folder that cannot be moved, and moves the rest', async () => {
+    const { wrapper } = setup(provider());
+    const edited = 'content/posts/a/hello.mdx';
+    const copy = 'content/posts/a/copy.mdx';
+    keepEditsTo(edited, 'Edited');
+    useFormStore
+      .getState()
+      .storeNewDocumentDraft(toFormId(copy), { title: 'Copy' });
+    const { result } = renderHook(() => useCollectionActions('post'), {
+      wrapper,
+    });
+    refuseWrites((key) => key.includes('content/posts/b/copy.mdx'));
+    await act(() => result.current.renameFolder('a', 'b'));
+    expect(draftOf(copy)?.new).toBe(true);
+    expect(draftOf('content/posts/b/copy.mdx')).toBeUndefined();
+    expect(draftOf('content/posts/b/hello.mdx')).toBeDefined();
+    expect(draftOf(edited)).toBeUndefined();
+    expect(
+      readFormStore().failures[toFormId('content/posts/b/hello.mdx')]
+    ).toBeUndefined();
+    expect(readFormStore().failures[toFormId(copy)]).toBeGreaterThan(0);
+    expect(readFormStore().unstored[toFormId(copy)]).toBeUndefined();
+  });
+
+  it.each([
+    'New after a folder rename',
+    'New after the kept draft is discarded',
+    'Duplicate after an unopened delete',
+  ] as const)('clears an earlier storage warning on %s', async (route) => {
+    const content = provider({
+      get: vi.fn(async (_collection: string, path: string) =>
+        path === ORIGINAL.path ? ORIGINAL : null
+      ),
+    });
+    const { wrapper } = setup(content);
+    const { result } = renderHook(() => useCollectionActions('post'), {
+      wrapper,
+    });
+    let path: string;
+    if (route === 'Duplicate after an unopened delete') {
+      const from = 'content/posts/a/draft.mdx';
+      path = 'content/posts/a/renamed.mdx';
+      writeDraft(toFormId(from), {
+        values: { title: 'Edited' },
+        baseline: { title: 'Hello' },
+      });
+      refuseWrites(() => true);
+      await act(() => result.current.renameDocument(from, path));
+      vi.mocked(localStorage.setItem).mockRestore();
+      await act(() => result.current.deleteDocument(path));
+      await act(() => result.current.duplicateDocument(ORIGINAL.path, path));
+    } else {
+      const kept = 'content/posts/a/fresh.mdx';
+      readFormStore().storeNewDocumentDraft(toFormId(kept), { title: 'Kept' });
+      refuseWrites(() => true);
+      await act(() => result.current.renameFolder('a', 'b'));
+      vi.mocked(localStorage.setItem).mockRestore();
+      if (route === 'New after a folder rename') {
+        path = 'content/posts/b/fresh.mdx';
+      } else {
+        path = kept;
+        act(() => readFormStore().discardStoredDraft(toFormId(kept)));
+      }
+      await act(() => result.current.createDocument(path));
+    }
+    const id = toFormId(path);
+    expect(draftOf(path)?.new).toBe(true);
+    expect(readFormStore().failures[id]).toBeUndefined();
+    expect(readFormStore().unstored[id]).toBeUndefined();
+
+    refuseWrites(() => true);
+    act(() => keepEditsTo(path, 'Typed'));
+    expect(readFormStore().failures[id]).toBeGreaterThan(0);
+    expect(readFormStore().unstored[id]).toBe(true);
+  });
+
+  it.each(['rename', 'create', 'duplicate'] as const)(
+    'refuses a %s onto a name that holds only waiting copies, until they are discarded',
+    async (operation) => {
+      const from = 'content/posts/hello.mdx';
+      const to = 'content/posts/kept.mdx';
+      const kept = { values: { title: 'Kept' }, baseline: { title: 'Hello' } };
+      writeWaitingDrafts(toFormId(to), [kept]);
+      const content = provider({
+        get: vi.fn(async (_collection: string, path: string) =>
+          path === from
+            ? { path, document: { _template: 'post', title: 'Hello' } }
+            : null
+        ),
+      });
+      const { wrapper } = setup(content);
+      const { result } = renderHook(() => useCollectionActions('post'), {
+        wrapper,
+      });
+      const use = () =>
+        act(async () => {
+          if (operation === 'rename') {
+            await result.current.renameDocument(from, to);
+          } else if (operation === 'create') {
+            await result.current.createDocument(to);
+          } else {
+            await result.current.duplicateDocument(from, to);
+          }
+        });
+      await expect(use()).rejects.toMatchObject({ code: 'name-taken' });
+      expect(readWaitingDrafts(toFormId(to))).toEqual([kept]);
+      act(() => readFormStore().discardStoredDraft(toFormId(to)));
+      await use();
+    }
+  );
+
   it('discards the drafts inside a deleted folder, unsaved copies included', async () => {
     const { wrapper } = setup(provider());
     keepEditsTo('content/posts/a/hello.mdx', 'Edited');
@@ -931,6 +1085,71 @@ describe('rename guards', () => {
       act(() => actions.current.renameFolder('f', 'g'))
     ).rejects.toMatchObject({ code: 'name-taken' });
     expect(content.renameFolder).not.toHaveBeenCalled();
+  });
+
+  it.each(['a live copy', 'a waiting copy', 'an open form'] as const)(
+    'refuses a folder rename onto %s, until it is discarded',
+    async (holding) => {
+      const content = provider();
+      const { actions } = actionsFor(content);
+      const path = 'content/posts/g/hello.mdx';
+      const id = toFormId(path);
+      const kept = { values: { title: 'Kept' }, baseline: { title: 'Hello' } };
+      if (holding === 'a live copy') writeDraft(id, kept);
+      if (holding === 'a waiting copy') writeWaitingDrafts(id, [kept]);
+      if (holding === 'an open form') {
+        refuseWrites(() => true);
+        keepEditsTo(path, 'Kept');
+        vi.mocked(localStorage.setItem).mockRestore();
+      }
+      const copies = () => ({
+        live: draftOf(path),
+        waiting: readWaitingDrafts(id),
+        form: readFormStore().forms[id],
+      });
+      const before = copies();
+
+      await expect(
+        act(() => actions.current.renameFolder('f', 'g'))
+      ).rejects.toMatchObject({ code: 'name-taken' });
+      expect(content.renameFolder).not.toHaveBeenCalled();
+      expect(copies()).toEqual(before);
+
+      act(() => readFormStore().discardStoredDraft(id));
+      await act(() => actions.current.renameFolder('f', 'g'));
+      expect(content.renameFolder).toHaveBeenCalled();
+    }
+  );
+
+  it('renames a folder to the name of a removed folder whose open form was saved', async () => {
+    const content = provider();
+    const { actions } = actionsFor(content);
+    const path = 'content/posts/b/src.mdx';
+    keepEditsTo(path, 'Saved');
+    readFormStore().markSaved(toFormId(path));
+
+    await act(() => actions.current.renameFolder('a', 'b'));
+    expect(content.renameFolder).toHaveBeenCalled();
+  });
+
+  it('refuses renaming a folder back onto the draft a failed rename kept', async () => {
+    const content = provider();
+    const { actions } = actionsFor(content);
+    const path = 'content/posts/a/hello.mdx';
+    writeDraft(toFormId(path), {
+      values: { title: 'Edited' },
+      baseline: { title: 'Hello' },
+    });
+    const before = draftOf(path);
+    refuseWrites(() => true);
+    await act(() => actions.current.renameFolder('a', 'b'));
+    vi.mocked(localStorage.setItem).mockRestore();
+
+    await expect(
+      act(() => actions.current.renameFolder('b', 'a'))
+    ).rejects.toMatchObject({ code: 'name-taken' });
+    expect(content.renameFolder).toHaveBeenCalledTimes(1);
+    expect(draftOf(path)).toEqual(before);
   });
 
   const refused = async (

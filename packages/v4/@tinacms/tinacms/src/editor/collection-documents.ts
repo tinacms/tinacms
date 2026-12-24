@@ -28,7 +28,11 @@ import {
   FORMAT_EXTENSIONS,
 } from '../core/schema/types';
 import { seedItem } from '../plugins/fields/array/seed-item';
-import { listStoredDraftIds, readDraft } from '../form/drafts';
+import {
+  listStoredDraftIds,
+  readDraft,
+  readWaitingDrafts,
+} from '../form/drafts';
 import {
   type FormId,
   openFormIds,
@@ -467,7 +471,9 @@ export const useCollectionActions = (collection: string): CollectionActions => {
     renameFolder: async (from, to) => {
       const fromDirectory = schema ? directoryOf(schema, from) : from;
       const toDirectory = schema ? directoryOf(schema, to) : to;
-      if (newDraftIdsUnder(toDirectory).length > 0) {
+      if (
+        readUnsavedDocuments().some(({ path }) => isUnder(path, toDirectory))
+      ) {
         throw new ContentError('name-taken');
       }
       refuseUnsavedReferrers((path) => isUnder(path, fromDirectory));
@@ -608,6 +614,7 @@ const holdsAnyDraft = (path: string): boolean => {
   const id = toFormId(path);
   return (
     forms[id]?.status === 'edited' ||
-    readDraft(id, userId, branch) !== undefined
+    readDraft(id, userId, branch) !== undefined ||
+    readWaitingDrafts(id, userId, branch).length > 0
   );
 };

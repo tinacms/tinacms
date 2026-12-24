@@ -234,7 +234,7 @@ export interface FormStore {
   /** Puts the waiting copies in the form. Returns the form's new values. */
   resumeWaiting: (formId: FormId) => FormValues | undefined;
   removeForm: (formId: FormId) => void;
-  /** Re-keys a form, its save state and every stored copy to a new path. */
+  /** Re-keys a form and its save state to a new path. Stored copies move if storage takes them. */
   moveForm: (from: FormId, to: FormId) => void;
   /** Opens a form on a document that has no file yet. Values are the form's own. */
   seedNewDocument: (
@@ -1144,13 +1144,14 @@ export const useFormStore = create<FormStore>()(
 
         moveForm: (from, to) => {
           const { userId, branch } = readFormStore();
-          moveDrafts(from, to, userId, branch);
+          const failed = moveDrafts(from, to, userId, branch) === 'failed';
+          const keptNew = failed && readDraft(from, userId, branch)?.new;
           apply((state) => {
             const rekey = <T>(record: Partial<Record<FormId, T>>) => {
               const { [from]: moved, ...rest } = record;
               return moved === undefined ? record : { ...rest, [to]: moved };
             };
-            return {
+            const moved = {
               forms: rekey(state.forms),
               saves: rekey(state.saves),
               waiting: rekey(state.waiting),
@@ -1171,6 +1172,33 @@ export const useFormStore = create<FormStore>()(
                   ? { ...state.active, formId: to }
                   : state.active,
               draftsVersion: state.draftsVersion + 1,
+            };
+            if (!failed) {
+              if (moved.held[to]) return moved;
+              // `markStorage` counts a failure only when `unstored` changes.
+              return {
+                ...moved,
+                unstored: withoutKey(moved.unstored, to),
+                failures: withoutKey(moved.failures, to),
+              };
+            }
+            const failures = withFailure(moved.failures, to);
+            // A live copy left under the new key is not the form's own.
+            const held =
+              moved.forms[to] !== undefined &&
+              readDraft(to, userId, branch) !== undefined;
+            const copies = waitingOf(to, userId, branch, held);
+            return {
+              ...moved,
+              waiting:
+                copies.length > 0
+                  ? { ...moved.waiting, [to]: copies }
+                  : withoutKey(moved.waiting, to),
+              held: held
+                ? { ...moved.held, [to]: true as const }
+                : withoutKey(moved.held, to),
+              unstored: { ...moved.unstored, [to]: true as const },
+              failures: keptNew ? withFailure(failures, from) : failures,
             };
           }, DEVTOOLS_ACTION.moveForm);
         },
@@ -1202,10 +1230,13 @@ export const useFormStore = create<FormStore>()(
             userId,
             branch
           );
-          apply(
-            (state) => ({ draftsVersion: state.draftsVersion + 1 }),
-            DEVTOOLS_ACTION.storeNewDocumentDraft
-          );
+          apply((state) => {
+            const draftsVersion = state.draftsVersion + 1;
+            if (result !== 'ok') return { draftsVersion };
+            const { [formId]: _unstored, ...unstored } = state.unstored;
+            const { [formId]: _failures, ...failures } = state.failures;
+            return { draftsVersion, unstored, failures };
+          }, DEVTOOLS_ACTION.storeNewDocumentDraft);
           return result;
         },
 
