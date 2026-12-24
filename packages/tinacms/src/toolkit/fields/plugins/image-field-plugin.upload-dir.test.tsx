@@ -74,13 +74,18 @@ describe('image field uploadDir', () => {
 });
 
 describe('image field drop of a taken name', () => {
-  it('uses the new file and says so, even when it then refuses the type', async () => {
+  it.each([
+    ['takes the new file', undefined, [['/a-1.png']]],
+    ['refuses the type', 'image', []],
+  ])('says the new name when the field %s', async (_, accept, changes) => {
     const info = vi.fn();
     const error = vi.fn();
     const onChange = vi.fn();
+    // A saved file with no extension is one the narrowed field refuses.
+    const filename = accept ? 'a-1' : 'a-1.png';
     const persist = vi
       .fn()
-      .mockResolvedValue([{ filename: 'a-1.png', src: '/a-1.png' }]);
+      .mockResolvedValue([{ filename, src: `/${filename}` }]);
     const cms = {
       media: { open: vi.fn(), persist, accept: '*', store: {} },
       api: { tina: {} },
@@ -90,7 +95,7 @@ describe('image field drop of a taken name', () => {
     const { container } = render(
       <CMSContext.Provider value={{ cms, dispatch: vi.fn() } as any}>
         <ImageField
-          field={{ name: 'picture', component: 'image' } as any}
+          field={{ name: 'picture', component: 'image', accept } as any}
           input={{ name: 'picture', value: '', onChange } as any}
           meta={{} as any}
           form={{ getState: () => ({ values: {} }) } as any}
@@ -103,10 +108,11 @@ describe('image field drop of a taken name', () => {
       target: { files: [new File(['x'], 'a.png', { type: 'image/png' })] },
     });
 
-    await waitFor(() => expect(onChange).toHaveBeenCalledWith('/a-1.png'));
+    await waitFor(() => expect(info).toHaveBeenCalled());
     expect(info).toHaveBeenCalledWith(
-      '"a.png" was saved under a new name: "a-1.png".',
+      `"a.png" was saved under a new name: "${filename}".`,
       10000
     );
+    await waitFor(() => expect(onChange.mock.calls).toEqual(changes));
   });
 });
