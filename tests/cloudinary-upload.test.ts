@@ -2,7 +2,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 
 const { uploader, api } = vi.hoisted(() => ({
   uploader: { upload: vi.fn(), destroy: vi.fn() },
@@ -31,7 +39,9 @@ beforeEach(() => {
   written = [];
   uploader.upload.mockImplementation(async (filePath: string, options) => {
     const resource_type = resourceTypeOf(filePath);
-    const { name, ext } = path.parse(filePath);
+    // The SDK writes the name it sends as bytes.
+    const sent = Buffer.from(path.basename(filePath), 'latin1').toString();
+    const { name, ext } = path.parse(sent);
     const id =
       options.public_id ??
       `${name}${resource_type === 'raw' ? ext : ''}`.replaceAll('+', '_');
@@ -55,7 +65,6 @@ beforeEach(() => {
   });
 });
 
-// Sends a real multipart body through multer.
 const upload = async (
   filename: string,
   { directory = '', content = 'x' } = {}
@@ -105,8 +114,20 @@ const upload = async (
   return res;
 };
 
-const tempFolders = () =>
-  fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('tina-upload-'));
+/** A temp directory of this file's own. */
+let tempRoot: string;
+
+beforeAll(() => {
+  tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cloudinary-test-'));
+  vi.spyOn(os, 'tmpdir').mockReturnValue(tempRoot);
+});
+
+afterAll(() => {
+  vi.mocked(os.tmpdir).mockRestore();
+  fs.rmSync(tempRoot, { recursive: true, force: true });
+});
+
+const tempFolders = () => fs.readdirSync(tempRoot);
 
 describe('next-tinacms-cloudinary upload', () => {
   it('saves a free name as it is, without overwriting', async () => {
@@ -156,7 +177,7 @@ describe('next-tinacms-cloudinary upload', () => {
 
   it.each([
     ['a.jpg', 'R&D', 'R_D/a', 'R_D/a-1'],
-    ['ä.jpg', '', 'Ã¤', 'Ã¤-1'],
+    ['ä.jpg', '', 'ä', 'ä-1'],
   ])(
     'numbers the id Cloudinary gave %s',
     async (name, directory, id, saved) => {

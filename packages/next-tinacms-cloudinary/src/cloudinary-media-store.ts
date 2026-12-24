@@ -12,12 +12,16 @@ export type CloudinaryMediaStoreOptions = {
   baseUrl?: string;
 };
 
-/** The same error, ending with the names Cloudinary gave the files saved before it. */
 const withSavedNames = (
   cause: unknown,
   renamed: { from: string; to: string }[]
 ): Error => {
-  const reason = cause instanceof Error ? cause.message : String(cause);
+  let reason: string;
+  if (cause instanceof Error) {
+    reason = cause.message;
+  } else {
+    reason = String(cause);
+  }
   const names = renamed
     .map(({ from, to }) => `"${from}" as "${to}"`)
     .join(', ');
@@ -66,17 +70,17 @@ export class CloudinaryMediaStore implements MediaStore {
         await new Promise((resolve) => {
           setTimeout(resolve, 2000);
         });
+        const savedName: string = fileRes.public_id.split('/').pop();
+        const sentBase = safeName.replace(/(?<=.)\.[^.]+$/, '');
+        if (savedName !== safeName && savedName !== sentBase) {
+          renamed.push({ from: safeName, to: savedName });
+        }
         /**
          * Format the response from Cloudinary to match Media interface
          * Valid Cloudinary `resource_type` values: `image`, `video`, `raw` and `auto`
          * uploading a directory is not supported as such, type is defaulted to `file`
          * https://cloudinary.com/documentation/upload_images#uploading_with_a_direct_call_to_the_rest_api
          */
-        const savedName: string = fileRes.public_id.split('/').pop();
-        const sentBase = safeName.replace(/(?<=.)\.[^.]+$/, '');
-        if (savedName !== safeName && savedName !== sentBase) {
-          renamed.push({ from: safeName, to: savedName });
-        }
         const parsedRes: Media = {
           type: 'file',
           id: fileRes.public_id,

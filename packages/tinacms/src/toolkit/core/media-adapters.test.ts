@@ -172,6 +172,23 @@ describe('the Cloudinary store behind the manager', () => {
     expect(failure).toMatchObject({ message });
   });
 
+  it('gives a thrown value that is not an error beside the names saved', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { store } = cloudinary({}, { ids: { 'a.jpg': 'a-1' } });
+    const answer = store.fetchFunction;
+    store.fetchFunction = async (input, init) => {
+      const body = init?.body as FormData | undefined;
+      if (body?.get('filename') === 'no.jpg') throw 'offline';
+      return answer(input, init);
+    };
+
+    const { failure } = await drop(store, ['a.jpg', 'no.jpg']);
+
+    expect(failure).toMatchObject({
+      message: 'offline\n\nSaved under new names: "a.jpg" as "a-1".',
+    });
+  });
+
   it.each([
     ['R&D', 'R'],
     ['C#', 'C'],

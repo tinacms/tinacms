@@ -602,6 +602,14 @@ export function MediaPicker({
   });
   const folders = visibleItems.filter((item) => item.type === 'dir');
   const files = visibleItems.filter((item) => item.type === 'file');
+  // Two files can share an id, so their `src` tells them apart. The `id` alone
+  // finds a file whose listed `src` differs from the selected item's.
+  const activeFile =
+    activeItem &&
+    (files.find(
+      ({ id, src }) => id === activeItem.id && src === activeItem.src
+    ) ??
+      files.find(({ id }) => id === activeItem.id));
   const showLoader = !!list.nextOffset && mediaFilter !== 'folders';
 
   const emptyMessage = () => {
@@ -759,7 +767,7 @@ export function MediaPicker({
                         key={`${index}-${item.id}`}
                         item={item}
                         onClick={onClickMediaItem}
-                        active={activeItem && activeItem.id === item.id}
+                        active={item === activeFile}
                       />
                     ))}
                   </ul>
@@ -787,12 +795,12 @@ export function MediaPicker({
                           FILES
                         </h3>
                         <ul className='grid grid-cols-2 gap-4 @sm:grid-cols-3 @lg:grid-cols-4 @2xl:grid-cols-6 @4xl:grid-cols-8'>
-                          {files.map((item: Media) => (
+                          {files.map((item: Media, index) => (
                             <GridMediaItem
-                              key={item.id}
+                              key={`${index}-${item.id}`}
                               item={item}
                               onClick={onClickMediaItem}
-                              active={activeItem && activeItem.id === item.id}
+                              active={item === activeFile}
                             />
                           ))}
                         </ul>

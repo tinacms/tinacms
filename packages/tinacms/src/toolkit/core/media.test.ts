@@ -370,16 +370,23 @@ describe('MediaManager.persist', () => {
 
 describe('MediaManager.persist and what it was given', () => {
   const file = (name: string) => new File(['x'], name);
+  const withoutExtension = (name: string) => name.replace(/\.[^.]+$/, '');
 
-  /** Drops the files into a folder holding `held`, then shows the message. */
-  const drop = async (files: File[], held: string[], reverse = false) => {
+  const drop = async (
+    files: File[],
+    held: string[],
+    reverse = false,
+    savedName = (name: string) => name
+  ) => {
     const info = vi.fn();
     const error = vi.fn();
     const { manager } = buildManager(
       buildStore({
         list: async () => ({ items: held.map((name) => media(name)) }),
         async persist(sent) {
-          const saved = sent.map((upload) => media(upload.file.name));
+          const saved = sent.map((upload) =>
+            media(savedName(upload.file.name))
+          );
           return reverse ? saved.reverse() : saved;
         },
       })
@@ -432,6 +439,47 @@ describe('MediaManager.persist and what it was given', () => {
     await drop([same], ['a.png']);
 
     expect(await drop([same], [])).toEqual([]);
+  });
+
+  it.each([false, true])(
+    'names a number that reads as another dropped file without its extension (reversed %s)',
+    async (reverse) => {
+      const files = [
+        file('my photo.jpg'),
+        file('my-photo.jpg'),
+        file('my-photo-1.mp4'),
+      ];
+      expect(await drop(files, [], reverse, withoutExtension)).toEqual([
+        'Saved under a new name: "my-photo-1".',
+      ]);
+    }
+  );
+
+  it('names every number given to one File dropped twice', async () => {
+    const photo = file('photo.jpg');
+    expect(
+      await drop([photo, photo, file('photo-1.jpg.png')], ['photo.jpg'])
+    ).toEqual(['Saved under a new name: "photo-1.jpg", "photo-2.jpg".']);
+  });
+
+  it('passes on a file the caller reads through a getter', async () => {
+    const persist = vi.fn(async () => []);
+    const { manager } = buildManager(
+      buildStore({ list: async () => ({ items: [] }), persist })
+    );
+    const selected = file('b.png');
+    class Entry {
+      directory = '';
+      get file() {
+        return selected;
+      }
+    }
+
+    await manager.persist([new Entry()]);
+
+    expect(persist).toHaveBeenCalledWith([
+      expect.objectContaining({ file: selected }),
+    ]);
   });
 
   it.each([

@@ -113,9 +113,7 @@ async function storeUpload(
     // is allowed, but traversal / absolute folders are rejected.
     const rawFolder = (directory || '').replace(/^\/+/, '');
     folder = rawFolder ? resolveKey('', rawFolder, { decode: false }) : '';
-    // Validate the filename with the same rules. Cloudinary still derives the
-    // public_id from folder + use_filename; we only reject illegal names here
-    // and leave the naming model unchanged.
+    // Validate the filename with the same rules, only to reject illegal names.
     resolveKey('', filename, { decode: false });
   } catch (e) {
     if (e instanceof MediaKeyError) {

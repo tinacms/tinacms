@@ -4,7 +4,7 @@ import {
   filenameKey,
   freeFilename,
   lastSegment,
-  recordChosenName,
+  recordChosenNames,
 } from '../components/media/utils';
 import { EventBus } from './event';
 import { DummyMediaStore } from './media-store.default';
@@ -261,6 +261,8 @@ export class MediaManager implements MediaStore {
     // A field with no folder to give passes `undefined` or `null`.
     const uploads = files.map((upload) => ({
       ...upload,
+      // Read by name, as a spread leaves out a getter.
+      file: upload.file,
       directory: upload.directory ?? '',
     }));
     try {
@@ -302,12 +304,13 @@ export class MediaManager implements MediaStore {
       uploads.map(({ file }) => filenameKey(cleanFilename(file.name)))
     );
     const renamed: { from: string; to: string }[] = [];
+    const chosen = new Map<File, string[]>();
     const named = uploads.map((upload) => {
       const { directory, file } = upload;
       const taken = takenByFolder.get(folderOf(directory))!;
       const name = freeFilename(file.name, taken, inDrop);
       taken.add(filenameKey(name));
-      recordChosenName(file, name);
+      chosen.set(file, [...(chosen.get(file) ?? []), name]);
       if (name !== cleanFilename(file.name)) {
         renamed.push({ from: file.name, to: name });
       }
@@ -318,6 +321,7 @@ export class MediaManager implements MediaStore {
         file: new File([file], name, { type, lastModified }),
       };
     });
+    chosen.forEach((names, file) => recordChosenNames(file, names));
 
     try {
       return await this.store.persist(named);

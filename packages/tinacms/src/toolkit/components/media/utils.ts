@@ -203,11 +203,17 @@ export const freeFilename = (
 export const lastSegment = (path: string): string =>
   path.split('/').filter(Boolean).pop() ?? '';
 
-const chosenNames = new WeakMap<File, string>();
+const chosenNames = new WeakMap<File, readonly string[]>();
 
-/** Keeps the name the folder check chose for a dropped file, for the message. */
-export const recordChosenName = (file: File, name: string): void => {
-  chosenNames.set(file, name);
+/**
+ * Keeps the names the folder check chose for a dropped file, one for each time
+ * it was in the drop, for the message.
+ */
+export const recordChosenNames = (
+  file: File,
+  names: readonly string[]
+): void => {
+  chosenNames.set(file, names);
 };
 
 /**
@@ -229,12 +235,18 @@ export const announceNewNames = (
     ...sent.map((name) => splitFilename(name).base),
   ]);
   const numbered = new Set(
-    files.flatMap((file) => {
-      const chosen = chosenNames.get(file);
-      return chosen && chosen !== cleanFilename(file.name) ? [chosen] : [];
-    })
+    files.flatMap((file) =>
+      (chosenNames.get(file) ?? []).filter(
+        (chosen) => chosen !== cleanFilename(file.name)
+      )
+    )
   );
-  const names = returned.filter(
+  // A numbered name that didn't come back whole came back without its extension,
+  // which can read the same as another dropped file.
+  for (const name of numbered) {
+    if (!returned.includes(name)) numbered.add(splitFilename(name).base);
+  }
+  const names = [...new Set(returned)].filter(
     (name) => numbered.has(name) || !dropped.has(name)
   );
   if (!names.length) return;
