@@ -5,7 +5,6 @@ import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { ImageField } from './image-field-plugin';
 
-/** The folders the field hands to the picker (click) and the upload (drop). */
 const foldersFor = async (
   uploadDir: string | undefined,
   { isTinaStore = true, isLocalMode = true } = {}
