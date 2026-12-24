@@ -37,10 +37,11 @@ use it to verify runtime/editor changes in a browser.
 
 - **The `tinacms` bin only writes files a person commits** (`init`,
   `codegen`). It must never wrap a process, open a port, or produce a build
-  artifact. No `dev` or `build` commands. (See "The CLI stays out of the
-  pipeline" in `README.md`.)
-- **`tina-lock.json` is committed, not built.** CI never runs the bin;
-  `codegen --check` is an opt-in drift guard.
+  artifact. No `dev` or `build` commands. The one exception is `search
+  reindex`: it writes to the search index, not to the repository (ADR-021).
+  (See "The CLI stays out of the pipeline" in `README.md`.)
+- **`tina-lock.json` is committed, not built.** CI does not run the bin
+  to build a project; `codegen --check` is an opt-in drift guard.
 - **Don't touch v3 packages for v4 features.** v3 (`packages/tinacms`,
   `packages/@tinacms/*`) is in support mode: bug and security fixes only.
 - **Don't add a changeset for a v4 change until v4 is released.** A changeset

@@ -4,6 +4,7 @@ import {
   readFile,
   readdir,
   rm,
+  symlink,
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -111,6 +112,20 @@ describe('runCli', () => {
       expect(await readdir(rootDir)).toEqual(['tina']);
     }
   );
+
+  it('init stops and writes nothing when the config cannot be read', async () => {
+    const { out, err, context } = capture();
+    const unreadable = path.join(rootDir, 'tina', 'config.tsx');
+    await symlink(unreadable, unreadable);
+
+    expect(await runCli(['init'], context)).toBe(1);
+    expect(out).toEqual([]);
+    expect(err).toHaveLength(1);
+    expect(err[0]).toContain('ELOOP');
+    expect(err[0]).toContain(unreadable);
+    expect(await readdir(path.join(rootDir, 'tina'))).toEqual(['config.tsx']);
+    expect(await readdir(rootDir)).toEqual(['tina']);
+  });
 
   it('resolves init --root relative to the working directory', async () => {
     const { context } = capture();

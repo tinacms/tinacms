@@ -40,7 +40,7 @@ the publish rule for a package when a pull request changes that package.
 
 | Package | Path | Role | Build | Releases to |
 |---|---|---|---|---|
-| `@tinacms/tinacms` | `packages/v4/@tinacms/tinacms` | The v4 runtime. It supplies the universal entry and the subpath entries (`/react`, `/client`, `/server`, `/next`, `/express`, `/astro`, `/hono`). It also contains the CLI. The `tinacms` bin supplies the `init` and `codegen` commands. It does not supply `dev` or `build`; refer to [The CLI stays out of the pipeline](#the-cli-stays-out-of-the-pipeline). | Not decided. The alpha scaffold uses `src/*` directly through `exports`. ADR-001 specifies that the production build compiles to `dist/`. | npm `@tinacms/tinacms` |
+| `@tinacms/tinacms` | `packages/v4/@tinacms/tinacms` | The v4 runtime. It supplies the universal entry and the subpath entries (`/react`, `/client`, `/server`, `/next`, `/express`, `/astro`, `/hono`). It also contains the CLI. The `tinacms` bin supplies the `init`, `codegen` and `search reindex` commands. It does not supply `dev` or `build`; refer to [The CLI stays out of the pipeline](#the-cli-stays-out-of-the-pipeline). | Not decided. The alpha scaffold uses `src/*` directly through `exports`. ADR-001 specifies that the production build compiles to `dist/`. | npm `@tinacms/tinacms` |
 | `@tinacms/app` | `packages/@tinacms/app` | The admin app bundle. `@tinacms/tinacms` uses it at build time and at development time. | `tinacms-scripts build` | npm `@tinacms/app` |
 | `@tinacms/auth` | `packages/@tinacms/auth` | Shared auth primitives. The core packages and TinaCloud use them. | `tinacms-scripts build` | npm `@tinacms/auth` |
 | `@tinacms/graphql` | `packages/@tinacms/graphql` | The GraphQL runtime. TinaCloud also uses it. | `tinacms-scripts build` | npm `@tinacms/graphql` |
@@ -74,14 +74,15 @@ v4 inverts that. The project owns its pipeline, and it calls Tina.
 
 **The rule: the `tinacms` bin only writes files into the repository that a person
 then commits. It does not wrap a process, it does not open a port, and it does
-not produce a build artifact.**
+not produce a build artifact.** The one exception is `tinacms search reindex`:
+it writes to the search index, not to the repository (ADR-021).
 
 The rule gives the commands that the bin can supply:
 
 | Command | What it writes | Allowed |
 |---|---|---|
 | `tinacms init` | `tina/config.ts` (with the plugin registration) and a first document, both only when `tina/` has no config that codegen reads | Yes |
-| `tinacms codegen` | `tina/tina-lock.json`, plus `public/admin/index.html`, `tina/admin.tsx` and `tina/admin.css` when they do not exist | Yes |
+| `tinacms codegen` | `tina/tina-lock.json`, plus `tina/admin.tsx`, `tina/admin.css` and the admin page when they do not exist; the page is `public/admin/index.html` by default, and `build.publicFolder` and `build.outputFolder` set its location | Yes |
 | `tinacms codegen --check` | nothing; it exits 1 when the committed lock is stale | Yes |
 | `tinacms search reindex` | nothing in the repository; it replaces the project's search index with every document of the searchable collections; it writes nothing when the search provider indexes itself | Yes |
 | `tinacms dev` | — | No. Run the dev server of the framework. The Vite plugin and the adapter do the rest. |
@@ -98,9 +99,10 @@ Each capability therefore mounts into the server that the project already runs:
   It is not a bundle that a build step copies into `public/`.
 
 `tina-lock.json` is a committed file and not a build output (ADR-016). Thus CI
-and the deploy of a project never run the `tinacms` bin. `tinacms codegen
---check` is available as a guard against drift, and it stays a check that a
-project opts into.
+and the deploy of a project do not need the `tinacms` bin to build it. CI can
+run `tinacms search reindex` to backfill the search index (ADR-021). `tinacms
+codegen --check` is available as a guard against drift, and it stays a check
+that a project opts into.
 
 ## Publish rules
 
