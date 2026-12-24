@@ -1151,7 +1151,10 @@ export class Database {
 
     const fieldsPattern = indexDefinition?.fields?.length
       ? `${indexDefinition.fields
-          .map((p) => `(?<${p.name}>.+)${INDEX_KEY_FIELD_SEPARATOR}`)
+          .map(
+            (p) =>
+              `(?<${p.name}>[^${INDEX_KEY_FIELD_SEPARATOR}]${p.list ? '*' : '+'})${INDEX_KEY_FIELD_SEPARATOR}`
+          )
           .join('')}`
       : '';
     const valuesRegex = indexDefinition

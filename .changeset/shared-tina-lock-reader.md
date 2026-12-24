@@ -17,6 +17,8 @@ GraphQL mutations validate submitted v4 select values against the configured opt
 
 Number and boolean list filters ignore null entries. Filtering a list by an item may scan the sorted index to find matches beyond the first entry. These queries can be slower on large v3 and v4 collections.
 
-Existing datetime sort keys and scalar comparisons stay compatible with previously indexed documents. No full reindex is required for this change.
+Existing datetime sort keys and scalar comparisons stay compatible with previously indexed documents. Reindex existing documents with empty or all-null string lists to include them in sorted results.
+
+Required v4 rich-text entries reject empty documents and blank paragraphs without content.
 
 String lists retain null entries in documents and skip them when building sort keys. Reference lists resolve typed documents in the stored order, including repeated and nested references. Generated GraphQL fragments select reference list items through `edges.node`.

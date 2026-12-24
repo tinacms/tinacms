@@ -82,6 +82,39 @@ interface ResolverConfig {
   ctxUser?: CtxUser;
 }
 
+// Match v4's isRichTextEmpty without importing the editor into the server.
+const hasRichTextContent = (value: unknown): boolean => {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    !('type' in value) ||
+    value.type !== 'root' ||
+    !('children' in value) ||
+    !Array.isArray(value.children)
+  )
+    return false;
+  const first = value.children[0];
+  if (
+    first?.type === 'invalid_markdown' &&
+    first.editableSource === true &&
+    typeof first.message === 'string' &&
+    typeof first.value === 'string' &&
+    !first.value.trim()
+  )
+    return false;
+  return value.children.some((node) => {
+    if (node?.type !== 'p') return node != null;
+    return (
+      Array.isArray(node.children) &&
+      node.children.some(
+        (leaf: { type?: string; text?: string }) =>
+          (leaf?.type !== undefined && leaf.type !== 'text') ||
+          leaf?.text !== ''
+      )
+    );
+  });
+};
+
 export const createResolver = (args: ResolverConfig) => {
   return new Resolver(args);
 };
@@ -1850,6 +1883,7 @@ export class Resolver {
         value.some(
           (item: unknown) =>
             item == null ||
+            (field.type === 'rich-text' && !hasRichTextContent(item)) ||
             ((field.type === 'string' ||
               field.type === 'image' ||
               field.type === 'reference') &&

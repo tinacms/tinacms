@@ -571,6 +571,41 @@ it('preserves nullable string lists and matches later entries after reindexing',
   });
 });
 
+it('keeps a single sorted result when a list has no non-null entries', async () => {
+  const path = 'posts/tags.json';
+  const { database } = await indexDocument(
+    {
+      ...lock,
+      schema: { collections: [{ ...post, fields: [post.fields[2]] }] },
+    },
+    path,
+    JSON.stringify({ tags: ['news'] })
+  );
+  const check = async (tags: (string | null)[]) => {
+    const result = await resolve({
+      database,
+      variables: {},
+      query: '{postConnection(sort:"tags"){edges{node{tags}}}}',
+    });
+    expect(result.errors).toBeUndefined();
+    expect(result.data?.postConnection).toEqual({
+      edges: [{ node: { tags } }],
+    });
+  };
+  for (const tags of [[null], [], ['edited']]) {
+    const saved = await resolve({
+      database,
+      variables: { tags },
+      query:
+        'mutation($tags:[String]){updatePost(relativePath:"tags.json",params:{tags:$tags}){tags}}',
+    });
+    expect(saved.errors).toBeUndefined();
+    await check(tags);
+    await database.indexContentByPaths([path]);
+    await check(tags);
+  }
+});
+
 it('resolves ordered reference lists and nested targets before and after mutation', async () => {
   const title = { name: 'title', type: 'string' };
   const related = {
@@ -1014,6 +1049,50 @@ it.each([true, false])(
     expect(valid.data?.updatePost).toEqual({ notes: required ? [null] : null });
   }
 );
+
+it('requires content in each required rich-text entry', async () => {
+  const field = {
+    ...notes,
+    of: { ...notes.of, validators: [{ name: 'required' }] },
+  };
+  const original = JSON.stringify({ notes: ['Old'] });
+  const { database, readFile } = await indexDocument(
+    {
+      ...richLock,
+      primitives: { array: 1, 'rich-text': 1 },
+      schema: { collections: [{ ...post, fields: [field] }] },
+    },
+    'posts/article.json',
+    original
+  );
+  const save = (children: unknown[]) =>
+    resolve({
+      database,
+      silenceErrors: true,
+      variables: { params: { notes: [{ type: 'root', children }] } },
+      query:
+        'mutation($params:PostMutation!){updatePost(relativePath:"article.json",params:$params){notes}}',
+    });
+  for (const children of [
+    [],
+    [{ type: 'p', children: [{ text: '' }] }],
+    [{ type: 'p', children: [{ type: 'text', text: '' }] }],
+  ]) {
+    expect((await save(children)).errors?.[0].message).toMatch(
+      /each item in notes/
+    );
+    expect(readFile()).toBe(original);
+  }
+  expect(
+    (
+      await save([
+        { type: 'p', children: [{ text: 'New' }] },
+        { type: 'p', children: [{ text: '' }] },
+      ])
+    ).errors
+  ).toBeUndefined();
+  expect(JSON.parse(readFile()).notes[0]).toContain('New');
+});
 
 it('keeps legacy datetime sort keys through incremental indexing and deletion', async () => {
   const path = 'posts/legacy.json';
