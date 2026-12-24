@@ -120,8 +120,7 @@ export const runInit = async (options: InitOptions): Promise<InitResult> => {
     recursive: true,
   });
   const files: InitResult['files'] = [];
-  // Init writes the last file first. Thus a config from init means that the other
-  // writes succeeded.
+  // Init writes the config last so a retry can create a missing document.
   for (const { relativePath, content } of INIT_FILES.toReversed()) {
     const target = path.join(options.rootDir, relativePath);
     files.unshift(await writeNewFile(target, content));
