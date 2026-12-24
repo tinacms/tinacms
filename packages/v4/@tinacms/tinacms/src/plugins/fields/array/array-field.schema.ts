@@ -5,6 +5,7 @@ import { isRecord } from '../../../utils/is-record';
 import { OBJECT_FIELD_TYPE } from '../object/object-field.schema';
 import type {
   BaseFieldSchema,
+  FieldDefinition,
   FieldSchema,
   TemplateSchema,
   TinaDocument,
@@ -43,13 +44,13 @@ export interface ArrayTemplateSchema extends TemplateSchema {
 }
 
 export interface FieldsArrayFieldSchema extends ArrayFieldBase {
-  fields: FieldSchema[];
+  fields: FieldDefinition[];
   /** How the items open. Unset, an item opens by its depth. */
   display?: ListDisplay;
   defaultItem?: TinaDocument;
   itemLabel?: ItemLabel;
-  templates?: never;
-  of?: never;
+  templates?: undefined;
+  of?: undefined;
 }
 
 export type Picker = 'list' | 'grid';
@@ -59,26 +60,29 @@ export interface TemplatesArrayFieldSchema extends ArrayFieldBase {
   picker?: Picker;
   /** How the blocks open. Unset, a block opens as its own level. */
   display?: ListDisplay;
-  defaultItem?: never;
-  itemLabel?: never;
-  fields?: never;
-  of?: never;
+  defaultItem?: undefined;
+  itemLabel?: undefined;
+  fields?: undefined;
+  of?: undefined;
 }
 
 // ADR-017 §4: `of` holds scalars, so its field nests no items of its own.
-export type ScalarFieldSchema = FieldSchema & {
-  fields?: never;
-  templates?: never;
-  of?: never;
+// The build refuses `hidden` and `description` here: they go on the array.
+export type ScalarFieldSchema = FieldDefinition & {
+  fields?: undefined;
+  templates?: undefined;
+  of?: undefined;
+  hidden?: undefined;
+  description?: undefined;
 };
 
 export interface ScalarArrayFieldSchema extends ArrayFieldBase {
   of: ScalarFieldSchema;
   defaultItem?: string | number | boolean;
-  itemLabel?: never;
-  fields?: never;
-  templates?: never;
-  display?: never;
+  itemLabel?: undefined;
+  fields?: undefined;
+  templates?: undefined;
+  display?: undefined;
 }
 
 // ADR-017 §4: an array declares its items with exactly one of `fields`,
@@ -87,6 +91,12 @@ export type ArrayFieldSchema =
   | FieldsArrayFieldSchema
   | TemplatesArrayFieldSchema
   | ScalarArrayFieldSchema;
+
+declare module '../../../core/schema/field-types' {
+  interface FieldTypes {
+    array: ArrayFieldSchema;
+  }
+}
 
 type ArrayFieldConfig<T extends ArrayFieldSchema> = Omit<T, 'type'>;
 

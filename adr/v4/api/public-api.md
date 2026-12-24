@@ -16,7 +16,7 @@ Single package per [ADR-001](../001-single-package-architecture.md). Per-framewo
 
 | Import path | Where it runs | Contains |
 |---|---|---|
-| `tinacms` | universal (config + types) | `defineConfig`, `defineCollection`, `definePlugin`, `t` schema helpers, `Permission` type, `mcpPlugin` |
+| `tinacms` | universal (config + types) | `defineConfig`, `defineCollection`, `definePlugin`, `FieldDefinition` type, `t` schema helpers, `Permission` type, `mcpPlugin` |
 | `tinacms/react` | browser | `TinaProvider`, `useTinaStore`, address-keyed hooks (`useFieldValue`, `useFieldAddress`, `useFieldActivation`, `useFieldErrors`, `useFieldFrame`, `useChildKeys`, `useSiblingValue`, `useFormActions`, `useHasPermission`) |
 | `tinacms/client` | browser | client-segment authoring (`defineClientPlugin`), the `server` RPC proxy |
 | `tinacms/server` | server only | `defineServerPlugin`, `protectedOp`, `publicOp`, `publicRoute`, `RouteHandler`, `RouteContext`, `RouteCaller`, `RouteAuth`, `use(...)`, `requestContext()`, `mountHandler`, `defineServerHook`, `reject`, `HookRejectedError`, `ServerHookScope`, `ServerFormHooks`, `ServerHookFactory` |
@@ -27,7 +27,7 @@ The client entry never imports backend code; the `server`/adapter entries never 
 ## `defineConfig`
 
 ```ts
-import { defineConfig, defineCollection, t } from 'tinacms'
+import { defineConfig, defineCollection, required } from '@tinacms/tinacms'
 import { tinaCloud }       from '@tinacms/cloud'
 import { s3Media }         from '@tinacms/s3-media'
 import { algoliaSearch }   from '@tinacms/algolia-search'
@@ -49,8 +49,8 @@ export default defineConfig({
         path: 'content/posts',
         format: 'mdx',
         fields: [
-          t.string({ name: 'title', label: 'Title', required: true }),
-          t.richText({ name: 'body', label: 'Body' }),
+          { type: 'string', name: 'title', label: 'Title', validators: [required()] },
+          { type: 'rich-text', name: 'body', label: 'Body' },
         ],
       }),
     ],
@@ -112,28 +112,28 @@ export default defineConfig({
 
 `mcpPlugin()` takes no options. Its manifest name is `tina-mcp`. It lists the route `mcp`, so the site answers MCP at `<rpcUrl>/mcp` (`/api/tina/mcp` by default). It depends on `content` and has no client segment.
 
-## `defineCollection` and `t.*`
+## `defineCollection` and fields
 
-Schema-side helpers (unchanged in spirit from v2, but evaluated against the new plugin model):
+A field is a plain object, as in v3. Its `type` decides which options it takes:
 
 ```ts
 defineCollection({
   name, label, path, format,           // 'md' | 'mdx' | 'json' | 'yaml'
   fields: [
-    t.string({ name, label, description, defaultValue, hidden, validators: [required(), min(3), max(80), pattern(/^[a-z]+$/)] }),
-    t.richText({ name, label }),
-    t.number({ name, label, validators: [min(0), max(10)], step }),
-    t.boolean({ name, label }),
-    t.datetime({ name, label }),
-    t.object({ name, label, fields: [...] }),
-    t.list({ name, label, itemField: t.string({ name: 'item' }) }),
-    t.reference({ name, label, collections: ['post'] }),
+    { type: 'string', name, label, description, defaultValue, hidden, validators: [required(), min(3), max(80), pattern(/^[a-z]+$/)] },
+    { type: 'rich-text', name, label },
+    { type: 'number', name, label, validators: [min(0), max(10)], step },
+    { type: 'boolean', name, label },
+    { type: 'datetime', name, label },
+    { type: 'object', name, label, fields: [...] },
+    { type: 'array', name, label, of: { type: 'string', name: 'item' } },
+    { type: 'reference', name, label, collections: ['post'] },
     // … and custom field types registered via field plugins
   ],
 })
 ```
 
-The field builder (`t.string`, `t.richText`, …) names the **`field` capability key** to render. Field options sit at the top level of the field; there is no `ui` wrapper ([ADR-029](../029-field-ui-options.md)). Custom field types are added by registering a `field` plugin at that key — see [Field Plugins](../plugins/field-plugins.md).
+The field's `type` names the **`field` capability key** to render. The `t.*` helpers (`t.string`, `t.richText`, …) return the same objects. Field options sit at the top level of the field; there is no `ui` wrapper ([ADR-029](../029-field-ui-options.md)). Custom field types are added by registering a `field` plugin at that key and adding its schema to the `FieldTypes` interface — see [Field Plugins](../plugins/field-plugins.md).
 
 ## React API (`tinacms/react`)
 

@@ -5,7 +5,7 @@ import { defineHook, defineHooksPlugin } from '../core/form/hooks';
 import { definePlugin } from '../core/plugin';
 import type {
   CollectionBase,
-  FieldSchema,
+  FieldDefinition,
   ValidatorRef,
 } from '../core/schema/types';
 import booleanFieldPlugin from '../plugins/fields/boolean/boolean-field.plugin';
@@ -40,8 +40,8 @@ const contentPlugin = (update: (input: ContentSaveInput) => Promise<unknown>) =>
 const field = (
   type: string,
   name: string,
-  rest: Partial<FieldSchema> & Record<string, unknown> = {}
-): FieldSchema => ({ type, name, ...rest });
+  rest: Record<string, unknown> = {}
+): FieldDefinition => ({ type, name, ...rest }) as FieldDefinition;
 
 const required = (): ValidatorRef => ({ name: 'required' });
 
@@ -96,7 +96,7 @@ const templateAddingHooks = defineHooksPlugin('test:template-hooks', [
 ]);
 
 const setup = (
-  collection: Partial<CollectionBase> & { fields: FieldSchema[] },
+  collection: Partial<CollectionBase> & { fields: FieldDefinition[] },
   extra: ReturnType<typeof definePlugin>[] = [],
   options: { withSchema?: boolean } = {}
 ) => {

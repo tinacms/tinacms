@@ -79,14 +79,17 @@ export {
   type RegisteredHook,
 } from './core/form/hooks';
 export type {
+  BaseFieldSchema,
   CollectionFormat,
   CollectionSchema,
+  FieldDefinition,
   FieldSchema,
   HookRef,
   TemplateSchema,
   TinaDocument,
   ValidatorRef,
 } from './core/schema/types';
+export type { FieldTypes } from './core/schema/field-types';
 export { localContentPlugin } from './plugins/content/local/local-content.plugin';
 export { mcpPlugin } from './plugins/mcp/mcp.plugin';
 export { localMediaPlugin } from './plugins/media/local/local-media.plugin';

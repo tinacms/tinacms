@@ -1,5 +1,9 @@
 import { ZodType, z } from 'zod';
-import type { BaseFieldSchema, FieldSchema } from '../../../core/schema/types';
+import type {
+  BaseFieldSchema,
+  FieldSchema,
+  ValueFieldHelper,
+} from '../../../core/schema/types';
 
 export const REFERENCE_FIELD_TYPE = 'reference';
 
@@ -8,9 +12,13 @@ export interface ReferenceFieldSchema extends BaseFieldSchema {
   collections: string[];
 }
 
-export const reference = (
-  config: Omit<ReferenceFieldSchema, 'type'>
-): ReferenceFieldSchema => ({
+declare module '../../../core/schema/field-types' {
+  interface FieldTypes {
+    reference: ReferenceFieldSchema;
+  }
+}
+
+export const reference: ValueFieldHelper<ReferenceFieldSchema> = (config) => ({
   type: REFERENCE_FIELD_TYPE,
   ...config,
 });

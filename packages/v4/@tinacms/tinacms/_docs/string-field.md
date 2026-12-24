@@ -7,18 +7,20 @@ text, and a Zod validator checks the value. The source code is in
 
 ## Authoring
 
-`t.string({...})` is the typed function that you call in a collection. It adds
-`type: 'string'` (`STRING_FIELD_TYPE`) to the config:
+A string field has `type: 'string'` (`STRING_FIELD_TYPE`). `t.string({...})` is
+a helper that returns the same object:
 
 ```ts
-import { t } from '@tinacms/tinacms';
+import { type CollectionSchema, min, required } from '@tinacms/tinacms';
 
 const collection = {
   name: 'post',
+  path: 'content/posts',
+  format: 'mdx',
   fields: [
-    t.string({ name: 'title', label: 'Title', validators: [required(), min(3)] }),
+    { type: 'string', name: 'title', label: 'Title', validators: [required(), min(3)] },
   ],
-};
+} satisfies CollectionSchema;
 ```
 
 The config (`StringFieldSchema`, which extends `BaseFieldSchema`):

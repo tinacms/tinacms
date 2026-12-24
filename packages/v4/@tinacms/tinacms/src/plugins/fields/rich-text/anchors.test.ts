@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { required, t } from '../../../index';
-import type { FieldSchema } from '../../../core/schema/types';
+import type { FieldDefinition } from '../../../core/schema/types';
 import { isRecord } from '../../../utils/is-record';
 import {
   foldAnchors,
@@ -300,7 +300,7 @@ describe('a blocks list inside an embed', () => {
     ],
   });
   const card = { _template: 'card', title: 'A', tags: ['x'] };
-  const featureWith = (field: FieldSchema) =>
+  const featureWith = (field: FieldDefinition) =>
     t.richText({
       name: 'body',
       templates: [
@@ -353,7 +353,7 @@ describe('a blocks list inside an embed, read from a file', () => {
       },
     ],
   });
-  const boxed = (name: string, field: FieldSchema) =>
+  const boxed = (name: string, field: FieldDefinition) =>
     t.richText({
       name: 'body',
       templates: [{ name, label: name, key: name, fields: [field] }],
@@ -565,7 +565,7 @@ describe('a filled blocks list inside an embed, read from a file', () => {
       },
     ],
   });
-  const boxed = (field: FieldSchema) =>
+  const boxed = (field: FieldDefinition) =>
     t.richText({
       name: 'body',
       templates: [
@@ -724,12 +724,12 @@ describe('a list of rich text inside an embed (AC37)', () => {
       label: 'Notes',
       of: { type: 'rich-text', name: 'note' },
       ...extra,
-    }) as unknown as FieldSchema;
+    }) as unknown as FieldDefinition;
   const notes = richTextList({
     description: 'Shown below',
     validators: [required()],
   });
-  const embedWith = (...fields: FieldSchema[]) =>
+  const embedWith = (...fields: FieldDefinition[]) =>
     t.richText({
       name: 'body',
       templates: [
@@ -741,7 +741,7 @@ describe('a list of rich text inside an embed (AC37)', () => {
         },
       ],
     });
-  const level = (field: FieldSchema) => {
+  const level = (field: FieldDefinition) => {
     const value = splitAnchors(
       mdxCodec.parse('<Cta title="x" />\n', field),
       field,
@@ -775,7 +775,7 @@ describe('a list of rich text inside an embed (AC37)', () => {
       )
     );
     const innerOf = (field: unknown) =>
-      (field as { fields: FieldSchema[] }).fields[0];
+      (field as { fields: FieldDefinition[] }).fields[0];
     expect(innerOf(box)).toMatchObject({ disabled: true });
     expect(innerOf(rows)).toMatchObject({ disabled: true });
     expect(direct).toMatchObject({
@@ -816,7 +816,7 @@ describe('a list of rich text inside an embed (AC37)', () => {
       )
     );
     const innerOf = (field: unknown) =>
-      (field as { fields: FieldSchema[] }).fields[0];
+      (field as { fields: FieldDefinition[] }).fields[0];
     expect(innerOf(rows)).toHaveProperty('defaultValue', { s: 'x' });
   });
 

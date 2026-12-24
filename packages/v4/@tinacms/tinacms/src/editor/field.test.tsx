@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react';
 import { Component, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { asResolvedConfig } from '../config';
-import type { DocumentShape } from '../core/schema/types';
+import type { DocumentShape, FieldDefinition } from '../core/schema/types';
 import { t } from '../index';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import coreValidatorsPlugin from '../plugins/validators/core-validators.plugin';
@@ -20,7 +20,13 @@ const collection: DocumentShape = {
 
 const collectionWithUnknownField: DocumentShape = {
   ...collection,
-  fields: [{ name: 'mystery', label: 'Mystery', type: 'mystery' }],
+  fields: [
+    {
+      name: 'mystery',
+      label: 'Mystery',
+      type: 'mystery',
+    } as unknown as FieldDefinition,
+  ],
 };
 
 class CaptureError extends Component<

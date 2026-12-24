@@ -20,15 +20,18 @@ The files are in `plugins/fields/boolean/`:
 
 ## Authoring
 
-`t.boolean({...})` adds `type: 'boolean'` (`BOOLEAN_FIELD_TYPE`) to the config:
+A boolean field has `type: 'boolean'` (`BOOLEAN_FIELD_TYPE`). `t.boolean({...})` is a
+helper that returns the same object:
 
 ```ts
-import { t } from '@tinacms/tinacms';
+import { type CollectionSchema } from '@tinacms/tinacms';
 
 const collection = {
   name: 'post',
-  fields: [t.boolean({ name: 'featured', label: 'Featured' })],
-};
+  path: 'content/posts',
+  format: 'mdx',
+  fields: [{ type: 'boolean', name: 'featured', label: 'Featured' }],
+} satisfies CollectionSchema;
 ```
 
 `BooleanFieldSchema` extends `BaseFieldSchema` and adds nothing: `name` is the

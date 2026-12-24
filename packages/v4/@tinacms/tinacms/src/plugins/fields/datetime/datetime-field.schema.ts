@@ -1,5 +1,9 @@
 import { type ZodType, z } from 'zod';
-import type { BaseFieldSchema, FieldSchema } from '../../../core/schema/types';
+import type {
+  BaseFieldSchema,
+  FieldSchema,
+  ValueFieldHelper,
+} from '../../../core/schema/types';
 
 export const DATETIME_FIELD_TYPE = 'datetime';
 
@@ -8,9 +12,16 @@ export interface DatetimeFieldSchema extends BaseFieldSchema {
   placeholder?: string;
 }
 
-export const datetime = (
-  config: Omit<DatetimeFieldSchema, 'type'>
-): DatetimeFieldSchema => ({ ...config, type: DATETIME_FIELD_TYPE });
+declare module '../../../core/schema/field-types' {
+  interface FieldTypes {
+    datetime: DatetimeFieldSchema;
+  }
+}
+
+export const datetime: ValueFieldHelper<DatetimeFieldSchema> = (config) => ({
+  ...config,
+  type: DATETIME_FIELD_TYPE,
+});
 
 const labelOf = (field: DatetimeFieldSchema): string =>
   field.label ?? field.name;

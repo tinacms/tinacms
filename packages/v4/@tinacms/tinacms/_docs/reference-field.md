@@ -25,23 +25,26 @@ The files are in `plugins/fields/reference/`:
 
 ## Authoring
 
-`t.reference({...})` adds `type: 'reference'` (`REFERENCE_FIELD_TYPE`) to the
-config:
+A reference field has `type: 'reference'` (`REFERENCE_FIELD_TYPE`). `t.reference({...})` is a
+helper that returns the same object:
 
 ```ts
-import { t } from '@tinacms/tinacms';
+import { type CollectionSchema, required } from '@tinacms/tinacms';
 
 const collection = {
   name: 'post',
+  path: 'content/posts',
+  format: 'mdx',
   fields: [
-    t.reference({
+    {
+      type: 'reference',
       name: 'author',
       label: 'Author',
       validators: [required()],
       collections: ['author'],
-    }),
+    },
   ],
-};
+} satisfies CollectionSchema;
 ```
 
 `ReferenceFieldSchema` extends `BaseFieldSchema`. It adds one property:

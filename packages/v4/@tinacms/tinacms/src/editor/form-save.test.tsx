@@ -12,6 +12,7 @@ import type {
   DocumentShape,
   HookRef,
   TinaDocument,
+  FieldDefinition,
 } from '../core/schema/types';
 import { t } from '../index';
 import { required } from '../plugins/fields';
@@ -487,10 +488,10 @@ function StructureField() {
   );
 }
 
-const structureCollection: CollectionSchema = {
+const structureCollection: DocumentShape = {
   name: 'post',
   format: 'mdx',
-  fields: [{ name: 'body', type: 'structure' }],
+  fields: [{ name: 'body', type: 'structure' } as unknown as FieldDefinition],
 };
 
 describe('useFormSave when the server refuses the save with field errors', () => {

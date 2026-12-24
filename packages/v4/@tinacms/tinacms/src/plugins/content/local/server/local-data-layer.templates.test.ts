@@ -157,7 +157,7 @@ describe('update in a collection with templates', () => {
 });
 
 describe('body-field validation when collections are supplied directly', () => {
-  const body = { name: 'body', type: 'rich-text', isBody: true };
+  const body = t.richText({ name: 'body', isBody: true });
   const templated = (
     templates: NonNullable<CollectionSchema['templates']>
   ): CollectionSchema[] => [

@@ -10,7 +10,7 @@ import { currentBranchOf } from '../core/branch/contract';
 import { ContentError } from '../core/content/contract';
 import type { DocumentEntry } from '../core/content/contract';
 import { definePlugin } from '../core/plugin';
-import type { FieldSchema, TinaDocument } from '../core/schema/types';
+import type { FieldDefinition, TinaDocument } from '../core/schema/types';
 import { toUserId } from '../core/auth/contract';
 import { toFieldAddress } from '../core/field/address';
 import { draftKey } from '../form/drafts';
@@ -194,7 +194,7 @@ const seoField = {
       validators: [required()],
     },
   ],
-} as FieldSchema;
+} as FieldDefinition;
 
 const deepField = {
   name: 'deep',
@@ -215,7 +215,7 @@ const deepField = {
       ],
     },
   ],
-} as FieldSchema;
+} as FieldDefinition;
 
 // Optional object (with a nested object) and list fields, for a file that lacks them.
 const metaField = {
@@ -231,14 +231,14 @@ const metaField = {
       fields: [{ name: 'handle', label: 'Handle', type: 'string' }],
     },
   ],
-} as FieldSchema;
+} as FieldDefinition;
 
 const tagsField = {
   name: 'tags',
   label: 'Tags',
   type: 'array',
   fields: [{ name: 'name', label: 'Name', type: 'string' }],
-} as FieldSchema;
+} as FieldDefinition;
 
 const linksField = {
   name: 'links',
@@ -247,7 +247,7 @@ const linksField = {
   fields: [
     { name: 'url', label: 'URL', type: 'string', validators: [required()] },
   ],
-} as FieldSchema;
+} as FieldDefinition;
 
 const renderAdmin = (
   queryClient = new QueryClient({

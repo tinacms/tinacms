@@ -4,6 +4,7 @@ import { ABSENT_OBJECT_KEY } from '../../../core/form/absent';
 import { invariant } from '../../../core/invariant';
 import type {
   BaseFieldSchema,
+  FieldDefinition,
   FieldSchema,
   TinaDocument,
 } from '../../../core/schema/types';
@@ -24,8 +25,14 @@ export const isObjectDisplay = (value: unknown): value is ObjectDisplay =>
 
 export interface ObjectFieldSchema extends BaseFieldSchema {
   type: typeof OBJECT_FIELD_TYPE;
-  fields: FieldSchema[];
+  fields: FieldDefinition[];
   display?: ObjectDisplay;
+}
+
+declare module '../../../core/schema/field-types' {
+  interface FieldTypes {
+    object: ObjectFieldSchema;
+  }
 }
 
 export const displayOf = (field: ObjectFieldSchema): ObjectDisplay =>

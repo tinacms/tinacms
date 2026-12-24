@@ -1,5 +1,9 @@
 import { type ZodType, z } from 'zod';
-import type { BaseFieldSchema, FieldSchema } from '../../../core/schema/types';
+import type {
+  BaseFieldSchema,
+  FieldSchema,
+  ValueFieldHelper,
+} from '../../../core/schema/types';
 
 export const SELECT_FIELD_TYPE = 'select';
 
@@ -13,9 +17,16 @@ export interface SelectFieldSchema extends BaseFieldSchema {
   options: SelectFieldOption[];
 }
 
-export const select = (
-  config: Omit<SelectFieldSchema, 'type'>
-): SelectFieldSchema => ({ ...config, type: SELECT_FIELD_TYPE });
+declare module '../../../core/schema/field-types' {
+  interface FieldTypes {
+    select: SelectFieldSchema;
+  }
+}
+
+export const select: ValueFieldHelper<SelectFieldSchema> = (config) => ({
+  ...config,
+  type: SELECT_FIELD_TYPE,
+});
 
 const labelOf = (node: SelectFieldSchema): string => node.label ?? node.name;
 

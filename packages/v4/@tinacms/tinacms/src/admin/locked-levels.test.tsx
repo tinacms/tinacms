@@ -5,7 +5,7 @@ import { asResolvedConfig } from '../config';
 import { toFieldAddress } from '../core/field/address';
 import type {
   CollectionSchema,
-  FieldSchema,
+  FieldDefinition,
   TinaDocument,
 } from '../core/schema/types';
 import { FormProvider, TinaProvider, useActiveField } from '../editor';
@@ -33,7 +33,7 @@ function Activate({ address }: { address: string }) {
 }
 
 const renderLevel = (
-  fields: FieldSchema[],
+  fields: FieldDefinition[],
   document: TinaDocument,
   previewAddress?: string
 ) => {

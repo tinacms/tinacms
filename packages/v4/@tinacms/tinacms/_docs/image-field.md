@@ -6,7 +6,7 @@ editor shows a picture tile, a picker and a drop area.
 
 The field needs a media plugin. Its manifest declares `dependsOn: ['media']`,
 and `defineConfig` installs it only when a plugin provides the `media`
-capability. A schema that uses `t.image` without a media plugin fails in
+capability. A schema that uses an image field without a media plugin fails in
 `defineConfig` with a message that names the missing plugin.
 
 ## Files
@@ -28,7 +28,8 @@ The files are in `plugins/fields/image/`:
 
 ## Authoring
 
-`t.image({...})` adds `type: 'image'` (`IMAGE_FIELD_TYPE`) to the config:
+An image field has `type: 'image'` (`IMAGE_FIELD_TYPE`). `t.image({...})` is a
+helper that returns the same object:
 
 ```ts
 import {
@@ -36,7 +37,6 @@ import {
   localContentPlugin,
   localMediaPlugin,
   required,
-  t,
 } from '@tinacms/tinacms';
 
 export default defineConfig({
@@ -45,9 +45,11 @@ export default defineConfig({
     collections: [
       {
         name: 'post',
+        path: 'content/posts',
+        format: 'mdx',
         fields: [
-          t.image({ name: 'hero', label: 'Hero image' }),
-          t.image({ name: 'cover', validators: [required()] }),
+          { type: 'image', name: 'hero', label: 'Hero image' },
+          { type: 'image', name: 'cover', validators: [required()] },
         ],
       },
     ],
@@ -61,14 +63,14 @@ export default defineConfig({
 |---|---|---|
 | `cover` | `'wide' \| 'tall'` | Shows the picture in a fixed shape, at most 480px wide: `wide` is 16:9, `tall` is 4:3 and at most 360px tall. The empty drop area keeps the same shape. Any other value fails schema validation. |
 
-`cover` has no effect on the image of a list of images (`of: t.image(...)`).
+`cover` has no effect on the image of a list of images (`of: { type: 'image', ... }`).
 Gallery tiles are always 4:3. Other field types reject `cover` in the type
 checker.
 
-A list of images is a `t.array` whose `of` is an image field:
+A list of images is an array field whose `of` is an image field:
 
 ```ts
-t.array({ name: 'gallery', label: 'Gallery', of: t.image({ name: 'image' }) })
+{ type: 'array', name: 'gallery', label: 'Gallery', of: { type: 'image', name: 'image' } }
 ```
 
 > `required` is not a config key. It is a validator that a core plugin

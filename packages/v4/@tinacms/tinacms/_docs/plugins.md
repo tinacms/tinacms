@@ -100,7 +100,7 @@ import { after } from './validator-factories';
 export default defineServerPlugin({ validators: { after } });
 
 // in a collection
-t.datetime({ name: 'endDate', validators: [{ name: 'after', args: ['startDate'] }] });
+{ type: 'datetime', name: 'endDate', validators: [{ name: 'after', args: ['startDate'] }] }
 ```
 
 Where a validator runs:
