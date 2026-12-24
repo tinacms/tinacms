@@ -1,5 +1,11 @@
 # @tinacms/mdx
 
+## 2.4.3
+
+### Patch Changes
+
+- [#8194](https://github.com/tinacms/tinacms/pull/8194) [`08a287d`](https://github.com/tinacms/tinacms/commit/08a287d63b011edd4bc63675af13542ea455fbd8) Thanks [@joshbermanssw](https://github.com/joshbermanssw)! - Preserve rich-text embeds and shortcodes when saving MDX. When an embed cannot be edited safely, Tina keeps the original source and identifies the affected embed.
+
 ## 2.4.2
 
 ### Patch Changes
