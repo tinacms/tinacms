@@ -288,14 +288,19 @@ describe('date sort in the folder view', () => {
       'mixed-word/1': doc(year(2000)),
       'mixed-word/2': doc('TBD'),
       'word/1': doc('TBD'),
+      'far/1': doc('+012025-01-01T00:00:00.000Z'),
+      // Indexed as 2025-03-01, as in the query without `folder`.
+      'rolled/1': doc('2025-02-29'),
     });
     const oldestFirst = [
       'blank',
       'epoch',
+      'far',
       'word',
       'mixed-word',
       'mid-doc',
       'mixed-blank',
+      'rolled',
     ];
 
     expect((await query()).rows).toEqual(oldestFirst);
@@ -346,7 +351,7 @@ describe('date sort in the folder view', () => {
 
       expect((await query({ last: -1 })).rows).toEqual([...names].reverse());
       expect(keys.mock.calls.length).toBeGreaterThan(0);
-      for (const [options] of keys.mock.calls.slice(1)) {
+      for (const [options] of keys.mock.calls) {
         expect(options).toMatchObject({ limit: 1000 });
       }
       keys.mockRestore();
@@ -370,13 +375,91 @@ describe('date sort in the folder view', () => {
     expect((await query()).rows).toEqual(['a', 'new']);
   });
 
-  it('keeps the index order in a folder without subfolders', async () => {
-    const { query } = await setup({
-      'a/📌': doc(year(2000)),
-      'a/Ａ': doc(year(2000)),
-    });
+  // The store orders these two names by bytes, JavaScript the other way round.
+  const TIED = { 'a/📌': doc(year(2000)), 'a/Ａ': doc(year(2000)) };
 
-    expect((await query({ folder: '~/a' })).rows).toEqual(['a/Ａ', 'a/📌']);
+  it.each([
+    {
+      direction: 'first',
+      cursorArg: 'after',
+      added: 2010,
+      page1: 'a/Ａ',
+      rest: ['a/📌', 'deep'],
+    },
+    {
+      direction: 'last',
+      cursorArg: 'before',
+      added: 1990,
+      page1: 'a/📌',
+      rest: ['a/Ａ', 'deep'],
+    },
+  ] as const)(
+    'keeps tied documents in order when a first subfolder appears while paging with $direction',
+    async ({ direction, cursorArg, added, page1, rest }) => {
+      const { database, bridge, query } = await setup(TIED);
+      const page = await query({ folder: '~/a', [direction]: 1 });
+      expect(page.rows).toEqual([page1]);
+
+      bridge.seed(at('a/deep/3'), doc(year(added)));
+      await database.indexContentByPaths([at('a/deep/3')]);
+
+      const next = await query({
+        folder: '~/a',
+        [direction]: 50,
+        [cursorArg]: page.pageInfo.endCursor,
+      });
+      expect(next.rows).toEqual(rest);
+    }
+  );
+
+  it('puts a subfolder before documents of the same date, oldest first', async () => {
+    const { query } = await setup({ ...TIED, 'a/deep/3': doc(year(2000)) });
+    const oldestFirst = ['deep', 'a/Ａ', 'a/📌'];
+
+    for (const [direction, cursorArg, expected] of [
+      ['first', 'after', oldestFirst],
+      ['last', 'before', [...oldestFirst].reverse()],
+    ] as const) {
+      const rows: string[] = [];
+      let cursor: string | undefined;
+      for (let i = 0; i < expected.length; i++) {
+        const page = await query({
+          folder: '~/a',
+          [direction]: 1,
+          [cursorArg]: cursor,
+        });
+        rows.push(...page.rows);
+        cursor = page.pageInfo.endCursor;
+      }
+      expect(rows).toEqual(expected);
+    }
+  });
+
+  it('pages past a text date, and past a deleted cursor row', async () => {
+    const { database, query } = await setup({
+      ...DOCS,
+      'root-text': doc('à venir'),
+    });
+    const oldestFirst = [...OLDEST_FIRST, 'root-text'];
+
+    for (const size of [1, 3]) {
+      const rows: string[] = [];
+      let cursor: string | undefined;
+      let more = true;
+      while (more) {
+        const page = await query({ first: size, after: cursor });
+        rows.push(...page.rows);
+        cursor = page.pageInfo.endCursor;
+        more = page.pageInfo.hasNextPage;
+      }
+      expect(rows).toEqual(oldestFirst);
+    }
+
+    const page = await query({ first: 3 });
+    await database.delete(at('root-old'));
+    expect((await query({ after: page.pageInfo.endCursor })).rows).toEqual(
+      oldestFirst.slice(3)
+    );
   });
 
   it('keeps other sorts and queries without a folder as they were', async () => {
