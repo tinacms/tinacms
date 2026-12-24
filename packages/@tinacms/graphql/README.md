@@ -1,12 +1,6 @@
 # @tinacms/graphql
 
-[Tina](https://tina.io) is a headless content management system with support for Markdown, MDX, JSON, YAML, and more. This package contains the logic required to turn a collection of folders and files into a database that can be queried using [GraphQL](https://tina.io/docs/graphql/queries).
-
-## Features
-
-- Query Markdown, MDX, JSON, YAML and more using GraphQL
-- Supports references between documents
-- Pre-generation of schema and query data to expedite website compilation
+[Tina](https://tina.io) indexes Markdown, MDX, JSON and YAML files for [GraphQL queries](https://tina.io/docs/graphql/queries). This package generates the schema and resolves references between documents.
 
 ## Loading a committed lock
 

@@ -331,6 +331,16 @@ it('checks scalar filter names only when both filters are emitted', async () => 
   await expect(load([scored, number])).rejects.toThrow(/NumberFilter/);
 });
 
+it.each(['pageInfo', 'systemInfo', 'node', 'documentConnection', 'string'])(
+  'rejects a collection named after the built-in type %s',
+  async (name) => {
+    const collections = [{ ...post, name, fields: [post.fields[0]] }];
+    await expect(
+      loadTinaLock({ ...lock, schema: { collections } })
+    ).rejects.toThrow(/Conflicting GraphQL type .*built-in/);
+  }
+);
+
 it('reserves the template discriminator inside v4 blocks', async () => {
   await expect(
     loadTinaLock(
@@ -1078,6 +1088,39 @@ it('checks required v4 fields before writing and accepts explicit clears of opti
   });
   expect(loaded.errors).toBeUndefined();
   expect(loaded.data?.post).toEqual({ title: 'Old', seo: null });
+});
+
+it('reads YAML timestamps as ISO strings and preserves omitted raw values', async () => {
+  const fields = [
+    post.fields[0],
+    post.fields[2],
+    { name: 'subtitle', type: 'string' },
+  ];
+  const { database, readFile } = await indexDocument(
+    { ...lock, schema: { collections: [{ ...post, format: 'yaml', fields }] } },
+    'posts/post.yaml',
+    'title: 2026-04-01\ntags: [2026-04-01, null, news]\n'
+  );
+  const read = await resolve({
+    database,
+    variables: {},
+    query: '{post(relativePath:"post.yaml"){title tags}}',
+  });
+  expect(read.errors).toBeUndefined();
+  const iso = '2026-04-01T00:00:00.000Z';
+  expect(read.data?.post).toEqual({ title: iso, tags: [iso, null, 'news'] });
+  const saved = await resolve({
+    database,
+    variables: {},
+    query:
+      'mutation {updatePost(relativePath:"post.yaml",params:{subtitle:"Edited"}){title tags}}',
+  });
+  expect(saved.errors).toBeUndefined();
+  expect(yaml.safeLoad(readFile())).toEqual({
+    title: new Date(iso),
+    tags: [new Date(iso), null, 'news'],
+    subtitle: 'Edited',
+  });
 });
 
 it('preserves YAML timestamps and quoted strings on partial updates', async () => {

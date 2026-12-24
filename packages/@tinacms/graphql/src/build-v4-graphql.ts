@@ -1,6 +1,11 @@
 import type { Collection, TinaField } from '@tinacms/schema-tools';
-import { assertValidSchema, buildASTSchema } from 'graphql';
+import {
+  assertValidSchema,
+  buildASTSchema,
+  specifiedScalarTypes,
+} from 'graphql';
 import { z } from 'zod';
+import { staticDefinitions } from './builder/static-definitions';
 import { NAMER } from './ast-builder';
 import { buildDotTinaFiles } from './build';
 import { storageKeys } from './util';
@@ -69,6 +74,17 @@ export async function buildV4GraphQL(
   if (targets.size !== parsed.length)
     throw new Error('Duplicate collection name');
   const owners = new Map<string, string>();
+  for (const name of [
+    ...staticDefinitions.flat().map((type) => type.name.value),
+    ...specifiedScalarTypes.map((type) => type.name),
+    'Query',
+    'Mutation',
+    'Collection',
+    'DocumentNode',
+    'DocumentConnection',
+    'DocumentConnectionEdges',
+  ])
+    owners.set(name, 'built-in type');
   const register = (path: string, nameFor = NAMER.dataTypeName) => {
     const name = nameFor(path.split('.'));
     const previous = owners.get(name);

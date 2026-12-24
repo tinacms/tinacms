@@ -46,3 +46,5 @@ V4 rejects conflicting generated object names and reserved block discriminators.
 V4 Markdown and MDX partial updates preserve YAML timestamps and body spacing. Reindex existing v4 Markdown and MDX collections to retain timestamp types. Lock loading checks generated reference and connection names for conflicts.
 
 V4 rejects collection filters that conflict with generated scalar filters. Fully rebuild indexes for collections with unquoted timestamps in datetime lists before editing to replace old sort keys.
+
+V4 checks generated document names against built-in GraphQL types. String fields and list entries expose YAML timestamps as ISO strings while partial edits preserve omitted timestamps.

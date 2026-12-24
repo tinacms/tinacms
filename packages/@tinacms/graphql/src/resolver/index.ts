@@ -144,6 +144,7 @@ export const resolveFieldData = async (
   switch (field.type) {
     case 'displayOnly':
       break;
+    case 'string':
     case 'datetime': {
       const formatDate = (date: unknown) =>
         date instanceof Date ? date.toISOString() : date;
@@ -153,7 +154,6 @@ export const resolveFieldData = async (
           : formatDate(value);
       break;
     }
-    case 'string':
     case 'boolean':
     case 'number':
       accumulator[field.name] = value;
