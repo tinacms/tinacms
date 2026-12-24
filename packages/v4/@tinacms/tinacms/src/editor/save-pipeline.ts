@@ -97,7 +97,7 @@ const adoptSavedValues = (
   live: TinaDocument | undefined,
   saved: FormValues,
   setValue: (address: FieldAddress, value: unknown) => void
-): (Adopted & { rewritten: boolean }) | null => {
+): (Adopted & { rewritten: FieldAddress[] }) | null => {
   const store = useFormStore.getState();
   const open = store.forms[formId];
   if (!open) return null;
@@ -122,7 +122,7 @@ const adoptSavedValues = (
       setValue(write.address, write.value);
     }
   };
-  let rewritten = false;
+  const rewritten: FieldAddress[] = [];
   for (const address of Object.keys(saved).map(toFieldAddress)) {
     if (typed.has(address)) {
       const current = open.values[address];
@@ -146,7 +146,7 @@ const adoptSavedValues = (
     );
     if (!open.equal(address, sent, saved[address])) {
       setValue(address, saved[address]);
-      rewritten = true;
+      rewritten.push(address);
       continue;
     }
     if (sent !== submitted[address]) {
@@ -597,7 +597,7 @@ export function saveDocument(
       }
       stopIfStale();
       const savedDocument = saved ? saved.document : digested;
-      const adopted: (Adopted & { rewritten: boolean }) | null =
+      const adopted: (Adopted & { rewritten: FieldAddress[] }) | null =
         adoptSavedValues(
           formId,
           submitted,
@@ -608,7 +608,9 @@ export function saveDocument(
           (address, value) => bindings()?.setValue(address, value)
         );
       if (adopted) report(adopted);
-      if (adopted?.rewritten) bindings()?.reseedFields();
+      if (adopted?.rewritten.length) {
+        bindings()?.reseedFields(adopted.rewritten);
+      }
       useFormStore.getState().clearFailedResult(formId);
       try {
         afterWrite?.();

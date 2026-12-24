@@ -1,8 +1,9 @@
 import type { FormId } from '../form/form-store';
 
 /**
- * The DOM markup the preview connection reads to work out which card the page outlines.
- * The array field and `DocumentForm` write it; `usePreviewConnection` reads it.
+ * DOM markup that says which form, and which list card, an element is in. The array
+ * field and `DocumentForm` write it. `usePreviewConnection` reads it to pick the card
+ * the page outlines, and `useDropFocusOnSwap` to find focus in a form.
  */
 export const FORM_ROOT_SELECTOR = '[data-form-id]';
 export const CARD_SELECTOR = '[data-array-item]';

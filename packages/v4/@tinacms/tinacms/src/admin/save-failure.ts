@@ -3,6 +3,7 @@ import {
   RichTextSerializeError,
   UnwritableListError,
 } from '../plugins/fields/rich-text/rich-text-codec';
+import { CarriedTemplateError } from '../editor/carried-base';
 import { AfterSaveHookError, FormValidationError } from '../editor/hooks';
 
 export interface SaveFailureWords {
@@ -73,6 +74,17 @@ export function saveFailureWords(
       ...failure(
         "A rich-text field holds content its file can't store.",
         'For example, a list of blocks inside an embed. Remove it, then save again. Your edits are kept.',
+        false,
+        'Dismiss'
+      ),
+      retry: false,
+    };
+  }
+  if (cause instanceof CarriedTemplateError) {
+    return {
+      ...failure(
+        'This document uses another template on this branch.',
+        'Your edits are kept here. Copy what you need to another document before you discard them or reload.',
         false,
         'Dismiss'
       ),

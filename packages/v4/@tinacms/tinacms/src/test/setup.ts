@@ -47,6 +47,8 @@ beforeEach(() => {
     userId: undefined,
     userEpoch: 0,
     branchEpoch: 0,
+    instances: {},
+    carriedBase: {},
     forms: {},
     saves: {},
     savesRunning: 0,
@@ -69,10 +71,11 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  const { flushPendingToastDismissals } = await import(
+  const { flushPendingToastDismissals, forgetStorageWarnings } = await import(
     '../admin/document-form'
   );
   flushPendingToastDismissals();
+  forgetStorageWarnings();
 });
 
 // Sonner removes a closed toast 200 ms later, with a timer it never clears. A test

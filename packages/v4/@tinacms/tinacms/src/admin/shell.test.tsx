@@ -34,7 +34,7 @@ import {
 } from '../core/content/contract';
 import { toFieldAddress } from '../core/field/address';
 import { definePlugin } from '../core/plugin';
-import type { TinaDocument } from '../core/schema/types';
+import type { CollectionSchema, TinaDocument } from '../core/schema/types';
 import { CONTENT_STALE_TIME } from '../editor/content-queries';
 import { TinaRuntimeContext } from '../editor/context';
 import {
@@ -42,10 +42,23 @@ import {
   forgetKeptAfterSaves,
   hasKeptAfterSave,
 } from '../editor/save-pipeline';
-import { draftKey, readDraft, readWaitingDrafts } from '../form/drafts';
+import {
+  draftKey,
+  readDraft,
+  readWaitingDrafts,
+  writeDraft,
+} from '../form/drafts';
 import { readAnyFormDirty, toFormId, useFormStore } from '../form/form-store';
+import { simulateReload } from '../test/simulate-reload';
 import { required } from '../plugins/fields';
+import arrayFieldPlugin from '../plugins/fields/array/array-field.plugin';
+import { array } from '../plugins/fields/array/array-field.schema';
+import objectFieldPlugin from '../plugins/fields/object/object-field.plugin';
+import { object } from '../plugins/fields/object/object-field.schema';
+import '../plugins/fields/rich-text/rich-text-field.client';
+import richTextFieldPlugin from '../plugins/fields/rich-text/rich-text-field.plugin';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
+import { string } from '../plugins/fields/string/string-field.schema';
 import homePlugin from '../plugins/home/home.plugin';
 import coreValidatorsPlugin from '../plugins/validators/core-validators.plugin';
 import { returnToTree } from '../test/collection-tree';
@@ -77,6 +90,8 @@ let holdUpdates: boolean;
 let searchEnabled: boolean;
 let failGet: boolean;
 let holdNextGet: Promise<void> | undefined;
+// Holds the answer of a read that has already seen the file.
+let holdNextAnswer: Promise<void> | undefined;
 let getError: Error | undefined;
 let listError: boolean;
 let listCalls: number;
@@ -87,6 +102,14 @@ let updateError: Error | undefined;
 let hookWarnings: string[] | undefined;
 let updateCalls = 0;
 let listOmits: string | undefined;
+let canCreate: boolean;
+// Adds a collection with templates and an object field.
+let templated: boolean;
+// Adds a list of cards and a rich-text body to posts.
+let rich: boolean;
+// What the server makes of a saved body.
+let serverBody: ((value: TinaDocument) => TinaDocument) | undefined;
+let creates: { branch: string; path: string; value: TinaDocument }[];
 let holdNextList: Promise<void> | undefined;
 let heldDefault: Promise<void> | undefined;
 let duplicateLabels: boolean;
@@ -96,9 +119,11 @@ let saveToNewBranch:
 let created: Record<string, DocumentEntry[]>;
 let switchCalls: string[];
 let beforeSaveCalls: number;
+let holdBeforeSave: Promise<void> | undefined;
 let afterSaveCalls: number;
 let failBeforeSave: boolean;
 let stampBeforeSave: boolean;
+let hookTitle: string | undefined;
 let dropAction: () => void;
 let dropCreate: () => void;
 let createDirect: (name: string, from: string) => void;
@@ -121,6 +146,7 @@ const contentPlugin = () =>
           const entries = () => DATA[branch()] ?? created[branch()] ?? [];
           return {
             ...(mode === 'local' ? { local: true } : {}),
+            ...(templated ? { templateSaves: true as const } : {}),
             ...(mode === 'branches'
               ? {
                   branches: {
@@ -153,8 +179,25 @@ const contentPlugin = () =>
               holdNextGet = undefined;
               await held;
               if (failGet) throw getError ?? new Error('disk unreadable');
-              return entries().find((entry) => entry.path === path) ?? null;
+              const found =
+                entries().find((entry) => entry.path === path) ?? null;
+              const answer = holdNextAnswer;
+              holdNextAnswer = undefined;
+              await answer;
+              return found;
             },
+            ...(canCreate
+              ? {
+                  create: async (
+                    _collection: string,
+                    path: string,
+                    value: TinaDocument
+                  ) => {
+                    creates.push({ branch: branch(), path, value });
+                    return { path, document: value };
+                  },
+                }
+              : {}),
             update: async (
               _collection: string,
               path: string,
@@ -166,8 +209,12 @@ const contentPlugin = () =>
                 await new Promise<void>((resolve) => {
                   releaseUpdate = resolve;
                 });
+                if (updateError) throw updateError;
               }
               updates.push({ branch: branch(), path, value });
+              if (serverBody) {
+                return { path, document: serverBody(value) };
+              }
               return hookWarnings
                 ? { path, document: value, hookWarnings }
                 : { path, document: value };
@@ -204,9 +251,13 @@ const auditPlugin = definePlugin({
     default: {
       hooks: {
         audit: () => ({
-          beforeSave: (document: TinaDocument) => {
+          beforeSave: async (document: TinaDocument) => {
             beforeSaveCalls += 1;
+            const held = holdBeforeSave;
+            holdBeforeSave = undefined;
+            await held;
             if (failBeforeSave) throw new Error('audit refused');
+            if (hookTitle) return { ...document, title: hookTitle };
             return stampBeforeSave ? { ...document, audited: 'yes' } : document;
           },
           afterSave: async () => {
@@ -299,6 +350,37 @@ const duplicateScreenPlugin = definePlugin({
   }),
 });
 
+const BLOCKS: CollectionSchema = {
+  name: 'block',
+  label: 'Blocks',
+  path: 'content/blocks',
+  format: 'mdx',
+  hooks: [{ name: 'audit' }],
+  templates: [
+    {
+      name: 'hero',
+      fields: [
+        { name: 'title', label: 'Title', type: 'string' },
+        object({
+          name: 'seo',
+          label: 'SEO',
+          fields: [{ name: 'note', label: 'Note', type: 'string' }],
+        }),
+        object({
+          name: 'extra',
+          label: 'Extra',
+          display: 'drillIn',
+          fields: [{ name: 'headline', label: 'Headline', type: 'string' }],
+        }),
+      ],
+    },
+    {
+      name: 'quote',
+      fields: [{ name: 'words', label: 'Words', type: 'string' }],
+    },
+  ],
+};
+
 const renderAdmin = (
   projectName?: string,
   queryClient = new QueryClient({
@@ -318,6 +400,8 @@ const renderAdmin = (
           stringFieldPlugin,
           coreValidatorsPlugin,
           homePlugin,
+          ...(templated || rich ? [objectFieldPlugin] : []),
+          ...(rich ? [arrayFieldPlugin, richTextFieldPlugin] : []),
         ],
         ...(projectName ? { projectName } : {}),
         schema: {
@@ -335,8 +419,31 @@ const renderAdmin = (
                   type: 'string',
                   validators: [required()],
                 },
+                ...(rich
+                  ? [
+                      string({
+                        name: 'summary',
+                        label: 'Summary',
+                        multiline: true,
+                      }),
+                      array({
+                        name: 'links',
+                        label: 'Links',
+                        fields: [
+                          { name: 'label', label: 'Label', type: 'string' },
+                        ],
+                      }),
+                      {
+                        name: 'body',
+                        label: 'Body',
+                        type: 'rich-text' as const,
+                        isBody: true,
+                      },
+                    ]
+                  : []),
               ],
             },
+            ...(templated ? [BLOCKS] : []),
           ],
         },
       })}
@@ -391,10 +498,16 @@ beforeEach(() => {
   mode = 'branches';
   updates = [];
   updateCalls = 0;
+  canCreate = false;
+  templated = false;
+  rich = false;
+  serverBody = undefined;
+  creates = [];
   holdUpdates = false;
   releaseUpdate = undefined;
   searchEnabled = false;
   failGet = false;
+  holdNextAnswer = undefined;
   holdNextGet = undefined;
   getError = undefined;
   listError = false;
@@ -417,8 +530,10 @@ beforeEach(() => {
   created = {};
   switchCalls = [];
   beforeSaveCalls = 0;
+  holdBeforeSave = undefined;
   failBeforeSave = false;
   stampBeforeSave = false;
+  hookTitle = undefined;
   sessionStorage.clear();
   window.location.hash = '';
 });
@@ -492,6 +607,28 @@ describe('Kept edits notice', () => {
     await user.type(await screen.findByLabelText(/^Title\b/), '!');
     await user.click(screen.getByRole('button', { name: 'Home' }));
     expect(await screen.findByText('Still unsaved on main.')).toBeVisible();
+  });
+
+  it('keeps a notice raised before the branch name is known', async () => {
+    let release = () => {};
+    heldDefault = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    window.location.hash = '#/collections/post/content%2Fposts%2Fhello.mdx';
+    const user = userEvent.setup();
+    renderAdmin();
+    await user.type(
+      await screen.findByRole('textbox', { name: /^Title\b/ }),
+      '!'
+    );
+    await user.click(screen.getByRole('button', { name: 'Home' }));
+    const notice = /are kept in this browser/;
+    expect(await screen.findByText(notice)).toBeVisible();
+    await act(async () => release());
+    await screen.findByRole('button', { name: /^Branch: main/ });
+    // Long enough for a dismissal to take the notice off screen.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 500)));
+    expect(screen.getByText(notice)).toBeVisible();
   });
 });
 
@@ -6599,5 +6736,2005 @@ describe('saving state transitions', () => {
       screen.getByText('The document was saved. An afterSave hook failed.')
     ).toBeVisible();
     errors.mockRestore();
+  });
+});
+
+describe('edits typed while the branch changes', () => {
+  const HELLO = 'content/posts/hello.mdx';
+  const OTHER = 'content/posts/second.mdx';
+  const THIRD = 'content/posts/third.mdx';
+  const BLOCK = 'content/blocks/fresh.mdx';
+  const hashOf = (path: string) => {
+    const collection = path === BLOCK ? 'block' : 'post';
+    return `#/collections/${collection}/${encodeURIComponent(path)}`;
+  };
+  const title = () => screen.getByRole('textbox', { name: /^Title\b/ });
+  const open = (path: string) =>
+    act(() => {
+      window.location.hash = hashOf(path);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+
+  const addSecondDocument = () => {
+    const main = DATA.main;
+    DATA.main = [...main, { path: OTHER, document: { title: 'Second' } }];
+    onTestFinished(() => {
+      DATA.main = main;
+    });
+  };
+
+  // A save of hello to a new branch that holds until `finish`. The new branch
+  // holds hello and `landed`.
+  const saveHeld = async ({
+    saved = HELLO,
+    landed = [{ path: OTHER, document: { title: 'Second' } }],
+    before,
+    answer = (value: TinaDocument) => value,
+  }: {
+    saved?: string;
+    answer?: (value: TinaDocument) => TinaDocument;
+    landed?: DocumentEntry[];
+    before?: (user: ReturnType<typeof userEvent.setup>) => Promise<void>;
+  } = {}) => {
+    addSecondDocument();
+    let release = () => {};
+    saveToNewBranch = vi.fn(async ({ name, path, value }) => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const document = answer(value);
+      created[name] = [{ path, document }, ...landed];
+      return { path, document };
+    });
+    const user = userEvent.setup();
+    window.location.hash = '#/screens/branch-action';
+    const view = renderAdmin();
+    await screen.findByText('branch action screen');
+    await before?.(user);
+    open(saved);
+    await user.type(
+      await screen.findByRole('textbox', { name: /^Title\b/ }),
+      '!'
+    );
+    await user.keyboard('{Meta>}s{/Meta}');
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Save to a new branch',
+    });
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saveToNewBranch).toHaveBeenCalledOnce());
+    return { user, view, finish: () => act(async () => release()) };
+  };
+  const typeIn = async (
+    user: ReturnType<typeof userEvent.setup>,
+    path: string,
+    text = ' typed'
+  ) => {
+    open(path);
+    await waitFor(() => expect(window.location.hash).toBe(hashOf(path)));
+    await user.type(await screen.findByDisplayValue(/^(Second|Third)$/), text);
+  };
+  const holdRead = () => {
+    let read = () => {};
+    holdNextGet = new Promise((resolve) => {
+      read = resolve;
+    });
+    return () => act(async () => read());
+  };
+  const NEW_BRANCH = 'docs/hello-edits';
+  const onNewBranch = () =>
+    screen.findByRole('button', { name: /^Branch: docs\/hello-edits/ });
+  const switchToMain = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+    await user.click(within(dialog).getByRole('button', { name: /^main/ }));
+    await screen.findByRole('button', { name: /^Branch: main/ });
+  };
+  const statusBar = () =>
+    screen.getByRole('contentinfo', { name: 'Status bar' });
+  const reloadBlocked = () => {
+    const event = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  const refuseSecondDrafts = () => {
+    const real = localStorage.setItem.bind(localStorage);
+    const spy = vi
+      .spyOn(localStorage, 'setItem')
+      .mockImplementation((key, value) => {
+        if (key.includes(OTHER)) {
+          throw new DOMException('full', 'QuotaExceededError');
+        }
+        real(key, value);
+      });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    onTestFinished(() => {
+      spy.mockRestore();
+      warn.mockRestore();
+    });
+  };
+
+  // The stored branch is gone, so the admin moves the typed edit to `main` by itself.
+  const fallBack = async ({
+    main = [{ path: HELLO, document: { title: 'Hello' } }],
+    protectedMain = false,
+    at = hashOf(HELLO),
+    path = HELLO,
+  }: {
+    path?: string;
+    main?: DocumentEntry[];
+    protectedMain?: boolean;
+    at?: string;
+  } = {}) => {
+    const before = { main: DATA.main, protected: BRANCHES[0].protected };
+    DATA.main = main;
+    BRANCHES[0].protected = protectedMain;
+    onTestFinished(() => {
+      DATA.main = before.main;
+      BRANCHES[0].protected = before.protected;
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    useUnprotectedBranch();
+    listOmits = 'feature/news';
+    let list = () => {};
+    heldDefault = new Promise((resolve) => {
+      list = resolve;
+    });
+    const user = userEvent.setup();
+    window.location.hash = hashOf(path);
+    const view = renderAdmin();
+    await user.type(
+      await screen.findByRole('textbox', { name: /^Title\b/ }),
+      ' typed'
+    );
+    const switchAway = async () => {
+      if (at !== hashOf(HELLO)) {
+        act(() => {
+          window.location.hash = at;
+          window.dispatchEvent(new PopStateEvent('popstate'));
+        });
+      }
+      await act(async () => list());
+      await waitFor(() =>
+        expect(useFormStore.getState().branch).toBeUndefined()
+      );
+    };
+    return { user, view, switchAway, list: () => act(async () => list()) };
+  };
+  const NEWER = [{ path: HELLO, document: { title: 'Newer' } }];
+  const save = (user: ReturnType<typeof userEvent.setup>) =>
+    user.keyboard('{Meta>}s{/Meta}');
+  const saveAll = (user: ReturnType<typeof userEvent.setup>) =>
+    user.click(screen.getByRole('button', { name: /^Save all/ }));
+  const discard = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByRole('button', { name: 'Document actions' }));
+    await user.click(
+      await screen.findByRole('menuitem', { name: /Discard unsaved edits/ })
+    );
+    await user.click(await screen.findByRole('button', { name: 'Discard' }));
+  };
+  const resume = async (
+    user: ReturnType<typeof userEvent.setup>,
+    text = /Someone else saved first\. Resume/
+  ) => {
+    const prompt = (await screen.findByText(text)).closest(
+      '[data-slot=toast]'
+    ) as HTMLElement;
+    await user.click(within(prompt).getByRole('button', { name: 'Resume' }));
+  };
+
+  // The two ways a document with unsaved edits moves to another branch. `landed`
+  // is its title there, or null when that branch has no file for it.
+  const ROUTES = [
+    {
+      route: 'the admin falls back',
+      path: HELLO,
+      was: 'Hello',
+      move: async (landed: string | null, at?: string) => {
+        const { user, view, switchAway } = await fallBack({
+          main:
+            landed === null
+              ? []
+              : [{ path: HELLO, document: { title: landed } }],
+          at,
+        });
+        await switchAway();
+        const put = (title: string) => {
+          DATA.main = [{ path: HELLO, document: { title } }];
+        };
+        return { user, view, put };
+      },
+    },
+    {
+      route: 'a save to a new branch',
+      path: OTHER,
+      was: 'Second',
+      move: async (landed: string | null, at?: string) => {
+        const { user, view, finish } = await saveHeld({
+          landed:
+            landed === null
+              ? []
+              : [{ path: OTHER, document: { title: landed } }],
+        });
+        await typeIn(user, OTHER);
+        if (at) {
+          act(() => {
+            window.location.hash = at;
+            window.dispatchEvent(new PopStateEvent('popstate'));
+          });
+        }
+        await finish();
+        await onNewBranch();
+        const put = (title: string) => {
+          created[NEW_BRANCH] = [{ path: OTHER, document: { title } }];
+        };
+        return { user, view, put };
+      },
+    },
+  ];
+
+  describe.each(ROUTES)('when $route', ({ path, was, move }) => {
+    const typed = `${was} typed`;
+
+    it('saves an unchanged document in one step', async () => {
+      const { user } = await move(was);
+      await save(user);
+      await waitFor(() => expect(updates).toHaveLength(1));
+      expect(screen.queryByText(/Someone else saved/)).toBeNull();
+    });
+
+    it('writes nothing over different content until the editor resumes', async () => {
+      const { user } = await move('Newer');
+      await save(user);
+      await waitFor(() => expect(title()).toHaveValue('Newer'));
+      expect(updates).toHaveLength(0);
+      await resume(user);
+      await waitFor(() => expect(title()).toHaveValue(typed));
+      await save(user);
+      await waitFor(() => expect(updates).toHaveLength(1));
+    });
+
+    it('reports a different document as not saved from Save All', async () => {
+      const { user } = await move('Newer');
+      await saveAll(user);
+      await waitFor(() => expect(title()).toHaveValue('Newer'));
+      expect(updates).toHaveLength(0);
+      expect(
+        useFormStore.getState().saveAll.results[toFormId(path)]
+      ).toMatchObject({ status: 'not-saved' });
+    });
+
+    it('writes nothing while the check cannot read, and checks again', async () => {
+      const { user } = await move('Newer');
+      failGet = true;
+      await save(user);
+      await waitFor(() =>
+        expect(within(statusBar()).getByText('Save failed')).toBeVisible()
+      );
+      expect(updates).toHaveLength(0);
+      failGet = false;
+      await save(user);
+      await waitFor(() => expect(title()).toHaveValue('Newer'));
+      expect(updates).toHaveLength(0);
+    });
+
+    it('writes nothing when the set-aside copy is refused', async () => {
+      const { user } = await move('Newer');
+      const real = localStorage.setItem.bind(localStorage);
+      const spy = vi
+        .spyOn(localStorage, 'setItem')
+        .mockImplementation((key, value) => {
+          if (key.endsWith('#waiting')) {
+            throw new DOMException('full', 'QuotaExceededError');
+          }
+          real(key, value);
+        });
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      onTestFinished(() => {
+        spy.mockRestore();
+        warn.mockRestore();
+      });
+      await save(user);
+      await waitFor(() =>
+        expect(
+          within(statusBar()).getByText('Save failed: someone else saved first')
+        ).toBeVisible()
+      );
+      await save(user);
+      expect(title()).toHaveValue(typed);
+      expect(updates).toHaveLength(0);
+    });
+
+    it.each([
+      ['after the save fails', false],
+      ['while the check reads', true],
+    ])(
+      'drops the refused set-aside failure after an undo by hand %s',
+      async (_when, early) => {
+        const { user } = await move('Newer');
+        await waitFor(() => expect(title()).toHaveValue(typed));
+        const real = localStorage.setItem.bind(localStorage);
+        const spy = vi
+          .spyOn(localStorage, 'setItem')
+          .mockImplementation((key, value) => {
+            if (key.endsWith('#waiting')) {
+              throw new DOMException('full', 'QuotaExceededError');
+            }
+            real(key, value);
+          });
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        onTestFinished(() => {
+          spy.mockRestore();
+          warn.mockRestore();
+        });
+        const read = early ? holdRead() : undefined;
+        const failure = 'Save failed: someone else saved first';
+        await save(user);
+        if (!read) {
+          await waitFor(() =>
+            expect(within(statusBar()).getByText(failure)).toBeVisible()
+          );
+        }
+        await user.type(title(), '{Backspace}'.repeat(' typed'.length));
+        await read?.();
+        await waitFor(() => expect(title()).toHaveValue('Newer'));
+        await waitFor(() => {
+          expect(within(statusBar()).queryByText(failure)).toBeNull();
+          expect(
+            screen.queryByText(/Someone else saved this document first/)
+          ).toBeNull();
+        });
+        expect(updates).toHaveLength(0);
+      }
+    );
+
+    it('shows a document with no file, and creates it on Save', async () => {
+      canCreate = true;
+      const { user } = await move(null);
+      await waitFor(() => expect(title()).toHaveValue(typed));
+      expect(screen.queryByText('Document not found')).toBeNull();
+      expect(within(statusBar()).getByText('Unsaved')).toBeVisible();
+      expect(creates).toHaveLength(0);
+      await save(user);
+      await waitFor(() => expect(creates).toHaveLength(1));
+      expect(creates[0]).toMatchObject({ path, value: { title: typed } });
+      expect(updates).toHaveLength(0);
+      await waitFor(() =>
+        expect(within(statusBar()).queryByText('Unsaved')).toBeNull()
+      );
+      expect(title()).toHaveValue(typed);
+    });
+
+    it.each([
+      ['Save', save],
+      ['Save All', saveAll],
+    ])(
+      'creates a document with no file, first opened after the switch, by %s',
+      async (_how, run) => {
+        canCreate = true;
+        const { user } = await move(null, '#/collections');
+        if (run === save) {
+          open(path);
+          await waitFor(() => expect(title()).toHaveValue(typed));
+        }
+        await run(user);
+        await waitFor(() => expect(creates).toHaveLength(1));
+        expect(updates).toHaveLength(0);
+      }
+    );
+
+    it('checks a file that appears before the save', async () => {
+      canCreate = true;
+      const { user, put } = await move(null);
+      await waitFor(() => expect(title()).toHaveValue(typed));
+      put('Newer');
+      await save(user);
+      await waitFor(() => expect(title()).toHaveValue('Newer'));
+      expect(creates).toHaveLength(0);
+      expect(updates).toHaveLength(0);
+    });
+
+    it('keeps the text when the provider cannot create the document', async () => {
+      const { user } = await move(null);
+      await waitFor(() => expect(title()).toHaveValue(typed));
+      await save(user);
+      expect(
+        await screen.findByText("Couldn't save. Something went wrong.")
+      ).toBeVisible();
+      expect(title()).toHaveValue(typed);
+      expect(updates).toHaveLength(0);
+    });
+
+    const erase = (user: ReturnType<typeof userEvent.setup>) =>
+      user.type(title(), '{Backspace}'.repeat(' typed'.length));
+
+    describe.each([
+      ['Discard', discard],
+      ['an undo by hand', erase],
+    ])('after %s', (_how, revert) => {
+      it.each([
+        ['on screen', undefined],
+        ['first opened after the switch', '#/collections'],
+      ])('shows this branch’s file, %s', async (_when, at) => {
+        const { user } = await move('Newer', at);
+        if (at) open(path);
+        await waitFor(() => expect(title()).toHaveValue(typed));
+        await revert(user);
+        await waitFor(() => expect(title()).toHaveValue('Newer'));
+        expect(within(statusBar()).queryByText('Unsaved')).toBeNull();
+        // A held Backspace must not go on into this branch's text.
+        await user.keyboard('{Backspace}');
+        expect(title()).toHaveValue('Newer');
+        await user.type(title(), '!');
+        await save(user);
+        await waitFor(() => expect(updates).toHaveLength(1));
+        expect(updates[0].value).toMatchObject({ title: 'Newer!' });
+      });
+    });
+
+    it('writes nothing over a moved document kept open and undone while the check reads', async () => {
+      const { user } = await move('Newer');
+      await waitFor(() => expect(title()).toHaveValue(typed));
+      const read = holdRead();
+      await save(user);
+      await erase(user);
+      open(path === HELLO ? BLOCK : HELLO);
+      open(path);
+      await waitFor(() => expect(title()).toHaveValue(was));
+      await read();
+      await waitFor(() => expect(title()).toHaveValue('Newer'));
+      expect(updates).toHaveLength(0);
+    });
+
+    it.each([
+      ['the check reads', () => holdRead()],
+      [
+        'a beforeSave hook runs',
+        () => {
+          let release = () => {};
+          holdBeforeSave = new Promise((resolve) => {
+            release = resolve;
+          });
+          return () => act(async () => release());
+        },
+      ],
+    ])('writes nothing when the edit is undone while %s', async (_w, hold) => {
+      const { user } = await move('Newer');
+      await waitFor(() => expect(title()).toHaveValue(typed));
+      const release = hold();
+      await save(user);
+      await erase(user);
+      expect(title()).toHaveValue(was);
+      await release();
+      await waitFor(() => expect(title()).toHaveValue('Newer'));
+      expect(updates).toHaveLength(0);
+    });
+
+    it.each([
+      ['Save', save],
+      ['Save All', saveAll],
+    ])(
+      'reports no conflict when %s finds one after the edit was undone',
+      async (_how, run) => {
+        const { user } = await move('Newer');
+        await waitFor(() => expect(title()).toHaveValue(typed));
+        const read = holdRead();
+        await run(user);
+        await erase(user);
+        await read();
+        await waitFor(() => expect(title()).toHaveValue('Newer'));
+        await waitFor(() =>
+          expect(useFormStore.getState().savesRunning).toBe(0)
+        );
+        await waitFor(() =>
+          expect(useFormStore.getState().saveAll.running).toBeNull()
+        );
+        expect(screen.queryByText(/Someone else saved/)).toBeNull();
+        expect(within(statusBar()).queryByText(/Save failed/)).toBeNull();
+        expect(useFormStore.getState().waiting[toFormId(path)] ?? []).toEqual(
+          []
+        );
+        expect(
+          useFormStore.getState().saveAll.results[toFormId(path)]
+        ).toBeUndefined();
+      }
+    );
+
+    it.each([
+      [
+        'the reply to a write was lost and the editor types on',
+        new Error('offline'),
+      ],
+      [
+        'someone else saved what a refused save sent',
+        new ContentError('forbidden'),
+      ],
+    ])('writes nothing when %s', async (_why, error) => {
+      const { user, put } = await move(was);
+      await waitFor(() => expect(title()).toHaveValue(typed));
+      updateError = error;
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      await save(user);
+      await waitFor(() =>
+        expect(within(statusBar()).getByText('Save failed')).toBeVisible()
+      );
+      put(typed);
+      updateError = undefined;
+      await user.type(title(), '!');
+      await save(user);
+      await resume(user);
+      expect(updates).toHaveLength(0);
+      await waitFor(() => expect(title()).toHaveValue(`${typed}!`));
+      await save(user);
+      await waitFor(() => expect(updates).toHaveLength(1));
+    });
+
+    it('gives no field focus after its first save, until the editor goes back', async () => {
+      const { user } = await move(was);
+      await waitFor(() => expect(title()).toHaveValue(typed));
+      expect(title()).toHaveFocus();
+      await user.keyboard('{Control>}s{/Control}');
+      await waitFor(() => expect(updates).toHaveLength(1));
+      await waitFor(() =>
+        expect(within(statusBar()).queryByText('Unsaved')).toBeNull()
+      );
+      await user.keyboard('zz');
+      expect(title()).toHaveValue(typed);
+      await user.type(title(), '!');
+      const before = title();
+      await user.keyboard('{Control>}s{/Control}');
+      await waitFor(() => expect(updates).toHaveLength(2));
+      await waitFor(() => expect(title()).not.toBe(before));
+      await waitFor(() => expect(title()).toHaveFocus());
+    });
+
+    it('saves on Retry when the file already holds the edits', async () => {
+      const { user, put } = await move(was);
+      await waitFor(() => expect(title()).toHaveValue(typed));
+      updateError = new Error('offline');
+      await save(user);
+      await waitFor(() =>
+        expect(within(statusBar()).getByText('Save failed')).toBeVisible()
+      );
+      // The write landed, and only its reply was lost.
+      put(typed);
+      updateError = undefined;
+      await save(user);
+      await waitFor(() => expect(updates).toHaveLength(1));
+      expect(screen.queryByText(/Someone else saved/)).toBeNull();
+      expect(title()).toHaveValue(typed);
+    });
+
+    it('says the document is not found once its edits are discarded', async () => {
+      const { user } = await move(null);
+      await waitFor(() => expect(title()).toHaveValue(typed));
+      await discard(user);
+      expect(await screen.findByText('Document not found')).toBeVisible();
+      expect(updates).toHaveLength(0);
+      expect(creates).toHaveLength(0);
+    });
+  });
+
+  const outsideInput = () => {
+    const input = document.body.appendChild(document.createElement('input'));
+    onTestFinished(() => input.remove());
+    return input;
+  };
+  const RENAMED = 'content/posts/renamed.mdx';
+
+  describe.each([
+    'the saved document',
+    'a moved document',
+    'a renamed moved document',
+  ])('%s', (doc) => {
+    it.each([
+      'before the save ends',
+      'while the new branch is read',
+      'and again after going back into a field',
+    ])('leaves focus outside the form when it moves there %s', async (when) => {
+      const saved = doc === 'the saved document';
+      const { user, finish } = await saveHeld();
+      if (saved) await user.click(title());
+      else await typeIn(user, OTHER);
+      const outside = outsideInput();
+      const read = holdRead();
+      if (when === 'before the save ends') await user.click(outside);
+      await finish();
+      await onNewBranch();
+      if (doc === 'a renamed moved document') {
+        await read();
+        created[NEW_BRANCH].push({
+          path: RENAMED,
+          document: { title: 'Second' },
+        });
+        act(() =>
+          useFormStore.getState().moveForm(toFormId(OTHER), toFormId(RENAMED))
+        );
+        open(RENAMED);
+        await waitFor(() => expect(title()).toHaveValue('Second typed'));
+      }
+      // Renaming reopens the form, so the editor leaves it again afterwards.
+      const renamed = doc === 'a renamed moved document';
+      if (renamed || when !== 'before the save ends') {
+        await user.click(outside);
+      }
+      if (when === 'and again after going back into a field') {
+        await user.click(title());
+        await user.click(outside);
+      }
+      const before = title();
+      await read();
+      if (!saved) {
+        await user.keyboard('{Meta>}s{/Meta}');
+        await waitFor(() => expect(updates).toHaveLength(1));
+      }
+      // A renamed document was rebuilt when it opened on its new path.
+      if (doc !== 'a renamed moved document') {
+        await waitFor(() => expect(title()).not.toBe(before));
+      }
+      await user.keyboard('al');
+      expect(outside).toHaveFocus();
+      expect(outside).toHaveValue('al');
+      expect(title()).toHaveValue(saved ? 'Hello!' : 'Second typed');
+    });
+  });
+
+  const label = () => screen.getByRole('textbox', { name: /^Label\b/ });
+  const body = () => screen.getByRole('textbox', { name: /^Body/ });
+  const summary = () => screen.getByRole('textbox', { name: /^Summary\b/ });
+  const FIELDS = {
+    Title: title,
+    'multi-line text': summary,
+    'rich text': body,
+    'a card': label,
+  };
+  type FieldName = keyof typeof FIELDS;
+  const FIELD_NAMES = Object.keys(FIELDS) as FieldName[];
+  const goInto = async (
+    user: ReturnType<typeof userEvent.setup>,
+    field: FieldName
+  ) => {
+    if (
+      field === 'a card' &&
+      !screen.queryByRole('textbox', { name: /^Label\b/ })
+    ) {
+      await user.click(await screen.findByText('First'));
+    }
+    await user.click(FIELDS[field]());
+  };
+  // The rich text takes focus in a timeout.
+  const lateFocus = () =>
+    act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  const expectKeysGoNowhere = async (
+    user: ReturnType<typeof userEvent.setup>,
+    expected: { title: string; body?: string }
+  ) => {
+    await lateFocus();
+    expect(document.body).toHaveFocus();
+    await user.keyboard('zz{Backspace}');
+    expect(title()).toHaveValue(expected.title);
+    expect(summary()).toHaveValue('');
+    expect(body()).toHaveTextContent(
+      new RegExp(`^${expected.body ?? 'Words'}$`)
+    );
+  };
+  const richHeld = async (landedTitle = 'Second') => {
+    rich = true;
+    const main = DATA.main;
+    const document = (name: string) => ({
+      title: name,
+      links: [{ label: 'First' }],
+      body: 'Words',
+    });
+    DATA.main = [{ path: HELLO, document: document('Hello') }];
+    onTestFinished(() => {
+      DATA.main = main;
+    });
+    const held = await saveHeld({
+      landed: [{ path: OTHER, document: document(landedTitle) }],
+    });
+    DATA.main = [
+      ...DATA.main.slice(0, 1),
+      { path: OTHER, document: document('Second') },
+    ];
+    return held;
+  };
+
+  it.each(
+    FIELD_NAMES.flatMap((field) => [
+      [field, 'the switch'] as const,
+      [field, 'going back into it during the read'] as const,
+    ])
+  )(
+    'gives %s no focus when the read rebuilds the saved document (after %s)',
+    async (field, when) => {
+      const { user, finish } = await richHeld();
+      await goInto(user, field);
+      const read = holdRead();
+      await finish();
+      await onNewBranch();
+      if (when !== 'the switch') {
+        await user.click(outsideInput());
+        await goInto(user, field);
+      }
+      const before = title();
+      await read();
+      await waitFor(() => expect(title()).not.toBe(before));
+      await expectKeysGoNowhere(user, { title: 'Hello!' });
+    }
+  );
+
+  it.each(FIELD_NAMES)(
+    'gives %s no focus when its first save rebuilds a moved document',
+    async (field) => {
+      const { user, finish } = await richHeld();
+      await typeIn(user, OTHER);
+      await finish();
+      await onNewBranch();
+      await user.click(outsideInput());
+      await goInto(user, field);
+      serverBody = (value) => ({ ...value, body: 'Changed' });
+      const before = title();
+      await save(user);
+      await waitFor(() => expect(updates).toHaveLength(1));
+      await waitFor(() => expect(title()).not.toBe(before));
+      await expectKeysGoNowhere(user, {
+        title: 'Second typed',
+        body: 'Changed',
+      });
+    }
+  );
+
+  it('gives no field focus when a conflict swaps a moved document', async () => {
+    const { user, finish } = await richHeld('Newer');
+    await typeIn(user, OTHER);
+    await finish();
+    await onNewBranch();
+    await user.click(outsideInput());
+    await goInto(user, 'Title');
+    await save(user);
+    await waitFor(() => expect(title()).toHaveValue('Newer'));
+    await lateFocus();
+    await user.keyboard('zz{Backspace}');
+    expect(title()).toHaveValue('Newer');
+  });
+
+  it.each([
+    ['Discard', (user: ReturnType<typeof userEvent.setup>) => discard(user)],
+    [
+      'an undo by hand',
+      async (user: ReturnType<typeof userEvent.setup>) => {
+        await user.click(outsideInput());
+        await user.type(title(), '{Backspace}'.repeat(' typed'.length));
+      },
+    ],
+  ])(
+    'gives no field focus when the text arrives after %s during the read',
+    async (_how, revert) => {
+      const { user, finish } = await richHeld('Newer');
+      await typeIn(user, OTHER);
+      const read = holdRead();
+      await finish();
+      await onNewBranch();
+      await revert(user);
+      await waitFor(() =>
+        expect(screen.queryByRole('textbox', { name: /^Title\b/ })).toBeNull()
+      );
+      await read();
+      await screen.findByDisplayValue('Newer');
+      await user.keyboard('{Backspace}');
+      await expectKeysGoNowhere(user, { title: 'Newer' });
+    }
+  );
+
+  it('gives no field focus when a new saved document shows again after the read', async () => {
+    canCreate = true;
+    rich = true;
+    const main = DATA.main;
+    DATA.main = [];
+    onTestFinished(() => {
+      DATA.main = main;
+    });
+    writeDraft(
+      toFormId(HELLO),
+      { values: { title: 'Hello' }, baseline: {}, new: true },
+      undefined,
+      undefined
+    );
+    const { user, finish } = await saveHeld();
+    await user.click(title());
+    const outside = outsideInput();
+    const read = holdRead();
+    await finish();
+    await onNewBranch();
+    expect(screen.queryByRole('textbox', { name: /^Title\b/ })).toBeNull();
+    await user.click(outside);
+    await read();
+    await screen.findByDisplayValue('Hello!');
+    await lateFocus();
+    await user.keyboard('zz');
+    expect(outside).toHaveValue('zz');
+    expect(title()).toHaveValue('Hello!');
+  });
+
+  it.each(['the saved document', 'a moved document'])(
+    'keeps the saved text and the focus when the read of %s ends after its save',
+    async (doc) => {
+      const saved = doc === 'the saved document';
+      const { user, finish } = await richHeld();
+      if (saved) await user.type(title(), '?');
+      else await typeIn(user, OTHER);
+      const text = saved ? 'Hello!?' : 'Second typed';
+      let answer = () => {};
+      holdNextAnswer = new Promise((resolve) => {
+        answer = resolve;
+      });
+      await finish();
+      await onNewBranch();
+      const before = title();
+      await save(user);
+      await waitFor(() => expect(updates).toHaveLength(1));
+      await waitFor(() => expect(title()).not.toBe(before));
+      await user.click(title());
+      const outside = outsideInput();
+      await user.click(outside);
+      await act(async () => answer());
+      await lateFocus();
+      await user.keyboard('zz');
+      expect(outside).toHaveValue('zz');
+      expect(title()).toHaveValue(text);
+    }
+  );
+
+  it('leaves the caret in place when the switch and the read rebuild nothing', async () => {
+    const { user, finish } = await richHeld();
+    await user.type(title(), '?');
+    await goInto(user, 'rich text');
+    const before = title();
+    await finish();
+    await onNewBranch();
+    await lateFocus();
+    expect(title()).toBe(before);
+    expect(body()).toHaveFocus();
+  });
+
+  it('leaves the caret as before when an ordinary Save redraws rich text', async () => {
+    rich = true;
+    const branch = DATA['feature/news'];
+    DATA['feature/news'] = [
+      { path: HELLO, document: { title: 'Hello', body: 'Words' } },
+    ];
+    onTestFinished(() => {
+      DATA['feature/news'] = branch;
+    });
+    useUnprotectedBranch();
+    serverBody = (value) => ({ ...value, title: 'Stamped' });
+    const user = userEvent.setup();
+    window.location.hash = hashOf(HELLO);
+    renderAdmin();
+    await user.type(
+      await screen.findByRole('textbox', { name: /^Title\b/ }),
+      '!'
+    );
+    await user.click(body());
+    await user.keyboard('{Meta>}s{/Meta}');
+    await waitFor(() => expect(updates).toHaveLength(1));
+    await waitFor(() => expect(title()).toHaveValue('Stamped'));
+    expect(body()).not.toHaveFocus();
+  });
+
+  it.each([
+    [
+      'Save',
+      (user: ReturnType<typeof userEvent.setup>) =>
+        user.click(screen.getByRole('button', { name: 'Save' })),
+    ],
+    [
+      'Cmd+S from another box',
+      async (user: ReturnType<typeof userEvent.setup>) => {
+        await user.click(outsideInput());
+        await user.keyboard('{Meta>}s{/Meta}');
+      },
+    ],
+  ])(
+    'gives the caret back after an ordinary %s, as before',
+    async (_how, run) => {
+      useUnprotectedBranch();
+      const user = userEvent.setup();
+      window.location.hash = hashOf(HELLO);
+      renderAdmin();
+      await user.type(
+        await screen.findByRole('textbox', { name: /^Title\b/ }),
+        '!'
+      );
+      const before = title();
+      await run(user);
+      await waitFor(() => expect(updates).toHaveLength(1));
+      await waitFor(() => expect(title()).not.toBe(before));
+      await waitFor(() => expect(title()).toHaveFocus());
+    }
+  );
+
+  it.each([
+    ['Discard', (user: ReturnType<typeof userEvent.setup>) => discard(user)],
+    [
+      'an undo by hand',
+      (user: ReturnType<typeof userEvent.setup>) =>
+        user.type(title(), '{Backspace}'.repeat(' typed'.length)),
+    ],
+  ])(
+    'never shows the old branch’s text after %s while the new branch is read',
+    async (_how, revert) => {
+      const { user, finish } = await saveHeld({
+        landed: [{ path: OTHER, document: { title: 'Newer' } }],
+      });
+      await typeIn(user, OTHER);
+      const read = holdRead();
+      await finish();
+      await onNewBranch();
+      await revert(user);
+      await waitFor(() =>
+        expect(screen.queryByRole('textbox', { name: /^Title\b/ })).toBeNull()
+      );
+      await read();
+      await waitFor(() => expect(title()).toHaveValue('Newer'));
+      expect(updates).toHaveLength(0);
+    }
+  );
+
+  it('checks edits typed while a deleted branch is made again under its name', async () => {
+    addSecondDocument();
+    const news = DATA['feature/news'];
+    DATA['feature/news'] = [...news, DATA.main[1]];
+    onTestFinished(() => {
+      DATA['feature/news'] = news;
+    });
+    useUnprotectedBranch();
+    updateError = new ContentError('branch-not-found');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let release = () => {};
+    saveToNewBranch = vi.fn(async ({ path, value }) => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return { path, document: value };
+    });
+    const user = userEvent.setup();
+    window.location.hash = hashOf(HELLO);
+    renderAdmin();
+    await user.type(
+      await screen.findByRole('textbox', { name: /^Title\b/ }),
+      '!'
+    );
+    await save(user);
+    const dialog = await screen.findByRole('dialog', {
+      name: 'feature/news was deleted',
+    });
+    listOmits = 'feature/news';
+    updateError = undefined;
+    const name = within(dialog).getByRole('textbox', {
+      name: /New branch name/,
+    });
+    await user.clear(name);
+    await user.type(name, 'feature/news');
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Save to new branch' })
+    );
+    await waitFor(() => expect(saveToNewBranch).toHaveBeenCalledOnce());
+    await typeIn(user, OTHER);
+    DATA['feature/news'] = [{ path: OTHER, document: { title: 'Newer' } }];
+    await act(async () => release());
+    await waitFor(() =>
+      expect(useFormStore.getState().carriedBase[toFormId(OTHER)]).toBe(true)
+    );
+    await save(user);
+    await waitFor(() => expect(title()).toHaveValue('Newer'));
+    expect(updates).toHaveLength(0);
+  });
+
+  it('checks again when the write fails after the check', async () => {
+    const { user, view } = await fallBack().then(async (moved) => {
+      await moved.switchAway();
+      return moved;
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    updateError = new Error('offline');
+    await save(user);
+    await waitFor(() =>
+      expect(within(statusBar()).getByText('Save failed')).toBeVisible()
+    );
+    updateError = undefined;
+    DATA.main = NEWER;
+    await save(user);
+    await waitFor(() => expect(title()).toHaveValue('Newer'));
+    expect(updates).toHaveLength(0);
+    view.unmount();
+  });
+
+  it('moves them to the new branch with the save, and writes them only when saved', async () => {
+    const { user, finish } = await saveHeld();
+    await typeIn(user, OTHER);
+    const input = title();
+    const read = holdRead();
+    await finish();
+    await onNewBranch();
+
+    const unsaved = () => {
+      expect(title()).toBe(input);
+      expect(input).toHaveValue('Second typed');
+      expect(input).toHaveFocus();
+      expect(within(statusBar()).getByText('Unsaved')).toBeVisible();
+    };
+    unsaved();
+    await read();
+    await user.type(input, '?');
+    expect(input).toHaveValue('Second typed?');
+    await waitFor(() =>
+      expect(screen.queryByText(/Edits to “Second/)).toBeNull()
+    );
+    expect(updates).toHaveLength(0);
+    expect(readDraft(toFormId(OTHER), undefined, undefined)).toBeUndefined();
+
+    await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+    expect(
+      within(dialog).getByRole('button', { name: /^main/ })
+    ).not.toHaveTextContent('unsaved');
+    await user.keyboard('{Escape}');
+
+    await save(user);
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0]).toEqual({
+      branch: NEW_BRANCH,
+      path: OTHER,
+      value: { title: 'Second typed?' },
+    });
+    await waitFor(() =>
+      expect(within(statusBar()).queryByText('Unsaved')).toBeNull()
+    );
+  });
+
+  it('moves several documents, typed before and during the save, on screen or not', async () => {
+    const main = DATA.main;
+    DATA.main = [...main, { path: THIRD, document: { title: 'Third' } }];
+    onTestFinished(() => {
+      DATA.main = main;
+    });
+    const { user, finish } = await saveHeld({
+      landed: [
+        { path: OTHER, document: { title: 'Second' } },
+        { path: THIRD, document: { title: 'Third' } },
+      ],
+      before: (editor) => typeIn(editor, THIRD),
+    });
+    await typeIn(user, OTHER);
+    open(HELLO);
+    expect(await screen.findByText(/Edits to “Second/)).toBeVisible();
+    await finish();
+    await onNewBranch();
+    // Leaving B during the save said it was unsaved on `main`. The short wait
+    // ends before the notice would expire by itself.
+    await waitFor(
+      () => expect(screen.queryByText(/are kept in this browser/)).toBeNull(),
+      { timeout: 1000 }
+    );
+
+    open(OTHER);
+    await waitFor(() => expect(title()).toHaveValue('Second typed'));
+    expect(within(statusBar()).getByText('Unsaved')).toBeVisible();
+    expect(screen.queryByText('Resume your unsaved edits?')).toBeNull();
+    await saveAll(user);
+    await waitFor(() => expect(updates).toHaveLength(2));
+    expect(updates.map(({ branch }) => branch)).toEqual([
+      NEW_BRANCH,
+      NEW_BRANCH,
+    ]);
+    expect(updates.map(({ value }) => value.title).sort()).toEqual([
+      'Second typed',
+      'Third typed',
+    ]);
+  });
+
+  it('leaves a discarded document on the new branch’s version, with nothing written', async () => {
+    const { user, finish } = await saveHeld({
+      landed: [{ path: OTHER, document: { title: 'Second there' } }],
+    });
+    await typeIn(user, OTHER);
+    await finish();
+    await onNewBranch();
+    await discard(user);
+    await waitFor(() => expect(title()).toHaveValue('Second there'));
+    expect(within(statusBar()).queryByText('Unsaved')).toBeNull();
+    expect(updates).toHaveLength(0);
+  });
+
+  it('shows the load error, and the edits once a later read succeeds', async () => {
+    const { user, finish } = await saveHeld();
+    await typeIn(user, OTHER);
+    failGet = true;
+    await finish();
+    expect(
+      await screen.findByRole('heading', { name: 'Cannot open document' })
+    ).toBeVisible();
+    expect(readAnyFormDirty()).toBe(true);
+    failGet = false;
+    open(HELLO);
+    await screen.findByDisplayValue('Hello!');
+    open(OTHER);
+    await waitFor(() => expect(title()).toHaveValue('Second typed'));
+    expect(within(statusBar()).getByText('Unsaved')).toBeVisible();
+  });
+
+  it('keeps showing edits that storage will not move, and saves them', async () => {
+    refuseSecondDrafts();
+    const { user, finish } = await saveHeld();
+    await typeIn(user, OTHER);
+    await finish();
+    await onNewBranch();
+
+    expect(title()).toHaveValue('Second typed');
+    expect(within(statusBar()).getByText('Unsaved')).toBeVisible();
+    expect(
+      await screen.findByText('Edits can’t be stored in this browser')
+    ).toBeVisible();
+    expect(reloadBlocked()).toBe(true);
+    await save(user);
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0]).toMatchObject({ branch: NEW_BRANCH, path: OTHER });
+  });
+
+  it('offers moved edits back with Resume after a reload', async () => {
+    const { user, view, finish } = await saveHeld();
+    await typeIn(user, OTHER);
+    await finish();
+    await onNewBranch();
+    view.unmount();
+    simulateReload();
+    localStorage.setItem(
+      'tina-store',
+      JSON.stringify({
+        state: { branch: { current: NEW_BRANCH } },
+        version: 0,
+      })
+    );
+    BRANCHES.push({ name: NEW_BRANCH });
+    onTestFinished(() => {
+      BRANCHES.pop();
+    });
+    window.location.hash = hashOf(OTHER);
+    renderAdmin();
+    await waitFor(() => expect(title()).toHaveValue('Second'));
+    await resume(user, /Resume your unsaved edits/);
+    await waitFor(() => expect(title()).toHaveValue('Second typed'));
+    expect(within(statusBar()).getByText('Unsaved')).toBeVisible();
+  });
+
+  it('leaves the saved document mounted', async () => {
+    const { user, finish } = await saveHeld();
+    const input = title();
+    await user.type(input, '?');
+    await finish();
+    await onNewBranch();
+    await waitFor(() => expect(title()).toHaveValue('Hello!?'));
+    expect(title()).toBe(input);
+    expect(input).toHaveFocus();
+  });
+
+  it('shows the new branch’s version of a clean document, and saves typing in it', async () => {
+    const { user, finish } = await saveHeld({
+      landed: [{ path: OTHER, document: { title: 'Second there' } }],
+    });
+    open(OTHER);
+    await screen.findByDisplayValue('Second');
+    const read = holdRead();
+    await finish();
+    await onNewBranch();
+    expect(screen.queryByRole('textbox', { name: /^Title\b/ })).toBeNull();
+    await read();
+    await waitFor(() => expect(title()).toHaveValue('Second there'));
+    expect(within(statusBar()).queryByText('Unsaved')).toBeNull();
+
+    await user.type(title(), '?');
+    expect(within(statusBar()).getByText('Unsaved')).toBeVisible();
+    await save(user);
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0]).toMatchObject({
+      branch: NEW_BRANCH,
+      value: { title: 'Second there?' },
+    });
+  });
+
+  it('never shows the previous branch’s clean document in an editable form after a switcher change', async () => {
+    const other = DATA.other;
+    DATA.other = [{ path: HELLO, document: { title: 'Hello on other' } }];
+    onTestFinished(() => {
+      DATA.other = other;
+    });
+    const user = userEvent.setup();
+    window.location.hash = hashOf(HELLO);
+    renderAdmin();
+    await screen.findByRole('textbox', { name: /^Title\b/ });
+    let read = () => {};
+    holdNextGet = new Promise((resolve) => {
+      read = resolve;
+    });
+    await user.click(screen.getByRole('button', { name: /^Branch:/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+    await user.click(within(dialog).getByRole('button', { name: /^other/ }));
+
+    expect(screen.queryByRole('textbox', { name: /^Title\b/ })).toBeNull();
+    await act(async () => read());
+    await waitFor(() => expect(title()).toHaveValue('Hello on other'));
+  });
+
+  it.each([
+    ['', 'Second'],
+    [', and writes none over different content', 'Newer'],
+  ])(
+    'brings every edit along from a deleted branch%s',
+    async (_case, landed) => {
+      useUnprotectedBranch();
+      const source = DATA['feature/news'];
+      DATA['feature/news'] = [
+        ...source,
+        { path: OTHER, document: { title: 'Second' } },
+      ];
+      onTestFinished(() => {
+        DATA['feature/news'] = source;
+      });
+      updateError = new ContentError('branch-not-found');
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      let release = () => {};
+      saveToNewBranch = vi.fn(async ({ name, path, value }) => {
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        created[name] = [
+          { path, document: value },
+          { path: OTHER, document: { title: landed } },
+        ];
+        return { path, document: value };
+      });
+      const user = userEvent.setup();
+      window.location.hash = '#/screens/branch-action';
+      renderAdmin();
+      await screen.findByText('branch action screen');
+      open(HELLO);
+      await user.type(
+        await screen.findByRole('textbox', { name: /^Title\b/ }),
+        '!'
+      );
+      listOmits = 'feature/news';
+      await user.keyboard('{Meta>}s{/Meta}');
+      const dialog = await screen.findByRole('dialog', {
+        name: 'feature/news was deleted',
+      });
+      await user.click(
+        within(dialog).getByRole('button', { name: 'Save to new branch' })
+      );
+      await waitFor(() => expect(saveToNewBranch).toHaveBeenCalledOnce());
+      open(OTHER);
+      await user.type(
+        await screen.findByRole('textbox', { name: /^Title\b/ }),
+        ' typed'
+      );
+      act(() =>
+        useFormStore.getState().setSavePhase(toFormId(OTHER), {
+          phase: 'failed',
+          message: 'refused',
+        })
+      );
+      updateError = undefined;
+      await act(async () => release());
+
+      await screen.findByRole('button', { name: /^Branch: feature\/news-2/ });
+      await waitFor(() => expect(title()).toHaveValue('Second typed'));
+      expect(within(statusBar()).queryByText(/^Saved|No changes/)).toBeNull();
+      expect(within(statusBar()).getByText('Unsaved')).toBeVisible();
+      expect(updates).toHaveLength(0);
+      await user.keyboard('{Meta>}s{/Meta}');
+      if (landed !== 'Second') {
+        await waitFor(() => expect(title()).toHaveValue(landed));
+        expect(updates).toHaveLength(0);
+        return;
+      }
+      await waitFor(() => expect(updates).toHaveLength(1));
+      expect(updates[0]).toMatchObject({
+        branch: 'feature/news-2',
+        value: { title: 'Second typed' },
+      });
+    }
+  );
+
+  it('saves a carried document when the branch it landed on is deleted too', async () => {
+    useUnprotectedBranch();
+    const source = DATA['feature/news'];
+    DATA['feature/news'] = [
+      ...source,
+      { path: OTHER, document: { title: 'Second' } },
+    ];
+    onTestFinished(() => {
+      DATA['feature/news'] = source;
+    });
+    updateError = new ContentError('branch-not-found');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let release = () => {};
+    saveToNewBranch = vi.fn(async ({ path, value }) => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return { path, document: value };
+    });
+    const user = userEvent.setup();
+    window.location.hash = '#/screens/branch-action';
+    renderAdmin();
+    await screen.findByText('branch action screen');
+    const saveToNew = async () => {
+      await save(user);
+      const dialog = await screen.findByRole('dialog', {
+        name: /was deleted$/,
+      });
+      await user.click(
+        within(dialog).getByRole('button', { name: 'Save to new branch' })
+      );
+    };
+    open(HELLO);
+    await user.type(
+      await screen.findByRole('textbox', { name: /^Title\b/ }),
+      '!'
+    );
+    listOmits = 'feature/news';
+    await saveToNew();
+    await waitFor(() => expect(saveToNewBranch).toHaveBeenCalledOnce());
+    open(OTHER);
+    await user.type(
+      await screen.findByRole('textbox', { name: /^Title\b/ }),
+      ' typed'
+    );
+    await act(async () => release());
+    await screen.findByRole('button', { name: /^Branch: feature\/news-2/ });
+    await waitFor(() => expect(title()).toHaveValue('Second typed'));
+
+    listOmits = 'feature/news-2';
+    failGet = true;
+    getError = new ContentError('branch-not-found');
+    saveToNewBranch.mockImplementationOnce(async ({ path, value }) => ({
+      path,
+      document: value,
+    }));
+    await saveToNew();
+    await waitFor(() => expect(saveToNewBranch).toHaveBeenCalledTimes(2));
+    expect(saveToNewBranch.mock.calls[1]?.[0]).toMatchObject({
+      path: OTHER,
+      value: { title: 'Second typed' },
+    });
+  });
+
+  it.each([
+    ['feature/news', 'feature/news', false],
+    ['feature/news with storage refused', 'feature/news', true],
+    ['the default by name', 'main', false],
+  ])(
+    'brings the edits to the default when it switches away from %s by itself',
+    async (_case, current, refused) => {
+      const kept = draftKey(toFormId(OTHER), undefined, 'other');
+      localStorage.setItem(kept, 'another document');
+      if (refused) {
+        const real = localStorage.setItem.bind(localStorage);
+        const spy = vi
+          .spyOn(localStorage, 'setItem')
+          .mockImplementation((key, value) => {
+            if (key.includes(HELLO)) {
+              throw new DOMException('full', 'QuotaExceededError');
+            }
+            real(key, value);
+          });
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        onTestFinished(() => {
+          spy.mockRestore();
+          warn.mockRestore();
+        });
+      }
+      localStorage.setItem(
+        'tina-store',
+        JSON.stringify({ state: { branch: { current } }, version: 0 })
+      );
+      listOmits = current === 'main' ? undefined : current;
+      let list = () => {};
+      heldDefault = new Promise((resolve) => {
+        list = resolve;
+      });
+      const user = userEvent.setup();
+      window.location.hash = hashOf(HELLO);
+      renderAdmin();
+      await user.type(
+        await screen.findByRole('textbox', { name: /^Title\b/ }),
+        ' typed'
+      );
+      await act(async () => list());
+      await waitFor(() =>
+        expect(useFormStore.getState().branch).toBeUndefined()
+      );
+      await waitFor(() => expect(title()).toHaveValue('Hello typed'));
+      expect(within(statusBar()).getByText('Unsaved')).toBeVisible();
+      if (refused) {
+        expect(
+          await screen.findByText('Edits can’t be stored in this browser')
+        ).toBeVisible();
+      } else {
+        expect(screen.queryByText(/in this browser/)).toBeNull();
+      }
+      expect(updates).toHaveLength(0);
+      expect(localStorage.getItem(kept)).toBe('another document');
+    }
+  );
+
+  it.each([
+    ['a failed save', true],
+    ['typing during a good save', false],
+  ])(
+    'leaves Save working after %s ends as the admin falls back',
+    async (_case, fails) => {
+      holdUpdates = true;
+      // A save that lands leaves its own values as the base to compare.
+      const { user, list } = await fallBack(
+        fails
+          ? {}
+          : { main: [{ path: HELLO, document: { title: 'Hello typed' } }] }
+      );
+      await save(user);
+      await waitFor(() => expect(releaseUpdate).toBeDefined());
+      if (!fails) await user.type(title(), '!');
+      // The list returns while the save still runs, so the switch waits for it.
+      await list();
+      expect(useFormStore.getState().branch).toBe('feature/news');
+      if (fails) updateError = new Error('offline');
+      await act(async () => releaseUpdate?.());
+      await waitFor(() =>
+        expect(useFormStore.getState().branch).toBeUndefined()
+      );
+      updateError = undefined;
+      holdUpdates = false;
+      const written = updates.length;
+      await save(user);
+      await waitFor(() => expect(updates).toHaveLength(written + 1));
+    }
+  );
+
+  describe('an open level', () => {
+    const headline = () =>
+      screen.queryByRole('textbox', { name: /^Headline\b/ });
+    const HERO = {
+      _template: 'hero',
+      title: 'Fresh',
+      extra: { headline: 'deep' },
+    };
+
+    const openLevel = async (user: ReturnType<typeof userEvent.setup>) => {
+      await user.click(
+        await screen.findByRole('button', { name: 'Open Extra' })
+      );
+      await user.click(
+        await screen.findByRole('textbox', { name: /^Headline\b/ })
+      );
+    };
+
+    // The block with an open level is the saved document, or one that moves.
+    const landWithLevel = async (which: 'saved' | 'moved') => {
+      templated = true;
+      const main = DATA.main;
+      DATA.main = [...main, { path: BLOCK, document: HERO }];
+      onTestFinished(() => {
+        DATA.main = main;
+      });
+      const moved = which === 'moved';
+      const { user, finish } = await saveHeld({
+        saved: moved ? HELLO : BLOCK,
+        landed: moved
+          ? [{ path: BLOCK, document: HERO }]
+          : [{ path: OTHER, document: { title: 'Second' } }],
+      });
+      if (moved) {
+        open(BLOCK);
+        await user.type(await screen.findByDisplayValue('Fresh'), ' typed');
+      } else {
+        await openLevel(user);
+        await user.keyboard(' typed');
+      }
+      await finish();
+      // The new branch is named after the saved document.
+      await screen.findByRole('button', { name: /^Branch: docs\// });
+      if (moved) await openLevel(user);
+      return user;
+    };
+
+    it.each([
+      [
+        'the server changes a value',
+        () => {
+          serverBody = (value) => ({ ...value, title: 'Stamped' });
+        },
+      ],
+      [
+        'a beforeSave hook changes a value',
+        () => {
+          hookTitle = 'Stamped';
+        },
+      ],
+      ['nothing changes', () => {}],
+    ])(
+      'stays open at the first save of a moved document when %s',
+      async (_case, change) => {
+        const user = await landWithLevel('moved');
+        change();
+        await user.keyboard('{Meta>}s{/Meta}');
+        await waitFor(() => expect(updates).toHaveLength(1));
+        await waitFor(() =>
+          expect(within(statusBar()).queryByText('Unsaved')).toBeNull()
+        );
+        expect(headline()).toHaveValue('deep');
+        expect(headline()).not.toHaveFocus();
+      }
+    );
+
+    it('stays open at the first save of a saved document typed in during the save', async () => {
+      const user = await landWithLevel('saved');
+      serverBody = (value) => ({ ...value, title: 'Stamped' });
+      await user.keyboard('{Meta>}s{/Meta}');
+      await waitFor(() => expect(updates).toHaveLength(1));
+      await waitFor(() =>
+        expect(within(statusBar()).queryByText('Unsaved')).toBeNull()
+      );
+      expect(headline()).toHaveValue('deep typed');
+      expect(headline()).not.toHaveFocus();
+    });
+
+    it.each([
+      ['moved', 'the server'],
+      ['moved', 'a beforeSave hook'],
+      ['saved', 'the server'],
+    ] as const)(
+      'keeps the keys typed in a %s document when %s changes a value and newer edits wait',
+      async (which, by) => {
+        const user = await landWithLevel(which);
+        if (by === 'the server') {
+          serverBody = (value) => ({ ...value, title: 'Stamped' });
+        } else {
+          hookTitle = 'Stamped';
+        }
+        holdUpdates = true;
+        await user.keyboard('{Meta>}s{/Meta}');
+        await waitFor(() => expect(releaseUpdate).toBeDefined());
+        const input = headline();
+        const typed = which === 'moved' ? 'deep' : 'deep typed';
+        await user.keyboard('4');
+        await act(async () => releaseUpdate?.());
+        await waitFor(() => expect(updates).toHaveLength(1));
+        await user.keyboard('5');
+        expect(headline()).toBe(input);
+        expect(input).toHaveValue(`${typed}45`);
+        expect(input).toHaveFocus();
+        expect(within(statusBar()).getByText('Unsaved')).toBeVisible();
+      }
+    );
+
+    it('gives no focus back to a level left while the save runs', async () => {
+      const user = await landWithLevel('moved');
+      serverBody = (value) => ({ ...value, title: 'Stamped' });
+      holdUpdates = true;
+      await user.keyboard('{Meta>}s{/Meta}');
+      await waitFor(() => expect(releaseUpdate).toBeDefined());
+      await user.keyboard('4');
+      const branch = screen.getByRole('button', { name: /^Branch: docs\// });
+      act(() => branch.focus());
+      await act(async () => releaseUpdate?.());
+      await waitFor(() => expect(updates).toHaveLength(1));
+      await user.keyboard('5');
+      expect(branch).toHaveFocus();
+      expect(headline()).toHaveValue('deep4');
+    });
+  });
+
+  describe('a new document', () => {
+    const NOTE = { _template: 'hero', title: 'Fresh', seo: { note: 'deep' } };
+    // Hello is saved to a new branch while a new block, never written, is typed in.
+    const moveNew = async (landed: DocumentEntry[] = []) => {
+      templated = true;
+      canCreate = true;
+      writeDraft(
+        toFormId(BLOCK),
+        { values: NOTE, baseline: {}, new: true },
+        undefined,
+        undefined
+      );
+      const { user, finish } = await saveHeld({ landed });
+      open(BLOCK);
+      await user.type(await screen.findByDisplayValue('Fresh'), ' typed');
+      const input = title();
+      const read = holdRead();
+      return {
+        user,
+        input,
+        read,
+        move: async () => {
+          await finish();
+          await onNewBranch();
+        },
+      };
+    };
+
+    it.each([
+      ['', false],
+      [' that storage will not move', true],
+    ])(
+      'stays open with its nested values%s, and Save creates it there',
+      async (_case, refused) => {
+        const { user, input, read, move } = await moveNew();
+        if (refused) {
+          const real = localStorage.setItem.bind(localStorage);
+          const spy = vi
+            .spyOn(localStorage, 'setItem')
+            .mockImplementation((key, value) => {
+              if (key.includes(BLOCK)) {
+                throw new DOMException('full', 'QuotaExceededError');
+              }
+              real(key, value);
+            });
+          const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+          onTestFinished(() => {
+            spy.mockRestore();
+            warn.mockRestore();
+          });
+        }
+        await move();
+        expect(title()).toBe(input);
+        expect(input).toHaveValue('Fresh typed');
+        expect(within(statusBar()).getByText('Unsaved')).toBeVisible();
+        await read();
+        if (!refused) {
+          const id = toFormId(BLOCK);
+          expect(readDraft(id, undefined, NEW_BRANCH)?.new).toBe(true);
+          expect(readDraft(id, undefined, undefined)).toBeUndefined();
+        }
+        expect(creates).toHaveLength(0);
+        await save(user);
+        await waitFor(() => expect(creates).toHaveLength(1));
+        expect(creates[0]).toEqual({
+          branch: NEW_BRANCH,
+          path: BLOCK,
+          value: { ...NOTE, title: 'Fresh typed' },
+        });
+      }
+    );
+
+    it.each([
+      ['while the new branch is still being read', []],
+      [
+        'with a file of another template at its path',
+        [{ path: BLOCK, document: { _template: 'quote', words: 'Theirs' } }],
+      ],
+    ])('can be discarded %s', async (_case, landed) => {
+      const { user, read, move } = await moveNew(landed);
+      if (landed.length > 0) await read();
+      await move();
+      await waitFor(() => expect(title()).toHaveValue('Fresh typed'));
+      await discard(user);
+      await waitFor(() =>
+        expect(screen.queryByRole('textbox', { name: /^Title\b/ })).toBeNull()
+      );
+      expect(window.location.hash).not.toContain('fresh');
+      expect(creates).toHaveLength(0);
+      expect(updates).toHaveLength(0);
+      expect(readDraft(toFormId(BLOCK), undefined, NEW_BRANCH)).toBeUndefined();
+      await read();
+    });
+
+    it('writes nothing over a file at its path, and Resume puts the edits on top', async () => {
+      const { user, read, move } = await moveNew([
+        {
+          path: BLOCK,
+          document: { _template: 'hero', title: 'Theirs' },
+        },
+      ]);
+      await read();
+      await move();
+      await save(user);
+      await waitFor(() => expect(title()).toHaveValue('Theirs'));
+      expect(creates).toHaveLength(0);
+      expect(updates).toHaveLength(0);
+      await resume(user);
+      await waitFor(() => expect(title()).toHaveValue('Fresh typed'));
+    });
+  });
+
+  describe('a file of another template at its path', () => {
+    const QUOTE = { _template: 'quote', words: 'Theirs' };
+    const HERO = { _template: 'hero', title: 'Mine' };
+    const REFUSED =
+      "Couldn't save. This document uses another template on this branch.";
+    const words = () => screen.queryByRole('textbox', { name: /^Words\b/ });
+
+    const addBlock = (branch: 'main' | 'feature/news') => {
+      const before = DATA[branch];
+      DATA[branch] = [...before, { path: BLOCK, document: HERO }];
+      onTestFinished(() => {
+        DATA[branch] = before;
+      });
+    };
+
+    // Hello is saved to a new branch while a hero block is typed in. The new
+    // branch has `file` at the block's path.
+    const moveBlock = async (
+      when: 'on screen' | 'opened after it' | 'reopened before it',
+      { isNew = false, file = QUOTE as TinaDocument } = {}
+    ) => {
+      templated = true;
+      canCreate = true;
+      if (isNew) {
+        writeDraft(
+          toFormId(BLOCK),
+          { values: HERO, baseline: {}, new: true },
+          undefined,
+          undefined
+        );
+      } else {
+        addBlock('main');
+      }
+      const { user, finish } = await saveHeld({
+        landed: [{ path: BLOCK, document: file }],
+      });
+      open(BLOCK);
+      await user.type(await screen.findByDisplayValue('Mine'), ' typed');
+      if (when !== 'on screen') open(HELLO);
+      if (when === 'reopened before it') {
+        open(BLOCK);
+        await screen.findByDisplayValue('Mine typed');
+      }
+      await finish();
+      await onNewBranch();
+      return {
+        user,
+        show: async () => {
+          if (when === 'opened after it') open(BLOCK);
+          await waitFor(() => expect(title()).toHaveValue('Mine typed'));
+        },
+      };
+    };
+
+    const expectRefused = async () => {
+      await waitFor(() =>
+        expect(within(statusBar()).getByText('Save failed')).toBeVisible()
+      );
+      expect(title()).toHaveValue('Mine typed');
+      expect(words()).toBeNull();
+      expect(screen.queryByText(/Someone else saved/)).toBeNull();
+      expect(updates).toHaveLength(0);
+      expect(creates).toHaveLength(0);
+    };
+
+    describe.each([
+      ['an existing document', false],
+      ['a new document', true],
+    ])('for %s', (_kind, isNew) => {
+      it.each(['on screen', 'opened after it', 'reopened before it'] as const)(
+        'keeps the text and refuses Save, %s',
+        async (when) => {
+          vi.spyOn(console, 'error').mockImplementation(() => {});
+          const { user, show } = await moveBlock(when, { isNew });
+          await show();
+          expect(words()).toBeNull();
+          expect(within(statusBar()).getByText('Unsaved')).toBeVisible();
+
+          await save(user);
+          await expectRefused();
+          const toast = (await screen.findByText(REFUSED)).closest(
+            '[data-slot=toast]'
+          ) as HTMLElement;
+          expect(toast).toHaveTextContent(
+            'Your edits are kept here. Copy what you need to another document before you discard them or reload.'
+          );
+          expect(
+            within(toast).getAllByRole('button', { name: 'Dismiss' })[0]
+          ).toBeVisible();
+          expect(
+            within(toast).queryByRole('button', { name: 'Retry' })
+          ).toBeNull();
+        }
+      );
+
+      it('refuses Save All, and saves once the file has its template', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        const { user } = await moveBlock('opened after it', { isNew });
+        await saveAll(user);
+        await waitFor(() =>
+          expect(
+            useFormStore.getState().saveAll.results[toFormId(BLOCK)]
+          ).toMatchObject({ status: 'failed' })
+        );
+        await user.click(screen.getByRole('button', { name: 'Save results' }));
+        const results = await screen.findByRole('dialog', {
+          name: 'Save results',
+        });
+        expect(results).toHaveTextContent(`Failed: ${REFUSED}`);
+        await user.keyboard('{Escape}');
+        expect(updates).toHaveLength(0);
+        expect(creates).toHaveLength(0);
+
+        // A new document has nothing to compare with, so its path is freed.
+        created[NEW_BRANCH] = isNew ? [] : [{ path: BLOCK, document: HERO }];
+        await saveAll(user);
+        await waitFor(() => expect(isNew ? creates : updates).toHaveLength(1));
+      });
+    });
+
+    it('drops the Save All failed row after an undo by hand', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { user, show } = await moveBlock('opened after it');
+      await show();
+      await saveAll(user);
+      const row = () =>
+        useFormStore.getState().saveAll.results[toFormId(BLOCK)];
+      await waitFor(() => expect(row()).toMatchObject({ status: 'failed' }));
+      await user.type(title(), '{Backspace}'.repeat(' typed'.length));
+      await waitFor(() => expect(row()).toBeUndefined());
+    });
+
+    it.each(['on screen', 'opened after it', 'reopened before it'] as const)(
+      'shows the file after Discard, and saves typing in it, %s',
+      async (when) => {
+        const { user, show } = await moveBlock(when);
+        await show();
+        await save(user);
+        expect(await screen.findByText(REFUSED)).toBeVisible();
+        await discard(user);
+        await waitFor(() => expect(words()).toHaveValue('Theirs'));
+        expect(
+          within(statusBar()).queryByText(/Unsaved|Save failed/)
+        ).toBeNull();
+        await user.type(screen.getByRole('textbox', { name: /^Words\b/ }), '!');
+        await save(user);
+        await waitFor(() => expect(updates).toHaveLength(1));
+        expect(updates[0].value).toEqual({ ...QUOTE, words: 'Theirs!' });
+        expect(words()).toHaveValue('Theirs!');
+      }
+    );
+
+    it.each(['on screen', 'opened after it', 'reopened before it'] as const)(
+      'shows the file, and drops the failure, after an undo by hand, %s',
+      async (when) => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        const { user, show } = await moveBlock(when);
+        await show();
+        await save(user);
+        expect(await screen.findByText(REFUSED)).toBeVisible();
+        await user.type(title(), '{Backspace}'.repeat(' typed'.length));
+        await waitFor(() => expect(words()).toHaveValue('Theirs'));
+        await waitFor(() => expect(screen.queryByText(REFUSED)).toBeNull());
+        expect(
+          within(statusBar()).queryByText(/Unsaved|Save failed/)
+        ).toBeNull();
+        expect(updates).toHaveLength(0);
+      }
+    );
+
+    it.each([
+      ['Discard', 'discard'],
+      ['an undo by hand', 'undo'],
+    ])(
+      'with the same template, opened after the switch, shows the file after %s',
+      async (_how, how) => {
+        const file = { _template: 'hero', title: 'Theirs' };
+        const { user, show } = await moveBlock('opened after it', { file });
+        await show();
+        if (how === 'discard') await discard(user);
+        else await user.type(title(), '{Backspace}'.repeat(' typed'.length));
+        await waitFor(() => expect(title()).toHaveValue('Theirs'));
+        expect(updates).toHaveLength(0);
+      }
+    );
+
+    it.each(['on screen', 'opened after it', 'reopened before it'] as const)(
+      'leaves a new document on Discard, %s',
+      async (when) => {
+        const { user, show } = await moveBlock(when, { isNew: true });
+        await show();
+        await discard(user);
+        await waitFor(() =>
+          expect(screen.queryByRole('textbox', { name: /^Title\b/ })).toBeNull()
+        );
+        expect(window.location.hash).not.toContain('fresh');
+        expect(updates).toHaveLength(0);
+        expect(creates).toHaveLength(0);
+      }
+    );
+
+    it('shows the text, not a notice, for a template the schema does not have', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { user, show } = await moveBlock('opened after it', {
+        file: { _template: 'gone' },
+      });
+      await show();
+      await save(user);
+      await expectRefused();
+      expect(
+        await screen.findByText("Couldn't save. Something went wrong.")
+      ).toBeVisible();
+    });
+
+    it.each([
+      ['never brings discarded text back', 'discard'],
+      ['puts the edits aside on a conflict and saves typing over it', 'save'],
+    ])(
+      'with the same template, reopened before the switch, %s',
+      async (_c, how) => {
+        const file = { _template: 'hero', title: 'Theirs' };
+        const { user, show } = await moveBlock('reopened before it', { file });
+        await show();
+        if (how === 'discard') await discard(user);
+        else await save(user);
+        await waitFor(() => expect(title()).toHaveValue('Theirs'));
+        expect(updates).toHaveLength(0);
+        await user.type(title(), '!');
+        await save(user);
+        await waitFor(() => expect(updates).toHaveLength(1));
+        expect(updates[0].value).toMatchObject({ title: 'Theirs!' });
+        expect(title()).toHaveValue('Theirs!');
+      }
+    );
+
+    it('creates no branch from a protected default', async () => {
+      templated = true;
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      addBlock('feature/news');
+      saveToNewBranch = vi.fn(async ({ path, value }) => ({
+        path,
+        document: value,
+      }));
+      const { user, switchAway } = await fallBack({
+        path: BLOCK,
+        main: [{ path: BLOCK, document: QUOTE }],
+        protectedMain: true,
+        at: hashOf(BLOCK),
+      });
+      await switchAway();
+      await waitFor(() => expect(title()).toHaveValue('Mine typed'));
+      await save(user);
+      const dialog = await screen.findByRole('dialog', {
+        name: 'Save to a new branch',
+      });
+      await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+      const advised = new RegExp(`${REFUSED} Your edits are kept here`);
+      expect(await screen.findByText(advised)).toBeVisible();
+      await user.click(screen.getByRole('button', { name: 'Retry save' }));
+      expect(await screen.findByText(advised)).toBeVisible();
+      expect(saveToNewBranch).not.toHaveBeenCalled();
+      expect(title()).toHaveValue('Mine typed');
+      expect(updates).toHaveLength(0);
+    });
+  });
+
+  it('keeps a document whose file is gone listed, not shown, after a reload', async () => {
+    const { view, switchAway } = await fallBack({ main: [] });
+    await switchAway();
+    await waitFor(() => expect(title()).toHaveValue('Hello typed'));
+    view.unmount();
+    simulateReload();
+    window.location.hash = hashOf(HELLO);
+    renderAdmin();
+    expect(await screen.findByText('Document not found')).toBeVisible();
+    act(() => {
+      window.location.hash = '#/collections?unsaved';
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    const gone = await screen.findByRole('list', {
+      name: 'Edits for documents that are gone',
+    });
+    expect(
+      within(gone).getByText(
+        'Its file was not found. The edits are still kept here.'
+      )
+    ).toBeVisible();
+    expect(
+      within(gone).getByRole('button', { name: /^Discard/ })
+    ).toBeVisible();
   });
 });

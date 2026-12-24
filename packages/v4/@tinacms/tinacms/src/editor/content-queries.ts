@@ -27,7 +27,8 @@ import {
   TEMPLATE_KEY,
 } from '../core/schema/children';
 import type { FieldSchema, TinaDocument } from '../core/schema/types';
-import { takeScopeTicket, useFormStore } from '../form/form-store';
+import { takeScopeTicket, toFormId, useFormStore } from '../form/form-store';
+import { checkCarriedBase } from './carried-base';
 import { RpcError } from '../rpc/proxy';
 import { type SavedDocument, TinaRuntimeContext } from './context';
 import { isMissingRouteError } from './rpc-errors';
@@ -263,7 +264,23 @@ export const useSaveDocument = (): DocumentSave => {
     }
   };
   const mutation = useMutation({
-    mutationFn: (input: SaveDocumentInput): Promise<SavedEntry> => {
+    mutationFn: async (request: SaveDocumentInput): Promise<SavedEntry> => {
+      const schema = runtime.schema.collections.find(
+        ({ name }) => name === request.collection
+      );
+      // A carried form may turn out to be a new document.
+      const input =
+        schema && useFormStore.getState().carriedBase[toFormId(request.path)]
+          ? {
+              ...request,
+              isNew: await checkCarriedBase(
+                runtime,
+                schema,
+                request.path,
+                request.value
+              ),
+            }
+          : request;
       if (savesThroughServer(input.collection)) return saveThroughServer(input);
       if (input.isNew) {
         invariant(
@@ -294,10 +311,18 @@ export const useSaveDocument = (): DocumentSave => {
         contentKeys.list(collection, branch),
         (cached) => (cached ? upsertByPath(cached, summary) : undefined)
       );
-      queryClient.setQueryData<DocumentEntry>(
-        contentKeys.document(collection, summary.path, branch),
-        { ...summary, document }
+      const documentKey = contentKeys.document(
+        collection,
+        summary.path,
+        branch
       );
+      // A read that began before this save would put the older text back. Unlike a
+      // reread, a save does not wait for it: the answer here is newer.
+      void queryClient.cancelQueries({ queryKey: documentKey, exact: true });
+      queryClient.setQueryData<DocumentEntry>(documentKey, {
+        ...summary,
+        document,
+      });
       void queryClient.invalidateQueries({
         queryKey: [...contentKeys.list(collection, branch), PAGE_KEY_PART],
       });

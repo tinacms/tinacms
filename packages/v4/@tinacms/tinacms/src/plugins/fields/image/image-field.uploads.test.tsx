@@ -1694,42 +1694,57 @@ describe('a file dropped on an image field on a protected branch', () => {
 });
 
 describe('a field upload that is sending when the branch changes', () => {
-  it('lands in Media on its own branch, writes no field, and the field stops showing it at the change', async () => {
-    render(host(flat, { title: 'Hello' }, undefined, true));
-    const group = await fieldGroup('Hero');
-    await screen.findByText('pristine');
-    const title = screen.getByRole('textbox', { name: /^Title/ });
-    drop(group);
-    sent(0).progress(0.4);
-    expect(within(group).getByText('Uploading 40%')).toBeVisible();
+  it.each([
+    ['carries the form', true],
+    ['rebuilds the form', false],
+  ])(
+    'lands in Media on its own branch and writes no field when the change %s',
+    async (_case, carried) => {
+      render(host(flat, { title: 'Hello' }, undefined, true));
+      let group = await fieldGroup('Hero');
+      await screen.findByText('pristine');
+      const title = screen.getByRole('textbox', { name: /^Title/ });
+      drop(group);
+      sent(0).progress(0.4);
+      expect(within(group).getByText('Uploading 40%')).toBeVisible();
 
-    act(() => world.switchBranch('main'));
-    expect(screen.getByRole('textbox', { name: /^Title/ })).toBe(title);
-    expect(within(group).queryByText(/^Uploading/)).toBeNull();
-    expect(
-      within(group).getByRole('button', { name: 'Choose from Media' })
-    ).toBeVisible();
-    expect(screen.queryByRole('alert')).toBeNull();
-    expect(entries().map((entry) => [entry.status, entry.field])).toEqual([
-      ['uploading', null],
-    ]);
+      act(() => {
+        if (carried) {
+          useFormStore
+            .getState()
+            .setBranch(undefined, [toFormId(DOCUMENT_PATH)]);
+        }
+        world.switchBranch('main');
+      });
+      expect(screen.getByRole('textbox', { name: /^Title/ }) === title).toBe(
+        carried
+      );
+      group = await fieldGroup('Hero');
+      expect(within(group).queryByText(/^Uploading/)).toBeNull();
+      expect(
+        within(group).getByRole('button', { name: 'Choose from Media' })
+      ).toBeVisible();
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(entries().map((entry) => [entry.status, entry.field])).toEqual([
+        ['uploading', null],
+      ]);
 
-    sent(0).progress(0.8);
-    expect(within(group).queryByText(/^Uploading/)).toBeNull();
-    await sent(0).land('new.png');
-    expect(world.files).toContain('new.png');
-    expect(
-      entries().map((entry) => [entry.status, entry.branch, entry.path])
-    ).toEqual([['done', 'feature/news', 'new.png']]);
-    expect(valueOf('hero') ?? null).toBeNull();
-    expect(
-      within(group).queryByRole('button', { name: 'Replace new.png' })
-    ).toBeNull();
-    expect(status()).toBe('pristine');
-    expect(screen.getByRole('textbox', { name: /^Title/ })).toBe(title);
-    expect(
-      within(group).getByRole('button', { name: 'Choose from Media' })
-    ).toBeVisible();
-    expect(screen.queryByRole('alert')).toBeNull();
-  });
+      sent(0).progress(0.8);
+      expect(within(group).queryByText(/^Uploading/)).toBeNull();
+      await sent(0).land('new.png');
+      expect(world.files).toContain('new.png');
+      expect(
+        entries().map((entry) => [entry.status, entry.branch, entry.path])
+      ).toEqual([['done', 'feature/news', 'new.png']]);
+      expect(valueOf('hero') ?? null).toBeNull();
+      expect(
+        within(group).queryByRole('button', { name: 'Replace new.png' })
+      ).toBeNull();
+      expect(status()).toBe('pristine');
+      expect(
+        within(group).getByRole('button', { name: 'Choose from Media' })
+      ).toBeVisible();
+      expect(screen.queryByRole('alert')).toBeNull();
+    }
+  );
 });

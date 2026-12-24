@@ -193,6 +193,8 @@ function useSaveAllRun(): () => Promise<string> {
             : false;
           if (settled === 'dropped') continue;
           if (settled) {
+            // With no edits left to set aside, the save state is gone too.
+            if (!context().saves[formId]) continue;
             record(formId, {
               status: 'not-saved',
               words: saveFailureWords(cause).title,

@@ -1,4 +1,5 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { toUserId } from '../core/auth/contract';
 import { toFieldAddress } from '../core/field/address';
 import {
   draftKey,
@@ -349,5 +350,74 @@ describe('useFormSaveState', () => {
     act(() => store.getState().setSavePhase(postA, { phase: 'saving' }));
     const { result } = renderHook(() => useFormSaveState(postA));
     expect(result.current).toMatchObject({ saving: true, busy: true });
+  });
+});
+
+describe('setBranch with nested values', () => {
+  it('carries an object and a list value unchanged', () => {
+    const stop = syncDrafts();
+    const nested = { seo: { tags: ['a', 'typed'] } };
+    store.getState().setBranch('main');
+    store.getState().registerForm(postB, { [body]: { seo: { tags: ['a'] } } });
+    store.getState().setFieldValue(postB, body, nested);
+    store.getState().setBranch('other', [postB], [postB]);
+    stop();
+
+    expect(store.getState().forms[postB]?.values[body]).toEqual(nested);
+    expect(formStatus(store.getState().forms[postB])).toBe('dirty');
+    expect(readDraft(postB, undefined, 'other')?.values.body).toEqual(nested);
+  });
+});
+
+describe('forms moved here from another branch', () => {
+  const carry = () => {
+    const stop = editOnMain();
+    onTestFinished(stop);
+    store.getState().setBranch(undefined, [postA, postB], [postB]);
+  };
+
+  it('marks them to have their base checked, through a rename and until a save', () => {
+    carry();
+    expect(store.getState().carriedBase).toEqual({ [postB]: true });
+    const renamed = toFormId('posts/c.mdx');
+    store.getState().moveForm(postB, renamed);
+    expect(store.getState().carriedBase).toEqual({ [renamed]: true });
+    store.getState().markSaved(renamed);
+    expect(store.getState().carriedBase).toEqual({});
+  });
+
+  it('forgets the marks with the user', () => {
+    carry();
+    store.getState().setUserId(toUserId('someone'));
+    expect(store.getState().carriedBase).toEqual({});
+  });
+
+  it.each(['main', 'docs/x'])(
+    'drops a moved form’s "branch no longer exists" failure on %s',
+    (branch) => {
+      const stop = editOnMain();
+      stop();
+      const gone = {
+        phase: 'failed',
+        message: 'gone',
+        reason: 'branch-gone',
+      } as const;
+      store.getState().setSavePhase(postA, gone);
+      store.getState().setSavePhase(postB, gone);
+      store.getState().setBranch(branch, [postA, postB], [postB]);
+
+      expect(store.getState().saves[postB]).toBeUndefined();
+      expect(store.getState().carriedBase[postB]).toBe(true);
+      // The saved form is not moved, so its save state is its own.
+      expect(store.getState().saves[postA]).toMatchObject(gone);
+    }
+  );
+
+  it('keeps a save-pending flag only for a save to a new branch', () => {
+    carry();
+    expect(store.getState().savePending).toEqual({ [postA]: true });
+    store.getState().setSavePhase(postA, { phase: 'failed', message: 'no' });
+    store.getState().setBranch('other', [postA]);
+    expect(store.getState().savePending).toEqual({});
   });
 });

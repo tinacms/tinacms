@@ -231,7 +231,7 @@ const confirmBranch = async (page: Page, name?: string) => {
   await expect(dialog).toHaveCount(0);
 };
 
-test('locks Save on another document and Save all while it runs, leaves that document’s Discard on, and keeps its edits on the source branch', async ({
+test('locks Save on another document and Save all while it runs, leaves that document’s Discard on, and moves its edits to the new branch', async ({
   page,
 }) => {
   await page.goto(TWO('slow', 'post-02'));
@@ -263,9 +263,13 @@ test('locks Save on another document and Save all while it runs, leaves that doc
   const card = page.getByRole('region', { name: 'Save progress' });
   await expect(card).toContainText('Saved to a new branch', { timeout: 12000 });
   await page.getByRole('button', { name: /^Branch:/ }).click();
+  const branches = page.getByRole('dialog', { name: 'Branches' });
+  await expect(branches.getByRole('button', { name: /^docs\// })).toContainText(
+    '1 unsaved'
+  );
   await expect(
-    page.getByRole('button', { name: /^feature\/news/ })
-  ).toContainText('1 unsaved');
+    branches.getByRole('button', { name: /^feature\/news/ })
+  ).not.toContainText('unsaved');
 });
 
 test('fits a 60+ character branch name at 390px, with the Status bar cut short', async ({

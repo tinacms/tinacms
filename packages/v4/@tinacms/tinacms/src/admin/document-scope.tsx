@@ -1,9 +1,11 @@
+import { toast } from '@tinacms/ui/components/toast';
 import {
   createContext,
   type ReactNode,
   use,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -18,15 +20,19 @@ import { useDocument, useSaveDocument } from '../editor/content-queries';
 import { TinaRuntimeContext } from '../editor/context';
 import { useContentSlice } from '../editor/hooks';
 import { FormProvider } from '../editor/provider';
+import { saveFailedToastId } from '../editor/save-pipeline';
 import { readDraft } from '../form/drafts';
 import {
+  formInstance,
   formStatus,
+  hasCarriedEdits,
   offeredCopies,
   readFormStore,
   toFormId,
   toFormValues,
   useFormStore,
   useHasNewDocument,
+  useIsNewForm,
 } from '../form/form-store';
 import {
   awaitsFirstView,
@@ -68,19 +74,39 @@ export interface DocumentScopeProps {
 // A pinned entry holds the form on one document while the document query
 // refetches. A refetch that brings newer content must reach the form, or a save
 // writes the stale values back over the file. A dirty form keeps its pin: the
-// edits of the user come first.
+// edits of the user come first, and so does a moved form while its save runs.
+// A branch change that does not carry the form ends the pin, and so does a moved
+// form with nothing left to hold while the read runs, so no form shows the
+// document of the old branch.
 const usePinnedDocument = (
   path: string | undefined,
-  cached: DocumentEntry | undefined
+  cached: DocumentEntry | undefined,
+  instance: number
 ): DocumentEntry | undefined => {
-  const dirty = useFormStore((state) =>
-    path ? formStatus(state.forms[toFormId(path)]) === 'dirty' : false
+  const holds = useFormStore((state) => {
+    if (!path) return false;
+    const formId = toFormId(path);
+    return (
+      formStatus(state.forms[formId]) === 'dirty' ||
+      hasCarriedEdits(state, formId)
+    );
+  });
+  const moved = useFormStore(
+    (state) => path !== undefined && state.carriedBase[toFormId(path)] === true
   );
-  const pinned = useRef<{ path: string; entry: DocumentEntry } | null>(null);
+  const pinned = useRef<{
+    path: string;
+    instance: number;
+    entry: DocumentEntry;
+  } | null>(null);
   const newerContent =
-    !dirty && cached !== undefined && pinned.current?.entry !== cached;
-  if (pinned.current?.path !== path || newerContent) {
-    pinned.current = path && cached ? { path, entry: cached } : null;
+    !holds && cached !== undefined && pinned.current?.entry !== cached;
+  const stale =
+    pinned.current?.path !== path ||
+    pinned.current?.instance !== instance ||
+    (moved && !holds && cached === undefined);
+  if (stale || newerContent) {
+    pinned.current = path && cached ? { path, instance, entry: cached } : null;
   }
   return pinned.current?.entry;
 };
@@ -97,27 +123,75 @@ export function DocumentScope({
     isLoading,
     error: loadError,
   } = useDocument(collection?.name, path);
-  const entry = usePinnedDocument(path, loaded ?? undefined);
-  const holdsNewDocument = useHasNewDocument(
-    collection && path ? toFormId(path) : undefined
+  const instance = useFormStore((state) =>
+    path ? formInstance(state, toFormId(path)) : 0
   );
-  const isNew = !isLoading && loaded === null && holdsNewDocument;
+  const entry = usePinnedDocument(path, loaded ?? undefined, instance);
+  const formId = collection && path ? toFormId(path) : undefined;
+  // The end of a new branch's read gives no focus back: the editor can be in another
+  // box, or hold a key down. A form with unsaved edits is not rebuilt then. Any other
+  // is rebuilt from a passive effect, so this has to be a layout effect to run first.
+  const showsOldBranch = isLoading && entry !== undefined;
+  useLayoutEffect(() => {
+    if (!(showsOldBranch && formId)) return;
+    return () => {
+      const { active, setActive } = readFormStore();
+      if (active?.formId === formId) setActive(formId, null);
+    };
+  }, [showsOldBranch, formId]);
+  const holdsNewDocument = useHasNewDocument(formId);
+  // A form marked new stays new whatever the read of the current branch says.
+  const isNewForm = useIsNewForm(formId);
+  const isNew =
+    isNewForm || (!isLoading && loaded === null && holdsNewDocument);
+  // Whether the form holds edits, or a save, moved from another branch.
+  const carried = useFormStore(
+    (state) => formId !== undefined && hasCarriedEdits(state, formId)
+  );
+  // Its fields are the form's, so a file of another template must not replace them.
+  const holdsOwnTemplate = isNewForm || carried;
+  const isCarriedWithoutFile =
+    carried && !isLoading && loadError === null && loaded === null;
+  const formTemplate = useFormStore((state) =>
+    formId ? state.forms[formId]?.values[TEMPLATE_KEY] : undefined
+  );
   const content = useContentSlice();
+
+  // An undo by hand ends a moved form's failed save, as Discard does. The failure
+  // message is about edits that are gone, so its toast, its Status bar words and
+  // its Save All row go. This waits for the Save button to finish, which
+  // raises its toast after a conflict it could not set aside.
+  const failureReverted = useFormStore((state) => {
+    if (!formId || !state.carriedBase[formId]) return false;
+    const save = state.saves[formId];
+    return (
+      save?.phase === 'failed' &&
+      (save.reason === undefined || save.reason === 'conflict') &&
+      state.savePending[formId] !== true &&
+      formStatus(state.forms[formId]) !== 'dirty'
+    );
+  });
+  useEffect(() => {
+    if (!(failureReverted && formId)) return;
+    toast.dismiss(saveFailedToastId(formId));
+    readFormStore().clearSavePhase(formId);
+    readFormStore().clearFailedResult(formId);
+  }, [failureReverted, formId]);
 
   const draftTemplate = useMemo(() => {
     if (!(path && isNew)) return undefined;
     const { userId, branch } = readFormStore();
     return readDraft(toFormId(path), userId, branch)?.values[TEMPLATE_KEY];
   }, [path, isNew]);
-  const shape = collection
-    ? documentShapeOf(
-        collection,
-        entry ? entry.document[TEMPLATE_KEY] : draftTemplate
-      )
-    : undefined;
+  const template =
+    entry && !holdsOwnTemplate
+      ? entry.document[TEMPLATE_KEY]
+      : (formTemplate ?? draftTemplate);
+  const shape = collection ? documentShapeOf(collection, template) : undefined;
   const hasTemplates = collection?.templates !== undefined;
   const notice: DocumentNotice | null = (() => {
-    if (!(collection && path && hasTemplates && (entry || isNew))) return null;
+    const opens = entry || isNew || isCarriedWithoutFile;
+    if (!(collection && path && hasTemplates && opens)) return null;
     const discard = () => {
       readFormStore().discardStoredDraft(toFormId(path));
       onDiscardNew?.();
@@ -130,7 +204,7 @@ export function DocumentScope({
       };
     }
     if (shape) return null;
-    if (entry) {
+    if (entry && !holdsOwnTemplate) {
       const named = entry.document[TEMPLATE_KEY];
       return {
         kind: 'unknown-template',
@@ -141,7 +215,7 @@ export function DocumentScope({
     return {
       kind: 'vanished-template',
       collection,
-      template: typeof draftTemplate === 'string' ? draftTemplate : '',
+      template: typeof template === 'string' ? template : '',
       discard,
     };
   })();
@@ -192,10 +266,13 @@ export function DocumentScope({
     [collectionName, path, isNew, saveDocument]
   );
 
-  const opensNewDocument = holdsNewDocument && seededPath === path;
+  const opensWithoutEntry =
+    isNewForm ||
+    isCarriedWithoutFile ||
+    (holdsNewDocument && seededPath === path);
   const hasNotice = notice !== null;
   const formShows =
-    Boolean(shape) && !hasNotice && (entry !== undefined || opensNewDocument);
+    Boolean(shape) && !hasNotice && (entry !== undefined || opensWithoutEntry);
   const [announcement, setAnnouncement] = useState('');
   const shownPath = useRef(path);
   useEffect(() => {
@@ -263,7 +340,7 @@ export function DocumentScope({
     );
   }
 
-  if (!shape || (!entry && !opensNewDocument)) return children;
+  if (!shape || (!entry && !opensWithoutEntry)) return children;
 
   return (
     <FormProvider

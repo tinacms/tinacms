@@ -234,6 +234,57 @@ describe('useSaveDocument', () => {
     expect(provider.list).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['a first read', 'a background read'])(
+    'keeps the saved document when %s that began before the save ends after it',
+    async (read) => {
+      const path = 'content/posts/hello.mdx';
+      const key = contentKeys.document('post', path);
+      let endOld: (entry: DocumentEntry) => void = () => {};
+      const get = vi.fn<ContentProvider['get']>().mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            endOld = resolve;
+          })
+      );
+      const { wrapper, queryClient } = renderWithContent(stubProvider({ get }));
+      if (read === 'a background read') {
+        queryClient.setQueryData(key, ENTRIES[0]);
+      }
+      const { result } = renderHook(
+        () => ({
+          open: useDocument('post', path),
+          saving: useSaveDocument(),
+        }),
+        { wrapper }
+      );
+      if (read === 'a background read') {
+        act(() => void queryClient.invalidateQueries({ queryKey: key }));
+      }
+      await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+
+      await act(async () => {
+        await result.current.saving.save({
+          collection: 'post',
+          path,
+          value: { title: 'Saved' },
+        });
+      });
+      await act(async () => {
+        endOld(ENTRIES[0] as DocumentEntry);
+        // react-query tells its readers in a timeout.
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+
+      expect(result.current.open).toEqual({
+        entry: { path, document: { title: 'Saved' } },
+        isLoading: false,
+        error: null,
+      });
+      expect(queryClient.getQueryState(key)?.fetchStatus).toBe('idle');
+      expect(get).toHaveBeenCalledTimes(1);
+    }
+  );
+
   it('keeps the summary fields the save returned in the cached list and the document', async () => {
     const summary: DocumentSummary = {
       path: 'content/posts/hello.mdx',

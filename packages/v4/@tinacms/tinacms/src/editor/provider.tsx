@@ -14,6 +14,7 @@ import { get, FormProvider as RhfFormProvider, useForm } from 'react-hook-form';
 import type { ResolvedConfig } from '../config';
 import { authSliceOf } from '../core/auth/slice';
 import { currentBranchOf } from '../core/branch/contract';
+import type { FieldAddress } from '../core/field/address';
 import { toFieldAddress } from '../core/field/address';
 import { createFieldRegistry } from '../core/field/registry';
 import { fieldEqualityFor } from '../core/form/compare';
@@ -42,6 +43,8 @@ import type { DraftUserScope, StoredDraft } from '../form/drafts';
 import {
   type FieldErrors,
   type FormId,
+  formStatus,
+  isBehindDocument,
   isEdited,
   offeredCopies,
   readFormStore,
@@ -50,6 +53,7 @@ import {
   toDocument,
   toFormId,
   toFormValues,
+  useFormInstance,
   useFormStore,
   valuesEqual,
 } from '../form/form-store';
@@ -77,6 +81,7 @@ import {
   levelsAfterRewrite,
   useFormViewStore,
 } from './form-view-state';
+import { FORM_ROOT_SELECTOR, formIdOf } from './outline-markup';
 import { buildFormResolver } from './resolver';
 import {
   checkForm,
@@ -559,7 +564,44 @@ function useSeededFormSync(
     discardFormEdits(formId, resetForm, advanceSeedKey, dropFieldTargets);
   }, [formId, resetForm, advanceSeedKey, dropFieldTargets, view]);
 
-  return { seedKey, advanceSeedKey, discardEdits, dropFieldTargets, view };
+  // Whether a reseed was asked for that has not rendered yet.
+  const isReseedPending = () => seedKey !== `${formId}#${reseeds.current}`;
+
+  return {
+    seedKey,
+    isReseedPending,
+    advanceSeedKey,
+    discardEdits,
+    dropFieldTargets,
+    view,
+  };
+}
+
+/**
+ * A moved form with no edits can have its text swapped for this branch's, by
+ * several writers. It drops focus then, or a held Backspace would delete from it.
+ */
+function useDropFocusOnSwap(formId: FormId) {
+  useEffect(
+    () =>
+      useFormStore.subscribe((state, previous) => {
+        if (!previous.carriedBase[formId]) return;
+        const before = previous.forms[formId];
+        const after = state.forms[formId];
+        if (!before || !after) return;
+        if (formStatus(before) === 'dirty' || formStatus(after) === 'dirty') {
+          return;
+        }
+        if (valuesEqual(before.values, after.values, after.equal)) return;
+        const focused = document.activeElement;
+        if (focused instanceof HTMLElement) {
+          const root = focused.closest(FORM_ROOT_SELECTOR);
+          if (root && formIdOf(root) === formId) focused.blur();
+        }
+        state.setActive(formId, null);
+      }),
+    [formId]
+  );
 }
 
 function useFormMethodSubscriptions(
@@ -615,7 +657,23 @@ export interface FormProviderProps {
   children: ReactNode;
 }
 
-export function FormProvider({
+/**
+ * The form of one document. A branch change that does not carry the form builds
+ * it again from `document` (tinacms#8207).
+ */
+export function FormProvider(props: FormProviderProps) {
+  const formId = toFormId(props.path);
+  const instance = useFormInstance(formId);
+  const [mount, setMount] = useState({ formId, instance, key: 0 });
+  if (mount.formId !== formId || mount.instance !== instance) {
+    // A new path alone keeps the form. Its sync effect seeds it again.
+    const rebuild = mount.formId === formId;
+    setMount({ formId, instance, key: mount.key + (rebuild ? 1 : 0) });
+  }
+  return <BranchForm key={mount.key} {...props} />;
+}
+
+function BranchForm({
   collection,
   path,
   document,
@@ -652,7 +710,14 @@ export function FormProvider({
     () => readOpeningScope(formId, toFormValues(ingested)) !== undefined,
     [formId, userId, ingested, equal]
   );
-  const seedValues = resolveSeedValues(keepsIncoming, kept.seed, ingested);
+  // Once the form takes the document's values, the kept seed is out of date for good.
+  const endedSeed = useRef<typeof kept | null>(null);
+  if (!keepsIncoming) endedSeed.current = kept;
+  const seedValues = resolveSeedValues(
+    keepsIncoming && endedSeed.current !== kept,
+    kept.seed,
+    ingested
+  );
   const resolver = buildFormResolver(collection, registry, validators, formId);
   const methods = useForm<TinaDocument>({
     defaultValues: seedValues,
@@ -675,19 +740,44 @@ export function FormProvider({
   const rememberSaved = useCallback((values: TinaDocument) => {
     savedOver.current ??= values;
   }, []);
-  const { seedKey, advanceSeedKey, discardEdits, dropFieldTargets, view } =
-    useSeededFormSync(
-      formId,
-      userId,
-      ingested,
-      equal,
-      seedValues,
-      kept.seed,
-      methods.reset,
-      dropUploadTargets,
-      collection.name,
-      rememberSaved
-    );
+  const {
+    seedKey,
+    isReseedPending,
+    advanceSeedKey,
+    discardEdits,
+    dropFieldTargets,
+    view,
+  } = useSeededFormSync(
+    formId,
+    userId,
+    ingested,
+    equal,
+    seedValues,
+    kept.seed,
+    methods.reset,
+    dropUploadTargets,
+    collection.name,
+    rememberSaved
+  );
+
+  // A moved form that is opened here still compares with the other branch, so a
+  // Discard or an undo by hand would show that branch's document.
+  const behindDocument = useFormStore((state) =>
+    isBehindDocument(state, formId, toFormValues(ingested))
+  );
+  const takeDocument = useEffectEvent(() => {
+    const incoming = toFormValues(ingested);
+    // The seed sync above may have taken it already.
+    if (!isBehindDocument(readFormStore(), formId, incoming)) return;
+    readFormStore().registerForm(formId, incoming, equal);
+    methods.reset(ingested);
+    advanceSeedKey(formId);
+    dropFieldTargets();
+  });
+  useEffect(() => {
+    if (behindDocument) takeDocument();
+  }, [behindDocument]);
+  useDropFocusOnSwap(formId);
 
   const waiting = useFormStore((state) => offeredCopies(state, formId));
   const staleDraftActions = useMemo(
@@ -734,10 +824,29 @@ export function FormProvider({
       ),
     [uploads, uploadForm, methods]
   );
-  const [fieldReseeds, setFieldReseeds] = useState(0);
+  const [{ fieldReseeds, levelReseeds }, setReseeds] = useState({
+    fieldReseeds: 0,
+    levelReseeds: 0,
+  });
   const reseedFields = useCallback(
-    () => setFieldReseeds((count) => count + 1),
-    []
+    (rewritten: readonly FieldAddress[]) => {
+      // Over newer edits, an open level whose values the save left alone is
+      // not rebuilt if no active field would take the caret back.
+      const { forms, active } = readFormStore();
+      const open = forms[formId];
+      const level = view.getState().openLevels.at(-1)?.address;
+      const keepsLevel =
+        level !== undefined &&
+        open !== undefined &&
+        formStatus(open) === 'dirty' &&
+        active?.formId !== formId &&
+        !rewritten.includes(toFieldAddress(level.split('.')[0]));
+      setReseeds((count) => ({
+        fieldReseeds: count.fieldReseeds + 1,
+        levelReseeds: count.levelReseeds + (keepsLevel ? 0 : 1),
+      }));
+    },
+    [formId, view]
   );
   const fieldSeedKey = `${seedKey}~${fieldReseeds}`;
   useEffect(
@@ -795,7 +904,9 @@ export function FormProvider({
   }, [formId, view, methods, collection, registry]);
   const keepLevelsThroughSave = useEffectEvent(() => {
     const before = savedOver.current;
-    savedOver.current = null;
+    // A pending reseed runs this again, and must not close the levels then.
+    savedOver.current =
+      before && isReseedPending() ? structuredClone(methods.getValues()) : null;
     const { openLevels, showLevels } = view.getState();
     const top = openLevels.at(-1)?.address;
     const { levels, followed } = before
@@ -846,7 +957,7 @@ export function FormProvider({
       onSave: onSave ?? null,
       seedKey,
       fieldSeedKey,
-      fieldReseeds,
+      levelReseeds,
       reseedFields,
       saveFailure,
       setSaveFailure,
@@ -862,7 +973,7 @@ export function FormProvider({
       onSave,
       seedKey,
       fieldSeedKey,
-      fieldReseeds,
+      levelReseeds,
       reseedFields,
       saveFailure,
       setSaveFailure,

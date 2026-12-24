@@ -70,7 +70,9 @@ import {
 import {
   type FormId,
   useFormErrors,
+  formInstance,
   formStatus,
+  useFormInstance,
   useFormSaveState,
   useFormStore,
   useFormValues,
@@ -576,6 +578,18 @@ function SaveButton() {
     seenBranch.current = branchName;
     closeFailureToast();
   }, [branchName]);
+
+  // A branch change that drops the form also remounts this component, so the
+  // effect above never sees it.
+  const instance = useFormInstance(formId);
+  useEffect(
+    () => () => {
+      if (formInstance(useFormStore.getState(), formId) !== instance) {
+        closeFailureToast();
+      }
+    },
+    [formId, instance]
+  );
 
   useEffect(() => {
     const due = () => {
@@ -1100,6 +1114,8 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
 // Edits that cannot be written to storage are not kept. The warning stays until
 // dismissed and shows once per document in a session.
 const warnedStorage = new Set<string>();
+/** For tests, which share this module across one file. */
+export const forgetStorageWarnings = () => warnedStorage.clear();
 function StorageWarning({ scope }: { scope: FormScope }) {
   const failures = useFormStore((state) => state.failures[scope.formId]);
   const swapFailures = useFormStore(
@@ -1240,9 +1256,10 @@ function FormFields({ scope }: { scope: FormScope }) {
       >
         {/* A level reusing the last level's controllers would register its
             address with that level's value (react-hook-form). A save that
-            rewrote the values remounts it, as the same address can hold other values. */}
+            rewrote the values remounts it, as the same address can hold other values
+            (`reseedFields` says when it need not). */}
         <FieldNode
-          key={`${current.address}~${scope.fieldReseeds}`}
+          key={`${current.address}~${scope.levelReseeds}`}
           address={current.address}
           node={current.node}
         />

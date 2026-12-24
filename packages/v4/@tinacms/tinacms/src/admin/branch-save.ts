@@ -2,9 +2,10 @@ import { toast } from '@tinacms/ui/components/toast';
 import { takenBy } from '@tinacms/ui/lib/branch-name';
 import { create } from 'zustand';
 import { branchSliceOf } from '../core/branch/contract';
-import { isProviderRefusalError } from '../core/content/contract';
+import { ContentError, isProviderRefusalError } from '../core/content/contract';
 import type { TinaDocument } from '../core/schema/types';
 import { resolveFormHooks } from '../core/form/hooks';
+import { CarriedTemplateError, checkCarriedBase } from '../editor/carried-base';
 import type { SavedDocument, TinaRuntime } from '../editor/context';
 import { readFormBindings } from '../editor/form-bindings';
 import {
@@ -27,6 +28,7 @@ import {
   type ScopeTicket,
   formStatus,
   isStaleTicket,
+  readDirtyFormIds,
   readSaveOrSaveAllRunning,
   takeScopeTicket,
   useFormStore,
@@ -254,7 +256,8 @@ const settleConflict = async (
   }
   if (taken === false) return false;
   // The open form shows Resume. With no form open, the card has to say it.
-  if (taken === 'dropped' || readFormBindings(formId)) {
+  const failureEnded = !useFormStore.getState().saves[formId];
+  if (taken === 'dropped' || failureEnded || readFormBindings(formId)) {
     if (live(record.run)) closeCard();
     return true;
   }
@@ -371,6 +374,23 @@ async function sendToNewBranch(
       ticket,
       toNewBranch: true,
       write: async (value) => {
+        // Before the marker and the provider call, so no branch is made.
+        if (useFormStore.getState().carriedBase[record.formId]) {
+          try {
+            await checkCarriedBase(
+              runtime,
+              target.collection,
+              record.path,
+              value
+            );
+          } catch (cause) {
+            // On the deleted route the read is of the deleted branch itself. If
+            // the form was carried there, nothing is left to compare with.
+            if (record.route !== 'deleted') throw cause;
+            if (!(cause instanceof ContentError)) throw cause;
+            if (cause.code !== 'branch-not-found') throw cause;
+          }
+        }
         writeSaveMarker({
           name: record.name,
           collection: record.collection,
@@ -403,7 +423,11 @@ async function sendToNewBranch(
             branch: { ...state.branch, list: [...slice.list, record.name] },
           }));
         }
-        useFormStore.getState().setBranch(record.name, [record.formId]);
+        // Every other unsaved edit moves too, including any typed during the save.
+        const others = readDirtyFormIds().filter((id) => id !== record.formId);
+        useFormStore
+          .getState()
+          .setBranch(record.name, [record.formId, ...others], others);
         slice?.switchTo(record.name);
       },
     });
@@ -442,11 +466,15 @@ async function sendToNewBranch(
       return;
     }
     console.error('[tinacms] Save failed:', cause);
+    const words = saveFailureWords(cause);
+    // The card is the only place these words show, so it says how to keep the text.
+    let text = words.title;
+    if (cause instanceof CarriedTemplateError) text = `${text} ${words.text}`;
     end({
       state: 'failed',
       failure: {
         step: reached.step,
-        text: saveFailureWords(cause).title,
+        text,
         retry: retryFor(reached.step),
       },
     });
