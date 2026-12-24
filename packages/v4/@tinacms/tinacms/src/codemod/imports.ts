@@ -1,5 +1,11 @@
 import ts from 'typescript';
-import { commentsIn, type Edit, eolOf, lineStartOf } from './edits';
+import {
+  commentsIn,
+  type Edit,
+  eolOf,
+  keptComments,
+  lineStartOf,
+} from './edits';
 import { REASONS } from './report';
 import {
   addEdits,
@@ -295,12 +301,18 @@ const migrateFile = (pass: Pass, source: ts.SourceFile) => {
       ? declarationText(pending, declaration, source)
       : '';
     pending = [];
+    const commentsWithin = (start: number, end: number) =>
+      keptComments(source, commentsIn(source, start, end), '');
     if (removed.size === elements.length && clause?.name) {
       // The default import stays: only the braces go.
+      const comments = commentsWithin(
+        clause.name.end,
+        clause.namedBindings!.end
+      );
       addEdits(pass, source, {
         start: clause.name.end,
         end: clause.namedBindings!.end,
-        text: '',
+        text: comments && ` ${comments}`,
       });
       if (added) {
         addEdits(pass, source, {
@@ -314,12 +326,16 @@ const migrateFile = (pass: Pass, source: ts.SourceFile) => {
     if (removed.size === elements.length) {
       const start = declaration.getStart(source);
       const rest = /^[ \t]*\r?\n/.exec(source.text.slice(declaration.end));
+      const comments = commentsWithin(start, declaration.end);
       const wholeLine =
-        !added && rest && lineStartOf(source.text, start) === start;
+        !comments &&
+        !added &&
+        rest &&
+        lineStartOf(source.text, start) === start;
       addEdits(pass, source, {
         start,
         end: declaration.end + (wholeLine ? rest[0].length : 0),
-        text: added,
+        text: comments + added,
       });
       continue;
     }

@@ -4,6 +4,7 @@ import {
   eolOf,
   indentAt,
   insertProperty,
+  keptComments,
   removeProperty,
 } from './edits';
 import { REASONS, type Item } from './report';
@@ -240,6 +241,12 @@ const moveActions = (
       index && line.startsWith(inner) ? outer + line.slice(inner.length) : line
     )
     .join('\n');
+  // Comments around the actions, inside what the move takes away.
+  const whole = ui.properties.length === 1 ? uiProperty : setting;
+  const around = [
+    ...commentsIn(source, whole.getStart(source), start),
+    ...commentsIn(source, actions.end, whole.end),
+  ];
   const moved = `allowedActions: ${renamed}`;
   const separator = text
     .slice(uiProperty.parent.getStart(source), uiProperty.parent.end)
@@ -247,16 +254,12 @@ const moveActions = (
     ? `,${eolOf(source)}${outer}`
     : ', ';
 
+  const replacement = keptComments(source, around, outer) + moved;
   if (ui.properties.length === 1) {
-    const comments = [
-      ...commentsIn(source, uiProperty.getStart(source), start),
-      ...commentsIn(source, actions.end, uiProperty.end),
-    ];
     addEdits(pass, source, {
       start: uiProperty.getStart(source),
       end: uiProperty.end,
-      text:
-        comments.map((c) => `${c}${eolOf(source)}${outer}`).join('') + moved,
+      text: replacement,
     });
     return;
   }
@@ -264,7 +267,7 @@ const moveActions = (
   addEdits(
     pass,
     source,
-    { start: at, end: at, text: moved + separator },
+    { start: at, end: at, text: replacement + separator },
     // `moved` took the comments inside the actions with it.
     removeProperty(source, setting, [])
   );

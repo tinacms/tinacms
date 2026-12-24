@@ -53,6 +53,9 @@ export const keptComments = (
     )
     .join('');
 
+// The comma after a node, which comments can stand in front of.
+const COMMA = /^(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*,/;
+
 /** Removes a property and its comma. `inner` comments are those inside it. */
 export const removeProperty = (
   source: ts.SourceFile,
@@ -61,16 +64,17 @@ export const removeProperty = (
 ): Edit => {
   const { text } = source;
   let start = property.getStart(source);
-  const comma = /^[ \t]*,/.exec(text.slice(property.end));
+  const comma = COMMA.exec(text.slice(property.end));
   let end = property.end + (comma?.[0].length ?? 0);
   const lineStart = lineStartOf(text, start);
   const startsLine = text.slice(lineStart, start).trim() === '';
   const rest = /^[ \t]*(\r?\n)/.exec(text.slice(end));
-  if (inner.length) {
+  const comments = [...inner, ...commentsIn(source, property.end, end)];
+  if (comments.length) {
     return {
       start,
       end,
-      text: keptComments(source, inner, indentAt(text, start)),
+      text: keptComments(source, comments, indentAt(text, start)),
     };
   }
   if (startsLine && rest) {
@@ -94,7 +98,7 @@ export const insertProperty = (
     const at = object.getStart(source) + 1;
     return [{ start: at, end: at, text: ` ${added} ` }];
   }
-  const comma = /^\s*,/.exec(text.slice(anchor.end));
+  const comma = COMMA.exec(text.slice(anchor.end));
   let at = anchor.end + (comma?.[0].length ?? 0);
   const multiline = text
     .slice(object.getStart(source), object.end)
@@ -105,8 +109,10 @@ export const insertProperty = (
   const edits: Edit[] = comma
     ? []
     : [{ start: anchor.end, end: anchor.end, text: ',' }];
-  at += /^[ \t]*(\/\/[^\r\n]*|\/\*.*?\*\/[ \t]*)?/.exec(text.slice(at))![0]
-    .length;
+  // A comment on the same line stays with the property before it.
+  at +=
+    /^[ \t]*(\/\/[^\r\n]*|\/\*.*?\*\/[ \t]*)/.exec(text.slice(at))?.[0]
+      .length ?? 0;
   const indent = indentAt(text, anchor.getStart(source));
   edits.push({
     start: at,

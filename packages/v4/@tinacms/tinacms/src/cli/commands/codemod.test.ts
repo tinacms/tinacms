@@ -733,6 +733,34 @@ export default defineConfig({ schema: { collections: [] } });
       },
     ],
     [
+      'a namespace export used whole',
+      {
+        'src/index.ts': "export * as schema from '../tina/post';\n",
+        'src/use.ts':
+          "import { schema } from './index';\nObject.values(schema);\n",
+      },
+    ],
+    [
+      'a namespace import that is exported again',
+      {
+        'src/index.ts':
+          "import * as all from '../tina/post';\nexport { all };\n",
+        'src/use.ts': "import { all } from './index';\nObject.values(all);\n",
+      },
+    ],
+    [
+      'a default export of a namespace',
+      {
+        'src/index.ts':
+          "import * as all from '../tina/post';\nexport default all;\n",
+        'src/use.ts': "import all from './index';\nObject.values(all);\n",
+      },
+    ],
+    [
+      'import = require',
+      { 'src/use.ts': "import all = require('../tina/post');\nall.Post;\n" },
+    ],
+    [
       'an .mts file',
       { 'src/use.mts': "import { Post } from '../tina/post';\nPost.path;\n" },
     ],
@@ -741,5 +769,45 @@ export default defineConfig({ schema: { collections: [] } });
 
     expect(await read('tina/post.ts')).toBe(collection());
     expect(out).toContain('(also used at src/');
+  });
+
+  it.each([
+    [
+      'before the actions',
+      "ui: { allowedActions: /* c */ { delete: false }, router: () => 'x' },",
+    ],
+    [
+      'before the comma after the actions',
+      "ui: { allowedActions: { delete: false } /* c */, router: () => 'x' },",
+    ],
+    ['before the comma after an empty ui', 'ui: {} /* c */,'],
+    ['before the comma after the path', 'path: "q" /* c */, ui: {},'],
+    ['and a comma that leads the line', '/* c */ name2: 1\n  , ui: {}'],
+  ])('keeps a comment %s', async (_, settings) => {
+    await run({
+      'tina/config.ts': collectionsOnly(
+        '',
+        `[{\n  name: 'a',\n  fields: [],\n  ${settings}\n}]`
+      ),
+    });
+
+    const config = await read('tina/config.ts');
+    expect(config.split('/* c */')).toHaveLength(2);
+    expect(config).toContain("format: 'md'");
+  });
+
+  it('keeps the comments of a v3 import that goes', async () => {
+    await run({
+      'tina/config.ts': `import { defineConfig } from 'tinacms';
+import {
+  // why
+  type Collection,
+} from 'tinacms';
+export const a: Collection = { name: 'a', fields: [] };
+export default defineConfig({ schema: { collections: [a] } });
+`,
+    });
+
+    expect(await read('tina/config.ts')).toContain('// why');
   });
 });

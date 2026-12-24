@@ -52,14 +52,12 @@ const usableNames = (pass: Pass, sources: readonly ts.SourceFile[]) => {
   }
   for (const source of sources) {
     for (const statement of source.statements) {
-      if (
-        ts.isExportDeclaration(statement) &&
-        statement.exportClause &&
-        ts.isNamedExports(statement.exportClause)
-      ) {
-        for (const element of statement.exportClause.elements) {
-          names.add(element.name.text);
-        }
+      if (!ts.isExportDeclaration(statement)) continue;
+      const clause = statement.exportClause;
+      if (clause && ts.isNamedExports(clause)) {
+        for (const element of clause.elements) names.add(element.name.text);
+      } else if (clause && ts.isNamespaceExport(clause)) {
+        names.add(clause.name.text);
       }
     }
   }
@@ -80,20 +78,32 @@ const unreachedUses = (pass: Pass): Map<ts.Declaration, ts.Node> => {
     if (ts.isIdentifier(node) && reach.refs.has(node)) return;
     uses.set(reach.declaration, node);
   };
-  // A module taken as a whole uses each const it exports.
-  const markExports = (module: ts.Symbol | undefined, node: ts.Node) => {
-    if (!module) return;
-    for (let symbol of checker.getExportsOfModule(module)) {
-      if (symbol.flags & ts.SymbolFlags.Alias) {
-        symbol = checker.getAliasedSymbol(symbol);
-      }
-      markUse(symbol.valueDeclaration ?? symbol.declarations?.[0], node);
+  const resolved = (symbol: ts.Symbol | undefined) =>
+    symbol && symbol.flags & ts.SymbolFlags.Alias
+      ? checker.getAliasedSymbol(symbol)
+      : symbol;
+  const isModule = (symbol: ts.Symbol | undefined): boolean =>
+    !!symbol?.declarations?.some(ts.isSourceFile);
+  // A module taken as a whole uses each const it exports, at any depth.
+  const markExports = (
+    module: ts.Symbol,
+    node: ts.Node,
+    seen: Set<ts.Symbol> = new Set()
+  ) => {
+    if (seen.has(module)) return;
+    seen.add(module);
+    for (const exported of checker.getExportsOfModule(module)) {
+      const symbol = resolved(exported);
+      if (isModule(symbol)) markExports(symbol!, node, seen);
+      else markUse(symbol?.valueDeclaration ?? symbol?.declarations?.[0], node);
     }
   };
   for (const source of sources) {
     const local = new Set(names);
-    const namespaces = new Set<string>();
     for (const statement of source.statements) {
+      if (ts.isImportEqualsDeclaration(statement)) {
+        local.add(statement.name.text);
+      }
       if (!ts.isImportDeclaration(statement)) continue;
       const clause = statement.importClause;
       if (clause?.name) local.add(clause.name.text);
@@ -101,7 +111,7 @@ const unreachedUses = (pass: Pass): Map<ts.Declaration, ts.Node> => {
       if (bindings && ts.isNamedImports(bindings)) {
         for (const element of bindings.elements) local.add(element.name.text);
       } else if (bindings && ts.isNamespaceImport(bindings)) {
-        namespaces.add(bindings.name.text);
+        local.add(bindings.name.text);
       }
     }
     const visit = (node: ts.Node) => {
@@ -109,19 +119,21 @@ const unreachedUses = (pass: Pass): Map<ts.Declaration, ts.Node> => {
       if (specifier) {
         const target = resolveModule(specifier, source.fileName, optionsFor);
         const loaded = target && program.getSourceFile(target);
-        if (loaded) markExports(checker.getSymbolAtLocation(loaded), node);
-      } else if (ts.isIdentifier(node) && isReference(node)) {
+        const module = loaded && checker.getSymbolAtLocation(loaded);
+        if (module) markExports(module, node);
+      } else if (
+        ts.isIdentifier(node) &&
+        local.has(node.text) &&
+        isReference(node)
+      ) {
+        const symbol = resolved(symbolAt(checker, node));
         const { parent } = node;
+        // `ns.Post` reads one export. Any other use takes the whole module.
         const member =
           ts.isPropertyAccessExpression(parent) && parent.expression === node;
-        if (namespaces.has(node.text) && !member) {
-          let symbol = symbolAt(checker, node);
-          if (symbol && symbol.flags & ts.SymbolFlags.Alias) {
-            symbol = checker.getAliasedSymbol(symbol);
-          }
-          markExports(symbol, node);
-        } else if (local.has(node.text)) {
-          markUse(declarationOf(checker, node), node);
+        if (!isModule(symbol)) markUse(declarationOf(checker, node), node);
+        else if (!member && !ts.isImportEqualsDeclaration(parent)) {
+          markExports(symbol!, node);
         }
       }
       ts.forEachChild(node, visit);
