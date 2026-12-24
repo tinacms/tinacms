@@ -9,4 +9,8 @@ Uploading a file whose name is taken is now refused instead of replacing the exi
 
 When several files are uploaded together, the local, Azure and DigitalOcean media stores now try every file and then report each one that failed. The alert for such a batch starts "Not every file was uploaded.", and the media manager lists the folder again. Release these packages together.
 
+The other media stores, custom ones included, are unchanged and still stop at the first failed file, but a failed upload of several files now shows the same new alert and lists the folder again. This also reaches custom alerts, `media:upload:failure` listeners and code that calls `cms.media.persist` with several files.
+
+On the local dev server, a file or top media folder whose name starts with "upload" no longer blocks deleting.
+
 The DigitalOcean handler now also uses a separate temp folder per upload, and answers a failed write with a fixed message.

@@ -436,8 +436,6 @@ describe('MediaPicker after a failed upload of several files', () => {
     directory: '',
   };
 
-  // Pages in twos, lists folders on page one only when asked, and saves every
-  // file except `b.png` before throwing.
   const pagingStore = () => {
     const names = ['old1.png', 'old2.png', 'old3.png'];
     let listFails = false;
@@ -464,6 +462,7 @@ describe('MediaPicker after a failed upload of several files', () => {
     return {
       store: { list, persist, searchable: true, extensionFilterable: true },
       list,
+      remove: (name: string) => names.splice(names.indexOf(name), 1),
       breakListing: () => {
         listFails = true;
       },
@@ -499,9 +498,11 @@ describe('MediaPicker after a failed upload of several files', () => {
     await narrow();
     await waitFor(() => expect(list.mock.calls.at(-1)[0].search).toBe('old'));
 
+    const calls = list.mock.calls.length;
     await drop(['a.png', 'b.png', 'c.png']);
 
     expect(await screen.findByTitle('a.png')).toBeTruthy();
+    expect(list.mock.calls.length).toBe(calls + 1);
     expect(screen.getAllByTitle('trips')).toHaveLength(1);
     expect(screen.queryByTitle('old3.png')).toBeNull();
     expect(screen.getByText('Any type')).toBeTruthy();
@@ -536,6 +537,52 @@ describe('MediaPicker after a failed upload of several files', () => {
       (screen.getByPlaceholderText(/search/i) as HTMLInputElement).value
     ).toBe('old1');
     expect(screen.getByText('Upload')).toBeTruthy();
+  });
+
+  it('shows the new files when listing works only once', async () => {
+    const { store, list, breakListing } = pagingStore();
+    const { cms } = buildCms(store);
+    renderPicker(cms);
+
+    await screen.findByTitle('old1.png');
+    const fetchPage = list.getMockImplementation();
+    list.mockImplementationOnce(async (opts) => {
+      const page = await fetchPage(opts);
+      breakListing();
+      return page;
+    });
+    await drop(['a.png', 'b.png']);
+
+    expect(await screen.findByTitle('a.png')).toBeTruthy();
+    expect(screen.getByText('Upload')).toBeTruthy();
+  });
+
+  it('closes the preview of a file the new listing no longer has', async () => {
+    const { store, remove } = pagingStore();
+    const { cms } = buildCms(store);
+    renderPicker(cms, { onSelect: vi.fn() });
+
+    await userEvent.setup().click(await screen.findByTitle('old1.png'));
+    expect(screen.getByRole('button', { name: /insert/i })).toBeTruthy();
+    remove('old1.png');
+    await drop(['a.png', 'b.png']);
+
+    expect(await screen.findByTitle('a.png')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /insert/i })).toBeNull();
+  });
+
+  it("keeps the field's own file types in that listing", async () => {
+    const { store, list } = pagingStore();
+    const { cms } = buildCms(store);
+    renderPicker(cms, { accept: 'image' });
+
+    await screen.findByTitle('old1.png');
+    const calls = list.mock.calls.length;
+    await drop(['a.png', 'b.png']);
+
+    expect(await screen.findByTitle('a.png')).toBeTruthy();
+    expect(list.mock.calls.length).toBe(calls + 1);
+    expect(list.mock.calls.at(-1)[0].ext).toContain('png');
   });
 
   it('does not list again when the one file fails', async () => {

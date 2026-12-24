@@ -10,7 +10,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-// The real storage SDK talks to a stand-in that answers the write as Azure does.
 const upload = async (status: number, errorCode?: string) => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   const conditions: (string | undefined)[] = [];

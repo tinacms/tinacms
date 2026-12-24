@@ -63,8 +63,10 @@ export class DOSMediaStore implements MediaStore {
     if (failures.length) {
       if (media.length === 1) throw failures[0].error;
       const lines = failures.map(({ name, error }) => {
-        const reason = error instanceof Error ? error.message : '';
-        return reason ? `${name}: ${reason}` : name;
+        if (error instanceof Error && error.message) {
+          return `${name}: ${error.message}`;
+        }
+        return name;
       });
       throw new Error(lines.join('\n'));
     }

@@ -269,17 +269,22 @@ export function MediaPicker({
     ],
   });
 
-  async function loadMedia(loadFolders = true) {
+  // A first page already in hand, for the next refresh to show.
+  const fetchedPageRef = useRef<MediaList>();
+
+  async function loadMedia(loadFolders = true, fetchedPage?: MediaList) {
     const requestId = ++listRequestRef.current;
     setListState('loading');
     try {
-      const _list = await cms.media.list({
-        ...listOptions(),
-        offset,
-        filesOnly: !loadFolders,
-        search: debouncedSearch || undefined,
-        ext: acceptedExtensions.length ? acceptedExtensions : undefined,
-      });
+      const _list =
+        fetchedPage ??
+        (await cms.media.list({
+          ...listOptions(),
+          offset,
+          filesOnly: !loadFolders,
+          search: debouncedSearch || undefined,
+          ext: acceptedExtensions.length ? acceptedExtensions : undefined,
+        }));
       if (requestId !== listRequestRef.current) return;
       setList((prev) => {
         const items = offset ? [...prev.items, ..._list.items] : _list.items;
@@ -321,7 +326,8 @@ export function MediaPicker({
 
   useEffect(() => {
     if (!refreshing) return;
-    loadMedia();
+    loadMedia(true, fetchedPageRef.current);
+    fetchedPageRef.current = undefined;
     setRefreshing(false);
   }, [refreshing]);
 
@@ -368,7 +374,16 @@ export function MediaPicker({
   // A folder that can't be listed is left as it was on screen.
   const relistAfterFailedUpload = async () => {
     try {
-      await cms.media.list(listOptions());
+      fetchedPageRef.current = await cms.media.list({
+        ...listOptions(),
+        offset: undefined,
+        filesOnly: false,
+        search: undefined,
+        ext:
+          cms.media.store.extensionFilterable && fieldExtensions.length
+            ? fieldExtensions
+            : undefined,
+      });
     } catch (error) {
       console.error(error);
       return;
@@ -379,6 +394,7 @@ export function MediaPicker({
       setDebouncedSearch('');
       setMediaFilter('all');
       setTypeFilter('all');
+      setActiveItem(false);
       setRefreshing(true);
       resetOffset();
       resetList();

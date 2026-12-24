@@ -1050,13 +1050,7 @@ describe('createMediaRouter', () => {
     describe('a name that is taken or cannot be written', () => {
       const uploads = () => path.join(tmpDir, 'public', 'uploads');
 
-      const waitForFile = async (file: string, exists: boolean) => {
-        for (let i = 0; i < 100 && fs.existsSync(file) !== exists; i++) {
-          await new Promise((resolve) => setTimeout(resolve, 10));
-        }
-        expect(fs.existsSync(file)).toBe(exists);
-      };
-
+      // Sends a form up to the middle of the file and leaves it open.
       const startUpload = async (name: string) => {
         const router = createMediaRouter(config);
         const boundary = 'tina-test-boundary';
@@ -1066,7 +1060,9 @@ describe('createMediaRouter', () => {
             'content-type': `multipart/form-data; boundary=${boundary}`,
           },
         });
-        router.handlePost(req as any, { end: () => {} } as any);
+        const answer = { statusCode: 0 };
+        const res = Object.assign(answer, { end: () => {} });
+        router.handlePost(req as any, res as any);
         req.write(
           [
             `--${boundary}`,
@@ -1076,10 +1072,18 @@ describe('createMediaRouter', () => {
             'x'.repeat(4096),
           ].join('\r\n')
         );
-        const saved = path.join(uploads(), name);
-        await waitForFile(saved, true);
-        return { req, saved };
+        await settle();
+        const finish = async () => {
+          req.end(`\r\n--${boundary}--\r\n`);
+          await settle();
+          return answer.statusCode;
+        };
+        return { req, finish };
       };
+
+      const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+      afterEach(() => jest.restoreAllMocks());
 
       it('returns 409 and keeps the existing file', async () => {
         await fs.writeFile(path.join(uploads(), 'a.txt'), 'original');
@@ -1149,42 +1153,78 @@ describe('createMediaRouter', () => {
       it.each([
         ['the connection drops', (req: PassThrough) => req.destroy()],
         ['the form ends early', (req: PassThrough) => req.end()],
-      ])('leaves no partial file when %s', async (_case, breakOff) => {
-        const { req, saved } = await startUpload('big.txt');
+      ])('writes nothing when %s', async (_case, breakOff) => {
+        const { req } = await startUpload('big.txt');
+        expect(await fs.readdir(uploads())).toEqual([]);
         breakOff(req);
-        await waitForFile(saved, false);
+        await settle();
+        expect(await fs.readdir(uploads())).toEqual([]);
+        expect((await postUpload('/media/upload/big.txt')).statusCode).toBe(
+          200
+        );
       });
 
       it.each([
         ['the connection drops', (req: PassThrough) => req.destroy()],
         ['the form ends early', (req: PassThrough) => req.end()],
       ])(
-        'keeps a later upload of the name when %s',
+        'keeps another upload of the name when %s',
         async (_case, breakOff) => {
-          const { req, saved } = await startUpload('big.txt');
-          await fs.remove(saved);
+          const { req } = await startUpload('big.txt');
           expect(
             (await postUpload('/media/upload/big.txt', 'second')).statusCode
           ).toBe(200);
           breakOff(req);
-          await new Promise((resolve) => setTimeout(resolve, 100));
-          expect(await fs.readFile(saved, 'utf8')).toBe('second');
+          await settle();
+          expect(
+            await fs.readFile(path.join(uploads(), 'big.txt'), 'utf8')
+          ).toBe('second');
         }
       );
 
-      it('answers 500 and leaves no file when a write fails late', async () => {
-        jest
-          .spyOn(require('fs'), 'write')
-          .mockImplementation(((...args: any[]) =>
-            setTimeout(
-              () => args.at(-1)(new Error('disk full')),
-              20
-            )) as never);
+      it('gives the name to the upload that arrives completely first', async () => {
+        const { finish } = await startUpload('big.txt');
+        expect(
+          (await postUpload('/media/upload/big.txt', 'second')).statusCode
+        ).toBe(200);
+        expect(await finish()).toBe(409);
+        expect(await fs.readFile(path.join(uploads(), 'big.txt'), 'utf8')).toBe(
+          'second'
+        );
+      });
+
+      it('saves an empty file', async () => {
+        const { statusCode } = await postUpload('/media/upload/e.txt', '');
+        expect(statusCode).toBe(200);
+        expect((await fs.stat(path.join(uploads(), 'e.txt'))).size).toBe(0);
+      });
+
+      it('leaves no file and frees the name when a write fails', async () => {
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+        const write = fs.writeFileSync;
+        jest.spyOn(fs, 'writeFileSync').mockImplementationOnce((fd) => {
+          write(fd, 'part');
+          throw new Error('disk full');
+        });
         const { statusCode, body } = await postUpload('/media/upload/d.txt');
         expect(statusCode).toBe(500);
         expect(body).toEqual({ message: 'Failed to write upload' });
-        await waitForFile(path.join(uploads(), 'd.txt'), false);
-        jest.restoreAllMocks();
+        expect(await fs.readdir(uploads())).toEqual([]);
+        expect((await postUpload('/media/upload/d.txt')).statusCode).toBe(200);
+      });
+
+      it('keeps the existing file when it cannot be opened for another reason', async () => {
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+        await fs.writeFile(path.join(uploads(), 'a.txt'), 'original');
+        jest.spyOn(fs, 'openSync').mockImplementationOnce(() => {
+          throw Object.assign(new Error('no access'), { code: 'EACCES' });
+        });
+        const { statusCode, body } = await postUpload('/media/upload/a.txt');
+        expect(statusCode).toBe(500);
+        expect(body).toEqual({ message: 'Failed to write upload' });
+        expect(await fs.readFile(path.join(uploads(), 'a.txt'), 'utf8')).toBe(
+          'original'
+        );
       });
     });
 
