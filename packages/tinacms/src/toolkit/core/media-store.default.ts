@@ -135,6 +135,12 @@ export interface StaticMedia {
 const encodePathSegments = (path: string) =>
   path.split('/').map(encodeURIComponent).join('/');
 
+const encodeFolderInSrc = (src: string) => {
+  const nameStart = src.lastIndexOf('/') + 1;
+  const folder = src.slice(0, nameStart).replace(/[%#?]/g, encodeURIComponent);
+  return folder + src.slice(nameStart);
+};
+
 export class TinaMediaStore implements MediaStore {
   fetchFunction = (input: RequestInfo, init?: RequestInit) => {
     return fetch(input, init);
@@ -752,9 +758,11 @@ export class TinaMediaStore implements MediaStore {
   private buildLocalMedia(directory: string, filename: string): Media {
     const folder = this.localMediaFolder();
     const strippedDirectory = this.stripDirectorySlashes(directory);
-    const src = strippedDirectory
-      ? `${folder}${strippedDirectory}/${filename}`
-      : `${folder}${filename}`;
+    const src = encodeFolderInSrc(
+      strippedDirectory
+        ? `${folder}${strippedDirectory}/${filename}`
+        : `${folder}${filename}`
+    );
 
     return {
       type: 'file',
@@ -1217,14 +1225,15 @@ export class TinaMediaStore implements MediaStore {
     }
 
     for (const file of files) {
+      const src = this.isLocal ? encodeFolderInSrc(file.src) : file.src;
       items.push({
         directory: options.directory || '',
         type: 'file',
         id: file.filename,
         filename: file.filename,
-        src: file.src,
+        src,
         thumbnails: options.thumbnailSizes.reduce((acc, { w, h }) => {
-          acc[`${w}x${h}`] = this.genThumbnail(file.src, { w, h });
+          acc[`${w}x${h}`] = this.genThumbnail(src, { w, h });
           return acc;
         }, {}),
       });

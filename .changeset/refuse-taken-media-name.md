@@ -12,7 +12,7 @@ When several files are uploaded together, the local, Azure and DigitalOcean medi
 
 The other media stores, custom ones included, are unchanged and still stop at the first failed file, but a failed upload of several files now shows the same new alert and lists the folder again. This also reaches custom alerts, `media:upload:failure` listeners and code that calls `cms.media.persist` with several files.
 
-On the local dev server, a file or top media folder whose name starts with "upload" no longer blocks deleting. Listing, uploading and deleting now act on the exact folder when its name holds "#", "?" or "%", and deleting on the exact file, never on a folder. A field's `uploadDir` should return the plain folder name, not a URL-encoded one.
+On the local dev server, a file or top media folder whose name starts with "upload" no longer blocks deleting. Listing, uploading and deleting now act on the exact folder when its name holds "#", "?" or "%", and deleting on the exact file, never on a folder. A picture in such a folder is saved with those characters encoded, so its address loads. A field's `uploadDir` may still be URL-encoded. An upload to `album%20one` is then saved with a space instead of `%20`, as a picked file already was. Code that calls `cms.media` itself should pass the plain folder name.
 
 Azure uploads now carry a random `tinaupload` id in their metadata. The Azure and DigitalOcean handlers answer a failed write with a fixed message.
 
