@@ -847,12 +847,10 @@ export const makeDateSortedFolderRows = async ({
     return;
   }
 
-  const rows: [key: string, subfolderPath?: string][] = [];
-  for (const key of await readKeys(folderIndex)) {
-    if (!key.startsWith('\x1C')) {
-      rows.push([key]);
-    }
-  }
+  // Document keys start with their date, which sorts above the placeholders.
+  const rows: [key: string, subfolderPath?: string][] = (
+    await readKeys(folderIndex, { gte: '\x1D' })
+  ).map((key) => [key]);
   const newest = newestKeyPerSubfolder({
     folder,
     collection,
