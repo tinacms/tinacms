@@ -405,7 +405,9 @@ function operatorMatchesTernaryFilter(
 
 export const makeFilter = ({
   filterChain,
+  legacyScalars = false,
 }: {
+  legacyScalars?: boolean;
   filterChain?: (BinaryFilter | TernaryFilter)[];
 }): ((values: Record<string, object | FilterOperand>) => boolean) => {
   return (values: Record<string, object>) => {
@@ -424,7 +426,13 @@ export const makeFilter = ({
       // Legacy list fields may contain a single scalar.
       const resolvedValues = (
         isList ? matchesAtPath.flat() : matchesAtPath
-      ).filter((value: unknown) => value != null);
+      ).filter(
+        (value: unknown) =>
+          value != null ||
+          (legacyScalars &&
+            !isList &&
+            (dataType === 'number' || dataType === 'boolean'))
+      );
       if (!resolvedValues.length) return false;
       let operands: FilterOperand[];
       if (

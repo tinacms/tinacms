@@ -72,19 +72,6 @@ export class Builder {
     this.lookupMap[lookup.type] = lookup;
   };
 
-  /**
-   * ```graphql
-   * # ex.
-   * {
-   *   getCollection(collection: $collection) {
-   *     name
-   *     documents {...}
-   *   }
-   * }
-   * ```
-   *
-   * @param collections
-   */
   public buildCollectionDefinition = async (
     collections: Collection<true>[]
   ) => {
@@ -161,19 +148,6 @@ export class Builder {
     });
   };
 
-  /**
-   * ```graphql
-   * # ex.
-   * {
-   *   getCollections {
-   *     name
-   *     documents {...}
-   *   }
-   * }
-   * ```
-   *
-   * @param collections
-   */
   public buildMultiCollectionDefinition = async (
     collections: Collection<true>[]
   ) => {

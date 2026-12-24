@@ -1275,6 +1275,78 @@ it('keeps existing v4 JSON keys in file order before adding new keys', async () 
   ]);
 });
 
+it.each(['md', 'mdx'])(
+  'clears an optional v4 string body in %s',
+  async (format) => {
+    const fields = [
+      post.fields[0],
+      { name: 'body', type: 'string', isBody: true },
+    ];
+    const path = 'posts/main.' + format;
+    const { database, readFile } = await indexDocument(
+      { ...lock, schema: { collections: [{ ...post, format, fields }] } },
+      path,
+      '---\ntitle: Hello\n---\n\nOld body\n'
+    );
+    const result = await resolve({
+      database,
+      variables: { path: 'main.' + format },
+      query:
+        'mutation($path:String!){updatePost(relativePath:$path,params:{body:null}){title}}',
+    });
+    expect(result.errors).toBeUndefined();
+    expect(readFile().trim()).toBe('---\ntitle: Hello\n---');
+  }
+);
+
+it.each(['v3', 'v4'])(
+  'filters blank %s YAML numbers and booleans',
+  async (version) => {
+    const fields = [
+      { name: 'draft', type: 'boolean' as const },
+      { name: 'score', type: 'number' as const },
+    ];
+    const collections = [
+      { name: 'post', path: 'posts', format: 'yaml' as const, fields },
+    ];
+    const {
+      graphQLSchema: graphql,
+      tinaSchema,
+      lookup,
+    } = await buildDotTinaFiles({
+      config: {
+        build: { publicFolder: 'public', outputFolder: 'admin' },
+        schema: { collections },
+      },
+    });
+    const input =
+      version === 'v3'
+        ? { schema: tinaSchema.schema, graphql, lookup }
+        : {
+            version: 5,
+            primitives: { number: 1, boolean: 1 },
+            schema: { collections },
+          };
+    const { database } = await indexDocument(
+      input,
+      'posts/main.yaml',
+      'draft:\nscore:\n'
+    );
+    const result = await resolve({
+      database,
+      variables: {},
+      query:
+        '{drafts:postConnection(filter:{draft:{eq:false}}){totalCount} scores:postConnection(filter:{score:{eq:0}}){totalCount}}',
+    });
+    expect(result.errors).toBeUndefined();
+    const totalCount = version === 'v3' ? 1 : 0;
+    expect(result.data).toEqual({
+      drafts: { totalCount },
+      scores: { totalCount },
+    });
+  }
+);
+
 it.each(['md', 'mdx'] as const)(
   'checks presence of v3 %s bodies by their stored key',
   async (format) => {

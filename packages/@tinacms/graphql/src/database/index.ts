@@ -786,7 +786,8 @@ export class Database {
           payload[key] = value;
         }
       });
-      payload['$_body'] = data[bodyField.name];
+      const body = data[bodyField.name];
+      payload['$_body'] = bodyField.partialUpdates && body === null ? '' : body;
     } else {
       payload = data;
     }
@@ -1108,13 +1109,19 @@ export class Database {
       throw new Error(`No indexDefinitions for collection ${collection.name}`);
     }
 
+    const legacyScalars = !(
+      collection.fields ?? collection.templates?.[0]?.fields
+    )?.some((field) => field.partialUpdates);
     const filterChain = coerceFilterChainOperands(rawFilterChain);
     const templateFilters = new Map(
       queryOptions.templateFilters?.map(
         ([name, chain]) =>
           [
             name,
-            makeFilter({ filterChain: coerceFilterChainOperands(chain) }),
+            makeFilter({
+              legacyScalars,
+              filterChain: coerceFilterChainOperands(chain),
+            }),
           ] as const
       )
     );
@@ -1196,7 +1203,7 @@ export class Database {
     const valuesRegex = indexDefinition
       ? new RegExp(`^${fieldsPattern}(?<_filepath_>.+)`)
       : new RegExp(`^(?<_filepath_>.+)`);
-    const itemFilter = makeFilter({ filterChain });
+    const itemFilter = makeFilter({ filterChain, legacyScalars });
 
     // eslint-disable-next-line @typescript-eslint/ban-ts-comment
     // @ts-ignore

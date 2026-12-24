@@ -50,3 +50,5 @@ V4 rejects collection filters that conflict with generated scalar filters. Fully
 V4 checks generated document names against built-in GraphQL types. String fields and list entries expose YAML timestamps as ISO strings while partial edits preserve omitted timestamps.
 
 V4 lock loading checks generated mutation input names against generic document inputs and other generated types.
+
+V4 Markdown and MDX string bodies clear on explicit null. V3 scalar boolean and number filters retain their previous behavior for blank YAML values.
