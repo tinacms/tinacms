@@ -26,6 +26,7 @@ import {
   type FormId,
   type ScopeTicket,
   formStatus,
+  openFormIds,
   isStaleTicket,
   readSaveOrSaveAllRunning,
   takeScopeTicket,
@@ -365,6 +366,7 @@ async function sendToNewBranch(
   const end = (next: Partial<BranchSave>) =>
     patch(run, { ...next, heldOn: branchNow(runtime) });
   const ticket = takeScopeTicket();
+  const before = useFormStore.getState().forms;
   try {
     if (!target || !action) throw new Error('Save to a new branch is gone.');
     await saveDocument(target, () => readFormBindings(record.formId), {
@@ -403,7 +405,16 @@ async function sendToNewBranch(
             branch: { ...state.branch, list: [...slice.list, record.name] },
           }));
         }
-        useFormStore.getState().setBranch(record.name, [record.formId]);
+        const store = useFormStore.getState();
+        const others = openFormIds(store.forms).filter(
+          (formId) =>
+            formId !== record.formId &&
+            (store.branch === record.name ||
+              readFormBindings(formId) !== undefined ||
+              (store.forms[formId] !== before[formId] &&
+                formStatus(store.forms[formId]) === 'dirty'))
+        );
+        store.setBranch(record.name, [record.formId], others);
         slice?.switchTo(record.name);
       },
     });

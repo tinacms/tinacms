@@ -161,6 +161,8 @@ export interface FormStore {
   revealOnOpen: Partial<Record<FormId, true>>;
   /** Forms whose Save Document button is between its click and the end of its save. */
   savePending: Partial<Record<FormId, true>>;
+  /** The first save on the new branch checks these forms against their files. */
+  moved: Partial<Record<FormId, true>>;
   saveAll: SaveAllState;
   registerCollection: (formId: FormId, collection: string) => void;
   setRevealOnOpen: (formId: FormId) => void;
@@ -180,9 +182,17 @@ export interface FormStore {
   discardWaiting: (formId: FormId, discarded?: readonly StoredDraft[]) => void;
   /**
    * Resets the per-branch state on a branch change. The `carry` forms move to
-   * the new branch with their save state and their stored drafts.
+   * the new branch with their save state and their stored drafts. The `moved`
+   * forms move too. They lose their save state. A `moved` form takes its live
+   * draft only when it has unsaved edits. Its waiting copies always move. The
+   * store marks each `moved` form. Its first save then checks the file. The
+   * mark and the loss also apply when the branch name stays the same.
    */
-  setBranch: (branch: string | undefined, carry?: readonly FormId[]) => void;
+  setBranch: (
+    branch: string | undefined,
+    carry?: readonly FormId[],
+    moved?: readonly FormId[]
+  ) => void;
   beginSave: () => void;
   endSave: () => void;
   setSavePhase: (formId: FormId, phase: SavePhase) => void;
@@ -332,7 +342,8 @@ const toStoredDraft = (copy: {
   ...(copy.leftover ? { leftover: true } : {}),
 });
 
-// The per-form entries of a branch's state. A carried form takes each one with it.
+// The per-form entries of a branch's state. A carried or moved form takes them
+// with it. A moved form drops its save state.
 const PER_FORM_KEYS = [
   'forms',
   'saves',
@@ -346,6 +357,7 @@ const PER_FORM_KEYS = [
   'hidden',
   'promptDown',
   'revealOnOpen',
+  'moved',
 ] as const satisfies readonly (keyof FormStore)[];
 
 type PerFormKey = (typeof PER_FORM_KEYS)[number];
@@ -377,6 +389,7 @@ const carriedEntries = (
   hidden: pickForms(state.hidden, carry),
   promptDown: pickForms(state.promptDown, carry),
   revealOnOpen: pickForms(state.revealOnOpen, carry),
+  moved: pickForms(state.moved, carry),
 });
 
 const sameDraft = (a: StoredDraft, b: StoredDraft) =>
@@ -541,6 +554,7 @@ export const useFormStore = create<FormStore>()(
         collections: {},
         revealOnOpen: {},
         savePending: {},
+        moved: {},
         saveAll: IDLE_SAVE_ALL,
 
         registerCollection: (formId, collection) =>
@@ -698,10 +712,39 @@ export const useFormStore = create<FormStore>()(
           }, DEVTOOLS_ACTION.discardWaiting);
         },
 
-        setBranch: (branch, carry = []) => {
+        setBranch: (branch, carry = [], moved = []) => {
+          if (moved.length > 0) {
+            apply(
+              (state) => ({
+                saves: moved.reduce(withoutKey, state.saves),
+                saveAll: IDLE_SAVE_ALL,
+                moved: moved.reduce(
+                  (all, formId) => ({ ...all, [formId]: true as const }),
+                  state.moved
+                ),
+                forms: moved.reduce((forms, formId) => {
+                  const scope = forms[formId];
+                  if (!isEdited(scope) || scope.isNew) return forms;
+                  if (formStatus(scope) !== 'clean') return forms;
+                  const { values, equal } = scope;
+                  return {
+                    ...forms,
+                    [formId]: { status: 'pristine' as const, values, equal },
+                  };
+                }, state.forms),
+              }),
+              DEVTOOLS_ACTION.setBranch
+            );
+          }
           const before = readFormStore();
           if (before.branch === branch) return;
-          const carried = carry.filter((formId) => before.forms[formId]);
+          const carried = [...carry, ...moved].filter(
+            (formId) => before.forms[formId]
+          );
+          // The live draft of a form without edits is not this tab's to move.
+          const untouched = moved.filter(
+            (formId) => formStatus(before.forms[formId]) !== 'dirty'
+          );
           const moves = carried.map(
             (formId) =>
               [
@@ -710,7 +753,8 @@ export const useFormStore = create<FormStore>()(
                   formId,
                   before.userId,
                   before.branch,
-                  branch
+                  branch,
+                  { keepLive: untouched.includes(formId) }
                 ),
               ] as const
           );
@@ -727,7 +771,8 @@ export const useFormStore = create<FormStore>()(
                       formId,
                       before.userId,
                       branch,
-                      before.held[formId] === true
+                      before.held[formId] === true &&
+                        !untouched.includes(formId)
                     ),
                   ] as const,
                 ]
@@ -746,7 +791,7 @@ export const useFormStore = create<FormStore>()(
                   copies.length > 0
                     ? { ...waiting, [formId]: copies }
                     : waiting,
-                unmoved.reduce(withoutKey, kept.waiting)
+                [...unmoved, ...untouched].reduce(withoutKey, kept.waiting)
               ),
               unstored: unmoved.reduce(
                 (unstored, formId) => ({
@@ -761,7 +806,7 @@ export const useFormStore = create<FormStore>()(
                   readDraft(formId, before.userId, branch)
                     ? { ...held, [formId]: true as const }
                     : withoutKey(held, formId),
-                kept.held
+                untouched.reduce(withoutKey, kept.held)
               ),
               failures: unmoved.reduce(withFailure, kept.failures),
               active: null,
@@ -874,6 +919,7 @@ export const useFormStore = create<FormStore>()(
               collections: {},
               revealOnOpen: {},
               savePending: {},
+              moved: {},
               saveAll: IDLE_SAVE_ALL,
             };
           }, DEVTOOLS_ACTION.setUserId),
@@ -1002,6 +1048,7 @@ export const useFormStore = create<FormStore>()(
               ? { ...scope.values, ...stored }
               : scope.values;
             return {
+              moved: withoutKey(state.moved, formId),
               forms: {
                 ...state.forms,
                 [formId]: {
@@ -1162,6 +1209,7 @@ export const useFormStore = create<FormStore>()(
               collections: rekey(state.collections),
               revealOnOpen: rekey(state.revealOnOpen),
               savePending: rekey(state.savePending),
+              moved: rekey(state.moved),
               saveAll: {
                 ...state.saveAll,
                 results: rekey(state.saveAll.results),

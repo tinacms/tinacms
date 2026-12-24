@@ -15,6 +15,7 @@ export const simulateReload = () => {
     collections: {},
     revealOnOpen: {},
     savePending: {},
+    moved: {},
     saveAll: IDLE_SAVE_ALL,
   });
 };
