@@ -25,6 +25,7 @@ import {
   MediaStore,
   MediaUploadOptions,
 } from './media';
+import { MediaUploadUnconfirmedError } from './media-upload-unconfirmed-error';
 
 interface MediaBranchContext {
   branchName: string;
@@ -44,6 +45,9 @@ interface MediaWorkflowRequest {
   /** The rename destination. Sanitized here before sending, and again server-side. */
   targetRepoPath?: string;
 }
+
+/** TinaCloud itself said the request failed, as opposed to us not hearing back. */
+class MediaRequestFailedError extends Error {}
 
 const MEDIA_WORKFLOW_STEP = {
   BRANCH: 1,
@@ -517,7 +521,7 @@ export class TinaMediaStore implements MediaStore {
       const { error, message } = await this.api.getRequestStatus(requestId);
       if (error !== undefined) {
         if (error) {
-          throw new Error(message);
+          throw new MediaRequestFailedError(message);
         } else {
           // success
           return;
@@ -530,7 +534,9 @@ export class TinaMediaStore implements MediaStore {
     }
   }
 
-  private async persist_cloud(media: MediaUploadOptions[]): Promise<Media[]> {
+  private async persist_cloud(uploads: MediaUploadOptions[]): Promise<Media[]> {
+    // The caller keeps its array and may change it while we wait.
+    const media = uploads.map(({ directory, file }) => ({ directory, file }));
     if (media.length === 0) {
       return [];
     }
@@ -552,9 +558,11 @@ export class TinaMediaStore implements MediaStore {
     }
 
     const branchQuery = this.branchQueryParam();
+    const sentAs = this.sentNames(media);
     for (const item of media) {
       await this.uploadCloudMediaItem(item, branchQuery, {
         waitForStatus: true,
+        sentAs: sentAs.get(item)!,
       });
     }
     return this.fetchUploadedEntries(media);
@@ -574,17 +582,26 @@ export class TinaMediaStore implements MediaStore {
   ): Promise<Media[]> {
     try {
       const branchQuery = this.branchQueryParam();
+      const sentAs = this.sentNames(media);
       for (const item of media) {
         await this.uploadCloudMediaItem(item, branchQuery, {
           waitForStatus: false,
+          sentAs: sentAs.get(item)!,
         });
       }
 
-      let entries: Media[] = [];
+      let entries: Media[] | undefined;
       await this.finalizeMediaWorkflow(branchContext, async () => {
         entries = await this.fetchUploadedEntries(media);
       });
-      return entries;
+      if (!entries) {
+        const names = media.map((item) => `"${sentAs.get(item)}"`).join(', ');
+        this.cms.alerts.error(
+          `The branch workflow didn't finish. ${names} may have been saved.`,
+          { title: 'May have been saved' }
+        );
+      }
+      return entries ?? [];
     } catch (err) {
       this.resetWorkflowState();
       this.cms.events.dispatch({ type: 'media:workflow:finish' });
@@ -592,18 +609,42 @@ export class TinaMediaStore implements MediaStore {
     }
   }
 
+  /**
+   * How a message names each upload: the name it was sent under, with its folder
+   * when the same drop sends that name to another folder too.
+   */
+  private sentNames(
+    media: MediaUploadOptions[]
+  ): Map<MediaUploadOptions, string> {
+    const uploads = media.map((item) => {
+      const name = sanitizeFilename(item.file.name);
+      return { item, name, path: this.joinMediaPath(item.directory, name) };
+    });
+    const firstPaths = new Map<string, string>();
+    const shared = new Set<string>();
+    for (const { name, path } of uploads) {
+      const first = firstPaths.get(name);
+      if (first === undefined) firstPaths.set(name, path);
+      else if (first !== path) shared.add(name);
+    }
+    return new Map(
+      uploads.map(({ item, name, path }) => [
+        item,
+        shared.has(name) ? path : name,
+      ])
+    );
+  }
+
   private async uploadCloudMediaItem(
     item: MediaUploadOptions,
     branchQuery: string,
-    { waitForStatus = true }: { waitForStatus?: boolean } = {}
+    { waitForStatus, sentAs }: { waitForStatus: boolean; sentAs: string }
   ): Promise<void> {
     // Sanitize the new file's name so the upload URL, the stored asset, and the
     // value later matched in fetchUploadedEntries all agree (macOS exposes
     // filenames in NFD form). Only uploads sanitize — see prepareProtectedMediaBranch.
-    const path = this.joinMediaPath(
-      item.directory,
-      sanitizeFilename(item.file.name)
-    );
+    const filename = sanitizeFilename(item.file.name);
+    const path = this.joinMediaPath(item.directory, filename);
     // The URL is signed for this type, so the PUT must send exactly that value.
     const contentType = item.file.type || 'application/octet-stream';
     const contentTypeQuery = `?contentType=${encodeURIComponent(contentType)}`;
@@ -627,14 +668,19 @@ export class TinaMediaStore implements MediaStore {
       throw new Error('Unexpected error generating upload url');
     }
 
-    const uploadRes = await this.fetchFunction(signedUrl, {
-      method: 'PUT',
-      body: item.file,
-      headers: {
-        'Content-Type': signedContentType ?? contentType,
-        'Content-Length': String(item.file.size),
-      },
-    });
+    let uploadRes: Response;
+    try {
+      uploadRes = await this.fetchFunction(signedUrl, {
+        method: 'PUT',
+        body: item.file,
+        headers: {
+          'Content-Type': signedContentType ?? contentType,
+          'Content-Length': String(item.file.size),
+        },
+      });
+    } catch (err) {
+      throw new MediaUploadUnconfirmedError(sentAs, err);
+    }
 
     if (!uploadRes.ok) {
       const xmlRes = await uploadRes.text();
@@ -648,10 +694,15 @@ export class TinaMediaStore implements MediaStore {
     }
 
     if (waitForStatus) {
-      await this.waitForRequestStatus(
-        requestId,
-        'Time out waiting for upload to complete'
-      );
+      try {
+        await this.waitForRequestStatus(
+          requestId,
+          'Time out waiting for upload to complete'
+        );
+      } catch (err) {
+        if (err instanceof MediaRequestFailedError) throw err;
+        throw new MediaUploadUnconfirmedError(sentAs, err);
+      }
     }
   }
 
@@ -677,9 +728,9 @@ export class TinaMediaStore implements MediaStore {
    * Constructing those URLs on the client would mirror server-side branch
    * routing and CDN-host logic, which is fragile to keep in sync.
    *
-   * Best-effort: items not found within the first page of their directory
-   * (e.g. very large directories) are omitted from the result rather than
-   * throwing — the upload itself already succeeded.
+   * Best-effort: the upload has already succeeded, so a file that isn't on the
+   * first page of its directory (e.g. very large directories), or whose listing
+   * failed, is left out of the result and named in one dialog.
    */
   private async fetchUploadedEntries(
     media: MediaUploadOptions[]
@@ -692,32 +743,45 @@ export class TinaMediaStore implements MediaStore {
       { w: 1000, h: 1000 },
     ];
 
+    const sentAs = this.sentNames(media);
     const results: Media[] = [];
+    const notShown = new Set<string>();
     for (const [directory, items] of byDirectory) {
-      let listed: MediaList;
+      const found = new Map<string, Media>();
       try {
-        listed = await this.list({
+        const listed = await this.list({
           directory,
           limit: Math.max(100, items.length * 4),
           thumbnailSizes,
         });
+        for (const entry of listed.items) {
+          if (entry.type === 'file') {
+            found.set(entry.filename, entry);
+          }
+        }
       } catch (err) {
         console.error('Failed to fetch canonical media entries:', err);
-        continue;
-      }
-
-      const found = new Map<string, Media>();
-      for (const entry of listed.items) {
-        if (entry.type === 'file') {
-          found.set(entry.filename, entry);
-        }
       }
       for (const item of items) {
         // The server stores the file under the sanitized name we sent at
         // upload time, so match the canonical listing on the same value.
-        const entry = found.get(sanitizeFilename(item.file.name));
-        if (entry) results.push(entry);
+        const name = sanitizeFilename(item.file.name);
+        const entry = found.get(name);
+        if (entry) {
+          results.push(entry);
+        } else {
+          notShown.add(sentAs.get(item)!);
+        }
       }
+    }
+    if (notShown.size) {
+      const names = [...notShown].map((name) => `"${name}"`).join(', ');
+      const [verb, pronoun] =
+        notShown.size === 1 ? ['was', 'it'] : ['were', 'them'];
+      this.cms.alerts.error(
+        `${names} ${verb} uploaded but couldn't be shown here. Refresh the media library and look for ${pronoun}.`,
+        { title: 'Uploaded but not shown' }
+      );
     }
     return results;
   }

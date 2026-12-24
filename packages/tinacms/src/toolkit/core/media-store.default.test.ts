@@ -4,6 +4,10 @@ import { EventBus } from './event';
 import type { Media, MediaUploadOptions } from './media';
 import { MediaRenameError } from './media';
 import { TinaMediaStore } from './media-store.default';
+import {
+  MediaUploadUnconfirmedError,
+  isUploadUnconfirmed,
+} from './media-upload-unconfirmed-error';
 
 /** Runs `fn`, returning the value it throws/rejects with (or fails the test). */
 const captureRejection = async (fn: () => Promise<unknown>): Promise<any> => {
@@ -2757,6 +2761,445 @@ describe('TinaMediaStore — upload and delete prompt behaviour is unchanged', (
     } as Media);
 
     expect(prompt.mock.calls[0][0].allowSaveToProtectedBranch).toBe(true);
+  });
+});
+
+describe('TinaMediaStore — finding what was just uploaded', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const signedUrl = () =>
+    makeJsonResponse(200, {
+      signedUrl: 'https://s3.example/x',
+      requestId: 'r1',
+    });
+
+  const page = (filenames: string[], cursor: string | number = 0) =>
+    makeJsonResponse(200, {
+      files: filenames.map((filename) => ({
+        filename,
+        src: `https://assets.example/${filename}`,
+      })),
+      directories: [],
+      cursor,
+    });
+
+  const persistPng = async (store: TinaMediaStore) => {
+    stubS3PutOk();
+    const settled = store
+      .persist([
+        {
+          directory: 'uploads',
+          file: new File(['x'], 'My Photo.png', { type: 'image/png' }),
+        },
+      ])
+      .then(
+        (media) => ({ media, error: undefined }),
+        (error: Error) => ({ media: undefined, error })
+      );
+    await vi.advanceTimersByTimeAsync(32_000);
+    return settled;
+  };
+
+  const unshown = { title: 'Uploaded but not shown' };
+  const unfinished = { title: 'May have been saved' };
+
+  const notShown = `"My-Photo.png" was uploaded but couldn't be shown here. Refresh the media library and look for it.`;
+
+  it.each([false, true])(
+    'reads one page and names a file beyond it (branch workflow: %s)',
+    async (usingProtectedBranch) => {
+      const { store, fetchWithToken, alerts } = buildStore({
+        usingProtectedBranch,
+      });
+      fetchWithToken
+        .mockResolvedValueOnce(signedUrl())
+        .mockResolvedValueOnce(page(['0.png'], 'next'));
+
+      await expect(persistPng(store)).resolves.toEqual({ media: [] });
+
+      expect(fetchWithToken).toHaveBeenCalledTimes(2);
+      expect(alerts.error).toHaveBeenCalledExactlyOnceWith(notShown, unshown);
+    }
+  );
+
+  it('names the file when the listing fails', async () => {
+    const { store, fetchWithToken, alerts } = buildStore();
+    fetchWithToken
+      .mockResolvedValueOnce(signedUrl())
+      .mockResolvedValueOnce(makeJsonResponse(404, {}));
+
+    await expect(persistPng(store)).resolves.toEqual({ media: [] });
+
+    expect(alerts.error).toHaveBeenCalledExactlyOnceWith(notShown, unshown);
+  });
+
+  const persistTwo = async (store: TinaMediaStore) => {
+    stubS3PutOk();
+    const settled = store.persist(
+      ['My Photo.png', 'b.png'].map((name) => ({
+        directory: 'uploads',
+        file: new File(['x'], name, { type: 'image/png' }),
+      }))
+    );
+    await vi.advanceTimersByTimeAsync(32_000);
+    return settled;
+  };
+
+  it('names every file it cannot show in one dialog', async () => {
+    const { store, fetchWithToken, alerts } = buildStore();
+    fetchWithToken
+      .mockResolvedValueOnce(signedUrl())
+      .mockResolvedValueOnce(signedUrl())
+      .mockResolvedValue(page([]));
+
+    await persistTwo(store);
+
+    expect(alerts.error).toHaveBeenCalledExactlyOnceWith(
+      `"My-Photo.png", "b.png" were uploaded but couldn't be shown here. Refresh the media library and look for them.`,
+      unshown
+    );
+  });
+
+  it('returns the files it finds and names only the others', async () => {
+    const { store, fetchWithToken, alerts } = buildStore();
+    fetchWithToken
+      .mockResolvedValueOnce(signedUrl())
+      .mockResolvedValueOnce(signedUrl())
+      .mockResolvedValue(page(['My-Photo.png']));
+
+    await expect(persistTwo(store)).resolves.toMatchObject([
+      { filename: 'My-Photo.png' },
+    ]);
+
+    expect(alerts.error).toHaveBeenCalledExactlyOnceWith(
+      `"b.png" was uploaded but couldn't be shown here. Refresh the media library and look for it.`,
+      unshown
+    );
+  });
+
+  it.each([false, true])(
+    'says a file may be saved when the transfer is rejected (branch workflow: %s)',
+    async (usingProtectedBranch) => {
+      const { store, fetchWithToken } = buildStore({ usingProtectedBranch });
+      fetchWithToken.mockResolvedValueOnce(signedUrl());
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockRejectedValue(new Error('Failed to fetch'))
+      );
+
+      const settled = store
+        .persist([
+          {
+            directory: 'uploads',
+            file: new File(['x'], 'My Photo.png', { type: 'image/png' }),
+          },
+        ])
+        .catch((error: Error) => error);
+      await vi.advanceTimersByTimeAsync(1_000);
+      const error = await settled;
+
+      expect(error).toBeInstanceOf(MediaUploadUnconfirmedError);
+      expect(error).toMatchObject({
+        message: 'Failed to fetch. "My-Photo.png" may still have been saved.',
+      });
+    }
+  );
+
+  it.each(['workflow failed', 'Timed out waiting for workflow status'])(
+    'names every sent file when the branch workflow ends with "%s"',
+    async (reason) => {
+      const { store, fetchWithToken, alerts, events } = buildStore({
+        usingProtectedBranch: true,
+        waitForEditorialWorkflowStatus: vi
+          .fn()
+          .mockRejectedValue(new Error(reason)),
+      });
+      const onError = vi.fn();
+      events.subscribe('media:workflow:error', onError);
+      fetchWithToken.mockImplementation(async () => signedUrl());
+
+      await expect(persistTwo(store)).resolves.toEqual([]);
+
+      expect(onError).toHaveBeenCalledOnce();
+      expect(alerts.error).toHaveBeenCalledExactlyOnceWith(
+        `The branch workflow didn't finish. "My-Photo.png", "b.png" may have been saved.`,
+        unfinished
+      );
+    }
+  );
+
+  it.each([
+    [
+      'times out',
+      vi.fn().mockResolvedValue({}),
+      'Time out waiting for upload to complete. "My-Photo.png" may still have been saved.',
+      true,
+    ],
+    [
+      'fails',
+      vi.fn().mockRejectedValue(new Error('Failed to fetch')),
+      'Failed to fetch. "My-Photo.png" may still have been saved.',
+      true,
+    ],
+    [
+      'reports a failed upload',
+      vi.fn().mockResolvedValue({ error: true, message: 'Too large' }),
+      'Too large',
+      false,
+    ],
+  ])(
+    'explains a direct upload whose status request %s',
+    async (_, getRequestStatus, message, unconfirmed) => {
+      const { store, fetchWithToken, api, alerts } = buildStore();
+      api.getRequestStatus = getRequestStatus;
+      fetchWithToken.mockResolvedValueOnce(signedUrl());
+
+      const { error } = await persistPng(store);
+
+      expect(error?.message).toBe(message);
+      expect(isUploadUnconfirmed(error)).toBe(unconfirmed);
+      expect(alerts.error).not.toHaveBeenCalled();
+    }
+  );
+
+  const persistToTwoFolders = async (store: TinaMediaStore) => {
+    stubS3PutOk();
+    return store.persist(
+      ['news', 'events/'].map((directory) => ({
+        directory,
+        file: new File(['x'], 'My Photo.png', { type: 'image/png' }),
+      }))
+    );
+  };
+
+  it.each([
+    [
+      'neither is shown',
+      [],
+      `"news/My-Photo.png", "events/My-Photo.png" were uploaded but couldn't be shown here. Refresh the media library and look for them.`,
+    ],
+    [
+      'one is shown',
+      ['My-Photo.png'],
+      `"events/My-Photo.png" was uploaded but couldn't be shown here. Refresh the media library and look for it.`,
+    ],
+  ])(
+    'tells same-named files in two folders apart when %s',
+    async (_, inNews, warning) => {
+      const { store, fetchWithToken, alerts } = buildStore();
+      fetchWithToken
+        .mockResolvedValueOnce(signedUrl())
+        .mockResolvedValueOnce(signedUrl())
+        .mockResolvedValueOnce(page(inNews))
+        .mockResolvedValueOnce(page([]));
+
+      const settled = persistToTwoFolders(store);
+      await vi.advanceTimersByTimeAsync(32_000);
+      await settled;
+
+      expect(alerts.error).toHaveBeenCalledExactlyOnceWith(warning, unshown);
+    }
+  );
+
+  it('gives both folders when the branch workflow does not finish', async () => {
+    const { store, fetchWithToken, alerts } = buildStore({
+      usingProtectedBranch: true,
+      waitForEditorialWorkflowStatus: vi.fn().mockRejectedValue(new Error('x')),
+    });
+    fetchWithToken.mockImplementation(async () => signedUrl());
+
+    await persistToTwoFolders(store);
+
+    expect(alerts.error).toHaveBeenCalledExactlyOnceWith(
+      `The branch workflow didn't finish. "news/My-Photo.png", "events/My-Photo.png" may have been saved.`,
+      unfinished
+    );
+  });
+
+  it('gives the folder of an unconfirmed file whose name is used twice', async () => {
+    const { store, fetchWithToken } = buildStore();
+    fetchWithToken.mockResolvedValueOnce(signedUrl());
+    const put = vi.fn().mockRejectedValue(new Error('Failed to fetch'));
+    const settled = persistToTwoFolders(store).catch((error: Error) => error);
+    vi.stubGlobal('fetch', put);
+
+    await expect(settled).resolves.toMatchObject({
+      message:
+        'Failed to fetch. "news/My-Photo.png" may still have been saved.',
+    });
+  });
+
+  it('says nothing when the upload is cancelled', async () => {
+    const { store, events, alerts } = buildStore({
+      usingProtectedBranch: true,
+      autoConfirmMediaBranchPrompt: false,
+    });
+    events.subscribe('media:workflow:confirm-branch', (event) =>
+      event.onCancel()
+    );
+
+    await expect(persistPng(store)).resolves.toEqual({ media: [] });
+
+    expect(alerts.error).not.toHaveBeenCalled();
+  });
+
+  const png = (body: string, name: string) =>
+    new File([body], name, { type: 'image/png' });
+
+  const hold = () => {
+    let resolve!: (value: unknown) => void;
+    let reject!: (reason: Error) => void;
+    const promise = new Promise((onResolve, onReject) => {
+      resolve = onResolve;
+      reject = onReject;
+    });
+    return { promise, resolve, reject };
+  };
+
+  const stubPut = () => {
+    const put = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal('fetch', put);
+    return put;
+  };
+
+  const requestedUrls = (fetchWithToken: FetchWithTokenMock) =>
+    fetchWithToken.mock.calls.map(([url]) => String(url));
+
+  const changes = {
+    'replaces the entry': (queue: MediaUploadOptions[]) => {
+      queue[0] = { directory: 'events', file: png('B', 'B Photo.png') };
+    },
+    'edits the entry': (queue: MediaUploadOptions[]) => {
+      queue[0].directory = 'events';
+      queue[0].file = png('B', 'B Photo.png');
+    },
+    'removes the entry': (queue: MediaUploadOptions[]) => {
+      queue.length = 0;
+    },
+  };
+
+  const outcomes = [
+    {
+      outcome: 'a direct upload is confirmed',
+      usingProtectedBranch: false,
+      settle: (pending: ReturnType<typeof hold>) =>
+        pending.resolve({ error: false }),
+      lists: true,
+      text: `"A-Photo.png" was uploaded but couldn't be shown here. Refresh the media library and look for it.`,
+      options: unshown,
+    },
+    {
+      outcome: 'the branch workflow finishes',
+      usingProtectedBranch: true,
+      settle: (pending: ReturnType<typeof hold>) =>
+        pending.resolve({ branchName: 'tina/x' }),
+      lists: true,
+      text: `"A-Photo.png" was uploaded but couldn't be shown here. Refresh the media library and look for it.`,
+      options: unshown,
+    },
+    {
+      outcome: 'the branch workflow fails',
+      usingProtectedBranch: true,
+      settle: (pending: ReturnType<typeof hold>) =>
+        pending.reject(new Error('workflow failed')),
+      lists: false,
+      text: `The branch workflow didn't finish. "A-Photo.png" may have been saved.`,
+      options: unfinished,
+    },
+  ];
+
+  describe.each(Object.entries(changes))(
+    'when the caller %s during the upload',
+    (_, change) => {
+      it.each(outcomes)(
+        'keeps to the file it was given when $outcome',
+        async ({ usingProtectedBranch, settle, lists, text, options }) => {
+          const pending = hold();
+          const wait = vi.fn().mockReturnValue(pending.promise);
+          const { store, fetchWithToken, api, alerts } = buildStore({
+            usingProtectedBranch,
+            waitForEditorialWorkflowStatus: wait,
+          });
+          api.getRequestStatus = wait;
+          fetchWithToken
+            .mockResolvedValueOnce(signedUrl())
+            .mockResolvedValue(page([]));
+          const put = stubPut();
+          const file = png('A', 'A Photo.png');
+          const queue = [{ directory: 'news', file }];
+
+          const settled = store.persist(queue);
+          await vi.advanceTimersByTimeAsync(1_000);
+          expect(put.mock.calls[0]?.[1].body).toBe(file);
+          change(queue);
+          settle(pending);
+          await settled;
+
+          expect(
+            requestedUrls(fetchWithToken).filter((url) =>
+              url.includes('/list/')
+            )
+          ).toEqual(lists ? [expect.stringContaining('/list/news?')] : []);
+          expect(alerts.error).toHaveBeenCalledExactlyOnceWith(text, options);
+        }
+      );
+    }
+  );
+
+  it.each([false, true])(
+    'sends and names every file of an array emptied right after the call (branch workflow: %s)',
+    async (usingProtectedBranch) => {
+      const { store, fetchWithToken, alerts } = buildStore({
+        usingProtectedBranch,
+      });
+      fetchWithToken
+        .mockResolvedValueOnce(signedUrl())
+        .mockResolvedValueOnce(signedUrl())
+        .mockResolvedValue(page([]));
+      const put = stubPut();
+      const files = [png('A', 'A Photo.png'), png('B', 'b.png')];
+      const queue = files.map((file) => ({ directory: 'news', file }));
+
+      const settled = store.persist(queue);
+      queue.length = 0;
+      await vi.advanceTimersByTimeAsync(32_000);
+      await settled;
+
+      expect(put.mock.calls.map(([, init]) => init.body)).toEqual(files);
+      expect(
+        requestedUrls(fetchWithToken).filter((url) => url.includes('/list/'))
+      ).toEqual([expect.stringContaining('/list/news?')]);
+      expect(alerts.error).toHaveBeenCalledExactlyOnceWith(
+        `"A-Photo.png", "b.png" were uploaded but couldn't be shown here. Refresh the media library and look for them.`,
+        unshown
+      );
+    }
+  );
+
+  it('names the file it was sending when storage never answers', async () => {
+    const pending = hold();
+    const { store, fetchWithToken } = buildStore();
+    fetchWithToken.mockResolvedValueOnce(signedUrl());
+    vi.stubGlobal('fetch', vi.fn().mockReturnValue(pending.promise));
+    const queue = [{ directory: 'news', file: png('A', 'A Photo.png') }];
+
+    const settled = store.persist(queue).catch((error: Error) => error);
+    await vi.advanceTimersByTimeAsync(1_000);
+    changes['edits the entry'](queue);
+    pending.reject(new Error('Failed to fetch'));
+
+    await expect(settled).resolves.toMatchObject({
+      message: 'Failed to fetch. "A-Photo.png" may still have been saved.',
+    });
   });
 });
 
