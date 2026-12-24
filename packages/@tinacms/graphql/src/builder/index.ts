@@ -532,20 +532,6 @@ export class Builder {
     return astBuilder.FieldDefinition({ type, name, args, required: false });
   };
 
-  /**
-   * Turns a collection into a fragment that gets updated on build. This fragment does not resolve references
-   * ```graphql
-   * # ex.
-   * fragment AuthorsParts on Authors {
-   *   name
-   *   avatar
-   *   ...
-   * }
-   * ```
-   *
-   * @public
-   * @param collection a TinaCloud collection
-   */
   public collectionFragment = async (collection: Collection<true>) => {
     const name = NAMER.dataTypeName(collection.namespace);
     const fragmentName = NAMER.fragmentName(collection.namespace);
@@ -561,20 +547,6 @@ export class Builder {
     });
   };
 
-  /**
-   * Given a collection this function returns its selections set. For example for Post this would return
-   *
-   * "
-   * body
-   * title
-   * ... on Author {
-   *   name
-   *   heroImg
-   * }
-   *
-   * But in the AST format
-   *
-   * */
   private _getCollectionFragmentSelections = async (
     collection: Collection<true>,
     depth: number

@@ -59,6 +59,7 @@ import {
   getTemplateForFile,
   hasOwnProperty,
   loadAndParseWithAliases,
+  indexRecord,
   normalizePath,
   partitionPathsByCollection,
   scanAllContent,
@@ -523,7 +524,7 @@ export class Database {
       {
         type: 'put',
         key: normalizedPath,
-        value: dataFields,
+        value: indexRecord(dataFields, collection),
         sublevel: level.sublevel<string, Record<string, any>>(
           CONTENT_ROOT_PREFIX,
           SUBLEVEL_OPTIONS
@@ -699,7 +700,7 @@ export class Database {
           {
             type: 'put',
             key: normalizedPath,
-            value: dataFields,
+            value: indexRecord(dataFields, collection),
             sublevel: level.sublevel<string, Record<string, any>>(
               CONTENT_ROOT_PREFIX,
               SUBLEVEL_OPTIONS
@@ -1978,7 +1979,7 @@ const _indexContent = async ({
         {
           type: 'put',
           key: normalizedPath,
-          value: aliasedData as any,
+          value: indexRecord(aliasedData, collection),
           sublevel: level.sublevel<string, Record<string, any>>(
             CONTENT_ROOT_PREFIX,
             SUBLEVEL_OPTIONS

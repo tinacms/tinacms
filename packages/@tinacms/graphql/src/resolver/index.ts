@@ -84,6 +84,18 @@ interface ResolverConfig {
   ctxUser?: CtxUser;
 }
 
+const preserveKeyOrder = (
+  existing: object,
+  updated: Record<string, unknown>
+) => ({
+  ...Object.fromEntries(
+    Object.keys(existing)
+      .filter((key) => Object.hasOwn(updated, key))
+      .map((key) => [key, updated[key]])
+  ),
+  ...updated,
+});
+
 // The editor may append a blank paragraph after the document content.
 const hasRichTextContent = (value: unknown): boolean => {
   if (
@@ -1170,28 +1182,20 @@ export class Resolver {
     if (collection.isAuthCollection) {
       assertNewUsersHavePasswords(collection, newBody, doc?._rawData);
     }
-    const params = await this.buildObjectMutations(
-      newBody,
-      collection,
-      doc?._rawData
-    );
-    const legacyValues = this.resolveLegacyValues(
-      doc?._rawData || {},
-      collection
-    );
-    let updated = { ...legacyValues, ...params };
     const fields =
       collection.fields ??
       collection.templates?.find((t) => t.name === doc._rawData._template)
         ?.fields;
-    if (fields?.some((field) => field.partialUpdates)) {
-      const ordered = Object.fromEntries(
-        Object.keys(doc._rawData)
-          .filter((key) => Object.hasOwn(updated, key))
-          .map((key) => [key, updated[key]])
-      );
-      updated = { ...ordered, ...updated };
-    }
+    const partial = fields?.some((field) => field.partialUpdates);
+    const existing = doc._rawData;
+    const params = await this.buildObjectMutations(
+      newBody,
+      collection,
+      existing
+    );
+    const legacyValues = this.resolveLegacyValues(existing, collection);
+    const values = { ...legacyValues, ...params };
+    const updated = partial ? preserveKeyOrder(existing, values) : values;
     await this.database.put(realPath, updated, collection.name);
     return this.getDocument(realPath);
   };
@@ -2081,7 +2085,9 @@ export class Resolver {
           throw new Error(`No mutation builder for field type ${field.type}`);
       }
     }
-    return accum;
+    return existingData && template.fields.some((field) => field.partialUpdates)
+      ? preserveKeyOrder(existingData, accum)
+      : accum;
   };
 
   // Generic mutations nest fields under params[collection]. Collection-specific mutations pass fields directly.

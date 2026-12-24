@@ -277,6 +277,31 @@ export const partitionPathsByCollection = async (
   return { pathsByCollection, nonCollectionPaths, collections };
 };
 
+// JSON indexes otherwise collapse YAML timestamps and quoted ISO strings into the same value.
+export function indexRecord(data: object, collection?: Collection<true>) {
+  if (collection?.format !== 'yaml') return data;
+  const fields =
+    collection.fields ??
+    collection.templates?.find((t) => t.name === Reflect.get(data, '_template'))
+      ?.fields;
+  if (!fields?.some((f) => f.partialUpdates)) return data;
+  const paths: string[][] = [];
+  function visit(value: unknown, path: string[]) {
+    if (value instanceof Date) paths.push(path);
+    else if (value && typeof value === 'object') {
+      for (const [key, child] of Object.entries(value))
+        visit(child, [...path, key]);
+    }
+  }
+  visit(data, []);
+  return paths.length || Object.hasOwn(data, '$_yamlDates')
+    ? {
+        ...data,
+        $_yamlDates: { paths, original: Reflect.get(data, '$_yamlDates') },
+      }
+    : data;
+}
+
 /** TODO help needed with name of this function **/
 export const transformDocument = <T extends object>(
   filepath: string,
@@ -309,6 +334,33 @@ export const transformDocument = <T extends object>(
   });
 
   let data = contentObject;
+  if (
+    collection.format === 'yaml' &&
+    template?.fields.some((f) => f.partialUpdates) &&
+    Array.isArray(contentObject.$_yamlDates?.paths)
+  ) {
+    data = structuredClone(contentObject);
+    const { paths, original } = data.$_yamlDates;
+    if (original === undefined) delete data.$_yamlDates;
+    else data.$_yamlDates = original;
+    for (const path of paths) {
+      if (!Array.isArray(path)) continue;
+      let parent = data;
+      for (const key of path) {
+        if (
+          !parent ||
+          typeof parent !== 'object' ||
+          !Object.hasOwn(parent, key)
+        )
+          break;
+        if (typeof parent[key] === 'string') {
+          parent[key] = new Date(parent[key]);
+          break;
+        }
+        parent = parent[key];
+      }
+    }
+  }
   if ((extension === '.md' || extension === '.mdx') && field) {
     if (hasOwnProperty(contentObject, '$_body')) {
       const { $_body, ...rest } = contentObject;

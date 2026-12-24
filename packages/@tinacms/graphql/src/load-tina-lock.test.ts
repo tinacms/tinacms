@@ -13,6 +13,7 @@ import {
   validate,
   validateSchema,
 } from 'graphql';
+import yaml from 'js-yaml';
 import { MemoryLevel } from 'memory-level';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import {
@@ -270,6 +271,39 @@ it.each([undefined, '', '   '])(
     await expect(buildV4GraphQL(collections)).rejects.toThrow(/path/);
   }
 );
+
+it('rejects distinct objects with conflicting generated type names', async () => {
+  const meta = {
+    name: 'meta',
+    type: 'object',
+    fields: [{ name: 'description', type: 'string' }],
+  };
+  const fields = [
+    { ...meta, name: 'seoMeta', fields: [post.fields[0]] },
+    { name: 'seo', type: 'object', fields: [meta] },
+  ];
+  await expect(
+    loadTinaLock({
+      ...lock,
+      primitives: { object: 1, string: 1 },
+      schema: { collections: [{ ...post, fields }] },
+    })
+  ).rejects.toThrow(/PostSeoMeta/);
+});
+
+it('reserves the template discriminator inside v4 blocks', async () => {
+  await expect(
+    loadTinaLock(
+      lockWithField({
+        name: 'blocks',
+        type: 'array',
+        templates: [
+          { name: 'hero', fields: [{ name: '_template', type: 'string' }] },
+        ],
+      })
+    )
+  ).rejects.toThrow(/post.blocks.hero._template/);
+});
 
 it('rejects generated query collisions while loading v4 collections', async () => {
   const fields = [post.fields[0]];
@@ -539,6 +573,9 @@ async function indexDocument(
   const database = createDatabaseInternal({
     level,
     tinaDirectory: 'tina',
+    onPut: async (_, text) => {
+      raw = text;
+    },
     bridge: {
       rootPath: '',
       glob: async (prefix) =>
@@ -1001,6 +1038,68 @@ it('checks required v4 fields before writing and accepts explicit clears of opti
   });
   expect(loaded.errors).toBeUndefined();
   expect(loaded.data?.post).toEqual({ title: 'Old', seo: null });
+});
+
+it('preserves YAML timestamps and quoted strings on partial updates', async () => {
+  const fields = [
+    post.fields[0],
+    { name: 'publishDate', type: 'datetime' },
+    { name: 'quoted', type: 'datetime' },
+  ];
+  const { database, readFile } = await indexDocument(
+    {
+      ...lock,
+      primitives: { string: 1, datetime: 1 },
+      schema: { collections: [{ ...post, format: 'yaml', fields }] },
+    },
+    'posts/post.yaml',
+    "title: Old\npublishDate: 2026-04-01\nquoted: '2026-04-01T00:00:00.000Z'\n"
+  );
+  database.bridge = undefined;
+  for (const title of ['Edited', 'Again']) {
+    const saved = await resolve({
+      database,
+      variables: { title },
+      query:
+        'mutation($title:String!){updatePost(relativePath:"post.yaml",params:{title:$title}){title}}',
+    });
+    expect(saved.errors).toBeUndefined();
+    expect(yaml.safeLoad(readFile())).toEqual({
+      title,
+      publishDate: new Date('2026-04-01'),
+      quoted: '2026-04-01T00:00:00.000Z',
+    });
+  }
+});
+
+it('preserves nested key order on partial updates', async () => {
+  const fields = [
+    {
+      name: 'seo',
+      type: 'object',
+      fields: [{ name: 'description', type: 'string' }, post.fields[0]],
+    },
+  ];
+  const { database, readFile } = await indexDocument(
+    {
+      ...lock,
+      primitives: { string: 1, object: 1 },
+      schema: { collections: [{ ...post, fields }] },
+    },
+    'posts/post.json',
+    '{"seo":{"title":"Old","description":"Keep"}}'
+  );
+  const saved = await resolve({
+    database,
+    variables: {},
+    query:
+      'mutation{updatePost(relativePath:"post.json",params:{seo:{title:"Edited"}}){seo{title}}}',
+  });
+  expect(saved.errors).toBeUndefined();
+  expect(Object.keys(JSON.parse(readFile()).seo)).toEqual([
+    'title',
+    'description',
+  ]);
 });
 
 it('keeps existing v4 JSON keys in file order before adding new keys', async () => {

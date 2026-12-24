@@ -40,3 +40,5 @@ V4 document fields cannot reuse the built-in GraphQL names `id`, `_sys` or `_val
 V4 schema generation rejects conflicting GraphQL names before indexing. Nested block filters check the selected template, and list filters treat a stored scalar as a single entry. Identical reference filters share target results within a query.
 
 V4 documents cannot declare storage metadata as content fields. Partial updates preserve existing JSON key order. Markdown and MDX body filters use the stored body, and `exists` requires a boolean.
+
+V4 rejects conflicting generated object names and reserved block discriminators. Partial updates preserve nested key order. Reindex existing v4 YAML documents before editing so the index can distinguish timestamps from quoted strings.

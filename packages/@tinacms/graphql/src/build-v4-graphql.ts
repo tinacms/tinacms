@@ -1,6 +1,7 @@
 import type { Collection, TinaField } from '@tinacms/schema-tools';
 import { assertValidSchema, buildASTSchema } from 'graphql';
 import { z } from 'zod';
+import { NAMER } from './ast-builder';
 import { buildDotTinaFiles } from './build';
 import { storageKeys } from './util';
 
@@ -67,6 +68,16 @@ export async function buildV4GraphQL(
   const targets = new Set(parsed.map((c) => c.name));
   if (targets.size !== parsed.length)
     throw new Error('Duplicate collection name');
+  const owners = new Map<string, string>();
+  const register = (path: string) => {
+    const name = NAMER.dataTypeName(path.split('.'));
+    const previous = owners.get(name);
+    if (previous && previous !== path)
+      throw new Error(
+        `Conflicting GraphQL type ${name} at ${previous} and ${path}`
+      );
+    owners.set(name, path);
+  };
   const mapFields = (
     inputs: unknown[],
     parent: string,
@@ -82,6 +93,8 @@ export async function buildV4GraphQL(
       if (names.has(child.name))
         throw new Error(`Duplicate field at ${parent}.${child.name}`);
       names.add(child.name);
+      if (child.type === 'object' || child.type === 'reference')
+        register(`${parent}.${child.name}`);
       result.push({ ...child, partialUpdates: true });
     }
     return result;
@@ -180,6 +193,13 @@ export async function buildV4GraphQL(
             ? { ...base, list: true as const, itemRequired: true }
             : { ...base, list: false as const };
         if (templates?.length) {
+          for (const t of templates) {
+            register(`${location}.${t.name}`);
+            if (t.fields.some((child) => child.name === '_template'))
+              throw new Error(
+                `Reserved block field at ${location}.${t.name}._template`
+              );
+          }
           if (templates.some((t) => t.fields.length === 0))
             throw new Error(`Empty array template at ${location}`);
           return { ...object, type: 'object', templates };
@@ -236,6 +256,7 @@ export async function buildV4GraphQL(
     }
   };
   const mapped = parsed.map((c): Collection => {
+    register(c.name);
     const primary = Array.isArray(c.format) ? c.format[0] : c.format;
     const base = {
       name: c.name,
@@ -244,6 +265,7 @@ export async function buildV4GraphQL(
       format: primary,
     };
     const documentFields = (input: unknown[], owner: string) => {
+      register(owner);
       const result = mapFields(input, owner, true, primary === 'md', false);
       for (const field of result) {
         if (
