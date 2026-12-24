@@ -150,9 +150,71 @@ writes the body again at save. Thus `md` files and `mdx` files operate in the
 same way. A `json` file has no body, thus the adapter ignores the field name. If
 a save does not include the field, the body does not change.
 
+A body can start with `---`, the same line that opens frontmatter. If the file
+has no frontmatter fields, the adapter writes an empty block (`---` and `---`)
+before such a body. The body keeps its ending, with or without a last newline.
+
+At read, YAML decides what a leading block is. A block that YAML reads as a
+mapping holds fields, with or without comments. An empty block is frontmatter
+too. A block that YAML reads as something else, such as prose or a list, is part
+of the body.
+
+Braces are different. A block in braces with a written value holds fields, such
+as `{title: Draft}` or `{title: null}`. `{}` holds fields too. In braces,
+`{title:Draft}` is a field. A colon inside quotes does not separate a field from
+its value. Braces with no written value, such as `{props.title}`, are part of the
+body. A block that starts with an MDX comment is part of the body. With a `:`
+directly after the comment, YAML decides.
+
+A block that YAML cannot read is part of the body, unless YAML reads a field name
+first. Outside braces, a first line such as `title:Hello`, with no space after
+its colon, is text.
+
+A save removes every comment in the frontmatter, disabled fields too. A block of
+only disabled fields, such as `# title: My post`, is frontmatter. The editor does
+not show a disabled field.
+
+The adapter refuses some files, and does not read them as body:
+
+- A merge conflict marker line (`<<<<<<<` or `>>>>>>>`) in a `yaml`, `yml` or
+  unnamed block that holds no fields. A block with no closing `---` runs to the
+  end of the file.
+- Broken YAML with a field name at its start, such as `title: "unclosed` or
+  `{title: Draft`.
+- A `toml` or `cson` block that has content.
+- A `js`, `javascript`, `coffee` or `coffeescript` block that has content.
+
+Prose such as `Re: your mail`, with more text under it, is broken YAML of this
+kind. To keep it as body text, add an empty `---` block at the top of the file.
+
+A file with braces as a field name, such as `{user.name}: hi`, opens. A save
+loses that name. Put the braces in quotes to keep it.
+
 The form edits the body as the MDX AST. The local GraphQL pipeline
 (`graphql-pipeline.ts`) gives the same body to the website in the v3 MDX AST
 format. Thus one file has one shape and two consumers.
+For a `md` or `mdx` file, the pipeline uses the same body rule. A collection
+with templates uses the v3 rule. So does a format that `formatAdapters`
+replaces.
+
+The website can show less than the editor does. A leading block that is body
+text can break the page. The whole body does not parse, or the block takes in
+the text under it. Examples are an MDX expression in `mdx`, an HTML tag directly
+above the closing `---` in `md`, and an open code fence. The website then shows
+only the text after the block. This continues until you change the file. While the
+website leaves out the block, the server log has a warning with the path of the
+file: `Serving "<path>" from GraphQL index without the leading "---" text of its
+body`.
+
+The form cannot save an `mdx` document whose body does not parse. You can save
+it through the API.
+
+A save through the API or the form puts such a block into the body. If the whole
+body does not parse, the website continues to show only the text after the
+block. This is also true for a file with fields whose body starts with such a
+block. A save can change the page for
+an HTML tag in `md`, an open code fence, or a `---foo` closing line. The page
+then shows the block too.
 
 ## Render the value
 

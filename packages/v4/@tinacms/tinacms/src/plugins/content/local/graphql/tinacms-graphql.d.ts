@@ -1,4 +1,5 @@
 declare module '@tinacms/graphql' {
+  import type { parseMDX } from '@tinacms/mdx';
   import type { AbstractLevel } from 'abstract-level';
 
   export type Level = AbstractLevel<
@@ -24,6 +25,17 @@ declare module '@tinacms/graphql' {
     deleteIndexEntriesForPaths(documentPaths: string[]): Promise<void>;
   }
 
+  type SchemaField =
+    | (Parameters<typeof parseMDX>[1] & { type: 'rich-text'; isBody?: boolean })
+    | { type: 'other'; isBody?: boolean };
+
+  export interface TinaSchema {
+    getCollection(name: string): {
+      fields?: SchemaField[];
+      templates?: Array<{ name: string; fields: SchemaField[] }>;
+    };
+  }
+
   export function createDatabaseInternal(config: {
     bridge: FilesystemBridge;
     level: Level;
@@ -36,7 +48,7 @@ declare module '@tinacms/graphql' {
     buildSDK?: boolean;
   }): Promise<{
     graphQLSchema: unknown;
-    tinaSchema: unknown;
+    tinaSchema: TinaSchema;
     lookup: object;
   }>;
 
