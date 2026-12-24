@@ -84,7 +84,7 @@ describe('image field accept guard', () => {
     expect(onChange).toHaveBeenCalledWith('/uploads/b.pdf');
   });
 
-  // Cloudinary reports `original_filename` without the extension, so a
+  // Cloudinary's public id drops the extension, so a
   // filename-only check would refuse every file that store returns.
   it('falls back to src when the filename carries no extension', async () => {
     const { onSelect, onChange, error } = renderField('png');

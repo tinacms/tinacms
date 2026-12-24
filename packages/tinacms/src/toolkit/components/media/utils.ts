@@ -203,6 +203,13 @@ export const freeFilename = (
 export const lastSegment = (path: string): string =>
   path.split('/').filter(Boolean).pop() ?? '';
 
+const chosenNames = new WeakMap<File, string>();
+
+/** Keeps the name the folder check chose for a dropped file, for the message. */
+export const recordChosenName = (file: File, name: string): void => {
+  chosenNames.set(file, name);
+};
+
 /**
  * After an upload, tells the editor any name the store saved that no dropped
  * file had. Several names go in a dialog, which scrolls and stays open.
@@ -217,11 +224,19 @@ export const announceNewNames = (
     lastSegment(filename).normalize('NFC')
   );
   // Cloudinary reports a name without its extension.
-  const bases = sent
-    .filter((name) => !returned.includes(name))
-    .map((name) => splitFilename(name).base);
-  const dropped = new Set([...sent, ...bases]);
-  const names = returned.filter((name) => !dropped.has(name));
+  const dropped = new Set([
+    ...sent,
+    ...sent.map((name) => splitFilename(name).base),
+  ]);
+  const numbered = new Set(
+    files.flatMap((file) => {
+      const chosen = chosenNames.get(file);
+      return chosen && chosen !== cleanFilename(file.name) ? [chosen] : [];
+    })
+  );
+  const names = returned.filter(
+    (name) => numbered.has(name) || !dropped.has(name)
+  );
   if (!names.length) return;
 
   const quoted = names.map((name) => `"${name}"`).join(', ');

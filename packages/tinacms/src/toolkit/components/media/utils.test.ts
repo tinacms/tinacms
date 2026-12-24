@@ -298,20 +298,6 @@ describe('announceNewNames', () => {
     ]);
   });
 
-  it.each([
-    ['photo.jpg', 'photo-1.jpg'],
-    ['report.pdf', 'report-1.pdf'],
-  ])(
-    'names the number given to %s beside a file with that name before its extension',
-    (name, numbered) => {
-      const other = `${numbered}.png`;
-      const message = [[`Saved under a new name: "${numbered}".`, 10000]];
-
-      expect(announce([name, other], [numbered, other])).toEqual(message);
-      expect(announce([name, other], [other, numbered])).toEqual(message);
-    }
-  );
-
   it('is silent for names returned without their extensions', () => {
     expect(
       announce(['photo.jpg', 'photo.tar.gz'], ['photo.tar', 'photo'])

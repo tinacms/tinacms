@@ -12,6 +12,18 @@ export type CloudinaryMediaStoreOptions = {
   baseUrl?: string;
 };
 
+/** The same error, ending with the names Cloudinary gave the files saved before it. */
+const withSavedNames = (
+  cause: unknown,
+  renamed: { from: string; to: string }[]
+): Error => {
+  const reason = cause instanceof Error ? cause.message : String(cause);
+  const names = renamed
+    .map(({ from, to }) => `"${from}" as "${to}"`)
+    .join(', ');
+  return new Error(`${reason}\n\nSaved under new names: ${names}.`, { cause });
+};
+
 export class CloudinaryMediaStore implements MediaStore {
   baseUrl: string;
   constructor(options?: CloudinaryMediaStoreOptions) {
@@ -24,54 +36,65 @@ export class CloudinaryMediaStore implements MediaStore {
 
   async persist(media: MediaUploadOptions[]): Promise<Media[]> {
     const newFiles: Media[] = [];
+    const renamed: { from: string; to: string }[] = [];
 
-    for (const item of media) {
-      const { file, directory } = item;
-      // Normalize/sanitize so the name sent to Cloudinary matches the value
-      // later persisted into content fields.
-      const safeName = sanitizeFilename(file.name);
-      const formData = new FormData();
-      formData.append('file', file, safeName);
-      formData.append('directory', directory);
-      formData.append('filename', safeName);
+    try {
+      for (const item of media) {
+        const { file, directory } = item;
+        // Normalize/sanitize so the name sent to Cloudinary matches the value
+        // later persisted into content fields.
+        const safeName = sanitizeFilename(file.name);
+        const formData = new FormData();
+        formData.append('file', file, safeName);
+        formData.append('directory', directory);
+        formData.append('filename', safeName);
 
-      const res = await this.fetchFunction(this.baseUrl, {
-        method: 'POST',
-        body: formData,
-      });
+        const res = await this.fetchFunction(this.baseUrl, {
+          method: 'POST',
+          body: formData,
+        });
 
-      if (res.status != 200) {
-        const responseData = await res.json();
-        throw new Error(responseData.message);
+        if (res.status != 200) {
+          const responseData = await res.json();
+          throw new Error(responseData.message);
+        }
+        const fileRes = await res.json();
+        /**
+         * Images uploaded to Cloudinary aren't instantly available via the API;
+         * waiting a couple seconds here seems to ensure they show up in the next fetch.
+         */
+        await new Promise((resolve) => {
+          setTimeout(resolve, 2000);
+        });
+        /**
+         * Format the response from Cloudinary to match Media interface
+         * Valid Cloudinary `resource_type` values: `image`, `video`, `raw` and `auto`
+         * uploading a directory is not supported as such, type is defaulted to `file`
+         * https://cloudinary.com/documentation/upload_images#uploading_with_a_direct_call_to_the_rest_api
+         */
+        const savedName: string = fileRes.public_id.split('/').pop();
+        const sentBase = safeName.replace(/(?<=.)\.[^.]+$/, '');
+        if (savedName !== safeName && savedName !== sentBase) {
+          renamed.push({ from: safeName, to: savedName });
+        }
+        const parsedRes: Media = {
+          type: 'file',
+          id: fileRes.public_id,
+          filename: savedName,
+          directory: '/',
+          thumbnails: {
+            '75x75': fileRes.secure_url,
+            '400x400': fileRes.secure_url,
+            '1000x1000': fileRes.secure_url,
+          },
+          src: fileRes.secure_url,
+        };
+
+        newFiles.push(parsedRes);
       }
-      const fileRes = await res.json();
-      /**
-       * Images uploaded to Cloudinary aren't instantly available via the API;
-       * waiting a couple seconds here seems to ensure they show up in the next fetch.
-       */
-      await new Promise((resolve) => {
-        setTimeout(resolve, 2000);
-      });
-      /**
-       * Format the response from Cloudinary to match Media interface
-       * Valid Cloudinary `resource_type` values: `image`, `video`, `raw` and `auto`
-       * uploading a directory is not supported as such, type is defaulted to `file`
-       * https://cloudinary.com/documentation/upload_images#uploading_with_a_direct_call_to_the_rest_api
-       */
-      const parsedRes: Media = {
-        type: 'file',
-        id: fileRes.public_id,
-        filename: fileRes.original_filename,
-        directory: '/',
-        thumbnails: {
-          '75x75': fileRes.secure_url,
-          '400x400': fileRes.secure_url,
-          '1000x1000': fileRes.secure_url,
-        },
-        src: fileRes.secure_url,
-      };
-
-      newFiles.push(parsedRes);
+    } catch (error) {
+      if (!renamed.length) throw error;
+      throw withSavedNames(error, renamed);
     }
     return newFiles;
   }
@@ -110,10 +133,12 @@ export class CloudinaryMediaStore implements MediaStore {
   };
 
   buildQuery(options: MediaListOptions) {
-    const params = Object.keys(options)
-      .filter((key) => options[key] !== '' && options[key] !== undefined)
-      .map((key) => `${key}=${options[key]}`)
-      .join('&');
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(options)) {
+      if (value !== '' && value !== undefined) {
+        params.append(key, String(value));
+      }
+    }
 
     return `?${params}`;
   }

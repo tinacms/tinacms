@@ -4,6 +4,7 @@ import {
   filenameKey,
   freeFilename,
   lastSegment,
+  recordChosenName,
 } from '../components/media/utils';
 import { EventBus } from './event';
 import { DummyMediaStore } from './media-store.default';
@@ -258,9 +259,9 @@ export class MediaManager implements MediaStore {
   async persist(files: MediaUploadOptions[]): Promise<Media[]> {
     // The caller keeps its array and may change it while we wait.
     // A field with no folder to give passes `undefined` or `null`.
-    const uploads = files.map(({ directory, file }) => ({
-      directory: directory ?? '',
-      file,
+    const uploads = files.map((upload) => ({
+      ...upload,
+      directory: upload.directory ?? '',
     }));
     try {
       this.events.dispatch({ type: 'media:upload:start', uploaded: files });
@@ -301,17 +302,19 @@ export class MediaManager implements MediaStore {
       uploads.map(({ file }) => filenameKey(cleanFilename(file.name)))
     );
     const renamed: { from: string; to: string }[] = [];
-    const named = uploads.map(({ directory, file }) => {
+    const named = uploads.map((upload) => {
+      const { directory, file } = upload;
       const taken = takenByFolder.get(folderOf(directory))!;
       const name = freeFilename(file.name, taken, inDrop);
       taken.add(filenameKey(name));
+      recordChosenName(file, name);
       if (name !== cleanFilename(file.name)) {
         renamed.push({ from: file.name, to: name });
       }
-      if (name === file.name) return { directory, file };
+      if (name === file.name) return upload;
       const { type, lastModified } = file;
       return {
-        directory,
+        ...upload,
         file: new File([file], name, { type, lastModified }),
       };
     });
