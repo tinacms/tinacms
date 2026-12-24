@@ -43,4 +43,10 @@ describe.each([
       limit: '20',
     });
   });
+
+  it('sends U+FFFD for half an emoji in a folder name', async () => {
+    const options = { directory: 'post-\ud83d' };
+
+    expect(await sentQuery(options)).toEqual({ directory: 'post-\ufffd' });
+  });
 });
