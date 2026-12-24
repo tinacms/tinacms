@@ -212,7 +212,7 @@ export async function buildV4GraphQL(
           ...base,
           type: f.type,
           isBody: f.isBody,
-          filterable: !!templates?.length,
+          filterable: false,
           templates,
           ...(markdown && { parser: { type: 'markdown' as const } }),
         };

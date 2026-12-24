@@ -413,41 +413,63 @@ it('omits rich-text lists and prop-free component filters from connections and g
   ).toHaveLength(1);
 });
 
-it('omits plain v4 rich-text filters while keeping body queries and scalar filters', async () => {
-  const plain = { name: 'body', type: 'rich-text', isBody: true };
-  const { graphql } = await loadTinaLock({
-    ...richLock,
-    primitives: { 'rich-text': 1, string: 1 },
-    schema: {
-      collections: [
-        { ...richPost, fields: [plain] },
-        {
-          ...richPost,
-          name: 'page',
-          path: 'pages',
-          fields: [post.fields[0], plain],
-        },
-      ],
-    },
-  });
-  const api = buildASTSchema(graphql);
-  expect(validateSchema(api)).toEqual([]);
-  expect(api.getType('PostFilter')).toBeUndefined();
-  expect(
-    validate(
-      api,
-      parse('{ pageConnection(filter:{body:{eq:"Welcome"}}){totalCount} }')
-    )
-  ).toHaveLength(1);
-  expect(
-    validate(
-      api,
-      parse(
-        '{ pageConnection(filter:{title:{eq:"Welcome"}}){edges{node{body}}} }'
+it.each([
+  { kind: 'plain', templates: undefined, predicate: 'eq:"Welcome"' },
+  {
+    kind: 'component',
+    templates: [
+      {
+        name: 'Callout',
+        key: 'Callout',
+        label: 'Callout',
+        fields: [{ name: 'title', type: 'string' }],
+      },
+    ],
+    predicate: 'Callout:{title:{eq:"Welcome"}}',
+  },
+])(
+  'omits $kind v4 rich-text filters while keeping body queries and scalar filters',
+  async ({ templates, predicate }) => {
+    const content = {
+      name: 'body',
+      type: 'rich-text',
+      isBody: true,
+      templates,
+    };
+    const { graphql } = await loadTinaLock({
+      ...richLock,
+      primitives: { 'rich-text': 1, string: 1 },
+      schema: {
+        collections: [
+          { ...richPost, fields: [content] },
+          {
+            ...richPost,
+            name: 'page',
+            path: 'pages',
+            fields: [post.fields[0], content],
+          },
+        ],
+      },
+    });
+    const api = buildASTSchema(graphql);
+    expect(validateSchema(api)).toEqual([]);
+    expect(api.getType('PostFilter')).toBeUndefined();
+    expect(
+      validate(
+        api,
+        parse(`{ pageConnection(filter:{body:{${predicate}}}){totalCount} }`)
       )
-    )
-  ).toEqual([]);
-});
+    ).toHaveLength(1);
+    expect(
+      validate(
+        api,
+        parse(
+          '{ pageConnection(filter:{title:{eq:"Welcome"}}){edges{node{body}}} }'
+        )
+      )
+    ).toEqual([]);
+  }
+);
 
 async function indexDocument(
   lock: unknown,

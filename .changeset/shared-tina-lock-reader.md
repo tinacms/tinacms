@@ -19,7 +19,7 @@ Number and boolean list filters ignore null entries. Filtering a list by an item
 
 Existing datetime sort keys and scalar comparisons stay compatible with previously indexed documents. Reindex existing documents with empty or all-null string lists to include them in sorted results.
 
-V4 schemas omit plain rich-text filters. Rich-text fields remain queryable. Required rich-text list entries reject empty documents, blank paragraphs without content and blank raw Markdown.
+V4 schemas omit rich-text filters, including filters on component properties. Queries can still read rich-text fields and their components. Required rich-text list entries reject empty documents, blank paragraphs without content and blank raw Markdown.
 
 String lists retain null entries in documents and skip them when building sort keys. Reference lists resolve typed documents in the stored order, including repeated and nested references. Generated GraphQL fragments select reference list items through `edges.node`.
 
