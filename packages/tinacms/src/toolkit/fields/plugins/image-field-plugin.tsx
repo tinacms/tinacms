@@ -19,29 +19,6 @@ interface ImageProps {
   accept?: MediaAccept | MediaAccept[];
 }
 
-// Kept outside the component: a field in a closed group unmounts while its
-// upload is still running, and that upload still writes to the form.
-type Choices = { taken: number; written: number };
-const fieldChoices = new WeakMap<object, Map<string, Choices>>();
-
-/**
- * Call when the editor makes a choice (drop, pick or clear). The returned
- * `claim` is called just before writing it, and is false if a newer choice has
- * already been written.
- */
-const takeChoice = (form: object, name: string) => {
-  const byName = fieldChoices.get(form) ?? new Map<string, Choices>();
-  fieldChoices.set(form, byName);
-  const choices = byName.get(name) ?? { taken: 0, written: 0 };
-  byName.set(name, choices);
-  const turn = ++choices.taken;
-  return () => {
-    if (turn < choices.written) return false;
-    choices.written = turn;
-    return true;
-  };
-};
-
 export const ImageField = wrapFieldsWithMeta<InputProps, ImageProps>(
   (props) => {
     const ref = React.useRef(null);
@@ -49,13 +26,9 @@ export const ImageField = wrapFieldsWithMeta<InputProps, ImageProps>(
     const { value } = props.input;
     const src = value;
     const [isImgUploading, setIsImgUploading] = useState(false);
-    const choose = () => takeChoice(props.form, props.input.name);
     let onClear: any;
     if (props.field.clearable) {
-      onClear = () => {
-        choose()();
-        props.input.onChange('');
-      };
+      onClear = () => props.input.onChange('');
     }
 
     React.useEffect(() => {
@@ -64,7 +37,7 @@ export const ImageField = wrapFieldsWithMeta<InputProps, ImageProps>(
       }
     }, [props.field.experimental_focusIntent, ref]);
 
-    async function onChange(claim: () => boolean, media?: Media | Media[]) {
+    async function onChange(media?: Media | Media[]) {
       if (media) {
         const item = Array.isArray(media) ? media[0] : media;
 
@@ -87,7 +60,7 @@ export const ImageField = wrapFieldsWithMeta<InputProps, ImageProps>(
             ? cms.media.store.parse(item)
             : item.src || item;
 
-        if (claim()) props.input.onChange(parsedValue);
+        props.input.onChange(parsedValue);
       }
     }
     const uploadDir = props.field.uploadDir || (() => '');
@@ -104,13 +77,12 @@ export const ImageField = wrapFieldsWithMeta<InputProps, ImageProps>(
           cms.media.open({
             allowDelete: true,
             directory,
-            onSelect: (media: Media) => onChange(choose(), media),
+            onSelect: onChange,
             accept: props.field.accept,
           });
         }}
         onDrop={async ([file]: File[], fileRejections) => {
           setIsImgUploading(true);
-          const claim = choose();
           try {
             if (file) {
               const directory = uploadDir(props.form.getState().values);
@@ -121,7 +93,7 @@ export const ImageField = wrapFieldsWithMeta<InputProps, ImageProps>(
                 },
               ]);
               if (media) {
-                await onChange(claim, media);
+                await onChange(media);
               }
             }
 

@@ -11,7 +11,6 @@ import {
   MediaListError,
   MediaListOffset,
 } from '@toolkit/core';
-import { encodeUrlIfNeeded } from '@toolkit/core/encode-url';
 import { LoadingDots } from '@toolkit/form-builder';
 import { CloseIcon, TrashIcon } from '@toolkit/icons';
 import { FullscreenModal, Modal, ModalBody } from '@toolkit/react-modals';
@@ -162,23 +161,6 @@ const defaultListError = new MediaListError({
   docsLink: 'https://tina.io/docs/r/repo-based-media',
 });
 
-/**
- * One tile per file: keeps the first item for each `src`. Matching is not on
- * `id`, which a Cloudinary image and video can share.
- */
-const uniqueBySrc = (items: Media[]) => {
-  const seen = new Set<string>();
-  return items.filter((item) => {
-    if (item.type === 'dir' || !item.src) return true;
-    if (seen.has(item.src)) return false;
-    seen.add(item.src);
-    return true;
-  });
-};
-
-const mediaKey = (item: Media) =>
-  item.type === 'dir' ? `dir:${item.id}` : item.src || item.id;
-
 export function MediaPicker({
   allowDelete,
   onSelect,
@@ -295,9 +277,7 @@ export function MediaPicker({
       });
       if (requestId !== listRequestRef.current) return;
       setList((prev) => {
-        const items = offset
-          ? uniqueBySrc([...prev.items, ..._list.items])
-          : _list.items;
+        const items = offset ? [...prev.items, ..._list.items] : _list.items;
         const newSrcs = newMediaSrcsRef.current;
         return {
           items:
@@ -497,13 +477,8 @@ export function MediaPicker({
             fileType: extensions.join(','),
             fileCount: mediaItems.length,
           });
-          // Listed items have an encoded `src`, so compare like with like.
-          const uploaded = mediaItems.map((item) => ({
-            ...item,
-            src: encodeUrlIfNeeded(item.src),
-          }));
-          setActiveItem(uploaded[0]);
-          newMediaSrcsRef.current = new Set(uploaded.map((x) => x.src));
+          setActiveItem(mediaItems[0]);
+          newMediaSrcsRef.current = new Set(mediaItems.map((x) => x.src));
           if (mediaFilter === 'folders') {
             setMediaFilter('all');
           }
@@ -515,11 +490,11 @@ export function MediaPicker({
           } else {
             setList((mediaList) => {
               return {
-                items: uniqueBySrc([
+                items: [
                   // all the newly added items are new
-                  ...uploaded.map((x) => ({ ...x, new: true })),
+                  ...mediaItems.map((x) => ({ ...x, new: true })),
                   ...mediaList.items,
-                ]),
+                ],
                 nextOffset: mediaList.nextOffset,
               };
             });
@@ -732,7 +707,7 @@ export function MediaPicker({
                   <ul className='w-full flex flex-col -mb-px'>
                     {visibleItems.map((item: Media) => (
                       <ListMediaItem
-                        key={mediaKey(item)}
+                        key={item.id}
                         item={item}
                         onClick={onClickMediaItem}
                         active={activeItem && activeItem.id === item.id}
@@ -749,7 +724,7 @@ export function MediaPicker({
                         <ul className='grid grid-cols-2 gap-4 @md:grid-cols-3 @2xl:grid-cols-4 @4xl:grid-cols-5'>
                           {folders.map((item: Media) => (
                             <GridFolderItem
-                              key={mediaKey(item)}
+                              key={item.id}
                               item={item}
                               onClick={onClickMediaItem}
                             />
@@ -765,7 +740,7 @@ export function MediaPicker({
                         <ul className='grid grid-cols-2 gap-4 @sm:grid-cols-3 @lg:grid-cols-4 @2xl:grid-cols-6 @4xl:grid-cols-8'>
                           {files.map((item: Media) => (
                             <GridMediaItem
-                              key={mediaKey(item)}
+                              key={item.id}
                               item={item}
                               onClick={onClickMediaItem}
                               active={activeItem && activeItem.id === item.id}

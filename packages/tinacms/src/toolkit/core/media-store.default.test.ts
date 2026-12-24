@@ -1,7 +1,7 @@
 import type { MediaWorkflowConfirmBranchEvent } from '@toolkit/form-builder/editorial-workflow-utils';
 import type { TinaCMS } from '@toolkit/tina-cms';
 import { EventBus } from './event';
-import type { Media, MediaListOptions, MediaUploadOptions } from './media';
+import type { Media, MediaUploadOptions } from './media';
 import { MediaRenameError } from './media';
 import { TinaMediaStore } from './media-store.default';
 import { MediaUploadUnconfirmedError } from './media-upload-unconfirmed-error';
@@ -2782,41 +2782,34 @@ describe('TinaMediaStore — finding what was just uploaded', () => {
     return settled;
   };
 
-  const unlisted = `"a.png" was uploaded but couldn't be listed. Refresh the media library to find it.`;
+  const notShown = `"a.png" was uploaded but couldn't be shown here. Refresh the media library and look for it.`;
 
   it.each([false, true])(
-    'returns a file from a later page (branch workflow: %s)',
+    'reads one page and names a file beyond it (branch workflow: %s)',
     async (usingProtectedBranch) => {
       const { store, fetchWithToken, alerts } = buildStore({
         usingProtectedBranch,
       });
       fetchWithToken
         .mockResolvedValueOnce(signedUrl())
-        .mockResolvedValueOnce(page(['0.png'], 'next'))
-        .mockResolvedValueOnce(page(['a.png']));
+        .mockResolvedValueOnce(page(['0.png'], 'next'));
 
-      const { media } = await persistPng(store);
+      await expect(persistPng(store)).resolves.toEqual({ media: [] });
 
-      expect(media).toMatchObject([{ filename: 'a.png' }]);
-      expect(fetchWithToken.mock.calls[2][0]).toContain('&cursor=next');
-      expect(alerts.warn).not.toHaveBeenCalled();
+      expect(fetchWithToken).toHaveBeenCalledTimes(2);
+      expect(alerts.warn).toHaveBeenCalledExactlyOnceWith(notShown, 0);
     }
   );
 
-  it.each([
-    ['the file is not listed', () => page(['0.png'])],
-    ['the listing fails', () => makeJsonResponse(401, {})],
-    ['the listing repeats its cursor', () => page(['0.png'], 'same')],
-  ])('names the file when %s', async (_, listing) => {
+  it('names the file when the listing fails', async () => {
     const { store, fetchWithToken, alerts } = buildStore();
     fetchWithToken
       .mockResolvedValueOnce(signedUrl())
-      .mockImplementation(async () => listing());
+      .mockResolvedValueOnce(makeJsonResponse(401, {}));
 
     await expect(persistPng(store)).resolves.toEqual({ media: [] });
 
-    expect(alerts.warn).toHaveBeenCalledExactlyOnceWith(unlisted, 0);
-    expect(fetchWithToken.mock.calls.length).toBeLessThanOrEqual(3);
+    expect(alerts.warn).toHaveBeenCalledExactlyOnceWith(notShown, 0);
   });
 
   const persistTwo = async (store: TinaMediaStore) => {
@@ -2831,7 +2824,7 @@ describe('TinaMediaStore — finding what was just uploaded', () => {
     return settled;
   };
 
-  it('names every unlisted file in one warning', async () => {
+  it('names every file it cannot show in one warning', async () => {
     const { store, fetchWithToken, alerts } = buildStore();
     fetchWithToken
       .mockResolvedValueOnce(signedUrl())
@@ -2841,84 +2834,27 @@ describe('TinaMediaStore — finding what was just uploaded', () => {
     await persistTwo(store);
 
     expect(alerts.warn).toHaveBeenCalledExactlyOnceWith(
-      `"a.png", "b.png" were uploaded but couldn't be listed. Refresh the media library to find them.`,
+      `"a.png", "b.png" were uploaded but couldn't be shown here. Refresh the media library and look for them.`,
       0
     );
   });
 
-  it('stays on the branch it sent to when another workflow starts', async () => {
-    const { store, fetchWithToken, api } = buildStore();
+  it('returns the files it finds and names only the others', async () => {
+    const { store, fetchWithToken, alerts } = buildStore();
     fetchWithToken
       .mockResolvedValueOnce(signedUrl())
-      .mockImplementationOnce(async () => {
-        api.branch = 'other';
-        return page(['0.png'], 'next');
-      })
-      .mockResolvedValueOnce(page(['a.png']));
+      .mockResolvedValueOnce(signedUrl())
+      .mockResolvedValue(page(['a.png']));
 
-    await persistPng(store);
+    await expect(persistTwo(store)).resolves.toMatchObject([
+      { filename: 'a.png' },
+    ]);
 
-    expect(fetchWithToken.mock.calls[2][0]).toContain('&branch=main');
+    expect(alerts.warn).toHaveBeenCalledExactlyOnceWith(
+      `"b.png" was uploaded but couldn't be shown here. Refresh the media library and look for it.`,
+      0
+    );
   });
-
-  class RewritingStore extends TinaMediaStore {
-    constructor(
-      cms: TinaCMS,
-      private forward: (options: MediaListOptions) => MediaListOptions
-    ) {
-      super(cms);
-    }
-
-    async list(options: MediaListOptions) {
-      const { items, nextOffset } = await super.list(this.forward(options));
-      return {
-        items: items.map((item) => ({
-          ...item,
-          src: item.src.replace('assets.example', 'custom.example'),
-        })),
-        nextOffset,
-      };
-    }
-  }
-
-  it.each<[string, (options: MediaListOptions) => MediaListOptions, string]>([
-    ['passed on', (options) => options, 'main'],
-    ['spread', (options) => ({ ...options }), 'main'],
-    [
-      'rebuilt',
-      ({ directory, offset, limit, thumbnailSizes }) => ({
-        directory,
-        offset,
-        limit,
-        thumbnailSizes,
-      }),
-      'other',
-    ],
-  ])(
-    'looks uploads up through an overridden list() with options %s',
-    async (_, forward, laterBranch) => {
-      const { cms, fetchWithToken, api } = buildStore();
-      fetchWithToken
-        .mockResolvedValueOnce(signedUrl())
-        .mockResolvedValueOnce(signedUrl())
-        .mockImplementationOnce(async () => {
-          api.branch = 'other';
-          return page(['a.png'], 'next');
-        })
-        .mockResolvedValueOnce(page(['b.png']));
-
-      const media = await persistTwo(new RewritingStore(cms, forward));
-
-      expect(media.map((item) => item.src)).toEqual([
-        'https://custom.example/a.png',
-        'https://custom.example/b.png',
-      ]);
-      expect(fetchWithToken.mock.calls[2][0]).toContain('&branch=main');
-      expect(fetchWithToken.mock.calls[3][0]).toContain(
-        `&branch=${laterBranch}`
-      );
-    }
-  );
 
   it.each([false, true])(
     'says a file may be saved when storage never answers (branch workflow: %s)',
@@ -2948,19 +2884,6 @@ describe('TinaMediaStore — finding what was just uploaded', () => {
     }
   );
 
-  it('stops after 1000 pages', async () => {
-    const { store, fetchWithToken, alerts } = buildStore();
-    let cursor = 0;
-    fetchWithToken
-      .mockResolvedValueOnce(signedUrl())
-      .mockImplementation(async () => page([], `${++cursor}`));
-
-    await persistPng(store);
-
-    expect(cursor).toBe(1000);
-    expect(alerts.warn).toHaveBeenCalledExactlyOnceWith(unlisted, 0);
-  });
-
   it.each(['workflow failed', 'Timed out waiting for workflow status'])(
     'names every sent file when the branch workflow ends with "%s"',
     async (reason) => {
@@ -2974,11 +2897,11 @@ describe('TinaMediaStore — finding what was just uploaded', () => {
       events.subscribe('media:workflow:error', onError);
       fetchWithToken.mockImplementation(async () => signedUrl());
 
-      await expect(persistPng(store)).resolves.toEqual({ media: [] });
+      await expect(persistTwo(store)).resolves.toEqual([]);
 
       expect(onError).toHaveBeenCalledOnce();
       expect(alerts.warn).toHaveBeenCalledExactlyOnceWith(
-        `The branch workflow didn't finish. "a.png" may have been saved.`,
+        `The branch workflow didn't finish. "a.png", "b.png" may have been saved.`,
         0
       );
     }

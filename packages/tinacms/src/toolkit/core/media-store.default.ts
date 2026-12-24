@@ -49,13 +49,6 @@ interface MediaWorkflowRequest {
 /** TinaCloud itself said the request failed, as opposed to us not hearing back. */
 class MediaRequestFailedError extends Error {}
 
-// Carried on list() options so a subclass that overrides list() still shapes
-// the upload lookup.
-const LOOKUP_BRANCH = Symbol('lookupBranch');
-type ListOptionsWithBranch = MediaListOptions & { [LOOKUP_BRANCH]?: string };
-
-const MAX_UPLOADED_ENTRY_PAGES = 1000;
-
 const MEDIA_WORKFLOW_STEP = {
   BRANCH: 1,
   CONTENT: 2,
@@ -553,12 +546,13 @@ export class TinaMediaStore implements MediaStore {
       return this.persistCloudViaWorkflow(media, decision.context);
     }
 
-    // Read once: another upload's workflow can move the branch while we wait.
-    const branch = this.encodedBranchParam();
+    const branchQuery = this.branchQueryParam();
     for (const item of media) {
-      await this.uploadCloudMediaItem(item, branch, { waitForStatus: true });
+      await this.uploadCloudMediaItem(item, branchQuery, {
+        waitForStatus: true,
+      });
     }
-    return this.fetchUploadedEntries(media, branch);
+    return this.fetchUploadedEntries(media);
   }
 
   /**
@@ -574,14 +568,16 @@ export class TinaMediaStore implements MediaStore {
     branchContext: MediaBranchContext
   ): Promise<Media[]> {
     try {
-      const branch = this.encodedBranchParam();
+      const branchQuery = this.branchQueryParam();
       for (const item of media) {
-        await this.uploadCloudMediaItem(item, branch, { waitForStatus: false });
+        await this.uploadCloudMediaItem(item, branchQuery, {
+          waitForStatus: false,
+        });
       }
 
       let entries: Media[] | undefined;
       await this.finalizeMediaWorkflow(branchContext, async () => {
-        entries = await this.fetchUploadedEntries(media, branch);
+        entries = await this.fetchUploadedEntries(media);
       });
       if (!entries) {
         const names = media
@@ -602,7 +598,7 @@ export class TinaMediaStore implements MediaStore {
 
   private async uploadCloudMediaItem(
     item: MediaUploadOptions,
-    encodedBranch: string,
+    branchQuery: string,
     { waitForStatus = true }: { waitForStatus?: boolean } = {}
   ): Promise<void> {
     // Sanitize the new file's name so the upload URL, the stored asset, and the
@@ -614,9 +610,7 @@ export class TinaMediaStore implements MediaStore {
     const contentType = item.file.type || 'application/octet-stream';
     const contentTypeQuery = `?contentType=${encodeURIComponent(contentType)}`;
     const res = await this.api.authProvider.fetchWithToken(
-      `${this.url}/upload_url/${path}${contentTypeQuery}${
-        encodedBranch ? `&branch=${encodedBranch}` : ''
-      }`,
+      `${this.url}/upload_url/${path}${contentTypeQuery}${branchQuery.replace('?', '&')}`,
       { method: 'GET' }
     );
 
@@ -695,76 +689,61 @@ export class TinaMediaStore implements MediaStore {
    * Constructing those URLs on the client would mirror server-side branch
    * routing and CDN-host logic, which is fragile to keep in sync.
    *
-   * Best-effort: the upload has already succeeded, so a file that can't be
-   * listed is left out of the result and named in one warning instead.
+   * Best-effort: the upload has already succeeded, so a file that isn't on the
+   * first page of its directory (e.g. very large directories), or whose listing
+   * failed, is left out of the result and named in one warning.
    */
   private async fetchUploadedEntries(
-    media: MediaUploadOptions[],
-    encodedBranch: string
+    media: MediaUploadOptions[]
   ): Promise<Media[]> {
     const byDirectory = this.groupMediaByDirectory(media);
 
+    const thumbnailSizes = [
+      { w: 75, h: 75 },
+      { w: 400, h: 400 },
+      { w: 1000, h: 1000 },
+    ];
+
     const results: Media[] = [];
-    const unlisted = new Set<string>();
+    const notShown = new Set<string>();
     for (const [directory, items] of byDirectory) {
-      // The server stores the file under the sanitized name we sent at upload
-      // time, so match the canonical listing on the same value.
-      const names = items.map((item) => sanitizeFilename(item.file.name));
-      const found = await this.findListedFiles(directory, names, encodedBranch);
-      for (const name of names) {
+      const found = new Map<string, Media>();
+      try {
+        const listed = await this.list({
+          directory,
+          limit: Math.max(100, items.length * 4),
+          thumbnailSizes,
+        });
+        for (const entry of listed.items) {
+          if (entry.type === 'file') {
+            found.set(entry.filename, entry);
+          }
+        }
+      } catch (err) {
+        console.error('Failed to fetch canonical media entries:', err);
+      }
+      for (const item of items) {
+        // The server stores the file under the sanitized name we sent at
+        // upload time, so match the canonical listing on the same value.
+        const name = sanitizeFilename(item.file.name);
         const entry = found.get(name);
         if (entry) {
           results.push(entry);
         } else {
-          unlisted.add(name);
+          notShown.add(name);
         }
       }
     }
-    if (unlisted.size) {
-      const names = [...unlisted].map((name) => `"${name}"`).join(', ');
+    if (notShown.size) {
+      const names = [...notShown].map((name) => `"${name}"`).join(', ');
       const [verb, pronoun] =
-        unlisted.size === 1 ? ['was', 'it'] : ['were', 'them'];
+        notShown.size === 1 ? ['was', 'it'] : ['were', 'them'];
       this.cms.alerts.warn(
-        `${names} ${verb} uploaded but couldn't be listed. Refresh the media library to find ${pronoun}.`,
+        `${names} ${verb} uploaded but couldn't be shown here. Refresh the media library and look for ${pronoun}.`,
         0
       );
     }
     return results;
-  }
-
-  private async findListedFiles(
-    directory: string,
-    names: string[],
-    encodedBranch: string
-  ): Promise<Map<string, Media>> {
-    const missing = new Set(names);
-    const found = new Map<string, Media>();
-    const seenCursors = new Set<MediaList['nextOffset']>();
-    let offset: MediaList['nextOffset'];
-
-    try {
-      for (let page = 0; page < MAX_UPLOADED_ENTRY_PAGES; page++) {
-        const options: ListOptionsWithBranch = {
-          directory,
-          offset,
-          limit: Math.max(100, names.length * 4),
-          thumbnailSizes: CANONICAL_THUMBNAIL_SIZES,
-          [LOOKUP_BRANCH]: encodedBranch,
-        };
-        const { items, nextOffset } = await this.list(options);
-        for (const entry of items) {
-          if (entry.type === 'file' && missing.delete(entry.filename)) {
-            found.set(entry.filename, entry);
-          }
-        }
-        if (!missing.size || !nextOffset || seenCursors.has(nextOffset)) break;
-        seenCursors.add(nextOffset);
-        offset = nextOffset;
-      }
-    } catch (err) {
-      console.error('Failed to fetch canonical media entries:', err);
-    }
-    return found;
   }
 
   /** Media root as a `/uploads/`-style prefix for local `src` values. */
@@ -1185,9 +1164,7 @@ export class TinaMediaStore implements MediaStore {
 
     let res;
     if (!this.isLocal) {
-      const encodedBranch =
-        (options as ListOptionsWithBranch)[LOOKUP_BRANCH] ??
-        this.encodedBranchParam();
+      const encodedBranch = this.encodedBranchParam();
       res = await this.api.authProvider.fetchWithToken(
         `${this.listUrl}/list/${options.directory || ''}?limit=${
           options.limit || 20

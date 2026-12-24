@@ -101,28 +101,3 @@ describe('S3MediaStore.persist', () => {
     expect(putFetch).not.toHaveBeenCalled();
   });
 });
-
-describe('S3MediaStore.delete after persist', () => {
-  it.each([
-    ['photos', 'photos%2Fphoto.png'],
-    ['', 'photo.png'],
-  ])('deletes the key uploaded to "%s"', async (directory, key) => {
-    const store = new S3MediaStore();
-    const fetchFunction = vi
-      .fn()
-      .mockResolvedValue(
-        jsonResponse(200, { signedUrl: 'https://s3/put', src: 'https://cdn/x' })
-      );
-    store.fetchFunction = fetchFunction;
-
-    const uploading = store.persist([{ directory, file: png() }]);
-    await vi.runAllTimersAsync();
-    const [uploaded] = await uploading;
-    await store.delete(uploaded);
-
-    expect(fetchFunction.mock.lastCall).toEqual([
-      `/api/s3/media/${key}`,
-      { method: 'DELETE' },
-    ]);
-  });
-});

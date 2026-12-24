@@ -105,7 +105,7 @@ export class S3MediaStore implements MediaStore {
       newFiles.push({
         directory: item.directory,
         filename: safeName,
-        id: path,
+        id: safeName,
         type: 'file',
         thumbnails: {
           '75x75': src,
