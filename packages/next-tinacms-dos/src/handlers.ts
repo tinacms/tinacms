@@ -89,18 +89,19 @@ async function uploadMedia(
   mediaRoot: string,
   cdnUrl: string
 ) {
-  const upload = promisify(
-    multer({
-      storage: multer.diskStorage({
-        destination: (req, file, cb) => {
-          cb(null, os.tmpdir());
-        },
-        filename: (req, file, cb) => {
-          cb(null, safeUploadName(file.originalname));
-        },
-      }),
-    }).single('file')
-  );
+  // multer reads filenames as latin1 by default; @types/multer lacks the option.
+  const options: multer.Options & { defParamCharset: 'utf8' } = {
+    defParamCharset: 'utf8',
+    storage: multer.diskStorage({
+      destination: (req, file, cb) => {
+        cb(null, os.tmpdir());
+      },
+      filename: (req, file, cb) => {
+        cb(null, safeUploadName(file.originalname));
+      },
+    }),
+  };
+  const upload = promisify(multer(options).single('file'));
   // eslint-disable-next-line @typescript-eslint/ban-ts-comment
   // @ts-ignore
   await upload(req, res);
