@@ -19,38 +19,37 @@ import {
   stringOf,
   unwrap,
   valueOf,
-  V3_PACKAGE,
   V4_PACKAGE,
 } from './pass';
 import { resolveModule } from './project';
-import { REASONS } from './report';
+import { FIELD_ACTIONS, REASONS, TEMPLATE_ACTIONS } from './report';
 import { V3_FIELD_TYPES, V3_OPTIONS } from './v3-options';
 
-// Point at the import when there is one, because the fix starts there.
+// Points at the import when there is one, because the fix starts there.
 const reportName = (
   pass: Pass,
   id: ts.Identifier,
   declaration: ts.Declaration | undefined,
-  kind: string
+  kind: Role
 ) => {
-  const { checker, editable, optionsFor } = pass.project;
+  const { checker, program, editable, optionsFor } = pass.project;
   const importDeclaration = importDeclarationOf(checker, id);
   const specifier = importDeclaration?.moduleSpecifier;
   const target =
     specifier && ts.isStringLiteral(specifier)
       ? resolveModule(specifier.text, id.getSourceFile().fileName, optionsFor)
       : undefined;
-  const declared = declaration?.getSourceFile().fileName;
+  const loaded = target ? program.getSourceFile(target) : undefined;
+  const declared = declaration?.getSourceFile();
   const outside =
-    (target !== undefined && !editable.has(target)) ||
+    (target !== undefined && !(loaded && editable.has(loaded))) ||
     (declared !== undefined && !editable.has(declared));
   const action = outside
     ? REASONS.outside
     : !declaration
       ? REASONS.unresolved
       : REASONS.literal('a `const` object or list');
-  const at = importDeclaration ?? id;
-  report(pass, at, {
+  report(pass, importDeclaration ?? id, {
     kind: importDeclaration ? 'import' : kind,
     name: id.text,
     title: outside ? 'outside the project' : 'unreadable name',
@@ -65,8 +64,8 @@ export interface Followed {
 }
 
 /**
- * Unwraps an expression and follows names to their `const`. `left` means the
- * const is shared and stays as written. `undefined` means it was reported.
+ * Unwraps an expression and follows names to their `const`. `undefined` means
+ * that it reported a name that it cannot follow.
  */
 export const follow = (
   pass: Pass,
@@ -74,7 +73,7 @@ export const follow = (
   role: Role,
   types: ts.TypeNode[] = [],
   seen: Set<ts.Declaration> = new Set()
-): Followed | 'left' | undefined => {
+): Followed | undefined => {
   const node = unwrap(expression, types);
   pass.files.add(node.getSourceFile());
   const { checker, editable } = pass.project;
@@ -86,41 +85,14 @@ export const follow = (
   if (
     !declaration ||
     !initializer ||
-    !editable.has(declaration.getSourceFile().fileName) ||
+    !editable.has(declaration.getSourceFile()) ||
     seen.has(declaration)
   ) {
     reportName(pass, id, declaration, role);
     return undefined;
   }
   seen.add(declaration);
-  const reach = pass.reached.get(declaration) ?? {
-    declaration,
-    roles: new Set<Role>(),
-    refs: new Set<ts.Identifier>(),
-  };
-  reach.roles.add(role);
-  reach.refs.add(id);
-  pass.reached.set(declaration, reach);
   pass.files.add(declaration.getSourceFile());
-
-  const left = pass.left.get(declaration);
-  if (left) {
-    const object = unwrap(initializer);
-    report(
-      pass,
-      declaration,
-      {
-        kind: role,
-        name:
-          (ts.isObjectLiteralExpression(object) && stringOf(object, 'name')) ||
-          id.text,
-        title: 'shared',
-        action: left.action,
-      },
-      left.use
-    );
-    return 'left';
-  }
   if (ts.isVariableDeclaration(declaration) && declaration.type) {
     types.push(declaration.type);
   }
@@ -167,7 +139,6 @@ export const walkList = (
   role: 'collections' | 'fields' | 'templates'
 ): boolean => {
   const found = follow(pass, expression, role);
-  if (found === 'left') return true;
   if (!found) return false;
   const { node, types } = found;
   if (!ts.isArrayLiteralExpression(node)) {
@@ -195,68 +166,29 @@ export const walkList = (
 
 const walkCollection = (pass: Pass, expression: ts.Expression) => {
   const found = follow(pass, expression, 'collection');
-  if (!found || found === 'left') return;
+  if (!found) return;
   const { node, types } = found;
   const defined = isV4Call(pass, node, 'defineCollection');
   let object = node;
   if (defined && node.arguments[0]) {
     const argument = follow(pass, node.arguments[0], 'collection', types);
-    if (!argument || argument === 'left') return;
+    if (!argument) return;
     object = argument.node;
   }
   if (!ts.isObjectLiteralExpression(object)) {
     byHand(pass, object, 'collection');
     return;
   }
-  const typed = types.some((type) =>
-    isTypeFrom(pass, type, V4_PACKAGE, 'CollectionSchema')
-  );
-  // Inline in a v4 `defineConfig` is part of its argument, so a v4 node.
-  const inline = pass.v4 && unwrap(expression) === object;
-  // A run gives each collection it converts a `format`, so a later run keeps
-  // one that has it. A shared one that a person freed still looks like v3.
-  const converted =
-    pass.v4 &&
-    !!findProperty(object, 'format') &&
-    !looksV3(pass, object, types);
   convertCollection(pass, object, {
-    v4Node: defined || typed || inline || converted,
+    v4Node: pass.v4 || defined,
     types,
     walkList,
   });
 };
 
-const isTypeFrom = (
-  pass: Pass,
-  type: ts.TypeNode,
-  module: string,
-  name: string
-): boolean => {
-  if (!ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) {
-    return false;
-  }
-  const from = importOf(pass.project.checker, type.typeName);
-  return from?.module === module && from.imported === name;
-};
-
-// What no run leaves behind: the v3 type, or actions still under `ui`.
-const looksV3 = (
-  pass: Pass,
-  object: ts.ObjectLiteralExpression,
-  types: ts.TypeNode[]
-): boolean => {
-  const ui = literalValue(object, 'ui');
-  return (
-    types.some((type) => isTypeFrom(pass, type, V3_PACKAGE, 'Collection')) ||
-    (!!ui &&
-      ts.isObjectLiteralExpression(ui) &&
-      !!findProperty(ui, 'allowedActions'))
-  );
-};
-
 const walkField = (pass: Pass, expression: ts.Expression) => {
   const found = follow(pass, expression, 'field');
-  if (!found || found === 'left') return;
+  if (!found) return;
   const { node } = found;
   if (ts.isCallExpression(node)) {
     const builder = builderOf(pass, node);
@@ -265,7 +197,7 @@ const walkField = (pass: Pass, expression: ts.Expression) => {
       return;
     }
     const argument = follow(pass, node.arguments[0], 'field');
-    if (!argument || argument === 'left') return;
+    if (!argument) return;
     if (ts.isObjectLiteralExpression(argument.node)) {
       walkBuilt(pass, argument.node, builder);
     } else {
@@ -339,6 +271,28 @@ const takenByBuilder = (
   return false;
 };
 
+// `ui` actions that depend on the kind of list.
+const builderUiActions = (
+  pass: Pass,
+  object: ts.ObjectLiteralExpression,
+  builder: string
+): Record<string, string> => {
+  const blocks = builder === 'array' && !!findProperty(object, 'templates');
+  const item = literalValue(object, 'of');
+  const objects =
+    builder === 'array' &&
+    !!item &&
+    ts.isCallExpression(item) &&
+    builderOf(pass, item) === 'object';
+  if (blocks || objects) {
+    return {
+      'ui.previewSrc': TEMPLATE_ACTIONS['ui.previewSrc']!,
+      ...(blocks && { 'ui.visualSelector': REASONS.picker }),
+    };
+  }
+  return { 'ui.itemProps': FIELD_ACTIONS['ui.previewSrc']! };
+};
+
 const walkBuilt = (
   pass: Pass,
   object: ts.ObjectLiteralExpression,
@@ -354,13 +308,12 @@ const walkBuilt = (
     });
     return;
   }
-  const blocks = builder === 'array' && !!findProperty(object, 'templates');
   reportUi(
     pass,
     object,
     'field',
     name,
-    blocks ? { 'ui.visualSelector': REASONS.picker } : undefined
+    builderUiActions(pass, object, builder)
   );
   for (const property of object.properties) {
     const key = propertyName(property)!;
@@ -410,7 +363,7 @@ const holdsV3Fields = (
 
 const walkTemplate = (pass: Pass, expression: ts.Expression) => {
   const found = follow(pass, expression, 'template');
-  if (!found || found === 'left') return;
+  if (!found) return;
   const { node } = found;
   if (!ts.isObjectLiteralExpression(node)) {
     byHand(pass, node, 'template');

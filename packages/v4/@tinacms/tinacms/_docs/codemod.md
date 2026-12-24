@@ -1,6 +1,21 @@
 # Codemod
 
-`tinacms codemod` moves the config of a v3 project to v4. It reads `tina/config` and follows the schema through your imports. It rewrites each item that has one clear v4 form. It lists all other items by file and line.
+`tinacms codemod` moves the config of a v3 project to v4. It reads `tina/config` and follows the schema through your imports. It lists what it does not convert by file and line, with an action.
+
+## The one rule for edits
+
+The command never changes or removes a value that you wrote. It only does these:
+
+- It changes a v3 import name to the v4 name.
+- It changes the type `Collection` to `CollectionSchema`.
+- It takes `defineSchema(...)` off the object that it returns.
+- It adds `plugins` to a config that has none.
+- It adds `format: 'md'` to a collection that has none, because v3 assumes it.
+
+Other code reads the same values as before. Two things change for that code:
+
+- `defineConfig` from v4 returns only `plugins`, `schema`, `build`, `rpcUrl` and `projectName`. Code that reads another setting from the result must get it from another place.
+- `CollectionSchema` has fewer names than the v3 type `Collection`. The type checker finds the code that needs one of those.
 
 ## Before you run it
 
@@ -17,36 +32,36 @@
 1. `tinacms codemod --dry-run` prints a diff and the list. It writes nothing. `git apply` of the diff from the root of the repository gives the same files as a real run.
 2. `tinacms codemod` writes the files and prints each path.
 3. Format the changed files.
-4. Delete the files of the admin that v3 built (`<publicFolder>/<outputFolder>`). Delete no other file. `tinacms codegen` keeps an existing `index.html`.
-5. Run `tinacms codegen` and the type checker until both pass.
+4. Run `tinacms codegen` and the type checker until both pass. Give `codegen` the same `--root` and `--config`.
+5. `codegen` keeps an `index.html` in the admin folder (`<publicFolder>/<outputFolder>`). If that file is the v3 admin, delete that one file and run `codegen` again. The v4 file loads `/tina/admin.tsx`, and the v3 file does not.
+6. If the admin folder has a `.gitignore` with an `index.html` line, remove the line.
 
 You can run the command again after a change by hand. A second run does not write converted code again.
 
-The command does not read your Vite config. For a `mediaRoot` other than `uploads`, the reminder about `tinaLocalDataLayerVitePlugin` stays on each run.
-
 Options: `--root <dir>` sets the project root. `--config <path>` names the config. The exit code is 1 only when the command cannot run.
 
-## What it converts
+## What it handles
 
-- `defineConfig` and `defineStaticConfig` from `tinacms` become `defineConfig` from `@tinacms/tinacms`.
-- `defineSchema(...)` goes. The object stays.
-- A config with no `plugins` gets `localContentPlugin()` and `localMediaPlugin()`.
-- `media.tina` with a literal `mediaRoot` and the same `publicFolder` as `build` moves to `localMediaPlugin({ mediaRoot })`.
-- The type `Collection` becomes `CollectionSchema`.
-- In a collection, `path` loses one slash at each end, a missing `format` becomes `md`, and `ui.allowedActions` becomes `allowedActions`.
+- The config that the default export of the config file leads to.
+- `defineConfig` and `defineStaticConfig` from `tinacms`.
+- `defineSchema(...)`.
+- A config with no `plugins`. It gets `localContentPlugin()` and `localMediaPlugin()`. A literal `media.tina.mediaRoot` goes to the `localMediaPlugin` that the command adds.
+- The type `Collection`.
+- A collection with no `format`.
 
 ## What you do by hand
 
 - Fields, templates, blocks and embeds. Write them with the `t.*` builders.
-- All settings in the list. Each group says what to do.
-- A `const` that has a second use. The command leaves it as written.
-- A use of a `const` that the command does not see. Check these by hand: `.astro`, `.vue`, `.svelte` and `.mdx` files, files that git ignores, and files outside `--root`.
+- All settings in the list. Each group says what to do. For example, `media`, a `path` with a slash at an end and `ui.allowedActions` stay until you change them.
 - Code that the command cannot read: function calls, ternaries, computed keys and `let`.
 - Code in `node_modules`, in a file that git ignores, or outside the root.
 - The site code, the custom field components and `package.json`.
 
+Other code can read an object that you change. Search your project for its name first.
+
 ## Notes for v4
 
+- v3 stores an image as `/uploads/hero.jpg`. v4 stores `hero.jpg`. The codemod changes no document. A `t.image` field cannot save the v3 form.
 - `required()` has no effect on a boolean field.
 - The templates of one collection must give their `isBody` field the same name.
-- `codegen` loads the config and every file it imports without the `paths` of your `tsconfig`. Make an alias import there relative, or move the schema out of the component file.
+- `codegen` loads the config and every file that it imports without the `paths` of your `tsconfig`. Make an alias import there relative, or move the schema out of the component file.

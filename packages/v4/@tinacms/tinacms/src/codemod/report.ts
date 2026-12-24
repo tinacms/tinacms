@@ -7,8 +7,6 @@ export interface Item {
   name?: string;
   title: string;
   action: string;
-  /** The use of a shared const that keeps it as written. */
-  also?: { file: string; pos: number };
 }
 
 const NOT_YET = 'Not in v4 yet.';
@@ -37,6 +35,8 @@ export const ACTIONS: Record<string, string> = {
   cmsCallback: CALLBACK,
   formifyCallback: CALLBACK,
   documentCreatorCallback: CALLBACK,
+  'ui.allowedActions':
+    'Write `allowedActions` beside `ui`, or add to the one that is there. `create` becomes `canCreate`, `delete` becomes `canDelete`, `createFolder` becomes `canCreateFolder`, `createNestedFolder` becomes `canCreateNestedFolder`. Then delete this.',
   'ui.router': 'Set `preview` on `<TinaAdmin>` in `tina/admin.tsx`.',
   'ui.beforeSubmit': 'Use a collection hook with `defineHook`.',
   'ui.filename': NOT_YET,
@@ -49,8 +49,9 @@ export const ACTIONS: Record<string, string> = {
   'ui.defaultItem': COLLECTION_DEFAULT,
   isTitle: 'Delete it. v4 titles a document by its field named `title`.',
   indexed: DELETE,
-  required: 'Use `validators: [required()]`.',
-  list: 'Write the list with `t.array`.',
+  required:
+    'If it is `true`, use `validators: [required()]`. If it is `false`, delete it.',
+  list: 'If it is `true`, write the list with `t.array`. If it is `false`, delete it.',
   'ui.validate':
     'Use `required`, `min`, `max`, `pattern` or a custom validator in `validators`.',
   'ui.component': 'Register a field plugin and use its type.',
@@ -101,29 +102,25 @@ export const TEMPLATE_ACTIONS: Record<string, string> = {
 export const REASONS = {
   literal: (form: string) =>
     `v4 has this setting. Write the value as a literal in the v4 form (${form}), or convert it by hand.`,
-  both: 'Keep one at the top level.',
   spread: 'Write the settings out, then run again.',
-  shared: 'Give the other use its own copy, or convert both by hand.',
-  twoRoles: 'One object is used in two roles. Split it in two.',
   unresolved: 'The name cannot be resolved. Check the import.',
   outside:
-    'This code is outside the project, ignored by git or in `node_modules`. Copy it in, or ask its package for a v4 version.',
+    'This command does not edit this code. Move it into a file of the project that the command edits, or ask its package for a v4 version.',
   missingType: 'Register a field plugin with that type, or remove the field.',
   builders: 'Write it with the `t.*` builders.',
   byHand: 'Check by hand: the codemod cannot read this code.',
-  emptyPath: 'v4 needs a folder. Move the documents into one.',
+  delete: DELETE,
+  emptyPath:
+    'v4 needs a folder. Move the documents into one. Then update the references and site code that name the old paths.',
   format: `v4 reads ${new Intl.ListFormat('en-GB').format(COLLECTION_FORMATS)}.`,
-  noFormat: "v4 needs `format`. Add `format: 'md'`.",
   slash: 'Remove the slash from each end. v4 does not strip it.',
   picker: 'v4 has `picker` on `t.array` for this.',
   v3Import: 'v4 has no `tinacms` package. Replace this import.',
-  emptyMedia:
-    'v4 media needs a folder. Move the files into one and set `localMediaPlugin({ mediaRoot })`.',
-  customStore: 'Uploads now go to the local folder. Use a v4 media plugin.',
   media:
-    'Set your folder with `localMediaPlugin({ mediaRoot })`, then delete `media`.',
-  mediaRoot:
-    'Check that `tinaLocalDataLayerVitePlugin` has the same `mediaRoot`. The codemod does not read your Vite config, so this stays listed.',
+    'v4 takes the folder on its plugins. Give `localMediaPlugin` and `tinaLocalDataLayerVitePlugin` this `mediaRoot`, with no slash at its ends. This command does the first one only when it adds the plugin and can read the value. v4 keeps media under `build.publicFolder`: if `media.tina.publicFolder` is another folder, move the image files there and check that your site still finds them. Then delete `media`.',
+  emptyMedia:
+    'v4 media needs a folder. Move the image files into one under `build.publicFolder`, and set it as `mediaRoot` on `localMediaPlugin` and `tinaLocalDataLayerVitePlugin`. The address of each moved image changes, so update the image paths in your documents (v4 stores `hero.jpg`, without the folder) and in your site code. Then delete `media`.',
+  customStore: 'Uploads now go to the local folder. Use a v4 media plugin.',
   env: 'v4 also loads the config in the browser. Use what your bundler exposes there.',
 };
 
@@ -140,9 +137,7 @@ export const formatReport = (
     const heading = `${item.title}: ${item.action}`;
     const places = groups.get(heading) ?? new Set<string>();
     const name = item.name === undefined ? '' : ` "${item.name}"`;
-    const also = item.also && locate(item.also);
-    const used = also ? ` (also used at ${also.path}:${also.line})` : '';
-    places.add(`  ${path}:${line}  ${item.kind}${name}${used}`);
+    places.add(`  ${path}:${line}  ${item.kind}${name}`);
     groups.set(heading, places);
   }
   return [...groups]

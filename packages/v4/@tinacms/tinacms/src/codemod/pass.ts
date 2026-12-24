@@ -12,6 +12,7 @@ import {
 export const V3_PACKAGE = 'tinacms';
 export const V4_PACKAGE = '@tinacms/tinacms';
 
+/** What the walk expects at a position. The report names it. */
 export type Role =
   | 'config'
   | 'schema'
@@ -22,50 +23,28 @@ export type Role =
   | 'templates'
   | 'template';
 
-export interface Reach {
-  declaration: ts.Declaration;
-  roles: Set<Role>;
-  refs: Set<ts.Identifier>;
-}
-
-export interface Left {
-  action: string;
-  use?: ts.Node;
-}
-
 export interface Pass {
   project: Project;
-  /** The config already calls v4's `defineConfig`: a second run. */
+  /** The config already calls v4's `defineConfig`. */
   v4: boolean;
-  /** Shared consts that stay as written, with the reason. */
-  left: Map<ts.Declaration, Left>;
   edits: Map<ts.SourceFile, Edit[]>;
   /** v3 references that become `v4 name`, or go away (`null`). */
   replaced: Map<ts.Identifier, string | null>;
   /** v4 imports a file needs, as imported name to local name. */
   additions: Map<ts.SourceFile, Map<string, string>>;
   items: Item[];
-  reached: Map<ts.Declaration, Reach>;
+  /** Each file that the walk reads. */
   files: Set<ts.SourceFile>;
-  /** The folder of v3's built admin. `undefined`: `build` cannot be read. */
-  build: string | undefined;
 }
 
-export const newPass = (
-  project: Project,
-  v4: boolean,
-  left: Map<ts.Declaration, Left>
-): Pass => ({
+export const newPass = (project: Project, v4: boolean): Pass => ({
   project,
   v4,
-  left,
   edits: new Map(),
   replaced: new Map(),
   additions: new Map(),
   items: [],
-  reached: new Map(),
   files: new Set(),
-  build: 'public/admin',
 });
 
 export const addEdits = (
@@ -90,8 +69,7 @@ export const addEdits = (
 export const report = (
   pass: Pass,
   node: ts.Node,
-  item: Omit<Item, 'file' | 'pos' | 'also'>,
-  use?: ts.Node
+  item: Omit<Item, 'file' | 'pos'>
 ) => {
   const source = node.getSourceFile();
   pass.files.add(source);
@@ -99,10 +77,6 @@ export const report = (
     ...item,
     file: source.fileName,
     pos: node.getStart(source),
-    also: use && {
-      file: use.getSourceFile().fileName,
-      pos: use.getStart(),
-    },
   });
 };
 

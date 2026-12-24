@@ -83,25 +83,36 @@ const usableBindings = (
   );
 };
 
+type NamedImport = ts.ImportDeclaration & {
+  moduleSpecifier: ts.StringLiteral;
+};
+
+const importsFrom = (source: ts.SourceFile) =>
+  source.statements.filter(
+    (statement): statement is NamedImport =>
+      ts.isImportDeclaration(statement) &&
+      ts.isStringLiteral(statement.moduleSpecifier)
+  );
+
+// The local name under which a file imports a v4 name.
+const existingName = (
+  source: ts.SourceFile,
+  imported: string
+): string | undefined =>
+  importsFrom(source)
+    .filter((declaration) => declaration.moduleSpecifier.text === V4_PACKAGE)
+    .flatMap((declaration) => usableBindings(declaration, imported))
+    .find((element) => (element.propertyName ?? element.name).text === imported)
+    ?.name.text;
+
 /** The local name of a v4 import that the rewrite adds to a file. */
 export const addImport = (
   pass: Pass,
   source: ts.SourceFile,
   imported: string
 ): string => {
-  for (const statement of source.statements) {
-    if (
-      !ts.isImportDeclaration(statement) ||
-      !ts.isStringLiteral(statement.moduleSpecifier) ||
-      statement.moduleSpecifier.text !== V4_PACKAGE
-    ) {
-      continue;
-    }
-    const existing = usableBindings(statement, imported).find(
-      (element) => (element.propertyName ?? element.name).text === imported
-    );
-    if (existing) return existing.name.text;
-  }
+  const existing = existingName(source, imported);
+  if (existing) return existing;
   const taken = declaredNames(source);
   const local = taken.has(imported) ? aliasFor(imported, taken) : imported;
   const additions = pass.additions.get(source) ?? new Map<string, string>();
@@ -171,17 +182,6 @@ const declarationText = (
   return `import ${typeOnly ? 'type ' : ''}{ ${names.join(', ')} } from ${quote}${V4_PACKAGE}${quote}${semicolon}`;
 };
 
-type NamedImport = ts.ImportDeclaration & {
-  moduleSpecifier: ts.StringLiteral;
-};
-
-const importsFrom = (source: ts.SourceFile) =>
-  source.statements.filter(
-    (statement): statement is NamedImport =>
-      ts.isImportDeclaration(statement) &&
-      ts.isStringLiteral(statement.moduleSpecifier)
-  );
-
 // `a`, `a as b`, or `type a` in a declaration that also imports values.
 const specifierText = ({ imported, local }: Wanted, typeOnly: boolean) => {
   const type = !typeOnly && TYPE_NAMES.has(imported) ? 'type ' : '';
@@ -225,15 +225,6 @@ const migrateFile = (pass: Pass, source: ts.SourceFile) => {
       declaration.importClause?.namedBindings &&
       ts.isNamedImports(declaration.importClause.namedBindings)
   );
-  const v4 = declarations.filter(
-    (declaration) => declaration.moduleSpecifier.text === V4_PACKAGE
-  );
-  const existingName = (imported: string): string | undefined =>
-    v4
-      .flatMap((declaration) => usableBindings(declaration, imported))
-      .find(
-        (element) => (element.propertyName ?? element.name).text === imported
-      )?.name.text;
   const plans = v3.map((declaration) => planImport(pass, declaration));
   const gone = new Set<ts.Node>(plans.flatMap((plan) => [...plan.removed]));
   const taken = takenNames(source, gone);
@@ -243,7 +234,7 @@ const migrateFile = (pass: Pass, source: ts.SourceFile) => {
       if (!imported) continue;
       const userAlias = specifier.propertyName && specifier.name.text;
       let local =
-        existingName(imported) ??
+        existingName(source, imported) ??
         wanted.find((w) => w.imported === imported)?.local;
       if (!local) {
         const preferred =
@@ -280,15 +271,6 @@ const migrateFile = (pass: Pass, source: ts.SourceFile) => {
 
   for (const { declaration, elements, removed } of plans) {
     const clause = declaration.importClause;
-    // `import 'tinacms'` has no name, and still needs the v3 package.
-    if (!clause) {
-      report(pass, declaration, {
-        kind: 'import',
-        name: declaration.moduleSpecifier.text,
-        title: 'import',
-        action: REASONS.v3Import,
-      });
-    }
     for (const specifier of elements) {
       if (!removed.has(specifier)) {
         report(pass, specifier, {
@@ -304,6 +286,15 @@ const migrateFile = (pass: Pass, source: ts.SourceFile) => {
       (clause?.namedBindings && ts.isNamespaceImport(clause.namedBindings)
         ? clause.namedBindings.name
         : undefined);
+    // `import 'tinacms'` and `import {} from 'tinacms'` still need the package.
+    if (!elements.length && !other) {
+      report(pass, declaration, {
+        kind: 'import',
+        name: declaration.moduleSpecifier.text,
+        title: 'import',
+        action: REASONS.v3Import,
+      });
+    }
     if (other) {
       report(pass, other, {
         kind: 'import',
@@ -379,6 +370,6 @@ const migrateFile = (pass: Pass, source: ts.SourceFile) => {
 
 export const migrateImports = (pass: Pass) => {
   for (const source of [...pass.files]) {
-    if (pass.project.editable.has(source.fileName)) migrateFile(pass, source);
+    if (pass.project.editable.has(source)) migrateFile(pass, source);
   }
 };

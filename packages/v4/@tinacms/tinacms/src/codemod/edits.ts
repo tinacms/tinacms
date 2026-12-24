@@ -69,33 +69,28 @@ const commaAfter = (source: ts.SourceFile, pos: number): number | undefined => {
     : undefined;
 };
 
-/** Removes a property and its comma. `inner` comments are those inside it. */
-export const removeProperty = (
-  source: ts.SourceFile,
-  property: ts.ObjectLiteralElementLike,
-  inner = commentsIn(source, property.getStart(source), property.end)
-): Edit => {
-  const { text } = source;
-  let start = property.getStart(source);
-  const comma = commaAfter(source, property.end);
-  let end = property.end + (comma ?? 0);
-  const lineStart = lineStartOf(text, start);
-  const startsLine = text.slice(lineStart, start).trim() === '';
-  const rest = /^[ \t]*(\r?\n)/.exec(text.slice(end));
-  const comments = [...inner, ...commentsIn(source, property.end, end)];
-  if (comments.length) {
-    return {
-      start,
-      end,
-      text: keptComments(source, comments, indentAt(text, start)),
-    };
+// The length of the comments that follow `pos` on its line. A scanner, because
+// a pattern for block comments backtracks without limit.
+const commentsAfter = (source: ts.SourceFile, pos: number): number => {
+  const scanner = ts.createScanner(
+    ts.ScriptTarget.Latest,
+    false,
+    source.languageVariant,
+    source.text,
+    undefined,
+    pos
+  );
+  let end = pos;
+  for (;;) {
+    const token = scanner.scan();
+    if (token === ts.SyntaxKind.WhitespaceTrivia) continue;
+    const onLine =
+      token === ts.SyntaxKind.SingleLineCommentTrivia ||
+      (token === ts.SyntaxKind.MultiLineCommentTrivia &&
+        !scanner.getTokenText().includes('\n'));
+    if (!onLine) return end - pos;
+    end = scanner.getTextPos();
   }
-  if (startsLine && rest) {
-    return { start: lineStart, end: end + rest[0].length, text: '' };
-  }
-  if (comma !== undefined) end += /^[ \t]*/.exec(text.slice(end))![0].length;
-  else while (/[ \t]/.test(text[start - 1]!)) start -= 1;
-  return { start, end, text: '' };
 };
 
 export const insertProperty = (
@@ -124,10 +119,7 @@ export const insertProperty = (
       ? [{ start: anchor.end, end: anchor.end, text: ',' }]
       : [];
   // A comment on the same line stays with the property before it.
-  at +=
-    /^[ \t]*(\/\/[^\r\n]*|\/\*[^*\r\n]*\*+(?:[^/*\r\n][^*\r\n]*\*+)*\/[ \t]*)/.exec(
-      text.slice(at)
-    )?.[0].length ?? 0;
+  at += commentsAfter(source, at);
   const indent = indentAt(text, anchor.getStart(source));
   edits.push({
     start: at,

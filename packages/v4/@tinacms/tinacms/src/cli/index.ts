@@ -138,14 +138,16 @@ const codemodCommand = async (
     context.logError(`Unexpected argument "${positionals[0]}".\n\n${USAGE}`);
     return 1;
   }
-  // Loaded on demand: only codemod needs TypeScript.
+  // Only codemod needs TypeScript.
   const { runCodemod } = await import('./commands/codemod');
   await runCodemod({
     rootDir: values.root ? resolveFrom(context.cwd, values.root) : context.cwd,
     configPath: values.config
       ? resolveFrom(context.cwd, values.config)
       : undefined,
-    cwd: context.cwd,
+    sameFlags: (['root', 'config'] as const).flatMap((name) =>
+      values[name] === undefined ? [] : [`--${name}`]
+    ),
     dryRun: values['dry-run'] ?? false,
     log: context.log,
   });

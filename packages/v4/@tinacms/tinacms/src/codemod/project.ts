@@ -9,16 +9,11 @@ const run = promisify(execFile);
 export const git = async (cwd: string, ...args: string[]): Promise<string> => {
   const { stdout } = await run('git', ['--literal-pathspecs', ...args], {
     cwd,
-    // English messages, so that the caller can tell one failure from another.
-    env: { ...process.env, LC_ALL: 'C' },
     maxBuffer: 1 << 28,
   });
   return stdout;
 };
 
-// The codemod reads `.mts`, `.cts` and `.cjs` for uses of a const, and never
-// edits them.
-const SOURCE = /\.([cm]?[tj]s|[tj]sx)$/;
 export const EDITABLE = /\.(ts|tsx|js|jsx|mjs)$/;
 
 /** The source files that git sees in the root, without links and dependencies. */
@@ -33,7 +28,7 @@ export const listProjectFiles = async (root: string): Promise<string[]> => {
   );
   const candidates = [...new Set(listed.split('\0'))].filter(
     (file) =>
-      SOURCE.test(file) &&
+      EDITABLE.test(file) &&
       !file
         .split('/')
         .some((part) => part === '__generated__' || part === 'node_modules')
@@ -92,8 +87,7 @@ const withDefaults = (options: ts.CompilerOptions): ts.CompilerOptions => ({
 
 export type OptionsFor = (file: string) => ts.CompilerOptions;
 
-// Each file resolves its imports with the options of the project that holds it,
-// so that the `paths` of one reference do not hide a use in another.
+// Each file resolves its imports with the options of the project that holds it.
 const compilerOptions = (
   root: string,
   configPath: string
@@ -136,7 +130,8 @@ export interface Project {
   program: ts.Program;
   checker: ts.TypeChecker;
   optionsFor: OptionsFor;
-  editable: Set<string>;
+  /** The files that the codemod may edit. Compare them as objects, never paths. */
+  editable: Set<ts.SourceFile>;
 }
 
 export const openProject = (
@@ -160,6 +155,8 @@ export const openProject = (
     program,
     checker: program.getTypeChecker(),
     optionsFor,
-    editable: new Set(files.filter((file) => EDITABLE.test(file))),
+    editable: new Set(
+      files.flatMap((file) => program.getSourceFile(file) ?? [])
+    ),
   };
 };
