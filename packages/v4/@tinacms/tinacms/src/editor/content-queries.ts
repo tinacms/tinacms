@@ -29,7 +29,11 @@ import {
 import type { FieldSchema, TinaDocument } from '../core/schema/types';
 import { takeScopeTicket, useFormStore } from '../form/form-store';
 import { RpcError } from '../rpc/proxy';
-import { type SavedDocument, TinaRuntimeContext } from './context';
+import {
+  type SavedDocument,
+  type SaveOrigin,
+  TinaRuntimeContext,
+} from './context';
 import { isMissingRouteError } from './rpc-errors';
 import {
   useContentSlice,
@@ -156,6 +160,7 @@ export interface SaveDocumentInput {
   value: TinaDocument;
   /** The document has no file yet, so Save creates it. */
   isNew?: boolean;
+  origin?: SaveOrigin;
 }
 
 export type SavedEntry = DocumentEntry & SavedDocument;
@@ -248,16 +253,18 @@ export const useSaveDocument = (): DocumentSave => {
   };
   const saveThroughServer = async ({
     isNew,
+    origin,
     ...input
   }: SaveDocumentInput): Promise<SavedEntry> => {
     const branch = currentBranchOf(runtime.store.getState());
     const write = isNew ? server.content.create : server.content.update;
     try {
-      const { entry, hookWarnings } = await write({
+      const { entry, hookWarnings, itemMoves } = await write({
         ...input,
+        ...(isNew ? {} : origin),
         ...(typeof branch === 'string' && branch ? { branch } : {}),
       });
-      return { ...entry, hookWarnings };
+      return { ...entry, hookWarnings, ...(itemMoves ? { itemMoves } : {}) };
     } catch (cause) {
       throw toServerSaveError(cause);
     }
@@ -278,14 +285,23 @@ export const useSaveDocument = (): DocumentSave => {
           ? content.create(input.collection, input.path, input.value, template)
           : content.create(input.collection, input.path, input.value);
       }
-      return content.update(input.collection, input.path, input.value);
+      const { collection, path, value, origin } = input;
+      return origin
+        ? content.update(
+            collection,
+            path,
+            value,
+            origin.baseRef,
+            origin.blockOrigins
+          )
+        : content.update(collection, path, value);
     },
     onMutate: () => ({
       branch: currentBranchOf(runtime.store.getState()),
       ticket: takeScopeTicket(),
     }),
     onSuccess: (
-      { document, hookWarnings, ...summary },
+      { document, hookWarnings, revision, itemMoves, ...summary },
       { collection },
       { branch, ticket }
     ) => {
@@ -296,7 +312,11 @@ export const useSaveDocument = (): DocumentSave => {
       );
       queryClient.setQueryData<DocumentEntry>(
         contentKeys.document(collection, summary.path, branch),
-        { ...summary, document }
+        {
+          ...summary,
+          document,
+          ...(revision === undefined ? {} : { revision }),
+        }
       );
       void queryClient.invalidateQueries({
         queryKey: [...contentKeys.list(collection, branch), PAGE_KEY_PART],

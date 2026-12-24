@@ -372,6 +372,9 @@ export const registerContentTools = (
               collection,
               path,
               value: { ...savedFieldsOf(shape, saved.document), ...values },
+              ...(saved.revision === undefined
+                ? {}
+                : { baseRef: saved.revision }),
               ...branchInput(branch),
             })
           );

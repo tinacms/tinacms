@@ -4,6 +4,7 @@ import {
   type ContentSaveInput,
   type DocumentConnection,
   type DocumentEntry,
+  DocumentValidationError,
   type ListQuery,
   ProviderRefusalError,
   isProviderRefusalCode,
@@ -17,11 +18,18 @@ import { type TinaCloudOptions, createTinaCloudClient } from '../client';
 import { TINACLOUD_PLUGIN_NAME } from '../name';
 import { toContentError } from './errors';
 import { listDocuments, readDocument } from './read';
-import { createDocument, updateDocument } from './request';
+import { createDocument, toDocumentEntry, updateDocument } from './request';
 
 const asProviderRefusal = (cause: unknown): unknown => {
   if (isProviderRefusalError(cause)) return cause;
   const error = toContentError(cause);
+  if (
+    error.code === 'validation' &&
+    error.fieldErrors &&
+    Object.keys(error.fieldErrors).length > 0
+  ) {
+    return new DocumentValidationError(error.fieldErrors);
+  }
   if (isProviderRefusalCode(error.code)) {
     return new ProviderRefusalError(error.code, error.message);
   }
@@ -97,12 +105,27 @@ export const createTinaCloudContentServer = (options: TinaCloudOptions) => {
         listDocuments(client, () => branchOf(branch), collection, query)
       );
     },
-    update: async ({ collection, path, value, branch }: ContentSaveInput) => {
+    update: async ({
+      collection,
+      path,
+      value,
+      branch,
+      baseRef,
+      blockOrigins,
+    }: ContentSaveInput) => {
       const target = await resolveBranch(branch);
       const document = await refusingKnownFailures(() =>
-        updateDocument(editorClient(), target, collection, path, value)
+        updateDocument(
+          editorClient(),
+          target,
+          collection,
+          path,
+          value,
+          baseRef,
+          blockOrigins
+        )
       );
-      return { path: document._sys.path, document: document._values };
+      return toDocumentEntry(document);
     },
     create: async ({ collection, path, value, branch }: ContentSaveInput) => {
       const target = await resolveBranch(branch);

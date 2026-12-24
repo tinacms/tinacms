@@ -1,6 +1,7 @@
 import type { FieldDescriptor, FieldTransformContext } from '../field/contract';
 import { TEMPLATE_KEY } from '../schema/children';
 import type { DocumentShape, FieldSchema, TinaDocument } from '../schema/types';
+import { hideStoredItemMarks, markStoredItems } from './stored-items';
 
 /**
  * The value a field holds when the file does not state it. `absentValue` wins
@@ -74,12 +75,18 @@ export const digestDocument = (
   return reconstructedDocument;
 };
 
+/** `revision` marks each list item with its place in that version of the document. */
 export const ingestShape = (
   storedDocument: TinaDocument | undefined,
   shape: DocumentShape,
-  context: FieldTransformContext
+  context: FieldTransformContext,
+  revision?: string
 ): TinaDocument => {
-  const values = ingestDocument(storedDocument, shape.fields, context);
+  const ingested = ingestDocument(storedDocument, shape.fields, context);
+  const values =
+    revision === undefined
+      ? ingested
+      : markStoredItems(ingested, shape.fields, revision);
   return shape.template === undefined
     ? values
     : { [TEMPLATE_KEY]: shape.template, ...values };
@@ -90,7 +97,9 @@ export const digestShape = (
   shape: DocumentShape,
   context: FieldTransformContext
 ): TinaDocument => {
-  const document = digestDocument(values, shape.fields, context);
+  const document = hideStoredItemMarks(
+    digestDocument(values, shape.fields, context)
+  );
   return shape.template === undefined
     ? document
     : { [TEMPLATE_KEY]: shape.template, ...document };

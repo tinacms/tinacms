@@ -1,0 +1,615 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { BlockOrigins } from '../core/content/contract';
+import { type FieldAddress, toFieldAddress } from '../core/field/address';
+import { resolveFieldPlugins } from '../core/field/registry';
+import { documentValuesOf } from '../core/form/document-values';
+import type { FormHooks } from '../core/form/hooks';
+import { ingestShape } from '../core/form/ingest';
+import { createServerSave } from '../core/form/server-hooks';
+import { AmbiguousItemsError, duplicateItem } from '../core/form/stored-items';
+import { documentShapeOf } from '../core/schema/children';
+import type { CollectionSchema, TinaDocument } from '../core/schema/types';
+import { readDraft } from '../form/drafts';
+import {
+  syncDrafts,
+  toFormId,
+  toFormValues,
+  useFormStore,
+} from '../form/form-store';
+import { t } from '../index';
+import arrayFieldPlugin from '../plugins/fields/array/array-field.plugin';
+import objectFieldPlugin from '../plugins/fields/object/object-field.plugin';
+import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
+import type { SaveOrigin } from './context';
+import { saveDocument } from './save-pipeline';
+
+const PATH = 'content/posts/hello.mdx';
+const formId = toFormId(PATH);
+const blocks = toFieldAddress('blocks');
+const title = toFieldAddress('title');
+
+const blocksField = t.array({
+  name: 'blocks',
+  label: 'Blocks',
+  templates: [
+    {
+      name: 'cta',
+      label: 'CTA',
+      fields: [
+        t.string({ name: 'label', label: 'Label' }),
+        t.object({
+          name: 'link',
+          label: 'Link',
+          fields: [t.string({ name: 'url', label: 'URL' })],
+        }),
+        t.array({
+          name: 'items',
+          label: 'Items',
+          fields: [t.string({ name: 'text', label: 'Text' })],
+        }),
+      ],
+    },
+  ],
+});
+const collection: CollectionSchema = {
+  name: 'post',
+  format: 'mdx',
+  fields: [t.string({ name: 'title', label: 'Title' }), blocksField],
+};
+const shape = documentShapeOf(collection);
+if (!shape) throw new Error('The collection has fields.');
+
+const context = async () => ({
+  documentPath: PATH,
+  registry: await resolveFieldPlugins([
+    arrayFieldPlugin,
+    objectFieldPlugin,
+    stringFieldPlugin,
+  ]),
+});
+
+const cta = (label: string, rest: TinaDocument = {}): TinaDocument => ({
+  _template: 'cta',
+  label,
+  ...rest,
+});
+const STORED = {
+  title: 'Hello',
+  blocks: [
+    cta('A', { tracking: 'a' }),
+    cta('B', {
+      tracking: 'b',
+      link: { url: '/b', rel: 'me' },
+      items: [
+        { text: '1', id: 'one' },
+        { text: '2', id: 'two' },
+      ],
+    }),
+    cta('C'),
+  ],
+};
+
+const open = async (document: TinaDocument, revision?: string) =>
+  useFormStore
+    .getState()
+    .registerForm(
+      formId,
+      toFormValues(ingestShape(document, shape, await context(), revision)),
+      undefined,
+      revision
+    );
+
+const listAt = (address: FieldAddress): TinaDocument[] => {
+  const value = useFormStore.getState().forms[formId]?.values[address];
+  return Array.isArray(value) ? value : [];
+};
+const edit = (change: (items: TinaDocument[]) => TinaDocument[]) =>
+  useFormStore
+    .getState()
+    .setFieldValue(formId, blocks, change(structuredClone(listAt(blocks))));
+
+interface Sent {
+  document: TinaDocument;
+  origin: SaveOrigin | undefined;
+}
+
+let version = 1;
+const save = async (hooks: readonly FormHooks[] = []): Promise<Sent> => {
+  const sent: Sent[] = [];
+  await saveDocument(
+    {
+      formId,
+      path: PATH,
+      collection,
+      hooks,
+      registry: (await context()).registry,
+      validators: new Map(),
+    },
+    () => undefined,
+    {
+      write: (document, origin) => {
+        sent.push({ document, origin });
+        version += 1;
+        return { document, revision: `r${version}` };
+      },
+    }
+  );
+  return sent[0];
+};
+
+beforeEach(async () => {
+  version = 1;
+  localStorage.clear();
+  await open(STORED, 'r1');
+});
+
+afterEach(() => {
+  useFormStore.getState().removeForm(formId);
+  vi.restoreAllMocks();
+});
+
+describe('The origins of a save', () => {
+  it('name the stored place of every item, and write no mark', async () => {
+    useFormStore.getState().setFieldValue(formId, title, 'New');
+    expect(await save()).toEqual({
+      document: { ...STORED, title: 'New' },
+      origin: {
+        baseRef: 'r1',
+        blockOrigins: { '/blocks': [0, 1, 2], '/blocks/1/items': [0, 1] },
+      },
+    });
+  });
+
+  it('tell a deletion plus an insertion of one template from an edit', async () => {
+    edit(([, b, c]) => [b, c, cta('A', { items: [{ text: 'x' }] })]);
+    expect((await save()).origin?.blockOrigins).toEqual({
+      '/blocks': [1, 2, null],
+      '/blocks/0/items': [0, 1],
+      '/blocks/2/items': [null],
+    });
+  });
+
+  it('follow nested items that move and change with their parent', async () => {
+    edit(([a, b, c]) => {
+      const [one, two] = b.items as TinaDocument[];
+      return [
+        c,
+        {
+          ...b,
+          label: 'B2',
+          items: [{ text: 'new' }, { ...two, text: '2x' }, one],
+        },
+        a,
+      ];
+    });
+    expect((await save()).origin?.blockOrigins).toMatchObject({
+      '/blocks': [2, 1, 0],
+      '/blocks/1/items': [null, 1, 0],
+    });
+  });
+
+  it('give a duplicate its declared fields alone', async () => {
+    edit(([a, b, c]) => [
+      a,
+      b,
+      duplicateItem(b, blocksField) as TinaDocument,
+      c,
+    ]);
+    const { document, origin } = await save();
+    expect(origin?.blockOrigins).toMatchObject({
+      '/blocks': [0, 1, null, 2],
+      '/blocks/1/items': [0, 1],
+      '/blocks/2/items': [null, null],
+    });
+    expect((document.blocks as TinaDocument[])[1]).toEqual(STORED.blocks[1]);
+    expect((document.blocks as TinaDocument[])[2]).toEqual(
+      cta('B', { link: { url: '/b' }, items: [{ text: '1' }, { text: '2' }] })
+    );
+  });
+
+  it('count from the last save on the next one', async () => {
+    edit(([, b, c]) => [c, cta('New'), b]);
+    await save();
+    edit(([c, added, b]) => [b, { ...added, label: 'Newer' }, c]);
+    const second = await save();
+    expect(second.origin?.baseRef).toBe('r2');
+    expect(second.origin?.blockOrigins['/blocks']).toEqual([2, 1, 0]);
+    expect(second.origin?.blockOrigins['/blocks/0/items']).toEqual([0, 1]);
+    edit(([b]) => [b]);
+    const third = await save();
+    expect(third.origin?.baseRef).toBe('r3');
+    expect(third.origin?.blockOrigins['/blocks']).toEqual([0]);
+  });
+
+  it('leave out a list with an item that no origin can describe', async () => {
+    const odd = [cta('A'), { _template: 'gone', x: 1 }];
+    useFormStore.getState().removeForm(formId);
+    await open({ title: 'Hello', blocks: odd }, 'r1');
+    useFormStore.getState().setFieldValue(formId, title, 'New');
+    const { document, origin } = await save();
+    expect(document.blocks).toEqual(odd);
+    expect(origin).toEqual({ baseRef: 'r1', blockOrigins: {} });
+  });
+
+  it('stay away from a provider that names no revision', async () => {
+    useFormStore.getState().removeForm(formId);
+    await open(STORED);
+    edit(([, b, c]) => [b, c]);
+    expect(await save()).toEqual({
+      document: { ...STORED, blocks: STORED.blocks.slice(1) },
+      origin: undefined,
+    });
+  });
+
+  it('stay out of the values that previews and validators read', async () => {
+    const values = useFormStore.getState().forms[formId]?.values ?? {};
+    expect(JSON.stringify(values)).toContain('__tina_stored__');
+    for (const audience of ['preview', 'validation'] as const) {
+      const read = documentValuesOf(
+        values,
+        shape.fields,
+        await context(),
+        audience
+      );
+      expect(JSON.stringify(read)).not.toContain('__tina_stored__');
+    }
+  });
+});
+
+describe('The origins of a save with beforeSave hooks', () => {
+  const originsWith = async (
+    change: (items: TinaDocument[]) => TinaDocument[]
+  ) => {
+    const seen: string[] = [];
+    const { document, origin } = await save([
+      {
+        beforeSave: (value) => {
+          seen.push(JSON.stringify(value));
+          expect(value).toEqual(expect.objectContaining({ title: 'New' }));
+          return { ...value, blocks: change(value.blocks as TinaDocument[]) };
+        },
+      },
+    ]);
+    expect(seen.join()).not.toContain('__tina_stored__');
+    return { document, origins: origin?.blockOrigins };
+  };
+  beforeEach(() => useFormStore.getState().setFieldValue(formId, title, 'New'));
+
+  it('follow items that a hook moves, spreads and adds', async () => {
+    const { origins } = await originsWith(([a, b, c]) => [
+      cta('Hook'),
+      { ...c, label: 'c' },
+      b,
+      a,
+    ]);
+    expect(origins).toMatchObject({
+      '/blocks': [null, 2, 1, 0],
+      '/blocks/2/items': [0, 1],
+    });
+  });
+
+  it('survive a hook that deep-copies a list without a change', async () => {
+    const { origins } = await originsWith((items) => structuredClone(items));
+    expect(origins).toMatchObject({ '/blocks': [0, 1, 2] });
+  });
+
+  it('are left out when a hook rebuilds an item that holds undeclared fields', async () => {
+    const { origins } = await originsWith((items) =>
+      structuredClone(items).reverse()
+    );
+    expect(origins).toEqual({});
+  });
+});
+
+describe('The origins of a save through server hooks', () => {
+  const serverSave = async (
+    beforeSave: (document: TinaDocument) => TinaDocument,
+    value: TinaDocument,
+    blockOrigins: BlockOrigins
+  ) => {
+    const write = vi.fn(async (input: { value: TinaDocument }) => ({
+      path: PATH,
+      document: input.value,
+      revision: 'r2',
+    }));
+    const hooked = { ...collection, hooks: [{ name: 'order' }] };
+    const run = createServerSave({
+      hooks: new Map([['order', () => ({ beforeSave })]]),
+      validators: new Map(),
+      stored: new Map(),
+      collections: [hooked],
+      write,
+    });
+    const result = await run(
+      { collection: 'post', path: PATH, value, baseRef: 'r1', blockOrigins },
+      null
+    );
+    return { sent: write.mock.calls[0][0], result };
+  };
+  const [a, b, c] = STORED.blocks;
+  const sentOrigins = {
+    '/blocks': [1, null, 0],
+    '/blocks/0/items': [1, 0],
+    '/blocks/1/items': [],
+    '/blocks/2/items': [],
+  };
+
+  it('pass through when no hook changes the document', async () => {
+    const { sent, result } = await serverSave(
+      (document) => structuredClone(document),
+      { title: 'Hello', blocks: [b, c, a] },
+      sentOrigins
+    );
+    expect(sent).toMatchObject({ baseRef: 'r1', blockOrigins: sentOrigins });
+    expect(result.entry.revision).toBe('r2');
+    expect(result.itemMoves).toBeUndefined();
+  });
+
+  it('follow what a hook moves, and tell the editor where it went', async () => {
+    const { sent, result } = await serverSave(
+      (document) => ({
+        ...document,
+        blocks: [cta('Hook'), ...(document.blocks as TinaDocument[]).reverse()],
+      }),
+      { title: 'Hello', blocks: [b, c, a] },
+      sentOrigins
+    );
+    expect(sent).toMatchObject({
+      blockOrigins: {
+        '/blocks': [null, 0, null, 1],
+        '/blocks/3/items': [1, 0],
+      },
+    });
+    expect(result.itemMoves).toMatchObject({ '/blocks': [null, 2, 1, 0] });
+  });
+
+  it('keep the editor right on the save after one', async () => {
+    let round = 0;
+    const target = {
+      formId,
+      path: PATH,
+      collection,
+      hooks: [],
+      registry: (await context()).registry,
+      validators: new Map(),
+    };
+    const saved: (SaveOrigin | undefined)[] = [];
+    const run = () =>
+      saveDocument(target, () => undefined, {
+        write: async (document, origin) => {
+          saved.push(origin);
+          round += 1;
+          const { result } = await serverSave(
+            (value) => ({
+              ...value,
+              blocks: [...(value.blocks as TinaDocument[])].reverse(),
+            }),
+            document,
+            origin?.blockOrigins ?? {}
+          );
+          return { ...result.entry, itemMoves: result.itemMoves };
+        },
+      });
+    useFormStore.getState().setFieldValue(formId, title, 'New');
+    await run();
+    expect(listAt(blocks).map(({ label }) => label)).toEqual(['C', 'B', 'A']);
+    edit(([, second, third]) => [second, third]);
+    await run();
+    expect(round).toBe(2);
+    expect(saved[1]?.blockOrigins['/blocks']).toEqual([1, 2]);
+  });
+});
+
+describe('The origins of edits typed while a save runs', () => {
+  it('count from the document that the save wrote', async () => {
+    edit(([, b, c]) => [c, b]);
+    await saveDocument(
+      {
+        formId,
+        path: PATH,
+        collection,
+        hooks: [],
+        registry: (await context()).registry,
+        validators: new Map(),
+      },
+      () => undefined,
+      {
+        write: (document) => {
+          edit(([c, b]) => [{ ...b, label: 'typed' }, c]);
+          return { document, revision: 'r2' };
+        },
+      }
+    );
+    const { document, origin } = await save();
+    expect((document.blocks as TinaDocument[])[0].label).toBe('typed');
+    expect(origin).toMatchObject({
+      baseRef: 'r2',
+      blockOrigins: { '/blocks': [1, 0], '/blocks/0/items': [0, 1] },
+    });
+  });
+});
+
+describe('The origins of a draft that waits for Resume', () => {
+  const resumeOn = async (document: TinaDocument, revision: string) => {
+    const stop = syncDrafts();
+    edit(([, b]) => [{ ...b, label: 'mine' }, cta('New')]);
+    stop();
+    expect(readDraft(formId)).toBeDefined();
+    useFormStore.getState().removeForm(formId);
+    await open(document, revision);
+    useFormStore.getState().resumeWaiting(formId, shape.fields);
+    return save();
+  };
+
+  it('survive a reload', async () => {
+    const { origin } = await resumeOn(STORED, 'r1');
+    expect(origin).toMatchObject({
+      baseRef: 'r1',
+      blockOrigins: { '/blocks': [1, null], '/blocks/0/items': [0, 1] },
+    });
+  });
+
+  it('follow a block that moved and changed in the file', async () => {
+    const [a, b, c] = STORED.blocks;
+    const { document, origin } = await resumeOn(
+      { title: 'Theirs', blocks: [c, a, { ...b, label: 'theirs' }] },
+      'r9'
+    );
+    expect(origin).toMatchObject({
+      baseRef: 'r9',
+      blockOrigins: { '/blocks': [2, null], '/blocks/0/items': [0, 1] },
+    });
+    expect(document).toEqual({
+      title: 'Theirs',
+      blocks: [{ ...b, label: 'mine' }, cta('New')],
+    });
+  });
+
+  it('make a block new when the file no longer holds it', async () => {
+    const [a, , c] = STORED.blocks;
+    const { document, origin } = await resumeOn(
+      { title: 'Hello', blocks: [a, c] },
+      'r9'
+    );
+    expect(origin?.blockOrigins).toMatchObject({
+      '/blocks': [null, null],
+      '/blocks/0/items': [null, null],
+    });
+    expect(JSON.stringify(document)).not.toMatch(/tracking|rel|"id"/);
+  });
+
+  describe('on a document whose undeclared fields changed', () => {
+    const go = cta('Go', { tracking: 'old' });
+    const resumeOver = async (
+      before: TinaDocument[],
+      change: (items: TinaDocument[]) => TinaDocument[],
+      after: TinaDocument[]
+    ) => {
+      useFormStore.getState().removeForm(formId);
+      await open({ blocks: before }, 'r1');
+      const stop = syncDrafts();
+      edit(change);
+      stop();
+      useFormStore.getState().removeForm(formId);
+      await open({ blocks: after }, 'r9');
+      useFormStore.getState().resumeWaiting(formId, shape.fields);
+      return save();
+    };
+    const relabel = ([first, ...rest]: TinaDocument[]) => [
+      { ...first, label: 'Click' },
+      ...rest,
+    ];
+
+    it('keep the place of the only item with the same declared content', async () => {
+      const { document, origin } = await resumeOver([go], relabel, [
+        cta('Other', { tracking: 'x' }),
+        { ...go, tracking: 'new' },
+      ]);
+      expect(origin).toMatchObject({
+        baseRef: 'r9',
+        blockOrigins: { '/blocks': [1] },
+      });
+      expect(document.blocks).toMatchObject([
+        { label: 'Click', tracking: 'new' },
+      ]);
+    });
+
+    it('take what the document holds now in an object field', async () => {
+      const block = (rel: string) => cta('Go', { link: { url: '/', rel } });
+      const { document } = await resumeOver([block('old')], relabel, [
+        block('new'),
+      ]);
+      expect(document.blocks).toEqual([{ ...block('new'), label: 'Click' }]);
+    });
+
+    it('keep the place of a nested item, and of its parent', async () => {
+      const section = (id: string) =>
+        cta('Section', { items: [{ text: 'Go', id }, { text: 'Stop' }] });
+      const { origin } = await resumeOver(
+        [section('old')],
+        ([block]) => {
+          const [first, second] = block.items as TinaDocument[];
+          return [{ ...block, items: [second, { ...first, text: 'Click' }] }];
+        },
+        [cta('First'), section('new')]
+      );
+      expect(origin?.blockOrigins).toEqual({
+        '/blocks': [1],
+        '/blocks/0/items': [1, 0],
+      });
+    });
+
+    it('tell a deletion plus an insertion in the draft from an edit', async () => {
+      const { origin } = await resumeOver([go], () => [cta('Go')], [
+        { ...go, tracking: 'new' },
+      ]);
+      expect(origin?.blockOrigins).toMatchObject({ '/blocks': [null] });
+    });
+
+    it('make an item new when no item left in the file can lose a field', async () => {
+      const { origin } = await resumeOver([go], relabel, [cta('Other')]);
+      expect(origin?.blockOrigins).toMatchObject({ '/blocks': [null] });
+    });
+
+    it.each<[string, TinaDocument[], TinaDocument[]]>([
+      [
+        'two items have its declared content',
+        [go],
+        [
+          { ...go, tracking: '1' },
+          { ...go, tracking: '2' },
+        ],
+      ],
+      [
+        'two stored items had its declared content',
+        [go, { ...go, tracking: 'b' }],
+        [{ ...go, tracking: 'c' }],
+      ],
+      ['one of two equal items is gone', [go, go], [go]],
+      [
+        'its content and its undeclared fields are now on two items',
+        [go],
+        [
+          { ...go, tracking: 'new' },
+          { ...go, label: 'Other' },
+        ],
+      ],
+      [
+        'its content and its undeclared fields changed',
+        [go],
+        [cta('Other', { tracking: 'new' })],
+      ],
+      [
+        'another item now looks the same',
+        [
+          cta('Go', { items: [{ text: 'x', id: '1' }] }),
+          cta('Go', { items: [{ text: 'x', id: '2' }, { text: 'y' }] }),
+        ],
+        [cta('Go', { items: [{ text: 'x', id: '2' }] })],
+      ],
+      [
+        'only a nested item holds an undeclared field',
+        [cta('A', { items: [{ text: 'x', id: '1' }] })],
+        [cta('B', { items: [{ text: 'x', id: '2' }] })],
+      ],
+    ])('refuse to guess when %s', async (_name, before, after) => {
+      await expect(resumeOver(before, relabel, after)).rejects.toThrow(
+        AmbiguousItemsError
+      );
+      const { forms, waiting } = useFormStore.getState();
+      expect(forms[formId]?.status).toBe('pristine');
+      expect(waiting[formId]).toHaveLength(1);
+    });
+
+    it('refuse to guess about a nested item', async () => {
+      const section = (...ids: string[]) =>
+        cta('Section', {
+          tracking: 's',
+          items: ids.map((id) => ({ text: 'Go', id })),
+        });
+      await expect(
+        resumeOver([section('1')], relabel, [section('2', '3')])
+      ).rejects.toThrow(AmbiguousItemsError);
+    });
+  });
+});

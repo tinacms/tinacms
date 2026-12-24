@@ -5,7 +5,7 @@ import { branchSliceOf } from '../core/branch/contract';
 import { isProviderRefusalError } from '../core/content/contract';
 import type { TinaDocument } from '../core/schema/types';
 import { resolveFormHooks } from '../core/form/hooks';
-import type { SavedDocument, TinaRuntime } from '../editor/context';
+import type { SavedDocument, SaveOrigin, TinaRuntime } from '../editor/context';
 import { readFormBindings } from '../editor/form-bindings';
 import {
   AfterSaveHookError,
@@ -125,6 +125,7 @@ export type SaveWrite = (input: {
   collection: string;
   path: string;
   value: TinaDocument;
+  origin?: SaveOrigin;
 }) => Promise<SavedDocument | void>;
 
 export interface BranchSaveDeps {
@@ -541,8 +542,13 @@ async function saveOnNewBranch(
     await saveDocument(target, () => readFormBindings(record.formId), {
       ticket,
       toNewBranch: true,
-      write: (value) =>
-        write({ collection: record.collection, path: record.path, value }),
+      write: (value, origin) =>
+        write({
+          collection: record.collection,
+          path: record.path,
+          value,
+          ...(origin ? { origin } : {}),
+        }),
     });
     patch(run, { state: 'done', heldOn: branchNow(runtime) });
   } catch (cause) {

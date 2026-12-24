@@ -6,7 +6,8 @@ import type { Brand } from '../core/brand';
 import { type FieldAddress, toFieldAddress } from '../core/field/address';
 import { type FieldEquality, STRUCTURAL_EQUALITY } from '../core/form/compare';
 import { invariant } from '../core/invariant';
-import type { TinaDocument } from '../core/schema/types';
+import { rebaseItems } from '../core/form/stored-items';
+import type { FieldSchema, TinaDocument } from '../core/schema/types';
 import {
   type DraftUserScope,
   listStoredDraftIds,
@@ -110,6 +111,8 @@ type OpenForm =
       readonly status: 'pristine';
       readonly values: FormValues;
       readonly equal: FieldEquality;
+      /** The version of the document that `values` came from, when the provider names one. */
+      readonly revision?: string;
     }
   | {
       readonly status: 'edited';
@@ -117,6 +120,8 @@ type OpenForm =
       readonly baseline: FormValues;
       readonly errors: FieldErrors;
       readonly equal: FieldEquality;
+      /** The version of the document that `baseline` came from. */
+      readonly revision?: string;
       /** The document has no file yet: its baseline is empty and Save creates it. */
       readonly isNew?: true;
     };
@@ -193,7 +198,11 @@ export interface FormStore {
    * Stores the form's edits as a waiting copy marked `conflict`, then resets the
    * form to `theirs`. Returns false, and changes nothing, when the copy cannot be stored.
    */
-  setAsideForConflict: (formId: FormId, theirs: FormValues) => boolean;
+  setAsideForConflict: (
+    formId: FormId,
+    theirs: FormValues,
+    revision?: string
+  ) => boolean;
   restoreSavePhase: (
     formId: FormId,
     previous: FormStore['saves'][FormId]
@@ -210,7 +219,8 @@ export interface FormStore {
   registerForm: (
     formId: FormId,
     values: FormValues,
-    equal?: FieldEquality
+    equal?: FieldEquality,
+    revision?: string
   ) => void;
   setFieldValue: (
     formId: FormId,
@@ -228,11 +238,18 @@ export interface FormStore {
     formId: FormId,
     savedValues?: FormValues,
     /** Values that replace the form's, though each reads as equal to it: an object the save stored is no longer absent. */
-    stored?: FormValues
+    stored?: FormValues,
+    revision?: string
   ) => void;
   discardEdits: (formId: FormId) => void;
-  /** Puts the waiting copies in the form. Returns the form's new values. */
-  resumeWaiting: (formId: FormId) => FormValues | undefined;
+  /**
+   * Puts the waiting copies in the form. Returns the form's new values. Throws
+   * `AmbiguousItemsError`, with nothing changed, when a list item has no clear place.
+   */
+  resumeWaiting: (
+    formId: FormId,
+    fields?: readonly FieldSchema[]
+  ) => FormValues | undefined;
   removeForm: (formId: FormId) => void;
   /** Re-keys a form, its save state and every stored copy to a new path. */
   moveForm: (from: FormId, to: FormId) => void;
@@ -271,10 +288,12 @@ export const formStatus = (scope: OpenForm | undefined): FormStatus => {
 // different document shows that another writer changed the file after the save.
 export const keepsValues = (
   scope: OpenForm | undefined,
-  incoming: FormValues
+  incoming: FormValues,
+  revision?: string
 ): scope is Extract<OpenForm, { status: 'edited' }> => {
   if (!isEdited(scope)) return false;
   if (formStatus(scope) === 'dirty') return true;
+  if (scope.revision !== revision) return false;
   return valuesEqual(scope.baseline, incoming, scope.equal);
 };
 
@@ -284,8 +303,10 @@ type EditedForm = Extract<OpenForm, { status: 'edited' }>;
 // draft never applies on open: it waits for Resume.
 const openingScope = (
   scope: OpenForm | undefined,
-  incoming: FormValues
-): EditedForm | undefined => (keepsValues(scope, incoming) ? scope : undefined);
+  incoming: FormValues,
+  revision?: string
+): EditedForm | undefined =>
+  keepsValues(scope, incoming, revision) ? scope : undefined;
 
 // The copies the Resume prompt offers, or undefined while the prompt is down. When
 // every copy equals what the form holds, Resume has nothing to add. The copies stay
@@ -810,7 +831,7 @@ export const useFormStore = create<FormStore>()(
             return { saves: { ...state.saves, [formId]: rest } };
           }, DEVTOOLS_ACTION.clearNewer),
 
-        setAsideForConflict: (formId, theirs) => {
+        setAsideForConflict: (formId, theirs, revision) => {
           const { userId, branch, forms } = readFormStore();
           const scope = forms[formId];
           if (!scope) return false;
@@ -834,6 +855,7 @@ export const useFormStore = create<FormStore>()(
                   status: 'pristine',
                   values: { ...theirs },
                   equal: scope.equal,
+                  revision,
                 },
               },
               waiting: { ...state.waiting, [formId]: copies },
@@ -878,10 +900,10 @@ export const useFormStore = create<FormStore>()(
             };
           }, DEVTOOLS_ACTION.setUserId),
 
-        registerForm: (formId, values, equal = STRUCTURAL_EQUALITY) =>
+        registerForm: (formId, values, equal = STRUCTURAL_EQUALITY, revision) =>
           apply((state) => {
             const scope = state.forms[formId];
-            const opening = openingScope(scope, values);
+            const opening = openingScope(scope, values, revision);
             const settled = opening
               ? { held: state.held[formId] === true, failed: false }
               : settleStoredDrafts(
@@ -936,7 +958,12 @@ export const useFormStore = create<FormStore>()(
               ...storage,
               forms: {
                 ...state.forms,
-                [formId]: { status: 'pristine', values: { ...values }, equal },
+                [formId]: {
+                  status: 'pristine',
+                  values: { ...values },
+                  equal,
+                  revision,
+                },
               },
             };
           }, DEVTOOLS_ACTION.register),
@@ -993,7 +1020,7 @@ export const useFormStore = create<FormStore>()(
             return { hovered: address == null ? null : { formId, address } };
           }, DEVTOOLS_ACTION.setHovered),
 
-        markSaved: (formId, savedValues, stored) =>
+        markSaved: (formId, savedValues, stored, revision) =>
           apply((state) => {
             const scope = state.forms[formId];
             if (!scope) return state;
@@ -1007,6 +1034,7 @@ export const useFormStore = create<FormStore>()(
                 [formId]: {
                   ...saved,
                   status: 'edited',
+                  revision,
                   values,
                   // A caller passes the form library's own value tree, which it
                   // keeps mutating in place. The baseline must be a private
@@ -1035,12 +1063,13 @@ export const useFormStore = create<FormStore>()(
                   status: 'pristine',
                   values: scope.baseline,
                   equal: scope.equal,
+                  revision: scope.revision,
                 },
               },
             };
           }, DEVTOOLS_ACTION.discardEdits),
 
-        resumeWaiting: (formId) => {
+        resumeWaiting: (formId, fields = []) => {
           const state = readFormStore();
           const scope = state.forms[formId];
           if (!scope) return undefined;
@@ -1057,6 +1086,11 @@ export const useFormStore = create<FormStore>()(
             current: scope.values,
             copies: old.map(toWaitingCopy),
             equal: scope.equal,
+            rebase: (address, value, was, now) => {
+              if (scope.revision === undefined) return value;
+              const node = fields.find(({ name }) => name === address);
+              return node ? rebaseItems(value, was, now, node) : value;
+            },
           });
           const next = copies.map(toStoredDraft);
           const dirty = !valuesEqual(values, document, scope.equal);
@@ -1107,11 +1141,13 @@ export const useFormStore = create<FormStore>()(
                           baseline: document,
                           errors: {},
                           equal: scope.equal,
+                          revision: scope.revision,
                         }
                       : {
                           status: 'pristine',
                           values: document,
                           equal: scope.equal,
+                          revision: scope.revision,
                         },
                   },
               waiting: {
@@ -1249,9 +1285,10 @@ export const isStaleTicket = (ticket: ScopeTicket): boolean => {
 
 export const readOpeningScope = (
   formId: FormId,
-  incoming: FormValues
+  incoming: FormValues,
+  revision?: string
 ): EditedForm | undefined =>
-  openingScope(readFormStore().forms[formId], incoming);
+  openingScope(readFormStore().forms[formId], incoming, revision);
 
 // Mirrors this tab's edits into storage. Only forms whose scope changed in an
 // update are touched, so another tab's drafts are never rewritten. A form that
