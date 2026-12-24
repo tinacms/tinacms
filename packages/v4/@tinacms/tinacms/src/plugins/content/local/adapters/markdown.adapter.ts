@@ -94,28 +94,27 @@ const toDocumentEol = (text: string, crlf: boolean): string =>
 // Three dashes, not four: the only opening gray-matter treats as frontmatter.
 const OPENS_BLOCK = /^---(?!-)/;
 const YAML_NAMES = new Set(['', 'yaml', 'yml']);
-const DATA_NAMES = new Set(['json', 'cson', 'toml']);
+const OTHER_ENGINES = new Set([
+  ...['json', 'cson', 'toml'],
+  ...Object.keys(CODE_LANGUAGES),
+]);
 const CONFLICT_MARKER = /^(<<<<<<<|>>>>>>>)(\s|$)/m;
 // YAML stops at once on these first characters, so it reads no key.
 const REJECTED_KEY = /^\{?\s*["'@].*:\s/;
 // YAML allows blanks and comments between a key and its colon.
 const COLON_NEXT = /^(?:\s|#[^\r\n]*[\r\n])*:/;
 /** A key with no value and a forgotten space: `{title:Draft}`. */
-const WORD_COLON = /^[^\s:]+:(?!\/\/)/;
-const LEADING_BOMS = /^\uFEFF+/;
-const MDX_COMMENT = /^\{\s*\/\*(?:[^*]|\*(?!\/))*\*\/\s*\}/;
+const WORD_COLON = /^[^\s:"']+:(?!\/\/)/;
+// gray-matter ignores one BOM, not more.
+const BOM = /^\uFEFF/;
+// With a colon after it, the comment is a key to YAML.
+const MDX_COMMENT = /^\{\s*\/\*(?:[^*]|\*(?!\/))*\*\/\s*\}(?![ \t]*:)/;
 /** Put before a body that starts with `---`, so that it reads as body. */
 export const EMPTY_BLOCK = '---\n---\n';
 const COMMENT = /^[ \t]*#/;
 
 const openerName = (text: string): string =>
   text.split('\n', 1)[0].slice(3).trim().toLowerCase();
-
-const refuseCodeOpener = (text: string): void => {
-  if (!OPENS_BLOCK.test(text)) return;
-  const name = openerName(text);
-  if (Object.hasOwn(CODE_LANGUAGES, name)) rejectCode(CODE_LANGUAGES[name]);
-};
 
 /** The lines of a block that are not blank, split where YAML splits them. */
 const linesOf = (block: string): string[] =>
@@ -141,19 +140,9 @@ const isDisabledFields = (block: string): boolean => {
   );
 };
 
-/** The disabled fields at the top of a file's frontmatter, or ''. */
-const disabledFieldsOf = (raw: string): string => {
-  const text = toLineFeeds(raw).replace(LEADING_BOMS, '');
-  if (!OPENS_BLOCK.test(text) || !YAML_NAMES.has(openerName(text))) return '';
-  if (isAllBody(text)) return '';
-  const lines = linesOf(text.slice(text.indexOf('\n') + 1));
-  const end = [...lines, ''].findIndex((line) => !COMMENT.test(line));
-  const run = lines.slice(0, end).join('\n');
-  return isDisabledFields(run) ? `${run}\n` : '';
-};
-
 /**
- * Whether a block that is not empty holds fields, or was meant to. YAML decides.
+ * Whether a block that is not empty holds fields or is broken fields. YAML
+ * decides.
  * A block that YAML cannot parse counts if YAML read a key before it stopped, so
  * that gray-matter throws on it.
  */
@@ -199,48 +188,46 @@ const isFieldBlock = (block: string): boolean => {
 /** Whether a leading `---` starts the body rather than a frontmatter block. */
 const isAllBody = (text: string): boolean => {
   if (!OPENS_BLOCK.test(text)) return false;
-  refuseCodeOpener(text);
   const name = openerName(text);
-  if (DATA_NAMES.has(name)) return false;
+  if (OTHER_ENGINES.has(name)) return false;
   if (!YAML_NAMES.has(name)) return true;
 
   const newline = text.indexOf('\n');
   const rest = newline === -1 ? '' : text.slice(newline);
   const close = rest.indexOf('\n---');
   const block = close === -1 ? rest : rest.slice(0, close);
-  if (CONFLICT_MARKER.test(block)) {
-    throw new Error(
-      'The frontmatter has merge conflict markers (if they are meant as text, add an empty --- block at the top of the file)'
-    );
-  }
   if (block.trim() === '') {
     return (
       close === -1 || !/^---\s*$/.test(rest.slice(close + 1).split('\n', 1)[0])
     );
   }
-  return !isFieldBlock(block);
+  if (isFieldBlock(block)) return false;
+  if (CONFLICT_MARKER.test(block)) {
+    throw new Error(
+      'The frontmatter has merge conflict markers (if they are meant as text, add an empty --- block at the top of the file)'
+    );
+  }
+  return true;
 };
 
 const readMarkdown = (
   raw: string
 ): { data: Record<string, unknown>; content: string } => {
-  const text = toLineFeeds(raw).replace(LEADING_BOMS, '');
-  return isAllBody(text)
-    ? { data: {}, content: text }
+  const text = toLineFeeds(raw);
+  const content = text.replace(BOM, '');
+  return isAllBody(content)
+    ? { data: {}, content }
     : matter(text, MATTER_OPTIONS);
 };
 
 /**
- * The file text to hand the v3 indexer, which drops a leading block this
- * adapter reads as body. A file the adapter refuses is passed on as it is.
+ * The file text for the v3 indexer, which drops a leading block that this
+ * adapter reads as body. All other files stay as they are.
  */
 export const markdownForIndex = (raw: string): string => {
-  const text = raw.replace(LEADING_BOMS, '');
+  const text = raw.replace(BOM, '');
   try {
-    // v3 skips one BOM only, and would read a block behind a second as body.
-    return isAllBody(toLineFeeds(text))
-      ? `${EMPTY_BLOCK}${text}`
-      : raw.replace(LEADING_BOMS, '\uFEFF');
+    return isAllBody(toLineFeeds(text)) ? `${EMPTY_BLOCK}${text}` : raw;
   } catch {
     return raw;
   }
@@ -248,7 +235,6 @@ export const markdownForIndex = (raw: string): string => {
 
 /** Splits a file as the v3 indexer does. Unlike v3's `parseFile`, logs nothing. */
 export const readForIndex = (raw: string) => {
-  refuseCodeOpener(raw.replace(LEADING_BOMS, ''));
   // v3 reads a date as a Date value, not as text. Thus two different dates can
   // be the same key, and v3 rejects the file.
   const { data, content } = matter(raw, { engines: CODE_ENGINES });
@@ -333,9 +319,8 @@ export const markdownAdapter = (extension: string): FormatAdapter => ({
       : document;
   },
   serialize: (document, previousRaw, bodyField, schemaKeys) => {
-    const stored = previousRaw ?? '';
-    const crlf = stored.includes(CRLF);
-    const previous = readMarkdown(stored);
+    const crlf = previousRaw?.includes(CRLF) ?? false;
+    const previous = readMarkdown(previousRaw ?? '');
     const frontmatter = mergeFrontmatter(
       document,
       previous.data,
@@ -360,30 +345,17 @@ export const markdownAdapter = (extension: string): FormatAdapter => ({
     ) {
       return previousRaw;
     }
-    // js-yaml gives this name to a mapping used as a field name.
-    const losesName = [previous.data, frontmatter].every((data) =>
-      JSON.stringify(data).includes('[object Object]')
-    );
-    if (losesName && !stored.includes('[object Object]')) {
-      throw new Error(
-        'The frontmatter has a mapping such as {name} as a field name, and a save would lose its text (put it in quotes)'
-      );
-    }
-    const opening = `---\n${disabledFieldsOf(stored)}`;
-    if (
-      !hasFrontmatter &&
-      OPENS_BLOCK.test(content.replace(LEADING_BOMS, ''))
-    ) {
+    const text = content.replace(BOM, '');
+    // The next read ignores one more BOM.
+    if (!hasFrontmatter && OPENS_BLOCK.test(text.replace(BOM, ''))) {
       return toDocumentEol(
-        toLineFeeds(`${opening}---\n${content}`),
+        toLineFeeds(`${EMPTY_BLOCK}${content}`),
         crlf || content.includes(CRLF)
       );
     }
     // gray-matter parses a string for frontmatter again, so pass an object.
-    const text = matter.stringify({ content }, frontmatter, MATTER_OPTIONS);
-    if (opening === '---\n') return toDocumentEol(text, crlf);
     return toDocumentEol(
-      opening + (hasFrontmatter ? text.slice(4) : `---\n${text}`),
+      matter.stringify({ content: text }, frontmatter, MATTER_OPTIONS),
       crlf
     );
   },

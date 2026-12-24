@@ -223,10 +223,10 @@ const hasKnownTemplate = async (
   }
   let parsed: unknown;
   try {
-    // The editor refuses files that v3 can index, so read this one as v3 does.
+    // The editor can read or refuse a file differently, so read it as v3 does.
     if (collection.usesBuiltIn) {
-      parsed = readForIndex(markdownForIndex(raw)).data;
-      // v3 indexes this data as JSON; a self-referencing anchor cannot be.
+      parsed = readForIndex(raw).data;
+      // v3 indexes this data as JSON, which rejects a self-referencing anchor.
       JSON.stringify(parsed);
     } else {
       parsed = collection.adapter.parse(raw);
@@ -278,10 +278,10 @@ class SeedingFilesystemBridge extends FilesystemBridge {
     const format = path.posix.extname(filepath).slice(1).toLowerCase();
     // A custom adapter may not split a file the way the built-in one does.
     if (!usesBuiltInAdapter(format, this.overrides)) return raw;
-    const text = markdownForIndex(raw);
-    if (text === raw || !text.startsWith(EMPTY_BLOCK)) {
-      return this.withReadableBody(filepath, text);
-    }
+    // Read as body, the block names no template, and v3 needs one.
+    const owner = ownerForPath(this.indexed, filepath);
+    const text = owner?.schema.templates ? raw : markdownForIndex(raw);
+    if (text === raw) return this.withReadableBody(filepath, raw);
     // Serve the whole body only if it keeps every node that the raw file gives.
     const before = this.bodyNodes(filepath, raw);
     const after = this.bodyNodes(filepath, text);
@@ -296,7 +296,7 @@ class SeedingFilesystemBridge extends FilesystemBridge {
 
   /**
    * A save puts a leading block that v3 cannot parse under the fields. Leave it
-   * out, as v3 did before the save, so that the page keeps the text under it.
+   * out, as v3 does before the save, so that the page keeps the text under it.
    */
   private withReadableBody(filepath: string, text: string): string {
     const body = bodyForIndex(text);
@@ -312,7 +312,7 @@ class SeedingFilesystemBridge extends FilesystemBridge {
     return readable;
   }
 
-  /** The nodes v3 would serve for this text, or undefined if it serves none. */
+  /** The nodes v3 serves for this text, or undefined if it serves none. */
   private bodyNodes(filepath: string, text: string) {
     const owner = ownerForPath(this.indexed, filepath);
     if (!owner) return undefined;

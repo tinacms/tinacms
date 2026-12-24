@@ -159,47 +159,36 @@ mapping holds fields, with or without comments. An empty block is frontmatter
 too. A block that YAML reads as something else, such as prose or a list, is part
 of the body.
 
-Braces are different. A block in braces with a written value, such as
-`{title: Draft}` or `{title: null}`, holds fields. `{}` holds fields too. Braces
-with no written value, such as `{props.title}`, are part of the body. A block
-that starts with an MDX comment is part of the body, with any text in or after
-the comment.
+Braces are different. A block in braces with a written value holds fields, such
+as `{title: Draft}` or `{title: null}`. `{}` holds fields too. In braces,
+`{title:Draft}` is a field. A colon inside quotes does not separate a field from
+its value. Braces with no written value, such as `{props.title}`, are part of the
+body. A block that starts with an MDX comment is part of the body. The exception
+is a `:` directly after the comment.
 
 A block that YAML cannot read is part of the body, unless YAML read a field name
-first. A first line with no space after its colon, such as `title:Hello`, is
-text, not a field.
+first. Outside braces, a first line such as `title:Hello`, with no space after
+its colon, is text.
 
-A save removes the comments in frontmatter, except disabled fields at the top.
-
-A block of only disabled fields, such as `# title: My post`, is frontmatter.
-Each line that is not blank starts with one `#`, and the block without the `#`
-signs holds fields. A save keeps these lines at the top of the frontmatter, also
-above fields. A save removes other comments in the frontmatter. A heading counts
-as a disabled field if the text after `#` reads as a field, such as `# Chapter
-1: Start`. `# Chapter 1:Start` and `# **Note**: hi` do not count. The editor
-does not show a disabled field, and a save keeps it. The adapter reads the
-comment lines at the top together, without the `#` signs. A save removes the
-lines if one starts with two `#` signs, such as `##` or `# #`. It also removes
-them if together they are not fields and not broken YAML that looks like fields.
-If the block then holds no fields, it reads as body instead.
+A save removes every comment in the frontmatter, disabled fields too. A block of
+only disabled fields, such as `# title: My post`, is frontmatter. The editor does
+not show a disabled field.
 
 The adapter refuses some files, and does not read them as body:
 
-- A leading `yaml`, `yml` or unnamed block with a merge conflict marker line
-  (`<<<<<<<` or `>>>>>>>`). A block with no closing `---` runs to the end of the
-  file, thus a marker line anywhere in such a file makes the adapter refuse it.
+- A merge conflict marker line (`<<<<<<<` or `>>>>>>>`) in a `yaml`, `yml` or
+  unnamed block that holds no fields. A block with no closing `---` runs to the
+  end of the file.
 - Broken YAML with a field name at its start, such as `title: "unclosed` or
   `{title: Draft`.
-- A `toml` or `cson` block that has content. An empty block, or a block with only
-  comments, reads.
-- A block with the name `js`, `javascript`, `coffee` or `coffeescript`.
+- A `toml` or `cson` block that has content.
+- A `js`, `javascript`, `coffee` or `coffeescript` block that has content.
 
-Prose such as `Re: your mail` with more text under it is broken YAML with a
-field name, thus the adapter refuses it. To keep such a block as body text, add
-an empty `---` block at the top of the file.
+Prose such as `Re: your mail`, with more text under it, is broken YAML of this
+kind. To keep it as body text, add an empty `---` block at the top of the file.
 
 A file with braces as a field name, such as `{user.name}: hi`, opens. A save
-that loses that name is refused. Put the braces in quotes to save the file.
+loses that name. Put the braces in quotes to keep it.
 
 The form edits the body as the MDX AST. The local GraphQL pipeline
 (`graphql-pipeline.ts`) gives the same body to the website in the v3 MDX AST
@@ -216,13 +205,13 @@ website leaves out the block, the server log has a warning with the path of the
 file: `Serving "<path>" from GraphQL index without the leading "---" text of its
 body`.
 
-The form cannot save an `mdx` page whose body does not parse. A save through the
-API can.
+The form cannot save an `mdx` document whose body does not parse. You can save
+it through the API.
 
 A save through the API or the form puts such a block into the body. If the whole
 body does not parse, the website continues to show only the text after the
-block. Thus a file with fields, whose body starts with a block that does not
-parse, also shows only the text under that block. A save can change the page for
+block. This is also true for a file with fields whose body starts with such a
+block. A save can change the page for
 an HTML tag in `md`, an open code fence, or a `---foo` closing line. The page
 then shows the block too.
 

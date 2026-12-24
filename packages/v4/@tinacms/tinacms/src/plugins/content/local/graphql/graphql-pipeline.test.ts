@@ -197,23 +197,26 @@ describe('structural writes through the v3 pipeline', () => {
     expect(result.data?.post).toMatchObject({ author: { name: 'Ada' } });
   });
 
-  it('refuses a rename when a referring file would lose a mapping name', async () => {
+  it.each([
+    '{title: T, author: content/authors/ada.md, hero: {{name}}}',
+    'title: T\nauthor: content/authors/ada.md\nexample: "\n<<<<<<< HEAD\n"',
+  ])('rewrites the reference on a rename in %j', async (block) => {
     const holder = path.join(rootDir, 'content/posts/hello.mdx');
-    const ada = path.join(rootDir, 'content/authors/ada.md');
-    const raw =
-      '---\n{title: T, author: content/authors/ada.md, hero: {{name}}}\n---\nRest\n';
-    await fs.writeFile(holder, raw);
+    await fs.writeFile(holder, `---\n${block}\n---\nRest\n`);
     await dataLayer.graphql('query { postConnection { totalCount } }');
-    await expect(
-      dataLayer.rename(
-        'author',
-        'content/authors/ada.md',
-        'content/authors/ada-l.md',
-        { maySave: true }
-      )
-    ).rejects.toThrow(/a mapping such as \{name\} as a field name/);
-    expect(await fs.readFile(holder, 'utf8')).toBe(raw);
-    expect(await fs.readFile(ada, 'utf8')).toBe(ADA_RAW);
+    await dataLayer.rename(
+      'author',
+      'content/authors/ada.md',
+      'content/authors/ada-l.md',
+      { maySave: true }
+    );
+    expect(await fs.readFile(holder, 'utf8')).toContain(
+      'author: content/authors/ada-l.md'
+    );
+    const result = await dataLayer.graphql(
+      'query { post(relativePath: "hello.mdx") { author { ... on Author { name } } } }'
+    );
+    expect(result.data?.post).toMatchObject({ author: { name: 'Ada' } });
   });
 });
 
@@ -869,15 +872,17 @@ describe('a body that starts with --- through the v3 pipeline', () => {
   });
 
   it.each(['md', 'mdx'] as const)(
-    'serves templated %s files that only the editor refuses',
+    'serves templated %s files as main does',
     async (format) => {
       const files = {
-        comment: '{_template: a, title: D}\n# c',
-        mapping: '{_template: a, title: D, x: {{y}}}',
-        braces: '{_template: a, title: D, x: "\n\n<<<<<<< HEAD\n\n"}',
-        quoted: '_template: a\ntitle: D\nx: "\n<<<<<<< HEAD\n"',
-      };
-      for (const [name, block] of Object.entries(files)) {
+        comment: ['{_template: a, title: D}\n# c', 'D'],
+        mapping: ['{_template: a, title: D, x: {{y}}}', 'D'],
+        braces: ['{_template: a, title: D, x: "\n\n<<<<<<< HEAD\n\n"}', 'D'],
+        quoted: ['_template: a\ntitle: D\nx: "\n<<<<<<< HEAD\n"', 'D'],
+        key: ['{/* note */}: text\n_template: a\ntitle: Draft', 'Draft'],
+        hidden: ['{/* x, _template: a, b */}', null],
+      } as const;
+      for (const [name, [block]] of Object.entries(files)) {
         await write(`${name}.${format}`, under(block));
       }
       await write(
@@ -888,24 +893,19 @@ describe('a body that starts with --- through the v3 pipeline', () => {
       const layer = templated(format);
       const check = async (suffix: string) => {
         const pages = await templatedPages(layer);
-        for (const name of Object.keys(files)) {
+        for (const [name, [, title]] of Object.entries(files)) {
           const page = pages[`${name}${suffix}.${format}`];
-          expect(page?.title, name).toBe('D');
+          expect(page?.title, name).toBe(title);
           expect(page.body, name).toContain('Rest');
         }
       };
       await check('');
-      for (const [name, block] of Object.entries(files)) {
+      for (const [name, [block, title]] of Object.entries(files)) {
         const to = `content/notes/${name}-moved.${format}`;
         await layer.rename('note', `content/notes/${name}.${format}`, to);
-        if (name === 'comment' || name === 'mapping') {
-          expect((await layer.get('note', to))?.document.title).toBe('D');
-        } else {
-          await expect(layer.get('note', to)).rejects.toThrow();
-          await expect(
-            layer.update('note', to, { title: 'E' })
-          ).rejects.toThrow();
-        }
+        const { document } = (await layer.get('note', to))!;
+        if (title) expect(document.title, name).toBe(title);
+        else expect(document.body).toBe(under(block));
         expect(await fileOf(`${name}-moved.${format}`)).toBe(under(block));
       }
       await check('-moved');
@@ -938,7 +938,7 @@ describe('a body that starts with --- through the v3 pipeline', () => {
         `content/notes/b.${format}`
       );
       await expectPage(`b.${format}`, 'T');
-      expect(await fileOf(`b.${format}`)).toContain('\n# title: My post\n');
+      expect(await fileOf(`b.${format}`)).not.toContain('#');
     }
   );
 
@@ -1306,9 +1306,12 @@ describe('a body that starts with --- through the v3 pipeline', () => {
     await write('fields.md', '---\ntitle: T\n---\n\nRest\n');
     await write('empty.md', '---\n---\n## H\n');
     await write('plain.md', 'Rest\n');
-    await write('boms.md', '\uFEFF\uFEFF---\ntitle: B\n---\nRest\n');
+    await write(
+      'boms.md',
+      '\uFEFF\uFEFF---\n2026-01-01: a\n2026-01-01T00:00:00Z: b\n---\nRest\n'
+    );
     expect(await served(notes('md'))).toEqual({
-      'boms.md': { title: 'B', body: ['p'] },
+      'boms.md': { title: null, body: ['hr', 'h2', 'p'] },
       'empty.md': { title: null, body: ['h2'] },
       'fields.md': { title: 'T', body: ['p'] },
       'plain.md': { title: null, body: ['p'] },
