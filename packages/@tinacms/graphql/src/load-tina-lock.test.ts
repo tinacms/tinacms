@@ -450,6 +450,66 @@ async function indexDocument(
   return { database, readFile: () => raw };
 }
 
+it.each([
+  'updatePost(relativePath:"select.json",params:$params)',
+  'updateDocument(collection:"post",relativePath:"select.json",params:{post:$params})',
+])('checks submitted v4 select options through %s', async (mutation) => {
+  const status = {
+    name: 'status',
+    type: 'select',
+    options: [{ value: 'draft', label: 'Draft' }],
+  };
+  const fields = [
+    post.fields[0],
+    status,
+    {
+      name: 'states',
+      type: 'array',
+      of: status,
+      validators: [{ name: 'required' }],
+    },
+  ];
+  const original = JSON.stringify({
+    title: 'Old',
+    status: 'removed',
+    states: ['draft'],
+  });
+  const { database, readFile } = await indexDocument(
+    { ...lock, schema: { collections: [{ ...post, fields }] } },
+    'posts/select.json',
+    original
+  );
+  const save = (params: Record<string, unknown>) =>
+    resolve({
+      database,
+      variables: { params: { title: 'Edited', ...params } },
+      query: `mutation($params: PostMutation!) { saved: ${mutation} { ... on Post { title } } }`,
+      silenceErrors: true,
+    });
+  for (const params of [
+    { status: 'removed' },
+    { status: 'Draft' },
+    { states: ['draft', 'removed'] },
+  ]) {
+    expect((await save(params)).errors?.[0].message).toContain(
+      'listed options'
+    );
+    expect(readFile()).toBe(original);
+  }
+  expect((await save({ states: [null] })).errors?.[0].message).toContain(
+    'Required select'
+  );
+  expect(readFile()).toBe(original);
+  expect((await save({})).errors).toBeUndefined();
+  expect(JSON.parse(readFile()).status).toBe('removed');
+  expect(
+    (await save({ status: 'draft', states: ['draft'] })).errors
+  ).toBeUndefined();
+  expect(JSON.parse(readFile()).status).toBe('draft');
+  expect((await save({ status: null })).errors).toBeUndefined();
+  expect(JSON.parse(readFile()).status ?? null).toBeNull();
+});
+
 it('preserves nullable string lists and matches later entries after reindexing', async () => {
   const tags = [null, 'zebra', 'alpha'];
   const { database, readFile } = await indexDocument(

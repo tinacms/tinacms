@@ -231,6 +231,8 @@ export type StringField = (
     isTitle?: boolean;
     isBody?: boolean;
     options?: Option[];
+    /** A v4 select restricts writes to the configured option values. */
+    isSelect?: boolean;
     width?: 'full' | 'half';
   };
 

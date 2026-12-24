@@ -1800,6 +1800,29 @@ export class Resolver {
   ) => {
     const accum: { [key: string]: unknown } = {};
     for (const field of template.fields) {
+      if (field.type === 'string' && field.isSelect) {
+        const value = fieldParams[field.name];
+        if (value === undefined && existingData) {
+          if (existingData[field.name] !== undefined)
+            accum[field.name] = existingData[field.name];
+          continue;
+        }
+        const allowed = new Set(
+          field.options?.map((option) =>
+            typeof option === 'string' ? option : option.value
+          )
+        );
+        for (const item of Array.isArray(value) ? value : [value]) {
+          if (item == null || item === '') {
+            if (field.required)
+              throw new Error(`Required select: ${field.name}`);
+            continue;
+          }
+          if (typeof item !== 'string' || !allowed.has(item))
+            throw new Error(`${field.name} must be one of the listed options`);
+        }
+        continue;
+      }
       if (
         field.type !== 'rich-text' ||
         !field.list ||

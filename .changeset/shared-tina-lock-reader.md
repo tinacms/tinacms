@@ -11,6 +11,8 @@ For both v3 and v4 projects, omit empty filter types and unsupported rich-text l
 
 Reference lists can target templated collections. Partial updates to templated documents preserve omitted rich-text lists.
 
+GraphQL mutations validate submitted v4 select values against the configured options. Omitting a select field on update preserves its stored value.
+
 Filtering a string or datetime list by an item may scan the sorted index to find matches beyond the first entry. These queries can be slower on large v3 and v4 collections.
 
 Existing datetime sort keys and scalar comparisons stay compatible with previously indexed documents. No full reindex is required for this change.

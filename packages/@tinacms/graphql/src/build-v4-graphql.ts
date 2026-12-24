@@ -201,6 +201,7 @@ export async function buildV4GraphQL(
         return {
           ...base,
           type: 'string',
+          isSelect: true,
           options: f.options.map(({ label, value }) => ({ label, value })),
         };
       case 'reference':
