@@ -126,8 +126,6 @@ export const resolveModule = (
 };
 
 export interface Project {
-  /** A path as the person can open it from the folder of the command. */
-  display: (file: string) => string;
   program: ts.Program;
   checker: ts.TypeChecker;
   optionsFor: OptionsFor;
@@ -141,8 +139,7 @@ export interface Project {
 export const openProject = (
   root: string,
   files: string[],
-  configPath: string,
-  cwd = root
+  configPath: string
 ): Project => {
   const { main, optionsFor } = compilerOptions(root, configPath);
   const host = ts.createCompilerHost(main);
@@ -160,7 +157,6 @@ export const openProject = (
     program,
     checker: program.getTypeChecker(),
     optionsFor,
-    display: (file) => path.relative(cwd, file).replaceAll('\\', '/'),
     editable: new Map(
       files.flatMap((file) => {
         const source = program.getSourceFile(file);

@@ -1,6 +1,5 @@
 import ts from 'typescript';
 import { commentsIn, indentAt, insertProperty, keptComments } from './edits';
-import { addFormats } from './collection';
 import { addImport } from './imports';
 import type { Project } from './project';
 import { REASONS } from './report';
@@ -23,8 +22,7 @@ import {
   V4_PACKAGE,
   valueOf,
 } from './pass';
-import { traceExport } from './trace';
-import { follow, peek, walkList } from './walk';
+import { follow, walkList } from './walk';
 
 const V4_ONLY = ['rpcUrl', 'projectName'];
 
@@ -72,7 +70,7 @@ export const findDefineConfig = (
     if ((v3 || v4) && editable.has(call.getSourceFile())) return { call, v4 };
   }
   throw new Error(
-    `tinacms codemod found no \`defineConfig\` call from \`tinacms\` behind the default export of ${source.fileName}. Export the call as the default, from a file of your project, or pass the config with \`--config <path>\`. No file was written.`
+    `tinacms codemod found no \`defineConfig\` call from \`tinacms\` behind the default export of ${source.fileName}. Export the call as the default, from a file of your project, or pass the config with \`--config <path>\`. The command wrote no file.`
   );
 };
 
@@ -112,7 +110,6 @@ export const walkConfig = (
   source: ts.SourceFile,
   call: ts.CallExpression
 ) => {
-  traceExport(pass, source, 'default');
   const scanned = new Set([source, call.getSourceFile()]);
   for (const file of scanned) {
     pass.files.add(file);
@@ -198,7 +195,6 @@ const walkSchema = (pass: Pass, expression: ts.Expression | undefined) => {
       'tinacms codemod cannot read `schema.collections`. Write it as an array or a `const` array.'
     );
   }
-  addFormats(pass);
   for (const other of schema.properties) {
     const key = propertyName(other);
     if (key && key !== 'collections') {
@@ -215,68 +211,31 @@ const objectOf = (
   return value && ts.isObjectLiteralExpression(value) ? value : undefined;
 };
 
+const writtenOut = (
+  object: ts.ObjectLiteralExpression | undefined,
+  key: string
+): ts.ObjectLiteralExpression | undefined => {
+  const value = objectOf(object, key);
+  return value && !hasSpreadOrComputed(value) ? value : undefined;
+};
+
 // v3 strips one slash from each end of `mediaRoot`.
 const stripSlashes = (value: string): string =>
   value.replace(/^\//, '').replace(/\/$/, '');
-
-// An object that the command can read in full.
-const wholeObject = (
-  pass: Pass,
-  property: ts.ObjectLiteralElementLike
-): ts.ObjectLiteralExpression | undefined => {
-  const value = valueOf(property);
-  const node = value && peek(pass, value);
-  return node &&
-    ts.isObjectLiteralExpression(node) &&
-    !hasSpreadOrComputed(node)
-    ? node
-    : undefined;
-};
 
 const quoted = (value: string, quote: string): string => {
   const escaped = JSON.stringify(value).slice(1, -1).replaceAll('\\"', '"');
   return `${quote}${escaped.replaceAll(quote, `\\${quote}`)}${quote}`;
 };
 
-/**
- * Reports `media` and the limits in it, and returns the `mediaRoot` to copy
- * onto an added plugin, as source text.
- */
-const reportMedia = (
-  pass: Pass,
+/** The `mediaRoot` to copy onto an added plugin, as source text. */
+const writtenMediaRoot = (
   config: ts.ObjectLiteralExpression
 ): string | undefined => {
-  const property = findProperty(config, 'media');
-  if (!property) return undefined;
-  const item = (
-    node: ts.ObjectLiteralElementLike,
-    title: string,
-    action: string
-  ) => reportSetting(pass, node, 'config', undefined, title, action);
-
-  const media = wholeObject(pass, property);
-  const tinaProperty = media && findProperty(media, 'tina');
-  const tina = tinaProperty && wholeObject(pass, tinaProperty);
-  if (!media || (tinaProperty && !tina)) {
-    item(property, 'media', REASONS.unreadableMedia);
-    return undefined;
-  }
-  const accept = findProperty(media, 'accept');
-  if (accept) item(accept, 'media.accept', REASONS.accept);
-  const readOnly = tina && findProperty(tina, 'static');
-  if (readOnly) item(readOnly, 'media.tina.static', REASONS.static);
-  if (findProperty(media, 'loadCustomStore')) {
-    item(property, 'media', REASONS.customStore);
-    return undefined;
-  }
-  const value = tina && literalValue(tina, 'mediaRoot');
-  const root = value && peek(pass, value);
-  if (!root || !ts.isStringLiteralLike(root)) {
-    item(property, 'media', REASONS.media);
-    return undefined;
-  }
+  const tina = writtenOut(writtenOut(config, 'media'), 'tina');
+  const root = tina && literalValue(tina, 'mediaRoot');
+  if (!root || !ts.isStringLiteralLike(root)) return undefined;
   const stripped = stripSlashes(root.text);
-  item(property, 'media', stripped ? REASONS.media : REASONS.emptyMedia);
   const quote = root.getText().startsWith('"') ? '"' : "'";
   return stripped ? quoted(stripped, quote) : undefined;
 };
@@ -302,12 +261,10 @@ const addPlugins = (
 };
 
 const convertConfig = (pass: Pass, config: ts.ObjectLiteralExpression) => {
-  const mediaRoot = reportMedia(pass, config);
-
   for (const property of config.properties) {
     const key = propertyName(property)!;
     const value = valueOf(property);
-    if (key === 'plugins' || key === 'media' || V4_ONLY.includes(key)) {
+    if (key === 'plugins' || V4_ONLY.includes(key)) {
       continue;
     }
     if (key === 'schema') {
@@ -329,7 +286,7 @@ const convertConfig = (pass: Pass, config: ts.ObjectLiteralExpression) => {
   }
 
   if (!findProperty(config, 'plugins')) {
-    addPlugins(pass, config, mediaRoot);
+    addPlugins(pass, config, writtenMediaRoot(config));
   }
 };
 
@@ -341,10 +298,9 @@ const reportKeys = (
   known: string[]
 ) => {
   if (!object || hasSpreadOrComputed(object)) {
-    // v4 has `build`, and has no `ui` to write a value for.
     const action =
       prefix === 'build'
-        ? REASONS.literal('a plain object')
+        ? REASONS.build
         : object
           ? REASONS.spread
           : REASONS.plainObject;

@@ -1,14 +1,7 @@
 import ts from 'typescript';
 import { commentsIn, type Edit, indentAt, keptComments } from './edits';
 import type { Project } from './project';
-import {
-  ACTIONS,
-  FIELD_ACTIONS,
-  type Item,
-  NO_SUCH_SETTING,
-  TEMPLATE_ACTIONS,
-} from './report';
-import { trace } from './trace';
+import { ACTIONS, type Item, NO_SUCH_SETTING } from './report';
 
 export const V3_PACKAGE = 'tinacms';
 export const V4_PACKAGE = '@tinacms/tinacms';
@@ -35,10 +28,6 @@ export interface Pass {
   additions: Map<ts.SourceFile, Map<string, string>>;
   items: Item[];
   files: Set<ts.SourceFile>;
-  /** An entry of `schema.collections` can give its `format` to another one. */
-  unreadCollection: boolean;
-  /** Read collections that have no `format`. */
-  formatless: Map<ts.ObjectLiteralExpression, string | undefined>;
 }
 
 export const newPass = (project: Project, v4: boolean): Pass => ({
@@ -49,8 +38,6 @@ export const newPass = (project: Project, v4: boolean): Pass => ({
   additions: new Map(),
   items: [],
   files: new Set(),
-  unreadCollection: false,
-  formatless: new Map(),
 });
 
 export const addEdits = (
@@ -86,23 +73,13 @@ export const report = (
   });
 };
 
-const actionFor = (kind: string, title: string): string => {
-  const scoped =
-    kind === 'field'
-      ? FIELD_ACTIONS[title]
-      : kind === 'template'
-        ? TEMPLATE_ACTIONS[title]
-        : undefined;
-  return scoped ?? ACTIONS[title] ?? NO_SUCH_SETTING;
-};
-
 export const reportSetting = (
   pass: Pass,
   node: ts.Node,
   kind: string,
   name: string | undefined,
   title: string,
-  action = actionFor(kind, title)
+  action = ACTIONS[title] ?? NO_SUCH_SETTING
 ) => report(pass, node, { kind, name, title, action });
 
 export const unwrap = (
@@ -236,7 +213,6 @@ export const rewriteCollectionType = (pass: Pass, types: ts.TypeNode[]) => {
         }
         return;
       }
-      trace(pass, node.typeName);
     }
     ts.forEachChild(node, visit);
   };

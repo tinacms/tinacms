@@ -41,7 +41,7 @@ export const rewrites = (pass: Pass): Rewrite[] => {
       program.getSyntacticDiagnostics(source).length
     ) {
       throw new Error(
-        `${source.fileName} does not parse. Fix it, then run again. No file was written.`
+        `${source.fileName} does not parse. Fix it, then run again. The command wrote no file.`
       );
     }
   }
@@ -50,7 +50,7 @@ export const rewrites = (pass: Pass): Rewrite[] => {
     if (text === source.text) return [];
     if (scriptErrors(source.fileName, text)) {
       throw new Error(
-        `The rewrite of ${source.fileName} would not parse. No file was written.`
+        `The rewrite of ${source.fileName} would not parse. The command wrote no file.`
       );
     }
     return [{ file: editable.get(source)!, source, edits, text }];

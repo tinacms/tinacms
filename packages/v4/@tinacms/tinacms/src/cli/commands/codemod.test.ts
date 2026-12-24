@@ -18,6 +18,11 @@ import { runCli } from '../index';
 
 let root: string;
 
+const NOTE =
+  "This list is not complete. It does not cover settings inside `t.*` calls or beside them in a template. It lists `import … from 'tinacms'` only, and only in the schema files. `tinacms codegen` and your type checker name most of what is left. `git grep tinacms` finds every other use of the package.";
+const NOTHING = `Found nothing to change or list in the config and its collections.\n\n${NOTE}`;
+const MEDIA = 'media: v4 sets media on its plugins. Do these in order.';
+
 const git = (...args: string[]) =>
   execFileSync('git', args, { cwd: root, encoding: 'utf8' });
 
@@ -130,6 +135,14 @@ const SMALL = {
   'tina/post.ts': collection(),
 };
 
+// The command rewrites both files of this project.
+const typed = (extra = '') =>
+  `import type { Collection } from 'tinacms';
+export const Post: Collection = { name: 'post', path: '/posts/', fields: [] ${extra}};
+`;
+
+const TYPED = { ...SMALL, 'tina/post.ts': typed() };
+
 describe('runCli codemod', () => {
   it('rewrites only the files the schema uses and lists the rest', async () => {
     await project({ ...PROJECT, 'tina/unused.ts': collection() });
@@ -149,12 +162,7 @@ describe('runCli codemod', () => {
       POST.replace(
         "import type { Collection } from 'tinacms';",
         "import type { CollectionSchema } from '@tinacms/tinacms';"
-      )
-        .replace('Post: Collection =', 'Post: CollectionSchema =')
-        .replace(
-          '// where they live\n',
-          "// where they live\n  format: 'md',\n"
-        )
+      ).replace('Post: Collection =', 'Post: CollectionSchema =')
     );
     const config = await read('tina/config.ts');
     expect(config).toBe(
@@ -169,12 +177,12 @@ describe('runCli codemod', () => {
         )
     );
     expect(out).toContain(
-      'ui.router: Set `preview` on `<TinaAdmin>` in `tina/admin.tsx`.\n  tina/collections/post.ts:13  collection "post"'
+      'ui.router: Set `preview` on `<TinaAdmin>` in `tina/admin.tsx`.\n  tina/collections/post.ts:12  collection "post"'
     );
     expect(out).toContain('ui.allowedActions: Write `allowedActions` beside');
     expect(out).toContain('path: Remove the slash from each end.');
-    expect(out).toContain('media: v4 takes the folder on its plugins.');
-    expect(out).toContain('tina/collections/post.ts:15  field "title"');
+    expect(out).toContain(MEDIA);
+    expect(out).toContain('tina/collections/post.ts:14  field "title"');
     expect(out).toContain(
       '...(isLocal ? [<those calls>] : [tinaCloud({ clientId })])'
     );
@@ -195,9 +203,9 @@ describe('runCli codemod', () => {
     expect(second.code).toBe(0);
     clean();
     const items = (out: string) =>
-      out.slice(out.indexOf('Left for you'), out.indexOf('Next steps:'));
+      out.slice(out.indexOf('Left for you'), out.indexOf(NOTE));
     expect(second.out.slice(second.out.indexOf('Left for you'))).toBe(
-      `${items(first.out)}No files changed. These items still need manual edits.`
+      `${items(first.out)}No files changed.\n\n${NOTE}`
     );
   });
 
@@ -219,7 +227,7 @@ describe('runCli codemod', () => {
     expect(git('status', '--porcelain')).toBe(' M site/tina/post.ts\n');
 
     await commitAll();
-    const diff = dry.out.slice(0, dry.out.indexOf('\nNext steps'));
+    const diff = dry.out.slice(0, dry.out.indexOf('\n\nLeft for you'));
     await writeFile(path.join(root, 'preview.patch'), `${diff}\n`);
     git('apply', 'preview.patch');
     const applied = [
@@ -255,11 +263,12 @@ describe('runCli codemod', () => {
         'components/decoy.ts': collection(),
       });
 
-      expect((await codemod()).code).toBe(0);
+      const { code, out } = await codemod();
 
-      expect(await read('schema/lists.ts')).toContain("format: 'md'");
-      expect(await read('components/page.ts')).toContain("format: 'md'");
-      expect(await read('components/decoy.ts')).toBe(collection());
+      expect(code).toBe(0);
+      expect(out).toContain('schema/lists.ts:1  collection "post"');
+      expect(out).toContain('components/page.ts:1  collection "page"');
+      expect(out).not.toContain('decoy');
     }
   );
 
@@ -324,42 +333,29 @@ export default defineStaticConfig({ schema: { collections: [] } });
   });
 
   it.each([
+    ["media: { tina: { mediaRoot: '/uploads/' } }", "{ mediaRoot: 'uploads' }"],
+    ["media: { tina: { mediaRoot: '//up//' } }", "{ mediaRoot: '/up/' }"],
+    ['media: { tina: { mediaRoot: "/img/" } }', '{ mediaRoot: "img" }'],
+    ['media: { tina: { mediaRoot: `img` } }', "{ mediaRoot: 'img' }"],
+    ["media: { tina: { mediaRoot: '\\/img\\/' } }", "{ mediaRoot: 'img' }"],
+    ["media: { tina: { mediaRoot: '' } }", ''],
+    ["media: { tina: { mediaRoot: '/' } }", ''],
+    ['media: { tina: { mediaRoot: dir } }', ''],
+    ["media: { tina: { ...base, mediaRoot: 'img' } }", ''],
+    ["media: { ...base, tina: { mediaRoot: 'img' } }", ''],
     [
-      "media: { tina: { mediaRoot: '', publicFolder: 'public' } }",
-      'v4 media needs a folder',
-      'localMediaPlugin()',
+      "media: { accept: [], tina: { static: true, mediaRoot: 'a' } }",
+      "{ mediaRoot: 'a' }",
     ],
-    [
-      "media: { tina: { mediaRoot: '/', publicFolder: 'public' } }",
-      'so update the image paths in your documents',
-      'localMediaPlugin()',
-    ],
-    [
-      'media: { loadCustomStore: async () => null }',
-      'Use a v4 media plugin',
-      'localMediaPlugin()',
-    ],
-    [
-      "media: { tina: { mediaRoot: dir, publicFolder: 'public' } }",
-      'v4 takes the folder on its plugins.',
-      "localMediaPlugin({ mediaRoot: 'x' })",
-    ],
-    [
-      "media: { tina: { ...base, mediaRoot: 'img' } }",
-      'This command cannot read all of `media`.',
-      'localMediaPlugin()',
-    ],
-    [
-      'media: { tina: { mediaRoot: "/img/", publicFolder: \'static\' } }',
-      'if `media.tina.publicFolder` is another folder, move the image files',
-      'localMediaPlugin({ mediaRoot: "img" })',
-    ],
-  ])('keeps and reports %s', async (media, action, added) => {
+    ['media: { loadCustomStore: async () => null }', ''],
+    ['media: shared', ''],
+    ['media: makeMedia()', ''],
+  ])('keeps %s and lists it once', async (media, options) => {
     await project({
       'tina/config.ts': configWith(
-        "const dir = 'x';\nconst base = {};",
+        "const dir = 'x';\nconst base = {};\nconst shared = { tina: { mediaRoot: 'img' } };",
         '{ collections: [] }',
-        `\n  build: { publicFolder: 'public', outputFolder: 'admin' },\n  ${media},`
+        `\n  ${media},`
       ),
     });
 
@@ -367,8 +363,9 @@ export default defineStaticConfig({ schema: { collections: [] } });
 
     const config = await read('tina/config.ts');
     expect(config).toContain(media);
-    expect(config).toContain(added);
-    expect(out).toContain(action);
+    expect(config).toContain(`localMediaPlugin(${options})]`);
+    expect(out.match(/^media/gm)).toHaveLength(1);
+    expect(out).toContain(MEDIA);
   });
 
   it('reports what it cannot read and names the setting', async () => {
@@ -399,10 +396,10 @@ export default defineStaticConfig({ schema: { collections: [] } });
 
     expect(code).toBe(0);
     for (const line of [
-      'path: v4 has this setting. Write the value as a literal',
+      'path: This command cannot read the value. Check that it has no slash',
       'path: v4 needs a folder.',
       'format: v4 reads md, mdx, json and yaml.',
-      'label: v4 has this setting.',
+      'label: v4 takes a string here.',
       'defaultItem: Set `defaultValue` on each field',
       'ui.global: Not in v4 yet.',
       'call "makeCollection"',
@@ -416,55 +413,105 @@ export default defineStaticConfig({ schema: { collections: [] } });
     expect(await read('tina/config.ts')).toContain('plugins: [mine()],');
   });
 
-  it('reports only v3 names in v4 code, and drops an item once fixed', async () => {
-    const config = (field: string) =>
-      `import { defineCollection, defineConfig, localContentPlugin, t } from '@tinacms/tinacms';
+  it('says nothing about the settings of v4 code, valid or not', async () => {
+    await project({
+      'tina/config.ts': `import { defineCollection, defineConfig, t } from '@tinacms/tinacms';
+const colours = ['red'];
+const base = {};
 export default defineConfig({
-  plugins: [localContentPlugin()],
+  plugins: [],
   schema: {
     collections: [
       defineCollection({
         name: 'a',
         path: 'a',
         format: ['md', 'mdx'],
+        label: LABEL,
         hooks: [],
+        unknown: 1,
         fields: [
-          ${field},
-          t.select({ name: 's', options: [{ value: 'x' }] }),
-          { type: 'rating', name: 'r' },
-          rating({ name: 'r2' }),
+          t.string({ ...base, name: 'x', required: true, ui: whole }),
+          t.select({ name: 's', options: colours.map((value) => ({ value })) }),
+          t.select({ name: 'o', options: ['draft'] }),
+          t.object({ ...base, name: 'w', fields: [] }),
+          t.string(makeOptions()),
+          { type: 'rating', name: 'r', ui: {}, ...base },
         ],
       }),
     ],
   },
 });
-`;
-    await project({
-      'tina/config.ts': config("t.string({ name: 'x', required: true })"),
+`,
     });
 
-    const before = await codemod();
-    await project({ 'tina/config.ts': config("t.string({ name: 'x' })") });
-    const after = await codemod();
+    const { out } = await codemod();
 
-    expect(before.out).toContain(
-      'required: If it is `true`, use `validators: [required()]`. If it is `false`, delete it.'
-    );
-    expect(after.out).not.toContain('required');
-    expect(after.out).toContain('call "rating"');
-    expect(after.out).not.toMatch(/field "s"|field "r"|hooks|format/);
-    clean();
+    expect(out).toBe(NOTHING);
+  });
+
+  it('lists a v3 setting of a v4 collection only when v3 had the name', async () => {
+    await project({
+      'tina/config.ts': `import { defineConfig } from '@tinacms/tinacms';
+export default defineConfig({
+  plugins: [],
+  clientId: 'a',
+  other: 1,
+  schema: { collections: [{ name: 'a', path: 'a', format: 'md', match: {}, extra: 1, fields: [] }] },
+});
+`,
+    });
+
+    const { out } = await codemod();
+
+    expect(out).toContain('match: Not in v4 yet.');
+    expect(out).toContain('clientId: Add `const clientId');
+    expect(out).not.toMatch(/extra|other:/);
+  });
+
+  it('lists a node whose children are out of sight, on every run', async () => {
+    await project({
+      'tina/config.ts': `import { defineConfig, t } from '@tinacms/tinacms';
+const cta = { fields: [] };
+export default defineConfig({
+  plugins: [],
+  schema: { collections: [{ name: 'a', path: 'a', format: 'md', fields: [
+    t.object({ ...cta, name: 'one' }),
+    t.array({ ...cta, name: 'two' }),
+    t.object(makeOptions()),
+    { type: 'array', ...cta, name: 'four' },
+    t.array({ name: 'five', templates: [{ ...cta, name: 'six' }] }),
+    t.array({ name: 'seven', of: t.object({ ...cta, fields: [{ type: 'string', name: 'inner' }] }) }),
+  ] }] },
+});
+`,
+    });
+
+    const first = await codemod();
+    const second = await codemod();
+
+    for (const place of [
+      ':6  field "one"',
+      ':7  field "two"',
+      ':8  field',
+      ':9  field "four"',
+      ':10  template "six"',
+      ':11  field "inner"',
+    ]) {
+      expect(first.out).toContain(`tina/config.ts${place}`);
+    }
+    expect(first.out).not.toMatch(/"five"|"seven"|spread/);
+    expect(second.out).toBe(first.out);
   });
 
   it.each([
     [
       'is changed',
-      async () => writeFile(path.join(root, 'tina/post.ts'), collection(',')),
+      async () => writeFile(path.join(root, 'tina/post.ts'), typed(',')),
     ],
     [
       'is staged',
       async () => {
-        await writeFile(path.join(root, 'tina/post.ts'), collection(','));
+        await writeFile(path.join(root, 'tina/post.ts'), typed(','));
         git('add', 'tina/post.ts');
       },
     ],
@@ -476,11 +523,11 @@ export default defineConfig({
       'is hidden from git status',
       async () => {
         git('update-index', '--assume-unchanged', 'tina/post.ts');
-        await writeFile(path.join(root, 'tina/post.ts'), collection(','));
+        await writeFile(path.join(root, 'tina/post.ts'), typed(','));
       },
     ],
   ])('writes nothing when a file it would change %s', async (_, dirty) => {
-    await project(SMALL);
+    await project(TYPED);
     await dirty();
 
     const { code, err } = await codemod();
@@ -488,7 +535,7 @@ export default defineConfig({
     expect(code).toBe(1);
     expect(err).toContain('Commit these files first');
     expect(err).toContain('tina/post.ts');
-    expect(await read('tina/config.ts')).toBe(SMALL['tina/config.ts']);
+    expect(await read('tina/config.ts')).toBe(TYPED['tina/config.ts']);
   });
 
   // These disks ignore letter case, so an import can spell a file another way.
@@ -496,16 +543,16 @@ export default defineConfig({
     'sees a change in a file that an import spells in another case',
     async () => {
       await project({
-        ...SMALL,
-        'tina/config.ts': SMALL['tina/config.ts'].replace('./post', './Post'),
+        ...TYPED,
+        'tina/config.ts': TYPED['tina/config.ts'].replace('./post', './Post'),
       });
-      await writeFile(path.join(root, 'tina/post.ts'), collection(','));
+      await writeFile(path.join(root, 'tina/post.ts'), typed(','));
 
       const { code, err } = await codemod();
 
       expect(code).toBe(1);
       expect(err).toContain('tina/post.ts');
-      expect(await read('tina/post.ts')).toBe(collection(','));
+      expect(await read('tina/post.ts')).toBe(typed(','));
     }
   );
 
@@ -540,7 +587,7 @@ export default defineConfig({
     const actions = [
       'Remove the slash from each end.',
       'v4 needs a folder. Move the documents into one. Then update the references',
-      'path: v4 has this setting.',
+      'path: This command cannot read the value.',
     ];
 
     const first = await codemod();
@@ -684,7 +731,9 @@ export default defineConfig({ ${build}, schema: { collections: [] }, ${media} })
       ),
     });
 
-    expect(out).toContain('The name cannot be resolved. Check the import.');
+    expect(out).toContain(
+      'The command cannot resolve the name. Check the import.'
+    );
   });
 
   it('rewrites a collection that is listed twice once', async () => {
@@ -699,21 +748,17 @@ export const Post: Collection<true> = { name: 'post', path: '/p/', fields: [] };
     });
 
     expect(await read('tina/post.ts')).toContain(
-      "const Post: CollectionSchema = { name: 'post', path: '/p/', format: 'md', fields: [] };"
+      "const Post: CollectionSchema = { name: 'post', path: '/p/', fields: [] };"
     );
   });
 
-  it('keeps and reports an empty ui, and adds format beside the path', async () => {
+  it('keeps and reports an empty ui', async () => {
+    const list = "[{ name: 'a', fields: [], path: 'p', ui: {} }]";
     const { out } = await run({
-      'tina/config.ts': collectionsOnly(
-        '',
-        "[{ name: 'a', fields: [], path: 'p', ui: {} }, { name: 'b', fields: [], ui: {} }]"
-      ),
+      'tina/config.ts': collectionsOnly('', list),
     });
 
-    const config = await read('tina/config.ts');
-    expect(config).toContain("path: 'p', format: 'md', ui: {} }");
-    expect(config).toContain("name: 'b', format: 'md', fields: [], ui: {} }");
+    expect(await read('tina/config.ts')).toContain(list);
     expect(out).toContain('ui: Delete it.');
   });
 
@@ -764,28 +809,26 @@ export default defineConfig({ schema: { collections: [] } });
   });
 
   it.each([
-    [
-      'before the actions',
-      "ui: { allowedActions: /* c */ { delete: false }, router: () => 'x' },",
-    ],
-    [
-      'before the comma after the actions',
-      "ui: { allowedActions: { delete: false } /* c */, router: () => 'x' },",
-    ],
-    ['before the comma after an empty ui', 'ui: {} /* c */,'],
-    ['before the comma after the path', 'path: "q" /* c */, ui: {},'],
-    ['and a comma that leads the line', '/* c */ name2: 1\n  , ui: {}'],
-  ])('keeps a comment %s', async (_, settings) => {
+    'schema: { collections: [] } /* c */,',
+    'schema: { collections: [] }, // c',
+    'schema: { collections: [] }\n  /* c */',
+    'schema: { collections: [] } /* c */',
+  ])('adds plugins beside the comment of %j', async (last) => {
     await run({
-      'tina/config.ts': collectionsOnly(
-        '',
-        `[{\n  name: 'a',\n  fields: [],\n  ${settings}\n}]`
-      ),
+      'tina/config.ts': `import { defineConfig } from 'tinacms';
+export default defineConfig({
+  ${last}
+});
+export const labels = ['x' /* y */];
+`,
     });
 
     const config = await read('tina/config.ts');
-    expect(config.split('/* c */')).toHaveLength(2);
-    expect(config).toContain("format: 'md'");
+    expect(config.split(last.includes('//') ? '// c' : '/* c */')).toHaveLength(
+      2
+    );
+    expect(config).toContain('plugins: [localContentPlugin()');
+    expect(config).toContain("export const labels = ['x' /* y */];");
   });
 
   it('keeps the comments of a v3 import that goes', async () => {
@@ -823,61 +866,24 @@ describe('runCli codemod keeps what it must', () => {
   const build = "\n  build: { publicFolder: 'public', outputFolder: 'admin' },";
   const media =
     "\n  media: { tina: { mediaRoot: 'img', publicFolder: 'public' } },";
-  const reminder = 'media.mediaRoot: Check that';
-
-  it.each([
-    ['after the last property', 'ui: {} /* nothing yet */'],
-    [
-      'after the actions',
-      "path: 'a', format: 'md', ui: { allowedActions: {} } /* none */",
-    ],
-  ])('does not let a block comment %s reach a later one', async (_, last) => {
-    const post = `export const a = {
-  name: 'a',
-  fields: [],
-  ${last}
-};
-
-export const labels = ['x' /* y */];
-
-export const b = {
-  name: 'b' /* id */,
-  path: 'b',
-  fields: [],
-};
-`;
-    await run({
-      'tina/config.ts': config("import { a, b } from './post';", '[a, b]'),
-      'tina/post.ts': post,
-    });
-
-    const written = await read('tina/post.ts');
-    expect(written).toContain("export const labels = ['x' /* y */];");
-    expect(written).toContain("export const b = {\n  name: 'b' /* id */,");
-    expect(written.match(/format: 'md'/g)).toHaveLength(2);
-  });
 
   it('lists a label and media on each run until a person fixes it', async () => {
-    const collections = "[{ name: 'a', path: 'a', label: LABEL, fields: [] }]";
+    const collections = "[{ name: 'a', path: 'a', label: false, fields: [] }]";
     await run({
-      'tina/config.ts': config(
-        "const LABEL = 'A';",
-        collections,
-        `${build}${media}`
-      ),
+      'tina/config.ts': config('', collections, `${build}${media}`),
     });
 
     const second = await rerun();
-    expect(second.out).toContain('label: v4 has this setting.');
-    expect(second.out).toContain('media: v4 takes the folder');
+    expect(second.out).toContain('label: v4 takes a string here.');
+    expect(second.out).toContain(MEDIA);
 
     const written = await read('tina/config.ts');
     await project({
-      'tina/config.ts': written.replace('label: LABEL', "label: 'A'"),
+      'tina/config.ts': written.replace('label: false', "label: 'A'"),
     });
     const third = await rerun();
     expect(third.out).not.toContain('label:');
-    expect(third.out).toContain('media: v4 takes the folder');
+    expect(third.out).toContain(MEDIA);
   });
 
   it('accepts the fields of a template that come from a default export', async () => {
@@ -894,7 +900,7 @@ export default [t.string({ name: 'title' })];
 `,
     });
 
-    expect(out).toContain('Nothing to convert in the config');
+    expect(out).toBe(NOTHING);
   });
 
   it.each([
@@ -937,26 +943,31 @@ export default [t.string({ name: 'title' })];
     }
   );
 
-  it('says that it did not check the site when there is nothing to do', async () => {
-    await run(SMALL);
-    await commitAll();
-    await project({
-      'tina/post.ts': (await read('tina/post.ts')).replace(
-        "'/posts/'",
-        "'posts'"
-      ),
-    });
+  it.each([
+    ['nothing else', ''],
+    ['`export *` from v3', "export * from 'tinacms';\n"],
+  ])(
+    'ends with the note that the list is not complete, with %s',
+    async (_, extra) => {
+      await run({
+        'tina/config.ts': `import { defineConfig, t } from '@tinacms/tinacms';
+import './extra';
+export default defineConfig({
+  plugins: [],
+  schema: { collections: [{ name: 'a', path: 'a', format: 'md', fields: [t.string({ name: 's', required: true })] }] },
+});
+`,
+        'tina/extra.ts': extra,
+      });
 
-    const { out } = await rerun();
-
-    expect(out).toBe(
-      'Nothing to convert in the config and its collections. This command does not check the rest of your site for imports from `tinacms`.'
-    );
-  });
+      expect((await codemod()).out).toBe(NOTHING);
+      expect((await codemod('--dry-run')).out).toBe(NOTHING);
+    }
+  );
 
   it('says in a dry run that the next steps come after a real run', async () => {
     const dry = await run(SMALL, '--dry-run');
-    const note = 'Dry run: nothing was written.';
+    const note = 'Dry run: the command wrote nothing.';
 
     expect(dry.out).toContain(note);
     expect((await codemod()).out).not.toContain(note);
@@ -981,7 +992,7 @@ export default [t.string({ name: 'title' })];
       const { code, err } = await codemod('--config', file);
 
       expect(code).toBe(1);
-      expect(err).toContain('No file was written.');
+      expect(err).toContain('The command wrote no file.');
       clean();
     }
   );
@@ -1083,17 +1094,16 @@ export default defineConfig({ ...base });
     }
   );
 
-  it('converts what a spread hid, once a person writes it out', async () => {
+  it('lists what a spread hid, once a person writes it out', async () => {
     const spread = "[{ name: 'a', path: 'a', ...extra, fields: [] }]";
-    await run({
+    const first = await run({
       'tina/config.ts': config('const extra = {};', spread),
     });
+    expect(first.out).not.toContain('no `format`');
     const written = await read('tina/config.ts');
     await project({ 'tina/config.ts': written.replace('...extra, ', '') });
 
-    await codemod();
-
-    expect(await read('tina/config.ts')).toContain("format: 'md'");
+    expect((await codemod()).out).toContain('no `format`: v3 used `md` here');
   });
 
   it('lists each populated template once, with what is inside it', async () => {
@@ -1132,7 +1142,7 @@ export default defineConfig({ ...base });
 
     expect(code).toBe(1);
     expect(err.join('\n')).toContain('changed during the run.');
-    expect(err.join('\n')).toContain(`git can restore them:\n  ${first}`);
+    expect(err.join('\n')).toContain(`Git can restore them:\n  ${first}`);
     const files =
       (await read('tina/config.ts')) + (await read('tina/collections/post.ts'));
     expect(files).toContain('// saved by an editor');
@@ -1164,31 +1174,6 @@ export default defineConfig({ ...base });
     expect(err).toContain(message);
     expect(err).not.toContain('not a git repository');
   });
-
-  it('gives each v4 field setting the right action', async () => {
-    const { out } = await run({
-      'tina/config.ts': `import { defineConfig, t } from '@tinacms/tinacms';
-export default defineConfig({
-  schema: { collections: [{ name: 'a', path: 'a', format: 'md', fields: [
-    t.reference({ name: 'r', collections: ['a'], ui: { collectionFilter: {}, optionComponent: () => null } }),
-    t.array({ name: 'b', templates: [], ui: { visualSelector: true } }),
-    t.array({ name: 'o', fields: [], ui: { itemProps: () => ({}), previewSrc: '/a.png' } }),
-    t.string({ name: 's', required: false, list: false, ui: { itemProps: () => ({}) } }),
-  ] }] },
-});
-`,
-    });
-
-    expect(out).toContain('ui.collectionFilter: Not in v4 yet.');
-    expect(out).toContain('ui.optionComponent: Not in v4 yet.');
-    expect(out).toContain(
-      'ui.visualSelector: v4 has `picker` on `t.array` for this.'
-    );
-    expect(out).toContain('ui.itemProps: Set `itemLabel` on the list');
-    expect(out).toContain('ui.previewSrc: Delete it.');
-    expect(out).toContain('ui.itemProps: Delete it.');
-    expect(out).toContain('If it is `false`, delete it.');
-  });
 });
 
 describe('runCli codemod reads what a project really writes', () => {
@@ -1214,83 +1199,27 @@ export default defineConfig({
     return out;
   };
 
-  it('puts the item label where a list of v4 reads it', async () => {
-    const out = await output({
-      'tina/config.ts': fieldsOf(
-        "t.array({ name: 'o', fields: [], ui: { itemProps: () => ({}) } })",
-        "t.array({ name: 'b', ui: { itemProps: () => ({}), previewSrc: 'x' }, templates: [] })",
-        "t.object({ name: 'w', list: true, fields: [], ui: { itemProps: () => ({}) } })"
-      ),
-    });
-
-    expect(out).toContain('Set `itemLabel` on the list');
-    expect(out).toContain('Set `itemLabel` on each template');
-    expect(out).toContain('Set `previewImage` on each template');
-    expect(out).not.toContain('ui.itemProps: Delete it.');
-  });
-
-  it('names the v4 home of settings that v4 has', async () => {
-    const out = await output({
-      'tina/config.ts': fieldsOf(
-        "t.string({ name: 's', label: false, ui: { min: 1, max: 2, description: 'd', label: 'l', hidden: true } })",
-        "t.array({ name: 'b', templates: [{ name: 't', label: true, fields: [] }] })",
-        "t.string({ name: 'e', ui: {} })"
-      ),
-    });
-
-    for (const line of [
-      'label: v4 has this setting.',
-      'Use the `min()` validator',
-      'Use the `max()` validator',
-      'Write `description` beside `ui`.',
-      'Write `label` beside `ui`.',
-      'Write `hidden` beside `ui`.',
-      'ui: Delete it.',
-    ]) {
-      expect(out).toContain(line);
-    }
-    expect(out).not.toContain('v4 has no such setting');
-  });
-
-  it('names a spread, not the builders, on a block that shares a base', async () => {
-    const out = await output({
-      'tina/config.ts': fieldsOf(
-        "t.array({ name: 'b', templates: [{ ...base, name: 'hero', fields: [t.string({ name: 't' })] }] })"
-      ),
-    });
-
-    expect(out).toContain('spread or computed key: Write the settings out');
-    expect(out).not.toContain('`t.*` builders');
-  });
-
-  it('does not say that v4 has a `ui` that it cannot read', async () => {
+  it('lists a `ui` of a collection whole when it cannot read it', async () => {
     const out = await output({
       'tina/config.ts': v4Config(
         'const shared = {}; const whole = make();',
-        `[{ name: 'a', path: 'a', format: 'md', ui: { ...shared }, fields: [
-    t.string({ name: 's', ui: whole }),
-  ] }]`
+        `[{ name: 'a', path: 'a', format: 'md', ui: { ...shared }, fields: [] },
+  { name: 'b', path: 'b', format: 'md', ui: whole, fields: [] }]`
       ),
     });
 
     expect(out).toContain('ui: Write the settings out, then run again.');
     expect(out).toContain('ui: Write it as a plain object, then run again.');
-    expect(out).not.toContain('v4 has this setting');
   });
 
-  it('lists what is inside a literal array and old select options', async () => {
+  it('lists what is inside a literal array', async () => {
     const out = await output({
       'tina/config.ts': fieldsOf(
-        "{ type: 'array', name: 'l', fields: [{ type: 'string', name: 'inner', required: true }] }",
-        "t.select({ name: 'status', options: ['draft', 'live'] })",
-        "t.select({ name: 'ok', options: [{ value: 'x' }] })"
+        "{ type: 'array', name: 'l', fields: [{ type: 'string', name: 'inner', required: true }] }"
       ),
     });
 
     expect(out).toContain('field "inner"');
-    expect(out).toContain('`{ value }` options');
-    expect(out).toContain('field "status"');
-    expect(out).not.toContain('field "ok"');
   });
 
   it('keeps two entries that share a line apart', async () => {
@@ -1347,59 +1276,6 @@ export default defineConfig(options);
     expect(out).toContain('process.env.STATIC: v4 also loads the config');
   });
 
-  it.each([
-    ["export type { Collection } from 'tinacms';", './types'],
-    [
-      "import type { Collection } from 'tinacms';\nexport type { Collection };",
-      './types',
-    ],
-  ])('lists a type that comes through %j', async (types, from) => {
-    const out = await output({
-      'tina/config.ts': v4Config("import { Post } from './post';", '[Post]'),
-      'tina/post.ts': `import type { Collection } from '${from}';
-export const Post: Collection = { name: 'a', path: 'a', format: 'md', fields: [] };
-`,
-      'tina/types.ts': `${types}\n`,
-    });
-
-    expect(out).toMatch(/tina\/types\.ts:1 {2}import "Collection"/);
-  });
-
-  it.each(['export { Post } from', 'export * from'])(
-    'lists the `tinacms` imports of a barrel that says %j',
-    async (reexport) => {
-      const out = await output({
-        'tina/config.ts': v4Config(
-          "import { Post } from './barrel';",
-          '[Post]'
-        ),
-        'tina/barrel.ts': `import { useCMS } from 'tinacms';
-export const use = useCMS;
-${reexport} './post';
-`,
-        'tina/post.ts': collection(", format: 'md'"),
-      });
-
-      expect(out).toContain('tina/barrel.ts:1  import "useCMS"');
-    }
-  );
-
-  it.each(['js', 'ts'])(
-    "lists `import('tinacms')` types in a .%s file",
-    async (extension) => {
-      const out = await output({
-        'tina/config.ts': v4Config("import { Post } from './post';", '[Post]'),
-        [`tina/post.${extension}`]: `/** @type {import('tinacms').Collection} */
-export const Post = { name: 'a', path: 'a', format: 'md', fields: [] };
-${extension === 'ts' ? "export type T = import('tinacms').Template;" : ''}
-`,
-      });
-
-      expect(out).toContain('import "tinacms"');
-      expect(out).toContain(`tina/post.${extension}:1`);
-    }
-  );
-
   it('keeps a comment inside a type argument that goes', async () => {
     await output({
       ...SMALL,
@@ -1420,190 +1296,57 @@ export const Post: Collection</* why */ false> = { name: 'a', path: 'a', format:
   });
 });
 
-describe('runCli codemod media', () => {
-  const preview = async (media: string, imports = '') => {
-    await project({
-      'tina/config.ts': configWith(
-        imports,
-        '{ collections: [] }',
-        `\n  media: ${media},`
-      ),
-      'tina/media.ts': `export const media = { accept: 'image/*', tina: { mediaRoot: 'shared', static: true } };\n`,
-    });
-    const { out, err } = await codemod();
-    expect(err).toBe('');
-    return { out, config: await read('tina/config.ts') };
-  };
-
-  it('lists each limit that v4 lacks as its own item', async () => {
-    const { out } = await preview(
-      "{ accept: ['image/png'], tina: { mediaRoot: 'img', static: true } }"
-    );
-
-    expect(out).toContain('media.accept: `localMediaPlugin`');
-    expect(out).toContain('media.tina.static: If it is `true`');
-    expect(out).toContain('media: v4 takes the folder');
-  });
-
-  it('follows a `const` from another file', async () => {
-    const { out, config } = await preview(
-      'media',
-      "import { media } from './media';"
-    );
-
-    expect(config).toContain("localMediaPlugin({ mediaRoot: 'shared' })");
-    expect(out).toContain('media.accept:');
-    expect(out).toContain('media.tina.static:');
-    expect(out).toContain('tina/media.ts:1  config');
-  });
-
-  it('lists a custom store that a `const` holds, with its limits', async () => {
-    const { out } = await preview(
-      'media',
-      'const media = { loadCustomStore: async () => null, accept: [] };'
-    );
-
-    expect(out).toContain('Use a v4 media plugin');
-    expect(out).toContain('media.accept:');
-  });
-
-  it.each(['makeMedia()', '{ ...base }', '{ tina: { ...base } }'])(
-    'says to write %s out first',
-    async (media) => {
-      const { out, config } = await preview(media);
-
-      expect(out).toContain('This command cannot read all of `media`.');
-      expect(config).toContain('localMediaPlugin()');
-    }
-  );
-
-  it('writes a `mediaRoot` with an escaped slash', async () => {
-    const { config } = await preview("{ tina: { mediaRoot: '\\/img\\/' } }");
-
-    expect(config).toContain("localMediaPlugin({ mediaRoot: 'img' })");
-  });
-});
-
 describe('runCli codemod and formats', () => {
-  const run = async (collections: string, post: string) => {
-    await project({
-      'tina/config.ts': configWith(
-        "import { Post } from './post';",
-        `{ collections: ${collections} }`
-      ),
-      'tina/post.ts': post,
-    });
-    return codemod();
-  };
   const post = "export const Post = { name: 'post', path: 'p', fields: [] };\n";
+  const config = (page: string) =>
+    configWith(
+      "import { Post } from './post';",
+      `{ collections: [Post, ${page}] }`
+    );
 
-  it.each([
-    "[Post, { format: 'mdx', ...Post, name: 'page', path: 'g' }]",
-    '[Post, makePage(Post)]',
-    '[Post, Post ? Post : Post]',
-    "[Post, { name: 'page', path: 'g', format: Post.format ?? 'mdx', fields: [] }]",
-    '[Post, ...makeAll()]',
-    '[Post, missing]',
-  ])('adds no format while %s holds one it cannot read', async (list) => {
-    const { out } = await run(list, post);
+  it('adds no format, and the action keeps a copy of a collection as it was', async () => {
+    const page = "{ format: 'mdx', ...Post, name: 'page', path: 'g' }";
+    await project({ 'tina/config.ts': config(page), 'tina/post.ts': post });
 
+    const { out } = await codemod();
+
+    expect(await read('tina/config.ts')).toContain(page);
     expect(await read('tina/post.ts')).toBe(post);
     expect(out).toContain('no `format`: v3 used `md` here');
     expect(out).toContain('tina/post.ts:1  collection "post"');
-  });
+    expect(out).toContain('spread or computed key');
 
-  it('adds the format after a person writes the spread out', async () => {
-    await run("[Post, { ...Post, name: 'page', path: 'g' }]", post);
     await project({
       'tina/config.ts': (await read('tina/config.ts')).replace(
-        "{ ...Post, name: 'page', path: 'g' }",
+        page,
         "{ name: 'page', path: 'g', format: 'mdx', fields: [] }"
       ),
+      'tina/post.ts': post.replace('name:', "format: 'md', name:"),
     });
-
-    await codemod();
-
-    expect(await read('tina/post.ts')).toContain("format: 'md'");
-  });
-
-  it('adds the format beside a collection from a package', async () => {
-    await project({
-      '.gitignore': 'node_modules\n',
-      'node_modules/auth/index.d.ts':
-        'export declare const Users: { name: string };\n',
-      'node_modules/auth/package.json': '{ "types": "index.d.ts" }',
-    });
-
-    await run('[Post, Users]\n', post);
-
-    await project({
-      'tina/config.ts': configWith(
-        "import { Users } from 'auth';\nimport { Post } from './post';",
-        '{ collections: [Post, Users] }'
-      ),
-      'tina/post.ts': post,
-    });
-    await codemod();
-    expect(await read('tina/post.ts')).toContain("format: 'md'");
+    expect((await codemod()).out).toBe(NOTHING);
   });
 });
 
 describe('runCli codemod and the file that codegen loads', () => {
-  const config = (from: string) =>
-    configWith(`import { Post } from '${from}';`, '{ collections: [Post] }');
-  const post = collection();
-
-  it.each([
-    ['./post', ['post.ts', 'post.js']],
-    ['./post.js', ['post.ts', 'post.js']],
-    ['./col', ['col/index.ts', 'col/index.js']],
-    ['./post.collection', ['post.collection.ts', 'post.collection.js']],
-  ])('stops when %s has two files', async (from, files) => {
+  it('runs with two files for one import, and says to check them', async () => {
     await project({
-      'tina/config.ts': config(from),
-      ...Object.fromEntries(files.map((file) => [`tina/${file}`, post])),
+      'site/tina/config.ts': configWith(
+        "import { Post } from './post';\nimport { Tag } from '../../shared/tag';",
+        '{ collections: [Post, Tag] }'
+      ),
+      'site/tina/post.ts': collection(),
+      'site/tina/post.js': collection(),
+      'shared/tag.ts': collection().replace('Post', 'Tag'),
+      'shared/tag.js': collection().replace('Post', 'Tag'),
     });
 
-    const { code, err } = await codemod('--dry-run');
-
-    expect(code).toBe(1);
-    expect(err).toContain(`\`tina/config.ts\` imports \`${from}\``);
-    expect(err).toContain(`\`tina/${files[0]}\``);
-    expect(err).toContain(`\`tina/${files[1]}\``);
-    clean();
-  });
-
-  it.each(['export { Post } from', 'export * from'])(
-    'stops for a file behind a barrel that says %j, git-ignored too',
-    async (reexport) => {
-      await project({
-        '.gitignore': '*.js\n',
-        'tina/config.ts': config('./barrel'),
-        'tina/barrel.ts': `${reexport} './post';\n`,
-        'tina/post.ts': post,
-      });
-      await writeFile(path.join(root, 'tina/post.js'), post);
-
-      const { code, err } = await codemod();
-
-      expect(code).toBe(1);
-      expect(err).toContain('`tina/barrel.ts` imports `./post`');
-      clean();
-    }
-  );
-
-  it.each([
-    ['./post.ts', ['post.ts', 'post.js']],
-    ['./hero', ['hero.ts', 'hero.tsx']],
-  ])('runs when %s loads the file that it reads', async (from, files) => {
-    await project({
-      'tina/config.ts': config(from),
-      ...Object.fromEntries(files.map((file) => [`tina/${file}`, post])),
-    });
-
-    const { code } = await codemod();
+    const { code, out } = await codemod('--root', 'site');
 
     expect(code).toBe(0);
+    expect(out).toContain('import "Tag"');
+    expect(out).toContain(
+      'Check that the changed file is the one that you use.'
+    );
   });
 });
 
@@ -1697,15 +1440,6 @@ export const read = [Post.path, Post.ui?.allowedActions, Post.fields];
     const after = await load();
     expect(after.config.plugins).toEqual(['content', 'media']);
     delete after.config.plugins;
-    for (const collection of [
-      ...after.config.schema.collections,
-      after.collections.Post,
-    ]) {
-      if (collection.name === 'post') {
-        expect(collection.format).toBe('md');
-        delete collection.format;
-      }
-    }
     expect(after).toEqual(before);
   });
 });

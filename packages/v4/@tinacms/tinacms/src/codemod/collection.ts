@@ -1,10 +1,9 @@
 import ts from 'typescript';
 import { COLLECTION_FORMATS } from '../core/schema/types';
-import { insertProperty } from './edits';
 import {
-  addEdits,
   findProperty,
   hasSpreadOrComputed,
+  isBooleanLiteral,
   literalValue,
   type Pass,
   propertyName,
@@ -51,7 +50,6 @@ export const convertCollection = (
   const name = stringOf(object, 'name');
 
   if (hasSpreadOrComputed(object)) {
-    pass.unreadCollection = true;
     report(pass, object, {
       kind: 'collection',
       name,
@@ -72,23 +70,16 @@ export const convertCollection = (
 
     if (key === 'name' || V4_ONLY.includes(key)) continue;
     if (key === 'label') {
-      // v3 also takes a boolean here. v4 takes only a string.
-      if (!literal) setting(REASONS.literal('a string'));
+      // v3 also takes a boolean here.
+      if (value && isBooleanLiteral(value)) setting(REASONS.label);
     } else if (key === 'path') {
-      const problem = literal
-        ? pathProblem(literal.text)
-        : REASONS.literal('a string');
+      const problem = literal ? pathProblem(literal.text) : REASONS.unreadPath;
       if (problem) setting(problem);
     } else if (key === 'format') {
-      if (literal) {
-        if (!formats.includes(literal.text)) setting(REASONS.format);
-      } else if (!(pass.v4 && value && ts.isArrayLiteralExpression(value))) {
-        pass.unreadCollection = true;
-        setting(REASONS.literal(`one of ${formats.join(', ')}`));
-      }
+      if (literal && !formats.includes(literal.text)) setting(REASONS.format);
     } else if (key === 'fields' || key === 'templates') {
       if (raw) walkList(pass, raw, key);
-      else setting(REASONS.literal('an array'));
+      else setting(REASONS.byHand);
     } else if (key === 'ui') {
       reportUi(pass, object, property, name);
     } else if (!v4Node || V3_OPTIONS.collection.has(key)) {
@@ -96,7 +87,14 @@ export const convertCollection = (
     }
   }
 
-  if (!findProperty(object, 'format')) pass.formatless.set(object, name);
+  if (!findProperty(object, 'format')) {
+    report(pass, object, {
+      kind: 'collection',
+      name,
+      title: 'no `format`',
+      action: REASONS.noFormat,
+    });
+  }
 };
 
 const reportUi = (
@@ -120,35 +118,5 @@ const reportUi = (
   for (const setting of ui.properties) {
     const title = `ui.${propertyName(setting)}`;
     reportSetting(pass, setting, 'collection', name, title);
-  }
-};
-
-/**
- * Adds the `format` that v3 assumed, once the walk has read every collection.
- * A collection that it could not read can spread one of them and set its own
- * `format` first, so a `format` added here would win over that one.
- */
-export const addFormats = (pass: Pass) => {
-  for (const [object, name] of pass.formatless) {
-    if (pass.unreadCollection) {
-      report(pass, object, {
-        kind: 'collection',
-        name,
-        title: 'no `format`',
-        action: REASONS.noFormat,
-      });
-      continue;
-    }
-    const source = object.getSourceFile();
-    addEdits(
-      pass,
-      source,
-      ...insertProperty(
-        source,
-        object,
-        "format: 'md'",
-        findProperty(object, 'path') ?? findProperty(object, 'name')
-      )
-    );
   }
 };
