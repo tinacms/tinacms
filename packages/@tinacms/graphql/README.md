@@ -24,18 +24,8 @@ Start a TinaCMS site with `npx create-tina-app@latest` or add the package to an 
 
 The [TypeScript example](https://github.com/tinacms/tinacms/blob/main/packages/@tinacms/graphql/_docs/Query-a-Markdown-post.md) builds a schema, indexes a Markdown file in memory and queries its title.
 
-## Development
+## Resources
 
-The package is part of the [TinaCMS repository](https://github.com/tinacms/tinacms/).
-
-## Documentation
-
-Visit [Tina's documentation](https://tina.io/docs/) to learn more.
-
-## Questions?
-
-Visit the [GitHub Discussions](https://github.com/tinacms/tinacms/discussions) or our [Community Discord](https://discord.com/invite/zumN63Ybpf) to ask questions, or look us up on Twitter at [@tinacms](https://twitter.com/tinacms).
-
-## Contributing
-
-Please see our [./CONTRIBUTING.md](https://github.com/tinacms/tinacms/blob/main/CONTRIBUTING.md)
+- [Documentation](https://tina.io/docs/)
+- [GitHub Discussions](https://github.com/tinacms/tinacms/discussions) and [Discord](https://discord.com/invite/zumN63Ybpf)
+- [Contributing](https://github.com/tinacms/tinacms/blob/main/CONTRIBUTING.md)

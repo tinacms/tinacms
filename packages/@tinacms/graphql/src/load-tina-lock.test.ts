@@ -835,6 +835,9 @@ it('requires the selected block template before checking for a missing field', a
       'posts/gallery.json':
         '{"blocks":[{"_template":"gallery","title":"Gallery"}]}',
       'posts/empty.json': '{"blocks":[]}',
+      'posts/mixed.json':
+        '{"blocks":[{"_template":"hero","subtitle":"Here"},{"_template":"hero"}]}',
+      'posts/full.json': '{"blocks":[{"_template":"hero","subtitle":"Here"}]}',
     }
   );
   const result = await resolve({
@@ -844,9 +847,10 @@ it('requires the selected block template before checking for a missing field', a
       '{all:postConnection(filter:{blocks:{hero:{}}}){totalCount} postConnection(filter:{blocks:{hero:{subtitle:{exists:false}}}}){edges{node{id}}}}',
   });
   expect(result.errors).toBeUndefined();
-  expect(result.data?.all.totalCount).toBe(3);
+  expect(result.data?.all.totalCount).toBe(5);
   expect(result.data?.postConnection.edges).toEqual([
     { node: { id: 'posts/hero.json' } },
+    { node: { id: 'posts/mixed.json' } },
   ]);
 });
 
@@ -1360,53 +1364,53 @@ it.each(['md', 'mdx'])(
   }
 );
 
-it.each(['v3', 'v4'])(
-  'filters blank %s YAML numbers and booleans',
-  async (version) => {
-    const fields = [
-      { name: 'draft', type: 'boolean' as const },
-      { name: 'score', type: 'number' as const },
-    ];
-    const collections = [
-      { name: 'post', path: 'posts', format: 'yaml' as const, fields },
-    ];
-    const {
-      graphQLSchema: graphql,
-      tinaSchema,
-      lookup,
-    } = await buildDotTinaFiles({
-      config: {
-        build: { publicFolder: 'public', outputFolder: 'admin' },
-        schema: { collections },
-      },
-    });
-    const input =
-      version === 'v3'
-        ? { schema: tinaSchema.schema, graphql, lookup }
-        : {
-            version: 5,
-            primitives: { number: 1, boolean: 1 },
-            schema: { collections },
-          };
-    const { database } = await indexDocument(
-      input,
-      'posts/main.yaml',
-      'draft:\nscore:\n'
-    );
-    const result = await resolve({
-      database,
-      variables: {},
-      query:
-        '{drafts:postConnection(filter:{draft:{eq:false}}){totalCount} scores:postConnection(filter:{score:{eq:0}}){totalCount}}',
-    });
-    expect(result.errors).toBeUndefined();
-    const totalCount = version === 'v3' ? 1 : 0;
-    expect(result.data).toEqual({
-      drafts: { totalCount },
-      scores: { totalCount },
-    });
-  }
-);
+it.each(['v3', 'v4'])('filters blank %s YAML scalars', async (version) => {
+  const fields = [
+    { name: 'subtitle', type: 'string' as const },
+    { name: 'draft', type: 'boolean' as const },
+    { name: 'score', type: 'number' as const },
+  ];
+  const collections = [
+    { name: 'post', path: 'posts', format: 'yaml' as const, fields },
+  ];
+  const {
+    graphQLSchema: graphql,
+    tinaSchema,
+    lookup,
+  } = await buildDotTinaFiles({
+    config: {
+      build: { publicFolder: 'public', outputFolder: 'admin' },
+      schema: { collections },
+    },
+  });
+  const input =
+    version === 'v3'
+      ? { schema: tinaSchema.schema, graphql, lookup }
+      : {
+          version: 5,
+          primitives: { number: 1, boolean: 1, string: 1 },
+          schema: { collections },
+        };
+  const { database } = await indexDocument(
+    input,
+    'posts/main.yaml',
+    'draft:\nscore:\nsubtitle:\n',
+    { 'posts/missing.yaml': '{}' }
+  );
+  const result = await resolve({
+    database,
+    variables: {},
+    query:
+      '{subtitles:postConnection(filter:{subtitle:{eq:null}}){totalCount} drafts:postConnection(filter:{draft:{eq:false}}){totalCount} scores:postConnection(filter:{score:{eq:0}}){totalCount}}',
+  });
+  expect(result.errors).toBeUndefined();
+  const totalCount = version === 'v3' ? 1 : 0;
+  expect(result.data).toEqual({
+    subtitles: { totalCount },
+    drafts: { totalCount },
+    scores: { totalCount },
+  });
+});
 
 it.each(['md', 'mdx'] as const)(
   'checks presence of v3 %s bodies by their stored key',

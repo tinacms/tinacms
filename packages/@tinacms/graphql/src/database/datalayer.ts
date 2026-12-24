@@ -33,6 +33,7 @@ export enum OP {
 }
 
 export type BinaryFilter = {
+  blockPath?: string;
   pathExpression: string;
   rightOperand: FilterOperand;
   operator: OP;
@@ -67,6 +68,7 @@ export type PadDefinition = {
 
 export type FilterOperand = string | number | boolean | string[] | number[];
 export type FilterCondition = {
+  blockPath?: string;
   filterExpression: Record<string, FilterOperand>;
   filterPath: string;
 };
@@ -418,13 +420,23 @@ export const makeFilter = ({
     for (const filter of filterChain) {
       const dataType = filter.type;
       const isList = filter.list;
+      const path = filter.pathExpression;
       const matchesAtPath = JSONPath({
-        path: filter.pathExpression,
+        path: 'operator' in filter ? (filter.blockPath ?? path) : path,
         json: values,
       });
       if ('operator' in filter && filter.operator === OP.EXISTS) {
-        const present = matchesAtPath.some((value: unknown) => value != null);
-        if (present !== filter.rightOperand) return false;
+        const present = (value: unknown) => value != null;
+        if (filter.blockPath) {
+          const child = path.slice(filter.blockPath.length + 1);
+          if (
+            !matchesAtPath.some(
+              (json: object) => !JSONPath({ path: child, json }).some(present)
+            )
+          )
+            return false;
+        } else if (matchesAtPath.some(present) !== filter.rightOperand)
+          return false;
         continue;
       }
       // Legacy list fields may contain a single scalar.
@@ -435,7 +447,12 @@ export const makeFilter = ({
           value != null ||
           (legacyScalars &&
             !isList &&
-            (dataType === 'number' || dataType === 'boolean'))
+            (dataType === 'number' ||
+              dataType === 'boolean' ||
+              (dataType === 'string' &&
+                'operator' in filter &&
+                filter.operator === OP.EQ &&
+                filter.rightOperand === null)))
       );
       if (!resolvedValues.length) return false;
       let operands: FilterOperand[];
@@ -514,6 +531,7 @@ export const makeFilterChain = ({
           );
       }
       filterChain.push({
+        ...(condition.blockPath && { blockPath: condition.blockPath }),
         list: _list as boolean,
         pathExpression: filterPath,
         rightOperand: filterExpression[key1],
