@@ -31,6 +31,8 @@ const adapters: Partial<Record<CollectionFormat, FormatAdapter>> = {
   json: jsonAdapter,
 };
 
+export const BUILT_IN_FORMATS: readonly string[] = Object.keys(adapters);
+
 export const formatAdapterFor = (
   format: CollectionFormat,
   overrides?: Partial<Record<CollectionFormat, FormatAdapter>>
