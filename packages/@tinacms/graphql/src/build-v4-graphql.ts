@@ -1,4 +1,5 @@
 import type { Collection, TinaField } from '@tinacms/schema-tools';
+import { assertValidSchema, buildASTSchema } from 'graphql';
 import { z } from 'zod';
 import { buildDotTinaFiles } from './build';
 
@@ -266,11 +267,13 @@ export async function buildV4GraphQL(
       })),
     };
   });
-  return buildDotTinaFiles({
+  const built = await buildDotTinaFiles({
     config: {
       build: { outputFolder: 'admin', publicFolder: 'public' },
       schema: { collections: mapped },
     },
     buildSDK: false,
   });
+  assertValidSchema(buildASTSchema(built.graphQLSchema));
+  return built;
 }

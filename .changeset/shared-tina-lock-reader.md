@@ -36,3 +36,5 @@ V4 saves validate required fields before writing. Explicit null clears an option
 V4 deletes remove matching list entries and stop before deleting a target if a required reference would be lost. Sorted queries skip missing records. Datetime comparisons reject null operands. Use `exists` to check for missing dates.
 
 V4 document fields cannot reuse the built-in GraphQL names `id`, `_sys` or `_values`. Image comparisons skip null entries. Filters for missing fields now work with custom sort indexes.
+
+V4 schema generation rejects conflicting GraphQL names before indexing. Nested block filters check the selected template, and list filters treat a stored scalar as a single entry. Identical reference filters share target results within a query.

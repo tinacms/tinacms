@@ -110,6 +110,7 @@ export const resolve = async ({
 
     // Track all field resolver promises to prevent runaway promises.
     const resolverPromises: Promise<unknown>[] = [];
+    const referenceMatches = new Map<string, Promise<Set<string>>>();
 
     const res = await graphql({
       schema: graphQLSchema,
@@ -333,12 +334,16 @@ export const resolve = async ({
                     filter?: Record<string, Record<string, object>>;
                   };
                   if (items.length && filter && Object.keys(filter).length) {
-                    const matches = new Set(
-                      await resolver.matchingReferencePaths(
-                        lookup.collections,
-                        filter
-                      )
-                    );
+                    const key = JSON.stringify([lookup.collections, filter]);
+                    let pending = referenceMatches.get(key);
+                    if (!pending) {
+                      pending = resolver
+                        .matchingReferencePaths(lookup.collections, filter)
+                        .then((paths) => new Set(paths));
+                      if (info.operation.operation === 'query')
+                        referenceMatches.set(key, pending);
+                    }
+                    const matches = await pending;
                     items = items.filter((item) =>
                       matches.has(typeof item === 'string' ? item : item?.id)
                     );

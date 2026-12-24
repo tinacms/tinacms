@@ -418,111 +418,42 @@ export const makeFilter = ({
         if (present !== filter.rightOperand) return false;
         continue;
       }
-      const resolvedValues = matchesAtPath?.filter(
-        (value: unknown) => value != null
-      );
-      if (!resolvedValues || !resolvedValues.length) {
-        return false;
-      }
-
+      // Legacy list fields may contain a single scalar.
+      const resolvedValues = (
+        isList ? matchesAtPath.flat() : matchesAtPath
+      ).filter((value: unknown) => value != null);
+      if (!resolvedValues.length) return false;
       let operands: FilterOperand[];
       if (
         dataType === 'string' ||
         dataType === 'image' ||
         dataType === 'reference'
       ) {
-        operands = isList
-          ? resolvedValues.map((items) => items.filter((item) => item != null))
-          : resolvedValues;
+        operands = resolvedValues;
       } else if (dataType === 'number') {
-        operands = resolvedValues.map((resolvedValue) => {
-          if (isList) {
-            return resolvedValue
-              .filter((listValue) => listValue != null)
-              .map(Number);
-          }
-          return Number(resolvedValue);
-        });
+        operands = resolvedValues.map(Number);
       } else if (dataType === 'datetime') {
-        operands = resolvedValues.map((resolvedValue) => {
-          if (isList) {
-            return resolvedValue
-              .filter((listValue) => listValue != null)
-              .map((listValue) => parseDatetimeUTC(listValue, ensureUTC));
-          }
-          return parseDatetimeUTC(resolvedValue);
-        });
+        operands = resolvedValues.map((value) =>
+          parseDatetimeUTC(value, isList ? ensureUTC : indexDate)
+        );
       } else if (dataType === 'boolean') {
-        operands = resolvedValues.map((resolvedValue) => {
-          if (isList) {
-            return resolvedValue
-              .filter((listValue) => listValue != null)
-              .map((listValue) => {
-                return (
-                  (typeof listValue === 'boolean' && listValue) ||
-                  listValue === 'true' ||
-                  listValue === '1'
-                );
-              });
-          }
-          return (
-            (typeof resolvedValue === 'boolean' && resolvedValue) ||
-            resolvedValue === 'true' ||
-            resolvedValue === '1'
-          );
-        });
+        operands = resolvedValues.map(
+          (value) => value === true || value === 'true' || value === '1'
+        );
       } else {
         throw new Error(`Unexpected datatype ${dataType}`);
       }
 
-      const { operator } = filter as BinaryFilter;
-      let matches = false;
-      if (operator) {
-        if (isList) {
-          for (const operand of operands as any[]) {
-            if (operatorMatchesBinaryFilter(operator, operand, filter)) {
-              matches = true;
-              break;
-            }
-          }
-        } else {
-          if (operatorMatchesBinaryFilter(operator, operands, filter)) {
-            matches = true;
-          }
-        }
-      } else {
-        const { rightOperator, leftOperator, rightOperand, leftOperand } =
-          filter as TernaryFilter;
-        if (isList) {
-          for (const operand of operands as any[]) {
-            if (
-              operatorMatchesTernaryFilter(
-                operand,
-                rightOperator,
-                rightOperand,
-                leftOperator,
-                leftOperand
-              )
-            ) {
-              matches = true;
-              break;
-            }
-          }
-        } else {
-          if (
-            operatorMatchesTernaryFilter(
+      const matches =
+        'operator' in filter
+          ? operatorMatchesBinaryFilter(filter.operator, operands, filter)
+          : operatorMatchesTernaryFilter(
               operands,
-              rightOperator,
-              rightOperand,
-              leftOperator,
-              leftOperand
-            )
-          ) {
-            matches = true;
-          }
-        }
-      }
-
+              filter.rightOperator,
+              filter.rightOperand,
+              filter.leftOperator,
+              filter.leftOperand
+            );
       if (!matches) {
         return false;
       }

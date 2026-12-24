@@ -120,11 +120,22 @@ const collectConditionsForObjectField = (
         ? `${pathExpression}.${jsonPath}`
         : jsonPath;
 
+      let checkedTemplate = false;
       collectConditionsForChildFields(
         childFilterNode as Record<string, object>,
         template.fields,
         filterPath,
-        collectCondition
+        (condition) => {
+          // Positive predicates already imply that the block exists.
+          if (!checkedTemplate && condition.filterExpression.exists === false) {
+            collectCondition({
+              filterPath,
+              filterExpression: { _type: 'object', exists: true },
+            });
+            checkedTemplate = true;
+          }
+          collectCondition(condition);
+        }
       );
     }
   } else {

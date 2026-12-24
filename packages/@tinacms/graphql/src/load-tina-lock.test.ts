@@ -271,6 +271,17 @@ it.each([undefined, '', '   '])(
   }
 );
 
+it('rejects generated query collisions while loading v4 collections', async () => {
+  const fields = [post.fields[0]];
+  const collections = [
+    { ...post, fields },
+    { ...post, name: 'postConnection', path: 'connections', fields },
+  ];
+  await expect(
+    loadTinaLock({ ...lock, schema: { collections } })
+  ).rejects.toThrow(/Query.postConnection/);
+});
+
 it.each(['id', '_sys', '_values'])(
   'reserves %s on v4 documents and their templates',
   async (name) => {
@@ -664,6 +675,60 @@ it('preserves nullable string lists and matches later entries after reindexing',
     ...first.data,
     post: { tags: changed },
   });
+});
+
+it('compares a legacy scalar tag as a single list entry', async () => {
+  const { database } = await indexDocument(
+    {
+      ...lock,
+      schema: { collections: [{ ...post, fields: [post.fields[2]] }] },
+    },
+    'posts/old.json',
+    '{"tags":"news"}',
+    { 'posts/current.json': '{"tags":[null,"news"]}' }
+  );
+  const result = await resolve({
+    database,
+    variables: {},
+    query:
+      '{postConnection(sort:"tags",filter:{tags:{eq:"news"}}){totalCount}}',
+  });
+  expect(result.errors).toBeUndefined();
+  expect(result.data?.postConnection.totalCount).toBe(2);
+});
+
+it('requires the selected block template before checking for a missing field', async () => {
+  const fields = [
+    {
+      name: 'blocks',
+      type: 'array',
+      templates: [
+        { name: 'hero', fields: [{ name: 'subtitle', type: 'string' }] },
+        { name: 'gallery', fields: [post.fields[0]] },
+      ],
+    },
+  ];
+  const { database } = await indexDocument(
+    { ...lock, schema: { collections: [{ ...post, fields }] } },
+    'posts/hero.json',
+    '{"blocks":[{"_template":"hero"}]}',
+    {
+      'posts/gallery.json':
+        '{"blocks":[{"_template":"gallery","title":"Gallery"}]}',
+      'posts/empty.json': '{"blocks":[]}',
+    }
+  );
+  const result = await resolve({
+    database,
+    variables: {},
+    query:
+      '{all:postConnection(filter:{blocks:{hero:{}}}){totalCount} postConnection(filter:{blocks:{hero:{subtitle:{exists:false}}}}){edges{node{id}}}}',
+  });
+  expect(result.errors).toBeUndefined();
+  expect(result.data?.all.totalCount).toBe(3);
+  expect(result.data?.postConnection.edges).toEqual([
+    { node: { id: 'posts/hero.json' } },
+  ]);
 });
 
 it('keeps a single sorted result when a list has no non-null entries', async () => {
@@ -2299,6 +2364,26 @@ it('filters by the submitted reference target before counting and paging', async
     expect.objectContaining({ collection: 'author', sort: 'title' }),
     expect.any(Function)
   );
+  query.mockClear();
+  const list = () =>
+    resolve({
+      database,
+      variables: {},
+      query:
+        '{postConnection{edges{node{related(first:1,filter:{author:{score:{gte:-1}}}){totalCount}}}}}',
+    });
+  for (const count of [1, 2]) {
+    const response = await list();
+    expect(response.errors).toBeUndefined();
+    expect(
+      response.data?.postConnection.edges.map(
+        (edge) => edge.node.related.totalCount
+      )
+    ).toEqual([2, 0]);
+    expect(
+      query.mock.calls.filter(([options]) => options.collection === 'author')
+    ).toHaveLength(count);
+  }
 });
 
 it('matches the referenced template before counting and paging', async () => {
