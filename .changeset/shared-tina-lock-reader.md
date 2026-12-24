@@ -63,4 +63,4 @@ Block filters check missing fields on each selected block. V3 scalar string equa
 
 Object list filters apply sibling conditions to the same entry. Numeric membership filters accept nullable input lists.
 
-Legacy locks are checked for a valid GraphQL schema before indexing.
+Legacy locks are checked for a valid GraphQL schema and matching query lookup entries before indexing.

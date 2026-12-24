@@ -297,101 +297,39 @@ function operatorMatchesBinaryFilter(
   operands: FilterOperand[],
   filter: BinaryFilter | TernaryFilter
 ) {
-  let matches = false;
-  switch (operator) {
-    case OP.EQ:
-      if (
-        operands.findIndex((operand) => operand === filter.rightOperand) >= 0
-      ) {
-        matches = true;
-      }
-      break;
-    case OP.GT:
-      for (const operand of operands) {
-        if (operand > filter.rightOperand) {
-          matches = true;
-          break;
-        }
-      }
-      break;
-    case OP.LT:
-      for (const operand of operands) {
-        if (operand < filter.rightOperand) {
-          matches = true;
-          break;
-        }
-      }
-      break;
-    case OP.GTE:
-      for (const operand of operands) {
-        if (operand >= filter.rightOperand) {
-          matches = true;
-          break;
-        }
-      }
-      break;
-    case OP.LTE:
-      for (const operand of operands) {
-        if (operand <= filter.rightOperand) {
-          matches = true;
-          break;
-        }
-      }
-      break;
-    case OP.IN:
-      for (const operand of operands) {
-        if ((filter.rightOperand as any[]).indexOf(operand) >= 0) {
-          matches = true;
-          break;
-        }
-      }
-      break;
-    case OP.STARTS_WITH:
-      for (const operand of operands) {
-        if (
-          typeof operand === 'string' &&
-          operand.startsWith(filter.rightOperand as string)
-        ) {
-          matches = true;
-          break;
-        }
-      }
-      break;
-    default:
-      throw new Error(`unexpected operator ${operator}`);
-  }
-  return matches;
+  const right = filter.rightOperand;
+  return operands.some((value) => {
+    switch (operator) {
+      case OP.EQ:
+        return value === right;
+      case OP.GT:
+        return value > right;
+      case OP.LT:
+        return value < right;
+      case OP.GTE:
+        return value >= right;
+      case OP.LTE:
+        return value <= right;
+      case OP.IN:
+        return (right as FilterOperand[]).indexOf(value) >= 0;
+      case OP.STARTS_WITH:
+        return typeof value === 'string' && value.startsWith(right as string);
+      default:
+        throw new Error(`unexpected operator ${operator}`);
+    }
+  });
 }
 
 function operatorMatchesTernaryFilter(
   operands: FilterOperand[],
-  rightOperator: OP.LT | OP.LTE,
-  rightOperand: string | number | boolean | string[] | number[],
-  leftOperator: OP.GTE | OP.GT,
-  leftOperand: string | number | boolean | string[] | number[]
+  filter: TernaryFilter
 ) {
-  let matches = false;
-  for (const operand of operands) {
-    let rightMatches = false;
-    let leftMatches = false;
-    if (rightOperator === OP.LTE && operand <= rightOperand) {
-      rightMatches = true;
-    } else if (rightOperator === OP.LT && operand < rightOperand) {
-      rightMatches = true;
-    }
-
-    if (leftOperator === OP.GTE && operand >= leftOperand) {
-      leftMatches = true;
-    } else if (leftOperator === OP.GT && operand > leftOperand) {
-      leftMatches = true;
-    }
-
-    if (rightMatches && leftMatches) {
-      matches = true;
-      break;
-    }
-  }
-  return matches;
+  const { leftOperator, leftOperand, rightOperator, rightOperand } = filter;
+  return operands.some(
+    (value) =>
+      (leftOperator === OP.GTE ? value >= leftOperand : value > leftOperand) &&
+      (rightOperator === OP.LTE ? value <= rightOperand : value < rightOperand)
+  );
 }
 
 export const makeFilter = ({
@@ -487,13 +425,7 @@ export const makeFilter = ({
       const matches =
         'operator' in filter
           ? operatorMatchesBinaryFilter(filter.operator, operands, filter)
-          : operatorMatchesTernaryFilter(
-              operands,
-              filter.rightOperator,
-              filter.rightOperand,
-              filter.leftOperator,
-              filter.leftOperand
-            );
+          : operatorMatchesTernaryFilter(operands, filter);
       if (!matches) {
         return false;
       }

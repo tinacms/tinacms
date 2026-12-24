@@ -63,6 +63,56 @@ it('keeps the generated v3 schema, lookup and document intact', async () => {
   const legacy = JSON.parse(await readFile(file, 'utf8'));
   expect(needsSchemaBuild(legacy)).toBe(false);
   expect(await loadTinaLock(legacy)).toBe(legacy);
+  const { PostConnection, ...rest } = legacy.lookup;
+  for (const lookup of [
+    {},
+    rest,
+    { ...legacy.lookup, PostAuthor: undefined },
+    { ...legacy.lookup, PageBlocks: undefined },
+    {
+      ...legacy.lookup,
+      PageBlocks: { ...legacy.lookup.PageBlocks, typeMap: {} },
+    },
+    { ...rest, PostConnection: { ...PostConnection, collection: 'author' } },
+    { ...rest, PostConnection: legacy.lookup.Post },
+  ]) {
+    await expect(loadTinaLock({ ...legacy, lookup })).rejects.toThrow(/lookup/);
+  }
+});
+
+it('checks the template map on a legacy collection', async () => {
+  const {
+    tinaSchema,
+    graphQLSchema: graphql,
+    lookup,
+  } = await buildDotTinaFiles({
+    config: {
+      build: { publicFolder: 'public', outputFolder: 'admin' },
+      schema: {
+        collections: [
+          {
+            name: 'post',
+            path: 'posts',
+            templates: [
+              {
+                name: 'article',
+                label: 'Article',
+                fields: [{ name: 'title', type: 'string' }],
+              },
+            ],
+          },
+        ],
+      },
+    },
+  });
+  const legacy = { schema: tinaSchema.schema, graphql, lookup };
+  expect(await loadTinaLock(legacy)).toBe(legacy);
+  await expect(
+    loadTinaLock({
+      ...legacy,
+      lookup: { ...lookup, Post: { ...lookup.Post, typeMap: {} } },
+    })
+  ).rejects.toThrow(/lookup/);
 });
 
 it('rejects a malformed legacy document before indexing', async () => {

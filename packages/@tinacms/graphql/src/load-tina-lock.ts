@@ -1,5 +1,13 @@
 import type { Schema } from '@tinacms/schema-tools';
-import { assertValidSchema, buildASTSchema, type DocumentNode } from 'graphql';
+import {
+  assertValidSchema,
+  buildASTSchema,
+  getNamedType,
+  isObjectType,
+  isUnionType,
+  type DocumentNode,
+} from 'graphql';
+import { NAMER } from './ast-builder';
 import { z } from 'zod';
 import { buildV4GraphQL } from './build-v4-graphql';
 import type { LookupMapType } from './database';
@@ -51,6 +59,79 @@ export async function loadTinaLock(input: unknown): Promise<IndexableLock> {
   }
   legacyLock.parse(input);
   const legacy = input as IndexableLock;
-  assertValidSchema(buildASTSchema(legacy.graphql));
+  const schema = buildASTSchema(legacy.graphql);
+  assertValidSchema(schema);
+  const fields = schema.getQueryType()!.getFields();
+  function check(
+    type: string,
+    kind: LookupMapType['resolveType'],
+    collection?: string
+  ) {
+    const entry = legacy.lookup[type];
+    if (
+      !type ||
+      !entry ||
+      entry.type !== type ||
+      entry.resolveType !== kind ||
+      (collection &&
+        (!('collection' in entry) || entry.collection !== collection)) ||
+      (entry.resolveType === 'multiCollectionDocumentList' &&
+        !Array.isArray(entry.collections))
+    )
+      throw new Error(`Invalid lookup for ${type}`);
+  }
+  for (const { name, templates } of legacy.schema.collections) {
+    const type = getNamedType(fields[name]?.type)?.name;
+    check(type, templates ? 'unionData' : 'collectionDocument', name);
+    const entry = legacy.lookup[type];
+    if (
+      entry.resolveType === 'unionData' &&
+      templates.some(
+        (t) =>
+          entry.typeMap?.[t.name] !== NAMER.documentTypeName([name, t.name])
+      )
+    )
+      throw new Error(`Invalid lookup for ${type}`);
+    check(
+      getNamedType(fields[name + 'Connection']?.type)?.name,
+      'collectionDocumentList',
+      name
+    );
+  }
+  if (fields.node) check(getNamedType(fields.node.type).name, 'nodeDocument');
+  if (fields.document)
+    check(getNamedType(fields.document.type).name, 'multiCollectionDocument');
+  for (const parent of Object.values(schema.getTypeMap())) {
+    if (
+      !isObjectType(parent) ||
+      parent === schema.getQueryType() ||
+      parent === schema.getMutationType()
+    )
+      continue;
+    for (const field of Object.values(parent.getFields())) {
+      const type = getNamedType(field.type);
+      // Edge nodes are resolved by their connection, without a separate lookup.
+      if (
+        isUnionType(type) &&
+        !(field.name === 'node' && parent.name.endsWith('ConnectionEdges'))
+      ) {
+        const documents = type
+          .getTypes()
+          .some((t) => t.getInterfaces().some((i) => i.name === 'Document'));
+        check(type.name, documents ? 'multiCollectionDocument' : 'unionData');
+        const entry = legacy.lookup[type.name];
+        if (entry.resolveType === 'unionData') {
+          const members = new Set(Object.values(entry.typeMap ?? {}));
+          if (type.getTypes().some((t) => !members.has(t.name)))
+            throw new Error(`Invalid lookup for ${type.name}`);
+        }
+      }
+      if (
+        isObjectType(type) &&
+        type.getInterfaces().some((i) => i.name === 'Connection')
+      )
+        check(type.name, 'multiCollectionDocumentList');
+    }
+  }
   return legacy;
 }
