@@ -65,7 +65,7 @@ export const REASONS = {
     'The command does not edit this code. Move it into a file of the project that the command edits, or ask its package for a v4 version.',
   missingType: 'Register a field plugin with that type, or remove the field.',
   builders: 'Write it with the `t.*` builders.',
-  byHand: 'Check by hand: this command cannot read this code.',
+  byHand: 'This command cannot read this code.',
   unseen:
     'This command cannot read the fields of this one. Check that they use the `t.*` builders.',
   delete: DELETE,
