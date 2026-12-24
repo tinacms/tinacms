@@ -1617,3 +1617,64 @@ it('distinguishes null list entries from zero and false in collection filters', 
     sortedFlags: match,
   });
 });
+
+it('filters by the submitted reference target before counting and paging', async () => {
+  const title = { name: 'title', type: 'string' };
+  const target = {
+    name: 'target',
+    type: 'reference',
+    collections: ['page', 'author'],
+  };
+  const fields = [
+    { name: 'related', type: 'array', of: target },
+    { ...target, name: 'writer' },
+  ];
+  const collections = [
+    { ...post, fields },
+    { name: 'page', path: 'pages', format: 'json', fields: [notes] },
+    { name: 'author', path: 'authors', format: 'json', fields: [title] },
+  ];
+  const ada = 'authors/ada.json';
+  const other = 'authors/other.json';
+  const { database } = await indexDocument(
+    {
+      version: 5,
+      primitives: { array: 1, reference: 1, string: 1, 'rich-text': 1 },
+      schema: { collections },
+    },
+    'posts/main.json',
+    JSON.stringify({ related: [other, ada, ada], writer: ada }),
+    {
+      [ada]: '{"title":"Ada"}',
+      [other]: '{"title":"Other"}',
+      'posts/other.json': JSON.stringify({ related: [other], writer: other }),
+    }
+  );
+  const result = await resolve({
+    database,
+    variables: {},
+    silenceErrors: true,
+    query: `{
+    post(relativePath:"main.json"){
+      related(first:1,filter:{author:{title:{eq:"Ada"}}}){
+        totalCount pageInfo{hasNextPage} edges{node{... on Author{title}}}
+      }
+    }
+    matching:postConnection(filter:{related:{author:{title:{eq:"Ada"}}}}){edges{node{id}}}
+    writer:postConnection(filter:{writer:{author:{title:{eq:"Ada"}}}}){edges{node{id}}}
+  }`,
+  });
+  expect(result.errors).toBeUndefined();
+  const match = { edges: [{ node: { id: 'posts/main.json' } }] };
+  expect(result.data).toEqual({
+    post: {
+      related: {
+        totalCount: 2,
+        pageInfo: { hasNextPage: true },
+        edges: [{ node: { title: 'Ada' } }],
+      },
+    },
+    matching: match,
+    writer: match,
+  });
+});

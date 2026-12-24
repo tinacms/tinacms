@@ -328,7 +328,21 @@ export const resolve = async ({
                   info.parentType.name !== 'Collection' &&
                   (Array.isArray(listValue) || listValue == null)
                 ) {
-                  const items = Array.isArray(listValue) ? listValue : [];
+                  let items = Array.isArray(listValue) ? listValue : [];
+                  const { filter } = args as {
+                    filter?: Record<string, Record<string, object>>;
+                  };
+                  if (items.length && filter && Object.keys(filter).length) {
+                    const matches = new Set(
+                      await resolver.matchingReferencePaths(
+                        lookup.collections,
+                        filter
+                      )
+                    );
+                    items = items.filter((item) =>
+                      matches.has(typeof item === 'string' ? item : item?.id)
+                    );
+                  }
                   const { start, end, pageInfo } = referencePage(
                     items.length,
                     args as ReferencePageArgs

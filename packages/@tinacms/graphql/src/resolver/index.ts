@@ -1544,39 +1544,38 @@ export class Resolver {
     };
   };
 
+  public async matchingReferencePaths(
+    targets: string[],
+    filter: Record<string, Record<string, object>>
+  ): Promise<string[]> {
+    const paths: string[] = [];
+    for (const name of targets) {
+      if (!Object.hasOwn(filter, name) || filter[name] == null) continue;
+      const { edges } = await this.resolveCollectionConnection({
+        args: { filter: structuredClone(filter[name]), first: -1 },
+        collection: this.tinaSchema.getCollection(name),
+        hydrator: (path: string) => path,
+      });
+      for (const edge of edges) paths.push(edge.node);
+    }
+    return paths;
+  }
+
   private referenceResolver = async (
     filter: Record<string, object>,
     fieldDefinition: ReferenceType<true>
   ) => {
-    const referencedCollection = this.tinaSchema.getCollection(
-      fieldDefinition.collections[0]
-    );
-    if (!referencedCollection) {
-      throw new Error(
-        `Unable to find collection for ${fieldDefinition.collections[0]} querying ${fieldDefinition.name}`
-      );
-    }
-
-    const sortKeys = Object.keys(
-      filter[fieldDefinition.name][referencedCollection.name]
-    );
-    const resolvedCollectionConnection = await this.resolveCollectionConnection(
-      {
-        args: {
-          sort: sortKeys.length === 1 ? sortKeys[0] : undefined,
-          filter: {
-            ...filter[fieldDefinition.name][referencedCollection.name],
-          },
-          first: -1,
-        },
-        collection: referencedCollection,
-        hydrator: (path) => path, // just return the path
-      }
-    );
-
-    const { edges } = resolvedCollectionConnection;
-    const values = edges.map((edge) => edge.node);
-    return { edges, values };
+    const submitted = filter[fieldDefinition.name] as Record<
+      string,
+      Record<string, object>
+    >;
+    const targets = fieldDefinition.collections;
+    const criteria =
+      !targets.includes('filter') && submitted?.filter
+        ? (submitted.filter as Record<string, Record<string, object>>)
+        : submitted;
+    const values = await this.matchingReferencePaths(targets, criteria ?? {});
+    return { edges: values.map((node) => ({ node })), values };
   };
 
   private async resolveFilterConditions(
