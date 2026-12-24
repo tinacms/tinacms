@@ -30,13 +30,18 @@ const legacyLock = z.object({
   lookup: z.record(z.unknown()),
 });
 
+/** Select the schema builder before validating a versioned lock. */
+export function needsSchemaBuild(input: unknown): boolean {
+  return (
+    typeof input === 'object' &&
+    input !== null &&
+    ('version' in input || 'primitives' in input)
+  );
+}
+
 /** Read a committed lock without executing the project's configuration. */
 export async function loadTinaLock(input: unknown): Promise<IndexableLock> {
-  if (
-    typeof input === 'object' &&
-    input &&
-    ('version' in input || 'primitives' in input)
-  ) {
+  if (needsSchemaBuild(input)) {
     const lock = v4Lock.parse(input);
     const { tinaSchema, graphQLSchema, lookup } = await buildV4GraphQL(
       lock.schema.collections,
