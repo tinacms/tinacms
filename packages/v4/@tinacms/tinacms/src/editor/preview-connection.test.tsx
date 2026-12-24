@@ -318,7 +318,7 @@ describe('usePreviewConnection after a rename', () => {
       visit += 1;
       iframe.postMessage.mockClear();
       view.rerender(<Ui target={target} visit={visit} />);
-      await screen.findByLabelText(/^Title\b/);
+      await screen.findByRole('textbox', { name: /^Title\b/ });
       hear(iframe);
       await waitFor(() =>
         expect(iframe.postMessage).toHaveBeenCalledWith(
@@ -327,7 +327,7 @@ describe('usePreviewConnection after a rename', () => {
         )
       );
     };
-    await screen.findByLabelText(/^Title\b/);
+    await screen.findByRole('textbox', { name: /^Title\b/ });
     const run = (action: (to: CollectionActions) => Promise<unknown>) =>
       act(async () => {
         if (actions.current) await action(actions.current);
