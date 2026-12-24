@@ -159,6 +159,8 @@ export const runCodemod = async (options: CodemodOptions): Promise<void> => {
   for (const [file, text] of expected) {
     // The lines and the advice in the list are wrong for a new text.
     if (readText(file) !== text) {
+      // A second run finds nothing to write, so it prints no steps.
+      if (changed.length && !options.dryRun) logNextSteps(options);
       throw new Error(
         `${file} changed during the run. Run \`tinacms codemod\` again to get the list.`
       );

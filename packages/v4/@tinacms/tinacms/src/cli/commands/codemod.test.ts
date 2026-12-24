@@ -1476,6 +1476,21 @@ export default defineConfig({
   });
 });
 
+describe('runCli codemod and an imported value that it cannot read', () => {
+  it.each(['schema', 'collections'])('points at the `%s` call', async (key) => {
+    const schema = key === 'schema' ? 'schema' : '{ collections }';
+    await project({
+      'tina/config.ts': configWith(`import { ${key} } from './lib';`, schema),
+      'tina/lib.ts': `export const ${key} = build();\n`,
+    });
+
+    const { code, err } = await codemod();
+
+    expect(code).toBe(1);
+    expect(err).toContain('tina/lib.ts:1  ');
+  });
+});
+
 describe('runCli codemod and a config object with a name', () => {
   const second = `import { defineConfig } from 'tinacms';
 import { options } from './options';
@@ -1589,9 +1604,12 @@ describe('runCli codemod and what else it reads', () => {
     await project({ ...SMALL, 'tina/post.ts': post });
     const err: string[] = [];
 
+    const out: string[] = [];
+
     const code = await runCli(['codemod'], {
       cwd: root,
       log: (message) => {
+        out.push(message);
         if (message.startsWith('Wrote ')) {
           writeFileSync(path.join(root, 'tina/post.ts'), `// new\n${post}`);
         }
@@ -1601,6 +1619,7 @@ describe('runCli codemod and what else it reads', () => {
 
     expect(code).toBe(1);
     expect(err.join('\n')).toContain('tina/post.ts changed during the run.');
+    expect(out.join('\n')).toContain('Next steps:');
   });
 
   it('does not take the name of a namespace for a plugin', async () => {

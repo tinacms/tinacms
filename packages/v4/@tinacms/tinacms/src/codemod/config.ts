@@ -97,7 +97,7 @@ const cannotRead = (
   pass: Pass,
   before: number,
   what: string,
-  instead = 'an object literal or a `const`'
+  instead = 'an object literal, or a `const` that holds one'
 ): Error => {
   const why = pass.items.slice(before).at(-1);
   const start = `tinacms codemod cannot read ${what}.`;
@@ -110,6 +110,14 @@ const cannotRead = (
   return new Error(
     `${start} ${action}\n  ${why.file}:${line}  ${why.kind}${name}`
   );
+};
+
+// For a value that the command reaches but cannot read.
+const unreadableAt = (pass: Pass, node: ts.Node, what: string): Error => {
+  const before = pass.items.length;
+  const kind = what.replaceAll('`', '');
+  report(pass, node, { kind, title: 'check by hand', action: REASONS.byHand });
+  return cannotRead(pass, before, what);
 };
 
 const need = (
@@ -138,7 +146,7 @@ export const walkConfig = (
   const argument = call.arguments[0];
   const { node: config } = need(pass, argument, 'config', what);
   if (!ts.isObjectLiteralExpression(config)) {
-    throw cannotRead(pass, pass.items.length, what);
+    throw unreadableAt(pass, config, what);
   }
   // An imported options object goes into the browser too.
   if (!scanned.has(config.getSourceFile())) {
@@ -193,7 +201,7 @@ const walkSchema = (pass: Pass, expression: ts.Expression | undefined) => {
   }
   const schema = found.node;
   if (!ts.isObjectLiteralExpression(schema)) {
-    throw cannotRead(pass, pass.items.length, '`schema`');
+    throw unreadableAt(pass, schema, '`schema`');
   }
   if (hasSpreadOrComputed(schema)) {
     report(pass, schema, {
@@ -207,7 +215,7 @@ const walkSchema = (pass: Pass, expression: ts.Expression | undefined) => {
   const collections = property && valueOf(property);
   const before = pass.items.length;
   if (!collections || !walkList(pass, collections, 'collections')) {
-    const array = 'an array or a `const` array';
+    const array = 'an array, or a `const` that holds one';
     throw cannotRead(pass, before, '`schema.collections`', array);
   }
   for (const other of schema.properties) {
