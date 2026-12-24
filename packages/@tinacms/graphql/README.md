@@ -10,6 +10,8 @@
 
 ## Loading a committed lock
 
+Use `needsSchemaBuild(input)` to check whether the reader will build a schema. The function returns `true` for an object with a `version` or `primitives` key. TinaCloud uses this check to apply a size limit before building GraphQL. Always call `loadTinaLock` to validate the lock, even when the check returns `false`.
+
 `await loadTinaLock(JSON.parse(contents))` returns the serializable `schema`, `graphql` and `lookup` used for indexing. The reader preserves a v3 lock's generated values. For v4 lock format 5, the reader checks the declared field contracts and builds GraphQL from the collections. Custom fields that store a number can declare `storageType: 'number'` alongside their plugin type. The lock must pin that plugin to contract version 1. For example, the barebones rating plugin keeps its own editor and validators while GraphQL reads and writes a number. The reader rejects unsupported types and versions without running plugin code.
 
 Local v4 applications with resolved collections can call `await buildV4GraphQL(collections)` to get the live schema instance and pass the result to `database.indexContent()`. Both paths index the first format in a multi-format collection. A required validator marks the GraphQL field as required. Other validators remain the application's responsibility.

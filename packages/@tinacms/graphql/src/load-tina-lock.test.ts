@@ -1064,3 +1064,114 @@ it('saves, reindexes and filters datetime arrays', async () => {
   expect((await save([first, 'not-a-date'])).errors).toBeDefined();
   expect(readFile()).toBe(previous);
 });
+
+it.each([false, true])(
+  'keeps a templated rich-text list on partial updates (required: %s)',
+  async (required) => {
+    const fields = [
+      { name: 'title', type: 'string' },
+      { ...notes, validators: required ? [{ name: 'required' }] : [] },
+    ];
+    const initial = {
+      _template: 'article',
+      title: 'Before',
+      notes: ['**Keep**'],
+    };
+    const { database, readFile } = await indexDocument(
+      {
+        version: 5,
+        primitives: { string: 1, array: 1, 'rich-text': 1 },
+        schema: {
+          collections: [
+            {
+              name: 'post',
+              path: 'posts',
+              format: 'json',
+              templates: [{ name: 'article', fields }],
+            },
+          ],
+        },
+      },
+      'posts/post.json',
+      JSON.stringify(initial)
+    );
+    for (const [title, query] of [
+      [
+        'First',
+        'mutation { updatePost(relativePath:"post.json",params:{article:{title:"First"}}){ __typename } }',
+      ],
+      [
+        'Second',
+        'mutation { updateDocument(collection:"post",relativePath:"post.json",params:{post:{article:{title:"Second"}}}){ __typename } }',
+      ],
+    ]) {
+      const result = await resolve({
+        database,
+        variables: {},
+        query,
+        silenceErrors: true,
+      });
+      expect(result.errors).toBeUndefined();
+      expect(JSON.parse(readFile())).toEqual({ ...initial, title });
+    }
+  }
+);
+
+const indexRequiredDates = () => {
+  const dates = {
+    name: 'dates',
+    type: 'array',
+    validators: [{ name: 'required' }],
+    of: { name: 'date', type: 'datetime' },
+  };
+  return indexDocument(
+    {
+      version: 5,
+      primitives: { array: 1, datetime: 1, string: 1 },
+      schema: {
+        collections: [
+          { ...post, fields: [{ name: 'title', type: 'string' }, dates] },
+        ],
+      },
+    },
+    'posts/dates.json',
+    JSON.stringify({ title: 'Dates', dates: [null, '2026-04-03'] })
+  );
+};
+
+it('skips null datetime entries with and without an explicit sort', async () => {
+  const { database } = await indexRequiredDates();
+  for (const sort of [undefined, 'dates']) {
+    for (const [date, totalCount] of [
+      ['1970-01-01', 0],
+      ['2026-04-03', 1],
+    ] as const) {
+      const result = await resolve({
+        database,
+        variables: { sort, date },
+        query:
+          'query($sort:String, $date:String!) { postConnection(sort:$sort, filter:{ dates:{eq:$date} }) { totalCount } }',
+      });
+      expect(result.errors).toBeUndefined();
+      expect(result.data?.postConnection).toEqual({ totalCount });
+    }
+  }
+});
+
+it('rejects clearing a required datetime list before writing', async () => {
+  const { database, readFile } = await indexRequiredDates();
+  const previous = readFile();
+  for (const query of [
+    'mutation { updatePost(relativePath:"dates.json",params:{dates:null}){title} }',
+    'mutation { updateDocument(collection:"post",relativePath:"dates.json",params:{post:{dates:null}}){ ... on Post { title } } }',
+  ]) {
+    const result = await resolve({
+      database,
+      variables: {},
+      query,
+      silenceErrors: true,
+    });
+    expect(result.errors?.[0].message).toContain('Required list: dates');
+    expect(readFile()).toBe(previous);
+  }
+});

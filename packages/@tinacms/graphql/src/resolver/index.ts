@@ -620,7 +620,11 @@ export class Resolver {
           // @ts-ignore FIXME Argument of type 'unknown' is not assignable to parameter of type '{ [fieldName: string]: string | { [key: string]: unknown; } | (string | { [key: string]: unknown; })[]; }'
           ...(await this.buildFieldMutations(
             fieldValue[template.name],
-            template
+            template,
+            !Array.isArray(existingData) &&
+              existingData?._template === templateName
+              ? existingData
+              : undefined
           )),
           //@ts-ignore
           _template: template.name,
@@ -1845,6 +1849,8 @@ export class Resolver {
         (field.type === 'datetime' || field.type === 'rich-text') &&
         field.list
       ) {
+        if (field.type === 'datetime' && field.required)
+          throw new Error(`Required list: ${fieldName}`);
         accum[fieldName] = null;
         continue;
       }
