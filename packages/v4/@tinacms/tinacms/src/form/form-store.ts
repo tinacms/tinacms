@@ -112,7 +112,7 @@ export const IDLE_SAVE_ALL: SaveAllState = {
 export type FieldErrors = Partial<Record<FieldAddress, string[]>>;
 
 // `version` belongs to the saved document that gave the form its values. A save
-// sends it. `received` is the last version a register was given. The two differ
+// sends it. `received` is the last version that a register gives. The two differ
 // after a save. A repeated register must not put the old one back.
 type OpenForm = {
   readonly version?: string;
@@ -713,7 +713,7 @@ export const useFormStore = create<FormStore>()(
               }),
               DEVTOOLS_ACTION.discardWaiting
             );
-          // What stays of that draft is stored before its slot is reused.
+          // Store what stays of that draft before another draft takes its slot.
           if (
             inSlot &&
             writeWaitingDrafts(formId, remaining, userId, branch) === 'failed'
@@ -974,7 +974,7 @@ export const useFormStore = create<FormStore>()(
             const newCopy = copies.some(
               (copy) => !before.some((seen) => sameDraft(seen, copy))
             );
-            // The open removes a set-aside copy that the saved version already
+            // The open removes a set-aside copy that the saved document already
             // holds, so the conflict has nothing left to answer (AC34).
             const answered =
               before.some((copy) => copy.cause === 'conflict') &&

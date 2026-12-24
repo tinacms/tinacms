@@ -347,7 +347,7 @@ function SaveResults({
   open: boolean;
   setOpen: (open: boolean) => void;
   trigger: RefObject<HTMLButtonElement | null>;
-  /** The last row went while the list, or its button, had the editor's attention. */
+  /** The last row goes while the list, or its button, has the editor's attention. */
   onGone: () => void;
 }) {
   const { results } = useSaveAllState();

@@ -303,8 +303,11 @@ const syncSeededForm = (
     return;
   }
   if (seededSignature.current !== signature) {
+    // A skipped reseed records nothing, so a later run cannot mistake the same
+    // document for a new one.
+    if (holdsEdits) return;
     seededSignature.current = signature;
-    if (holdsIncoming || holdsEdits) return;
+    if (holdsIncoming) return;
     if (savedHere) rememberSaved(toDocument(before.values));
     resetForm(seedValues, { keepErrors: seedValues === keptSeed });
     advanceSeedKey(formId);
@@ -367,7 +370,6 @@ const filledOnly = (value: unknown, baseline: unknown): unknown => {
   return kept.length > 0 ? Object.fromEntries(kept) : undefined;
 };
 
-// One object when every copy agrees, else one per copy, oldest first.
 const mergeCopied = (
   perCopy: Record<string, unknown>[]
 ): UnfitEdits['values'] => {
@@ -463,7 +465,7 @@ const buildStaleDraftActions = (
     leftoverFields.length > 5
       ? [...leftoverFields.slice(0, 5), `${leftoverFields.length - 5} more`]
       : leftoverFields;
-  // While Resume is offered, its Discard leaves the edits Resume cannot take.
+  // While the prompt offers Resume, its Discard leaves the edits Resume cannot take.
   const remainderOf = newest
     ? (copy: StoredDraft) => {
         const kept = unfitPartOf(toWaitingCopy(copy), equal, fits);
@@ -589,7 +591,8 @@ function useSeededFormSync(
   dropUploadTargets: () => void,
   collectionName: string,
   rememberSaved: (values: TinaDocument) => void,
-  version: string | undefined
+  version: string | undefined,
+  resample: () => void
 ) {
   const reseeds = useRef(0);
   const [seedKey, setSeedKey] = useState(() => `${formId}#${reseeds.current}`);
@@ -654,7 +657,9 @@ function useSeededFormSync(
       equal,
       version
     );
+    resample();
   }, [
+    resample,
     formId,
     resetForm,
     advanceSeedKey,
@@ -760,17 +765,21 @@ export function FormProvider({
       ),
     [schema, collection]
   );
-  // The edits the store holds for this document. A new document samples them
-  // again, so a save never puts older values back in the form.
+  // The edits the store holds for this document. A new `document` value samples
+  // them again, so a save never puts older values back in the form.
+  // A Discard samples them again too, because the old sample holds the edits
+  // that it drops.
+  const [discards, setDiscards] = useState(0);
+  const resample = useCallback(() => setDiscards((count) => count + 1), []);
   const opening = useMemo(
     () => readOpeningScope(formId, toFormValues(ingested)),
-    [formId, userId, ingested]
+    [formId, userId, ingested, discards]
   );
   const keptSeed = useMemo(
     () => (opening ? toDocument(opening.values) : null),
     [opening]
   );
-  // Sampled one time. RHF replaces its full error state when the `errors` option
+  // This samples one time. RHF replaces its full error state when the `errors` option
   // changes identity, so a new sample would overwrite the live errors.
   const keptErrors = useMemo(
     () => nestFieldErrors(opening?.errors ?? {}),
@@ -811,7 +820,8 @@ export function FormProvider({
       dropUploadTargets,
       collection.name,
       rememberSaved,
-      version
+      version,
+      resample
     );
 
   const waiting = useFormStore((state) => offeredCopies(state, formId));

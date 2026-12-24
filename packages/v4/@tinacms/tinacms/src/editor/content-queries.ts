@@ -183,7 +183,7 @@ export interface SaveDocumentInput {
   value: TinaDocument;
   /** The document has no file yet, so Save creates it. */
   isNew?: boolean;
-  /** The version the value started from. The save is refused when the document has another. */
+  /** The version the value started from. The provider refuses the save when the document has another. */
   baseRef?: string;
 }
 

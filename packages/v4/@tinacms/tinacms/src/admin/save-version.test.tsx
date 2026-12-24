@@ -602,6 +602,40 @@ describe('a custom FormProvider', () => {
     await user.click(screen.getByRole('button', { name: 'Custom save' }));
     await waitFor(() => expect(saved.at(-1)?.title).toBe('About!?'));
   });
+  it('keeps the saved text when the host passes a new, unchanged document on each render', async () => {
+    const saved: TinaDocument[] = [];
+    const Host = ({ renders }: { renders: number }) => {
+      // The React Compiler would memoise the document.
+      'use no memo';
+      return (
+        <TinaProvider config={config} queryClient={client}>
+          <FormProvider
+            collection={config.schema.collections[0] as never}
+            path={PAGE}
+            document={{ title: 'About' }}
+            onSave={(document) => {
+              saved.push(document);
+            }}
+          >
+            <span>{renders}</span>
+            <Field address='title' />
+            <SaveControl />
+          </FormProvider>
+        </TinaProvider>
+      );
+    };
+    const client = newQueryClient();
+    const user = userEvent.setup();
+    const view = render(<Host renders={0} />);
+    await type(user, 'Title', ' one');
+    view.rerender(<Host renders={1} />);
+    await user.click(screen.getByRole('button', { name: 'Custom save' }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    view.rerender(<Host renders={2} />);
+    await type(user, 'Title', '!');
+    await user.click(screen.getByRole('button', { name: 'Custom save' }));
+    await waitFor(() => expect(saved.at(-1)?.title).toBe('About one!'));
+  });
 });
 
 const waitingCopies = () =>
@@ -844,7 +878,7 @@ describe('the copied edits and Discard of waiting copies', () => {
     await resume();
     await discardPrompt(user);
 
-    // Nothing could be stored, so the draft stays whole.
+    // The browser stores nothing, so the draft stays whole.
     expect(readDraft(toFormId(GUIDE))).toEqual(draft);
     expect(await resume()).toBeVisible();
 
@@ -1182,6 +1216,27 @@ describe('a form left and opened again', () => {
       title: 'About mine more',
       tag: 'a',
     });
+  });
+
+  it('takes a later save that equals the discarded text', async () => {
+    const { user, refetch } = await open();
+    await type(user, 'Title', ' mine');
+    await leaveAndReturn('About mine');
+    await discardUnsaved(user);
+    await waitFor(async () =>
+      expect(await input('Title')).toHaveValue('About')
+    );
+    write(PAGE, { title: 'About mine', tag: 'a' });
+    await refetch();
+    await waitFor(() =>
+      expect(useFormStore.getState().forms[toFormId(PAGE)]).toHaveProperty(
+        'received',
+        entryOf(PAGE)?.version
+      )
+    );
+    await type(user, 'Tag', '!');
+    await save(user);
+    expect(files[PAGE]?.document).toEqual({ title: 'About mine', tag: 'a!' });
   });
 });
 

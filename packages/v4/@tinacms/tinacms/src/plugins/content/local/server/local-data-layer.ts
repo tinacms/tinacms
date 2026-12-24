@@ -84,7 +84,7 @@ export interface RenameOptions {
 }
 
 export interface LocalDataLayer extends ContentProvider {
-  // Options may still be passed fourth, as before there was a `baseRef`.
+  // A caller can still pass options fourth, as before `baseRef`.
   update(
     collection: string,
     path: string,

@@ -1030,8 +1030,8 @@ const documentTitle = (values: TinaDocument | undefined, path: string) => {
   return path.split('/').at(-1) ?? path;
 };
 
-// After Resume of edits set aside by a conflict: they sit on top of the saved version,
-// unsaved. It closes when the form's next save starts, however that save was asked for.
+// After Resume of edits from a conflict: they sit on top of the saved document,
+// unsaved. The toast closes when the form's next save starts, from any control.
 const showResumed = (formId: FormId, narrow: boolean) => {
   // Sonner drops a toast that reuses the id of one it is still removing.
   const id = `resumed:${formId}:${readFormStore().refusals[formId] ?? 0}`;

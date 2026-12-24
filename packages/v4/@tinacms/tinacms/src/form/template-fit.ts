@@ -22,7 +22,7 @@ const storedShapes = (fields: FieldSchema[] | undefined) =>
     ?.map((field) => [field.name, storedShape(field)] as const)
     .sort(([a], [b]) => a.localeCompare(b));
 
-/** The template a waiting copy was typed on. A new document's copy has an empty baseline. */
+/** The template on which the editor typed a waiting copy. A new document's copy has an empty baseline. */
 export const originTemplateOf = (copy: {
   values: object;
   baseline: object;

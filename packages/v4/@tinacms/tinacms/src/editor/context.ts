@@ -63,9 +63,12 @@ export interface FormScope extends FormHookScope {
 }
 
 /**
- * Why a draft waits: kept since the last visit, the file changed since, a
- * leftover of an earlier Resume, someone else saved the document first, or the
- * document's template can hold none of the waiting edits.
+ * Why a draft waits:
+ * - `kept`: it stays from the last visit.
+ * - `changed`: the file changes after the edits.
+ * - `leftover`: an earlier Resume leaves it.
+ * - `conflict`: someone else saves the document first.
+ * - `template`: the document's template can hold none of the waiting edits.
  */
 export type WaitingCause =
   | 'kept'
@@ -78,7 +81,7 @@ export type WaitingCause =
 export interface UnfitEdits {
   /** The label of the template the document uses now. */
   template: string;
-  /** Labels of the fields, from the template each edit was typed on. */
+  /** Labels of the fields, from the template on which the editor typed each edit. */
   fields: string[];
   /**
    * Field name to waiting value. One object per copy, oldest first, when two
@@ -94,12 +97,12 @@ export interface StaleDraftActions {
   unfit: UnfitEdits | null;
   /** A copy still waits because the server refused a save. */
   refused: boolean;
-  /** The copies the prompt acts on. Discard takes the ones it was shown. */
+  /** The copies the prompt acts on. Discard takes the ones that the prompt shows. */
   copies: readonly StoredDraft[];
   resume: () => void;
   /**
-   * Removes the given copies. Edits the template cannot hold stay waiting while
-   * Resume is offered. The caller confirms first.
+   * Removes the given copies. While the prompt offers Resume, edits that the
+   * template cannot hold stay waiting. The caller confirms first.
    */
   discard: (copies: readonly StoredDraft[]) => void;
 }
