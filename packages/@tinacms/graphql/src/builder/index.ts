@@ -1334,25 +1334,15 @@ export class Builder {
       case 'displayOnly':
         return undefined;
       case 'boolean':
-        return astBuilder.InputValueDefinition({
-          name: field.name,
-          list: field.list,
-          type: astBuilder.TYPES.Boolean,
-        });
       case 'number':
-        return astBuilder.InputValueDefinition({
-          name: field.name,
-          list: field.list,
-          type: astBuilder.TYPES.Number,
-        });
       case 'datetime':
       case 'image':
       case 'string':
         return astBuilder.InputValueDefinition({
           name: field.name,
           list: field.list,
-          required: field.list && 'itemRequired' in field && field.itemRequired,
-          type: astBuilder.TYPES.String,
+          required: field.list && field.itemRequired,
+          type: astBuilder.TYPES.Scalar(field.type),
         });
       case 'password':
         return this._buildPasswordMutation(field);
@@ -1623,8 +1613,7 @@ Visit https://tina.io/docs/r/content-fields/#list-fields/ for more information
           name: field.name,
           list: field.list,
           required: field.required,
-          itemRequired:
-            'itemRequired' in field ? field.itemRequired : undefined,
+          itemRequired: field.itemRequired,
           type: astBuilder.TYPES.Scalar(field.type),
         });
       case 'password':

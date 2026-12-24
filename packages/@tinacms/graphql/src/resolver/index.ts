@@ -1828,9 +1828,7 @@ export class Resolver {
         continue;
       }
       if (
-        (field.type !== 'rich-text' &&
-          field.type !== 'datetime' &&
-          field.type !== 'string') ||
+        !('itemRequired' in field) ||
         !field.list ||
         field.itemRequired === undefined
       )
@@ -1851,7 +1849,8 @@ export class Resolver {
         Array.isArray(value) &&
         value.some(
           (item: unknown) =>
-            item == null || (field.type === 'string' && item === '')
+            item == null ||
+            ((field.type === 'string' || field.type === 'image') && item === '')
         )
       ) {
         throw new Error(`Expected a value for each item in ${field.name}`);

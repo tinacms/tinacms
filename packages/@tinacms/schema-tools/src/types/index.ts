@@ -245,6 +245,7 @@ export type NumberField = (
 ) &
   BaseField & {
     type: 'number';
+    itemRequired?: boolean;
   };
 
 export type BooleanField = (
@@ -254,6 +255,7 @@ export type BooleanField = (
 ) &
   BaseField & {
     type: 'boolean';
+    itemRequired?: boolean;
   };
 
 type DateFormatProps = {
@@ -415,6 +417,7 @@ export type ImageField = (
 ) &
   BaseField & {
     type: 'image';
+    itemRequired?: boolean;
     /**
      * A function that returns the upload directory path based on the form values.
      * This is used to organize uploaded images into specific folders.

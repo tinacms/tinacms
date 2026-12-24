@@ -164,42 +164,15 @@ export async function buildV4GraphQL(
           if (item.type === 'object' || item.list) {
             throw new Error(`Unsupported array item at ${location}`);
           }
-          if (item.type === 'datetime') {
-            return {
-              ...base,
-              type: 'datetime',
-              list: true,
-              itemRequired: item.required,
-            };
-          }
-          if (item.type === 'string') {
-            return {
-              ...base,
-              type: 'string',
-              isSelect: item.isSelect,
-              isBody: item.isBody,
-              options: item.options,
-              list: true,
-              itemRequired: item.required,
-            };
-          }
-          if (item.type === 'rich-text') {
-            return {
-              ...base,
-              type: 'rich-text',
-              list: true,
-              itemRequired: item.required,
-              parser: item.parser,
-              templates: item.templates,
-              isBody: item.isBody,
-            };
-          }
           // The engine accepts list fields even where the legacy UI's
           // discriminated union only describes the scalar input control.
           return {
             ...item,
             ...base,
             list: true,
+            ...(item.type !== 'reference'
+              ? { itemRequired: item.required }
+              : {}),
           } as TinaField;
         }
         const list = f.type === 'array';

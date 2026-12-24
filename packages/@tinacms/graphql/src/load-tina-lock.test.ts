@@ -615,6 +615,16 @@ it('resolves ordered reference lists and nested targets before and after mutatio
     });
   const ada = { node: { __typename: 'Author', title: 'Ada' } },
     postEdge = { node: { __typename: 'Post', title: 'Other' } };
+  const nested = await resolve({
+    database,
+    variables: {},
+    query: `{post(relativePath:"other.json"){_sys{collection{documents{totalCount}}} related{totalCount}}}`,
+  });
+  expect(nested.errors).toBeUndefined();
+  expect(nested.data?.post).toEqual({
+    _sys: { collection: { documents: { totalCount: 2 } } },
+    related: { totalCount: 0 },
+  });
   const initial = await read();
   expect(initial.errors).toBeUndefined();
   expect(initial.data?.post).toEqual({
@@ -1276,6 +1286,13 @@ it.each([
     const date = { name: 'date', type: 'datetime' };
     const tag = { name: 'tag', type: 'string' };
     const fields = [
+      ...['number', 'boolean', 'image'].flatMap((type) => {
+        const item = { name: 'value', type };
+        return [
+          { name: type + 'Items', type: 'array', of: { ...item, validators } },
+          { name: type + 'List', type: 'array', of: item, validators },
+        ];
+      }),
       { name: 'tags', type: 'array', of: { ...tag, validators } },
       { name: 'requiredTags', type: 'array', of: tag, validators },
       { name: 'title', type: 'string' },
@@ -1285,6 +1302,9 @@ it.each([
     ];
     const original = JSON.stringify({
       title: 'Old',
+      numberList: [0, null],
+      booleanList: [false, null],
+      imageList: ['a.png', null],
       tags: ['news'],
       requiredTags: [null, 'news'],
       notes: ['Hello'],
@@ -1293,7 +1313,15 @@ it.each([
     const { database, readFile } = await indexDocument(
       {
         version: 5,
-        primitives: { array: 1, datetime: 1, string: 1, 'rich-text': 1 },
+        primitives: {
+          array: 1,
+          number: 1,
+          boolean: 1,
+          image: 1,
+          datetime: 1,
+          string: 1,
+          'rich-text': 1,
+        },
         schema: { collections: [{ ...post, fields }] },
       },
       'posts/dates.json',
@@ -1303,7 +1331,7 @@ it.each([
       resolve({
         database,
         variables: { params },
-        query: `mutation($params: PostMutation!) { saved: ${mutation} { ... on Post { title dates tags requiredTags } } }`,
+        query: `mutation($params: PostMutation!) { saved: ${mutation} { ... on Post { title dates tags requiredTags numberList booleanList imageList numberItems booleanItems imageItems } } }`,
         silenceErrors: true,
       });
     for (const [params, reason] of [
@@ -1311,6 +1339,12 @@ it.each([
         { optionalDates: [null, '2026-04-03'] },
         /optionalDates.*not to be null/,
       ],
+      [{ numberItems: [1, null] }, /numberItems.*not to be null/],
+      [{ booleanItems: [true, null] }, /booleanItems.*not to be null/],
+      [{ imageItems: ['a.png', null] }, /imageItems.*not to be null/],
+      [{ numberList: [] }, /Required list: numberList/],
+      [{ booleanList: [] }, /Required list: booleanList/],
+      [{ imageList: [] }, /Required list: imageList/],
       [{ tags: ['news', null] }, /tags.*not to be null/],
       [{ tags: [''] }, /each item in tags/],
       [{ requiredTags: [] }, /Required list: requiredTags/],
@@ -1329,11 +1363,23 @@ it.each([
     const saved = await save({
       dates: [null, '2026-04-03'],
       optionalDates: [],
+      numberItems: [0],
+      booleanItems: [false],
+      imageItems: [],
+      numberList: [null, 1],
+      booleanList: [null, true],
+      imageList: [null, 'b.png'],
       tags: [],
       requiredTags: ['edited', null],
     });
     expect(saved.errors).toBeUndefined();
     expect(saved.data?.saved).toMatchObject({
+      numberItems: [0],
+      booleanItems: [false],
+      imageItems: [],
+      numberList: [null, 1],
+      booleanList: [null, true],
+      imageList: [null, 'b.png'],
       tags: [],
       requiredTags: ['edited', null],
       dates: [null, '2026-04-03T00:00:00.000Z'],

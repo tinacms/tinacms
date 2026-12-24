@@ -5,7 +5,7 @@ import {
   GraphQLError,
   type GraphQLResolveInfo,
 } from 'graphql';
-import type { Collection, TinaSchema } from '@tinacms/schema-tools';
+import type { TinaSchema } from '@tinacms/schema-tools';
 
 import type { GraphQLConfig } from './types';
 import type { Database } from './database';
@@ -281,7 +281,10 @@ export const resolve = async ({
                */
               case 'multiCollectionDocumentList':
                 const listValue = source[info.fieldName];
-                if (Array.isArray(listValue) || listValue == null) {
+                if (
+                  info.parentType.name !== 'Collection' &&
+                  (Array.isArray(listValue) || listValue == null)
+                ) {
                   const items = Array.isArray(listValue) ? listValue : [];
                   return {
                     totalCount: items.length,
@@ -296,10 +299,12 @@ export const resolve = async ({
                   };
                 }
                 if (
-                  info.fieldName === 'documents' &&
-                  listValue?.collection &&
-                  listValue?.hasDocuments
+                  info.parentType.name === 'Collection' &&
+                  info.fieldName === 'documents'
                 ) {
+                  if (typeof source.name !== 'string')
+                    throw new Error('Expected a collection name for documents');
+                  const collection = tinaSchema.getCollection(source.name);
                   const documentsArgs = args as {
                     filter?: Record<string, any>;
                     first?: number;
@@ -307,20 +312,17 @@ export const resolve = async ({
                   };
 
                   // When querying for documents, filter has shape filter { [collectionName]: { ... }} but we need to pass the filter directly to the resolver
-                  const collectionName = (
-                    listValue.collection as { name?: string }
-                  )?.name;
+                  const collectionName = collection.name;
                   const filter =
                     (collectionName &&
                       documentsArgs.filter?.[collectionName]) ??
                     documentsArgs.filter;
-                  // use the collection and hasDocuments to resolve the documents
                   return resolver.resolveCollectionConnection({
                     args: {
                       ...documentsArgs,
                       filter,
                     },
-                    collection: listValue.collection as Collection<true>,
+                    collection,
                   });
                 }
                 throw new Error(
