@@ -1294,6 +1294,14 @@ describe('a body that starts with --- through the v3 pipeline', () => {
     );
   });
 
+  it('names the missing _template for text that only ends like a code opener', async () => {
+    await write('a.md', '## JavaScript\n');
+    expect(await templatedPages(templated('md'))).toEqual({});
+    expect(warn.mock.calls).toEqual([
+      [expect.stringMatching(/a\.md.*requires `_template`/)],
+    ]);
+  });
+
   it('serves field, empty-block, plain and json files as before', async () => {
     await write('fields.md', '---\ntitle: T\n---\n\nRest\n');
     await write('empty.md', '---\n---\n## H\n');

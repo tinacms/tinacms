@@ -112,6 +112,7 @@ const openerName = (text: string): string =>
   text.split('\n', 1)[0].slice(3).trim().toLowerCase();
 
 const refuseCodeOpener = (text: string): void => {
+  if (!OPENS_BLOCK.test(text)) return;
   const name = openerName(text);
   if (Object.hasOwn(CODE_LANGUAGES, name)) rejectCode(CODE_LANGUAGES[name]);
 };
