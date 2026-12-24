@@ -330,10 +330,7 @@ export class MediaManager implements MediaStore {
     }
   }
 
-  /**
-   * The names in a folder, every page of it. Asks the store directly, so that
-   * no `media:list:*` event is sent.
-   */
+  /** Asks the store directly, so that no `media:list:*` event is sent. */
   private async takenNames(directory: string): Promise<Set<string>> {
     const taken = new Set<string>();
     const seen = new Set<MediaListOffset>();

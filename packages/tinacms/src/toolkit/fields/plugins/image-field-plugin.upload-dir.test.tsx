@@ -5,7 +5,6 @@ import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { ImageField } from './image-field-plugin';
 
-/** Renders an image field and drops `a.png` on it. */
 const dropOnField = (
   cms: unknown,
   field: Record<string, unknown>,

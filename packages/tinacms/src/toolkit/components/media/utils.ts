@@ -212,16 +212,16 @@ export const announceNewNames = (
   files: readonly File[],
   saved: readonly { filename: string }[]
 ): void => {
-  const dropped = new Set(
-    files.flatMap((file) => {
-      const sent = cleanFilename(file.name);
-      // Cloudinary reports a name without its extension.
-      return [sent, splitFilename(sent).base];
-    })
+  const sent = files.map((file) => cleanFilename(file.name));
+  const returned = saved.map(({ filename }) =>
+    lastSegment(filename).normalize('NFC')
   );
-  const names = saved
-    .map(({ filename }) => lastSegment(filename).normalize('NFC'))
-    .filter((name) => !dropped.has(name));
+  // Cloudinary reports a name without its extension.
+  const bases = sent
+    .filter((name) => !returned.includes(name))
+    .map((name) => splitFilename(name).base);
+  const dropped = new Set([...sent, ...bases]);
+  const names = returned.filter((name) => !dropped.has(name));
   if (!names.length) return;
 
   const quoted = names.map((name) => `"${name}"`).join(', ');
