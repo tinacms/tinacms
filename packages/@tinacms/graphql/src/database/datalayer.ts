@@ -792,7 +792,8 @@ const isEligibleFolderDate = (value: string) => {
 const firstValue = (key: string) =>
   key.slice(0, key.indexOf(INDEX_KEY_FIELD_SEPARATOR));
 
-type FolderRow = [key: string, value: undefined, subfolderPath?: string];
+// A dated subfolder's cursor key is generated, so its row also carries its own key.
+type FolderRow = [key: string, value: undefined, subfolderKey?: string];
 
 // The folder's own index, in the store's order. Once the store reaches the
 // subfolder keys they come from memory, as a folder can hold thousands.
@@ -942,7 +943,7 @@ export const makeDateSortedFolderRows = async ({
         ownKeys.has(path) && row.side === wanted && !isCursorRow(row)
     )
     .map(([path, { key, date }]) => ({
-      path,
+      ownKey: ownKeys.get(path),
       date,
       key: key.replace(INDEX_KEY_FIELD_SEPARATOR, FOLDER_KEY_PREFIX),
     }));
@@ -967,13 +968,13 @@ export const makeDateSortedFolderRows = async ({
       const value = firstValue(key);
       const rowDate = isSubfolder ? '' : (dateBeforeText.get(value) ?? value);
       while (queue.length && queue[0].date <= rowDate !== range.reverse) {
-        const { path, key } = queue.shift();
-        yield [key, undefined, path];
+        const { ownKey, key } = queue.shift();
+        yield [key, undefined, ownKey];
       }
-      yield [key, undefined, isSubfolder ? recordPath : undefined];
+      yield [key, undefined, isSubfolder ? key : undefined];
     }
-    for (const { path, key } of queue) {
-      yield [key, undefined, path];
+    for (const { ownKey, key } of queue) {
+      yield [key, undefined, ownKey];
     }
   })();
 };

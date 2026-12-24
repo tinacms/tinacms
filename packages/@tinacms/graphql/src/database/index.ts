@@ -1158,6 +1158,8 @@ export class Database {
     const valuesRegex = indexDefinition
       ? new RegExp(`^${fieldsPattern}(?<_filepath_>.+)`)
       : new RegExp(`^(?<_filepath_>.+)`);
+    // A subfolder's placeholder can be a line separator, from its 8,136th sibling on.
+    const subfolderRegex = new RegExp(valuesRegex, 's');
     const itemFilter = makeFilter({ filterChain });
 
     const isDateSortedFolder =
@@ -1188,23 +1190,22 @@ export class Database {
       // @ts-ignore
       // It looks like tslint is confused by the multiple iterator() overloads
       sublevel.iterator<string, Record<string, any>>(query);
-    for await (const [key, value, subfolderPath] of entries) {
-      // A subfolder's key may be one the pattern can't read, such as one with an
-      // empty second value.
-      const matcher = subfolderPath ? null : valuesRegex.exec(key);
+    for await (const [key, value, subfolderKey] of entries) {
+      const matcher = subfolderKey
+        ? subfolderRegex.exec(subfolderKey)
+        : valuesRegex.exec(key);
       if (
-        !subfolderPath &&
-        (!matcher ||
-          (indexDefinition &&
-            matcher.length !== indexDefinition.fields.length + 2))
+        !matcher ||
+        (indexDefinition &&
+          matcher.length !== indexDefinition.fields.length + 2)
       ) {
         continue;
       }
 
-      const filepath = subfolderPath ?? matcher.groups['_filepath_'];
+      const filepath = matcher.groups['_filepath_'];
       let itemRecord: Record<string, any>;
       if (filterSuffixes) {
-        itemRecord = matcher?.groups ?? {};
+        itemRecord = matcher.groups;
         // for index match fields, convert the array value from comma-separated string to array
         for (const field of indexDefinition.fields) {
           if (itemRecord[field.name]) {

@@ -165,7 +165,7 @@ For the other indices:
 - Key {{ collectionName }}_{{ shaKeyOfFolderPath }}[\\GS]{{ indexName }}[\\GS]{{ field1Value }}[\\GS]{{ field2Value }}[\\GS]...{{ fieldNValue }}[\\GS]{{ filename }}
 - Value: { }
 
-Folder entries in these indices hold placeholders rather than values, so a folder query sorted by a date (an index whose first field is a single datetime, with no filter) places subfolders using the collection-wide index, under one rule: a subfolder uses the newest date that counts in the collection-wide index for that sort. Nested documents count. Blank values, text that isn't a date and exactly 1970-01-01T00:00:00Z don't. A date counts only with a four-digit year. Undated folders, those with no document that counts, come before dated rows oldest first and after them newest first. On a shared date, subfolders come before documents oldest first and after them newest first, so oldest first is the reverse of newest first.
+Folder entries in these indices hold placeholders rather than values, so a folder query sorted by a date (an index whose first field is a single datetime, with no filter) places subfolders using the collection-wide index, under one rule: a subfolder uses the newest date that counts in the collection-wide index for that sort. Nested documents count. Blank values, text that isn't a date and exactly 1970-01-01T00:00:00Z don't. Only indexed timestamps with a four-digit year count. Undated folders, those with no document that counts, come before dated rows oldest first and after them newest first. On a shared date, subfolders come before documents oldest first and after them newest first, so oldest first is the reverse of newest first.
 
 The date used can differ from the one in the file:
 

@@ -605,6 +605,56 @@ describe('date sort in the folder view', () => {
     expect((await query({ sort: '', first: 2 })).rows).toHaveLength(2);
   });
 
+  it.each([
+    ['when', 'first', {}],
+    ['when', 'last', {}],
+    ['whenTitle', 'first', { title: '\x1C' }],
+    ['whenTitle', 'last', { title: '\x1C' }],
+  ] as const)(
+    'gives the callback the index entry of each folder, sorting by %s with %s',
+    async (sort, direction, otherFields) => {
+      const { database } = await setup({
+        'a/1': doc(year(2030)),
+        'b/1': doc(),
+        loose: doc(year(2010)),
+      });
+
+      const { edges } = await database.query(
+        {
+          collection: 'post',
+          folder: '~',
+          sort,
+          filterChain: [],
+          [direction]: -1,
+        },
+        async (path: string, value: Record<string, unknown>) => ({
+          path,
+          value: { ...value },
+        })
+      );
+
+      const folderRecord = (placeholder: string) => ({
+        when: placeholder,
+        ...otherFields,
+        _filepath_: expect.stringMatching(/^content\/posts\/[0-9a-f]+\.json$/),
+      });
+      const oldestFirst = [
+        folderRecord('\x1Cb'),
+        expect.objectContaining({ _filepath_: at('loose') }),
+        folderRecord('\x1Ca'),
+      ];
+      expect(edges.map(({ node }) => node.value)).toEqual(
+        direction === 'first' ? oldestFirst : oldestFirst.reverse()
+      );
+      for (const { node } of edges) {
+        expect(node.value._filepath_).toBe(node.path);
+      }
+      const datedFolder = edges[direction === 'first' ? 2 : 0];
+      const cursor = Buffer.from(datedFolder.cursor, 'base64').toString();
+      expect(cursor.startsWith(year(2030))).toBe(true);
+    }
+  );
+
   it('keeps other sorts and queries without a folder as they were', async () => {
     const { query } = await setup();
     const foldersByName = ['a', 'ab', 'b', 'c', 'e', 'z', '日本'];
