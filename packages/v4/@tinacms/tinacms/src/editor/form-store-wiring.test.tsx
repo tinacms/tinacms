@@ -69,11 +69,14 @@ describe('FormProvider form-store wiring', () => {
         </FormProvider>
       </TinaProvider>
     );
-    await userEvent.type(await screen.findByLabelText(/^Title\b/), '!');
+    await userEvent.type(
+      await screen.findByRole('textbox', { name: /^Title\b/ }),
+      '!'
+    );
 
     act(() => useFormStore.getState().setBranch('other'));
 
-    expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Hi');
+    expect(screen.getByRole('textbox', { name: /^Title\b/ })).toHaveValue('Hi');
     expect(screen.getByTestId('status')).toHaveTextContent('pristine');
   });
 });

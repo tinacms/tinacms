@@ -617,7 +617,10 @@ describe('Kept edits notice', () => {
     window.location.hash = '#/collections/post/content%2Fposts%2Fhello.mdx';
     const user = userEvent.setup();
     renderAdmin();
-    await user.type(await screen.findByLabelText(/^Title\b/), '!');
+    await user.type(
+      await screen.findByRole('textbox', { name: /^Title\b/ }),
+      '!'
+    );
     await user.click(screen.getByRole('button', { name: 'Home' }));
     const notice = /are kept in this browser/;
     expect(await screen.findByText(notice)).toBeVisible();
@@ -6745,7 +6748,7 @@ describe('edits typed while the branch changes', () => {
     const collection = path === BLOCK ? 'block' : 'post';
     return `#/collections/${collection}/${encodeURIComponent(path)}`;
   };
-  const title = () => screen.getByLabelText(/^Title\b/);
+  const title = () => screen.getByRole('textbox', { name: /^Title\b/ });
   const open = (path: string) =>
     act(() => {
       window.location.hash = hashOf(path);
@@ -6789,7 +6792,10 @@ describe('edits typed while the branch changes', () => {
     await screen.findByText('branch action screen');
     await before?.(user);
     open(saved);
-    await user.type(await screen.findByLabelText(/^Title\b/), '!');
+    await user.type(
+      await screen.findByRole('textbox', { name: /^Title\b/ }),
+      '!'
+    );
     await user.keyboard('{Meta>}s{/Meta}');
     const dialog = await screen.findByRole('dialog', {
       name: 'Save to a new branch',
@@ -6876,7 +6882,10 @@ describe('edits typed while the branch changes', () => {
     const user = userEvent.setup();
     window.location.hash = hashOf(path);
     const view = renderAdmin();
-    await user.type(await screen.findByLabelText(/^Title\b/), ' typed');
+    await user.type(
+      await screen.findByRole('textbox', { name: /^Title\b/ }),
+      ' typed'
+    );
     const switchAway = async () => {
       if (at !== hashOf(HELLO)) {
         act(() => {
@@ -7369,9 +7378,9 @@ describe('edits typed while the branch changes', () => {
     });
   });
 
-  const label = () => screen.getByLabelText(/^Label\b/);
+  const label = () => screen.getByRole('textbox', { name: /^Label\b/ });
   const body = () => screen.getByRole('textbox', { name: /^Body/ });
-  const summary = () => screen.getByLabelText(/^Summary\b/);
+  const summary = () => screen.getByRole('textbox', { name: /^Summary\b/ });
   const FIELDS = {
     Title: title,
     'multi-line text': summary,
@@ -7384,7 +7393,10 @@ describe('edits typed while the branch changes', () => {
     user: ReturnType<typeof userEvent.setup>,
     field: FieldName
   ) => {
-    if (field === 'a card' && !screen.queryByLabelText(/^Label\b/)) {
+    if (
+      field === 'a card' &&
+      !screen.queryByRole('textbox', { name: /^Label\b/ })
+    ) {
       await user.click(await screen.findByText('First'));
     }
     await user.click(FIELDS[field]());
@@ -7505,7 +7517,7 @@ describe('edits typed while the branch changes', () => {
       await onNewBranch();
       await revert(user);
       await waitFor(() =>
-        expect(screen.queryByLabelText(/^Title\b/)).toBeNull()
+        expect(screen.queryByRole('textbox', { name: /^Title\b/ })).toBeNull()
       );
       await read();
       await screen.findByDisplayValue('Newer');
@@ -7534,7 +7546,7 @@ describe('edits typed while the branch changes', () => {
     const read = holdRead();
     await finish();
     await onNewBranch();
-    expect(screen.queryByLabelText(/^Title\b/)).toBeNull();
+    expect(screen.queryByRole('textbox', { name: /^Title\b/ })).toBeNull();
     await user.click(outside);
     await read();
     await screen.findByDisplayValue('Hello!');
@@ -7599,7 +7611,10 @@ describe('edits typed while the branch changes', () => {
     const user = userEvent.setup();
     window.location.hash = hashOf(HELLO);
     renderAdmin();
-    await user.type(await screen.findByLabelText(/^Title\b/), '!');
+    await user.type(
+      await screen.findByRole('textbox', { name: /^Title\b/ }),
+      '!'
+    );
     await user.click(body());
     await user.keyboard('{Meta>}s{/Meta}');
     await waitFor(() => expect(updates).toHaveLength(1));
@@ -7627,7 +7642,10 @@ describe('edits typed while the branch changes', () => {
       const user = userEvent.setup();
       window.location.hash = hashOf(HELLO);
       renderAdmin();
-      await user.type(await screen.findByLabelText(/^Title\b/), '!');
+      await user.type(
+        await screen.findByRole('textbox', { name: /^Title\b/ }),
+        '!'
+      );
       const before = title();
       await run(user);
       await waitFor(() => expect(updates).toHaveLength(1));
@@ -7655,7 +7673,7 @@ describe('edits typed while the branch changes', () => {
       await onNewBranch();
       await revert(user);
       await waitFor(() =>
-        expect(screen.queryByLabelText(/^Title\b/)).toBeNull()
+        expect(screen.queryByRole('textbox', { name: /^Title\b/ })).toBeNull()
       );
       await read();
       await waitFor(() => expect(title()).toHaveValue('Newer'));
@@ -7683,7 +7701,10 @@ describe('edits typed while the branch changes', () => {
     const user = userEvent.setup();
     window.location.hash = hashOf(HELLO);
     renderAdmin();
-    await user.type(await screen.findByLabelText(/^Title\b/), '!');
+    await user.type(
+      await screen.findByRole('textbox', { name: /^Title\b/ }),
+      '!'
+    );
     await save(user);
     const dialog = await screen.findByRole('dialog', {
       name: 'feature/news was deleted',
@@ -7907,7 +7928,7 @@ describe('edits typed while the branch changes', () => {
     const read = holdRead();
     await finish();
     await onNewBranch();
-    expect(screen.queryByLabelText(/^Title\b/)).toBeNull();
+    expect(screen.queryByRole('textbox', { name: /^Title\b/ })).toBeNull();
     await read();
     await waitFor(() => expect(title()).toHaveValue('Second there'));
     expect(within(statusBar()).queryByText('Unsaved')).toBeNull();
@@ -7931,7 +7952,7 @@ describe('edits typed while the branch changes', () => {
     const user = userEvent.setup();
     window.location.hash = hashOf(HELLO);
     renderAdmin();
-    await screen.findByLabelText(/^Title\b/);
+    await screen.findByRole('textbox', { name: /^Title\b/ });
     let read = () => {};
     holdNextGet = new Promise((resolve) => {
       read = resolve;
@@ -7940,7 +7961,7 @@ describe('edits typed while the branch changes', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Branches' });
     await user.click(within(dialog).getByRole('button', { name: /^other/ }));
 
-    expect(screen.queryByLabelText(/^Title\b/)).toBeNull();
+    expect(screen.queryByRole('textbox', { name: /^Title\b/ })).toBeNull();
     await act(async () => read());
     await waitFor(() => expect(title()).toHaveValue('Hello on other'));
   });
@@ -7978,7 +7999,10 @@ describe('edits typed while the branch changes', () => {
       renderAdmin();
       await screen.findByText('branch action screen');
       open(HELLO);
-      await user.type(await screen.findByLabelText(/^Title\b/), '!');
+      await user.type(
+        await screen.findByRole('textbox', { name: /^Title\b/ }),
+        '!'
+      );
       listOmits = 'feature/news';
       await user.keyboard('{Meta>}s{/Meta}');
       const dialog = await screen.findByRole('dialog', {
@@ -7989,7 +8013,10 @@ describe('edits typed while the branch changes', () => {
       );
       await waitFor(() => expect(saveToNewBranch).toHaveBeenCalledOnce());
       open(OTHER);
-      await user.type(await screen.findByLabelText(/^Title\b/), ' typed');
+      await user.type(
+        await screen.findByRole('textbox', { name: /^Title\b/ }),
+        ' typed'
+      );
       act(() =>
         useFormStore.getState().setSavePhase(toFormId(OTHER), {
           phase: 'failed',
@@ -8051,12 +8078,18 @@ describe('edits typed while the branch changes', () => {
       );
     };
     open(HELLO);
-    await user.type(await screen.findByLabelText(/^Title\b/), '!');
+    await user.type(
+      await screen.findByRole('textbox', { name: /^Title\b/ }),
+      '!'
+    );
     listOmits = 'feature/news';
     await saveToNew();
     await waitFor(() => expect(saveToNewBranch).toHaveBeenCalledOnce());
     open(OTHER);
-    await user.type(await screen.findByLabelText(/^Title\b/), ' typed');
+    await user.type(
+      await screen.findByRole('textbox', { name: /^Title\b/ }),
+      ' typed'
+    );
     await act(async () => release());
     await screen.findByRole('button', { name: /^Branch: feature\/news-2/ });
     await waitFor(() => expect(title()).toHaveValue('Second typed'));
@@ -8113,7 +8146,10 @@ describe('edits typed while the branch changes', () => {
       const user = userEvent.setup();
       window.location.hash = hashOf(HELLO);
       renderAdmin();
-      await user.type(await screen.findByLabelText(/^Title\b/), ' typed');
+      await user.type(
+        await screen.findByRole('textbox', { name: /^Title\b/ }),
+        ' typed'
+      );
       await act(async () => list());
       await waitFor(() =>
         expect(useFormStore.getState().branch).toBeUndefined()
@@ -8165,7 +8201,8 @@ describe('edits typed while the branch changes', () => {
   );
 
   describe('an open level', () => {
-    const headline = () => screen.queryByLabelText(/^Headline\b/);
+    const headline = () =>
+      screen.queryByRole('textbox', { name: /^Headline\b/ });
     const HERO = {
       _template: 'hero',
       title: 'Fresh',
@@ -8176,7 +8213,9 @@ describe('edits typed while the branch changes', () => {
       await user.click(
         await screen.findByRole('button', { name: 'Open Extra' })
       );
-      await user.click(await screen.findByLabelText(/^Headline\b/));
+      await user.click(
+        await screen.findByRole('textbox', { name: /^Headline\b/ })
+      );
     };
 
     // The block with an open level is the saved document, or one that moves.
@@ -8380,7 +8419,7 @@ describe('edits typed while the branch changes', () => {
       await waitFor(() => expect(title()).toHaveValue('Fresh typed'));
       await discard(user);
       await waitFor(() =>
-        expect(screen.queryByLabelText(/^Title\b/)).toBeNull()
+        expect(screen.queryByRole('textbox', { name: /^Title\b/ })).toBeNull()
       );
       expect(window.location.hash).not.toContain('fresh');
       expect(creates).toHaveLength(0);
@@ -8412,7 +8451,7 @@ describe('edits typed while the branch changes', () => {
     const HERO = { _template: 'hero', title: 'Mine' };
     const REFUSED =
       "Couldn't save. This document uses another template on this branch.";
-    const words = () => screen.queryByLabelText(/^Words\b/);
+    const words = () => screen.queryByRole('textbox', { name: /^Words\b/ });
 
     const addBlock = (branch: 'main' | 'feature/news') => {
       const before = DATA[branch];
@@ -8551,7 +8590,7 @@ describe('edits typed while the branch changes', () => {
         expect(
           within(statusBar()).queryByText(/Unsaved|Save failed/)
         ).toBeNull();
-        await user.type(screen.getByLabelText(/^Words\b/), '!');
+        await user.type(screen.getByRole('textbox', { name: /^Words\b/ }), '!');
         await save(user);
         await waitFor(() => expect(updates).toHaveLength(1));
         expect(updates[0].value).toEqual({ ...QUOTE, words: 'Theirs!' });
@@ -8600,7 +8639,7 @@ describe('edits typed while the branch changes', () => {
         await show();
         await discard(user);
         await waitFor(() =>
-          expect(screen.queryByLabelText(/^Title\b/)).toBeNull()
+          expect(screen.queryByRole('textbox', { name: /^Title\b/ })).toBeNull()
         );
         expect(window.location.hash).not.toContain('fresh');
         expect(updates).toHaveLength(0);
