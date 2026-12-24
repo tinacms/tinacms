@@ -419,9 +419,9 @@ export const makeFilter = ({
       } else if (dataType === 'datetime') {
         operands = resolvedValues.map((resolvedValue) => {
           if (isList) {
-            return resolvedValue.map((listValue) =>
-              parseDatetimeUTC(listValue, ensureUTC)
-            );
+            return resolvedValue
+              .filter((listValue) => listValue != null)
+              .map((listValue) => parseDatetimeUTC(listValue, ensureUTC));
           }
           return parseDatetimeUTC(resolvedValue);
         });

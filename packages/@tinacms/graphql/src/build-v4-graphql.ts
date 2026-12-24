@@ -56,8 +56,7 @@ const field = header.extend({
     .optional(),
 });
 
-// Lock format 5 pins top-level, template and scalar item types. Nested
-// object fields may have no pin unless the type also occurs elsewhere.
+// Older format 5 locks may omit pins for built-in types used only in nested fields.
 export async function buildV4GraphQL(
   collections: readonly unknown[],
   primitives?: Record<string, number>

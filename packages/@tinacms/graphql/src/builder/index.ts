@@ -29,6 +29,11 @@ import type {
 import { TinaSchema } from '@tinacms/schema-tools';
 import { mapUserFields } from '../auth/utils';
 
+const documentTypesOf = (collection: Collection<true>) =>
+  (collection.templates ?? [collection]).map(({ namespace }) =>
+    NAMER.documentTypeName(namespace)
+  );
+
 export const createBuilder = async ({
   tinaSchema,
 }: {
@@ -1105,19 +1110,7 @@ export class Builder {
     collections: Collection<true>[];
     includeFolderType?: boolean;
   }) => {
-    const types: string[] = [];
-    collections.forEach((collection) => {
-      if (collection.fields) {
-        const typeName = NAMER.documentTypeName(collection.namespace);
-        types.push(typeName);
-      }
-      if (collection.templates) {
-        collection.templates.forEach((template) => {
-          const typeName = NAMER.documentTypeName(template.namespace);
-          types.push(typeName);
-        });
-      }
-    });
+    const types = collections.flatMap(documentTypesOf);
     if (includeFolderType) {
       types.push(astBuilder.TYPES.Folder);
     }
@@ -1673,6 +1666,9 @@ Visit https://tina.io/docs/r/content-fields/#list-fields/ for more information
         });
       case 'reference':
         const name = NAMER.documentTypeName(field.namespace);
+        const collections = this.tinaSchema.getCollectionsByName(
+          field.collections
+        );
         if (field.list) {
           console.warn(listWarningMsg);
           return this._buildMultiCollectionDocumentListDefinition({
@@ -1680,21 +1676,15 @@ Visit https://tina.io/docs/r/content-fields/#list-fields/ for more information
             namespace: field.namespace,
             nodeType: astBuilder.UnionTypeDefinition({
               name,
-              types: field.collections.map((collectionName) =>
-                NAMER.documentTypeName([collectionName])
-              ),
+              types: collections.flatMap(documentTypesOf),
             }),
-            collections: this.tinaSchema.getCollectionsByName(
-              field.collections
-            ),
+            collections,
             connectionNamespace: field.namespace,
           });
         } else {
           const type = await this._buildMultiCollectionDocumentDefinition({
             fieldName: name,
-            collections: this.tinaSchema.getCollectionsByName(
-              field.collections
-            ),
+            collections,
           });
 
           return astBuilder.FieldDefinition({
