@@ -55,10 +55,8 @@ import { useContentSlice, useOptionalAuthSlice } from './hooks';
 import { type PermissionsState, permissionsStateOf } from './permissions';
 import {
   extensionOf,
-  folderPartsInside,
   isUnder,
   isValidFileName,
-  isValidName,
   nameOf,
   parentOf,
   trimSlashes,

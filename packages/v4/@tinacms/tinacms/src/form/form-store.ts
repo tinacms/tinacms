@@ -4,11 +4,7 @@ import { devtools } from 'zustand/middleware';
 import { useShallow } from 'zustand/react/shallow';
 import type { Brand } from '../core/brand';
 import { type FieldAddress, toFieldAddress } from '../core/field/address';
-import {
-  type FieldEquality,
-  STRUCTURAL_EQUALITY,
-  sameValue,
-} from '../core/form/compare';
+import { type FieldEquality, STRUCTURAL_EQUALITY } from '../core/form/compare';
 import { invariant } from '../core/invariant';
 import type { TinaDocument } from '../core/schema/types';
 import {
