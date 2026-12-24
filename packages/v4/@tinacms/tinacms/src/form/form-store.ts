@@ -658,15 +658,21 @@ export const useFormStore = create<FormStore>()(
           }, DEVTOOLS_ACTION.saveAll),
 
         recordSaveAllResult: (formId, result) =>
-          apply(
-            (state) => ({
+          apply((state) => {
+            // The open form can remove the set-aside copy before the run records
+            // the conflict (AC34).
+            const answered =
+              result.status === 'not-saved' &&
+              result.conflict &&
+              !state.waiting[formId]?.some((copy) => copy.cause === 'conflict');
+            if (answered) return state;
+            return {
               saveAll: {
                 ...state.saveAll,
                 results: { ...state.saveAll.results, [formId]: result },
               },
-            }),
-            DEVTOOLS_ACTION.saveAll
-          ),
+            };
+          }, DEVTOOLS_ACTION.saveAll),
 
         endSaveAll: () =>
           apply(
@@ -1010,7 +1016,18 @@ export const useFormStore = create<FormStore>()(
             const newCopy = copies.some(
               (copy) => !before.some((seen) => sameDraft(seen, copy))
             );
+            // The open removes a set-aside copy that the saved version already
+            // holds, so the conflict has nothing left to answer (AC34).
+            const answered =
+              before.some((copy) => copy.cause === 'conflict') &&
+              !copies.some((copy) => copy.cause === 'conflict');
             const storage = {
+              ...(answered
+                ? {
+                    saves: withoutConflict(state.saves, formId),
+                    saveAll: withoutFailedResult(state.saveAll, formId),
+                  }
+                : {}),
               waiting: sameCopies
                 ? state.waiting
                 : { ...state.waiting, [formId]: copies },

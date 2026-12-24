@@ -979,3 +979,25 @@ describe('a Save results row of a refused document', () => {
     expect(screen.queryByRole('dialog', { name: 'Save results' })).toBeNull();
   });
 });
+
+describe('a conflict the saved version already answers', () => {
+  it.each(['on screen', 'left'])(
+    'drops the Save results row of a document %s',
+    async (where) => {
+      const { user } = await open();
+      await type(user, 'Title', ' mine');
+      if (where === 'left') await goTo(OTHER);
+      write(PAGE, { title: 'About mine', tag: 'a' });
+      await user.click(screen.getByRole('button', { name: /^Save all/ }));
+      await waitFor(() =>
+        expect(useFormStore.getState().saveAll.running).toBeNull()
+      );
+      if (where === 'left') await goTo(PAGE);
+
+      await waitFor(() =>
+        expect(useFormStore.getState().saveAll.results).toEqual({})
+      );
+      expect(useFormStore.getState().saves[toFormId(PAGE)]).toBeUndefined();
+    }
+  );
+});

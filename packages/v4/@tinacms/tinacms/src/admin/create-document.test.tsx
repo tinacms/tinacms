@@ -1145,3 +1145,36 @@ describe('a new document whose file appears before it is saved', () => {
     ).toBeVisible();
   });
 });
+
+describe('a new document at the path of a file deleted outside', () => {
+  it('opens as new, not as the cached read of the old file', async () => {
+    const user = userEvent.setup();
+    const path = 'content/pages/launch.mdx';
+    files.set(path, {
+      path,
+      document: { _template: 'article', headline: 'Old' },
+    });
+    renderAdmin(`#/collections/page/${encodeURIComponent(path)}`);
+    await screen.findByRole('textbox', { name: /^Headline\b/ });
+    goTo('#/collections/page?max');
+    files.delete(path);
+    const dialog = await startDialog(user);
+    await user.click(
+      within(dialog).getByRole('combobox', { name: 'Template' })
+    );
+    await user.click(await screen.findByRole('option', { name: 'event' }));
+    await user.type(
+      within(dialog).getByRole('textbox', { name: 'File name' }),
+      'launch'
+    );
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Create document' })
+    );
+
+    expect(
+      await screen.findByRole('textbox', { name: /^Venue\b/ })
+    ).toHaveValue('');
+    expect(screen.queryByRole('textbox', { name: /^Headline\b/ })).toBeNull();
+    expect(readDraft(toFormId(path))?.new).toBe(true);
+  });
+});
