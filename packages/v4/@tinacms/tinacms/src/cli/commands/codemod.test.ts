@@ -231,28 +231,31 @@ export const Post: CollectionSchema = {
     expect(applied.join('')).not.toMatch(/[^\r]\n/);
   });
 
-  it('follows aliases, barrels, default exports and spreads, and no decoys', async () => {
-    await project({
-      'tsconfig.json': JSON.stringify({
-        compilerOptions: { paths: { '@/*': ['./*'] } },
-      }),
-      'tina/config.ts': configWith(
-        "import { lists } from '@/schema';\nimport Page from '../components/page';",
-        '{ collections: [...lists, Page] }'
-      ),
-      'schema/index.ts': "export * from './lists';\n",
-      'schema/lists.ts': `${collection()}export const lists = [Post];\n`,
-      'components/page.ts':
-        "const Page = { name: 'page', path: '/pages', fields: [] };\nexport default Page;\n",
-      'components/decoy.ts': collection(),
-    });
+  it.each(['tsconfig.json', 'jsconfig.json'])(
+    'follows %s aliases, barrels, default exports and spreads, and no decoys',
+    async (tsconfig) => {
+      await project({
+        [tsconfig]: JSON.stringify({
+          compilerOptions: { paths: { '@/*': ['./*'] } },
+        }),
+        'tina/config.ts': configWith(
+          "import { lists } from '@/schema';\nimport Page from '../components/page';",
+          '{ collections: [...lists, Page] }'
+        ),
+        'schema/index.ts': "export * from './lists';\n",
+        'schema/lists.ts': `${collection()}export const lists = [Post];\n`,
+        'components/page.ts':
+          "const Page = { name: 'page', path: '/pages', fields: [] };\nexport default Page;\n",
+        'components/decoy.ts': collection(),
+      });
 
-    expect((await codemod()).code).toBe(0);
+      expect((await codemod()).code).toBe(0);
 
-    expect(await read('schema/lists.ts')).toContain("path: 'posts'");
-    expect(await read('components/page.ts')).toContain("path: 'pages'");
-    expect(await read('components/decoy.ts')).toBe(collection());
-  });
+      expect(await read('schema/lists.ts')).toContain("path: 'posts'");
+      expect(await read('components/page.ts')).toContain("path: 'pages'");
+      expect(await read('components/decoy.ts')).toBe(collection());
+    }
+  );
 
   it('leaves a shared const, and everything that it uses, with the other use', async () => {
     await project({
@@ -606,6 +609,21 @@ export default defineConfig({ ${build}, schema: { collections: [] }, ${media} })
     expect(await read('tina/config.ts')).toContain(
       "schema: { collections: [] }, plugins: [localContentPlugin(), localMediaPlugin({ mediaRoot: 'img' })] });"
     );
+  });
+
+  it('reports a mediaRoot that the Vite plugin needs, and a name that is not there', async () => {
+    const { out } = await run({
+      'tina/config.ts': configWith(
+        "import { gone } from './gone';",
+        '{ collections: [gone] }',
+        `\n  ${build},\n  ${media},`
+      ),
+    });
+
+    expect(out).toContain(
+      'media.mediaRoot: Set the same `mediaRoot` on `tinaLocalDataLayerVitePlugin`.'
+    );
+    expect(out).toContain('The name cannot be resolved. Check the import.');
   });
 
   it('rewrites a collection that is listed twice once', async () => {

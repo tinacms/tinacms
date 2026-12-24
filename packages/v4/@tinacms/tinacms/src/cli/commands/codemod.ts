@@ -18,8 +18,9 @@ const TYPESCRIPT = 'Install it in your project:  npm i -D typescript@^6';
 // TypeScript is an optional peer, and 7 has no compiler API.
 const requireTypescript = async () => {
   const module = await import('typescript').catch((cause) => {
-    if (cause?.code !== 'ERR_MODULE_NOT_FOUND') throw cause;
-    throw new Error(`tinacms codemod needs TypeScript 5 or 6.\n${TYPESCRIPT}`);
+    throw new Error(`tinacms codemod needs TypeScript 5 or 6.\n${TYPESCRIPT}`, {
+      cause,
+    });
   });
   if (typeof (module.default ?? module).createProgram !== 'function') {
     throw new Error(
