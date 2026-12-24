@@ -13,6 +13,7 @@ import { writeWaitingDrafts } from '../form/drafts';
 import { contentKeys } from '../editor/content-queries';
 import { FormProvider, TinaProvider } from '../editor/provider';
 import { Field, useFormSave } from '../editor';
+import objectFieldPlugin from '../plugins/fields/object/object-field.plugin';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import { guardConsole } from '../test/console-guard';
 import { TinaAdmin } from './admin';
@@ -119,14 +120,23 @@ const guides = {
     {
       name: 'guide',
       label: 'Guide',
-      fields: [title, { name: 'summary', label: 'Summary', type: 'string' }],
+      fields: [
+        title,
+        { name: 'summary', label: 'Summary', type: 'string' },
+        {
+          name: 'meta',
+          label: 'Meta',
+          type: 'object',
+          fields: [{ name: 'note', label: 'Note', type: 'string' }],
+        },
+      ],
     },
     { name: 'reference', label: 'Reference', fields: [title] },
   ],
 };
 
 const config = asResolvedConfig({
-  plugins: [contentPlugin, stringFieldPlugin],
+  plugins: [contentPlugin, stringFieldPlugin, objectFieldPlugin],
   schema: {
     collections: [{ ...collection, fields: [...collection.fields] }, guides],
   },
@@ -146,7 +156,7 @@ const goTo = (path: string) =>
     window.dispatchEvent(new PopStateEvent('popstate'));
   });
 
-type Label = 'Title' | 'Tag' | 'Summary';
+type Label = 'Title' | 'Tag' | 'Summary' | 'Note';
 
 const input = (label: Label) =>
   screen.findByRole('textbox', { name: new RegExp(`^${label}\\b`) });
@@ -591,7 +601,7 @@ const copiedEdits = async (user: ReturnType<typeof userEvent.setup>) => {
 };
 
 describe('waiting edits the new template cannot hold', () => {
-  const refusedGuide = async (typed: ('Title' | 'Summary')[]) => {
+  const refusedGuide = async (typed: ('Title' | 'Summary' | 'Note')[]) => {
     const opened = await open(GUIDE);
     for (const label of typed) await type(opened.user, label, ' mine');
     asReference();
@@ -657,6 +667,11 @@ describe('waiting edits the new template cannot hold', () => {
     );
     await discardPrompt(user);
     expect(waitingCopies()).toEqual([]);
+  });
+
+  it('copies an object the file did not have without its form marker', async () => {
+    const { user } = await refusedGuide(['Note']);
+    expect(await copiedEdits(user)).toEqual({ meta: { note: ' mine' } });
   });
 
   it('Discard on a Resume prompt leaves the copy that only holds an unfit edit', async () => {

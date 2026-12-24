@@ -67,11 +67,20 @@ const STOPPING_CODES: readonly string[] = [
   'network',
 ];
 
-const CONFLICT_TOAST_ID = 'save-all-conflict';
+// A new id each time: Sonner drops a new toast that reuses the id of one it is still removing.
+let conflictToasts = 0;
+let conflictToastId: string | undefined;
 
-const showConflictToast = (count: number, viewResults: () => void) =>
+// `toast.dismiss` with no id closes every toast.
+const dismissConflictToast = () => {
+  if (conflictToastId) toast.dismiss(conflictToastId);
+};
+
+const showConflictToast = (count: number, viewResults: () => void) => {
+  conflictToasts += 1;
+  conflictToastId = `save-all-conflict:${conflictToasts}`;
   toast({
-    id: CONFLICT_TOAST_ID,
+    id: conflictToastId,
     tone: 'error',
     title: `Save All: ${count} ${count === 1 ? 'document' : 'documents'} not saved`,
     text: 'Someone else saved first. Your edits are kept.',
@@ -84,6 +93,7 @@ const showConflictToast = (count: number, viewResults: () => void) =>
       },
     },
   });
+};
 
 const documentName = (formId: FormId) => formId.split('/').at(-1) ?? formId;
 
@@ -160,7 +170,7 @@ function useSaveAllRun(viewResults: () => void): () => Promise<string> {
       .filter(([, form]) => formStatus(form) === 'dirty')
       .map(([formId]) => formId);
     const ticket = takeScopeTicket();
-    toast.dismiss(CONFLICT_TOAST_ID);
+    dismissConflictToast();
     startStore.startSaveAll(snapshot.length);
     const conflicted: FormId[] = [];
     const record = (formId: FormId, result: SaveAllResult) => {
@@ -366,7 +376,7 @@ export function SaveAllControl() {
     (state) => unresolvedConflictIds(state).length > 0
   );
   useEffect(() => {
-    if (!anyConflict) toast.dismiss(CONFLICT_TOAST_ID);
+    if (!anyConflict) dismissConflictToast();
   }, [anyConflict]);
   const running = useAnySaveRunning();
   const dirty = useAnyFormDirty();

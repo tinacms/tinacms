@@ -711,6 +711,34 @@ describe('Save All guards', () => {
     );
   });
 
+  it('raises a new toast for a run that starts while the last one still shows', async () => {
+    failWrite.set(POST, new ContentError('conflict'));
+    failWrite.set(POST_B, new ContentError('conflict'));
+    const user = userEvent.setup();
+    await editSlugs(user, [POST]);
+    files[POST] = { title: 'Hello', slug: 'their-slug' };
+    await user.click(saveAll());
+    await screen.findByText('Save All: 1 document not saved');
+    await goTo('post', POST_B);
+    await user.type(await screen.findByLabelText(/^Slug\b/), '-x');
+    files[POST_B] = { title: 'Second', slug: 'their-slug' };
+    // Sonner removes a dismissed toast a frame later. Hold that frame past the run.
+    const frames: FrameRequestCallback[] = [];
+    const frame = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((callback) => frames.push(callback));
+    await user.click(saveAll());
+    await waitFor(() =>
+      expect(useFormStore.getState().saveAll.running).toBeNull()
+    );
+    frame.mockRestore();
+    await act(async () => {
+      for (const callback of frames.splice(0)) callback(0);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    });
+    expect(screen.getByText('Save All: 1 document not saved')).toBeVisible();
+  });
+
   it('raises no toast when a failed run had no conflict', async () => {
     consoleGuard.expect(/Save failed/);
     failWrite.set(POST, new ContentError('not-found'));

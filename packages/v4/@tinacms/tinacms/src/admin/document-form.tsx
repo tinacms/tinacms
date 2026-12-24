@@ -104,6 +104,7 @@ import { ContentError } from '../core/content/contract';
 import { ErrorSuccessBubble, useErrorSummary } from './error-summary';
 import { saveFailureWords } from './save-failure';
 import { leftoverText } from './leftover-text';
+import { ABSENT_OBJECT_KEY } from '../core/schema/children';
 import { copyPath as copyText } from './copy-path';
 import { Segmented } from '@tinacms/ui/components/segmented';
 import { useTier } from '@tinacms/ui/hooks/use-tier';
@@ -994,7 +995,14 @@ const RESUME_TEXT = {
 
 // The prompt stays up after a copy, so the editor can still Discard.
 const copyEdits = async (values: Record<string, unknown>) => {
-  const copied = await copyText(JSON.stringify(values, null, 2));
+  const copied = await copyText(
+    JSON.stringify(
+      values,
+      // The marker of an absent object is form state, not an edit.
+      (key, value) => (key === ABSENT_OBJECT_KEY ? undefined : value),
+      2
+    )
+  );
   toast(
     copied
       ? { title: 'Edits copied' }
