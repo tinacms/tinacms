@@ -720,7 +720,10 @@ describe('Save All guards', () => {
     await user.click(saveAll());
     await screen.findByText('Save All: 1 document not saved');
     await goTo('post', POST_B);
-    await user.type(await screen.findByLabelText(/^Slug\b/), '-x');
+    await user.type(
+      await screen.findByRole('textbox', { name: /^Slug/ }),
+      '-x'
+    );
     files[POST_B] = { title: 'Second', slug: 'their-slug' };
     // Sonner removes a dismissed toast a frame later. Hold that frame past the run.
     const frames: FrameRequestCallback[] = [];
