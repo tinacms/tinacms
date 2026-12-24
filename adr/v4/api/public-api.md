@@ -27,7 +27,7 @@ The client entry never imports backend code; the `server`/adapter entries never 
 ## `defineConfig`
 
 ```ts
-import { defineConfig, defineCollection, required } from 'tinacms'
+import { defineConfig, defineCollection, required } from '@tinacms/tinacms'
 import { tinaCloud }       from '@tinacms/cloud'
 import { s3Media }         from '@tinacms/s3-media'
 import { algoliaSearch }   from '@tinacms/algolia-search'

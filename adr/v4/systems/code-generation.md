@@ -14,7 +14,7 @@ Both run at the same step, off the same plugin list.
 ### Input
 
 ```ts
-import { defineConfig, defineCollection, required } from 'tinacms'
+import { defineConfig, defineCollection, required } from '@tinacms/tinacms'
 
 export default defineConfig({
   schema: {

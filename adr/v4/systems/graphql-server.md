@@ -60,6 +60,8 @@ The endpoint is configured per Data Layer:
 The content schema (`defineConfig({ schema: { collections: [...] } })`) drives type generation:
 
 ```ts
+import { defineConfig, defineCollection, required } from '@tinacms/tinacms'
+
 defineConfig({
   schema: {
     collections: [
