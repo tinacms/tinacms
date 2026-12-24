@@ -138,6 +138,14 @@ const codemodCommand = async (
     context.logError(`Unexpected argument "${positionals[0]}".\n\n${USAGE}`);
     return 1;
   }
+  // An unset shell variable must not select the default project.
+  const empty = (['root', 'config'] as const).find(
+    (name) => values[name] === ''
+  );
+  if (empty) {
+    context.logError(`\`--${empty}\` needs a value.`);
+    return 1;
+  }
   // Only codemod needs TypeScript.
   const { runCodemod } = await import('./commands/codemod');
   await runCodemod({

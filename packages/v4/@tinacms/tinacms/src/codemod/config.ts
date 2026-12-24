@@ -70,7 +70,7 @@ export const findDefineConfig = (
     if ((v3 || v4) && editable.has(call.getSourceFile())) return { call, v4 };
   }
   throw new Error(
-    `tinacms codemod found no \`defineConfig\` call from \`tinacms\` behind the default export of ${source.fileName}. Export the call as the default, from a file of your project, or pass the config with \`--config <path>\`. The command wrote no file.`
+    `tinacms codemod found no \`defineConfig\` call from \`tinacms\` behind the default export of ${source.fileName}. Export the call as the default from a file of your project. You can also pass the config with \`--config <path>\`. The command wrote no file.`
   );
 };
 
@@ -92,17 +92,36 @@ const reportEnvironment = (pass: Pass, source: ts.SourceFile) => {
   visit(source);
 };
 
+// The last item since `before` says why the command cannot read `what`.
+const cannotRead = (
+  pass: Pass,
+  before: number,
+  what: string,
+  instead = 'an object literal or a `const`'
+): Error => {
+  const why = pass.items.slice(before).at(-1);
+  const start = `tinacms codemod cannot read ${what}.`;
+  const rewrite = `Write it as ${instead}.`;
+  if (!why) return new Error(`${start} ${rewrite}`);
+  const source = pass.project.program.getSourceFile(why.file)!;
+  const line = source.getLineAndCharacterOfPosition(why.pos).line + 1;
+  const name = why.name === undefined ? '' : ` "${why.name}"`;
+  const action = why.action === REASONS.byHand ? rewrite : why.action;
+  return new Error(
+    `${start} ${action}\n  ${why.file}:${line}  ${why.kind}${name}`
+  );
+};
+
 const need = (
   pass: Pass,
   expression: ts.Expression | undefined,
   role: 'config' | 'schema',
   what: string
 ) => {
+  const before = pass.items.length;
   const found = expression && follow(pass, expression, role);
   if (found) return found;
-  throw new Error(
-    `tinacms codemod cannot read ${what}. Write it as an object literal or a \`const\`.`
-  );
+  throw cannotRead(pass, before, what);
 };
 
 export const walkConfig = (
@@ -115,15 +134,12 @@ export const walkConfig = (
     pass.files.add(file);
     reportEnvironment(pass, file);
   }
-  const unreadable =
-    'tinacms codemod cannot read the argument of `defineConfig`. Write it as an object literal or a `const`.';
-  const { node: config } = need(
-    pass,
-    call.arguments[0],
-    'config',
-    'the argument of `defineConfig`'
-  );
-  if (!ts.isObjectLiteralExpression(config)) throw new Error(unreadable);
+  const what = 'the argument of `defineConfig`';
+  const argument = call.arguments[0];
+  const { node: config } = need(pass, argument, 'config', what);
+  if (!ts.isObjectLiteralExpression(config)) {
+    throw cannotRead(pass, pass.items.length, what);
+  }
   // An imported options object goes into the browser too.
   if (!scanned.has(config.getSourceFile())) {
     reportEnvironment(pass, config.getSourceFile());
@@ -140,7 +156,8 @@ export const walkConfig = (
   if (!pass.v4 && ts.isIdentifier(call.expression)) {
     pass.replaced.set(call.expression, 'defineConfig');
   }
-  convertConfig(pass, config);
+  // Other code can read an object that has a name, so nothing goes into it.
+  convertConfig(pass, config, unwrap(argument!) === config);
 };
 
 const walkSchema = (pass: Pass, expression: ts.Expression | undefined) => {
@@ -176,9 +193,7 @@ const walkSchema = (pass: Pass, expression: ts.Expression | undefined) => {
   }
   const schema = found.node;
   if (!ts.isObjectLiteralExpression(schema)) {
-    throw new Error(
-      'tinacms codemod cannot read `schema`. Write it as an object literal or a `const`.'
-    );
+    throw cannotRead(pass, pass.items.length, '`schema`');
   }
   if (hasSpreadOrComputed(schema)) {
     report(pass, schema, {
@@ -190,10 +205,10 @@ const walkSchema = (pass: Pass, expression: ts.Expression | undefined) => {
   }
   const property = findProperty(schema, 'collections');
   const collections = property && valueOf(property);
+  const before = pass.items.length;
   if (!collections || !walkList(pass, collections, 'collections')) {
-    throw new Error(
-      'tinacms codemod cannot read `schema.collections`. Write it as an array or a `const` array.'
-    );
+    const array = 'an array or a `const` array';
+    throw cannotRead(pass, before, '`schema.collections`', array);
   }
   for (const other of schema.properties) {
     const key = propertyName(other);
@@ -228,7 +243,6 @@ const quoted = (value: string, quote: string): string => {
   return `${quote}${escaped.replaceAll(quote, `\\${quote}`)}${quote}`;
 };
 
-/** The `mediaRoot` to copy onto an added plugin, as source text. */
 const writtenMediaRoot = (
   config: ts.ObjectLiteralExpression
 ): string | undefined => {
@@ -260,7 +274,11 @@ const addPlugins = (
   );
 };
 
-const convertConfig = (pass: Pass, config: ts.ObjectLiteralExpression) => {
+const convertConfig = (
+  pass: Pass,
+  config: ts.ObjectLiteralExpression,
+  inCall: boolean
+) => {
   for (const property of config.properties) {
     const key = propertyName(property)!;
     const value = valueOf(property);
@@ -285,8 +303,14 @@ const convertConfig = (pass: Pass, config: ts.ObjectLiteralExpression) => {
     need(pass, undefined, 'schema', '`schema`');
   }
 
-  if (!findProperty(config, 'plugins')) {
-    addPlugins(pass, config, writtenMediaRoot(config));
+  if (findProperty(config, 'plugins')) return;
+  if (inCall) addPlugins(pass, config, writtenMediaRoot(config));
+  else {
+    report(pass, config, {
+      kind: 'config',
+      title: 'no `plugins`',
+      action: REASONS.noPlugins,
+    });
   }
 };
 

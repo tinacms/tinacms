@@ -6,7 +6,7 @@ import type { Rewrite } from '../../codemod/run';
 import { findConfigPath } from './codegen';
 
 export interface CodemodOptions {
-  /** The folder of the command. Printed paths start here. */
+  /** The paths in the list start at this folder. */
   cwd: string;
   rootDir: string;
   configPath?: string;
@@ -19,7 +19,7 @@ export interface CodemodOptions {
 const BOM = '﻿';
 const TYPESCRIPT = 'Install it in your project:  npm i -D typescript@^6';
 
-// TypeScript is an optional peer, and 7 has no compiler API.
+// TypeScript is an optional peer. TypeScript 7 has no compiler API.
 const requireTypescript = async () => {
   const module = await import('typescript').catch((cause) => {
     throw new Error(`tinacms codemod needs TypeScript 5 or 6.\n${TYPESCRIPT}`, {
@@ -28,7 +28,7 @@ const requireTypescript = async () => {
   });
   if (typeof (module.default ?? module).createProgram !== 'function') {
     throw new Error(
-      `tinacms codemod needs TypeScript 5 or 6, and this version has no compiler API.\n${TYPESCRIPT}`
+      `tinacms codemod needs TypeScript 5 or 6. This version has no compiler API.\n${TYPESCRIPT}`
     );
   }
 };
@@ -49,18 +49,18 @@ const configFile = async (options: CodemodOptions): Promise<string> => {
   }
 };
 
-// Git's own message holds the fix, such as for "dubious ownership".
+// Git's own message holds the fix. One example is "dubious ownership".
 const gitProblem = (root: string, cause: unknown): string => {
-  const needs = 'tinacms codemod needs git so that you can undo it.';
+  const needs = 'tinacms codemod needs git, so that you can undo it.';
   if (!(cause instanceof Error)) return `${needs}\n${String(cause)}`;
   if ('code' in cause && cause.code === 'ENOENT') {
-    return `git is not installed, or is not on your PATH. ${needs}`;
+    return `git is not on your PATH. Install git, or add it to your PATH. ${needs}`;
   }
   const said = 'stderr' in cause ? String(cause.stderr).trim() : cause.message;
   return `git cannot read ${root}. ${needs}\n${said}`;
 };
 
-// The files that git cannot give back: changed, untracked, or hidden from status.
+// Git cannot restore these: changed, untracked or hidden files.
 const uncommitted = async (
   git: (...args: string[]) => Promise<string>,
   files: string[]
@@ -91,15 +91,14 @@ const uncommitted = async (
 
 export const runCodemod = async (options: CodemodOptions): Promise<void> => {
   await requireTypescript();
-  const { EDITABLE, git, listProjectFiles, openProject } = await import(
-    '../../codemod/project'
-  );
+  const { EDITABLE, git, listProjectFiles, openProject, readText } =
+    await import('../../codemod/project');
   const { walkProject, rewrites } = await import('../../codemod/run');
 
   const configPath = await configFile(options);
   if (!EDITABLE.test(configPath)) {
     throw new Error(
-      `tinacms codemod converts .ts, .tsx, .js, .jsx and .mjs files, so not ${configPath}. The command wrote no file.`
+      `tinacms codemod converts only .ts, .tsx, .js, .jsx and .mjs files. It cannot convert ${configPath}. The command wrote no file.`
     );
   }
   const root = await realpath(options.rootDir);
@@ -113,7 +112,7 @@ export const runCodemod = async (options: CodemodOptions): Promise<void> => {
   const files = await listProjectFiles(root);
   if (!files.includes(configPath)) {
     throw new Error(
-      `${configPath} is not a source file under ${root} that git can see. Check \`--root\` and \`--config\`.`
+      `${configPath} is not a source file that git lists under ${root}. Check \`--root\` and \`--config\`.`
     );
   }
 
@@ -124,6 +123,17 @@ export const runCodemod = async (options: CodemodOptions): Promise<void> => {
     ...rewrite,
     ...originals[index]!,
   }));
+
+  // What each file in the list holds, if nobody saves it during the run.
+  const expected = new Map(
+    pass.items.map(({ file }) => [
+      file,
+      pass.project.program.getSourceFile(file)!.text,
+    ])
+  );
+  if (!options.dryRun) {
+    for (const { file, text } of changed) expected.set(file, text);
+  }
 
   if (options.dryRun) {
     await logDiffs(written, repository, options.log);
@@ -145,7 +155,17 @@ export const runCodemod = async (options: CodemodOptions): Promise<void> => {
       options.log
     );
   }
-  await logReport(pass.items, changed, cwd, options);
+  const texts = new Map<string, string>();
+  for (const [file, text] of expected) {
+    // The lines and the advice in the list are wrong for a new text.
+    if (readText(file) !== text) {
+      throw new Error(
+        `${file} changed during the run. Run \`tinacms codemod\` again to get the list.`
+      );
+    }
+    texts.set(file, text);
+  }
+  await logReport(pass.items, changed, texts, cwd, options);
   if (changed.length) logNextSteps(options);
 };
 
@@ -175,7 +195,7 @@ const write = async (
   const dirty = await findDirty();
   if (dirty.length) {
     throw new Error(
-      `Cannot convert files with uncommitted changes. The command wrote no file. Commit these files first, so that git can undo the change, and run again:\n  ${dirty.join('\n  ')}`
+      `Cannot convert files with uncommitted changes. The command wrote no file. Commit these files, so that git can undo the change. Then run the command again:\n  ${dirty.join('\n  ')}`
     );
   }
   const done: string[] = [];
@@ -221,6 +241,7 @@ const INCOMPLETE =
 const logReport = async (
   items: Item[],
   changed: Rewrite[],
+  texts: Map<string, string>,
   cwd: string,
   { dryRun, log }: CodemodOptions
 ) => {
@@ -234,13 +255,6 @@ const logReport = async (
   const { formatReport } = await import('../../codemod/report');
   const { movedPosition } = await import('../../codemod/edits');
   const rewritten = new Map(changed.map((rewrite) => [rewrite.file, rewrite]));
-  const texts = new Map<string, string>();
-  await Promise.all(
-    [...new Set(items.map((item) => item.file))].map(async (file) => {
-      const text = (await readFile(file, 'utf8')).replace(BOM, '');
-      texts.set(file, text);
-    })
-  );
   log(
     '\nLeft for you to do or check:\nOther code can read an object that you change. Search your project for its name first.\n'
   );
@@ -270,12 +284,12 @@ const logNextSteps = ({ sameFlags, dryRun, log }: CodemodOptions) => {
   log(`
 Next steps:${preview}
   1. Format the changed files.
-  2. Run \`tinacms codegen\` and your type checker until both pass. Start \`codegen\` the way you started this command${same}. The type checker reads a JavaScript file only with \`// @ts-check\` or \`checkJs\`. Give a \`const\` that holds a field, a template or a collection its v4 type. Without one, the checker misses v3 settings in it.
-  3. \`codegen\` keeps an \`index.html\` that is already in the admin folder (\`<publicFolder>/<outputFolder>\` in \`build\`). If that file is v3's admin, delete that one file and run \`codegen\` again. The v4 file loads \`/tina/admin.tsx\`, and v3's does not.
-  4. If that folder has a \`.gitignore\` with an \`index.html\` line, remove the line, so that you can commit the v4 file.
-  5. \`defineConfig\` from v4 returns only \`plugins\`, \`schema\`, \`build\`, \`rpcUrl\` and \`projectName\`. Code that reads another setting from your config, such as \`clientId\`, must get it from another place. \`CollectionSchema\` has fewer names than v3's \`Collection\`, and your type checker finds the code that needs one of those.
+  2. Run \`tinacms codegen\` and your type checker until both pass. Start \`codegen\` the way you started this command${same}. The type checker reads a JavaScript file only with \`// @ts-check\` or \`checkJs\`. Give each \`const\` with a field, a template or a collection its v4 type. Without the type, the checker misses v3 settings.
+  3. \`codegen\` keeps an \`index.html\` that is already in the admin folder (\`<publicFolder>/<outputFolder>\` in \`build\`). If that file is v3's admin, delete that one file. Then run \`codegen\` again. The v4 file loads \`/tina/admin.tsx\`. The v3 file does not.
+  4. If that folder has a \`.gitignore\` with an \`index.html\` line, remove the line. Then you can commit the v4 file.
+  5. \`defineConfig\` from v4 returns only \`plugins\`, \`schema\`, \`build\`, \`rpcUrl\` and \`projectName\`. Code that reads another setting from your config, such as \`clientId\`, must get it from another place. A config that spreads this result also gets its \`plugins\`. Write that config's own \`plugins\` after the spread. \`CollectionSchema\` has fewer names than v3's \`Collection\`. Your type checker finds the code that needs one of those names.
 
-\`codegen\` loads the config, and every file it imports, without the \`paths\` of your tsconfig. If it cannot find an alias import, make that import relative, or move the schema out of the component file.
+\`codegen\` loads the config, and every file it imports, without the \`paths\` of your tsconfig. If it cannot find an alias import, make that import relative. You can also move the schema out of the component file.
 
-This command reads the files that TypeScript finds. If two files differ only in their ending, such as \`post.ts\` and \`post.js\`, \`codegen\` can load the other one. Check that the changed file is the one that you use.`);
+This command reads the files that TypeScript finds. Two files can differ only in their ending, such as \`post.ts\` and \`post.js\`. Then \`codegen\` can load the other one. Check that the changed file is the one that you use.`);
 };

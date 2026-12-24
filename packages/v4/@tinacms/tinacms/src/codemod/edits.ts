@@ -144,7 +144,6 @@ export const applyEdits = (text: string, edits: Edit[]): string => {
   return result + text.slice(copied);
 };
 
-/** Where `edits` move a position of the original text. */
 export const movedPosition = (pos: number, edits: Edit[]): number => {
   let shift = 0;
   for (const edit of ordered(edits)) {

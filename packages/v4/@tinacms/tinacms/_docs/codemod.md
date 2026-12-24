@@ -9,18 +9,21 @@ The command never adds, changes or removes a setting of a collection or a field.
 - It changes a v3 import name to the v4 name.
 - It changes the type `Collection` to `CollectionSchema`.
 - It takes `defineSchema(...)` off the object that it returns.
-- It adds `plugins` to a config that has none.
+- It adds `plugins` to a config that has none, when you wrote its object inside the `defineConfig` call.
 
-Code that reads your collections gets the same values as before. Two things change for code that reads the config or its types:
+It adds no `plugins` to an object that has a name, such as a `const` or an import. Another config can read that object. The list says what to write.
+
+Code that reads your collections gets the same values as before. Some things change for code that reads the config or its types:
 
 - `defineConfig` from v4 returns only `plugins`, `schema`, `build`, `rpcUrl` and `projectName`. Code that reads another setting from the result must get it from another place.
+- A config that spreads this result also gets its `plugins`. Write that config's own `plugins` after the spread.
 - `CollectionSchema` has fewer names than the v3 type `Collection`. The type checker finds the code that needs one of those.
 
 ## Before you run it
 
 - Install `vite` and TypeScript 5 or 6 in your project. TypeScript 7 has no compiler API.
 - Commit your work. The command writes only files that git can give back.
-- While the v3 package `@tinacms/cli` is installed, it owns the `tinacms` command. Use this command:
+- The v3 package `@tinacms/cli` owns the `tinacms` command. While you have that package, use this command:
 
   ```sh
   node node_modules/@tinacms/tinacms/bin/tinacms.mjs codemod
@@ -28,14 +31,14 @@ Code that reads your collections gets the same values as before. Two things chan
 
 ## Run order
 
-1. `tinacms codemod --dry-run` prints a diff and the list. It writes nothing. `git apply` of the diff from the root of the repository gives the same files as a real run.
+1. `tinacms codemod --dry-run` prints a diff and the list. It leaves your source files unchanged. Run `git apply` on the diff from the root of the repository. It gives the same files as a run without `--dry-run`.
 2. `tinacms codemod` writes the files and prints each path.
 3. Format the changed files.
 4. Run `tinacms codegen` and the type checker until both pass. Give `codegen` the same `--root` and `--config`.
-5. `codegen` keeps an `index.html` in the admin folder (`<publicFolder>/<outputFolder>`). If that file is the v3 admin, delete that one file and run `codegen` again. The v4 file loads `/tina/admin.tsx`, and the v3 file does not.
+5. `codegen` keeps an `index.html` in the admin folder (`<publicFolder>/<outputFolder>`). If that file is the v3 admin, delete that one file. Then run `codegen` again. The v4 file loads `/tina/admin.tsx`. The v3 file does not.
 6. If the admin folder has a `.gitignore` with an `index.html` line, remove the line.
 
-You can run the command again after a change by hand. A second run does not write converted code again.
+You can run the command again after a change by hand. A second run leaves converted code unchanged.
 
 Options:
 
@@ -49,7 +52,7 @@ The exit code is 1 only when the command cannot run.
 - The config that the default export of the config file leads to.
 - `defineConfig` and `defineStaticConfig` from `tinacms`.
 - `defineSchema(...)`.
-- A config with no `plugins`. It gets `localContentPlugin()` and `localMediaPlugin()`.
+- A config with no `plugins`, when its object is inside the `defineConfig` call. It gets `localContentPlugin()` and `localMediaPlugin()`.
 - A `media.tina.mediaRoot` that you wrote as a string in place. It also goes to the `localMediaPlugin` that the command adds.
 - The type `Collection`.
 
@@ -57,7 +60,8 @@ The exit code is 1 only when the command cannot run.
 
 - Fields, templates, blocks and embeds. Write them with the `t.*` builders.
 - All settings in the list. Each group says what to do.
-- A collection with no `format`. v3 used `md`, and v4 needs it written. The command adds no `format`, because it can change another collection. In `{ format: 'mdx', ...Post }`, a `format` on `Post` wins over `mdx`. Give that collection its own `format` after `...Post` first.
+- A missing `plugins` that the command does not add.
+- A collection with no `format`. v4 needs one, and the v3 default is `md`. The command adds no `format`, because it can change another collection. Take `{ format: 'mdx', ...Post }`. A `format` on `Post` wins over `mdx`. First, give that collection its own `format` after `...Post`.
 - `media`, a `path` with a slash at an end and `ui.allowedActions`. They stay until you change them.
 - Code that the command cannot read: function calls, ternaries, computed keys and `let`.
 - Code in `node_modules`, in a file that git ignores, or outside the root.
@@ -78,6 +82,7 @@ The type checker reads a JavaScript file only with `// @ts-check` or `checkJs`. 
 
 ## Notes for v4
 
+- A `format` of `yaml` needs an adapter of your own in `formatAdapters` of `tinaLocalDataLayerVitePlugin`. The command `tinacms search reindex` cannot read YAML.
 - `static` and `accept` of `media` have no setting in v4. A media plugin of your own can do both.
 - v3 stores an image as `/uploads/hero.jpg`. v4 stores `hero.jpg`. The command changes no document. A `t.image` field cannot save the v3 form.
 - `required()` has no effect on a boolean field.

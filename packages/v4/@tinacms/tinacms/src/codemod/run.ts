@@ -41,7 +41,7 @@ export const rewrites = (pass: Pass): Rewrite[] => {
       program.getSyntacticDiagnostics(source).length
     ) {
       throw new Error(
-        `${source.fileName} does not parse. Fix it, then run again. The command wrote no file.`
+        `${source.fileName} does not parse. Fix it. Then run again. The command wrote no file.`
       );
     }
   }

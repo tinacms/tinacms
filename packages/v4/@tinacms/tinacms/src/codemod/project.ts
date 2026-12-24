@@ -14,6 +14,10 @@ export const git = async (cwd: string, ...args: string[]): Promise<string> => {
   return stdout;
 };
 
+// The text as TypeScript reads it, without a BOM.
+export const readText = (file: string): string | undefined =>
+  ts.sys.readFile(file);
+
 export const EDITABLE = /\.(ts|tsx|js|jsx|mjs)$/;
 
 export const listProjectFiles = async (root: string): Promise<string[]> => {

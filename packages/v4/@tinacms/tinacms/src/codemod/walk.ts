@@ -18,7 +18,7 @@ import {
   valueOf,
   V4_PACKAGE,
 } from './pass';
-import { resolveModule } from './project';
+import { type Project, resolveModule } from './project';
 import { REASONS } from './report';
 import { V3_FIELD_TYPES } from './v3-options';
 
@@ -49,15 +49,15 @@ const reportName = (
   const outside =
     (target !== undefined && !(loaded && editable.has(loaded))) ||
     (declared !== undefined && !editable.has(declared));
+  const reason = outside
+    ? { title: 'outside the project', action: REASONS.outside }
+    : declaration
+      ? { title: 'check by hand', action: REASONS.byHand }
+      : { title: 'unreadable name', action: REASONS.unresolved };
   report(pass, importDeclaration ?? id, {
     kind: importDeclaration ? 'import' : kind,
     name: id.text,
-    title: outside ? 'outside the project' : 'unreadable name',
-    action: outside
-      ? REASONS.outside
-      : !declaration
-        ? REASONS.unresolved
-        : REASONS.byHand,
+    ...reason,
   });
 };
 
@@ -67,10 +67,7 @@ export interface Followed {
   types: ts.TypeNode[];
 }
 
-/**
- * Unwraps an expression and follows names to their `const`. It reports a name
- * that it cannot follow, and returns `undefined`.
- */
+/** Returns `undefined` for a name that it cannot follow, and reports it. */
 export const follow = (
   pass: Pass,
   expression: ts.Expression,
@@ -256,25 +253,31 @@ const walkField = (pass: Pass, expression: ts.Expression) => {
   });
 };
 
+// Only a v3 field that the command can read, in a file that it edits, counts.
+// The walk reports every other name at its import.
 const holdsV3Fields = (
-  checker: ts.TypeChecker,
+  project: Project,
   expression: ts.Expression,
   seen: Set<ts.Node> = new Set()
 ): boolean => {
+  const { checker, editable } = project;
   const node = unwrap(expression);
   const id = nameOf(checker, node);
   if (id) {
     const declaration = declarationOf(checker, id);
     const value = declaration && constValue(declaration);
-    // A person has to look at a value that the command cannot read.
-    return !value || holdsV3Fields(checker, value, seen);
+    return (
+      !!value &&
+      editable.has(declaration.getSourceFile()) &&
+      holdsV3Fields(project, value, seen)
+    );
   }
   if (seen.has(node)) return false;
   seen.add(node);
   if (ts.isArrayLiteralExpression(node)) {
     return node.elements.some((element) =>
       holdsV3Fields(
-        checker,
+        project,
         ts.isSpreadElement(element) ? element.expression : element,
         seen
       )
@@ -299,7 +302,7 @@ const walkTemplate = (pass: Pass, expression: ts.Expression) => {
     return;
   }
   const fields = literalValue(node, 'fields');
-  if (fields && holdsV3Fields(pass.project.checker, fields)) {
+  if (fields && holdsV3Fields(pass.project, fields)) {
     report(pass, node, {
       kind: 'template',
       name,

@@ -40,7 +40,9 @@ const declaredNames = (source: ts.SourceFile): Set<string> => {
         ts.isNamespaceImport(node) ||
         ts.isTypeAliasDeclaration(node) ||
         ts.isInterfaceDeclaration(node) ||
-        ts.isEnumDeclaration(node))
+        ts.isEnumDeclaration(node) ||
+        ts.isModuleDeclaration(node) ||
+        ts.isImportEqualsDeclaration(node))
     ) {
       names.add(name.text);
     }
@@ -355,14 +357,14 @@ const migrateFile = (pass: Pass, source: ts.SourceFile) => {
     }
   }
 
+  // A file that needs a v4 import always has an import: the one for
+  // `defineConfig`, or the v3 one.
   if (pending.length) {
-    const last = declarations.at(-1);
-    const at = last?.end ?? 0;
-    const text = declarationText(pending, last, source);
+    const last = declarations.at(-1)!;
     addEdits(pass, source, {
-      start: at,
-      end: at,
-      text: last ? `${eolOf(source)}${text}` : `${text}${eolOf(source)}`,
+      start: last.end,
+      end: last.end,
+      text: `${eolOf(source)}${declarationText(pending, last, source)}`,
     });
   }
 };

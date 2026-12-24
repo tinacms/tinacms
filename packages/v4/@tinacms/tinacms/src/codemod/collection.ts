@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { COLLECTION_FORMATS } from '../core/schema/types';
+import { BUILT_IN_FORMATS } from '../plugins/content/local/adapters/format-adapters';
 import {
   findProperty,
   hasSpreadOrComputed,
@@ -16,8 +16,6 @@ import {
 } from './pass';
 import { REASONS } from './report';
 import { V3_OPTIONS } from './v3-options';
-
-const formats: readonly string[] = COLLECTION_FORMATS;
 
 const V4_ONLY = ['allowedActions', 'hooks', 'description', 'hidden', 'help'];
 
@@ -76,7 +74,8 @@ export const convertCollection = (
       const problem = literal ? pathProblem(literal.text) : REASONS.unreadPath;
       if (problem) setting(problem);
     } else if (key === 'format') {
-      if (literal && !formats.includes(literal.text)) setting(REASONS.format);
+      if (literal && !BUILT_IN_FORMATS.includes(literal.text))
+        setting(REASONS.format);
     } else if (key === 'fields' || key === 'templates') {
       if (raw) walkList(pass, raw, key);
       else setting(REASONS.byHand);

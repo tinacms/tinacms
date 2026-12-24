@@ -1,5 +1,3 @@
-import { COLLECTION_FORMATS } from '../core/schema/types';
-
 export interface Item {
   file: string;
   pos: number;
@@ -15,15 +13,15 @@ const AUTH = 'Use a v4 auth plugin (`_docs/auth-plugins.md`).';
 const CALLBACK = 'No v4 equivalent. Write a plugin (`_docs/plugins.md`).';
 const SEARCH = 'Use `defineSearchPlugin` or `tinaCloud({ search })`.';
 const CLOUD =
-  'Add `const clientId = <your value>`. Add `const isLocal = !clientId`. In `plugins`, write the local plugin calls as `...(isLocal ? [<those calls>] : [tinaCloud({ clientId })])`. Keep each call and its options. This command adds the local plugins when you have no `plugins`. Then delete these. v4 takes no token or branch here.';
+  'Add `const clientId = <your value>`. Add `const isLocal = !clientId`. In `plugins`, write the local plugin calls as `...(isLocal ? [<those calls>] : [tinaCloud({ clientId })])`. Keep each call and its options. If you have no `plugins`, this command adds the calls or lists what to add. Then delete these. v4 takes no token or branch here.';
 const COLLECTION_DEFAULT =
   'Set `defaultValue` on each field, as a plain value. v4 fills a new document from those.';
 
 const MEDIA = [
   'v4 sets media on its plugins. Do these in order.',
-  '(1) Give `localMediaPlugin` and `tinaLocalDataLayerVitePlugin` the `mediaRoot` from here, with no slash at its ends. This command gives it only to a `localMediaPlugin` that it adds, and only when it can read the value. If `mediaRoot` is empty, choose a folder, because v4 needs one.',
+  '(1) Give `localMediaPlugin` and `tinaLocalDataLayerVitePlugin` the `mediaRoot` from here, with no slash at its ends. This command gives it only to a `localMediaPlugin` that it adds itself. It does so only when it can read the value. If `mediaRoot` is empty, choose a folder. v4 needs one.',
   '(2) v4 keeps media under `build.publicFolder`. Move image files there if they are in another place.',
-  '(3) v4 stores the path inside that folder, such as `hero.jpg`. v3 stored `/uploads/hero.jpg` or a full URL. Update the image paths in your documents. Check your site code.',
+  '(3) v4 stores the path inside that folder, such as `hero.jpg`. A v3 document holds `/uploads/hero.jpg` or a full URL. Update the image paths in your documents. Check your site code.',
   '(4) `localMediaPlugin` and `tinaCloud` have no setting for `static`, `accept` or `loadCustomStore`. If you use one of these, write a media plugin (`_docs/media-plugins.md`). Without it, editors can upload, move and delete files.',
   '(5) Delete `media` last.',
 ].join(' ');
@@ -62,7 +60,7 @@ export const REASONS = {
   spread: 'Write the settings out, then run again.',
   unresolved: 'The command cannot resolve the name. Check the import.',
   outside:
-    'The command does not edit this code. Move it into a file of the project that the command edits, or ask its package for a v4 version.',
+    'The command does not edit this code. Move it into a file of the project that the command edits. You can also ask its package for a v4 version.',
   missingType: 'Register a field plugin with that type, or remove the field.',
   builders: 'Write it with the `t.*` builders.',
   byHand: 'This command cannot read this code.',
@@ -74,15 +72,18 @@ export const REASONS = {
     'v4 needs a folder. Move the documents into one. Then update the references and site code that name the old paths.',
   slash: 'Remove the slash from each end. v4 does not strip it.',
   unreadPath:
-    'This command cannot read the value. Check that it has no slash at an end, because v4 does not strip it.',
-  format: `v4 reads ${new Intl.ListFormat('en-GB').format(COLLECTION_FORMATS)}.`,
+    'This command cannot read the value. v4 does not strip a slash at an end. Check that the value has none.',
+  format:
+    "The local content plugin reads md, mdx and json. Convert the documents to one of these, and write that format here. To keep YAML, name the files `.yaml` and write `format: 'yaml'`. Then give `tinaLocalDataLayerVitePlugin` your own adapter in `formatAdapters`. If you already do, leave this.",
+  noPlugins:
+    "v4 needs `plugins`. The command adds none here, because another config can read this object. If another config spreads this object, first write that config's own `plugins` after the spread. Then add `plugins: [localContentPlugin(), localMediaPlugin()]` here. Import both from `@tinacms/tinacms`.",
   noFormat:
-    "v3 used `md` here, and v4 needs it written. Another collection can take its format from this one, as `{ format: 'mdx', ...Post }` or `Post.format ?? 'mdx'` does. Give that one its own literal `format` first, after any `...Post`. Then write `format: 'md'` here.",
+    "The v3 default is `md`. v4 has no default. Another collection can take its format from this one, as `{ format: 'mdx', ...Post }` or `Post.format ?? 'mdx'` does. Give that one its own literal `format` first, after any `...Post`. Then write `format: 'md'` here.",
   build:
     'v4 takes only `publicFolder` and `outputFolder` in `build`. Check that it holds nothing else.',
   plainObject: 'Write it as a plain object, then run again.',
   v3Import: 'v4 has no `tinacms` package. Replace this import.',
-  env: 'v4 also loads the config in the browser. Use what your bundler exposes there. Check the files that the config imports too. This list covers only the files that hold the config.',
+  env: 'v4 also loads the config in the browser. Use what your bundler exposes there. This list covers only the files that hold the config. Check the files that the config imports too.',
 };
 
 export interface Place {
