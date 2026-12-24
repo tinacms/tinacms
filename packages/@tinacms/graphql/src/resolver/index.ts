@@ -8,7 +8,7 @@ import { JSONPath } from 'jsonpath-plus';
 import { NAMER } from '../ast-builder';
 import { Database } from '../database';
 import { parseMDX, serializeMDX } from '../mdx';
-import { assertShape, lastItem, sequential } from '../util';
+import { assertShape, lastItem, sequential, storageKeys } from '../util';
 import { visitReferences } from '../references/visit';
 
 import type {
@@ -34,7 +34,10 @@ import {
   REFS_COLLECTIONS_SORT_KEY,
   REFS_PATH_FIELD,
   REFS_REFERENCE_FIELD,
+  ensureUTC,
   makeFilterChain,
+  OP,
+  INDEX_FIELD_MAX_LENGTH,
 } from '../database/datalayer';
 import { TinaGraphQLError, TinaParseDocumentError } from './error';
 import { collectConditionsForField, resolveReferences } from './filter-utils';
@@ -66,9 +69,12 @@ export type CtxUser = { sub?: string } | null | undefined;
 // write back a copy read before another one. Per process, so instances can race.
 const authCollectionWrites = new WeakMap<Database, Promise<unknown>>();
 
-type UpdateDocumentArgs = {
-  collectionName: string;
-  relativePath: string;
+// A rename or delete can rewrite references in any document, so it holds the whole database.
+const activeWrites = new WeakMap<Database, Set<string | null>>();
+
+type DocumentPath = { collectionName: string; relativePath: string };
+type CreateDocumentArgs = DocumentPath & { body: Record<string, unknown> };
+type UpdateDocumentArgs = DocumentPath & {
   newRelativePath?: string;
   newBody?: Record<string, unknown>;
 };
@@ -80,6 +86,46 @@ interface ResolverConfig {
   isAudit: boolean;
   ctxUser?: CtxUser;
 }
+
+const preserveKeyOrder = (
+  existing: object,
+  updated: Record<string, unknown>
+) => ({
+  ...Object.fromEntries(
+    Object.keys(existing)
+      .filter((key) => Object.hasOwn(updated, key))
+      .map((key) => [key, updated[key]])
+  ),
+  ...updated,
+});
+
+// The editor may append a blank paragraph after the document content.
+const hasRichTextContent = (value: unknown): boolean => {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    !('type' in value) ||
+    value.type !== 'root' ||
+    !('children' in value) ||
+    !Array.isArray(value.children)
+  )
+    return false;
+  const first = value.children[0];
+  // The MDX serializer writes the first raw node's value verbatim.
+  if (first?.type === 'invalid_markdown')
+    return typeof first.value === 'string' && first.value.trim().length > 0;
+  return value.children.some((node) => {
+    if (node?.type !== 'p') return node != null;
+    return (
+      Array.isArray(node.children) &&
+      node.children.some(
+        (leaf: { type?: string; text?: string }) =>
+          (leaf?.type !== undefined && leaf.type !== 'text') ||
+          leaf?.text !== ''
+      )
+    );
+  });
+};
 
 export const createResolver = (args: ResolverConfig) => {
   return new Resolver(args);
@@ -101,15 +147,16 @@ export const resolveFieldData = async (
   switch (field.type) {
     case 'displayOnly':
       break;
-    case 'datetime':
-      // See you in March ;)
-      if (value instanceof Date) {
-        accumulator[field.name] = value.toISOString();
-      } else {
-        accumulator[field.name] = value;
-      }
-      break;
     case 'string':
+    case 'datetime': {
+      const formatDate = (date: unknown) =>
+        date instanceof Date ? date.toISOString() : date;
+      accumulator[field.name] =
+        field.list && Array.isArray(value)
+          ? value.map(formatDate)
+          : formatDate(value);
+      break;
+    }
     case 'boolean':
     case 'number':
       accumulator[field.name] = value;
@@ -132,25 +179,56 @@ export const resolveFieldData = async (
         tinaSchema.schema
       );
       break;
-    case 'rich-text':
-      // @ts-ignore value is unknown
-      const tree = parseMDX(value, field, (value) =>
-        resolveMediaRelativeToCloud(value, config, tinaSchema.schema)
-      );
-      if (tree?.children[0]?.type === 'invalid_markdown') {
-        if (isAudit) {
-          const invalidNode = tree?.children[0];
+    case 'rich-text': {
+      const parse = (source: unknown) => {
+        const tree = parseMDX(
+          source as string,
+          field,
+          (url) =>
+            resolveMediaRelativeToCloud(
+              url,
+              config,
+              tinaSchema.schema
+            ) as string
+        );
+        const first = tree?.children[0];
+        if (isAudit && first?.type === 'invalid_markdown') {
           throw new GraphQLError(
-            `${invalidNode?.message}${
-              invalidNode.position
-                ? ` at line ${invalidNode.position.start.line}, column ${invalidNode.position.start.column}`
+            `${first.message}${
+              first.position
+                ? ` at line ${first.position.start.line}, column ${first.position.start.column}`
                 : ''
             }`
           );
         }
+        return tree;
+      };
+      if (field.list) {
+        if (value == null) {
+          if (field.required && field.itemRequired !== undefined)
+            accumulator[field.name] = [];
+          return;
+        }
+        const emptyItem = () => (field.itemRequired ? parse('') : null);
+        assertShape<unknown[]>(value, (yup) => yup.array());
+        accumulator[field.name] = value.map((item) => {
+          if (item == null) return emptyItem();
+          // The Slate JSON parser consumes the stored tree directly.
+          if (
+            field.parser?.type === 'slatejson' &&
+            typeof item === 'object' &&
+            'children' in item &&
+            Array.isArray(item.children)
+          ) {
+            return parse(item);
+          }
+          return typeof item === 'string' ? parse(item) : emptyItem();
+        });
+      } else {
+        accumulator[field.name] = parse(value);
       }
-      accumulator[field.name] = tree;
       break;
+    }
     case 'object':
       if (field.list) {
         if (!value) {
@@ -587,7 +665,11 @@ export class Resolver {
           // @ts-ignore FIXME Argument of type 'unknown' is not assignable to parameter of type '{ [fieldName: string]: string | { [key: string]: unknown; } | (string | { [key: string]: unknown; })[]; }'
           ...(await this.buildFieldMutations(
             fieldValue[template.name],
-            template
+            template,
+            !Array.isArray(existingData) &&
+              existingData?._template === templateName
+              ? existingData
+              : undefined
           )),
           //@ts-ignore
           _template: template.name,
@@ -655,23 +737,11 @@ export class Resolver {
     return this.getDocument(realPath);
   };
 
-  /**
-   * Returns top-level fields which are not defined in the collection, so their
-   * values are not eliminated from Tina when new values are saved
-   */
+  // Keep stored fields that are no longer in the schema.
   public resolveLegacyValues = (oldDoc, collection: Collection<true>) => {
     const legacyValues = {};
     Object.entries(oldDoc).forEach(([key, value]) => {
-      const reservedKeys = [
-        '$_body',
-        '_collection',
-        '_keepTemplateKey',
-        '_template',
-        '_relativePath',
-        '_id',
-      ];
-      // ignore reserved keys
-      if (reservedKeys.includes(key)) {
+      if (storageKeys.has(key)) {
         return;
       }
       // if we have a template key and templates in the collection
@@ -711,13 +781,6 @@ export class Resolver {
     return this.tinaSchema.getCollection(collectionName);
   };
 
-  /**
-   * validatePath ensures that the provided path remains within the boundaries
-   * of the collection's directory and that the file extension matches the
-   * collection's configured format. This is a critical security check to prevent
-   * path traversal attacks where a user might attempt to read or write files
-   * outside of the intended collection.
-   */
   private static sanitizePath(input: string): string {
     if (input.includes('\0')) {
       throw new Error('Invalid path: null bytes are not allowed');
@@ -725,11 +788,6 @@ export class Resolver {
     return input.replace(/\\/g, '/');
   }
 
-  /**
-   * Validates that relativePath is non-empty and contains only allowed
-   * characters: a-z, A-Z, 0-9, hyphens, underscores, periods, and
-   * forward slashes.
-   */
   private static validateRelativePath(relativePath: string): void {
     if (!relativePath.trim()) {
       throw new Error(
@@ -828,21 +886,65 @@ export class Resolver {
     throw new Error('Not authorized');
   };
 
+  private hasPartialUpdates() {
+    return this.tinaSchema
+      .getCollections()
+      .some(
+        (c) =>
+          c.fields?.some((f) => f.partialUpdates) ||
+          c.templates?.some((t) => t.fields.some((f) => f.partialUpdates))
+      );
+  }
+
+  private async withDocumentWrite<T>(
+    document: DocumentPath | null,
+    write: () => Promise<T>
+  ) {
+    if (!this.hasPartialUpdates()) return write();
+    const key = document
+      ? this.getValidatedPath(document.collectionName, document.relativePath)
+          .realPath
+      : null;
+    const writes = activeWrites.get(this.database) ?? new Set<string | null>();
+    if (writes.has(null) || (key === null ? writes.size : writes.has(key)))
+      throw new Error('Concurrent document write. Refresh and retry.');
+    activeWrites.set(this.database, writes);
+    writes.add(key);
+    try {
+      return await write();
+    } finally {
+      writes.delete(key);
+      if (!writes.size) activeWrites.delete(this.database);
+    }
+  }
+
   private assertReferenceUpdates = async (
     realPath: string,
-    collection: Collection<true>
+    collection: Collection<true>,
+    operation: 'rename' | 'delete'
   ) => {
-    if (!this.tinaSchema.getCollections().some((c) => c.isAuthCollection)) {
+    const collections = this.tinaSchema.getCollections();
+    const validateRemoval = operation === 'delete' && this.hasPartialUpdates();
+    if (!validateRemoval && !collections.some((c) => c.isAuthCollection))
       return;
-    }
     const collRefs = await this.findReferences(realPath, collection);
     for (const docsWithRefs of Object.values(collRefs)) {
       for (const pathToDocWithRef of Object.keys(docsWithRefs)) {
+        if (operation === 'delete' && pathToDocWithRef === realPath) continue;
+        const source =
+          this.tinaSchema.getCollectionByFullPath(pathToDocWithRef);
         await this.assertAuthCollectionWrite({
-          collection: this.tinaSchema.getCollectionByFullPath(pathToDocWithRef),
+          collection: source,
           realPath: pathToDocWithRef,
           op: 'update',
         });
+        if (validateRemoval) {
+          // Check all rewrites before deleting. The write pass reads fresh data.
+          const copy = structuredClone(await this.getRaw(pathToDocWithRef));
+          visitReferences(copy, source, this.tinaSchema, (reference) => {
+            if (reference.value === realPath) reference.replace(null);
+          });
+        }
       }
     }
   };
@@ -901,18 +1003,7 @@ export class Resolver {
     }
   };
 
-  /**
-   * Helper method to get collection and construct validated path.
-   * This encapsulates the common pattern of getting a collection, joining paths,
-   * and validating the result, ensuring security checks are always performed.
-   *
-   * @param collectionName - Name of the collection
-   * @param relativePath - Relative path within the collection
-   * @param options - Optional configuration
-   * @returns Object containing the collection and the validated real path,
-   * normalized to POSIX separators so it matches the document identities and
-   * reference values stored in content files on every platform
-   */
+  // Stored references use POSIX paths.
   private getValidatedPath = (
     collectionName: string,
     relativePath: string,
@@ -1000,15 +1091,14 @@ export class Resolver {
     return this.getDocument(realPath);
   };
 
-  public resolveCreateDocument = async ({
+  public resolveCreateDocument = (args: CreateDocumentArgs) =>
+    this.withDocumentWrite(args, () => this.createDocument(args));
+
+  private createDocument = async ({
     collectionName,
     relativePath,
     body,
-  }: {
-    collectionName: string;
-    relativePath: string;
-    body: Record<string, unknown>;
-  }) => {
+  }: CreateDocumentArgs) => {
     const { collection, realPath } = this.getValidatedPath(
       collectionName,
       relativePath
@@ -1036,8 +1126,8 @@ export class Resolver {
       args.collectionName,
       args.relativePath
     );
-    return this.withAuthCollectionLock(realPath, () =>
-      this.updateDocument(args)
+    return this.withDocumentWrite(args.newRelativePath ? null : args, () =>
+      this.withAuthCollectionLock(realPath, () => this.updateDocument(args))
     );
   };
 
@@ -1095,7 +1185,7 @@ export class Resolver {
         realPath: newRealPath,
         op: 'rename',
       });
-      await this.assertReferenceUpdates(realPath, collection);
+      await this.assertReferenceUpdates(realPath, collection, 'rename');
 
       // update the document
       await this.database.put(newRealPath, doc._rawData, collection.name);
@@ -1117,27 +1207,26 @@ export class Resolver {
     if (collection.isAuthCollection) {
       assertNewUsersHavePasswords(collection, newBody, doc?._rawData);
     }
+    const fields =
+      collection.fields ??
+      collection.templates?.find((t) => t.name === doc._rawData._template)
+        ?.fields;
+    const partial = fields?.some((field) => field.partialUpdates);
+    const existing = doc._rawData;
     const params = await this.buildObjectMutations(
       newBody,
       collection,
-      doc?._rawData
+      existing
     );
-    const legacyValues = this.resolveLegacyValues(
-      doc?._rawData || {},
-      collection
-    );
-    await this.database.put(
-      realPath,
-      { ...legacyValues, ...params },
-      collection.name
-    );
+    const legacyValues = this.resolveLegacyValues(existing, collection);
+    const values: Record<string, unknown> = { ...legacyValues, ...params };
+    if (partial && '$_body' in existing) values.$_body = existing.$_body;
+    const updated = partial ? preserveKeyOrder(existing, values) : values;
+    await this.database.put(realPath, updated, collection.name);
     return this.getDocument(realPath);
   };
 
-  /**
-   * Rewrites the auth collection's user store without the admin check, so the
-   * caller must check the request user.
-   */
+  // The caller must authorize the request user. This internal write skips the admin check.
   public updateAuthDocumentInternal = async (
     update: (rawData: Record<string, any>) => Record<string, any>
   ) => {
@@ -1154,13 +1243,13 @@ export class Resolver {
     });
   };
 
-  public resolveDeleteDocument = async ({
+  public resolveDeleteDocument = (args: DocumentPath) =>
+    this.withDocumentWrite(null, () => this.removeDocument(args));
+
+  private removeDocument = async ({
     collectionName,
     relativePath,
-  }: {
-    collectionName: string;
-    relativePath: string;
-  }) => {
+  }: DocumentPath) => {
     const { collection, realPath } = this.getValidatedPath(
       collectionName,
       relativePath
@@ -1177,7 +1266,7 @@ export class Resolver {
     });
     const hasReferences = await this.hasReferences(realPath, collection);
     if (hasReferences) {
-      await this.assertReferenceUpdates(realPath, collection);
+      await this.assertReferenceUpdates(realPath, collection, 'delete');
     }
 
     const doc = await this.getDocument(realPath);
@@ -1474,45 +1563,108 @@ export class Resolver {
     };
   };
 
+  public async matchingReferencePaths(
+    targets: string[],
+    filter: Record<string, Record<string, object>>
+  ): Promise<string[]> {
+    const matches: string[][] = [];
+    for (const name of targets) {
+      if (!Object.hasOwn(filter, name) || filter[name] == null) continue;
+      const collection = this.tinaSchema.getCollection(name);
+      const criteria = structuredClone(filter[name]);
+      if (collection.templates && Object.keys(criteria).length) {
+        for (const template of collection.templates) {
+          const submitted = criteria[template.name];
+          if (!Object.hasOwn(criteria, template.name) || submitted == null)
+            continue;
+          const conditions = await this.resolveFilterConditions(
+            submitted as Record<string, Record<string, object>>,
+            template.fields,
+            `${name}.${template.name}`,
+            collection.format
+          );
+          conditions.push({
+            filterPath: '_template',
+            filterExpression: { _type: 'string', eq: template.name },
+          });
+          matches.push(
+            await this.referencePathsForConditions(name, conditions)
+          );
+        }
+      } else {
+        const conditions = await this.resolveFilterConditions(
+          criteria as Record<string, Record<string, object>>,
+          collection.fields ?? [],
+          name,
+          collection.format
+        );
+        matches.push(await this.referencePathsForConditions(name, conditions));
+      }
+    }
+    return matches.flat();
+  }
+
+  private async referencePathsForConditions(
+    collection: string,
+    conditions: FilterCondition[]
+  ) {
+    const filterChain = makeFilterChain({ conditions });
+    const [predicate] = filterChain;
+    let sort: string | undefined;
+    if (
+      filterChain.length === 1 &&
+      !predicate.list &&
+      // Numeric keys round values and can put padding before a minus sign.
+      predicate.type !== 'number' &&
+      (typeof predicate.rightOperand !== 'string' ||
+        (predicate.rightOperand.length > 0 &&
+          predicate.rightOperand.length < INDEX_FIELD_MAX_LENGTH)) &&
+      !(
+        'operator' in predicate &&
+        (predicate.operator === OP.IN || predicate.operator === OP.EXISTS)
+      )
+    ) {
+      const indexes = await this.database.getIndexDefinitions();
+      const field = predicate.pathExpression;
+      const index = indexes[collection]?.[field];
+      if (
+        index?.fields?.length === 1 &&
+        index.fields[0].name === field &&
+        !index.fields[0].list &&
+        index.fields[0].type === predicate.type
+      ) {
+        sort = field;
+      }
+    }
+    const { edges } = await this.database.query(
+      { collection, filterChain, sort, first: -1 },
+      (path: string) => path
+    );
+    return edges.map((edge) => edge.node);
+  }
+
   private referenceResolver = async (
     filter: Record<string, object>,
     fieldDefinition: ReferenceType<true>
   ) => {
-    const referencedCollection = this.tinaSchema.getCollection(
-      fieldDefinition.collections[0]
-    );
-    if (!referencedCollection) {
-      throw new Error(
-        `Unable to find collection for ${fieldDefinition.collections[0]} querying ${fieldDefinition.name}`
-      );
-    }
-
-    const sortKeys = Object.keys(
-      filter[fieldDefinition.name][referencedCollection.name]
-    );
-    const resolvedCollectionConnection = await this.resolveCollectionConnection(
-      {
-        args: {
-          sort: sortKeys.length === 1 ? sortKeys[0] : undefined,
-          filter: {
-            ...filter[fieldDefinition.name][referencedCollection.name],
-          },
-          first: -1,
-        },
-        collection: referencedCollection,
-        hydrator: (path) => path, // just return the path
-      }
-    );
-
-    const { edges } = resolvedCollectionConnection;
-    const values = edges.map((edge) => edge.node);
-    return { edges, values };
+    const submitted = filter[fieldDefinition.name] as Record<
+      string,
+      Record<string, object>
+    >;
+    const targets = fieldDefinition.collections;
+    const criteria =
+      !targets.includes('filter') && submitted?.filter
+        ? (submitted.filter as Record<string, Record<string, object>>)
+        : submitted;
+    const values = await this.matchingReferencePaths(targets, criteria ?? {});
+    return { edges: values.map((node) => ({ node })), values };
   };
 
   private async resolveFilterConditions(
     filter: Record<string, Record<string, object>>,
     fields: TinaField[],
-    collectionName
+    collectionName: string,
+    format: Collection['format']
   ) {
     const conditions: FilterCondition[] = [];
     const conditionCollector = (condition: FilterCondition) => {
@@ -1530,16 +1682,18 @@ export class Resolver {
     await resolveReferences(filter, fields, this.referenceResolver);
 
     for (const fieldName of Object.keys(filter)) {
-      const field = (fields as any[]).find(
-        (field) => field.name === fieldName
-      ) as any;
+      const field = fields.find((field) => field.name === fieldName);
       if (!field) {
         throw new Error(
           `${fieldName} not found in collection ${collectionName}`
         );
       }
+      const body =
+        'isBody' in field &&
+        field.isBody &&
+        (format === 'md' || format === 'mdx');
       collectConditionsForField(
-        fieldName,
+        body ? '$_body' : fieldName,
         field,
         filter[fieldName],
         '',
@@ -1560,12 +1714,14 @@ export class Resolver {
     hydrator?: (string) => any;
   }) => {
     let conditions: FilterCondition[];
+    const templateFilters: [string, ReturnType<typeof makeFilterChain>][] = [];
     if (args.filter) {
       if (collection.fields) {
         conditions = await this.resolveFilterConditions(
           args.filter as Record<string, Record<string, object>>,
           collection.fields as TinaField[],
-          collection.name
+          collection.name,
+          collection.format
         );
       } else if (collection.templates) {
         for (const templateName of Object.keys(args.filter)) {
@@ -1574,11 +1730,17 @@ export class Resolver {
           );
 
           if (template) {
-            conditions = await this.resolveFilterConditions(
+            if (args.filter[templateName] == null) continue;
+            const predicates = await this.resolveFilterConditions(
               args.filter[templateName],
               template.fields as TinaField[],
-              `${collection.name}.${templateName}`
+              `${collection.name}.${templateName}`,
+              collection.format
             );
+            templateFilters.push([
+              templateName,
+              makeFilterChain({ conditions: predicates }),
+            ]);
           } else {
             throw new Error(
               `Error template not found: ${templateName} in collection ${collection.name}`
@@ -1589,6 +1751,7 @@ export class Resolver {
     }
 
     const queryOptions = {
+      templateFilters,
       filterChain: makeFilterChain({
         conditions: conditions || [],
       }),
@@ -1620,13 +1783,8 @@ export class Resolver {
     };
   };
 
-  /**
-   * Repoints every reference to `from` at `to`, or clears it when `to` is null.
-   *
-   * Each referring document is re-walked rather than addressed by the locators the index stored,
-   * since a stored path cannot address a reference inside rich text. Only a document the walk
-   * changed is written back.
-   */
+  // Re-walk each document because index paths cannot locate references inside rich text.
+  // A null destination clears the reference. Only changed documents are saved.
   private rewriteReferences = async (
     from: string,
     to: string | null,
@@ -1672,12 +1830,6 @@ export class Resolver {
     }
   };
 
-  /**
-   * Checks if a document has references to it
-   * @param id  The id of the document to check for references
-   * @param c The collection to check for references
-   * @returns true if the document has references, false otherwise
-   */
   private hasReferences = async (id: string, c: Collection) => {
     let count = 0;
     await this.database.query(
@@ -1711,12 +1863,7 @@ export class Resolver {
     return false;
   };
 
-  /**
-   * Finds references to a document
-   * @param id the id of the document to find references to
-   * @param c the collection to find references in
-   * @returns a map of references to the document
-   */
+  // Group reference locations by collection and referring document.
   private findReferences = async (id: string, c: Collection) => {
     const references: Record<string, Record<string, string[]>> = {};
     await this.database.query(
@@ -1762,6 +1909,71 @@ export class Resolver {
     existingData?: Record<string, any>
   ) => {
     const accum: { [key: string]: unknown } = {};
+    for (const field of template.fields) {
+      const value = fieldParams[field.name];
+      if (field.partialUpdates && value === undefined && existingData) {
+        if (Object.prototype.hasOwnProperty.call(existingData, field.name))
+          accum[field.name] = existingData[field.name];
+        continue;
+      }
+      if (field.type === 'string' && field.isSelect) {
+        if (value == null || (Array.isArray(value) && value.length === 0)) {
+          if (field.required) throw new Error(`Required select: ${field.name}`);
+          continue;
+        }
+        const required = field.itemRequired ?? field.required;
+        const allowed = new Set(
+          field.options?.map((option) =>
+            typeof option === 'string' ? option : option.value
+          )
+        );
+        for (const item of Array.isArray(value) ? value : [value]) {
+          if (item == null || item === '') {
+            if (required) throw new Error(`Required select: ${field.name}`);
+            continue;
+          }
+          if (typeof item !== 'string' || !allowed.has(item))
+            throw new Error(`${field.name} must be one of the listed options`);
+        }
+        continue;
+      }
+      if (field.partialUpdates && !field.list) {
+        if (
+          field.required &&
+          (value == null ||
+            value === '' ||
+            (field.type === 'rich-text' && !hasRichTextContent(value)))
+        )
+          throw new Error(`Required ${field.type}: ${field.name}`);
+        continue;
+      }
+      if (
+        !('itemRequired' in field) ||
+        !field.list ||
+        field.itemRequired === undefined
+      )
+        continue;
+      if (
+        field.required &&
+        (value == null || (Array.isArray(value) && value.length === 0))
+      )
+        throw new Error(`Required list: ${field.name}`);
+      if (
+        field.itemRequired &&
+        Array.isArray(value) &&
+        value.some(
+          (item: unknown) =>
+            item == null ||
+            (field.type === 'rich-text' && !hasRichTextContent(item)) ||
+            ((field.type === 'string' ||
+              field.type === 'image' ||
+              field.type === 'reference') &&
+              item === '')
+        )
+      ) {
+        throw new Error(`Expected a value for each item in ${field.name}`);
+      }
+    }
     // since password fields may not always be set, we use the template fields to populate an empty string
     for (const passwordField of template.fields.filter(
       (f) => f.type === 'password'
@@ -1784,12 +1996,39 @@ export class Resolver {
       if (!field) {
         throw new Error(`Expected to find field by name ${fieldName}`);
       }
+      if (
+        fieldValue === null &&
+        ((field.type === 'object' && field.partialUpdates) ||
+          ((field.list || field.partialUpdates) && field.type === 'rich-text'))
+      ) {
+        accum[fieldName] = null;
+        continue;
+      }
       switch (field.type) {
         case 'displayOnly':
           break;
         case 'datetime':
-          // @ts-ignore FIXME: Argument of type 'string | { [key: string]: unknown; } | (string | { [key: string]: unknown; })[]' is not assignable to parameter of type 'string'
-          accum[fieldName] = resolveDateInput(fieldValue, field);
+          if (fieldValue === null) {
+            if (field.required)
+              throw new Error(
+                `Required ${field.list ? 'list' : 'datetime'}: ${fieldName}`
+              );
+            accum[fieldName] = null;
+          } else if (field.list && Array.isArray(fieldValue)) {
+            accum[fieldName] = fieldValue.map((item: unknown) => {
+              if (item === null && !(field.itemRequired ?? field.required))
+                return null;
+              if (typeof item !== 'string') throw new Error('Invalid Date');
+              // Match the serialized document so reindexing removes the
+              // same list sort key that the mutation wrote.
+              return resolveDateInput(ensureUTC(item)).toISOString();
+            });
+          } else {
+            const date = fieldValue as string;
+            accum[fieldName] = resolveDateInput(
+              field.partialUpdates ? ensureUTC(date) : date
+            );
+          }
           break;
         case 'string':
         case 'boolean':
@@ -1807,13 +2046,29 @@ export class Resolver {
             this.tinaSchema.schema
           );
           break;
-        case 'object':
-          accum[fieldName] = await this.buildObjectMutations(
+        case 'object': {
+          const previous = existingData?.[fieldName];
+          const next = await this.buildObjectMutations(
             fieldValue,
             field,
-            existingData?.[fieldName]
+            previous
           );
+          if (
+            field.partialUpdates &&
+            !field.list &&
+            typeof fieldValue === 'object' &&
+            previous &&
+            typeof previous === 'object' &&
+            !Array.isArray(previous)
+          ) {
+            const retained = Object.entries(previous).filter(
+              ([key]) =>
+                !Object.hasOwn(fieldValue, key) || Object.hasOwn(next, key)
+            );
+            accum[fieldName] = { ...Object.fromEntries(retained), ...next };
+          } else accum[fieldName] = next;
           break;
+        }
         case 'password':
           if (typeof fieldValue !== 'object') {
             throw new Error(
@@ -1836,16 +2091,36 @@ export class Resolver {
             };
           }
           break;
-        case 'rich-text':
-          // @ts-ignore
-          accum[fieldName] = serializeMDX(fieldValue, field, (fieldValue) =>
-            resolveMediaCloudToRelative(
-              fieldValue as string,
-              this.config,
-              this.tinaSchema.schema
+        case 'rich-text': {
+          const serialize = (item: unknown) => {
+            const tree = item as Parameters<typeof serializeMDX>[0];
+            const first = tree?.children?.[0];
+            if (
+              field.partialUpdates &&
+              field.parser?.type === 'markdown' &&
+              first?.type === 'invalid_markdown' &&
+              typeof first.value === 'string'
             )
-          );
+              return first.value;
+            return serializeMDX(
+              tree,
+              field,
+              (url) =>
+                resolveMediaCloudToRelative(
+                  url,
+                  this.config,
+                  this.tinaSchema.schema
+                ) as string
+            );
+          };
+          accum[fieldName] =
+            field.list && Array.isArray(fieldValue)
+              ? fieldValue.map((item) =>
+                  item == null ? null : serialize(item)
+                )
+              : serialize(fieldValue);
           break;
+        }
         case 'reference':
           accum[fieldName] = fieldValue;
           break;
@@ -1854,30 +2129,12 @@ export class Resolver {
           throw new Error(`No mutation builder for field type ${field.type}`);
       }
     }
-    return accum;
+    return existingData && template.fields.some((field) => field.partialUpdates)
+      ? preserveKeyOrder(existingData, accum)
+      : accum;
   };
 
-  /**
-   * A mutation looks nearly identical between updateDocument:
-   * ```graphql
-   * updateDocument(collection: $collection,relativePath: $path, params: {
-   *   post: {
-   *     title: "Hello, World"
-   *   }
-   * })`
-   * ```
-   * and `updatePostDocument`:
-   * ```graphql
-   * updatePostDocument(relativePath: $path, params: {
-   *   title: "Hello, World"
-   * })
-   * ```
-   * The problem here is that we don't know whether the payload came from `updateDocument`
-   * or `updatePostDocument` (we could, but for now it's easier not to pipe those details through),
-   * But we do know that when given a `args.collection` value, we can assume that
-   * this was a `updateDocument` request, and thus - should grab the data
-   * from the corresponding field name in the key
-   */
+  // Generic mutations nest fields under params[collection]. Collection-specific mutations pass fields directly.
   private buildParams = (args: unknown) => {
     try {
       assertShape<{
@@ -1907,9 +2164,6 @@ export class Resolver {
 }
 
 const resolveDateInput = (value: string) => {
-  /**
-   * Convert string to `new Date()`
-   */
   const date = new Date(value);
   if (!isValid(date)) {
     throw 'Invalid Date';

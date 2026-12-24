@@ -210,6 +210,8 @@ type SearchableTextField = {
 };
 
 export interface BaseField {
+  /** V4 updates preserve omitted fields. */
+  partialUpdates?: boolean;
   label?: string | boolean;
   required?: boolean;
   indexed?: boolean;
@@ -231,6 +233,10 @@ export type StringField = (
     isTitle?: boolean;
     isBody?: boolean;
     options?: Option[];
+    /** A v4 select restricts writes to the configured option values. */
+    isSelect?: boolean;
+    /** Whether each string list entry is required independently of the list. */
+    itemRequired?: boolean;
     width?: 'full' | 'half';
   };
 
@@ -241,6 +247,7 @@ export type NumberField = (
 ) &
   BaseField & {
     type: 'number';
+    itemRequired?: boolean;
   };
 
 export type BooleanField = (
@@ -250,6 +257,7 @@ export type BooleanField = (
 ) &
   BaseField & {
     type: 'boolean';
+    itemRequired?: boolean;
   };
 
 type DateFormatProps = {
@@ -269,6 +277,8 @@ export type DateTimeField = (
 ) &
   BaseField & {
     type: 'datetime';
+    /** Whether each datetime entry is required independently of the list. */
+    itemRequired?: boolean;
   };
 
 /**
@@ -409,6 +419,7 @@ export type ImageField = (
 ) &
   BaseField & {
     type: 'image';
+    itemRequired?: boolean;
     /**
      * A function that returns the upload directory path based on the form values.
      * This is used to organize uploaded images into specific folders.
@@ -456,6 +467,9 @@ export type ReferenceField = (
 ) &
   BaseField & {
     type: 'reference';
+    itemRequired?: boolean;
+    /** Stored-order reference connections omit the sort argument. */
+    sortable?: boolean;
     /**
      * The names of the collections this field can use as a reference
      * ```ts
@@ -534,10 +548,15 @@ type RichTextAst = { type: 'root'; children: Record<string, unknown>[] };
 export type RichTextField<WithNamespace extends boolean = false> = (
   | FieldGeneric<RichTextAst, undefined>
   | FieldGeneric<RichTextAst, false>
+  | FieldGeneric<RichTextAst, true>
 ) &
   BaseField &
   SearchableTextField & {
     type: 'rich-text';
+    /** Omit unsupported rich-text predicates from generated GraphQL filters. */
+    filterable?: boolean;
+    /** Whether each entry of a rich-text list is required independently of the list. */
+    itemRequired?: boolean;
     /**
      * When using Markdown or MDX formats, this field's value
      * will be saved to the markdown body, while all other values
@@ -675,6 +694,7 @@ export type ObjectField<WithNamespace extends boolean = false> = (
      * When used without `list: true`, this does not do anything.
      */
     openFormOnCreate?: boolean;
+    itemRequired?: boolean;
   } & (
     | {
         type: 'object';

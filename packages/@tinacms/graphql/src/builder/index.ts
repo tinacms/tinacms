@@ -29,6 +29,11 @@ import type {
 import { TinaSchema } from '@tinacms/schema-tools';
 import { mapUserFields } from '../auth/utils';
 
+const documentTypesOf = (collection: Collection<true>) =>
+  (collection.templates ?? [collection]).map(({ namespace }) =>
+    NAMER.documentTypeName(namespace)
+  );
+
 export const createBuilder = async ({
   tinaSchema,
 }: {
@@ -43,7 +48,9 @@ export const createBuilder = async ({
  * storing a reference to how we can resolve that type when we come across it.
  */
 export class Builder {
+  readonly scalarFilters = new Set<string>();
   private maxDepth: number;
+  private readonly collectionsByName: Map<string, Collection<true>>;
   public tinaSchema: TinaSchema;
   public lookupMap: Record<string, LookupMapType>;
   constructor(
@@ -56,25 +63,15 @@ export class Builder {
       config?.tinaSchema.schema?.config?.client?.referenceDepth ?? 2;
     this.tinaSchema = config.tinaSchema;
     this.lookupMap = {};
+    this.collectionsByName = new Map(
+      config.tinaSchema.schema.collections.map((c) => [c.name, c])
+    );
   }
 
   private addToLookupMap = (lookup: LookupMapType) => {
     this.lookupMap[lookup.type] = lookup;
   };
 
-  /**
-   * ```graphql
-   * # ex.
-   * {
-   *   getCollection(collection: $collection) {
-   *     name
-   *     documents {...}
-   *   }
-   * }
-   * ```
-   *
-   * @param collections
-   */
   public buildCollectionDefinition = async (
     collections: Collection<true>[]
   ) => {
@@ -151,19 +148,6 @@ export class Builder {
     });
   };
 
-  /**
-   * ```graphql
-   * # ex.
-   * {
-   *   getCollections {
-   *     name
-   *     documents {...}
-   *   }
-   * }
-   * ```
-   *
-   * @param collections
-   */
   public buildMultiCollectionDefinition = async (
     collections: Collection<true>[]
   ) => {
@@ -178,17 +162,6 @@ export class Builder {
     });
   };
 
-  /**
-   * ```graphql
-   * # ex.
-   * {
-   *   node(id: $id) {
-   *     id
-   *     data {...}
-   *   }
-   * }
-   * ```
-   */
   public multiNodeDocument = async () => {
     const name = 'node';
     const args = [
@@ -212,19 +185,6 @@ export class Builder {
     });
   };
 
-  /**
-   * ```graphql
-   * # ex.
-   * {
-   *   getDocument(collection: $collection, relativePath: $relativePath) {
-   *     id
-   *     data {...}
-   *   }
-   * }
-   * ```
-   *
-   * @param collections
-   */
   public multiCollectionDocument = async (collections: Collection<true>[]) => {
     const name = 'document';
     const args = [
@@ -253,19 +213,6 @@ export class Builder {
     });
   };
 
-  /**
-   * ```graphql
-   * # ex.
-   * {
-   *   addPendingDocument(collection: $collection, relativePath: $relativePath, params: $params) {
-   *     id
-   *     data {...}
-   *   }
-   * }
-   * ```
-   *
-   * @param collections
-   */
   public addMultiCollectionDocumentMutation = async () => {
     return astBuilder.FieldDefinition({
       name: 'addPendingDocument',
@@ -291,19 +238,6 @@ export class Builder {
     });
   };
 
-  /**
-   * ```graphql
-   * # ex.
-   * {
-   *   createDocument(relativePath: $relativePath, params: $params) {
-   *     id
-   *     data {...}
-   *   }
-   * }
-   * ```
-   *
-   * @param collections
-   */
   public buildCreateCollectionDocumentMutation = async (
     collections: Collection<true>[]
   ) => {
@@ -334,19 +268,6 @@ export class Builder {
     });
   };
 
-  /**
-   * ```graphql
-   * # ex.
-   * {
-   *   updateDocument(relativePath: $relativePath, params: $params) {
-   *     id
-   *     data {...}
-   *   }
-   * }
-   * ```
-   *
-   * @param collections
-   */
   public buildUpdateCollectionDocumentMutation = async (
     collections: Collection<true>[]
   ) => {
@@ -376,19 +297,6 @@ export class Builder {
       type: astBuilder.TYPES.MultiCollectionDocument,
     });
   };
-  /**
-   * ```graphql
-   * # ex.
-   * {
-   *   deleteDocument(relativePath: $relativePath, params: $params) {
-   *     id
-   *     data {...}
-   *   }
-   * }
-   * ```
-   *
-   * @param collections
-   */
   public buildDeleteCollectionDocumentMutation = async (
     collections: Collection<true>[]
   ) => {
@@ -410,19 +318,6 @@ export class Builder {
       type: astBuilder.TYPES.MultiCollectionDocument,
     });
   };
-  /**
-   * ```graphql
-   * # ex.
-   * {
-   *   createFolder(folderName: $folderName, params: $params) {
-   *     id
-   *     data {...}
-   *   }
-   * }
-   * ```
-   *
-   * @param collections
-   */
   public buildCreateCollectionFolderMutation = async () => {
     return astBuilder.FieldDefinition({
       name: 'createFolder',
@@ -442,19 +337,6 @@ export class Builder {
       type: astBuilder.TYPES.MultiCollectionDocument,
     });
   };
-  /**
-   * ```graphql
-   * # ex.
-   * {
-   *   getPostDocument(relativePath: $relativePath) {
-   *     id
-   *     data {...}
-   *   }
-   * }
-   * ```
-   *
-   * @param collection
-   */
   public collectionDocument = async (collection: Collection<true>) => {
     const name = NAMER.queryName([collection.name]);
     const type = await this._buildCollectionDocumentType(collection);
@@ -523,20 +405,6 @@ export class Builder {
     return astBuilder.FieldDefinition({ type, name, args, required: false });
   };
 
-  /**
-   * Turns a collection into a fragment that gets updated on build. This fragment does not resolve references
-   * ```graphql
-   * # ex.
-   * fragment AuthorsParts on Authors {
-   *   name
-   *   avatar
-   *   ...
-   * }
-   * ```
-   *
-   * @public
-   * @param collection a TinaCloud collection
-   */
   public collectionFragment = async (collection: Collection<true>) => {
     const name = NAMER.dataTypeName(collection.namespace);
     const fragmentName = NAMER.fragmentName(collection.namespace);
@@ -552,20 +420,6 @@ export class Builder {
     });
   };
 
-  /**
-   * Given a collection this function returns its selections set. For example for Post this would return
-   *
-   * "
-   * body
-   * title
-   * ... on Author {
-   *   name
-   *   heroImg
-   * }
-   *
-   * But in the AST format
-   *
-   * */
   private _getCollectionFragmentSelections = async (
     collection: Collection<true>,
     depth: number
@@ -694,8 +548,8 @@ export class Builder {
           });
         });
 
-        return astBuilder.FieldWithSelectionSetDefinition({
-          name: field.name,
+        const selection = astBuilder.FieldWithSelectionSetDefinition({
+          name: field.list ? 'node' : field.name,
           selections: [
             ...selections,
             // This is ... on Document { id }
@@ -727,6 +581,16 @@ export class Builder {
             },
           ],
         });
+        if (!field.list) return selection;
+        return astBuilder.FieldWithSelectionSetDefinition({
+          name: field.name,
+          selections: [
+            astBuilder.FieldWithSelectionSetDefinition({
+              name: 'edges',
+              selections: [selection],
+            }),
+          ],
+        });
     }
   };
 
@@ -748,19 +612,6 @@ export class Builder {
     });
   }
 
-  /**
-   * ```graphql
-   * # ex.
-   * mutation {
-   *   updatePostDocument(relativePath: $relativePath, params: $params) {
-   *     id
-   *     data {...}
-   *   }
-   * }
-   * ```
-   *
-   * @param collection
-   */
   public updateCollectionDocumentMutation = async (
     collection: Collection<true>
   ) => {
@@ -783,19 +634,6 @@ export class Builder {
     });
   };
 
-  /**
-   * ```graphql
-   * # ex.
-   * mutation {
-   *   createPostDocument(relativePath: $relativePath, params: $params) {
-   *     id
-   *     data {...}
-   *   }
-   * }
-   * ```
-   *
-   * @param collection
-   */
   public createCollectionDocumentMutation = async (
     collection: Collection<true>
   ) => {
@@ -818,22 +656,6 @@ export class Builder {
     });
   };
 
-  /**
-   * ```graphql
-   * # ex.
-   * {
-   *   getPostList(first: 10) {
-   *     edges {
-   *       node {
-   *         id
-   *       }
-   *     }
-   *   }
-   * }
-   * ```
-   *
-   * @param collection
-   */
   public collectionDocumentList = async (collection: Collection<true>) => {
     const connectionName = NAMER.referenceConnectionType(collection.namespace);
 
@@ -851,10 +673,6 @@ export class Builder {
     });
   };
 
-  /**
-   * GraphQL type definitions which remain unchanged regardless
-   * of the supplied Tina schema. Ex. "node" interface
-   */
   public buildStaticDefinitions = () => staticDefinitions;
 
   private _buildCollectionDocumentType = async (
@@ -965,6 +783,62 @@ export class Builder {
     });
   };
 
+  // GraphQL requires at least one field per input type. Omit empty filters
+  // from connections and from other collections that reference them.
+  private readonly filterability = new WeakMap<Collectable, boolean>();
+
+  canFilter = (collection: Collectable): boolean => {
+    if (collection.namespace.length === 1) {
+      collection = this.collectionsByName.get(collection.name) ?? collection;
+    }
+    const cached = this.filterability.get(collection);
+    if (cached !== undefined) return cached;
+    // A recursive walk can stop at a cycle before reaching a scalar.
+    // Cache negative results only after a complete walk from this collection.
+    const result = this._canFilter(collection, new Set());
+    this.filterability.set(collection, result);
+    return result;
+  };
+
+  private _canFilter = (
+    collection: Collectable,
+    seen: Set<Collectable>
+  ): boolean => {
+    const cached = this.filterability.get(collection);
+    if (cached !== undefined) return cached;
+    if (seen.has(collection)) return false;
+    seen.add(collection);
+    if (collection.templates) {
+      return collection.templates.some((template) =>
+        this._canFilter(template, seen)
+      );
+    }
+    return collection.fields.some((field) => {
+      if (
+        field.type === 'rich-text' &&
+        (field.list || field.filterable === false)
+      )
+        return false;
+      if (field.type === 'displayOnly' || field.type === 'password')
+        return false;
+      if (
+        field.type === 'object' ||
+        (field.type === 'rich-text' && field.templates?.length)
+      ) {
+        return this._canFilter(field, seen);
+      }
+      if (field.type === 'reference') {
+        return field.collections.some((name) => {
+          const target = this.collectionsByName.get(name);
+          if (!target || !this._canFilter(target, seen)) return false;
+          this.filterability.set(target, true);
+          return true;
+        });
+      }
+      return true;
+    });
+  };
+
   private _filterCollectionDocumentType = async (
     collection: Collectable
   ): Promise<InputObjectTypeDefinitionNode> => {
@@ -972,12 +846,15 @@ export class Builder {
     if (t.type === 'union') {
       return astBuilder.InputObjectTypeDefinition({
         name: NAMER.dataFilterTypeName(t.namespace),
-        fields: await sequential(t.templates, async (template) => {
-          return astBuilder.InputValueDefinition({
-            name: template.namespace[template.namespace.length - 1],
-            type: await this._buildTemplateFilter(template),
-          });
-        }),
+        fields: await sequential(
+          t.templates.filter((template) => this.canFilter(template)),
+          async (template) => {
+            return astBuilder.InputValueDefinition({
+              name: template.namespace[template.namespace.length - 1],
+              type: await this._buildTemplateFilter(template),
+            });
+          }
+        ),
       });
     }
 
@@ -1036,19 +913,7 @@ export class Builder {
     collections: Collection<true>[];
     includeFolderType?: boolean;
   }) => {
-    const types: string[] = [];
-    collections.forEach((collection) => {
-      if (collection.fields) {
-        const typeName = NAMER.documentTypeName(collection.namespace);
-        types.push(typeName);
-      }
-      if (collection.templates) {
-        collection.templates.forEach((template) => {
-          const typeName = NAMER.documentTypeName(template.namespace);
-          types.push(typeName);
-        });
-      }
-    });
+    const types = collections.flatMap(documentTypesOf);
     if (includeFolderType) {
       types.push(astBuilder.TYPES.Folder);
     }
@@ -1073,6 +938,7 @@ export class Builder {
     collections,
     connectionNamespace,
     includeFolderFilter,
+    sortable,
   }: {
     fieldName: string;
     namespace: string[];
@@ -1080,6 +946,7 @@ export class Builder {
     collections: Collection<true>[];
     connectionNamespace: string[];
     includeFolderFilter?: boolean;
+    sortable?: boolean;
   }) => {
     const connectionName = NAMER.referenceConnectionType(namespace);
     this.addToLookupMap({
@@ -1095,6 +962,7 @@ export class Builder {
       nodeType: nodeType,
       collections,
       includeFolderFilter,
+      sortable,
     });
   };
 
@@ -1103,124 +971,37 @@ export class Builder {
       case 'displayOnly':
         return undefined;
       case 'boolean':
-        return astBuilder.InputValueDefinition({
-          name: field.name,
-          type: astBuilder.InputObjectTypeDefinition({
-            name: NAMER.dataFilterTypeName([field.type]),
-            fields: [
-              astBuilder.InputValueDefinition({
-                name: 'eq',
-                type: astBuilder.TYPES.Boolean,
-              }),
-              astBuilder.InputValueDefinition({
-                name: 'exists',
-                type: astBuilder.TYPES.Boolean,
-              }),
-            ],
-          }),
-        });
       case 'number':
-        return astBuilder.InputValueDefinition({
-          name: field.name,
-          type: astBuilder.InputObjectTypeDefinition({
-            name: NAMER.dataFilterTypeName([field.type]),
-            fields: [
-              astBuilder.InputValueDefinition({
-                name: 'lt',
-                type: astBuilder.TYPES.Number,
-              }),
-              astBuilder.InputValueDefinition({
-                name: 'lte',
-                type: astBuilder.TYPES.Number,
-              }),
-              astBuilder.InputValueDefinition({
-                name: 'gte',
-                type: astBuilder.TYPES.Number,
-              }),
-              astBuilder.InputValueDefinition({
-                name: 'gt',
-                type: astBuilder.TYPES.Number,
-              }),
-              astBuilder.InputValueDefinition({
-                name: 'eq',
-                type: astBuilder.TYPES.Number,
-              }),
-              astBuilder.InputValueDefinition({
-                name: 'exists',
-                type: astBuilder.TYPES.Boolean,
-              }),
-              astBuilder.InputValueDefinition({
-                name: 'in',
-                type: astBuilder.TYPES.Number,
-                list: true,
-              }),
-            ],
-          }),
-        });
       case 'datetime':
-        return astBuilder.InputValueDefinition({
-          name: field.name,
-          type: astBuilder.InputObjectTypeDefinition({
-            name: NAMER.dataFilterTypeName([field.type]),
-            fields: [
-              astBuilder.InputValueDefinition({
-                name: 'after',
-                type: astBuilder.TYPES.String,
-              }),
-              astBuilder.InputValueDefinition({
-                name: 'before',
-                type: astBuilder.TYPES.String,
-              }),
-              astBuilder.InputValueDefinition({
-                name: 'eq',
-                type: astBuilder.TYPES.String,
-              }),
-              astBuilder.InputValueDefinition({
-                name: 'exists',
-                type: astBuilder.TYPES.Boolean,
-              }),
-              astBuilder.InputValueDefinition({
-                name: 'in',
-                type: astBuilder.TYPES.String,
-                list: true,
-              }),
-            ],
-          }),
-        });
       case 'image':
-      case 'string':
+      case 'string': {
+        const type = astBuilder.TYPES.Scalar(field.type);
+        const operators = scalarFilterOperators[field.type];
+        const name = NAMER.dataFilterTypeName([field.type]);
+        if (field.partialUpdates) this.scalarFilters.add(name);
         return astBuilder.InputValueDefinition({
           name: field.name,
           type: astBuilder.InputObjectTypeDefinition({
-            name: NAMER.dataFilterTypeName([field.type]),
-            fields: [
+            name,
+            fields: operators.map((name) =>
               astBuilder.InputValueDefinition({
-                name: 'startsWith',
-                type: astBuilder.TYPES.String,
-              }),
-              astBuilder.InputValueDefinition({
-                name: 'eq',
-                type: astBuilder.TYPES.String,
-              }),
-              astBuilder.InputValueDefinition({
-                name: 'exists',
-                type: astBuilder.TYPES.Boolean,
-              }),
-              astBuilder.InputValueDefinition({
-                name: 'in',
-                type: astBuilder.TYPES.String,
-                list: true,
-              }),
-            ],
+                name,
+                type: name === 'exists' ? astBuilder.TYPES.Boolean : type,
+                list: name === 'in',
+              })
+            ),
           }),
         });
+      }
       case 'object':
+        if (!this.canFilter(field)) return;
         return astBuilder.InputValueDefinition({
           name: field.name,
           type: await this._filterCollectionDocumentType(field),
         });
-      case 'rich-text':
-        if (!field.templates || field.templates.length === 0) {
+      case 'rich-text': {
+        if (field.list || field.filterable === false) return;
+        if (!field.templates?.length) {
           return astBuilder.InputValueDefinition({
             name: field.name,
             type: astBuilder.InputObjectTypeDefinition({
@@ -1242,16 +1023,19 @@ export class Builder {
             }),
           });
         }
+        if (!this.canFilter(field)) return;
         return astBuilder.InputValueDefinition({
           name: field.name,
           type: await this._filterCollectionDocumentType(field),
         });
+      }
       case 'reference':
         const filter = await this._connectionFilterBuilder({
           fieldName: field.name,
           namespace: field.namespace,
           collections: this.tinaSchema.getCollectionsByName(field.collections),
         });
+        if (!filter) return;
         return astBuilder.InputValueDefinition({
           name: field.name,
           type: astBuilder.InputObjectTypeDefinition({
@@ -1267,24 +1051,15 @@ export class Builder {
       case 'displayOnly':
         return undefined;
       case 'boolean':
-        return astBuilder.InputValueDefinition({
-          name: field.name,
-          list: field.list,
-          type: astBuilder.TYPES.Boolean,
-        });
       case 'number':
-        return astBuilder.InputValueDefinition({
-          name: field.name,
-          list: field.list,
-          type: astBuilder.TYPES.Number,
-        });
       case 'datetime':
       case 'image':
       case 'string':
         return astBuilder.InputValueDefinition({
           name: field.name,
           list: field.list,
-          type: astBuilder.TYPES.String,
+          required: field.list && field.itemRequired,
+          type: astBuilder.TYPES.Scalar(field.type),
         });
       case 'password':
         return this._buildPasswordMutation(field);
@@ -1292,18 +1067,21 @@ export class Builder {
         return astBuilder.InputValueDefinition({
           name: field.name,
           list: field.list,
+          required: field.list && field.itemRequired,
           type: await this._updateCollectionDocumentMutationType(field),
         });
       case 'rich-text':
         return astBuilder.InputValueDefinition({
           name: field.name,
           list: field.list,
+          required: field.list && field.itemRequired === true,
           type: astBuilder.TYPES.RichText,
         });
       case 'reference':
         return astBuilder.InputValueDefinition({
           name: field.name,
           list: field.list,
+          required: field.list && field.itemRequired,
           type: astBuilder.TYPES.String,
         });
       // return astBuilder.InputValueDefinition({
@@ -1431,11 +1209,13 @@ export class Builder {
   }) => {
     let filter;
     if (collections) {
+      const targets = collections.filter((target) => this.canFilter(target));
+      if (!targets.length) return;
       filter = astBuilder.InputValueDefinition({
         name: 'filter',
         type: astBuilder.InputObjectTypeDefinition({
           name: NAMER.dataFilterTypeName(namespace),
-          fields: await sequential(collections, async (collection) => {
+          fields: await sequential(targets, async (collection) => {
             return astBuilder.InputValueDefinition({
               // @ts-ignore
               name: collection.name,
@@ -1445,6 +1225,7 @@ export class Builder {
         }),
       });
     } else if (collection) {
+      if (!this.canFilter(collection)) return;
       filter = astBuilder.InputValueDefinition({
         name: 'filter',
         type: await this._filterCollectionDocumentType(collection),
@@ -1465,6 +1246,7 @@ export class Builder {
     collection,
     collections,
     includeFolderFilter,
+    sortable,
   }: {
     fieldName: string;
     namespace: string[];
@@ -1473,15 +1255,15 @@ export class Builder {
     collection?: Collectable;
     collections?: Collectable[];
     includeFolderFilter?: boolean;
+    sortable?: boolean;
   }) => {
-    const extra = [
-      await this._connectionFilterBuilder({
-        fieldName,
-        namespace,
-        collection,
-        collections,
-      }),
-    ];
+    const filter = await this._connectionFilterBuilder({
+      fieldName,
+      namespace,
+      collection,
+      collections,
+    });
+    const extra = filter ? [filter] : [];
     if (includeFolderFilter) {
       extra.push(
         astBuilder.InputValueDefinition({
@@ -1493,7 +1275,12 @@ export class Builder {
     return astBuilder.FieldDefinition({
       name: fieldName,
       required: true,
-      args: [...listArgs, ...extra],
+      args: [
+        ...listArgs.filter(
+          (arg) => sortable !== false || arg.name.value !== 'sort'
+        ),
+        ...extra,
+      ],
       type: astBuilder.ObjectTypeDefinition({
         name: connectionName,
         interfaces: [
@@ -1552,6 +1339,7 @@ Visit https://tina.io/docs/r/content-fields/#list-fields/ for more information
           name: field.name,
           list: field.list,
           required: field.required,
+          itemRequired: field.itemRequired,
           type: astBuilder.TYPES.Scalar(field.type),
         });
       case 'password':
@@ -1582,6 +1370,7 @@ Visit https://tina.io/docs/r/content-fields/#list-fields/ for more information
           name: field.name,
           list: field.list,
           required: field.required,
+          itemRequired: field.itemRequired,
           type: await this._buildObjectOrUnionData(
             this.tinaSchema.getTemplatesForCollectable(field)
           ),
@@ -1591,10 +1380,14 @@ Visit https://tina.io/docs/r/content-fields/#list-fields/ for more information
           name: field.name,
           list: field.list,
           required: field.required,
+          itemRequired: field.list ? field.itemRequired : undefined,
           type: astBuilder.TYPES.RichText,
         });
       case 'reference':
         const name = NAMER.documentTypeName(field.namespace);
+        const collections = this.tinaSchema.getCollectionsByName(
+          field.collections
+        );
         if (field.list) {
           console.warn(listWarningMsg);
           return this._buildMultiCollectionDocumentListDefinition({
@@ -1602,21 +1395,16 @@ Visit https://tina.io/docs/r/content-fields/#list-fields/ for more information
             namespace: field.namespace,
             nodeType: astBuilder.UnionTypeDefinition({
               name,
-              types: field.collections.map((collectionName) =>
-                NAMER.documentTypeName([collectionName])
-              ),
+              types: collections.flatMap(documentTypesOf),
             }),
-            collections: this.tinaSchema.getCollectionsByName(
-              field.collections
-            ),
+            collections,
             connectionNamespace: field.namespace,
+            sortable: field.sortable,
           });
         } else {
           const type = await this._buildMultiCollectionDocumentDefinition({
             fieldName: name,
-            collections: this.tinaSchema.getCollectionsByName(
-              field.collections
-            ),
+            collections,
           });
 
           return astBuilder.FieldDefinition({
@@ -1646,6 +1434,15 @@ Visit https://tina.io/docs/r/content-fields/#list-fields/ for more information
     });
   };
 }
+
+const stringFilterOperators = ['startsWith', 'eq', 'exists', 'in'];
+const scalarFilterOperators = {
+  boolean: ['eq', 'exists'],
+  number: ['lt', 'lte', 'gte', 'gt', 'eq', 'exists', 'in'],
+  datetime: ['after', 'before', 'eq', 'exists', 'in'],
+  image: stringFilterOperators,
+  string: stringFilterOperators,
+};
 
 const listArgs = [
   astBuilder.InputValueDefinition({

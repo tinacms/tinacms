@@ -168,15 +168,6 @@ export class IsomorphicBridge implements Bridge {
     };
   }
 
-  /**
-   * Recursively populate paths matching `pattern` for the given `entry`
-   *
-   * @param pattern - pattern to filter paths by
-   * @param entry - TreeEntry to start building list from
-   * @param path - base path
-   * @param results
-   * @private
-   */
   private async listEntries({
     pattern,
     entry,
@@ -217,15 +208,7 @@ export class IsomorphicBridge implements Bridge {
     }
   }
 
-  /**
-   * For the specified path, returns an object with an array containing the parts of the path (pathParts)
-   * and an array containing the WalkerEntry objects for the path parts (pathEntries). Any null elements in the
-   * pathEntries are placeholders for non-existent entries.
-   *
-   * @param path - path being resolved
-   * @param ref - ref to resolve path entries for
-   * @private
-   */
+  // Missing entries use null placeholders so the array stays aligned with the path segments.
   private async resolvePathEntries(
     path: string,
     ref: string
@@ -264,17 +247,6 @@ export class IsomorphicBridge implements Bridge {
     return { pathParts, pathEntries };
   }
 
-  /**
-   * Updates tree entry and associated parent tree entries
-   *
-   * @param existingOid - the existing OID
-   * @param updatedOid - the updated OID
-   * @param path - the path of the entry being updated
-   * @param type - the type of the entry being updated (blob or tree)
-   * @param pathEntries - parent path entries
-   * @param pathParts - parent path parts
-   * @private
-   */
   private async updateTreeHierarchy(
     existingOid: string,
     updatedOid: string,
@@ -342,13 +314,6 @@ export class IsomorphicBridge implements Bridge {
     }
   }
 
-  /**
-   * Creates a commit for the specified tree and updates the specified ref to point to the commit
-   *
-   * @param treeSha - sha of the new tree
-   * @param ref - the ref that should be updated
-   * @private
-   */
   private async commitTree(treeSha: string, ref: string) {
     const commitSha = await git.writeCommit({
       ...this.isomorphicConfig,

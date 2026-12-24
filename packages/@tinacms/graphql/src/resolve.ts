@@ -5,13 +5,13 @@ import {
   GraphQLError,
   type GraphQLResolveInfo,
 } from 'graphql';
-import type { Collection, TinaSchema } from '@tinacms/schema-tools';
+import type { TinaSchema } from '@tinacms/schema-tools';
 
 import type { GraphQLConfig } from './types';
-import type { Database } from './database';
+import type { Database, QueryOptions } from './database';
 import { createSchema } from './schema/createSchema';
 import { createResolver, Resolver, type CtxUser } from './resolver';
-import { assertShape } from './util';
+import { assertShape, atob, btoa } from './util';
 import { NAMER } from './ast-builder';
 import { handleFetchErrorError } from './resolver/error';
 import {
@@ -20,6 +20,49 @@ import {
   handleUpdatePassword,
 } from './resolver/auth-fields';
 import { NotFoundError } from './error';
+
+type ReferencePageArgs = Pick<
+  QueryOptions,
+  'first' | 'last' | 'after' | 'before'
+>;
+
+// A document can appear more than once in the same reference list.
+const referenceCursor = (index: number) => btoa(String(index));
+
+function referencePage(
+  length: number,
+  { first, last, after, before }: ReferencePageArgs
+) {
+  const position = (cursor: string) => {
+    const index = Number(atob(cursor));
+    if (
+      !Number.isInteger(index) ||
+      index < 0 ||
+      index >= length ||
+      referenceCursor(index) !== cursor
+    )
+      throw new GraphQLError('Invalid reference list cursor');
+    return index;
+  };
+  for (const count of [first, last]) {
+    if (count != null && (!Number.isInteger(count) || count < -1))
+      throw new GraphQLError('Invalid reference list page size');
+  }
+  let start = after ? position(after) + 1 : 0;
+  let end = before ? position(before) : length;
+  if (first != null && first >= 0) end = Math.min(end, start + first);
+  if (last != null && last >= 0) start = Math.max(start, end - last);
+  return {
+    start,
+    end,
+    pageInfo: {
+      hasPreviousPage: start > 0,
+      hasNextPage: end < length,
+      startCursor: start < end ? referenceCursor(start) : '',
+      endCursor: start < end ? referenceCursor(end - 1) : '',
+    },
+  };
+}
 
 export const resolve = async ({
   config,
@@ -67,6 +110,7 @@ export const resolve = async ({
 
     // Track all field resolver promises to prevent runaway promises.
     const resolverPromises: Promise<unknown>[] = [];
+    const referenceMatches = new Map<string, Promise<Set<string>>>();
 
     const res = await graphql({
       schema: graphQLSchema,
@@ -281,19 +325,54 @@ export const resolve = async ({
                */
               case 'multiCollectionDocumentList':
                 const listValue = source[info.fieldName];
-                if (Array.isArray(listValue)) {
+                if (
+                  info.parentType.name !== 'Collection' &&
+                  (Array.isArray(listValue) || listValue == null)
+                ) {
+                  let items = Array.isArray(listValue) ? listValue : [];
+                  const { filter } = args as {
+                    filter?: Record<string, Record<string, object>>;
+                  };
+                  if (items.length && filter && Object.keys(filter).length) {
+                    const key = JSON.stringify([lookup.collections, filter]);
+                    let pending = referenceMatches.get(key);
+                    if (!pending) {
+                      pending = resolver
+                        .matchingReferencePaths(lookup.collections, filter)
+                        .then((paths) => new Set(paths));
+                      if (info.operation.operation === 'query')
+                        referenceMatches.set(key, pending);
+                    }
+                    const matches = await pending;
+                    items = items.filter((item) =>
+                      matches.has(typeof item === 'string' ? item : item?.id)
+                    );
+                  }
+                  const { start, end, pageInfo } = referencePage(
+                    items.length,
+                    args as ReferencePageArgs
+                  );
                   return {
-                    totalCount: listValue.length,
-                    edges: listValue.map((document) => {
-                      return { node: document };
-                    }),
+                    totalCount: items.length,
+                    pageInfo,
+                    edges: items.slice(start, end).map((document, offset) => ({
+                      cursor: referenceCursor(start + offset),
+                      // Resolve only selected nodes, including for prebuilt v3
+                      // schemas with no lookup entry for the edge union.
+                      get node() {
+                        if (typeof document !== 'string') return document;
+                        return document ? resolver.getDocument(document) : null;
+                      },
+                    })),
                   };
                 }
                 if (
-                  info.fieldName === 'documents' &&
-                  listValue?.collection &&
-                  listValue?.hasDocuments
+                  info.parentType.name === 'Collection' &&
+                  info.fieldName === 'documents'
                 ) {
+                  if (typeof source.name !== 'string')
+                    throw new Error('Expected a collection name for documents');
+                  const collection = tinaSchema.getCollection(source.name);
                   const documentsArgs = args as {
                     filter?: Record<string, any>;
                     first?: number;
@@ -301,20 +380,17 @@ export const resolve = async ({
                   };
 
                   // When querying for documents, filter has shape filter { [collectionName]: { ... }} but we need to pass the filter directly to the resolver
-                  const collectionName = (
-                    listValue.collection as { name?: string }
-                  )?.name;
+                  const collectionName = collection.name;
                   const filter =
                     (collectionName &&
                       documentsArgs.filter?.[collectionName]) ??
                     documentsArgs.filter;
-                  // use the collection and hasDocuments to resolve the documents
                   return resolver.resolveCollectionConnection({
                     args: {
                       ...documentsArgs,
                       filter,
                     },
-                    collection: listValue.collection as Collection<true>,
+                    collection,
                   });
                 }
                 throw new Error(

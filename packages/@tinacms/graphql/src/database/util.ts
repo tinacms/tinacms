@@ -12,7 +12,7 @@ import * as yup from 'yup';
 import path from 'path';
 import { ContentFormat, ContentFrontmatterFormat } from '@tinacms/schema-tools';
 import micromatch from 'micromatch';
-import { assertShape, lastItem, sequential } from '../util';
+import { assertShape, lastItem, sequential, storageKeys } from '../util';
 import { replaceNameOverrides } from './alias-utils';
 import { Bridge } from './bridge';
 
@@ -84,29 +84,21 @@ export const stringifyFile = (
     frontmatterFormat?: ContentFrontmatterFormat;
     frontmatterDelimiters?: [string, string] | string;
     yamlMaxLineWidth?: number;
-  }
+  },
+  partialUpdates = false
 ): string => {
-  const {
-    _relativePath,
-    _keepTemplateKey,
-    _id,
-    _template,
-    _collection,
-    $_body,
-    ...rest
-  } = content as {
-    _relativePath: string;
-    _keepTemplateKey: string;
-    _id: string;
-    _template: string;
-    _collection: string;
-    $_body: string;
+  const { $_body, _template } = content as {
+    $_body?: string;
+    _template?: string;
   };
-  const extra: { [key: string]: string } = {};
-  if (keepTemplateKey) {
-    extra['_template'] = _template;
-  }
-  const strippedContent = { ...rest, ...extra };
+  const strippedContent = Object.fromEntries(
+    Object.entries(content).filter(
+      ([key]) =>
+        !storageKeys.has(key) ||
+        (key === '_template' && keepTemplateKey && partialUpdates)
+    )
+  );
+  if (keepTemplateKey && !partialUpdates) strippedContent._template = _template;
   switch (format) {
     case '.markdown':
     case '.mdx':
@@ -121,7 +113,11 @@ export const stringifyFile = (
         },
       };
       const ok = matter.stringify(
-        typeof $_body === 'undefined' ? '' : `\n${$_body}`,
+        typeof $_body === 'undefined'
+          ? ''
+          : partialUpdates && /^\r?\n/.test($_body)
+            ? $_body
+            : `\n${$_body}`,
         strippedContent,
         {
           language: markdownParseConfig?.frontmatterFormat ?? 'yaml',
@@ -284,6 +280,36 @@ export const partitionPathsByCollection = async (
   return { pathsByCollection, nonCollectionPaths, collections };
 };
 
+const usesYaml = (collection: Collection<true>) =>
+  collection.format === 'yaml' ||
+  (['md', 'mdx'].includes(collection.format) &&
+    (collection.frontmatterFormat ?? 'yaml') === 'yaml');
+
+// JSON indexes otherwise collapse YAML timestamps and quoted ISO strings into the same value.
+export function indexRecord(data: object, collection?: Collection<true>) {
+  if (!collection || !usesYaml(collection)) return data;
+  const fields =
+    collection.fields ??
+    collection.templates?.find((t) => t.name === Reflect.get(data, '_template'))
+      ?.fields;
+  if (!fields?.some((f) => f.partialUpdates)) return data;
+  const paths: string[][] = [];
+  function visit(value: unknown, path: string[]) {
+    if (value instanceof Date) paths.push(path);
+    else if (value && typeof value === 'object') {
+      for (const [key, child] of Object.entries(value))
+        visit(child, [...path, key]);
+    }
+  }
+  visit(data, []);
+  return paths.length || Object.hasOwn(data, '$_yamlDates')
+    ? {
+        ...data,
+        $_yamlDates: { paths, original: Reflect.get(data, '$_yamlDates') },
+      }
+    : data;
+}
+
 /** TODO help needed with name of this function **/
 export const transformDocument = <T extends object>(
   filepath: string,
@@ -316,9 +342,36 @@ export const transformDocument = <T extends object>(
   });
 
   let data = contentObject;
+  if (
+    usesYaml(collection) &&
+    template?.fields.some((f) => f.partialUpdates) &&
+    Array.isArray(contentObject.$_yamlDates?.paths)
+  ) {
+    data = structuredClone(contentObject);
+    const { paths, original } = data.$_yamlDates;
+    if (original === undefined) delete data.$_yamlDates;
+    else data.$_yamlDates = original;
+    for (const path of paths) {
+      if (!Array.isArray(path)) continue;
+      let parent = data;
+      for (const key of path) {
+        if (
+          !parent ||
+          typeof parent !== 'object' ||
+          !Object.hasOwn(parent, key)
+        )
+          break;
+        if (typeof parent[key] === 'string') {
+          parent[key] = new Date(parent[key]);
+          break;
+        }
+        parent = parent[key];
+      }
+    }
+  }
   if ((extension === '.md' || extension === '.mdx') && field) {
     if (hasOwnProperty(contentObject, '$_body')) {
-      const { $_body, ...rest } = contentObject;
+      const { $_body, ...rest } = data;
       data = rest;
       data[field.name] = $_body as object;
     }

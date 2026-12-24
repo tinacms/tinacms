@@ -1,17 +1,66 @@
 import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { loadTinaLock } from '@tinacms/graphql';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { required, t } from '../../../../plugins/fields';
+import { compileSchema } from '../../../../codegen/compile-schema';
+import { asResolvedConfig } from '../../../../config';
+import { corePlugins, required, t } from '../../../../plugins/fields';
 import { dispatchContentRequest } from '../server/content-request';
 import {
   createLocalDataLayer,
   type LocalDataLayer,
 } from '../server/local-data-layer';
 
+it('loads the current compiler output with the installed field contracts', async () => {
+  const lock = compileSchema(
+    asResolvedConfig({
+      plugins: corePlugins,
+      schema: {
+        collections: [
+          {
+            name: 'page',
+            path: 'content/pages',
+            format: 'mdx',
+            fields: [
+              t.string({ name: 'title' }),
+              t.boolean({ name: 'featured' }),
+              t.datetime({ name: 'date' }),
+              t.number({ name: 'score' }),
+              t.image({ name: 'hero' }),
+              t.select({ name: 'status', options: [{ value: 'draft' }] }),
+              t.array({ name: 'tags', of: t.string({ name: 'tag' }) }),
+              t.object({ name: 'meta', fields: [t.string({ name: 'label' })] }),
+              t.reference({ name: 'related', collections: ['page'] }),
+              t.richText({ name: 'body', isBody: true }),
+            ],
+          },
+          {
+            name: 'doc',
+            path: 'content/docs',
+            format: 'mdx',
+            templates: [
+              { name: 'article', fields: [t.string({ name: 'title' })] },
+              { name: 'note', fields: [t.string({ name: 'text' })] },
+            ],
+          },
+        ],
+      },
+    })
+  );
+  const loaded = await loadTinaLock(JSON.parse(JSON.stringify(lock)));
+  expect(loaded.schema).toMatchObject({
+    collections: [
+      { name: 'page' },
+      { name: 'doc', templates: [{ name: 'article' }, { name: 'note' }] },
+    ],
+  });
+});
+
 const HELLO_RAW = `---
 title: Hello World
 featured: false
+status: draft
 author: content/authors/ada.md
 ---
 
@@ -42,6 +91,7 @@ beforeEach(async () => {
         fields: [
           { name: 'title', type: 'string', validators: [required()] },
           { name: 'featured', type: 'boolean' },
+          t.select({ name: 'status', options: [{ value: 'draft' }] }),
           { name: 'author', type: 'reference', collections: ['author'] },
           { name: 'body', type: 'rich-text', isBody: true },
         ],
@@ -61,13 +111,14 @@ afterEach(() => fs.rm(rootDir, { recursive: true, force: true }));
 describe('graphql (the v3 pipeline)', () => {
   it('answers a v3 single-document query', async () => {
     const result = await dataLayer.graphql(
-      'query($relativePath: String!) { post(relativePath: $relativePath) { title featured } }',
+      'query($relativePath: String!) { post(relativePath: $relativePath) { title featured status } }',
       { relativePath: 'hello.mdx' }
     );
     expect(result.errors).toBeUndefined();
     expect(result.data?.post).toMatchObject({
       title: 'Hello World',
       featured: false,
+      status: 'draft',
     });
   });
 
@@ -251,7 +302,8 @@ describe('arrays through the v3 pipeline', () => {
     await fs.writeFile(
       path.join(rootDir, 'content/pages/home.json'),
       JSON.stringify({
-        tags: ['docs', 'news'],
+        tags: [null, 'docs', 'news'],
+        writers: ['content/authors/ada.md'],
         links: [{ label: 'Docs', url: '/docs' }],
         blocks: [
           { _template: 'hero', headline: 'Welcome' },
@@ -269,6 +321,10 @@ describe('arrays through the v3 pipeline', () => {
           fields: [
             t.array({ name: 'tags', of: t.string({ name: 'tag' }) }),
             t.array({
+              name: 'writers',
+              of: t.reference({ name: 'writer', collections: ['author'] }),
+            }),
+            t.array({
               name: 'links',
               fields: [t.string({ name: 'label' }), t.string({ name: 'url' })],
             }),
@@ -281,6 +337,12 @@ describe('arrays through the v3 pipeline', () => {
             }),
           ],
         },
+        {
+          name: 'author',
+          path: 'content/authors',
+          format: 'md',
+          fields: [t.string({ name: 'name' })],
+        },
       ],
     });
   });
@@ -289,6 +351,7 @@ describe('arrays through the v3 pipeline', () => {
     const result = await pages.graphql(`query {
       page(relativePath: "home.json") {
         tags
+        writers { edges { node { ... on Author { name } } } }
         links { label url }
         blocks {
           __typename
@@ -299,7 +362,8 @@ describe('arrays through the v3 pipeline', () => {
     }`);
     expect(result.errors).toBeUndefined();
     expect(result.data?.page).toEqual({
-      tags: ['docs', 'news'],
+      tags: [null, 'docs', 'news'],
+      writers: { edges: [{ node: { name: 'Ada' } }] },
       links: [{ label: 'Docs', url: '/docs' }],
       blocks: [
         { __typename: 'PageBlocksHero', headline: 'Welcome' },

@@ -29,12 +29,13 @@ export enum OP {
   LTE = 'lte',
   STARTS_WITH = 'startsWith',
   IN = 'in',
+  EXISTS = 'exists',
 }
 
 export type BinaryFilter = {
   pathExpression: string;
   rightOperand: FilterOperand;
-  operator: OP.EQ | OP.GT | OP.LT | OP.GTE | OP.LTE | OP.STARTS_WITH | OP.IN;
+  operator: OP;
   type: string;
   pad?: PadDefinition;
   list: boolean;
@@ -83,17 +84,23 @@ export const DEFAULT_NUMERIC_PAD: PadDefinition = {
   decimalPrecision: DEFAULT_NUMERIC_DECIMAL_PRECISION,
 };
 
-const ensureUTC = (value: string): string => {
+export const ensureUTC = (value: string): string => {
   const s = String(value);
-  if (s.includes('T') && !/[Zz]|[+-]\d{2}:\d{2}$/.test(s)) {
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/i.test(s)) {
     return `${s}Z`;
   }
   return s;
 };
 
-const parseDatetimeUTC = (value: unknown): string => {
+// Persisted sort keys and v3 scalar comparisons must match existing indexes.
+const indexDate = (value: string) =>
+  value.includes('T') && !/[Zz]|[+-]\d{2}:\d{2}$/.test(value)
+    ? `${value}Z`
+    : value;
+
+const parseDatetimeUTC = (value: unknown, normalize = indexDate): string => {
   const n = Number(value);
-  const d = Number.isNaN(n) ? new Date(ensureUTC(String(value))) : new Date(n);
+  const d = Number.isNaN(n) ? new Date(normalize(String(value))) : new Date(n);
   return Number.isNaN(d.getTime()) ? String(value) : d.toISOString();
 };
 
@@ -159,17 +166,21 @@ const inferOperatorFromFilter = (filterOperator: string) => {
 
     case 'in':
       return OP.IN;
+    case 'exists':
+      return OP.EXISTS;
 
     default:
       throw new Error(`unsupported filter condition: '${filterOperator}'`);
   }
 };
 
-const makeKeyForField = <T extends object>(
+export const INDEX_FIELD_MAX_LENGTH = 100;
+
+export const makeKeyForField = <T extends object>(
   definition: IndexDefinition,
   data: T,
   stringEscaper: StringEscaper,
-  maxStringLength: number = 100
+  maxStringLength: number = INDEX_FIELD_MAX_LENGTH
 ): string | null => {
   const valueParts = [];
   for (const field of definition.fields) {
@@ -181,11 +192,14 @@ const makeKeyForField = <T extends object>(
       const rawValue = data[field.name];
       let resolvedValue: string;
       if (field.type === 'datetime') {
-        resolvedValue = parseDatetimeUTC(rawValue);
+        // Deletes read JSON, so use the same representation for parsed YAML dates.
+        resolvedValue = parseDatetimeUTC(
+          Array.isArray(rawValue) ? rawValue.map(dateToISOString) : rawValue
+        );
       } else {
         if (field.type === 'string') {
           const stringValue = Array.isArray(rawValue)
-            ? rawValue.map(dateToISOString)
+            ? rawValue.filter((item) => item != null).map(dateToISOString)
             : dateToISOString(rawValue);
           const escapedString = stringEscaper(stringValue as string | string[]);
           if (Array.isArray(escapedString)) {
@@ -212,61 +226,49 @@ const makeKeyForField = <T extends object>(
 
 export const coerceFilterChainOperands = (
   filterChain: (BinaryFilter | TernaryFilter)[],
-  escapeString: StringEscaper = stringEscaper
+  escapeString: StringEscaper = stringEscaper,
+  legacyScalars = true
 ) => {
   const result: (BinaryFilter | TernaryFilter)[] = [];
   if (filterChain.length) {
     // convert operands by type
     for (const filter of filterChain) {
+      if ('operator' in filter && filter.operator === OP.EXISTS) {
+        result.push(filter);
+        continue;
+      }
       const dataType: string = filter.type;
       if (dataType === 'datetime') {
-        if ((filter as TernaryFilter).leftOperand !== undefined) {
-          result.push({
-            ...filter,
-            rightOperand: parseDatetimeUTC(filter.rightOperand as string),
-            leftOperand: parseDatetimeUTC(
-              (filter as TernaryFilter).leftOperand as string
-            ),
-          });
-        } else {
-          if (Array.isArray(filter.rightOperand)) {
-            result.push({
-              ...filter,
-              rightOperand: (filter.rightOperand as string[]).map((operand) =>
-                parseDatetimeUTC(operand)
-              ),
-            });
-          } else {
-            result.push({
-              ...filter,
-              rightOperand: parseDatetimeUTC(filter.rightOperand as string),
-            });
-          }
-        }
+        const parseDate = (value: unknown) => {
+          if (value == null)
+            throw new Error(
+              'Expected a non-null datetime. Use exists to check presence.'
+            );
+          return parseDatetimeUTC(
+            value,
+            filter.list || !legacyScalars ? ensureUTC : indexDate
+          );
+        };
+        const { rightOperand } = filter;
+        result.push({
+          ...filter,
+          ...('leftOperand' in filter && {
+            leftOperand: parseDate(filter.leftOperand),
+          }),
+          rightOperand: Array.isArray(rightOperand)
+            ? rightOperand.map(parseDate)
+            : parseDate(rightOperand),
+        });
       } else if (dataType === 'string') {
-        if ((filter as TernaryFilter).leftOperand !== undefined) {
-          result.push({
-            ...filter,
-            rightOperand: applyPadding(
-              escapeString(filter.rightOperand as string | string[]),
-              filter.pad
-            ),
-            leftOperand: applyPadding(
-              escapeString(
-                (filter as TernaryFilter).leftOperand as string | string[]
-              ),
-              filter.pad
-            ),
-          });
-        } else {
-          result.push({
-            ...filter,
-            rightOperand: applyPadding(
-              escapeString(filter.rightOperand as string | string[]),
-              filter.pad
-            ),
-          });
-        }
+        const encode = (value: FilterOperand) =>
+          applyPadding(escapeString(value as string | string[]), filter.pad);
+        result.push({
+          ...filter,
+          ...('leftOperand' in filter && {
+            leftOperand: encode(filter.leftOperand),
+          }),
+          rightOperand: encode(filter.rightOperand),
+        });
       } else {
         result.push({ ...filter });
       }
@@ -277,209 +279,139 @@ export const coerceFilterChainOperands = (
 };
 
 function operatorMatchesBinaryFilter(
-  operator: OP.EQ | OP.GT | OP.LT | OP.GTE | OP.LTE | OP.STARTS_WITH | OP.IN,
+  operator: OP,
   operands: FilterOperand[],
   filter: BinaryFilter | TernaryFilter
 ) {
-  let matches = false;
-  switch (operator) {
-    case OP.EQ:
-      if (
-        operands.findIndex((operand) => operand === filter.rightOperand) >= 0
-      ) {
-        matches = true;
-      }
-      break;
-    case OP.GT:
-      for (const operand of operands) {
-        if (operand > filter.rightOperand) {
-          matches = true;
-          break;
-        }
-      }
-      break;
-    case OP.LT:
-      for (const operand of operands) {
-        if (operand < filter.rightOperand) {
-          matches = true;
-          break;
-        }
-      }
-      break;
-    case OP.GTE:
-      for (const operand of operands) {
-        if (operand >= filter.rightOperand) {
-          matches = true;
-          break;
-        }
-      }
-      break;
-    case OP.LTE:
-      for (const operand of operands) {
-        if (operand <= filter.rightOperand) {
-          matches = true;
-          break;
-        }
-      }
-      break;
-    case OP.IN:
-      for (const operand of operands) {
-        if ((filter.rightOperand as any[]).indexOf(operand) >= 0) {
-          matches = true;
-          break;
-        }
-      }
-      break;
-    case OP.STARTS_WITH:
-      for (const operand of operands) {
-        if ((operand as string).startsWith(filter.rightOperand as string)) {
-          matches = true;
-          break;
-        }
-      }
-      break;
-    default:
-      throw new Error(`unexpected operator ${operator}`);
-  }
-  return matches;
+  const right = filter.rightOperand;
+  return operands.some((value) => {
+    switch (operator) {
+      case OP.EQ:
+        return value === right;
+      case OP.GT:
+        return value > right;
+      case OP.LT:
+        return value < right;
+      case OP.GTE:
+        return value >= right;
+      case OP.LTE:
+        return value <= right;
+      case OP.IN:
+        return (right as FilterOperand[]).indexOf(value) >= 0;
+      case OP.STARTS_WITH:
+        return typeof value === 'string' && value.startsWith(right as string);
+      default:
+        throw new Error(`unexpected operator ${operator}`);
+    }
+  });
 }
 
 function operatorMatchesTernaryFilter(
   operands: FilterOperand[],
-  rightOperator: OP.LT | OP.LTE,
-  rightOperand: string | number | boolean | string[] | number[],
-  leftOperator: OP.GTE | OP.GT,
-  leftOperand: string | number | boolean | string[] | number[]
+  filter: TernaryFilter
 ) {
-  let matches = false;
-  for (const operand of operands) {
-    let rightMatches = false;
-    let leftMatches = false;
-    if (rightOperator === OP.LTE && operand <= rightOperand) {
-      rightMatches = true;
-    } else if (rightOperator === OP.LT && operand < rightOperand) {
-      rightMatches = true;
-    }
-
-    if (leftOperator === OP.GTE && operand >= leftOperand) {
-      leftMatches = true;
-    } else if (leftOperator === OP.GT && operand > leftOperand) {
-      leftMatches = true;
-    }
-
-    if (rightMatches && leftMatches) {
-      matches = true;
-      break;
-    }
-  }
-  return matches;
+  const { leftOperator, leftOperand, rightOperator, rightOperand } = filter;
+  return operands.some(
+    (value) =>
+      (leftOperator === OP.GTE ? value >= leftOperand : value > leftOperand) &&
+      (rightOperator === OP.LTE ? value <= rightOperand : value < rightOperand)
+  );
 }
 
 export const makeFilter = ({
   filterChain,
+  legacyScalars = false,
 }: {
+  legacyScalars?: boolean;
   filterChain?: (BinaryFilter | TernaryFilter)[];
 }): ((values: Record<string, object | FilterOperand>) => boolean) => {
+  // Each list selector starts a scope where all sibling predicates must match the same item.
+  const groups = new Map<string, (BinaryFilter | TernaryFilter)[]>();
+  const fields: (BinaryFilter | TernaryFilter)[] = [];
+  for (const filter of filterChain ?? []) {
+    const path = filter.pathExpression;
+    const end = path.indexOf('].');
+    if (end < 0) {
+      fields.push(filter);
+      continue;
+    }
+    const selector = path.slice(0, end + 1);
+    const group = groups.get(selector) ?? [];
+    group.push({ ...filter, pathExpression: path.slice(end + 2) });
+    groups.set(selector, group);
+  }
+  const lists = Array.from(groups, ([path, children]) => ({
+    path,
+    matches: makeFilter({ filterChain: children, legacyScalars }),
+  }));
   return (values: Record<string, object>) => {
-    for (const filter of filterChain) {
+    for (const { path, matches } of lists) {
+      if (
+        !JSONPath({ path, json: values }).some(
+          (item: Record<string, object>) => item != null && matches(item)
+        )
+      )
+        return false;
+    }
+    for (const filter of fields) {
       const dataType = filter.type;
       const isList = filter.list;
-      const resolvedValues = JSONPath({
+      const matchesAtPath = JSONPath({
         path: filter.pathExpression,
         json: values,
       });
-      if (!resolvedValues || !resolvedValues.length) {
-        return false;
+      if ('operator' in filter && filter.operator === OP.EXISTS) {
+        if (
+          matchesAtPath.some((value: unknown) => value != null) !==
+          filter.rightOperand
+        )
+          return false;
+        continue;
       }
-
+      // Legacy list fields may contain a single scalar.
+      const resolvedValues = (
+        isList ? matchesAtPath.flat() : matchesAtPath
+      ).filter(
+        (value: unknown) =>
+          value != null ||
+          (legacyScalars &&
+            !isList &&
+            (dataType === 'number' ||
+              dataType === 'boolean' ||
+              (dataType === 'string' &&
+                'operator' in filter &&
+                filter.operator === OP.EQ &&
+                filter.rightOperand === null)))
+      );
+      if (!resolvedValues.length) return false;
       let operands: FilterOperand[];
-      if (dataType === 'string' || dataType === 'reference') {
+      if (
+        dataType === 'string' ||
+        dataType === 'image' ||
+        dataType === 'reference'
+      ) {
         operands = resolvedValues;
       } else if (dataType === 'number') {
-        operands = resolvedValues.map((resolvedValue) => {
-          if (isList) {
-            return resolvedValue.map((listValue) => Number(listValue));
-          }
-          return Number(resolvedValue);
-        });
+        operands = resolvedValues.map(Number);
       } else if (dataType === 'datetime') {
-        operands = resolvedValues.map((resolvedValue) => {
-          if (isList) {
-            return resolvedValue.map((listValue) =>
-              parseDatetimeUTC(listValue)
-            );
-          }
-          return parseDatetimeUTC(resolvedValue);
-        });
+        operands = resolvedValues.map((value) =>
+          parseDatetimeUTC(
+            value,
+            isList || !legacyScalars ? ensureUTC : indexDate
+          )
+        );
       } else if (dataType === 'boolean') {
-        operands = resolvedValues.map((resolvedValue) => {
-          if (isList) {
-            return resolvedValue.map((listValue) => {
-              return (
-                (typeof listValue === 'boolean' && listValue) ||
-                listValue === 'true' ||
-                listValue === '1'
-              );
-            });
-          }
-          return (
-            (typeof resolvedValue === 'boolean' && resolvedValue) ||
-            resolvedValue === 'true' ||
-            resolvedValue === '1'
-          );
-        });
+        operands = resolvedValues.map(
+          (value) => value === true || value === 'true' || value === '1'
+        );
       } else {
         throw new Error(`Unexpected datatype ${dataType}`);
       }
 
-      const { operator } = filter as BinaryFilter;
-      let matches = false;
-      if (operator) {
-        if (isList) {
-          for (const operand of operands as any[]) {
-            if (operatorMatchesBinaryFilter(operator, operand, filter)) {
-              matches = true;
-              break;
-            }
-          }
-        } else {
-          if (operatorMatchesBinaryFilter(operator, operands, filter)) {
-            matches = true;
-          }
-        }
-      } else {
-        const { rightOperator, leftOperator, rightOperand, leftOperand } =
-          filter as TernaryFilter;
-        if (isList) {
-          for (const operand of operands as any[]) {
-            if (
-              operatorMatchesTernaryFilter(
-                operand,
-                rightOperator,
-                rightOperand,
-                leftOperator,
-                leftOperand
-              )
-            ) {
-              matches = true;
-              break;
-            }
-          }
-        } else {
-          if (
-            operatorMatchesTernaryFilter(
-              operands,
-              rightOperator,
-              rightOperand,
-              leftOperator,
-              leftOperand
-            )
-          ) {
-            matches = true;
-          }
-        }
-      }
-
+      const matches =
+        'operator' in filter
+          ? operatorMatchesBinaryFilter(filter.operator, operands, filter)
+          : operatorMatchesTernaryFilter(operands, filter);
       if (!matches) {
         return false;
       }
@@ -508,7 +440,22 @@ export const makeFilterChain = ({
       );
     }
 
+    if ('exists' in keys && typeof keys.exists !== 'boolean')
+      throw new Error(
+        `Expected a boolean for the exists filter on ${filterPath}`
+      );
     if (key1 && !key2) {
+      if (key1 === 'in') {
+        if (!Array.isArray(filterExpression.in))
+          throw new Error(`Expected a list for the in filter on ${filterPath}`);
+        if (
+          _type !== 'number' &&
+          filterExpression.in.some((value) => value == null)
+        )
+          throw new Error(
+            `Expected non-null entries for the in filter on ${filterPath}`
+          );
+      }
       filterChain.push({
         list: _list as boolean,
         pathExpression: filterPath,
@@ -573,6 +520,16 @@ export const makeFilterSuffixes = (
     const indexFields = index.fields.map((field) => field.name);
     const orderedFilterChain = [];
     for (const filter of filterChain) {
+      // A list has a single sort key. A later item may match even when
+      // the key prefix does not.
+      if (filter.list) return;
+      // Reverse references store full paths only in the index, never on the document.
+      if (
+        filter.pathExpression !== REFS_REFERENCE_FIELD &&
+        typeof filter.rightOperand === 'string' &&
+        filter.rightOperand.length >= INDEX_FIELD_MAX_LENGTH
+      )
+        return;
       const idx = indexFields.indexOf(filter.pathExpression);
       if (idx === -1) {
         // filter chain path expression not present on index
@@ -580,10 +537,10 @@ export const makeFilterSuffixes = (
       }
 
       if (
-        (filter as BinaryFilter).operator &&
-        (filter as BinaryFilter).operator === OP.IN
+        'operator' in filter &&
+        (filter.operator === OP.IN || filter.operator === OP.EXISTS)
       ) {
-        // Indexes do not support filtering with IN operator
+        // Neither predicate describes a single index range.
         return;
       }
 
@@ -840,7 +797,7 @@ export const makeIndexOpsForDocument = <T extends object>(
           value: opType === 'put' ? ({} as T) : undefined,
         });
       } else {
-        if (indexedValue) {
+        if (indexedValue !== null) {
           result.push({
             type: opType,
             key: `${indexedValue}${INDEX_KEY_FIELD_SEPARATOR}${filepath}`,

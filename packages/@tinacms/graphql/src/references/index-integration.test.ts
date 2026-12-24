@@ -233,6 +233,32 @@ describe('the reference index over real content', () => {
     }
   });
 
+  it('rewrites references at and beyond the scalar index key limit', async () => {
+    const name = 'x'.repeat(100 - 'content/pages/.json'.length);
+    const atLimit = name + '.json';
+    const longer = name + '-renamed.json';
+    const referrer = 'content/pages/ref-000.json';
+    await resolver.resolveUpdateDocument({
+      collectionName: 'page',
+      relativePath: 'locations.json',
+      newRelativePath: atLimit,
+    });
+    expect(await referrersOf('content/pages/' + atLimit)).toHaveLength(3);
+    await resolver.resolveUpdateDocument({
+      collectionName: 'page',
+      relativePath: atLimit,
+      newRelativePath: longer,
+    });
+    expect(await database.bridge!.get(referrer)).toContain(longer);
+    expect(await referrersOf('content/pages/' + longer)).toHaveLength(3);
+    await resolver.resolveDeleteDocument({
+      collectionName: 'page',
+      relativePath: longer,
+    });
+    expect(await database.bridge!.get(referrer)).not.toContain(longer);
+    expect(await referrersOf('content/pages/' + longer)).toEqual([]);
+  });
+
   it('reindexes the referrers so the new path is the one that is findable', async () => {
     await resolver.resolveUpdateDocument({
       collectionName: 'page',

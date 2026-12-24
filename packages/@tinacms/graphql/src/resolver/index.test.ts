@@ -801,12 +801,14 @@ describe('index', () => {
 
       const result = await resolver.buildObjectMutations(
         fieldValue,
-        unionField
+        unionField,
+        { _template: 'feature', icon: 'star' }
       );
 
       expect((resolver as any).buildFieldMutations).toHaveBeenCalledWith(
         { heading: 'Welcome' },
-        heroTemplate
+        heroTemplate,
+        undefined
       );
       expect(result).toEqual({
         heading: 'Welcome',

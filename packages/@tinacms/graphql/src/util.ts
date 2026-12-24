@@ -5,6 +5,15 @@
 import * as yup from 'yup';
 import { GraphQLError } from 'graphql';
 
+export const storageKeys = new Set([
+  '$_body',
+  '_collection',
+  '_keepTemplateKey',
+  '_template',
+  '_relativePath',
+  '_id',
+]);
+
 /**
  * Iterate through an array of promises sequentially, ensuring the order
  * is preserved.

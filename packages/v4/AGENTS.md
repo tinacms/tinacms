@@ -43,6 +43,9 @@ use it to verify runtime/editor changes in a browser.
   `codegen --check` is an opt-in drift guard.
 - **Don't touch v3 packages for v4 features.** v3 (`packages/tinacms`,
   `packages/@tinacms/*`) is in support mode: bug and security fixes only.
+  The shared lock reader and GraphQL engine in `@tinacms/graphql` and the
+  field types they use in `@tinacms/schema-tools` are an exception for v4
+  indexing (#7854). Preserve v3 lock and query compatibility.
 - **Don't add a changeset for a v4 change until v4 is released.** A changeset
   that names a v4 package stops the release of every v3 package.
 - **Don't move level adapters or external integrations into this repo** —
