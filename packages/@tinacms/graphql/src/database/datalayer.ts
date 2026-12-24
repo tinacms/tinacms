@@ -176,7 +176,7 @@ const inferOperatorFromFilter = (filterOperator: string) => {
 
 export const INDEX_FIELD_MAX_LENGTH = 100;
 
-const makeKeyForField = <T extends object>(
+export const makeKeyForField = <T extends object>(
   definition: IndexDefinition,
   data: T,
   stringEscaper: StringEscaper,

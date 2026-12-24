@@ -833,6 +833,55 @@ it('clears an omitted optional scalar date on a v3 editor save', async () => {
   expect(JSON.parse(readFile())).toEqual({ title: 'Edited' });
 });
 
+it('checks required v4 fields before writing and accepts explicit clears of optional objects', async () => {
+  const fields = [
+    post.fields[0],
+    { name: 'seo', type: 'object', fields: [post.fields[0]] },
+  ];
+  const original = JSON.stringify({ title: 'Old', seo: { title: 'Meta' } });
+  const { database, readFile } = await indexDocument(
+    {
+      ...lock,
+      primitives: { string: 1, object: 1 },
+      schema: { collections: [{ ...post, fields }] },
+    },
+    'posts/old.json',
+    original
+  );
+  const run = (mutation: string) =>
+    resolve({
+      database,
+      variables: {},
+      silenceErrors: true,
+      query: `mutation { ${mutation} {id} }`,
+    });
+  for (const mutation of [
+    'updatePost(relativePath:"old.json",params:{title:null})',
+    'updatePost(relativePath:"old.json",params:{title:""})',
+    'updatePost(relativePath:"old.json",params:{seo:{title:null}})',
+    'createPost(relativePath:"new.json",params:{})',
+  ]) {
+    expect((await run(mutation)).errors?.[0].message).toContain(
+      'Required string: title'
+    );
+    expect(readFile()).toBe(original);
+    expect(await database.documentExists('posts/new.json')).toBe(false);
+  }
+  const cleared = await run(
+    'updatePost(relativePath:"old.json",params:{seo:null})'
+  );
+  expect(cleared.errors).toBeUndefined();
+  expect(JSON.parse(readFile())).toEqual({ title: 'Old', seo: null });
+  await database.indexContentByPaths(['posts/old.json']);
+  const loaded = await resolve({
+    database,
+    variables: {},
+    query: '{post(relativePath:"old.json"){title seo{title}}}',
+  });
+  expect(loaded.errors).toBeUndefined();
+  expect(loaded.data?.post).toEqual({ title: 'Old', seo: null });
+});
+
 it('requires scalar dates on v4 creation and preserves omitted dates on updates', async () => {
   const fields = [
     post.fields[0],
@@ -2084,7 +2133,10 @@ it('matches the referenced template before counting and paging', async () => {
     path: 'pages',
     format: 'json',
     templates: [
-      { name: 'article', fields },
+      {
+        name: 'article',
+        fields: [...fields, { name: 'subtitle', type: 'string' }],
+      },
       { name: 'gallery', fields },
     ],
   };
@@ -2102,6 +2154,11 @@ it('matches the referenced template before counting and paging', async () => {
     'posts/main.json',
     JSON.stringify({ related: ['pages/gallery.json', 'pages/article.json'] }),
     {
+      'pages/z.json': JSON.stringify({ _template: 'gallery', title: 'Alpha' }),
+      'pages/no-title.json': JSON.stringify({
+        _template: 'article',
+        subtitle: 'Other',
+      }),
       'pages/gallery.json': JSON.stringify({
         _template: 'gallery',
         title: 'Welcome',
@@ -2116,6 +2173,9 @@ it('matches the referenced template before counting and paging', async () => {
     database,
     variables: {},
     query: `{
+    mixed:pageConnection(first:2,sort:"title",filter:{article:{title:{exists:false}},gallery:{title:{exists:true}}}){pageInfo{endCursor hasNextPage} edges{node{... on PageGallery{title}}}}
+    selected:pageConnection(first:1,filter:{article:{title:{eq:"Welcome"}},gallery:{title:{eq:"Other"}}}){edges{node{__typename}}}
+    pageConnection(filter:{article:{subtitle:{exists:false}}}){edges{node{__typename}}}
     post(relativePath:"main.json"){
       related(first:1,filter:{page:{article:{title:{eq:"Welcome"}}}}){
         totalCount pageInfo{hasNextPage} edges{node{__typename}}
@@ -2125,6 +2185,25 @@ it('matches the referenced template before counting and paging', async () => {
   }`,
   });
   expect(result.errors).toBeUndefined();
+  expect(result.data?.mixed.edges.map((edge) => edge.node.title)).toEqual([
+    undefined,
+    'Alpha',
+  ]);
+  expect(result.data?.mixed.pageInfo.hasNextPage).toBe(true);
+  const next = await resolve({
+    database,
+    variables: { after: result.data?.mixed.pageInfo.endCursor },
+    query:
+      'query($after:String!){pageConnection(after:$after,sort:"title",filter:{article:{title:{exists:false}},gallery:{title:{exists:true}}}){edges{node{... on PageGallery{title}}}}}',
+  });
+  expect(next.errors).toBeUndefined();
+  expect(next.data?.pageConnection.edges).toEqual([
+    { node: { title: 'Welcome' } },
+  ]);
+  expect(result.data?.selected).toEqual(result.data?.pageConnection);
+  expect(result.data?.pageConnection).toEqual({
+    edges: [{ node: { __typename: 'PageArticle' } }],
+  });
   expect(result.data?.post).toEqual({
     related: {
       totalCount: 1,

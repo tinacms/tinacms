@@ -54,7 +54,7 @@ const _replaceNameOverrides = (fields: TinaField[], obj: any) => {
     );
 
     output[field?.name || key] =
-      field?.type == 'object'
+      field?.type === 'object' && obj[key] != null
         ? replaceNameOverrides(field as any, obj[key])
         : obj[key];
   });
@@ -132,7 +132,7 @@ const _applyNameOverrides = (fields: TinaField[], obj: any): object => {
 
     const outputKey = field?.nameOverride || key;
     output[outputKey] =
-      field?.type === 'object'
+      field?.type === 'object' && obj[key] != null
         ? applyNameOverrides(field as any, obj[key])
         : obj[key];
   });

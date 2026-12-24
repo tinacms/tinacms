@@ -30,3 +30,5 @@ Reference filters now use the submitted target collections. Reference lists coun
 Image filters compare stored paths, including entries in image lists. Sorted queries compare stored values at the 100-character scalar index limit. Reverse-reference lookups use the full indexed path for renames and deletes. The `in` filter requires a list of non-null values. The `exists` filter checks whether a field has a non-null value.
 
 Explicit null clears an optional datetime and is rejected for a required datetime. Date comparisons exclude cleared dates. V4 creates reject missing required datetimes and partial updates preserve omitted fields, including the document body. V4 treats dates without a time zone as UTC. V3 editors can still clear optional dates by omitting them.
+
+V4 saves validate required fields before writing. Explicit null clears an optional object. Collection filters apply each template's conditions only to documents of that template.

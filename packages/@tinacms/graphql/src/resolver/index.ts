@@ -1687,6 +1687,7 @@ export class Resolver {
     hydrator?: (string) => any;
   }) => {
     let conditions: FilterCondition[];
+    const templateFilters: [string, ReturnType<typeof makeFilterChain>][] = [];
     if (args.filter) {
       if (collection.fields) {
         conditions = await this.resolveFilterConditions(
@@ -1701,11 +1702,16 @@ export class Resolver {
           );
 
           if (template) {
-            conditions = await this.resolveFilterConditions(
+            if (args.filter[templateName] == null) continue;
+            const predicates = await this.resolveFilterConditions(
               args.filter[templateName],
               template.fields as TinaField[],
               `${collection.name}.${templateName}`
             );
+            templateFilters.push([
+              templateName,
+              makeFilterChain({ conditions: predicates }),
+            ]);
           } else {
             throw new Error(
               `Error template not found: ${templateName} in collection ${collection.name}`
@@ -1716,6 +1722,7 @@ export class Resolver {
     }
 
     const queryOptions = {
+      templateFilters,
       filterChain: makeFilterChain({
         conditions: conditions || [],
       }),
@@ -1917,9 +1924,14 @@ export class Resolver {
         }
         continue;
       }
-      if (field.type === 'datetime' && !field.list) {
-        if (field.partialUpdates && value === undefined && field.required)
-          throw new Error(`Required datetime: ${field.name}`);
+      if (field.partialUpdates && !field.list) {
+        if (
+          field.required &&
+          (value == null ||
+            value === '' ||
+            (field.type === 'rich-text' && !hasRichTextContent(value)))
+        )
+          throw new Error(`Required ${field.type}: ${field.name}`);
         continue;
       }
       if (
@@ -1973,9 +1985,8 @@ export class Resolver {
       }
       if (
         fieldValue === null &&
-        field.list &&
-        (field.type === 'rich-text' ||
-          (field.type === 'object' && field.itemRequired !== undefined))
+        ((field.type === 'object' && field.partialUpdates) ||
+          (field.list && field.type === 'rich-text'))
       ) {
         accum[fieldName] = null;
         continue;

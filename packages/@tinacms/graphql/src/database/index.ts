@@ -37,6 +37,8 @@ import {
   coerceFilterChainOperands,
   makeFilter,
   makeFilterSuffixes,
+  makeKeyForField,
+  stringEscaper,
   makeFolderOpsForCollection,
   makeIndexOpsForDocument,
   makeIndexSublevel,
@@ -213,6 +215,7 @@ export type QueryOptions = {
   collection: string;
   /* filters to apply to the query */
   filterChain?: (BinaryFilter | TernaryFilter)[];
+  templateFilters?: [string, (BinaryFilter | TernaryFilter)[]][];
   /* sort (either field or index) */
   sort?: string;
   /* limit results to first N items */
@@ -1104,9 +1107,21 @@ export class Database {
     }
 
     const filterChain = coerceFilterChainOperands(rawFilterChain);
+    const templateFilters = new Map(
+      queryOptions.templateFilters?.map(
+        ([name, chain]) =>
+          [
+            name,
+            makeFilter({ filterChain: coerceFilterChainOperands(chain) }),
+          ] as const
+      )
+    );
 
     // Missing values have no field index entry and tie on the requested sort.
-    const sort = filterChain.some(
+    const sort = [
+      ...filterChain,
+      ...(queryOptions.templateFilters?.flatMap(([, chain]) => chain) ?? []),
+    ].some(
       (filter) =>
         'operator' in filter &&
         filter.operator === OP.EXISTS &&
@@ -1121,8 +1136,16 @@ export class Database {
     const indexDefinition = (sort && indexDefinitions?.[sort]) as
       | IndexDefinition
       | undefined;
+    // Mixed templates can match both missing and populated sort values.
+    // The field index omits missing keys, so order these matches before paging.
+    const mixedSort =
+      templateFilters.size > 1 && sort !== requestedSort
+        ? indexDefinitions[requestedSort]
+        : undefined;
     const filterSuffixes =
-      indexDefinition && makeFilterSuffixes(filterChain, indexDefinition);
+      !templateFilters.size && indexDefinition
+        ? makeFilterSuffixes(filterChain, indexDefinition)
+        : undefined;
     const level = collection?.isDetached
       ? this.appLevel.sublevel(collection?.name, SUBLEVEL_OPTIONS)
       : this.contentLevel;
@@ -1177,7 +1200,9 @@ export class Database {
     // eslint-disable-next-line @typescript-eslint/ban-ts-comment
     // @ts-ignore
     // It looks like tslint is confused by the multiple iterator() overloads
-    const iterator = sublevel.iterator<string, Record<string, any>>(query);
+    const iterator = sublevel.iterator<string, Record<string, any>>(
+      mixedSort ? {} : query
+    );
     for await (const [key, value] of iterator) {
       const matcher = valuesRegex.exec(key);
       if (
@@ -1209,10 +1234,26 @@ export class Database {
           itemRecord = value;
         }
       }
+      if (
+        templateFilters.size &&
+        !templateFilters.get(itemRecord._template)?.(itemRecord)
+      )
+        continue;
       if (!itemFilter(itemRecord)) {
         continue;
       }
 
+      if (mixedSort) {
+        const value = makeKeyForField(mixedSort, itemRecord, stringEscaper);
+        const cursor = `${value ?? ''}${INDEX_KEY_FIELD_SEPARATOR}${filepath}`;
+        if (
+          (query.gt && cursor <= query.gt) ||
+          (query.lt && cursor >= query.lt)
+        )
+          continue;
+        edges.push({ cursor, path: filepath, value: itemRecord });
+        continue;
+      }
       if (limit !== -1 && edges.length >= limit) {
         if (query.reverse) {
           hasPreviousPage = true;
@@ -1227,6 +1268,19 @@ export class Database {
       edges = [...edges, { cursor: key, path: filepath, value: itemRecord }];
     }
 
+    if (mixedSort) {
+      edges.sort((a, b) =>
+        a.cursor < b.cursor ? -1 : a.cursor > b.cursor ? 1 : 0
+      );
+      if (query.reverse) edges.reverse();
+      if (limit !== -1 && edges.length > limit) {
+        edges.length = limit;
+        hasPreviousPage = query.reverse;
+        hasNextPage = !query.reverse;
+      }
+      startKey = edges[0]?.cursor ?? '';
+      endKey = edges.at(-1)?.cursor ?? '';
+    }
     const hydratedEdges = await sequential(
       edges,
       async ({
