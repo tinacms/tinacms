@@ -5,6 +5,7 @@ import { validateCapabilityGraph } from './core/resolve';
 import { resolveTemplateBodyField } from './core/schema/body-field';
 import {
   ABSENT_OBJECT_KEY,
+  STORED_ITEM_KEY,
   fieldsetsOf,
   TEMPLATE_KEY,
 } from './core/schema/children';
@@ -158,7 +159,7 @@ const assertCollectionShapes = (schema: TinaSchema) => {
 
 // Internal keys the form machinery owns (ADR-012); a field named like one
 // would be stripped from the form values on save.
-const RESERVED_FIELD_NAMES = [ABSENT_OBJECT_KEY, TEMPLATE_KEY];
+const RESERVED_FIELD_NAMES = [ABSENT_OBJECT_KEY, STORED_ITEM_KEY, TEMPLATE_KEY];
 
 const assertReservedNamesUnused = (schema: TinaSchema): void => {
   for (const collection of schema.collections) {

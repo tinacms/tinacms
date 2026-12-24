@@ -18,7 +18,20 @@ export interface DocumentSummary {
 
 export interface DocumentEntry extends DocumentSummary {
   document: TinaDocument;
+  /**
+   * Names this version of the document. A provider that gives one gets it back
+   * as the `baseRef` of the save, with the `blockOrigins`.
+   */
+  revision?: string;
 }
+
+/**
+ * The stored position of each item of each object list, or `null` for a new or
+ * duplicated item. The key is the JSON Pointer of the list in the saved value.
+ * The positions count in the document that `baseRef` names. A list with an item
+ * that the editor cannot place is left out.
+ */
+export type BlockOrigins = Record<string, (number | null)[]>;
 
 export const CONTENT_ERROR_MESSAGES = {
   unauthorized: 'Your session has ended. Sign in again.',
@@ -182,7 +195,9 @@ export interface ContentProvider {
   update(
     collection: string,
     path: string,
-    value: TinaDocument
+    value: TinaDocument,
+    baseRef?: string,
+    blockOrigins?: BlockOrigins
   ): Promise<DocumentEntry>;
   /** Writes a new document. A path that exists is `name-taken`. */
   create?(
@@ -232,11 +247,15 @@ export interface ContentSaveInput {
   path: string;
   value: TinaDocument;
   branch?: string;
+  baseRef?: string;
+  blockOrigins?: BlockOrigins;
 }
 
 export interface ContentSaveResult {
   entry: DocumentEntry;
   hookWarnings: string[];
+  /** Where each list item of the written document was in the sent one, when server hooks changed it. */
+  itemMoves?: BlockOrigins;
 }
 
 const INVALID_SAVE_INPUT_BRAND: unique symbol = Symbol.for(

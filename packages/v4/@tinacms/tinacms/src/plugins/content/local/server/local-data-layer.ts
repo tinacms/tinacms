@@ -83,7 +83,9 @@ export interface RenameOptions {
   maySave?: boolean;
 }
 
-export interface LocalDataLayer extends ContentProvider {
+// The local save keeps the undeclared fields of the value it gets, so it takes
+// no base reference (ADR-018 §4).
+export interface LocalDataLayer extends Omit<ContentProvider, 'update'> {
   update(
     collection: string,
     path: string,

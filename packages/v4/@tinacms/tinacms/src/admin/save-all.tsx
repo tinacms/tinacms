@@ -171,12 +171,13 @@ function useSaveAllRun(): () => Promise<string> {
             },
             () => readFormBindings(formId),
             {
-              write: (value) =>
+              write: (value, origin) =>
                 save({
                   collection: collection.name,
                   path: formId,
                   value,
                   isNew,
+                  origin,
                 }),
               onStage: (next) => {
                 stage = next;

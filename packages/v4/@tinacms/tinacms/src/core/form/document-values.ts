@@ -4,6 +4,7 @@ import { nestedValuesOf } from '../schema/children';
 import type { FieldSchema, TinaDocument } from '../schema/types';
 
 import { visibleObject } from './absent';
+import { withoutStoredItemMark, withoutStoredItemMarks } from './stored-items';
 
 type Audience = 'preview' | 'validation';
 
@@ -17,7 +18,9 @@ const valueOf = (
   if (audience === 'preview' && toDocumentValue)
     return toDocumentValue(value, node, context);
   const nested = nestedValuesOf(node, value);
-  if (nested.length === 0) return value;
+  if (nested.length === 0) {
+    return Array.isArray(value) ? withoutStoredItemMarks(value) : value;
+  }
   const mapNested = (item: unknown, fields: FieldSchema[]) =>
     isRecord(item)
       ? visibleObject(
@@ -30,9 +33,9 @@ const valueOf = (
     const entries = new Map(nested.map((entry) => [entry.index, entry]));
     return value.map((item, index) => {
       const entry = entries.get(index);
-      if (!entry) return item;
+      if (!entry) return withoutStoredItemMarks(item);
       return 'fields' in entry
-        ? mapNested(item, entry.fields)
+        ? mapNested(withoutStoredItemMark(item), entry.fields)
         : valueOf(entry.field, item, context, audience);
     });
   }

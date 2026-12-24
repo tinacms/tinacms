@@ -15,7 +15,7 @@ import { fieldEqualityFor } from '../core/form/compare';
 import { documentShapeOf, TEMPLATE_KEY } from '../core/schema/children';
 import type { CollectionSchema, TinaDocument } from '../core/schema/types';
 import { useDocument, useSaveDocument } from '../editor/content-queries';
-import { TinaRuntimeContext } from '../editor/context';
+import { type SaveOrigin, TinaRuntimeContext } from '../editor/context';
 import { useContentSlice } from '../editor/hooks';
 import { FormProvider } from '../editor/provider';
 import { readDraft } from '../form/drafts';
@@ -185,9 +185,15 @@ export function DocumentScope({
   const { save: saveDocument } = useSaveDocument();
   const collectionName = collection?.name;
   const save = useCallback(
-    async (value: TinaDocument) => {
+    async (value: TinaDocument, origin?: SaveOrigin) => {
       if (!(collectionName && path)) return;
-      return saveDocument({ collection: collectionName, path, isNew, value });
+      return saveDocument({
+        collection: collectionName,
+        path,
+        isNew,
+        value,
+        origin,
+      });
     },
     [collectionName, path, isNew, saveDocument]
   );
@@ -270,6 +276,7 @@ export function DocumentScope({
       collection={shape}
       path={path}
       document={entry?.document}
+      revision={entry?.revision}
       onSave={save}
       onDiscardNew={isNew ? onDiscardNew : undefined}
     >

@@ -255,6 +255,12 @@ replace a name on purpose. Refer to
 [ADR-025](../../../../../adr/v4/025-form-hook-registration.md)
 for the decision.
 
+A `beforeSave` hook can move, add or remove list items. To change an item,
+change it in place or spread it (`{ ...item, label }`). A deep copy, such as
+`structuredClone`, loses the place the item was stored at. When the hook also
+changes that list, TinaCloud can then refuse the save, because it cannot tell
+which item holds the fields that the schema does not declare.
+
 ### Client and server hooks
 
 A hook can have a server side. The server side runs on the site's own server

@@ -15,6 +15,13 @@ import {
 } from '../core/form/hooks';
 import { digestShape, ingestShape } from '../core/form/ingest';
 import {
+  blockOriginsOf,
+  keepUnchangedFields,
+  movePlaces,
+  placesAfterSave,
+  withoutHiddenMarks,
+} from '../core/form/stored-items';
+import {
   documentShapeOf,
   omitTemplate,
   TEMPLATE_KEY,
@@ -96,6 +103,8 @@ const adoptSavedValues = (
   positions: ReturnType<typeof captureListItems>,
   live: TinaDocument | undefined,
   saved: FormValues,
+  revision: string | undefined,
+  places: ReadonlyMap<string, string>,
   setValue: (address: FieldAddress, value: unknown) => void
 ): (Adopted & { rewritten: boolean }) | null => {
   const store = useFormStore.getState();
@@ -126,11 +135,14 @@ const adoptSavedValues = (
   for (const address of Object.keys(saved).map(toFieldAddress)) {
     if (typed.has(address)) {
       const current = open.values[address];
-      const kept = withoutStoredSentinels(
-        current,
-        saved[address],
-        positions,
-        live?.[address]
+      const kept = movePlaces(
+        withoutStoredSentinels(
+          current,
+          saved[address],
+          positions,
+          live?.[address]
+        ),
+        places
       );
       if (kept !== current) {
         writePaths(address, current, kept);
@@ -139,10 +151,9 @@ const adoptSavedValues = (
       continue;
     }
     store.setFieldValue(formId, address, saved[address]);
-    const sent = withoutStoredSentinels(
-      submitted[address],
-      saved[address],
-      'submitted'
+    const sent = movePlaces(
+      withoutStoredSentinels(submitted[address], saved[address], 'submitted'),
+      places
     );
     if (!open.equal(address, sent, saved[address])) {
       setValue(address, saved[address]);
@@ -154,7 +165,7 @@ const adoptSavedValues = (
       stored[address] = saved[address];
     }
   }
-  store.markSaved(formId, saved, stored);
+  store.markSaved(formId, saved, stored, revision);
   return {
     typed: typed.size > 0,
     values: useFormStore.getState().forms[formId]?.values ?? saved,
@@ -579,17 +590,23 @@ export function saveDocument(
       const shape = shapeOfValues(collection, values);
       const hookScope = { formId, path, collection: shape };
       stage('beforeSave');
-      const hooked = await runBeforeSave(
-        hooks,
-        digestShape(values, shape, context),
-        hookScope
-      );
-      const digested = pinTemplate(hooked, shape);
+      const unhooked = digestShape(values, shape, context);
+      const hooked = await runBeforeSave(hooks, unhooked, hookScope);
+      const placed = keepUnchangedFields(pinTemplate(hooked, shape), unhooked);
+      const digested = withoutHiddenMarks(placed);
+      const baseRef = open?.revision;
+      const origin =
+        baseRef === undefined
+          ? undefined
+          : {
+              baseRef,
+              blockOrigins: blockOriginsOf(placed, shape.fields, baseRef),
+            };
       stopIfStale();
       stage('write');
       let saved: void | SavedDocument;
       try {
-        saved = await write?.(digested);
+        saved = await (origin ? write?.(digested, origin) : write?.(digested));
       } catch (cause) {
         stopIfStale();
         showServerFieldErrors(target, bindings(), cause, sent);
@@ -597,6 +614,8 @@ export function saveDocument(
       }
       stopIfStale();
       const savedDocument = saved ? saved.document : digested;
+      const revision = saved ? saved.revision : undefined;
+      const itemMoves = saved ? saved.itemMoves : undefined;
       const adopted: (Adopted & { rewritten: boolean }) | null =
         adoptSavedValues(
           formId,
@@ -604,7 +623,11 @@ export function saveDocument(
           mirrored,
           positions,
           bindings()?.getValues(),
-          toFormValues(ingestShape(savedDocument, shape, context)),
+          toFormValues(ingestShape(savedDocument, shape, context, revision)),
+          revision,
+          revision === undefined
+            ? new Map()
+            : placesAfterSave(placed, shape.fields, revision, itemMoves),
           (address, value) => bindings()?.setValue(address, value)
         );
       if (adopted) report(adopted);

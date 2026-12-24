@@ -9,7 +9,7 @@ import type { SliceSet, TinaStoreState } from '../../../core/plugin';
 import { type TinaCloudClientOptions, createTinaCloudClient } from '../client';
 import { toContentError } from './errors';
 import { listDocuments, readDocument, titleOf } from './read';
-import { updateDocument } from './request';
+import { toDocumentEntry, updateDocument } from './request';
 
 // Branch is operational data the Data Layer owns (ADR-019, ADR-024), so with
 // no branch in the store the slice uses the project's default branch.
@@ -44,20 +44,21 @@ export const createTinaCloudContentSlice =
           throw cause;
         }
       },
-      update: async (collection, path, value) => {
+      update: async (collection, path, value, baseRef?, blockOrigins?) => {
         try {
           const document = await updateDocument(
             client,
             await branch(),
             collection,
             path,
-            value
+            value,
+            baseRef,
+            blockOrigins
           );
           const title = titleOf(document._values);
           return {
-            path: document._sys.path,
+            ...toDocumentEntry(document),
             ...(title === undefined ? {} : { title }),
-            document: document._values,
           };
         } catch (cause) {
           throw toContentError(cause);

@@ -84,7 +84,11 @@ TinaCloud project settings.
   writes nothing.
 - On a host with many server instances (serverless), two calls at the same
   time can go to different instances, and one edit can be lost.
-- An MCP save and an admin save at the same time follow last write wins.
+- An MCP save and an admin save at the same time follow last write wins, unless
+  the content provider gives a `revision`. TinaCloud does, so a save of an old
+  version answers `conflict`.
+- TinaCloud refuses a change to a list whose items hold fields that the schema
+  does not declare. The tool cannot say which stored item each new one was.
 - The `path` of `create_document` has the form
   `<collection.path>/<name>.<ext>`, the same form that `list_documents`
   returns. For example: `content/pages/new-page.md`.

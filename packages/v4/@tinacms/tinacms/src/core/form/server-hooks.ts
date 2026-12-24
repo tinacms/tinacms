@@ -10,6 +10,14 @@ import {
   ProviderRefusalError,
 } from '../content/contract';
 import { invariant } from '../invariant';
+import { jsonEqual } from './deep-equal';
+import {
+  blockOriginsOf,
+  composeOrigins,
+  keepUnchangedFields,
+  markOwnItems,
+  withoutHiddenMarks,
+} from './stored-items';
 import type { ServerValidatorRegistry } from '../validator/server-registry';
 import type { PluginManifest, ResolvedServerSegment } from '../plugin';
 import {
@@ -87,11 +95,18 @@ const resolveServerHooks = (
       : [];
   });
 
+const blockOriginsSchema = z.record(
+  z.string(),
+  z.array(z.number().int().nonnegative().nullable())
+);
+
 const contentSaveInputSchema = z.object({
   collection: z.string(),
   path: z.string(),
   value: z.record(z.string(), z.unknown()),
   branch: z.string().optional(),
+  baseRef: z.string().optional(),
+  blockOrigins: blockOriginsSchema.optional(),
 });
 
 const documentEntrySchema = z.object({
@@ -100,6 +115,7 @@ const documentEntrySchema = z.object({
   updatedAt: z.string().optional(),
   lastAuthor: z.object({ name: z.string() }).optional(),
   document: z.record(z.string(), z.unknown()),
+  revision: z.string().optional(),
 });
 
 export interface ServerSaveConfig {
@@ -180,13 +196,18 @@ export const createServerSave =
     const scope: ServerHookScope | null = shape
       ? { path: documentPath, collection: shape, session, branch }
       : null;
+    const { baseRef, blockOrigins } = save;
+    const unhooked =
+      shape && blockOrigins
+        ? markOwnItems(save.value, shape.fields)
+        : save.value;
     const hooked = scope
       ? await runBeforeSave(
           resolved.map((hook) => hook.hooks),
-          save.value,
+          unhooked,
           scope
         )
-      : save.value;
+      : unhooked;
     const declaresTemplate = shape?.fields.some(
       (field) => field.name === TEMPLATE_KEY
     );
@@ -197,12 +218,25 @@ export const createServerSave =
         : declaresTemplate
           ? hooked
           : omitTemplate(hooked);
+    const placed = keepUnchangedFields(value, unhooked);
+    const itemMoves =
+      shape && blockOrigins && !jsonEqual(placed, unhooked)
+        ? blockOriginsOf(placed, shape.fields)
+        : undefined;
     const written = documentEntrySchema.parse(
       await write({
         collection: save.collection,
         path: documentPath,
-        value,
+        value: withoutHiddenMarks(placed),
         branch,
+        ...(baseRef === undefined ? {} : { baseRef }),
+        ...(blockOrigins
+          ? {
+              blockOrigins: itemMoves
+                ? composeOrigins(itemMoves, blockOrigins)
+                : blockOrigins,
+            }
+          : {}),
       })
     );
     const entry: DocumentEntry = {
@@ -213,6 +247,7 @@ export const createServerSave =
         ? { name: written.lastAuthor.name }
         : undefined,
       document: written.document,
+      ...(written.revision === undefined ? {} : { revision: written.revision }),
     };
     const hookWarnings: string[] = [];
     if (scope) {
@@ -228,5 +263,5 @@ export const createServerSave =
         }
       }
     }
-    return { entry, hookWarnings };
+    return { entry, hookWarnings, ...(itemMoves ? { itemMoves } : {}) };
   };

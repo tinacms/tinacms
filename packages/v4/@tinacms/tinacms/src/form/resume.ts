@@ -55,19 +55,35 @@ export function resumeWaiting({
   current,
   copies,
   equal,
+  rebase = (_address, value) => value,
 }: {
   document: FormValues;
   current: FormValues;
   copies: readonly WaitingCopy[];
   equal: FieldEquality;
+  /** Fits a copy's value, typed on `was`, to the value the file holds now. */
+  rebase?: (
+    address: FieldAddress,
+    value: unknown,
+    was: unknown,
+    now: unknown
+  ) => unknown;
 }): ResumeResult {
+  const valueOf = (copy: WaitingCopy, address: FieldAddress) =>
+    rebase(
+      address,
+      copy.values[address],
+      copy.baseline[address],
+      document[address]
+    );
   const newest = copies.at(-1);
   if (newest?.leftover) {
     const values = { ...current };
     const displaced: Record<string, unknown> = {};
     for (const address of changed(equal, newest.values, newest.baseline)) {
-      if (equal(address, current[address], newest.values[address])) continue;
-      values[address] = newest.values[address];
+      const value = valueOf(newest, address);
+      if (equal(address, current[address], value)) continue;
+      values[address] = value;
       if (!equal(address, current[address], document[address])) {
         displaced[address] = current[address];
       }
@@ -81,7 +97,7 @@ export function resumeWaiting({
   const values = { ...document };
   for (const copy of copies) {
     for (const address of changed(equal, copy.values, copy.baseline)) {
-      values[address] = copy.values[address];
+      values[address] = valueOf(copy, address);
     }
   }
   for (const address of changed(equal, current, document)) {
@@ -90,9 +106,8 @@ export function resumeWaiting({
   const leftovers = copies.flatMap((copy) => {
     const lost: Record<string, unknown> = {};
     for (const address of changed(equal, copy.values, copy.baseline)) {
-      if (!equal(address, copy.values[address], values[address])) {
-        lost[address] = copy.values[address];
-      }
+      const value = valueOf(copy, address);
+      if (!equal(address, value, values[address])) lost[address] = value;
     }
     return leftoverOf(document, lost);
   });

@@ -18,7 +18,7 @@ import { type TinaCloudOptions, createTinaCloudClient } from '../client';
 import { TINACLOUD_PLUGIN_NAME } from '../name';
 import { toContentError } from './errors';
 import { listDocuments, readDocument } from './read';
-import { createDocument, updateDocument } from './request';
+import { createDocument, toDocumentEntry, updateDocument } from './request';
 
 const asProviderRefusal = (cause: unknown): unknown => {
   if (isProviderRefusalError(cause)) return cause;
@@ -105,12 +105,27 @@ export const createTinaCloudContentServer = (options: TinaCloudOptions) => {
         listDocuments(client, () => branchOf(branch), collection, query)
       );
     },
-    update: async ({ collection, path, value, branch }: ContentSaveInput) => {
+    update: async ({
+      collection,
+      path,
+      value,
+      branch,
+      baseRef,
+      blockOrigins,
+    }: ContentSaveInput) => {
       const target = await resolveBranch(branch);
       const document = await refusingKnownFailures(() =>
-        updateDocument(editorClient(), target, collection, path, value)
+        updateDocument(
+          editorClient(),
+          target,
+          collection,
+          path,
+          value,
+          baseRef,
+          blockOrigins
+        )
       );
-      return { path: document._sys.path, document: document._values };
+      return toDocumentEntry(document);
     },
     create: async ({ collection, path, value, branch }: ContentSaveInput) => {
       const target = await resolveBranch(branch);

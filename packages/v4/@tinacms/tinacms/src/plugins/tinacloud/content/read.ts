@@ -11,6 +11,7 @@ import {
   TinaCloudGraphQLError,
   fetchDocument,
   fetchDocumentPage,
+  toDocumentEntry,
 } from './request';
 
 // `relativePath` is the path inside the collection's configured `path`, so
@@ -41,7 +42,7 @@ export const readDocument = async (
       path
     );
     if (!document) return null;
-    return { path: document._sys.path, document: document._values };
+    return toDocumentEntry(document);
   } catch (cause) {
     const error = toContentError(cause);
     if (cause instanceof TinaCloudGraphQLError && error.code === 'not-found') {
