@@ -19,6 +19,7 @@ import {
   stringOf,
   unwrap,
   valueOf,
+  V3_PACKAGE,
   V4_PACKAGE,
 } from './pass';
 import { resolveModule } from './project';
@@ -207,12 +208,17 @@ const walkCollection = (pass: Pass, expression: ts.Expression) => {
     byHand(pass, object, 'collection');
     return;
   }
-  const typed = types.some((type) => isV4Type(pass, type));
+  const typed = types.some((type) =>
+    isTypeFrom(pass, type, V4_PACKAGE, 'CollectionSchema')
+  );
   // Inline in a v4 `defineConfig` is part of its argument, so a v4 node.
   const inline = pass.v4 && unwrap(expression) === object;
   // A run gives each collection it converts a `format`, so a later run keeps
-  // one that has it. A named one with no `format` still needs the conversion.
-  const converted = pass.v4 && !!findProperty(object, 'format');
+  // one that has it. A shared one that a person freed still looks like v3.
+  const converted =
+    pass.v4 &&
+    !!findProperty(object, 'format') &&
+    !looksV3(pass, object, types);
   convertCollection(pass, object, {
     v4Node: defined || typed || inline || converted,
     types,
@@ -220,11 +226,33 @@ const walkCollection = (pass: Pass, expression: ts.Expression) => {
   });
 };
 
-const isV4Type = (pass: Pass, type: ts.TypeNode): boolean =>
-  ts.isTypeReferenceNode(type) &&
-  ts.isIdentifier(type.typeName) &&
-  importOf(pass.project.checker, type.typeName)?.imported ===
-    'CollectionSchema';
+const isTypeFrom = (
+  pass: Pass,
+  type: ts.TypeNode,
+  module: string,
+  name: string
+): boolean => {
+  if (!ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) {
+    return false;
+  }
+  const from = importOf(pass.project.checker, type.typeName);
+  return from?.module === module && from.imported === name;
+};
+
+// What no run leaves behind: the v3 type, or actions still under `ui`.
+const looksV3 = (
+  pass: Pass,
+  object: ts.ObjectLiteralExpression,
+  types: ts.TypeNode[]
+): boolean => {
+  const ui = literalValue(object, 'ui');
+  return (
+    types.some((type) => isTypeFrom(pass, type, V3_PACKAGE, 'Collection')) ||
+    (!!ui &&
+      ts.isObjectLiteralExpression(ui) &&
+      !!findProperty(ui, 'allowedActions'))
+  );
+};
 
 const walkField = (pass: Pass, expression: ts.Expression) => {
   const found = follow(pass, expression, 'field');

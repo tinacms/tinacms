@@ -1162,6 +1162,36 @@ export default defineConfig({ schema: { collections: [{ name: 'a', path: '/posts
     expect(second.out).toContain('Remove the slash from each end.');
   });
 
+  it.each([
+    [
+      'the v3 type',
+      "import type { Collection } from 'tinacms';",
+      ': Collection',
+      '',
+    ],
+    ['actions under ui', '', '', 'ui: { allowedActions: { delete: false } },'],
+  ])(
+    'converts a freed collection that has a format and %s',
+    async (_, imports, type, ui) => {
+      const other =
+        "import { Post } from '../tina/post';\nexport const p = Post.path;\n";
+      await run({
+        'tina/config.ts': config("import { Post } from './post';", '[Post]'),
+        'tina/post.ts': `${imports}
+export const Post${type} = { name: 'post', path: '/posts/', format: 'md', ${ui} fields: [] };
+`,
+        'src/use.ts': other,
+      });
+      await project({ 'src/use.ts': "export const p = 'posts';\n" });
+
+      await codemod();
+
+      const written = await read('tina/post.ts');
+      expect(written).toContain("path: 'posts'");
+      expect(written).not.toMatch(/: Collection\b|ui: \{ allowedActions/);
+    }
+  );
+
   it('keeps a save that happens while it writes', async () => {
     await project(PROJECT);
     const err: string[] = [];
