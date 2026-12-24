@@ -83,6 +83,8 @@ export async function buildV4GraphQL(
     'DocumentNode',
     'DocumentConnection',
     'DocumentConnectionEdges',
+    NAMER.dataMutationTypeName(['document']),
+    NAMER.dataMutationUpdateTypeName(['document']),
   ])
     owners.set(name, 'built-in type');
   const register = (path: string, nameFor = NAMER.dataTypeName) => {
@@ -93,6 +95,10 @@ export async function buildV4GraphQL(
         `Conflicting GraphQL type ${name} at ${previous} and ${path}`
       );
     owners.set(name, path);
+  };
+  const registerObject = (path: string) => {
+    register(path);
+    register(path, NAMER.dataMutationTypeName);
   };
   const registerConnection = (path: string) => {
     register(path, NAMER.referenceConnectionType);
@@ -114,7 +120,7 @@ export async function buildV4GraphQL(
         throw new Error(`Duplicate field at ${parent}.${child.name}`);
       names.add(child.name);
       const path = `${parent}.${child.name}`;
-      if (child.type === 'object') register(path);
+      if (child.type === 'object') registerObject(path);
       if (child.type === 'reference') {
         register(path, NAMER.documentTypeName);
         if (child.list) registerConnection(path);
@@ -218,7 +224,7 @@ export async function buildV4GraphQL(
             : { ...base, list: false as const };
         if (templates?.length) {
           for (const t of templates) {
-            register(`${location}.${t.name}`);
+            registerObject(`${location}.${t.name}`);
             if (t.fields.some((child) => child.name === '_template'))
               throw new Error(
                 `Reserved block field at ${location}.${t.name}._template`
@@ -280,7 +286,7 @@ export async function buildV4GraphQL(
     }
   };
   const mapped = parsed.map((c): Collection => {
-    register(c.name);
+    registerObject(c.name);
     registerConnection(c.name);
     const primary = Array.isArray(c.format) ? c.format[0] : c.format;
     const base = {
@@ -290,7 +296,7 @@ export async function buildV4GraphQL(
       format: primary,
     };
     const documentFields = (input: unknown[], owner: string) => {
-      register(owner);
+      if (owner !== c.name) registerObject(owner);
       const result = mapFields(input, owner, true, primary === 'md', false);
       for (const field of result) {
         if (

@@ -18,20 +18,7 @@ Datetime list comparisons normalize each entry. Fully rebuild indexes for collec
 
 ## Getting Started
 
-The easiest way to use this package is as part of a broader TinaCMS site. The starter can be tested locally using:
-
-```
-npx create-tina-app@latest
-```
-
-Alternatively, you can directly install and use this package.
-
-### Install @tinacms/graphql
-
-```
-pnpm install
-pnpm add @tinacms/graphql
-```
+Start a TinaCMS site with `npx create-tina-app@latest` or add the package to an existing project with `pnpm add @tinacms/graphql`.
 
 ### Query a Markdown post
 

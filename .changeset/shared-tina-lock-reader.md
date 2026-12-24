@@ -48,3 +48,5 @@ V4 Markdown and MDX partial updates preserve YAML timestamps and body spacing. R
 V4 rejects collection filters that conflict with generated scalar filters. Fully rebuild indexes for collections with unquoted timestamps in datetime lists before editing to replace old sort keys.
 
 V4 checks generated document names against built-in GraphQL types. String fields and list entries expose YAML timestamps as ISO strings while partial edits preserve omitted timestamps.
+
+V4 lock loading checks generated mutation input names against generic document inputs and other generated types.

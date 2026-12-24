@@ -341,6 +341,31 @@ it.each(['pageInfo', 'systemInfo', 'node', 'documentConnection', 'string'])(
   }
 );
 
+it.each([
+  ['documentUpdate', 'DocumentUpdateMutation'],
+  ['documentMutation', 'DocumentMutation'],
+  ['documentUpdateMutation', 'DocumentUpdateMutation'],
+])(
+  'rejects %s when it conflicts with the generic document mutation input',
+  async (name, type) => {
+    const collections = [{ ...post, name, fields: [post.fields[0]] }];
+    await expect(
+      loadTinaLock({ ...lock, schema: { collections } })
+    ).rejects.toThrow('Conflicting GraphQL type ' + type);
+  }
+);
+
+it('checks nested object names against generated mutation inputs', async () => {
+  const fields = ['seo', 'seoMutation'].map((name) => ({
+    name,
+    type: 'object',
+    fields: [post.fields[0]],
+  }));
+  await expect(buildV4GraphQL([{ ...post, fields }])).rejects.toThrow(
+    /Conflicting GraphQL type PostSeoMutation/
+  );
+});
+
 it('reserves the template discriminator inside v4 blocks', async () => {
   await expect(
     loadTinaLock(
