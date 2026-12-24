@@ -20,7 +20,7 @@ export interface DocumentEntry extends DocumentSummary {
   document: TinaDocument;
   /**
    * Opaque. A save sends it back as `baseRef`, to say which version it started
-   * from. A non-empty string, or left out.
+   * from. A `get`, `update` or `create` returns a non-empty string, or leaves it out.
    */
   version?: string;
 }

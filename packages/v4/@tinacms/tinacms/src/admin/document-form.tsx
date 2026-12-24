@@ -84,6 +84,7 @@ import {
   type ScopeTicket,
   isStaleTicket,
   takeScopeTicket,
+  offeredCopies,
 } from '../form/form-store';
 import {
   startBranchSave,
@@ -1030,10 +1031,23 @@ const documentTitle = (values: TinaDocument | undefined, path: string) => {
   return path.split('/').at(-1) ?? path;
 };
 
-// After Resume of edits set aside by a conflict: they sit on top of the saved version, unsaved.
-const showResumed = (formId: FormId, narrow: boolean) =>
+// After Resume of edits set aside by a conflict: they sit on top of the saved version,
+// unsaved. It closes when the form's next save starts, however that save was asked for.
+const showResumed = (formId: FormId, narrow: boolean) => {
+  // Sonner drops a toast that reuses the id of one it is still removing.
+  const id = `resumed:${formId}:${readFormStore().refusals[formId] ?? 0}`;
+  const stop = useFormStore.subscribe((state, previous) => {
+    if (state.saves[formId]?.phase !== 'saving') return;
+    if (previous.saves[formId]?.phase === 'saving') return;
+    stop();
+    const focused = document.activeElement?.closest('[data-sonner-toast]');
+    if (focused?.querySelector('[data-resumed]')) leaveToaster();
+    toast.dismiss(id);
+  });
   toast({
-    id: `resumed:${formId}`,
+    ...{ 'data-resumed': true },
+    id,
+    onDismiss: stop,
     tone: 'neutral',
     title: 'Your changes are back on top of the saved version.',
     text: 'Save again to add them.',
@@ -1042,12 +1056,11 @@ const showResumed = (formId: FormId, narrow: boolean) =>
       label: 'Save again',
       onClick: () => {
         leaveToaster();
-        if (saveGates.get(formId)?.again()) {
-          toast.dismiss(`resumed:${formId}`);
-        }
+        saveGates.get(formId)?.again();
       },
     },
   });
+};
 
 // The prompt is a bottom-right toast, so the form stays editable behind it. One
 // toast per document: its id holds the path, and leaving the document removes it
@@ -1074,8 +1087,11 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
     // Sonner returns focus to its toast; the new form column must find focus on `body`.
     leaveToaster();
     stale?.resume();
-    const unsaved = formStatus(readFormStore().forms[scope.formId]) === 'dirty';
-    if (refused && unsaved) showResumed(scope.formId, narrow);
+    const store = readFormStore();
+    const unsaved = formStatus(store.forms[scope.formId]) === 'dirty';
+    // A prompt that follows needs an answer first, and two would stack.
+    const prompted = offeredCopies(store, scope.formId) !== undefined;
+    if (refused && unsaved && !prompted) showResumed(scope.formId, narrow);
   });
   // Save results asked for this Resume, also while the prompt is down.
   const requested = useFormStore(
@@ -1086,7 +1102,10 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
     if (store.resumeRequest !== scope.formId) return;
     if (stale && stale.cause !== 'template') {
       store.raisePrompt(scope.formId);
+      // A request still set would offer every copy to the check after Resume.
+      store.requestResume(undefined);
       resume();
+      return;
     }
     store.requestResume(undefined);
   });

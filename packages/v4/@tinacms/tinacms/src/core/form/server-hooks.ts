@@ -101,7 +101,19 @@ const documentEntrySchema = z.object({
   updatedAt: z.string().optional(),
   lastAuthor: z.object({ name: z.string() }).optional(),
   document: z.record(z.string(), z.unknown()),
-  version: z.string().min(1).optional(),
+  // Read after the write, so a bad version is dropped: it cannot fail a save that
+  // is already in the file.
+  version: z
+    .string()
+    .min(1)
+    .optional()
+    .catch((ctx) => {
+      console.error(
+        '[tinacms] Ignored an invalid document version from the content provider. A version is a non-empty string or is left out:',
+        ctx.input
+      );
+      return undefined;
+    }),
 });
 
 export interface ServerSaveConfig {

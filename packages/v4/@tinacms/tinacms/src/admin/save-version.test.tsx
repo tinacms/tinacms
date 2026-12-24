@@ -13,6 +13,8 @@ import { readDraft, writeDraft, writeWaitingDrafts } from '../form/drafts';
 import { contentKeys } from '../editor/content-queries';
 import { FormProvider, TinaProvider } from '../editor/provider';
 import { Field, useFormSave } from '../editor';
+import { required } from '../plugins/fields';
+import coreValidatorsPlugin from '../plugins/validators/core-validators.plugin';
 import objectFieldPlugin from '../plugins/fields/object/object-field.plugin';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import { guardConsole } from '../test/console-guard';
@@ -143,6 +145,26 @@ const config = asResolvedConfig({
   },
 });
 
+const requiredTitle = asResolvedConfig({
+  plugins: [contentPlugin, stringFieldPlugin, coreValidatorsPlugin],
+  schema: {
+    collections: [
+      {
+        ...collection,
+        fields: [
+          {
+            name: 'title',
+            label: 'Title',
+            type: 'string',
+            validators: [required()],
+          },
+          { name: 'tag', label: 'Tag', type: 'string' },
+        ],
+      },
+    ],
+  },
+});
+
 const newQueryClient = () =>
   new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
@@ -162,11 +184,11 @@ type Label = 'Title' | 'Tag' | 'Summary' | 'Note';
 const input = (label: Label) =>
   screen.findByRole('textbox', { name: new RegExp(`^${label}\\b`) });
 
-const open = async (path = PAGE) => {
+const open = async (path = PAGE, appConfig = config) => {
   const user = userEvent.setup();
   const client = newQueryClient();
   window.location.hash = hashOf(path);
-  const view = render(<TinaAdmin config={config} queryClient={client} />);
+  const view = render(<TinaAdmin config={appConfig} queryClient={client} />);
   await input('Title');
   // A refetch, as a window focus runs one.
   const refetch = () =>
@@ -640,6 +662,8 @@ describe('waiting edits the new template cannot hold', () => {
     expect(
       screen.getByText('Some edits don’t fit this template')
     ).toBeVisible();
+    // The prompt that follows Resume shows alone.
+    expect(screen.queryByRole('button', { name: 'Save again' })).toBeNull();
     await user.click(saveButton());
     await waitFor(() => expect(phaseOf(GUIDE)).toBe('saved'));
 
@@ -881,6 +905,91 @@ describe('the copied edits and Discard of waiting copies', () => {
       screen.queryByText('Your changes are back on top of the saved version.')
     ).toBeNull();
     expect(screen.queryByRole('button', { name: 'Save again' })).toBeNull();
+  });
+});
+
+describe('the toast after Resume', () => {
+  const back = 'Your changes are back on top of the saved version.';
+  // The toast also times out by itself, so these look for the call that closes it.
+  const resumedToast = expect.stringMatching(/^resumed:/);
+  const gone = async () => {
+    await waitFor(() =>
+      expect(toast.dismiss).toHaveBeenCalledWith(resumedToast)
+    );
+    await waitFor(() => expect(screen.queryByText(back)).toBeNull());
+  };
+  const saveAll = () => screen.getByRole('button', { name: /^Save all/ });
+  const openOther = async () => {
+    await goTo(OTHER);
+    await waitFor(async () =>
+      expect(await input('Title')).toHaveValue('Other')
+    );
+  };
+
+  const resumed = async (appConfig?: typeof requiredTitle) => {
+    const opened = await open(PAGE, appConfig);
+    await type(opened.user, 'Title', ' mine');
+    write(PAGE, { title: 'About', tag: 'theirs' });
+    await save(opened.user);
+    await opened.user.click(await resume());
+    expect(await screen.findByText(back)).toBeVisible();
+    vi.spyOn(toast, 'dismiss');
+    return opened;
+  };
+
+  it('closes when the next save succeeds', async () => {
+    const { user } = await resumed();
+    await save(user);
+    expect(phaseOf()).toBe('saved');
+    await gone();
+  });
+
+  it('closes when the next save is refused, and only the prompt shows', async () => {
+    const { user } = await resumed();
+    write(PAGE, { title: 'About', tag: 'again' });
+    await save(user);
+    expect(phaseOf()).toBe('failed');
+    await gone();
+    // The earlier prompt can still be fading out.
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Resume' })).toBeVisible()
+    );
+  });
+
+  it('closes when a save is stopped by validation', async () => {
+    const { user } = await resumed(requiredTitle);
+    await user.clear(await input('Title'));
+    await user.click(saveButton());
+    await gone();
+    expect(files[PAGE]?.document).toMatchObject({ title: 'About' });
+  });
+
+  it('closes when Save All saves the document after the editor left it', async () => {
+    const { user } = await resumed();
+    await openOther();
+    await user.click(saveAll());
+    await waitFor(() => expect(phaseOf()).toBe('saved'));
+    await gone();
+  });
+
+  it('stays up through a save of another document', async () => {
+    const { user } = await resumed();
+    await openOther();
+    await type(user, 'Title', ' mine');
+    await user.click(saveButton());
+    await waitFor(() => expect(phaseOf(OTHER)).toBe('saved'));
+    expect(toast.dismiss).not.toHaveBeenCalledWith(resumedToast);
+  });
+
+  it('gives focus back when Cmd+S is pressed from its button', async () => {
+    const { user } = await resumed();
+    const title = await input('Title');
+    act(() => title.focus());
+    act(() => screen.getByRole('button', { name: 'Save again' }).focus());
+    await user.keyboard('{Meta>}s{/Meta}');
+    await waitFor(() => expect(phaseOf()).toBe('saved'));
+    await gone();
+    await waitFor(async () => expect(await input('Title')).toHaveFocus());
   });
 });
 
