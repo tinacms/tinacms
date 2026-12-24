@@ -1890,13 +1890,13 @@ export class Resolver {
   ) => {
     const accum: { [key: string]: unknown } = {};
     for (const field of template.fields) {
+      const value = fieldParams[field.name];
+      if (field.partialUpdates && value === undefined && existingData) {
+        if (Object.prototype.hasOwnProperty.call(existingData, field.name))
+          accum[field.name] = existingData[field.name];
+        continue;
+      }
       if (field.type === 'string' && field.isSelect) {
-        const value = fieldParams[field.name];
-        if (value === undefined && existingData) {
-          if (existingData[field.name] !== undefined)
-            accum[field.name] = existingData[field.name];
-          continue;
-        }
         if (value == null || (Array.isArray(value) && value.length === 0)) {
           if (field.required) throw new Error(`Required select: ${field.name}`);
           continue;
@@ -1918,13 +1918,8 @@ export class Resolver {
         continue;
       }
       if (field.type === 'datetime' && !field.list) {
-        // V3 editors clear dates by omission. V4 partial updates clear them with null.
-        if (field.partialUpdates && fieldParams[field.name] === undefined) {
-          if (!existingData && field.required)
-            throw new Error(`Required datetime: ${field.name}`);
-          if (existingData?.[field.name] !== undefined)
-            accum[field.name] = existingData[field.name];
-        }
+        if (field.partialUpdates && value === undefined && field.required)
+          throw new Error(`Required datetime: ${field.name}`);
         continue;
       }
       if (
@@ -1933,12 +1928,6 @@ export class Resolver {
         field.itemRequired === undefined
       )
         continue;
-      const value = fieldParams[field.name];
-      if (value === undefined && existingData) {
-        if (existingData[field.name] !== undefined)
-          accum[field.name] = existingData[field.name];
-        continue;
-      }
       if (
         field.required &&
         (value == null || (Array.isArray(value) && value.length === 0))
@@ -2011,7 +2000,10 @@ export class Resolver {
               return resolveDateInput(ensureUTC(item)).toISOString();
             });
           } else {
-            accum[fieldName] = resolveDateInput(fieldValue as string);
+            const date = fieldValue as string;
+            accum[fieldName] = resolveDateInput(
+              field.partialUpdates ? ensureUTC(date) : date
+            );
           }
           break;
         case 'string':

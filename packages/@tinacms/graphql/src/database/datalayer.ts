@@ -545,8 +545,14 @@ export const makeFilterChain = ({
     }
 
     if (key1 && !key2) {
-      if (key1 === 'in' && !Array.isArray(filterExpression.in))
-        throw new Error(`Expected a list for the in filter on ${filterPath}`);
+      if (key1 === 'in') {
+        if (!Array.isArray(filterExpression.in))
+          throw new Error(`Expected a list for the in filter on ${filterPath}`);
+        if (filterExpression.in.some((value) => value == null))
+          throw new Error(
+            `Expected non-null entries for the in filter on ${filterPath}`
+          );
+      }
       filterChain.push({
         list: _list as boolean,
         pathExpression: filterPath,

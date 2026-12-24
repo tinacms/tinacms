@@ -210,6 +210,8 @@ type SearchableTextField = {
 };
 
 export interface BaseField {
+  /** V4 updates preserve omitted fields. */
+  partialUpdates?: boolean;
   label?: string | boolean;
   required?: boolean;
   indexed?: boolean;
@@ -275,8 +277,6 @@ export type DateTimeField = (
 ) &
   BaseField & {
     type: 'datetime';
-    /** V4 distinguishes an omitted date on update from an explicit null. */
-    partialUpdates?: boolean;
     /** Whether each datetime entry is required independently of the list. */
     itemRequired?: boolean;
   };

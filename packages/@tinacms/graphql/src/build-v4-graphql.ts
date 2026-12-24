@@ -80,7 +80,7 @@ export async function buildV4GraphQL(
       if (names.has(child.name))
         throw new Error(`Duplicate field at ${parent}.${child.name}`);
       names.add(child.name);
-      result.push(child);
+      result.push({ ...child, partialUpdates: true });
     }
     return result;
   };
@@ -228,7 +228,7 @@ export async function buildV4GraphQL(
       case 'boolean':
         return { ...base, type: 'boolean' };
       case 'datetime':
-        return { ...base, type: 'datetime', partialUpdates: true };
+        return { ...base, type: 'datetime' };
       case 'image':
         return { ...base, type: 'image' };
     }

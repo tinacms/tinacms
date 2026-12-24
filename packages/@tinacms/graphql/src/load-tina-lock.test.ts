@@ -743,6 +743,58 @@ it.each([
   });
 });
 
+it('round-trips a zone-free v4 date as UTC', async () => {
+  vi.stubEnv('TZ', 'Australia/Sydney');
+  onTestFinished(() => vi.unstubAllEnvs());
+  const fields = [{ name: 'publishDate', type: 'datetime' }];
+  const { database, readFile } = await indexDocument(
+    {
+      ...lock,
+      primitives: { datetime: 1 },
+      schema: { collections: [{ ...post, fields }] },
+    },
+    'posts/date.json',
+    JSON.stringify({ publishDate: '2026-04-03T12:30:00' })
+  );
+  const before = await resolve({
+    database,
+    variables: {},
+    query: '{post(relativePath:"date.json"){publishDate}}',
+  });
+  const saved = await resolve({
+    database,
+    variables: { params: before.data?.post },
+    query:
+      'mutation($params:PostMutation!){updatePost(relativePath:"date.json",params:$params){publishDate}}',
+  });
+  expect(saved.errors).toBeUndefined();
+  expect(JSON.parse(readFile()).publishDate).toBe('2026-04-03T12:30:00.000Z');
+});
+
+it('rejects null members before comparing date lists', async () => {
+  const fields = [
+    { name: 'dates', type: 'array', of: { name: 'date', type: 'datetime' } },
+  ];
+  const { database } = await indexDocument(
+    {
+      ...lock,
+      primitives: { array: 1, datetime: 1 },
+      schema: { collections: [{ ...post, fields }] },
+    },
+    'posts/date.json',
+    JSON.stringify({ dates: ['1970-01-01'] })
+  );
+  const result = await resolve({
+    database,
+    variables: {},
+    silenceErrors: true,
+    query: '{postConnection(filter:{dates:{in:[null]}}){totalCount}}',
+  });
+  expect(result.errors?.[0].message).toContain(
+    'Expected non-null entries for the in filter on dates'
+  );
+});
+
 it('clears an omitted optional scalar date on a v3 editor save', async () => {
   const {
     graphQLSchema: graphql,
@@ -1171,6 +1223,19 @@ it('lists, opens and saves a post from the barebones project', async () => {
     postConnection: { edges: [{ node: { stars: 4 } }] },
     post: { stars: 4, title: 'Hello World' },
   });
+  const edit = await resolve({
+    database,
+    variables: {},
+    query:
+      'mutation {updatePost(relativePath:"hello-world.mdx",params:{title:"Edited"}){title}}',
+  });
+  expect(edit.errors).toBeUndefined();
+  await database.indexContentByPaths([path]);
+  expect((await query()).data?.post).toEqual({
+    ...before.data?.post,
+    title: 'Edited',
+  });
+  expect(stored()).toContain('pages: content/pages/test.mdx');
   const save = await resolve({
     database,
     variables: {
