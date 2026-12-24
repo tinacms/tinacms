@@ -1165,7 +1165,7 @@ export class Database {
       ? `${indexDefinition.fields
           .map(
             (p) =>
-              `(?<${p.name}>[^${INDEX_KEY_FIELD_SEPARATOR}]${p.list ? '*' : '+'})${INDEX_KEY_FIELD_SEPARATOR}`
+              `(?<${p.name}>[^${INDEX_KEY_FIELD_SEPARATOR}]*)${INDEX_KEY_FIELD_SEPARATOR}`
           )
           .join('')}`
       : '';

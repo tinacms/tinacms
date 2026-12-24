@@ -1139,6 +1139,7 @@ export class Builder {
     collections,
     connectionNamespace,
     includeFolderFilter,
+    sortable,
   }: {
     fieldName: string;
     namespace: string[];
@@ -1146,6 +1147,7 @@ export class Builder {
     collections: Collection<true>[];
     connectionNamespace: string[];
     includeFolderFilter?: boolean;
+    sortable?: boolean;
   }) => {
     const connectionName = NAMER.referenceConnectionType(namespace);
     this.addToLookupMap({
@@ -1161,6 +1163,7 @@ export class Builder {
       nodeType: nodeType,
       collections,
       includeFolderFilter,
+      sortable,
     });
   };
 
@@ -1533,6 +1536,7 @@ export class Builder {
     collection,
     collections,
     includeFolderFilter,
+    sortable,
   }: {
     fieldName: string;
     namespace: string[];
@@ -1541,6 +1545,7 @@ export class Builder {
     collection?: Collectable;
     collections?: Collectable[];
     includeFolderFilter?: boolean;
+    sortable?: boolean;
   }) => {
     const filter = await this._connectionFilterBuilder({
       fieldName,
@@ -1560,7 +1565,12 @@ export class Builder {
     return astBuilder.FieldDefinition({
       name: fieldName,
       required: true,
-      args: [...listArgs, ...extra],
+      args: [
+        ...listArgs.filter(
+          (arg) => sortable !== false || arg.name.value !== 'sort'
+        ),
+        ...extra,
+      ],
       type: astBuilder.ObjectTypeDefinition({
         name: connectionName,
         interfaces: [
@@ -1679,6 +1689,7 @@ Visit https://tina.io/docs/r/content-fields/#list-fields/ for more information
             }),
             collections,
             connectionNamespace: field.namespace,
+            sortable: field.sortable,
           });
         } else {
           const type = await this._buildMultiCollectionDocumentDefinition({

@@ -206,7 +206,12 @@ export async function buildV4GraphQL(
               `Unknown reference target "${target}" at ${location}`
             );
         }
-        return { ...base, type: f.type, collections: f.collections };
+        return {
+          ...base,
+          type: f.type,
+          collections: f.collections,
+          sortable: false,
+        };
       case 'rich-text':
         return {
           ...base,

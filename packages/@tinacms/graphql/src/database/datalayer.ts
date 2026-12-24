@@ -879,10 +879,7 @@ export const makeIndexOpsForDocument = <T extends object>(
           value: opType === 'put' ? ({} as T) : undefined,
         });
       } else {
-        if (
-          indexedValue ||
-          (indexedValue === '' && definition.fields.some((field) => field.list))
-        ) {
+        if (indexedValue !== null) {
           result.push({
             type: opType,
             key: `${indexedValue}${INDEX_KEY_FIELD_SEPARATOR}${filepath}`,

@@ -664,6 +664,70 @@ it('keeps a single sorted result when a list has no non-null entries', async () 
   }
 });
 
+it('includes empty strings in sorted presence filters', async () => {
+  const { database } = await indexDocument(
+    {
+      ...lock,
+      schema: {
+        collections: [
+          { ...post, fields: [{ name: 'subtitle', type: 'string' }] },
+        ],
+      },
+    },
+    'posts/z.json',
+    '{"subtitle":""}',
+    { 'posts/a.json': '{"subtitle":"Ada"}', 'posts/missing.json': '{}' }
+  );
+  const result = await resolve({
+    database,
+    variables: {},
+    query:
+      '{postConnection(sort:"subtitle",filter:{subtitle:{exists:true}}){edges{node{subtitle}}}}',
+  });
+  expect(result.errors).toBeUndefined();
+  expect(result.data?.postConnection).toEqual({
+    edges: [{ node: { subtitle: '' } }, { node: { subtitle: 'Ada' } }],
+  });
+});
+
+it.each([
+  'updatePost(relativePath:"dates.json",params:$params)',
+  'updateDocument(collection:"post",relativePath:"dates.json",params:{post:$params})',
+])('handles null scalar dates through %s', async (mutation) => {
+  const fields = [
+    { name: 'publishDate', type: 'datetime' },
+    { name: 'created', type: 'datetime', validators: [{ name: 'required' }] },
+  ];
+  const original = JSON.stringify({
+    publishDate: '2026-04-03',
+    created: '2026-04-01',
+  });
+  const { database, readFile } = await indexDocument(
+    {
+      ...lock,
+      primitives: { datetime: 1 },
+      schema: { collections: [{ ...post, fields }] },
+    },
+    'posts/dates.json',
+    original
+  );
+  const save = (params: Record<string, unknown>) =>
+    resolve({
+      database,
+      variables: { params },
+      silenceErrors: true,
+      query: `mutation($params:PostMutation!){saved:${mutation}{... on Post{publishDate created}}}`,
+    });
+  expect((await save({ created: null })).errors?.[0].message).toContain(
+    'created'
+  );
+  expect(readFile()).toBe(original);
+  const saved = await save({ publishDate: null });
+  expect(saved.errors).toBeUndefined();
+  expect(saved.data?.saved).toMatchObject({ publishDate: null });
+  expect(JSON.parse(readFile()).publishDate).toBeNull();
+});
+
 it('resolves ordered reference lists and nested targets before and after mutation', async () => {
   const title = { name: 'title', type: 'string' };
   const related = {
@@ -689,6 +753,18 @@ it('resolves ordered reference lists and nested targets before and after mutatio
     primitives: { array: 1, reference: 1, object: 1, string: 1 },
     schema: { collections },
   };
+  const api = buildASTSchema((await loadTinaLock(v4)).graphql);
+  expect(
+    validate(
+      api,
+      parse(
+        '{post(relativePath:"main.json"){related(first:1,sort:"title"){totalCount}}}'
+      )
+    )[0]?.message
+  ).toContain('Unknown argument "sort"');
+  expect(
+    validate(api, parse('{postConnection(sort:"title"){totalCount}}'))
+  ).toEqual([]);
   const { database, readFile } = await indexDocument(
     v4,
     'posts/main.json',

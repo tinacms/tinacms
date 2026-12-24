@@ -466,6 +466,8 @@ export type ReferenceField = (
   BaseField & {
     type: 'reference';
     itemRequired?: boolean;
+    /** Stored-order reference connections omit the sort argument. */
+    sortable?: boolean;
     /**
      * The names of the collections this field can use as a reference
      * ```ts

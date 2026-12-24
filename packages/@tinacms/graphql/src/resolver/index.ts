@@ -1917,6 +1917,14 @@ export class Resolver {
         }
         continue;
       }
+      if (field.type === 'datetime' && !field.list) {
+        if (
+          fieldParams[field.name] === undefined &&
+          existingData?.[field.name] !== undefined
+        )
+          accum[field.name] = existingData[field.name];
+        continue;
+      }
       if (
         !('itemRequired' in field) ||
         !field.list ||
@@ -1974,13 +1982,10 @@ export class Resolver {
       }
       if (
         fieldValue === null &&
-        (field.type === 'datetime' ||
-          field.type === 'rich-text' ||
-          (field.type === 'object' && field.itemRequired !== undefined)) &&
-        field.list
+        field.list &&
+        (field.type === 'rich-text' ||
+          (field.type === 'object' && field.itemRequired !== undefined))
       ) {
-        if (field.type === 'datetime' && field.required)
-          throw new Error(`Required list: ${fieldName}`);
         accum[fieldName] = null;
         continue;
       }
@@ -1988,7 +1993,13 @@ export class Resolver {
         case 'displayOnly':
           break;
         case 'datetime':
-          if (field.list && Array.isArray(fieldValue)) {
+          if (fieldValue === null) {
+            if (field.required)
+              throw new Error(
+                `Required ${field.list ? 'list' : 'datetime'}: ${fieldName}`
+              );
+            accum[fieldName] = null;
+          } else if (field.list && Array.isArray(fieldValue)) {
             accum[fieldName] = fieldValue.map((item: unknown) => {
               if (item === null && !(field.itemRequired ?? field.required))
                 return null;

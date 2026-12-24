@@ -17,14 +17,16 @@ GraphQL mutations validate submitted v4 select values against the configured opt
 
 Number and boolean list filters ignore null entries. Filtering a list by an item may scan the sorted index to find matches beyond the first entry. These queries can be slower on large v3 and v4 collections.
 
-Existing datetime sort keys and scalar comparisons stay compatible with previously indexed documents. Reindex existing documents with empty or all-null string lists to include them in sorted results.
+Existing datetime sort keys and scalar comparisons stay compatible with previously indexed documents. Reindex existing documents with empty strings or empty or all-null string lists to include them in sorted results.
 
 V4 schemas omit rich-text filters, including filters on component properties. Queries can still read rich-text fields and their components. Required rich-text list entries reject empty documents, blank paragraphs without content and blank raw Markdown.
 
 String lists retain null entries in documents and skip them when building sort keys. Reference lists resolve typed documents in the stored order, including repeated and nested references. Generated GraphQL fragments select reference list items through `edges.node`.
 
-Reference lists now return page information and a cursor for each entry. Use `first` and `after` or `last` and `before` to page through the stored order. Cursors represent positions and can change when entries move.
+New v4 reference connections preserve stored order and omit the unsupported `sort` argument. Reference lists now return page information and a cursor for each entry. Use `first` and `after` or `last` and `before` to page through the stored order. Cursors represent positions and can change when entries move.
 
 Reference filters now use the submitted target collections. Reference lists count and paginate matching entries in stored order, including repeated references. Template filters match only documents of the requested template. Single scalar filters use a matching field index when the key preserves the comparison. Numeric filters compare stored values to avoid rounding errors and may scan the target collection.
 
 Image filters compare stored paths, including entries in image lists. The `exists` filter checks whether a field has a non-null value.
+
+Explicit null clears an optional datetime and is rejected for a required datetime. Partial updates preserve omitted scalar datetimes.
