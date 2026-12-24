@@ -4,12 +4,12 @@
 // to write that config. It writes the document first, so if a file cannot be created, a
 // second run writes what is missing. Init does not wrap a process, and it does not edit
 // a file that exists. A file belongs to the project once it is written, so a second run
-// keeps every one of them. Any config that codegen looks for counts as the project's
-// config, whatever its extension. The admin route is codegen's, not init's.
+// keeps every one of them. Any entry under a name codegen looks for, a broken link
+// included, counts as the project's config. The admin route is codegen's, not init's.
 
-import { lstat, mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { lookupConfigPath } from './codegen';
+import { findProjectConfig } from './codegen';
 
 const CONFIG_TEMPLATE = `// The content model of this project. Two consumers import it: the Vite plugin runs it
 // in node to serve the local data layer, and the admin imports it in the browser. One
@@ -107,25 +107,16 @@ const writeNewFile = async (
   }
 };
 
-// The lookup follows links, so it misses a dangling tina/config.ts.
-const findProjectConfig = async (rootDir: string): Promise<string | null> => {
-  const found = await lookupConfigPath(rootDir);
-  if (found) return found;
-  const starter = path.join(rootDir, CONFIG_PATH);
-  try {
-    await lstat(starter);
-    return starter;
-  } catch (cause) {
-    if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') throw cause;
-    return null;
-  }
-};
-
 export const runInit = async (options: InitOptions): Promise<InitResult> => {
   const existingConfig = await findProjectConfig(options.rootDir);
   if (existingConfig) {
     return { files: [{ path: existingConfig, outcome: 'kept' }] };
   }
+  // Fails on a broken tina/ link, before the sample lands in a site whose config
+  // init cannot see.
+  await mkdir(path.join(options.rootDir, path.dirname(CONFIG_PATH)), {
+    recursive: true,
+  });
   const files: InitResult['files'] = [];
   // Last file first: the config, once written, means the rest succeeded.
   for (const { relativePath, content } of INIT_FILES.toReversed()) {
