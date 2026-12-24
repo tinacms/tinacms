@@ -4,7 +4,10 @@ import { EventBus } from './event';
 import type { Media, MediaUploadOptions } from './media';
 import { MediaRenameError } from './media';
 import { TinaMediaStore } from './media-store.default';
-import { MediaUploadUnconfirmedError } from './media-upload-unconfirmed-error';
+import {
+  MediaUploadUnconfirmedError,
+  isUploadUnconfirmed,
+} from './media-upload-unconfirmed-error';
 
 /** Runs `fn`, returning the value it throws/rejects with (or fails the test). */
 const captureRejection = async (fn: () => Promise<unknown>): Promise<any> => {
@@ -2915,20 +2918,23 @@ describe('TinaMediaStore — finding what was just uploaded', () => {
       'times out',
       vi.fn().mockResolvedValue({}),
       'Time out waiting for upload to complete. "My-Photo.png" may still have been saved.',
+      true,
     ],
     [
       'fails',
       vi.fn().mockRejectedValue(new Error('Failed to fetch')),
       'Failed to fetch. "My-Photo.png" may still have been saved.',
+      true,
     ],
     [
       'reports a failed upload',
       vi.fn().mockResolvedValue({ error: true, message: 'Too large' }),
       'Too large',
+      false,
     ],
   ])(
     'explains a direct upload whose status request %s',
-    async (_, getRequestStatus, message) => {
+    async (_, getRequestStatus, message, unconfirmed) => {
       const { store, fetchWithToken, api, alerts } = buildStore();
       api.getRequestStatus = getRequestStatus;
       fetchWithToken.mockResolvedValueOnce(signedUrl());
@@ -2936,6 +2942,7 @@ describe('TinaMediaStore — finding what was just uploaded', () => {
       const { error } = await persistPng(store);
 
       expect(error?.message).toBe(message);
+      expect(isUploadUnconfirmed(error)).toBe(unconfirmed);
       expect(alerts.error).not.toHaveBeenCalled();
     }
   );
