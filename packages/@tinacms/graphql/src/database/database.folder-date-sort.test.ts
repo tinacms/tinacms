@@ -249,11 +249,13 @@ describe('date sort in the folder view', () => {
       'empty-second/1': doc(year(2050), ''),
       'line-break/1': doc(year(2051), 'two\nlines'),
       'no-second/1': JSON.stringify({ when: year(2052) }),
+      'null-second/1': JSON.stringify({ title: null, when: year(2054) }),
       'root-empty-second': doc(year(2053), ''),
     });
     const oldestFirst = [
       'e',
       'no-second',
+      'null-second',
       ...OLDEST_FIRST.slice(1),
       'empty-second',
       'line-break',
@@ -278,7 +280,7 @@ describe('date sort in the folder view', () => {
     }
   );
 
-  it('places a folder by its real dates only', async () => {
+  it('places a folder by its eligible dates only', async () => {
     const { query } = await setup({
       'mid-doc': doc(year(2001)),
       'blank/1': doc(''),
@@ -461,6 +463,90 @@ describe('date sort in the folder view', () => {
       oldestFirst.slice(3)
     );
   });
+
+  it.each([
+    ['name', 'when', (_name: string) => 'T'],
+    ['title', 'whenTitle', (name: string) => name],
+  ])(
+    'skips no tied document by %s when the cursor row is deleted',
+    async (_, sort, title) => {
+      for (const [direction, cursorArg, rest] of [
+        ['first', 'after', ['a/📌', 'deep']],
+        ['last', 'before', ['a/Ａ', 'a/q']],
+      ] as const) {
+        const { database, query } = await setup({
+          'a/q': doc(year(2000), '0'),
+          'a/Ａ': doc(year(2000), title('Ａ')),
+          'a/📌': doc(year(2000), title('📌')),
+          'a/deep/3': doc(year(2010)),
+        });
+        const options = { folder: '~/a', sort };
+        const page = await query({ ...options, [direction]: 2 });
+        await database.delete(at(page.rows[1]));
+
+        const next = await query({
+          ...options,
+          [direction]: 50,
+          [cursorArg]: page.pageInfo.endCursor,
+        });
+        expect(next.rows).toEqual(rest);
+      }
+    }
+  );
+
+  it('skips no tied folder when the cursor folder moves to another date', async () => {
+    const { database, bridge, query } = await setup({
+      'Ａ/1': doc(year(2000)),
+      '📌/1': doc(year(2000)),
+    });
+    const page = await query({ first: 1 });
+    expect(page.rows).toEqual(['Ａ']);
+
+    bridge.seed(at('Ａ/1'), doc(year(1990)));
+    await database.indexContentByPaths([at('Ａ/1')]);
+
+    const next = await query({ after: page.pageInfo.endCursor });
+    expect(next.rows).toEqual(['📌']);
+  });
+
+  it.each([
+    ['TBD', ['a/1', 'a/text'], ['none', 'a/1', 'deep', 'a/text']],
+    ['\tTBD', ['a/text', 'a/1'], ['a/text', 'none', 'a/1', 'deep']],
+  ])(
+    'lists a document dated %j, with or without a subfolder',
+    async (text, alone, besideFolders) => {
+      const docs = { 'a/text': doc(text), 'a/1': doc(year(2000)) };
+      for (const [seed, oldestFirst] of [
+        [docs, alone],
+        [
+          { ...docs, 'a/deep/3': doc(year(2010)), 'a/none/1': doc() },
+          besideFolders,
+        ],
+      ] as const) {
+        const { query } = await setup(seed);
+        for (const [direction, cursorArg, expected] of [
+          ['first', 'after', oldestFirst],
+          ['last', 'before', [...oldestFirst].reverse()],
+        ] as const) {
+          const rows: string[] = [];
+          let cursor: string | undefined;
+          for (let i = 0; i < expected.length; i++) {
+            const page = await query({
+              folder: '~/a',
+              [direction]: 1,
+              [cursorArg]: cursor,
+            });
+            rows.push(...page.rows);
+            cursor = page.pageInfo.endCursor;
+          }
+          expect(rows).toEqual(expected);
+          expect(
+            (await query({ folder: '~/a', [direction]: -1 })).rows
+          ).toEqual(expected);
+        }
+      }
+    }
+  );
 
   it('keeps other sorts and queries without a folder as they were', async () => {
     const { query } = await setup();

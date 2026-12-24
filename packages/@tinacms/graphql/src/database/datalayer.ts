@@ -766,7 +766,7 @@ async function* readKeys(
 }
 
 // A blank date is indexed as the epoch and an invalid one as its own text.
-const isRealDate = (value: string) => {
+const isEligibleFolderDate = (value: string) => {
   const time = Date.parse(value);
   return (
     !!time &&
@@ -774,6 +774,10 @@ const isRealDate = (value: string) => {
     new Date(time).toISOString() === value
   );
 };
+
+// The byte order of memory, SQLite and MongoDB stores, unlike `<` on emoji.
+const compareKeys = (left: string, right: string) =>
+  Buffer.compare(Buffer.from(left), Buffer.from(right));
 
 type FolderRow = [key: string, subfolderPath?: string];
 
@@ -787,9 +791,9 @@ const sortKey = ([key, subfolderPath]: FolderRow) =>
 /**
  * Rows of a folder view sorted by date, as [index key, subfolder record path].
  * Documents keep their keys from the folder index. A subfolder has one position
- * in both directions, just before the documents that share the date of its
- * newest dated document in the collection-wide index; without one it keeps its
- * placeholder key. Returns undefined for a folder without subfolders, which
+ * in both directions, at the date of its newest dated document in the
+ * collection-wide index, ahead of the documents of that date when ascending;
+ * without one it keeps its placeholder key. Returns undefined for a folder without subfolders, which
  * needs no merging.
  */
 export const makeDateSortedFolderRows = async ({
@@ -825,11 +829,15 @@ export const makeDateSortedFolderRows = async ({
     return;
   }
 
+  // Either side of the subfolder keys: a text date can start below the prefix.
   const rows: FolderRow[] = [];
-  for await (const key of readKeys(folderIndex, {
-    gte: INDEX_KEY_FIELD_SEPARATOR,
-  })) {
-    rows.push([key]);
+  for (const range of [
+    { lt: FOLDER_KEY_PREFIX },
+    { gte: INDEX_KEY_FIELD_SEPARATOR },
+  ]) {
+    for await (const key of readKeys(folderIndex, range)) {
+      rows.push([key]);
+    }
   }
 
   const documentPaths = new Set<string>();
@@ -841,7 +849,7 @@ export const makeDateSortedFolderRows = async ({
   for await (const key of readKeys(collectionIndex)) {
     const documentPath = pathInKey(key);
     const date = key.slice(0, key.indexOf(INDEX_KEY_FIELD_SEPARATOR));
-    if (!documentPaths.has(documentPath) || !isRealDate(date)) {
+    if (!documentPaths.has(documentPath) || !isEligibleFolderDate(date)) {
       continue;
     }
     const folders = folderNamesForDocument(documentPath, collection.path || '');
@@ -867,20 +875,19 @@ export const makeDateSortedFolderRows = async ({
   for (const [recordPath, key] of subfolderKeys) {
     rows.push([key, recordPath]);
   }
-  rows.sort((a, b) => {
-    const [left, right] = [sortKey(a), sortKey(b)];
-    return left < right ? -1 : left > right ? 1 : 0;
-  });
+  rows.sort((a, b) => compareKeys(sortKey(a), sortKey(b)));
 
-  // Cut at the cursor's row: the store's order of tied documents may differ from
-  // a string comparison. A cursor whose row is gone falls back to comparing keys.
+  // Cut at the cursor's row: a store such as Upstash orders tied documents
+  // differently from their bytes. A cursor whose row is gone compares keys.
   const cursor = after ?? before;
   const position = rows.findIndex(([key]) => key === cursor);
   let page = rows;
   if (position !== -1) {
     page = after ? rows.slice(position + 1) : rows.slice(0, position);
   } else if (cursor) {
-    page = rows.filter(([key]) => (after ? key > cursor : key < cursor));
+    page = rows.filter(([key]) =>
+      after ? compareKeys(key, cursor) > 0 : compareKeys(key, cursor) < 0
+    );
   }
   return reverse ? page.reverse() : page;
 };
@@ -920,7 +927,7 @@ export const makeFolderOpsForCollection = <T extends object>(
         if (sort === DEFAULT_COLLECTION_SORT_KEY) {
           result.push({
             type: opType,
-            key: folderRecordPath(collection, subFolderKey), // replace the root with the collection path
+            key: folderRecordPath(collection, subFolderKey),
             sublevel: indexSublevel,
             value: {} as T,
           });
