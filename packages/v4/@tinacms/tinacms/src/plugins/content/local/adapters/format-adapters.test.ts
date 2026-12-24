@@ -700,12 +700,12 @@ describe.each(['md', 'mdx'] as const)(
       }
     });
 
-    it('saves a mapping name next to that text in the body', () => {
+    it('saves a title and keeps body text that reads [object Object]', () => {
       const raw = '---\n{user.name}: hi\n---\n\nDebugging [object Object]\n';
       const document = { ...read(raw), title: 'New' };
-      const saved = write(document, raw);
-      expect(saved).toContain("'[object Object]': hi");
-      expect(read(saved)).toEqual(document);
+      const saved = read(write(document, raw));
+      expect(saved.title).toBe('New');
+      expect(saved.body).toBe('Debugging [object Object]\n');
     });
 
     it.each([

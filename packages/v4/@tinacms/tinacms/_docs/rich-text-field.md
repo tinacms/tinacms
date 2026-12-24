@@ -163,10 +163,10 @@ Braces are different. A block in braces with a written value holds fields, such
 as `{title: Draft}` or `{title: null}`. `{}` holds fields too. In braces,
 `{title:Draft}` is a field. A colon inside quotes does not separate a field from
 its value. Braces with no written value, such as `{props.title}`, are part of the
-body. A block that starts with an MDX comment is part of the body. The exception
-is a `:` directly after the comment.
+body. A block that starts with an MDX comment is part of the body. With a `:`
+directly after the comment, YAML decides.
 
-A block that YAML cannot read is part of the body, unless YAML read a field name
+A block that YAML cannot read is part of the body, unless YAML reads a field name
 first. Outside braces, a first line such as `title:Hello`, with no space after
 its colon, is text.
 
@@ -193,8 +193,9 @@ loses that name. Put the braces in quotes to keep it.
 The form edits the body as the MDX AST. The local GraphQL pipeline
 (`graphql-pipeline.ts`) gives the same body to the website in the v3 MDX AST
 format. Thus one file has one shape and two consumers.
-The pipeline uses the same rule to find the body of a `md` or `mdx` file, unless
-`formatAdapters` replaces the adapter for that format.
+For a `md` or `mdx` file, the pipeline uses the same body rule. A collection
+with templates uses the v3 rule. So does a format that `formatAdapters`
+replaces.
 
 The website can show less than the editor does. A leading block that is body
 text can break the page. The whole body does not parse, or the block takes in
