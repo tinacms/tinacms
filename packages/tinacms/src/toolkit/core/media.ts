@@ -295,13 +295,7 @@ export class MediaManager implements MediaStore {
       return this.store.persist(uploads);
     }
 
-    const takenByFolder = new Map<string, Set<string>>();
-    for (const { directory } of uploads) {
-      const folder = folderOf(directory);
-      if (!takenByFolder.has(folder)) {
-        takenByFolder.set(folder, await this.takenNames(folder));
-      }
-    }
+    const takenByFolder = await this.takenNamesByFolder(uploads);
 
     const inDrop = new Set(
       uploads.map(({ file }) => filenameKey(cleanFilename(file.name)))
@@ -328,6 +322,32 @@ export class MediaManager implements MediaStore {
       if (uploads.length === 1 || !renamed.length) throw error;
       throw withNewNames(error, renamed);
     }
+  }
+
+  /** Reads the folders again if the branch changes while they are read. */
+  private async takenNamesByFolder(
+    uploads: MediaUploadOptions[]
+  ): Promise<Map<string, Set<string>>> {
+    const takenByFolder = new Map<string, Set<string>>();
+    let branchChanged = false;
+    const unsubscribe = this.events.subscribe('branch:change', () => {
+      branchChanged = true;
+    });
+    try {
+      do {
+        branchChanged = false;
+        takenByFolder.clear();
+        for (const { directory } of uploads) {
+          const folder = folderOf(directory);
+          if (!takenByFolder.has(folder)) {
+            takenByFolder.set(folder, await this.takenNames(folder));
+          }
+        }
+      } while (branchChanged);
+    } finally {
+      unsubscribe();
+    }
+    return takenByFolder;
   }
 
   /** Asks the store directly, so that no `media:list:*` event is sent. */

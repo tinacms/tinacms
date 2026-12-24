@@ -3393,7 +3393,37 @@ describe('TinaMediaStore behind the manager — a taken name', () => {
         .map(([url]) => url as string)
         .filter((url) => url.includes('/upload_url/'))
         .map((url) => url.split('/upload_url/')[1].split('?')[0]);
-    return { persist, sent, api };
+    return { persist, sent, api, events, fetchWithToken };
+  };
+
+  /** Moves to `other` while the upload's first listing is still unanswered. */
+  const switchDuringCheck = async (
+    otherListing: () => ReturnType<typeof listingOf>
+  ) => {
+    const built = behindManager(() => []);
+    const { api, events, fetchWithToken } = built;
+    api.usingProtectedBranch.mockReturnValue(false);
+    const answer = fetchWithToken.getMockImplementation()!;
+    let release = () => {};
+    fetchWithToken.mockImplementationOnce(
+      (url: string) =>
+        new Promise((resolve) => {
+          release = () => resolve(answer(url));
+        })
+    );
+    fetchWithToken.mockImplementation(async (url: string) =>
+      url.includes('branch=other') && !url.includes('/upload_url/')
+        ? otherListing()
+        : answer(url)
+    );
+
+    const done = built.persist('photo.jpg').catch((error: Error) => error);
+    await vi.advanceTimersByTimeAsync(0);
+    api.branch = 'other';
+    events.dispatch({ type: 'branch:change', branchName: 'other' });
+    release();
+    await vi.runAllTimersAsync();
+    return { ...built, result: await done };
   };
 
   beforeEach(() => vi.useFakeTimers());
@@ -3435,5 +3465,26 @@ describe('TinaMediaStore behind the manager — a taken name', () => {
     await done;
 
     expect(sent()).toEqual(['photo.jpg', 'photo-1.jpg']);
+  });
+
+  it('checks the folder again when the branch changes during the check', async () => {
+    const { sent, fetchWithToken } = await switchDuringCheck(() =>
+      listingOf('photo.jpg')
+    );
+
+    const urls = fetchWithToken.mock.calls.map(([url]) => url as string);
+    const upload = urls.findIndex((url) => url.includes('/upload_url/'));
+    expect(urls[upload - 1]).toContain('branch=other');
+    expect(urls[upload]).toContain('branch=other');
+    expect(sent()).toEqual(['photo-1.jpg']);
+  });
+
+  it('sends nothing when the new branch cannot be checked', async () => {
+    const { sent, result } = await switchDuringCheck(() =>
+      makeJsonResponse(500, {})
+    );
+
+    expect(result).toBeInstanceOf(Error);
+    expect(sent()).toEqual([]);
   });
 });
