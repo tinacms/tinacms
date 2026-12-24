@@ -3997,9 +3997,9 @@ describe('Save to new branch', () => {
         window.location.hash = hash;
         window.dispatchEvent(new PopStateEvent('popstate'));
       });
-      return screen.findByLabelText(/^title\b/i);
+      return screen.findByRole('textbox', { name: /^title\b/i });
     };
-    const titleField = () => screen.getByLabelText(/^title\b/i);
+    const titleField = () => screen.getByRole('textbox', { name: /^title\b/i });
     const newBranchShown = () =>
       screen.findByRole('button', { name: /^Branch: docs\/hello-edits/ });
     const saveAll = (user: ReturnType<typeof userEvent.setup>) =>
