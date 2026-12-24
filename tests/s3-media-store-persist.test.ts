@@ -214,6 +214,7 @@ describe('S3MediaStore.delete', () => {
     ${'a+b 100%'}    | ${''}      | ${['photo.png']}
     ${''}            | ${''}      | ${['posts/photo.png']}
     ${'/'}           | ${''}      | ${['posts/photo.png']}
+    ${'/posts'}      | ${''}      | ${['photo.png']}
     ${'posts'}       | ${'media'} | ${['media/photo.png', 'photo.png']}
     ${'media'}       | ${'media'} | ${['media/media/sibling.png', 'photo.png']}
   `(
@@ -229,7 +230,7 @@ describe('S3MediaStore.delete', () => {
     }
   );
 
-  it.each(['posts', 'posts/', 'posts/2024', '', '/'])(
+  it.each(['posts', 'posts/', 'posts/2024', '', '/', '/posts'])(
     'gives an upload to "%s" the same id as the listing does',
     async (directory) => {
       const { store, upload } = bucketStore([]);
@@ -283,10 +284,17 @@ describe('S3MediaStore.delete', () => {
     expect(keys()).toEqual(['posts/a.png', 'posts/b.png']);
   });
 
-  it('refuses an upload to a folder with a leading slash', async () => {
+  // The media manager puts a slash in front of the top folder, and of a folder
+  // reached with the back arrow or a breadcrumb.
+  it.each([
+    ['', 'photo.png'],
+    ['/', 'photo.png'],
+    ['/a', 'a/photo.png'],
+    ['a', 'a/photo.png'],
+    ['//a/', 'a/photo.png'],
+  ])('saves into the folder %j as %s', async (directory, key) => {
     const { upload, keys } = bucketStore([]);
-    const { error } = await upload('/posts', 'photo.png');
-    expect(error?.message).toBe('absolute media keys are not allowed');
-    expect(keys()).toEqual([]);
+    await upload(directory, 'photo.png');
+    expect(keys()).toEqual([key]);
   });
 });
