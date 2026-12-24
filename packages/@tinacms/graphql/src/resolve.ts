@@ -8,10 +8,10 @@ import {
 import type { TinaSchema } from '@tinacms/schema-tools';
 
 import type { GraphQLConfig } from './types';
-import type { Database } from './database';
+import type { Database, QueryOptions } from './database';
 import { createSchema } from './schema/createSchema';
 import { createResolver, Resolver, type CtxUser } from './resolver';
-import { assertShape } from './util';
+import { assertShape, atob, btoa } from './util';
 import { NAMER } from './ast-builder';
 import { handleFetchErrorError } from './resolver/error';
 import {
@@ -20,6 +20,49 @@ import {
   handleUpdatePassword,
 } from './resolver/auth-fields';
 import { NotFoundError } from './error';
+
+type ReferencePageArgs = Pick<
+  QueryOptions,
+  'first' | 'last' | 'after' | 'before'
+>;
+
+// A document can appear more than once in the same reference list.
+const referenceCursor = (index: number) => btoa(String(index));
+
+function referencePage(
+  length: number,
+  { first, last, after, before }: ReferencePageArgs
+) {
+  const position = (cursor: string) => {
+    const index = Number(atob(cursor));
+    if (
+      !Number.isInteger(index) ||
+      index < 0 ||
+      index >= length ||
+      referenceCursor(index) !== cursor
+    )
+      throw new GraphQLError('Invalid reference list cursor');
+    return index;
+  };
+  for (const count of [first, last]) {
+    if (count != null && (!Number.isInteger(count) || count < -1))
+      throw new GraphQLError('Invalid reference list page size');
+  }
+  let start = after ? position(after) + 1 : 0;
+  let end = before ? position(before) : length;
+  if (first != null && first >= 0) end = Math.min(end, start + first);
+  if (last != null && last >= 0) start = Math.max(start, end - last);
+  return {
+    start,
+    end,
+    pageInfo: {
+      hasPreviousPage: start > 0,
+      hasNextPage: end < length,
+      startCursor: start < end ? referenceCursor(start) : '',
+      endCursor: start < end ? referenceCursor(end - 1) : '',
+    },
+  };
+}
 
 export const resolve = async ({
   config,
@@ -286,9 +329,15 @@ export const resolve = async ({
                   (Array.isArray(listValue) || listValue == null)
                 ) {
                   const items = Array.isArray(listValue) ? listValue : [];
+                  const { start, end, pageInfo } = referencePage(
+                    items.length,
+                    args as ReferencePageArgs
+                  );
                   return {
                     totalCount: items.length,
-                    edges: items.map((document) => ({
+                    pageInfo,
+                    edges: items.slice(start, end).map((document, offset) => ({
+                      cursor: referenceCursor(start + offset),
                       // Resolve only selected nodes, including for prebuilt v3
                       // schemas with no lookup entry for the edge union.
                       get node() {

@@ -653,18 +653,68 @@ it('resolves ordered reference lists and nested targets before and after mutatio
   const nested = await resolve({
     database,
     variables: {},
-    query: `{post(relativePath:"other.json"){_sys{collection{documents{totalCount}}} related{totalCount}}}`,
+    query: `{post(relativePath:"other.json"){_sys{collection{documents{totalCount}}} related{totalCount pageInfo{hasNextPage hasPreviousPage startCursor endCursor}}}}`,
   });
   expect(nested.errors).toBeUndefined();
   expect(nested.data?.post).toEqual({
     _sys: { collection: { documents: { totalCount: 2 } } },
-    related: { totalCount: 0 },
+    related: {
+      totalCount: 0,
+      pageInfo: {
+        hasNextPage: false,
+        hasPreviousPage: false,
+        startCursor: '',
+        endCursor: '',
+      },
+    },
   });
   const initial = await read();
   expect(initial.errors).toBeUndefined();
   expect(initial.data?.post).toEqual({
     related: { totalCount: 3, edges: [ada, postEdge, ada] },
     meta: { related: { totalCount: 1, edges: [postEdge] } },
+  });
+  const page = async (params: string) => {
+    const result = await resolve({
+      database,
+      variables: {},
+      query: `{post(relativePath:"main.json"){related${params}{
+        pageInfo { hasNextPage hasPreviousPage startCursor endCursor }
+        edges { cursor node { __typename } }
+      }}}`,
+    });
+    expect(result.errors).toBeUndefined();
+    const post = result.data?.post as {
+      related: { edges: { cursor: string }[]; pageInfo: unknown };
+    };
+    return post.related;
+  };
+  const all = await page('');
+  const [first, middle, last] = all.edges;
+  expect(new Set([first.cursor, middle.cursor, last.cursor]).size).toBe(3);
+  expect(all.pageInfo).toEqual({
+    hasNextPage: false,
+    hasPreviousPage: false,
+    startCursor: first.cursor,
+    endCursor: last.cursor,
+  });
+  expect(await page(`(first:1,after:"${first.cursor}")`)).toEqual({
+    edges: [middle],
+    pageInfo: {
+      hasNextPage: true,
+      hasPreviousPage: true,
+      startCursor: middle.cursor,
+      endCursor: middle.cursor,
+    },
+  });
+  expect(await page(`(last:1,before:"${middle.cursor}")`)).toEqual({
+    edges: [first],
+    pageInfo: {
+      hasNextPage: true,
+      hasPreviousPage: false,
+      startCursor: first.cursor,
+      endCursor: first.cursor,
+    },
   });
   const params = { related: [other, author], meta: { related: [author] } };
   const save = await resolve({

@@ -22,3 +22,5 @@ Existing datetime sort keys and scalar comparisons stay compatible with previous
 Required v4 rich-text entries reject empty documents and blank paragraphs without content.
 
 String lists retain null entries in documents and skip them when building sort keys. Reference lists resolve typed documents in the stored order, including repeated and nested references. Generated GraphQL fragments select reference list items through `edges.node`.
+
+Reference lists now return page information and a cursor for each entry. Use `first` and `after` or `last` and `before` to page through the stored order. Cursors represent positions and can change when entries move.
