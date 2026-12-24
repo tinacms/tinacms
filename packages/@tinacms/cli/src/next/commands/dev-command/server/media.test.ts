@@ -901,11 +901,15 @@ describe('createMediaRouter', () => {
      * Builds a minimal multipart/form-data request stream that busboy can
      * parse.  The stream contains a single file field named "file".
      */
-    function makeMultipartReq(url: string, fileContent: string = 'hello') {
+    function makeMultipartReq(
+      url: string,
+      fileContent: string = 'hello',
+      filename = 'test.txt'
+    ) {
       const boundary = '----TestBoundary' + Date.now();
       const payload = [
         `--${boundary}`,
-        'Content-Disposition: form-data; name="file"; filename="test.txt"',
+        `Content-Disposition: form-data; name="file"; filename="${filename}"`,
         'Content-Type: text/plain',
         '',
         fileContent,
@@ -1099,6 +1103,24 @@ describe('createMediaRouter', () => {
           );
         }
       );
+
+      it('returns the same message for a form it cannot read', async () => {
+        const router = createMediaRouter(config);
+        let statusCode = 0;
+        const body = await new Promise<string>((resolve) => {
+          router.handlePost(
+            makeMultipartReq('/media/upload/evil%00.md', 'x', 'evil\0.md'),
+            {
+              set statusCode(code: number) {
+                statusCode = code;
+              },
+              end: resolve,
+            } as any
+          );
+        });
+        expect(statusCode).toBe(500);
+        expect(JSON.parse(body)).toEqual({ message: 'Failed to write upload' });
+      });
 
       it.each([
         ['the connection drops', (req: PassThrough) => req.destroy()],

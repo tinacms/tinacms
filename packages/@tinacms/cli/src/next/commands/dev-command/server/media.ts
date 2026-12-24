@@ -230,16 +230,9 @@ export const createMediaRouter = (config: PathConfig) => {
         }
       });
     });
-    bb.on('error', (error) => {
+    bb.on('error', () => {
       discard();
-      if (responded) return;
-      responded = true;
-      res.statusCode = 500;
-      if (error instanceof Error) {
-        res.end(JSON.stringify({ message: error }));
-      } else {
-        res.end(JSON.stringify({ message: 'Unknown error while uploading' }));
-      }
+      fail(500, 'Failed to write upload');
     });
     bb.on('close', () => {
       const succeed = () => {
