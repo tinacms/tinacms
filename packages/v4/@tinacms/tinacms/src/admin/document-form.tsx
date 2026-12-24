@@ -1013,6 +1013,16 @@ const showResumed = (formId: FormId, narrow: boolean) =>
     },
   });
 
+const showResumeRefused = (formId: FormId) =>
+  toast({
+    id: `resume-refused:${formId}`,
+    tone: 'warning',
+    title: 'Your edits can’t be resumed on this version.',
+    text: 'Its list items changed too much to match yours safely. Your edits are still kept, and the document did not change.',
+    dismissible: true,
+    duration: Number.POSITIVE_INFINITY,
+  });
+
 // The prompt is a bottom-right toast, so the form stays editable behind it. One
 // toast per document: its id holds the path, and leaving the document removes it
 // until reload or until a new copy joins the waiting list (ADR-026 §2).
@@ -1034,7 +1044,11 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
     if (confirming) return;
     // Sonner returns focus to its toast; the new form column must find focus on `body`.
     leaveToaster();
-    stale?.resume();
+    if (stale?.resume() === false) {
+      showResumeRefused(scope.formId);
+      return;
+    }
+    toast.dismiss(`resume-refused:${scope.formId}`);
     if (cause === 'conflict') showResumed(scope.formId, narrow);
   });
   // The picker closes with the discard. The toast's Discard button goes away with the copies,

@@ -8,6 +8,7 @@ import {
   TEMPLATE_KEY,
 } from '../schema/children';
 import type { FieldSchema, TinaDocument } from '../schema/types';
+import { isAbsentObject } from './absent';
 import { jsonEqual } from './deep-equal';
 
 // ADR-017 rejects machine ids in content, so the place an item was read from
@@ -427,52 +428,219 @@ export const duplicateItem = (item: unknown, node: FieldSchema): unknown => {
   return placeOf(copy) === undefined ? copy : asNewItem(copy, node);
 };
 
-// Pairs each old item with the new item that it still is: the same content, or
-// the same template with the same undeclared fields. Either way the pair moves
-// no undeclared field to an item that did not have it.
-const pairItems = (
-  olds: unknown[],
-  news: unknown[],
+/** Resume cannot tell which item of the changed document an item of the draft is. */
+export class AmbiguousItemsError extends Error {
+  constructor() {
+    super('The items of a list changed too much to place the draft in it.');
+    this.name = 'AmbiguousItemsError';
+  }
+}
+
+const keyOf = (value: unknown): string =>
+  JSON.stringify(value, (_key, entry: unknown) =>
+    isPlainObject(entry)
+      ? Object.fromEntries(
+          Object.entries(entry).sort(([a], [b]) => (a < b ? -1 : 1))
+        )
+      : entry
+  );
+
+const listsHoldUndeclared = (item: unknown, fields: Fields): boolean =>
+  listsOf(item, fields).some(({ node, items }) =>
+    items.some((child) => holdsUndeclaredAtAnyDepth(child, node))
+  );
+
+const holdsUndeclaredAtAnyDepth = (
+  item: unknown,
   node: FieldSchema
-): [unknown, unknown][] => {
-  const free = new Set(news.keys());
+): boolean => {
+  const fields = fieldsetOf(node, item);
+  if (!fields) return true;
+  return (
+    holdsUndeclared(item, node, fields) || listsHoldUndeclared(item, fields)
+  );
+};
+
+const templateOf = (item: unknown) =>
+  isRecord(item) ? item[TEMPLATE_KEY] : undefined;
+
+interface ItemFacts {
+  item: unknown;
+  index: number;
+  content: string;
+  declared: string;
+  /** The item's own undeclared fields. Not set when it has none. */
+  undeclared: string | undefined;
+  /** Its undeclared fields together, then each one, those of nested items included. */
+  traces: ReadonlySet<string>;
+  listsHoldUndeclared: boolean;
+}
+
+const tracesOf = (item: unknown, node: FieldSchema): string[] => {
+  const fields = fieldsetOf(node, item);
+  if (!fields || !isRecord(item)) return [];
+  return [
+    ...undeclaredOf(item, fields, node.templates !== undefined).map(keyOf),
+    ...listsOf(item, fields).flatMap((list) =>
+      list.items.flatMap((child) =>
+        tracesOf(child, list.node).map((trace) => `${list.pointer} ${trace}`)
+      )
+    ),
+  ];
+};
+
+const factsOf = (
+  item: unknown,
+  index: number,
+  node: FieldSchema
+): ItemFacts => {
+  const fields = fieldsetOf(node, item);
+  const own =
+    fields && isRecord(item)
+      ? undeclaredOf(item, fields, node.templates !== undefined)
+      : [];
+  const undeclared =
+    own.length > 0
+      ? keyOf([templateOf(item), Object.fromEntries(own)])
+      : undefined;
+  return {
+    item,
+    index,
+    content: keyOf(withoutStoredItemMarks(item)),
+    declared: keyOf(asNewItem(item, node)),
+    undeclared,
+    traces: new Set([
+      ...(undeclared === undefined ? [] : [undeclared]),
+      ...tracesOf(item, node),
+    ]),
+    listsHoldUndeclared: !fields || listsHoldUndeclared(item, fields),
+  };
+};
+
+const once = (keys: string[]): Set<string> => {
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const key of keys) (seen.has(key) ? repeated : seen).add(key);
+  return new Set([...seen].filter((key) => !repeated.has(key)));
+};
+
+const onceInBoth = (
+  before: ItemFacts[],
+  after: ItemFacts[],
+  keysOf: (facts: ItemFacts) => string[]
+): Set<string> => {
+  const inAfter = once(after.flatMap(keysOf));
+  return new Set(
+    [...once(before.flatMap(keysOf))].filter((key) => inAfter.has(key))
+  );
+};
+
+// Pairs each old item with the new item that it still is, and never guesses.
+// Equal items are the same item. After that, an item needs one candidate that no
+// other item claims, and a key that no other item has: its declared content, or
+// an undeclared value. Items that hold the same undeclared fields and no nested
+// ones can take each other's place, because no field changes hands.
+const pairItems = (olds: unknown[], news: unknown[], node: FieldSchema) => {
+  const before = olds.map((item, index) => factsOf(item, index, node));
+  const after = news.map((item, index) => factsOf(item, index, node));
+  const lost = new Set(before);
+  const free = new Set(after);
   const pairs: [unknown, unknown][] = [];
-  const pairBy = (
-    left: number[],
-    key: (item: unknown) => string | undefined
-  ) => {
-    const keys = news.map(key);
-    return left.filter((index) => {
-      const wanted = key(olds[index]);
-      if (wanted === undefined) return true;
-      const match = [index, ...free].find(
-        (candidate) => free.has(candidate) && keys[candidate] === wanted
+  const pair = (old: ItemFacts, candidates: ItemFacts[]) => {
+    const match =
+      candidates.find(({ index }) => index === old.index) ?? candidates[0];
+    lost.delete(old);
+    free.delete(match);
+    pairs.push([old.item, match.item]);
+  };
+  const ownContent = onceInBoth(before, after, ({ declared }) => [declared]);
+  const ownTraces = onceInBoth(before, after, ({ traces }) => [...traces]);
+  const sharesTrace = (a: ItemFacts, b: ItemFacts) =>
+    [...a.traces].some((trace) => ownTraces.has(trace) && b.traces.has(trace));
+  const sameUndeclared = (a: ItemFacts, b: ItemFacts) =>
+    a.undeclared !== undefined && a.undeclared === b.undeclared;
+  const isLinked = (a: ItemFacts, b: ItemFacts) =>
+    a.declared === b.declared || sameUndeclared(a, b) || sharesTrace(a, b);
+
+  for (const old of before) {
+    const isEqual = ({ content }: ItemFacts) => content === old.content;
+    const candidates = [...free].filter(isEqual);
+    if (
+      candidates.length > 0 &&
+      candidates.length >= [...lost].filter(isEqual).length
+    ) {
+      pair(old, candidates);
+    }
+  }
+  for (const old of [...lost]) {
+    const candidates = [...free].filter((facts) => isLinked(old, facts));
+    if (candidates.length === 0) continue;
+    const rivals = [...lost].filter((facts) =>
+      candidates.some((candidate) => isLinked(facts, candidate))
+    );
+    const alike =
+      candidates.length >= rivals.length &&
+      [...candidates, ...rivals].every(
+        (facts) => sameUndeclared(old, facts) && !facts.listsHoldUndeclared
       );
-      if (match === undefined) return true;
-      free.delete(match);
-      pairs.push([olds[index], news[match]]);
-      return false;
-    });
+    const only =
+      candidates.length === 1 &&
+      rivals.length === 1 &&
+      templateOf(old.item) === templateOf(candidates[0].item) &&
+      (sharesTrace(old, candidates[0]) ||
+        (old.declared === candidates[0].declared &&
+          ownContent.has(old.declared)));
+    if (alike || only) pair(old, candidates);
+  }
+  return {
+    pairs,
+    lost: [...lost].map(({ item }) => item),
+    free: [...free].map(({ item }) => item),
   };
-  const content = (item: unknown) =>
-    JSON.stringify(withoutStoredItemMarks(item));
-  const undeclared = (item: unknown) => {
-    const fields = fieldsetOf(node, item);
-    if (!fields || !isRecord(item)) return undefined;
-    return JSON.stringify([
-      item[TEMPLATE_KEY],
-      undeclaredOf(item, fields, node.templates !== undefined).sort(
-        ([a], [b]) => (a < b ? -1 : 1)
-      ),
-    ]);
-  };
-  pairBy(pairBy([...olds.keys()], content), undeclared);
-  return pairs;
+};
+
+// `value` with the undeclared fields that `source` holds, in its object fields
+// too. The editor cannot edit them, so the stored ones always win.
+const withUndeclaredOf = (
+  value: Record<string, unknown>,
+  source: unknown,
+  fields: Fields,
+  hasTemplate: boolean
+): Record<string, unknown> => {
+  const out = { ...value };
+  for (const key of undeclaredKeysOf(value, fields, hasTemplate)) {
+    delete out[key];
+  }
+  const held =
+    isRecord(source) &&
+    !isAbsentObject(value) &&
+    templateOf(source) === templateOf(value)
+      ? source
+      : {};
+  for (const key of undeclaredKeysOf(held, fields, hasTemplate)) {
+    out[key] = held[key];
+  }
+  for (const node of fields) {
+    const child = out[node.name];
+    const nested = fieldsetOf(node, child);
+    if (nested && isPlainObject(child)) {
+      out[node.name] = withUndeclaredOf(
+        child,
+        held[node.name],
+        nested,
+        node.templates !== undefined
+      );
+    }
+  }
+  return out;
 };
 
 /**
  * Places the items of a draft's field value in a document that changed since the
- * draft began. An item that the document no longer holds becomes a new item.
+ * draft began, and gives them the undeclared fields that it holds now. An item
+ * that the document no longer holds becomes a new item.
+ * Throws `AmbiguousItemsError` when the document can still hold the item, with
+ * undeclared fields that a new item would drop.
  */
 export const rebaseItems = (
   value: unknown,
@@ -480,14 +648,15 @@ export const rebaseItems = (
   now: unknown,
   node: FieldSchema
 ): unknown => {
-  const places = new Map<string, string>();
+  const places = new Map<string, { to: string; current: unknown }>();
+  const unclear = new Set<string>();
   const inField = (field: unknown) => ({ [node.name]: field });
   const pair = (before: unknown, after: unknown, fields: Fields) => {
     const next = new Map(
       listsOf(after, fields).map((list) => [list.pointer, list.items])
     );
     for (const list of listsOf(before, fields)) {
-      const pairs = pairItems(
+      const { pairs, lost, free } = pairItems(
         list.items,
         next.get(list.pointer) ?? [],
         list.node
@@ -495,8 +664,19 @@ export const rebaseItems = (
       for (const [old, current] of pairs) {
         const from = placeOf(old);
         const to = placeOf(current);
-        if (from !== undefined && to !== undefined) places.set(from, to);
+        if (from !== undefined && to !== undefined) {
+          places.set(from, { to, current });
+        }
         pair(old, current, fieldsetOf(list.node, old) ?? []);
+      }
+      for (const old of lost) {
+        const from = placeOf(old);
+        const canBeHeld = free.some(
+          (current) =>
+            templateOf(current) === templateOf(old) &&
+            holdsUndeclaredAtAnyDepth(current, list.node)
+        );
+        if (from !== undefined && canBeHeld) unclear.add(from);
       }
     }
   };
@@ -505,12 +685,20 @@ export const rebaseItems = (
     items.map((item) => {
       const from = placeOf(item);
       if (!isPlainObject(item) || from === undefined) return item;
-      const to = places.get(from);
-      if (to === undefined) return asNewItem(item, list);
-      return {
-        ...mapLists(item, fieldsetOf(list, item) ?? [], place),
-        [STORED_ITEM_KEY]: to,
-      };
+      if (unclear.has(from)) throw new AmbiguousItemsError();
+      const held = places.get(from);
+      if (!held) return asNewItem(item, list);
+      const fields = fieldsetOf(list, item);
+      const placed = fields
+        ? withUndeclaredOf(
+            mapLists(item, fields, place),
+            held.current,
+            fields,
+            list.templates !== undefined
+          )
+        : item;
+      return { ...placed, [STORED_ITEM_KEY]: held.to };
     });
-  return mapLists(inField(value), [node], place)[node.name];
+  const placed = mapLists(inField(value), [node], place);
+  return withUndeclaredOf(placed, inField(now), [node], false)[node.name];
 };

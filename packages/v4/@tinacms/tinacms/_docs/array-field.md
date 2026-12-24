@@ -256,9 +256,14 @@ keep the fields that the schema does not declare on the right item.
 - A duplicate is a new item. It holds the declared fields alone.
 - A list with an item of an unknown template has no origins. TinaCloud refuses a
   change to such a list.
-- After Resume on a document that changed, an item keeps its place when the
-  document still holds it: the same content, or the same template with the same
-  undeclared fields. Any other item becomes a new item.
+- After Resume on a document that changed, an item keeps its place when one item
+  of the document clearly matches it: the same content, or the only one with the
+  same declared content or the same undeclared fields. The save then keeps the
+  undeclared fields that the document holds now.
+- Resume stops when no match is clear and the document has an unmatched item of
+  the same template that holds undeclared fields. The form does not change, and
+  the edits keep waiting.
+- Any other item is gone from the document, so it becomes a new item.
 
 A provider with no `revision`, such as the local one, gets no marks. A duplicate
 there copies every field. The code is in `core/form/stored-items.ts`.
