@@ -29,6 +29,7 @@ import {
   FOLDER_ROOT,
   FolderTreeBuilder,
   type IndexDefinition,
+  OP,
   REFS_COLLECTIONS_SORT_KEY,
   REFS_PATH_FIELD,
   REFS_REFERENCE_FIELD,
@@ -1067,7 +1068,7 @@ export class Database {
       after,
       last,
       before,
-      sort = DEFAULT_COLLECTION_SORT_KEY,
+      sort: requestedSort = DEFAULT_COLLECTION_SORT_KEY,
       filterChain: rawFilterChain,
       folder,
     } = queryOptions;
@@ -1103,6 +1104,17 @@ export class Database {
     }
 
     const filterChain = coerceFilterChainOperands(rawFilterChain);
+
+    // Missing values have no field index entry and tie on the requested sort.
+    const sort = filterChain.some(
+      (filter) =>
+        'operator' in filter &&
+        filter.operator === OP.EXISTS &&
+        filter.rightOperand === false &&
+        filter.pathExpression === requestedSort
+    )
+      ? DEFAULT_COLLECTION_SORT_KEY
+      : requestedSort;
 
     // Because we default to DEFAULT_COLLECTION_SORT_KEY, the only way this is
     // actually undefined is if the caller specified a non-existent sort key

@@ -1595,7 +1595,10 @@ export class Resolver {
       (typeof predicate.rightOperand !== 'string' ||
         (predicate.rightOperand.length > 0 &&
           predicate.rightOperand.length < INDEX_FIELD_MAX_LENGTH)) &&
-      !('operator' in predicate && predicate.operator === OP.IN)
+      !(
+        'operator' in predicate &&
+        (predicate.operator === OP.IN || predicate.operator === OP.EXISTS)
+      )
     ) {
       const indexes = await this.database.getIndexDefinitions();
       const field = predicate.pathExpression;

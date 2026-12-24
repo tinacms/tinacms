@@ -29,12 +29,13 @@ export enum OP {
   LTE = 'lte',
   STARTS_WITH = 'startsWith',
   IN = 'in',
+  EXISTS = 'exists',
 }
 
 export type BinaryFilter = {
   pathExpression: string;
   rightOperand: FilterOperand;
-  operator: OP.EQ | OP.GT | OP.LT | OP.GTE | OP.LTE | OP.STARTS_WITH | OP.IN;
+  operator: OP;
   type: string;
   pad?: PadDefinition;
   list: boolean;
@@ -165,6 +166,8 @@ const inferOperatorFromFilter = (filterOperator: string) => {
 
     case 'in':
       return OP.IN;
+    case 'exists':
+      return OP.EXISTS;
 
     default:
       throw new Error(`unsupported filter condition: '${filterOperator}'`);
@@ -226,6 +229,10 @@ export const coerceFilterChainOperands = (
   if (filterChain.length) {
     // convert operands by type
     for (const filter of filterChain) {
+      if ('operator' in filter && filter.operator === OP.EXISTS) {
+        result.push(filter);
+        continue;
+      }
       const dataType: string = filter.type;
       if (dataType === 'datetime') {
         const parseDate = (value: unknown) =>
@@ -287,7 +294,7 @@ export const coerceFilterChainOperands = (
 };
 
 function operatorMatchesBinaryFilter(
-  operator: OP.EQ | OP.GT | OP.LT | OP.GTE | OP.LTE | OP.STARTS_WITH | OP.IN,
+  operator: OP,
   operands: FilterOperand[],
   filter: BinaryFilter | TernaryFilter
 ) {
@@ -401,6 +408,11 @@ export const makeFilter = ({
         path: filter.pathExpression,
         json: values,
       });
+      if ('operator' in filter && filter.operator === OP.EXISTS) {
+        const present = matchesAtPath.some((value: unknown) => value != null);
+        if (present !== filter.rightOperand) return false;
+        continue;
+      }
       const resolvedValues = isList
         ? matchesAtPath?.filter((value: unknown) => value != null)
         : matchesAtPath;
@@ -409,7 +421,11 @@ export const makeFilter = ({
       }
 
       let operands: FilterOperand[];
-      if (dataType === 'string' || dataType === 'reference') {
+      if (
+        dataType === 'string' ||
+        dataType === 'image' ||
+        dataType === 'reference'
+      ) {
         operands = resolvedValues;
       } else if (dataType === 'number') {
         operands = resolvedValues.map((resolvedValue) => {
@@ -603,10 +619,10 @@ export const makeFilterSuffixes = (
       }
 
       if (
-        (filter as BinaryFilter).operator &&
-        (filter as BinaryFilter).operator === OP.IN
+        'operator' in filter &&
+        (filter.operator === OP.IN || filter.operator === OP.EXISTS)
       ) {
-        // Indexes do not support filtering with IN operator
+        // Neither predicate describes a single index range.
         return;
       }
 

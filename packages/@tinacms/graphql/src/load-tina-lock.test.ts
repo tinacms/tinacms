@@ -890,6 +890,46 @@ it('uses Markdown inside an object in a block in an md collection', async () => 
   });
 });
 
+it('filters stored image paths and distinguishes missing images', async () => {
+  const image = { name: 'hero', type: 'image' };
+  const fields = [image, { name: 'gallery', type: 'array', of: image }];
+  const { database } = await indexDocument(
+    {
+      ...lock,
+      primitives: { array: 1, image: 1 },
+      schema: { collections: [{ ...post, fields }] },
+    },
+    'posts/main.json',
+    JSON.stringify({
+      hero: 'posts/hero.png',
+      gallery: [null, 'a.png', 'posts/detail.png'],
+    }),
+    {
+      'posts/missing.json': '{}',
+    }
+  );
+  const result = await resolve({
+    database,
+    variables: {},
+    silenceErrors: true,
+    query: `{
+    sorted:postConnection(sort:"hero",filter:{hero:{eq:"posts/hero.png"}}){totalCount}
+    prefix:postConnection(filter:{gallery:{startsWith:"posts/"}}){totalCount}
+    included:postConnection(filter:{gallery:{in:["posts/detail.png"]}}){totalCount}
+    absent:postConnection(sort:"hero",filter:{hero:{exists:false}}){edges{node{id}}}
+    present:postConnection(filter:{hero:{exists:true}}){edges{node{id}}}
+  }`,
+  });
+  expect(result.errors).toBeUndefined();
+  expect(result.data).toEqual({
+    sorted: { totalCount: 1 },
+    prefix: { totalCount: 1 },
+    included: { totalCount: 1 },
+    absent: { edges: [{ node: { id: 'posts/missing.json' } }] },
+    present: { edges: [{ node: { id: 'posts/main.json' } }] },
+  });
+});
+
 it('lists, opens and saves a post from the barebones project', async () => {
   const fixture = (file: string) =>
     readFile(
@@ -909,7 +949,7 @@ it('lists, opens and saves a post from the barebones project', async () => {
       database,
       variables: {},
       query:
-        '{postConnection{edges{node{stars}}} post(relativePath:"hello-world.mdx"){title featured heroImage stars authors{name} status seo{title description} body}}',
+        '{postConnection(filter:{heroImage:{eq:"posts/llama.avif"}}){edges{node{stars}}} post(relativePath:"hello-world.mdx"){title featured heroImage stars authors{name} status seo{title description} body}}',
     });
   const before = await query();
   expect(before.errors).toBeUndefined();
