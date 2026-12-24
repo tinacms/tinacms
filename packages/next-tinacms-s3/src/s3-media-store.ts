@@ -41,16 +41,14 @@ export class S3MediaStore implements MediaStore {
     const newFiles: Media[] = [];
 
     for (const item of media) {
-      let directory = item.directory;
+      let directory = item.directory?.replace(/^\/+/, '');
       if (directory?.endsWith('/')) {
         directory = directory.substr(0, directory.length - 1);
       }
       // Normalize/sanitize once so the upload key, the saved object, and the
       // value persisted into content all agree.
       const safeName = sanitizeFilename(item.file.name);
-      const path = `${
-        directory && directory !== '/' ? `${directory}/${safeName}` : safeName
-      }`;
+      const path = `${directory ? `${directory}/${safeName}` : safeName}`;
 
       const fileType = item.file.type || 'application/octet-stream';
       const query = new URLSearchParams({ key: path, contentType: fileType });
@@ -105,7 +103,7 @@ export class S3MediaStore implements MediaStore {
       newFiles.push({
         directory: item.directory,
         filename: safeName,
-        id: safeName,
+        id: path,
         type: 'file',
         thumbnails: {
           '75x75': src,
@@ -152,10 +150,12 @@ export class S3MediaStore implements MediaStore {
   };
 
   private buildQuery(options: MediaListOptions) {
-    const params = Object.keys(options)
-      .filter((key) => options[key] !== '' && options[key] !== undefined)
-      .map((key) => `${key}=${options[key]}`)
-      .join('&');
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(options)) {
+      if (value !== '' && value !== undefined) {
+        params.append(key, String(value));
+      }
+    }
 
     return `?${params}`;
   }

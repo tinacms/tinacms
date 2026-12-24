@@ -99,15 +99,21 @@ export class TinaCMS extends CMS {
       'media:upload:failure': (
         event: CMSEvent & { error: Error; uploaded: MediaUploadOptions[] }
       ) => {
-        const names = event?.uploaded.map((x) => x.file.name).join(', ');
-        let opening = `Failed to upload file(s) ${names}`;
+        // The store may have saved some of several files, so only one is named
+        // as failed. An unconfirmed upload lists every name: any may be saved.
+        const names = event.uploaded.map((x) => x.file.name).join(', ');
+        let summary = `Failed to upload file(s) ${names}.`;
         if (isUploadUnconfirmed(event.error)) {
-          opening = `Couldn't confirm that every file was uploaded: ${names}`;
+          summary = `Couldn't confirm that every file was uploaded: ${names}.`;
+        } else if (event.uploaded.length > 1) {
+          summary = 'Not every file was uploaded.';
         }
         return {
           error: event.error,
           level: 'error',
-          message: `${opening}. \n\n ${event?.error.toString()}`,
+          message: `${summary} 
+
+ ${event.error.toString()}`,
         };
       },
       'media:delete:failure': () => ({

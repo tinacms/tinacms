@@ -4,6 +4,7 @@ import {
   resolveMediaAccept,
 } from '@tinacms/schema-tools';
 import { Media } from '@toolkit/core';
+import { TinaMediaStore } from '@toolkit/core/media-store.default';
 import { useCMS } from '@toolkit/react-core';
 import * as React from 'react';
 import { useState } from 'react';
@@ -65,6 +66,19 @@ export const ImageField = wrapFieldsWithMeta<InputProps, ImageProps>(
     }
     const uploadDir = props.field.uploadDir || (() => '');
 
+    // A site may write `uploadDir` URL-encoded; the local store takes real names.
+    const uploadDirectory = () => {
+      const directory = uploadDir(props.form.getState().values);
+      const isLocal =
+        cms.media.store instanceof TinaMediaStore && cms.api.tina.isLocalMode;
+      if (!isLocal || !directory) return directory;
+      try {
+        return decodeURIComponent(directory);
+      } catch {
+        return directory;
+      }
+    };
+
     return (
       <ImageUpload
         ref={ref}
@@ -73,10 +87,9 @@ export const ImageField = wrapFieldsWithMeta<InputProps, ImageProps>(
         loading={isImgUploading}
         accept={props.field.accept}
         onClick={() => {
-          const directory = uploadDir(props.form.getState().values);
           cms.media.open({
             allowDelete: true,
-            directory,
+            directory: uploadDirectory(),
             onSelect: onChange,
             accept: props.field.accept,
           });
@@ -85,10 +98,9 @@ export const ImageField = wrapFieldsWithMeta<InputProps, ImageProps>(
           setIsImgUploading(true);
           try {
             if (file) {
-              const directory = uploadDir(props.form.getState().values);
               const [media] = await cms.media.persist([
                 {
-                  directory: directory,
+                  directory: uploadDirectory(),
                   file,
                 },
               ]);

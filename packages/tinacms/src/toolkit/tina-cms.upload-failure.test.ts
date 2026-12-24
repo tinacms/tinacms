@@ -27,18 +27,40 @@ describe('the upload failure dialog', () => {
     );
   });
 
-  it('reads as before for a refused upload', () => {
+  it('says not every file was uploaded when one of several is refused', () => {
     expect(dialogText(new Error('Too large'))).toBe(
-      'Failed to upload file(s) a.png, b.png. \n\n Error: Too large'
+      'Not every file was uploaded. \n\n Error: Too large'
     );
   });
 
-  it('reads as before for an error marked as not unconfirmed', () => {
+  it('names every dropped file when a drop of several ends unconfirmed', async () => {
+    const cms = new TinaCMS({ enabled: true });
+    cms.media.store = {
+      persist: async () => {
+        throw new MediaUploadUnconfirmedError('b.png', 'Failed to fetch');
+      },
+    } as any;
+
+    await expect(
+      cms.media.persist(
+        ['a.png', 'b.png', 'c.png'].map((name) => ({
+          directory: '',
+          file: new File(['x'], name),
+        }))
+      )
+    ).rejects.toThrow('may still have been saved');
+
+    expect(cms.alerts.all.map((alert) => alert.message)).toEqual([
+      `Couldn't confirm that every file was uploaded: a.png, b.png, c.png. \n\n Error: Failed to fetch. "b.png" may still have been saved.`,
+    ]);
+  });
+
+  it('treats an error marked as not unconfirmed as refused', () => {
     const refused = Object.assign(new Error('Too large'), {
       isUploadUnconfirmed: false,
     });
 
-    expect(dialogText(refused)).toContain('Failed to upload file(s)');
+    expect(dialogText(refused)).toContain('Not every file was uploaded.');
   });
 
   it('recognizes an unconfirmed upload from another copy of the package', async () => {

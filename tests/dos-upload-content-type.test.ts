@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import os from 'node:os';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { S3Client } from '../packages/next-tinacms-dos/node_modules/@aws-sdk/client-s3';
@@ -9,11 +11,35 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const awsError = (status: number) =>
+  Object.assign(new Error('storage says no'), {
+    $metadata: { httpStatusCode: status },
+  });
+
+type Command = { constructor: { name: string }; input: any };
+
+const bucketWith =
+  ({ lookup = 404, write = async (_input: any) => ({}) } = {}) =>
+  async (command: Command) => {
+    if (command.constructor.name !== 'HeadObjectCommand') {
+      return write(command.input);
+    }
+    if (lookup !== 200) throw awsError(lookup);
+    return {};
+  };
+
 // Sends a real multipart body through multer, so the part's Content-Type is the browser-declared type.
-const upload = async (filename: string, declaredType: string) => {
+const upload = async (
+  filename: string,
+  declaredType: string,
+  {
+    content = '<html><script>alert(1)</script></html>',
+    respond = bucketWith(),
+  } = {}
+) => {
   const send = vi
     .spyOn(S3Client.prototype, 'send')
-    .mockResolvedValue({} as never);
+    .mockImplementation(respond as never);
   const body = Buffer.from(
     [
       `--${boundary}`,
@@ -24,7 +50,7 @@ const upload = async (filename: string, declaredType: string) => {
       `Content-Disposition: form-data; name="file"; filename="${filename}"`,
       `Content-Type: ${declaredType}`,
       '',
-      '<html><script>alert(1)</script></html>',
+      content,
       `--${boundary}--`,
       '',
     ].join('\r\n')
@@ -48,6 +74,7 @@ const upload = async (filename: string, declaredType: string) => {
       res.body = json;
       return res;
     }),
+    send: vi.fn(() => res),
     end: vi.fn(() => res),
   });
   const handler = createMediaHandler({
@@ -76,9 +103,98 @@ describe('next-tinacms-dos upload content type', () => {
   it('stores the declared type when it is allowed', async () => {
     const { res, send } = await upload('photo.png', 'image/png');
     expect(res.statusCode).toBe(200);
-    expect(send.mock.calls[0][0].input).toMatchObject({
+    expect(send.mock.calls[1][0].input).toMatchObject({
       Key: 'photo.png',
       ContentType: 'image/png',
     });
+  });
+
+  it('stores a non-English filename as it was sent', async () => {
+    const { res, send } = await upload('ä.jpg', 'image/jpeg');
+    expect(res.statusCode).toBe(200);
+    expect(send.mock.calls[1][0].input).toMatchObject({ Key: 'ä.jpg' });
+    expect(res.body.filename).toBe('ä.jpg');
+  });
+
+  const puts = (send: { mock: { calls: unknown[][] } }) =>
+    send.mock.calls
+      .map(([command]) => command as Command)
+      .filter((command) => command.constructor.name === 'PutObjectCommand');
+
+  const tempFolders = () =>
+    fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('tina-upload-'));
+
+  it('refuses a key that exists and writes nothing', async () => {
+    const { res, send } = await upload('photo.png', 'image/png', {
+      respond: bucketWith({ lookup: 200 }),
+    });
+    expect(res.statusCode).toBe(409);
+    expect(res.body).toEqual({ message: "File already exists: 'photo.png'" });
+    expect(puts(send)).toEqual([]);
+  });
+
+  it('writes a key the bucket answers 403 for', async () => {
+    const { res, send } = await upload('photo.png', 'image/png', {
+      respond: bucketWith({ lookup: 403 }),
+    });
+    expect(res.statusCode).toBe(200);
+    expect(puts(send)).toHaveLength(1);
+  });
+
+  it('answers with a message and writes nothing when the lookup fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { res, send } = await upload('photo.png', 'image/png', {
+      respond: bucketWith({ lookup: 500 }),
+    });
+    expect(res.statusCode).toBe(500);
+    expect(res.body).toEqual({
+      message: 'Failed to check if the file already exists',
+    });
+    expect(puts(send)).toEqual([]);
+  });
+
+  it('uses a separate temp folder per upload', async () => {
+    const before = tempFolders();
+    const stored: string[] = [];
+    const respond = bucketWith({
+      write: async ({ Body }) => {
+        stored.push(String(Body));
+        return {};
+      },
+    });
+    await Promise.all(
+      ['first', 'second'].map((content) =>
+        upload('photo.png', 'image/png', { content, respond })
+      )
+    );
+    expect(stored.sort()).toEqual(['first', 'second']);
+    expect(tempFolders()).toEqual(before);
+  });
+
+  it('answers a failed write with a fixed message', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { res } = await upload('photo.png', 'image/png', {
+      respond: bucketWith({
+        write: async () => {
+          throw awsError(403);
+        },
+      }),
+    });
+    expect(res.statusCode).toBe(500);
+    expect(res.body).toEqual({ message: 'Failed to upload file' });
+  });
+
+  it('leaves no temp folder when the write fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const before = tempFolders();
+    const { res } = await upload('photo.png', 'image/png', {
+      respond: bucketWith({
+        write: async () => {
+          throw awsError(500);
+        },
+      }),
+    });
+    expect(res.statusCode).toBe(500);
+    expect(tempFolders()).toEqual(before);
   });
 });

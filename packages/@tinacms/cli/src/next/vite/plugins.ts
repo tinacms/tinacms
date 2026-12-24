@@ -118,7 +118,7 @@ export const devServerEndPointsPlugin = ({
           return;
         }
 
-        if (req.url.startsWith('/media/upload')) {
+        if (req.url.startsWith('/media/upload') && req.method === 'POST') {
           await mediaRouter.handlePost(req, res);
           return;
         }

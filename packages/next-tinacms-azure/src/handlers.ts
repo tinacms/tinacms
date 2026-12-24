@@ -2,15 +2,19 @@ import {
   type BlobDeleteOptions,
   type BlobPrefix,
   BlobServiceClient,
+  RestError,
 } from '@azure/storage-blob';
 import type { AzureBlobStorageConfig } from './types';
 import type { MediaListOptions } from 'tinacms';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { type NextRequest, NextResponse } from 'next/server';
 import { resolveKey, resolveDirectory, MediaKeyError } from './media-key';
 import { isDisallowedUploadType } from './upload-type';
 
 type RouteParams = { params: { media: string[] } };
+
+const TAKEN_CODES = ['BlobAlreadyExists', 'ConditionNotMet'];
 
 export const createMediaHandlers = (config: AzureBlobStorageConfig) => {
   function withAuth(
@@ -67,7 +71,7 @@ async function uploadMedia(req: NextRequest, config: AzureBlobStorageConfig) {
     // absolute paths and traversal. A mediaRoot boundary is a follow-up.
     blobName = resolveKey(
       '',
-      path.posix.join(directory || '', filename || ''),
+      path.posix.join((directory || '').replace(/^\/+/, ''), filename || ''),
       {
         decode: false,
       }
@@ -86,7 +90,35 @@ async function uploadMedia(req: NextRequest, config: AzureBlobStorageConfig) {
   }
 
   const blockBlobClient = containerClient.getBlockBlobClient(blobName);
-  await blockBlobClient.uploadData(buffer);
+  const uploadId = randomUUID();
+  try {
+    try {
+      await blockBlobClient.uploadData(buffer, {
+        conditions: { ifNoneMatch: '*' },
+        metadata: { tinaupload: uploadId },
+      });
+    } catch (e) {
+      // By code, not status: a leased blob also answers 409 or 412.
+      if (!(e instanceof RestError && TAKEN_CODES.includes(e.code))) {
+        throw e;
+      }
+      // The SDK retries a write whose answer it lost, and then finds the blob
+      // this upload has just saved.
+      const { metadata } = await blockBlobClient.getProperties();
+      if (metadata?.tinaupload !== uploadId) {
+        return NextResponse.json(
+          { message: `File already exists: '${filename}'` },
+          { status: 409 }
+        );
+      }
+    }
+  } catch (e) {
+    console.error(e);
+    return NextResponse.json(
+      { message: 'Failed to upload file' },
+      { status: 500 }
+    );
+  }
 
   return NextResponse.json({
     name: blobName,

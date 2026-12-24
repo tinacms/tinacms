@@ -12,6 +12,7 @@ import {
   PutObjectCommandInput,
   DeleteObjectCommand,
   DeleteObjectCommandInput,
+  HeadObjectCommand,
 } from '@aws-sdk/client-s3';
 import type { Media, MediaListOptions } from 'tinacms';
 import path from 'path';
@@ -89,18 +90,38 @@ async function uploadMedia(
   mediaRoot: string,
   cdnUrl: string
 ) {
-  const upload = promisify(
-    multer({
-      storage: multer.diskStorage({
-        destination: (req, file, cb) => {
-          cb(null, os.tmpdir());
-        },
-        filename: (req, file, cb) => {
-          cb(null, safeUploadName(file.originalname));
-        },
-      }),
-    }).single('file')
+  const tempDir = await fs.promises.mkdtemp(
+    path.join(os.tmpdir(), 'tina-upload-')
   );
+  try {
+    await storeUpload(req, res, client, bucket, mediaRoot, cdnUrl, tempDir);
+  } finally {
+    await fs.promises.rm(tempDir, { recursive: true, force: true });
+  }
+}
+
+async function storeUpload(
+  req: NextApiRequest,
+  res: NextApiResponse,
+  client: S3Client,
+  bucket: string,
+  mediaRoot: string,
+  cdnUrl: string,
+  tempDir: string
+) {
+  // multer reads filenames as latin1 by default; @types/multer lacks the option.
+  const options: multer.Options & { defParamCharset: 'utf8' } = {
+    defParamCharset: 'utf8',
+    storage: multer.diskStorage({
+      destination: (req, file, cb) => {
+        cb(null, tempDir);
+      },
+      filename: (req, file, cb) => {
+        cb(null, safeUploadName(file.originalname));
+      },
+    }),
+  };
+  const upload = promisify(multer(options).single('file'));
   // eslint-disable-next-line @typescript-eslint/ban-ts-comment
   // @ts-ignore
   await upload(req, res);
@@ -136,6 +157,19 @@ async function uploadMedia(
     throw e;
   }
 
+  try {
+    if (await keyExists(client, bucket, objectKey)) {
+      return res
+        .status(409)
+        .json({ message: `File already exists: '${filename}'` });
+    }
+  } catch (e) {
+    console.error(e);
+    return res
+      .status(500)
+      .json({ message: 'Failed to check if the file already exists' });
+  }
+
   const params: PutObjectCommandInput = {
     Bucket: bucket,
     Key: objectKey,
@@ -163,7 +197,19 @@ async function uploadMedia(
   } catch (e) {
     console.error('Error uploading media');
     console.error(e);
-    res.status(500).send(findErrorMessage(e));
+    res.status(500).json({ message: 'Failed to upload file' });
+  }
+}
+
+async function keyExists(client: S3Client, bucket: string, key: string) {
+  try {
+    await client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
+    return true;
+  } catch (e) {
+    // 403 is what a missing key answers without permission to list the bucket.
+    const status = e.$metadata?.httpStatusCode;
+    if (status === 404 || status === 403) return false;
+    throw e;
   }
 }
 

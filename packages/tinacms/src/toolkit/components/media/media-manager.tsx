@@ -34,6 +34,7 @@ import {
 } from 'lucide-react';
 import React, { useEffect, useState, forwardRef, useRef } from 'react';
 import { createContext, useContext } from 'react';
+import { unstable_batchedUpdates } from 'react-dom';
 import * as dropzone from 'react-dropzone';
 import type { FileError } from 'react-dropzone';
 import {
@@ -258,23 +259,32 @@ export function MediaPicker({
     return typeFilter === 'all' ? [] : resolveMediaAccept(typeFilter);
   }, [fieldExtensions, typeFilter, cms.media.store.extensionFilterable]);
 
-  async function loadMedia(loadFolders = true) {
+  const listOptions = () => ({
+    limit: cms.media.pageSize,
+    directory,
+    thumbnailSizes: [
+      { w: 75, h: 75 },
+      { w: 400, h: 400 },
+      { w: 1000, h: 1000 },
+    ],
+  });
+
+  // A first page already in hand, for the next refresh to show.
+  const fetchedPageRef = useRef<MediaList>();
+
+  async function loadMedia(loadFolders = true, fetchedPage?: MediaList) {
     const requestId = ++listRequestRef.current;
     setListState('loading');
     try {
-      const _list = await cms.media.list({
-        offset,
-        limit: cms.media.pageSize,
-        directory,
-        thumbnailSizes: [
-          { w: 75, h: 75 },
-          { w: 400, h: 400 },
-          { w: 1000, h: 1000 },
-        ],
-        filesOnly: !loadFolders,
-        search: debouncedSearch || undefined,
-        ext: acceptedExtensions.length ? acceptedExtensions : undefined,
-      });
+      const _list =
+        fetchedPage ??
+        (await cms.media.list({
+          ...listOptions(),
+          offset,
+          filesOnly: !loadFolders,
+          search: debouncedSearch || undefined,
+          ext: acceptedExtensions.length ? acceptedExtensions : undefined,
+        }));
       if (requestId !== listRequestRef.current) return;
       setList((prev) => {
         const items = offset ? [...prev.items, ..._list.items] : _list.items;
@@ -316,7 +326,8 @@ export function MediaPicker({
 
   useEffect(() => {
     if (!refreshing) return;
-    loadMedia();
+    loadMedia(true, fetchedPageRef.current);
+    fetchedPageRef.current = undefined;
     setRefreshing(false);
   }, [refreshing]);
 
@@ -358,6 +369,37 @@ export function MediaPicker({
     acceptedExtensions,
     cms.media.isConfigured,
   ]);
+
+  // Some of the files may have been saved, so show the folder as it is now.
+  // A folder that can't be listed is left as it was on screen.
+  const relistAfterFailedUpload = async () => {
+    try {
+      fetchedPageRef.current = await cms.media.list({
+        ...listOptions(),
+        offset: undefined,
+        filesOnly: false,
+        search: undefined,
+        ext:
+          cms.media.store.extensionFilterable && fieldExtensions.length
+            ? fieldExtensions
+            : undefined,
+      });
+    } catch (error) {
+      console.error(error);
+      return;
+    }
+    // React 16 and 17 don't batch updates made after an await.
+    unstable_batchedUpdates(() => {
+      setSearch('');
+      setDebouncedSearch('');
+      setMediaFilter('all');
+      setTypeFilter('all');
+      setActiveItem(false);
+      setRefreshing(true);
+      resetOffset();
+      resetList();
+    });
+  };
 
   const onClickMediaItem = (item: Media) => {
     if (!item) {
@@ -422,14 +464,20 @@ export function MediaPicker({
     onDrop: async (files, fileRejections) => {
       try {
         setUploading(true);
-        const mediaItems = await cms.media.persist(
-          files.map((file) => {
-            return {
-              directory: directory || '/',
-              file,
-            };
-          })
-        );
+        let mediaItems: Media[] = [];
+        try {
+          mediaItems = await cms.media.persist(
+            files.map((file) => {
+              return {
+                directory: directory || '/',
+                file,
+              };
+            })
+          );
+        } catch {
+          // The failure alert comes from the `media:upload:failure` event.
+          if (files.length > 1) await relistAfterFailedUpload();
+        }
 
         // Codes here https://github.com/react-dropzone/react-dropzone/blob/c36ab5bd8b8fd74e2074290d80e3ecb93d26b014/typings/react-dropzone.d.ts#LL13-L18C2
         const errorCodes = {
@@ -500,10 +548,9 @@ export function MediaPicker({
             });
           }
         }
-      } catch {
-        // TODO: Events get dispatched already. Does anything else need to happen?
+      } finally {
+        setUploading(false);
       }
-      setUploading(false);
     },
   });
 
@@ -705,9 +752,9 @@ export function MediaPicker({
 
                 {viewMode === 'list' ? (
                   <ul className='w-full flex flex-col -mb-px'>
-                    {visibleItems.map((item: Media) => (
+                    {visibleItems.map((item: Media, index) => (
                       <ListMediaItem
-                        key={item.id}
+                        key={`${index}-${item.id}`}
                         item={item}
                         onClick={onClickMediaItem}
                         active={activeItem && activeItem.id === item.id}
