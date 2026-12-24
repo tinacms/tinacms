@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { required, t } from '../../../index';
-import type {
-  FieldDefinition,
-  TemplateSchema,
-} from '../../../core/schema/types';
+import type { FieldDefinition } from '../../../core/schema/types';
 import { isRecord } from '../../../utils/is-record';
 import {
   foldAnchors,

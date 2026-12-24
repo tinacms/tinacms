@@ -3,7 +3,6 @@ import {
   type CollectionSchema,
   type FieldDefinition,
   defineConfig,
-  definePlugin,
   localContentPlugin,
   localMediaPlugin,
   mediaManagerPlugin,

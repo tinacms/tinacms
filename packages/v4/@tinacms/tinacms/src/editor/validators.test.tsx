@@ -16,7 +16,7 @@ import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import coreValidatorsPlugin from '../plugins/validators/core-validators.plugin';
 import { LabelledFields } from '../test/labelled-fields';
 import { useFieldErrors } from './hooks';
-import { FormProvider, TinaProvider, useFormId, useFormSave } from './index';
+import { FormProvider, TinaProvider, useFormSave } from './index';
 
 const matches: ValidatorFactory =
   (pattern, message = 'Invalid format') =>

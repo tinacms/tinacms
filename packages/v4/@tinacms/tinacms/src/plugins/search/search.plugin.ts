@@ -2,7 +2,6 @@ import {
   type CapabilityOverride,
   HOOKS_CAPABILITY,
   type PluginManifest,
-  type ServerSegment,
   definePlugin,
 } from '../../core/plugin';
 import type { HookRef } from '../../core/schema/types';
