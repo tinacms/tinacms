@@ -172,7 +172,7 @@ The date used can differ from the one in the file:
 - An impossible day such as 2025-02-29 counts as the day it rolls over to (2025-03-01).
 - An old date left by two saves of one document at the same moment, or by a save through another collection over the same files, counts until all content is reindexed.
 
-Under a multi-field sort, a document with a missing or null field doesn't count, while an empty text value does.
+Under a multi-field sort, a document with a missing or null field doesn't count, while an empty text value does count for placing its folder. The document itself is still left out of the list.
 
 ### Reference entries
 

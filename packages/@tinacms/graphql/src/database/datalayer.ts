@@ -760,7 +760,7 @@ type KeyRange = Pick<IndexRange, 'gte' | 'lt'>;
 
 type Side = 'before' | 'after';
 
-// Sorts above every key that starts with the text before it.
+// Sorts above the text before it followed by a separator.
 const AFTER_KEY = '\x1E';
 
 const DATE_LENGTH = 'YYYY-MM-DDTHH:mm:ss.sssZ'.length;
@@ -803,6 +803,10 @@ async function* readFolderIndex(
 ) {
   const { gt, gte, ...upper } = range;
   const { lt, lte, ...lower } = range;
+  // Only the store can place an end whose subfolder may be gone.
+  if ((range.reverse ? gt : lt)?.startsWith(FOLDER_KEY_PREFIX)) {
+    return yield* index.keys(range);
+  }
   for await (const key of index.keys(range)) {
     const position = key.startsWith(FOLDER_KEY_PREFIX)
       ? subfolderKeys.indexOf(key)
@@ -810,13 +814,10 @@ async function* readFolderIndex(
     if (position === -1) {
       yield key;
     } else if (range.reverse) {
-      yield* subfolderKeys
-        .slice(subfolderKeys.indexOf(gt) + 1, position + 1)
-        .reverse();
+      yield* subfolderKeys.slice(0, position + 1).reverse();
       return yield* index.keys({ ...lower, lt: FOLDER_KEY_PREFIX });
     } else {
-      const end = subfolderKeys.indexOf(lt);
-      yield* subfolderKeys.slice(position, end === -1 ? undefined : end);
+      yield* subfolderKeys.slice(position);
       return yield* index.keys({ ...upper, gte: INDEX_KEY_FIELD_SEPARATOR });
     }
   }
@@ -829,12 +830,9 @@ const splitAtCursor = ({ gt, lt }: IndexRange) => {
   if (!cursor) {
     return;
   }
-  const value = firstValue(cursor);
-  if (cursor.startsWith(FOLDER_KEY_PREFIX, DATE_LENGTH)) {
-    const key = cursor.replace(FOLDER_KEY_PREFIX, INDEX_KEY_FIELD_SEPARATOR);
-    return gt ? `${key}${AFTER_KEY}` : key;
-  }
-  return `${value}${AFTER_KEY}`;
+  return cursor.startsWith(FOLDER_KEY_PREFIX, DATE_LENGTH)
+    ? cursor.replace(FOLDER_KEY_PREFIX, INDEX_KEY_FIELD_SEPARATOR)
+    : `${firstValue(cursor)}${AFTER_KEY}`;
 };
 
 /**
@@ -911,10 +909,15 @@ export const makeDateSortedFolderRows = async ({
       if (!child) {
         continue;
       }
+      // The key ends at the subfolder, so renaming the document keeps it.
+      const pathInFolder = documentPath
+        .split('/')
+        .slice(depth + 1 - folders.length)
+        .join('/');
       // Deleting first keeps the map in the order of each newest date.
       newest.delete(child);
       newest.set(child, {
-        key: key.replace(INDEX_KEY_FIELD_SEPARATOR, FOLDER_KEY_PREFIX),
+        key: key.slice(0, -pathInFolder.length),
         date,
         side,
       });
@@ -929,9 +932,20 @@ export const makeDateSortedFolderRows = async ({
 
   const wanted: Side =
     range.gt || (!range.reverse && !range.lt) ? 'after' : 'before';
-  const queue = [...dated].filter(
-    ([path, { side }]) => ownKeys.has(path) && side === wanted
-  );
+  const isCursorRow = ({ key, date }: { key: string; date: string }) =>
+    !!split &&
+    pathInKey(key) === pathInKey(split) &&
+    date === firstValue(split);
+  const queue = [...dated]
+    .filter(
+      ([path, row]) =>
+        ownKeys.has(path) && row.side === wanted && !isCursorRow(row)
+    )
+    .map(([path, { key, date }]) => ({
+      path,
+      date,
+      key: key.replace(INDEX_KEY_FIELD_SEPARATOR, FOLDER_KEY_PREFIX),
+    }));
   if (range.reverse) {
     queue.reverse();
   }
@@ -952,14 +966,14 @@ export const makeDateSortedFolderRows = async ({
       }
       const value = firstValue(key);
       const rowDate = isSubfolder ? '' : (dateBeforeText.get(value) ?? value);
-      while (queue.length && queue[0][1].date <= rowDate !== range.reverse) {
-        const [path, row] = queue.shift();
-        yield [row.key, undefined, path];
+      while (queue.length && queue[0].date <= rowDate !== range.reverse) {
+        const { path, key } = queue.shift();
+        yield [key, undefined, path];
       }
       yield [key, undefined, isSubfolder ? recordPath : undefined];
     }
-    for (const [path, row] of queue) {
-      yield [row.key, undefined, path];
+    for (const { path, key } of queue) {
+      yield [key, undefined, path];
     }
   })();
 };

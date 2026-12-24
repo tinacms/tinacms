@@ -1163,7 +1163,7 @@ export class Database {
     const isDateSortedFolder =
       !!folder &&
       !filterChain.length &&
-      indexDefinition?.fields[0]?.type === 'datetime' &&
+      indexDefinition?.fields?.[0]?.type === 'datetime' &&
       !indexDefinition.fields[0].list;
     const collectionIndex = (sortKey: string) =>
       makeIndexSublevel(
