@@ -85,7 +85,7 @@ export const stringifyFile = (
     frontmatterDelimiters?: [string, string] | string;
     yamlMaxLineWidth?: number;
   },
-  preserveTemplateOrder = false
+  partialUpdates = false
 ): string => {
   const { $_body, _template } = content as {
     $_body?: string;
@@ -95,11 +95,10 @@ export const stringifyFile = (
     Object.entries(content).filter(
       ([key]) =>
         !storageKeys.has(key) ||
-        (key === '_template' && keepTemplateKey && preserveTemplateOrder)
+        (key === '_template' && keepTemplateKey && partialUpdates)
     )
   );
-  if (keepTemplateKey && !preserveTemplateOrder)
-    strippedContent._template = _template;
+  if (keepTemplateKey && !partialUpdates) strippedContent._template = _template;
   switch (format) {
     case '.markdown':
     case '.mdx':
@@ -114,7 +113,11 @@ export const stringifyFile = (
         },
       };
       const ok = matter.stringify(
-        typeof $_body === 'undefined' ? '' : `\n${$_body}`,
+        typeof $_body === 'undefined'
+          ? ''
+          : partialUpdates && /^\r?\n/.test($_body)
+            ? $_body
+            : `\n${$_body}`,
         strippedContent,
         {
           language: markdownParseConfig?.frontmatterFormat ?? 'yaml',
@@ -277,9 +280,14 @@ export const partitionPathsByCollection = async (
   return { pathsByCollection, nonCollectionPaths, collections };
 };
 
+const usesYaml = (collection: Collection<true>) =>
+  collection.format === 'yaml' ||
+  (['md', 'mdx'].includes(collection.format) &&
+    (collection.frontmatterFormat ?? 'yaml') === 'yaml');
+
 // JSON indexes otherwise collapse YAML timestamps and quoted ISO strings into the same value.
 export function indexRecord(data: object, collection?: Collection<true>) {
-  if (collection?.format !== 'yaml') return data;
+  if (!collection || !usesYaml(collection)) return data;
   const fields =
     collection.fields ??
     collection.templates?.find((t) => t.name === Reflect.get(data, '_template'))
@@ -335,7 +343,7 @@ export const transformDocument = <T extends object>(
 
   let data = contentObject;
   if (
-    collection.format === 'yaml' &&
+    usesYaml(collection) &&
     template?.fields.some((f) => f.partialUpdates) &&
     Array.isArray(contentObject.$_yamlDates?.paths)
   ) {
@@ -363,7 +371,7 @@ export const transformDocument = <T extends object>(
   }
   if ((extension === '.md' || extension === '.mdx') && field) {
     if (hasOwnProperty(contentObject, '$_body')) {
-      const { $_body, ...rest } = contentObject;
+      const { $_body, ...rest } = data;
       data = rest;
       data[field.name] = $_body as object;
     }

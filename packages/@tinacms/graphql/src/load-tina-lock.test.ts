@@ -291,6 +291,27 @@ it('rejects distinct objects with conflicting generated type names', async () =>
   ).rejects.toThrow(/PostSeoMeta/);
 });
 
+it.each(['relatedConnection', 'relatedConnectionEdges'])(
+  'rejects an object colliding with a reference type named %s',
+  async (name) => {
+    const fields = [
+      {
+        name: 'related',
+        type: 'array',
+        of: { name: 'target', type: 'reference', collections: ['post'] },
+      },
+      { name, type: 'object', fields: [post.fields[0]] },
+    ];
+    await expect(
+      loadTinaLock({
+        ...lock,
+        primitives: { array: 1, reference: 1, object: 1, string: 1 },
+        schema: { collections: [{ ...post, fields }] },
+      })
+    ).rejects.toThrow(/Conflicting GraphQL type PostRelated/);
+  }
+);
+
 it('reserves the template discriminator inside v4 blocks', async () => {
   await expect(
     loadTinaLock(
@@ -313,7 +334,7 @@ it('rejects generated query collisions while loading v4 collections', async () =
   ];
   await expect(
     loadTinaLock({ ...lock, schema: { collections } })
-  ).rejects.toThrow(/Query.postConnection/);
+  ).rejects.toThrow(/Conflicting GraphQL type PostConnection/);
 });
 
 it.each([
@@ -1071,6 +1092,45 @@ it('preserves YAML timestamps and quoted strings on partial updates', async () =
     });
   }
 });
+
+it.each(['md', 'mdx'])(
+  'preserves %s timestamps and body spacing across reindexing',
+  async (format) => {
+    const fields = [
+      post.fields[0],
+      { name: 'publishDate', type: 'datetime' },
+      { name: 'body', type: 'rich-text', isBody: true },
+    ];
+    const path = 'posts/post.' + format;
+    const { database, readFile } = await indexDocument(
+      {
+        ...lock,
+        primitives: { string: 1, datetime: 1, 'rich-text': 1 },
+        schema: { collections: [{ ...post, format, fields }] },
+      },
+      path,
+      '---\ntitle: Old\npublishDate: 2026-04-01\n---\n\nHello\n'
+    );
+    for (const title of ['Edited', 'Again']) {
+      const saved = await resolve({
+        database,
+        variables: { title },
+        query:
+          'mutation($title:String!){updatePost(relativePath:"post.' +
+          format +
+          '",params:{title:$title}){title}}',
+      });
+      expect(saved.errors).toBeUndefined();
+      const [, front, body] = readFile().split('---\n');
+      expect(yaml.safeLoad(front)).toEqual({
+        title,
+        publishDate: new Date('2026-04-01'),
+      });
+      expect(body).toBe('\nHello\n');
+      await database.indexContentByPaths([path]);
+    }
+  }
+);
 
 it('preserves nested key order on partial updates', async () => {
   const fields = [

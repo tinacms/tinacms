@@ -69,14 +69,18 @@ export async function buildV4GraphQL(
   if (targets.size !== parsed.length)
     throw new Error('Duplicate collection name');
   const owners = new Map<string, string>();
-  const register = (path: string) => {
-    const name = NAMER.dataTypeName(path.split('.'));
+  const register = (path: string, nameFor = NAMER.dataTypeName) => {
+    const name = nameFor(path.split('.'));
     const previous = owners.get(name);
     if (previous && previous !== path)
       throw new Error(
         `Conflicting GraphQL type ${name} at ${previous} and ${path}`
       );
     owners.set(name, path);
+  };
+  const registerConnection = (path: string) => {
+    register(path, NAMER.referenceConnectionType);
+    register(path, NAMER.referenceConnectionEdgesTypeName);
   };
   const mapFields = (
     inputs: unknown[],
@@ -93,8 +97,12 @@ export async function buildV4GraphQL(
       if (names.has(child.name))
         throw new Error(`Duplicate field at ${parent}.${child.name}`);
       names.add(child.name);
-      if (child.type === 'object' || child.type === 'reference')
-        register(`${parent}.${child.name}`);
+      const path = `${parent}.${child.name}`;
+      if (child.type === 'object') register(path);
+      if (child.type === 'reference') {
+        register(path, NAMER.documentTypeName);
+        if (child.list) registerConnection(path);
+      }
       result.push({ ...child, partialUpdates: true });
     }
     return result;
@@ -257,6 +265,7 @@ export async function buildV4GraphQL(
   };
   const mapped = parsed.map((c): Collection => {
     register(c.name);
+    registerConnection(c.name);
     const primary = Array.isArray(c.format) ? c.format[0] : c.format;
     const base = {
       name: c.name,

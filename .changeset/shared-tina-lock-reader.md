@@ -42,3 +42,5 @@ V4 schema generation rejects conflicting GraphQL names before indexing. Nested b
 V4 documents cannot declare storage metadata as content fields. Partial updates preserve existing JSON key order. Markdown and MDX body filters use the stored body, and `exists` requires a boolean.
 
 V4 rejects conflicting generated object names and reserved block discriminators. Partial updates preserve nested key order. Reindex existing v4 YAML documents before editing so the index can distinguish timestamps from quoted strings.
+
+V4 Markdown and MDX partial updates preserve YAML timestamps and body spacing. Reindex existing v4 Markdown and MDX collections to retain timestamp types. Lock loading checks generated reference and connection names for conflicts.

@@ -817,8 +817,7 @@ export class Database {
         frontmatterDelimiters: collection?.frontmatterDelimiters,
         yamlMaxLineWidth: collection?.yamlMaxLineWidth,
       },
-      writeTemplateKey &&
-        templateDetails.template.fields.some((field) => field.partialUpdates)
+      templateDetails.template.fields.some((field) => field.partialUpdates)
     );
   };
 
