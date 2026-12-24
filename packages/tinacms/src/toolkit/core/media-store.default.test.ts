@@ -2,7 +2,7 @@ import type { MediaWorkflowConfirmBranchEvent } from '@toolkit/form-builder/edit
 import type { TinaCMS } from '@toolkit/tina-cms';
 import { EventBus } from './event';
 import type { Media, MediaUploadOptions } from './media';
-import { MediaRenameError } from './media';
+import { MediaManager, MediaRenameError } from './media';
 import { TinaMediaStore } from './media-store.default';
 import {
   MediaUploadUnconfirmedError,
@@ -104,6 +104,9 @@ const buildStore = ({
     authProvider,
     options: {},
     getRequestStatus: vi.fn().mockResolvedValue({ error: false }),
+    setBranch: vi.fn((branchName: string) => {
+      api.branch = branchName;
+    }),
     schema: { schema: { config: { media: { tina: {} } } } },
     usingProtectedBranch: vi.fn().mockReturnValue(usingProtectedBranch),
     createBranch:
@@ -3353,5 +3356,135 @@ describe('TinaMediaStore — local folder names', () => {
     await expect(
       store.list({ directory: 'a%2fb', thumbnailSizes: [] })
     ).resolves.toEqual({ items: [], nextOffset: 0 });
+  });
+});
+
+describe('TinaMediaStore behind the manager — a taken name', () => {
+  const listingOf = (...names: string[]) =>
+    makeJsonResponse(200, {
+      cursor: 0,
+      directories: [],
+      files: names.map((filename) => ({
+        filename,
+        src: `https://assets/${filename}`,
+      })),
+    });
+
+  /** A manager over the cloud store; `held` gives a branch's files. */
+  const behindManager = (held: (url: string) => string[]) => {
+    const built = buildStore({ usingProtectedBranch: true });
+    const { store, fetchWithToken, api, events } = built;
+    api.usingProtectedBranch.mockImplementation(() => api.branch === 'main');
+    // No branch in the answer, so the store uses the one it asked for.
+    api.waitForEditorialWorkflowStatus.mockResolvedValue({});
+    fetchWithToken.mockImplementation(async (url: string) =>
+      url.includes('/upload_url/')
+        ? makeJsonResponse(200, { signedUrl: 'https://s3', requestId: 'r' })
+        : listingOf(...held(url))
+    );
+    stubS3PutOk();
+    const manager = new MediaManager(store, events);
+    const persist = (...names: string[]) =>
+      manager.persist(
+        names.map((name) => ({ directory: '', file: new File(['x'], name) }))
+      );
+    const sent = () =>
+      fetchWithToken.mock.calls
+        .map(([url]) => url as string)
+        .filter((url) => url.includes('/upload_url/'))
+        .map((url) => url.split('/upload_url/')[1].split('?')[0]);
+    return { persist, sent, api, events, fetchWithToken };
+  };
+
+  /** Moves to `other` while the upload's first listing is still unanswered. */
+  const switchDuringCheck = async (
+    otherListing: () => ReturnType<typeof listingOf>
+  ) => {
+    const built = behindManager(() => []);
+    const { api, events, fetchWithToken } = built;
+    api.usingProtectedBranch.mockReturnValue(false);
+    const answer = fetchWithToken.getMockImplementation()!;
+    let release = () => {};
+    fetchWithToken.mockImplementationOnce(
+      (url: string) =>
+        new Promise((resolve) => {
+          release = () => resolve(answer(url));
+        })
+    );
+    fetchWithToken.mockImplementation(async (url: string) =>
+      url.includes('branch=other') && !url.includes('/upload_url/')
+        ? otherListing()
+        : answer(url)
+    );
+
+    const done = built.persist('photo.jpg').catch((error: Error) => error);
+    await vi.advanceTimersByTimeAsync(0);
+    api.branch = 'other';
+    events.dispatch({ type: 'branch:change', branchName: 'other' });
+    release();
+    await vi.runAllTimersAsync();
+    return { ...built, result: await done };
+  };
+
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('names the new branch and the upload after the chosen name', async () => {
+    const { persist, sent, api } = behindManager(() => ['photo.jpg']);
+
+    const done = persist('photo.jpg');
+    await vi.runAllTimersAsync();
+    await done;
+
+    expect(sent()).toEqual(['photo-1.jpg']);
+    expect(
+      api.startMediaEditorialWorkflow.mock.calls[0][0].branchName
+    ).toContain('photo-1-jpg');
+  });
+
+  it('sends two files of one drop under two names', async () => {
+    const { persist, sent } = behindManager(() => []);
+
+    const done = persist('a b.png', 'a-b.png');
+    await vi.runAllTimersAsync();
+    await done;
+
+    expect(sent()).toEqual(['a-b.png', 'a-b-1.png']);
+  });
+
+  it('makes a queued upload check the branch the first one made', async () => {
+    const { persist, sent } = behindManager((url) =>
+      url.includes('branch=main') ? [] : ['photo.jpg']
+    );
+
+    const done = Promise.all([persist('photo.jpg'), persist('photo.jpg')]);
+    await vi.runAllTimersAsync();
+    await done;
+
+    expect(sent()).toEqual(['photo.jpg', 'photo-1.jpg']);
+  });
+
+  it('checks the folder again when the branch changes during the check', async () => {
+    const { sent, fetchWithToken } = await switchDuringCheck(() =>
+      listingOf('photo.jpg')
+    );
+
+    const urls = fetchWithToken.mock.calls.map(([url]) => url as string);
+    const upload = urls.findIndex((url) => url.includes('/upload_url/'));
+    expect(urls[upload - 1]).toContain('branch=other');
+    expect(urls[upload]).toContain('branch=other');
+    expect(sent()).toEqual(['photo-1.jpg']);
+  });
+
+  it('sends nothing when the new branch cannot be checked', async () => {
+    const { sent, result } = await switchDuringCheck(() =>
+      makeJsonResponse(500, {})
+    );
+
+    expect(result).toBeInstanceOf(Error);
+    expect(sent()).toEqual([]);
   });
 });

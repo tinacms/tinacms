@@ -61,6 +61,7 @@ import {
 } from './media-item';
 import { DeleteModal, NewFolderModal, RenameModal } from './modal';
 import {
+  announceNewNames,
   DEFAULT_MEDIA_UPLOAD_TYPES,
   absoluteImgURL,
   dropzoneAcceptFromExtensions,
@@ -474,6 +475,7 @@ export function MediaPicker({
               };
             })
           );
+          announceNewNames(cms.alerts, files, mediaItems);
         } catch {
           // The failure alert comes from the `media:upload:failure` event.
           if (files.length > 1) await relistAfterFailedUpload();

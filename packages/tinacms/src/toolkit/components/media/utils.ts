@@ -4,6 +4,7 @@ import {
   extensionOf,
 } from '@tinacms/schema-tools';
 import type { Accept } from 'react-dropzone';
+import type { Alerts } from '../../alerts';
 
 const supportedFileTypes = [
   'text/*',
@@ -106,6 +107,13 @@ const MAX_BASENAME_LENGTH = 200;
 // Stands in for a base name that sanitizes away to nothing.
 const FALLBACK_NAME = 'file';
 
+// Cutting by length can leave half an emoji, which `encodeURIComponent` rejects.
+const cutBase = (base: string, limit: number): string =>
+  base
+    .slice(0, limit)
+    .replace(/[\uD800-\uDBFF]$/, '')
+    .replace(/[.\-]+$/, '') || FALLBACK_NAME;
+
 /**
  * Splits a filename into its base and extension using the same final-dot rule
  * as {@link sanitizeFilename}, so both agree on what the extension is.
@@ -152,12 +160,81 @@ export const sanitizeFilename = (filename: string): string => {
   if (!base) base = FALLBACK_NAME;
 
   if (base.length > MAX_BASENAME_LENGTH) {
-    base =
-      base.slice(0, MAX_BASENAME_LENGTH).replace(/[.\-]+$/, '') ||
-      FALLBACK_NAME;
+    base = cutBase(base, MAX_BASENAME_LENGTH);
   }
 
   return `${base}${ext}`;
+};
+
+// Some names change again when cleaned twice, and stores clean them again.
+export const cleanFilename = (filename: string): string => {
+  const clean = sanitizeFilename(filename);
+  return clean === filename ? clean : cleanFilename(clean);
+};
+
+/**
+ * macOS and Windows disks ignore letter case and Unicode form. Lower case goes
+ * first, or `ẞ` and `ß` would differ.
+ */
+export const filenameKey = (filename: string): string =>
+  filename.normalize('NFC').toLowerCase().toUpperCase();
+
+/**
+ * The name a file is saved under: cleaned, and numbered when `taken` has it. A
+ * number never lands on a name in `inDrop`, the keys of the other files sent.
+ */
+export const freeFilename = (
+  filename: string,
+  taken: ReadonlySet<string>,
+  inDrop: ReadonlySet<string> = new Set()
+): string => {
+  const clean = cleanFilename(filename);
+  const { base, ext } = splitFilename(clean);
+  let name = clean;
+  if (!taken.has(filenameKey(name))) return name;
+  for (let n = 1; ; n++) {
+    const suffix = `-${n}`;
+    name = `${cutBase(base, MAX_BASENAME_LENGTH - suffix.length)}${suffix}${ext}`;
+    const key = filenameKey(name);
+    if (!taken.has(key) && !inDrop.has(key)) return name;
+  }
+};
+
+export const lastSegment = (path: string): string =>
+  path.split('/').filter(Boolean).pop() ?? '';
+
+/**
+ * After an upload, tells the editor any name the store saved that no dropped
+ * file had. Several names go in a dialog, which scrolls and stays open.
+ */
+export const announceNewNames = (
+  alerts: Pick<Alerts, 'info' | 'error'>,
+  files: readonly File[],
+  saved: readonly { filename: string }[]
+): void => {
+  const sent = files.map((file) => cleanFilename(file.name));
+  const returned = saved.map(({ filename }) =>
+    lastSegment(filename).normalize('NFC')
+  );
+  // Cloudinary reports a name without its extension.
+  const bases = sent
+    .filter((name) => !returned.includes(name))
+    .map((name) => splitFilename(name).base);
+  const dropped = new Set([...sent, ...bases]);
+  const names = returned.filter((name) => !dropped.has(name));
+  if (!names.length) return;
+
+  const quoted = names.map((name) => `"${name}"`).join(', ');
+  // Only a single file can be paired with its new name for certain.
+  const text =
+    files.length === 1
+      ? `"${files[0].name}" was saved under a new name: ${quoted}.`
+      : `Saved under a new name: ${quoted}.`;
+  if (names.length === 1) {
+    alerts.info(text, 10000);
+  } else {
+    alerts.error(text, { title: 'Saved under new names' });
+  }
 };
 
 /**
