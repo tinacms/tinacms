@@ -778,13 +778,6 @@ export class Resolver {
     return this.tinaSchema.getCollection(collectionName);
   };
 
-  /**
-   * validatePath ensures that the provided path remains within the boundaries
-   * of the collection's directory and that the file extension matches the
-   * collection's configured format. This is a critical security check to prevent
-   * path traversal attacks where a user might attempt to read or write files
-   * outside of the intended collection.
-   */
   private static sanitizePath(input: string): string {
     if (input.includes('\0')) {
       throw new Error('Invalid path: null bytes are not allowed');
@@ -792,11 +785,6 @@ export class Resolver {
     return input.replace(/\\/g, '/');
   }
 
-  /**
-   * Validates that relativePath is non-empty and contains only allowed
-   * characters: a-z, A-Z, 0-9, hyphens, underscores, periods, and
-   * forward slashes.
-   */
   private static validateRelativePath(relativePath: string): void {
     if (!relativePath.trim()) {
       throw new Error(
@@ -986,18 +974,7 @@ export class Resolver {
     }
   };
 
-  /**
-   * Helper method to get collection and construct validated path.
-   * This encapsulates the common pattern of getting a collection, joining paths,
-   * and validating the result, ensuring security checks are always performed.
-   *
-   * @param collectionName - Name of the collection
-   * @param relativePath - Relative path within the collection
-   * @param options - Optional configuration
-   * @returns Object containing the collection and the validated real path,
-   * normalized to POSIX separators so it matches the document identities and
-   * reference values stored in content files on every platform
-   */
+  /** Validate collection boundaries and format, then return the POSIX path used by stored references. */
   private getValidatedPath = (
     collectionName: string,
     relativePath: string,
@@ -1824,12 +1801,6 @@ export class Resolver {
     }
   };
 
-  /**
-   * Checks if a document has references to it
-   * @param id  The id of the document to check for references
-   * @param c The collection to check for references
-   * @returns true if the document has references, false otherwise
-   */
   private hasReferences = async (id: string, c: Collection) => {
     let count = 0;
     await this.database.query(
@@ -1863,12 +1834,7 @@ export class Resolver {
     return false;
   };
 
-  /**
-   * Finds references to a document
-   * @param id the id of the document to find references to
-   * @param c the collection to find references in
-   * @returns a map of references to the document
-   */
+  /** Group reference locations by collection and referring document. */
   private findReferences = async (id: string, c: Collection) => {
     const references: Record<string, Record<string, string[]>> = {};
     await this.database.query(
@@ -2111,27 +2077,7 @@ export class Resolver {
     return accum;
   };
 
-  /**
-   * A mutation looks nearly identical between updateDocument:
-   * ```graphql
-   * updateDocument(collection: $collection,relativePath: $path, params: {
-   *   post: {
-   *     title: "Hello, World"
-   *   }
-   * })`
-   * ```
-   * and `updatePostDocument`:
-   * ```graphql
-   * updatePostDocument(relativePath: $path, params: {
-   *   title: "Hello, World"
-   * })
-   * ```
-   * The problem here is that we don't know whether the payload came from `updateDocument`
-   * or `updatePostDocument` (we could, but for now it's easier not to pipe those details through),
-   * But we do know that when given a `args.collection` value, we can assume that
-   * this was a `updateDocument` request, and thus - should grab the data
-   * from the corresponding field name in the key
-   */
+  // Generic mutations nest fields under params[collection]. Collection-specific mutations pass fields directly.
   private buildParams = (args: unknown) => {
     try {
       assertShape<{
