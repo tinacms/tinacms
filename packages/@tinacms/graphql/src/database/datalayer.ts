@@ -33,7 +33,6 @@ export enum OP {
 }
 
 export type BinaryFilter = {
-  blockPath?: string;
   pathExpression: string;
   rightOperand: FilterOperand;
   operator: OP;
@@ -68,7 +67,6 @@ export type PadDefinition = {
 
 export type FilterOperand = string | number | boolean | string[] | number[];
 export type FilterCondition = {
-  blockPath?: string;
   filterExpression: Record<string, FilterOperand>;
   filterPath: string;
 };
@@ -251,29 +249,16 @@ export const coerceFilterChainOperands = (
             filter.list || !legacyScalars ? ensureUTC : indexDate
           );
         };
-        if ((filter as TernaryFilter).leftOperand !== undefined) {
-          result.push({
-            ...filter,
-            rightOperand: parseDate(filter.rightOperand as string),
-            leftOperand: parseDate(
-              (filter as TernaryFilter).leftOperand as string
-            ),
-          });
-        } else {
-          if (Array.isArray(filter.rightOperand)) {
-            result.push({
-              ...filter,
-              rightOperand: (filter.rightOperand as string[]).map((operand) =>
-                parseDate(operand)
-              ),
-            });
-          } else {
-            result.push({
-              ...filter,
-              rightOperand: parseDate(filter.rightOperand as string),
-            });
-          }
-        }
+        const { rightOperand } = filter;
+        result.push({
+          ...filter,
+          ...('leftOperand' in filter && {
+            leftOperand: parseDate(filter.leftOperand),
+          }),
+          rightOperand: Array.isArray(rightOperand)
+            ? rightOperand.map(parseDate)
+            : parseDate(rightOperand),
+        });
       } else if (dataType === 'string') {
         if ((filter as TernaryFilter).leftOperand !== undefined) {
           result.push({
@@ -416,26 +401,46 @@ export const makeFilter = ({
   legacyScalars?: boolean;
   filterChain?: (BinaryFilter | TernaryFilter)[];
 }): ((values: Record<string, object | FilterOperand>) => boolean) => {
+  // Each list selector starts a scope where all sibling predicates must match the same item.
+  const groups = new Map<string, (BinaryFilter | TernaryFilter)[]>();
+  const fields: (BinaryFilter | TernaryFilter)[] = [];
+  for (const filter of filterChain ?? []) {
+    const path = filter.pathExpression;
+    const end = path.indexOf('].');
+    if (end < 0) {
+      fields.push(filter);
+      continue;
+    }
+    const selector = path.slice(0, end + 1);
+    const group = groups.get(selector) ?? [];
+    group.push({ ...filter, pathExpression: path.slice(end + 2) });
+    groups.set(selector, group);
+  }
+  const lists = Array.from(groups, ([path, children]) => ({
+    path,
+    matches: makeFilter({ filterChain: children, legacyScalars }),
+  }));
   return (values: Record<string, object>) => {
-    for (const filter of filterChain) {
+    for (const { path, matches } of lists) {
+      if (
+        !JSONPath({ path, json: values }).some(
+          (item: Record<string, object>) => item != null && matches(item)
+        )
+      )
+        return false;
+    }
+    for (const filter of fields) {
       const dataType = filter.type;
       const isList = filter.list;
-      const path = filter.pathExpression;
       const matchesAtPath = JSONPath({
-        path: 'operator' in filter ? (filter.blockPath ?? path) : path,
+        path: filter.pathExpression,
         json: values,
       });
       if ('operator' in filter && filter.operator === OP.EXISTS) {
-        const present = (value: unknown) => value != null;
-        if (filter.blockPath) {
-          const child = path.slice(filter.blockPath.length + 1);
-          if (
-            !matchesAtPath.some(
-              (json: object) => !JSONPath({ path: child, json }).some(present)
-            )
-          )
-            return false;
-        } else if (matchesAtPath.some(present) !== filter.rightOperand)
+        if (
+          matchesAtPath.some((value: unknown) => value != null) !==
+          filter.rightOperand
+        )
           return false;
         continue;
       }
@@ -525,13 +530,15 @@ export const makeFilterChain = ({
       if (key1 === 'in') {
         if (!Array.isArray(filterExpression.in))
           throw new Error(`Expected a list for the in filter on ${filterPath}`);
-        if (filterExpression.in.some((value) => value == null))
+        if (
+          _type !== 'number' &&
+          filterExpression.in.some((value) => value == null)
+        )
           throw new Error(
             `Expected non-null entries for the in filter on ${filterPath}`
           );
       }
       filterChain.push({
-        ...(condition.blockPath && { blockPath: condition.blockPath }),
         list: _list as boolean,
         pathExpression: filterPath,
         rightOperand: filterExpression[key1],

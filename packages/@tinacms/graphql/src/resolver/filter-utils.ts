@@ -124,11 +124,7 @@ const collectConditionsForObjectField = (
         childFilterNode as Record<string, object>,
         template.fields,
         filterPath,
-        (condition) => {
-          if (condition.filterExpression.exists === false)
-            condition.blockPath ??= filterPath;
-          collectCondition(condition);
-        }
+        collectCondition
       );
     }
   } else {

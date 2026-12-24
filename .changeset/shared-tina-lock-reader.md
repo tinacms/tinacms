@@ -60,3 +60,5 @@ V4 Markdown saves preserve raw rich-text source. Optional rich-text front matter
 On a shared v4 database instance, overlapping document writes during a delete or rename return a conflict. Refresh before retrying the edit. Separate processes need coordination at the storage layer.
 
 Block filters check missing fields on each selected block. V3 scalar string equality distinguishes an explicit null from a missing field.
+
+Object list filters apply sibling conditions to the same entry. Numeric membership filters accept nullable input lists.

@@ -822,7 +822,13 @@ it('requires the selected block template before checking for a missing field', a
       name: 'blocks',
       type: 'array',
       templates: [
-        { name: 'hero', fields: [{ name: 'subtitle', type: 'string' }] },
+        {
+          name: 'hero',
+          fields: [
+            { name: 'title', type: 'string' },
+            { name: 'subtitle', type: 'string' },
+          ],
+        },
         { name: 'gallery', fields: [post.fields[0]] },
       ],
     },
@@ -830,13 +836,13 @@ it('requires the selected block template before checking for a missing field', a
   const { database } = await indexDocument(
     { ...lock, schema: { collections: [{ ...post, fields }] } },
     'posts/hero.json',
-    '{"blocks":[{"_template":"hero"}]}',
+    '{"blocks":[{"_template":"hero","title":"Welcome"}]}',
     {
       'posts/gallery.json':
         '{"blocks":[{"_template":"gallery","title":"Gallery"}]}',
       'posts/empty.json': '{"blocks":[]}',
       'posts/mixed.json':
-        '{"blocks":[{"_template":"hero","subtitle":"Here"},{"_template":"hero"}]}',
+        '{"blocks":[{"_template":"hero","title":"Welcome","subtitle":"Here"},{"_template":"hero","title":"Other"}]}',
       'posts/full.json': '{"blocks":[{"_template":"hero","subtitle":"Here"}]}',
     }
   );
@@ -844,12 +850,37 @@ it('requires the selected block template before checking for a missing field', a
     database,
     variables: {},
     query:
-      '{all:postConnection(filter:{blocks:{hero:{}}}){totalCount} postConnection(filter:{blocks:{hero:{subtitle:{exists:false}}}}){edges{node{id}}}}',
+      '{same:postConnection(filter:{blocks:{hero:{title:{eq:"Welcome"},subtitle:{exists:false}}}}){edges{node{id}}} all:postConnection(filter:{blocks:{hero:{}}}){totalCount} postConnection(filter:{blocks:{hero:{subtitle:{exists:false}}}}){edges{node{id}}}}',
   });
   expect(result.errors).toBeUndefined();
   expect(result.data?.all.totalCount).toBe(5);
+  expect(result.data?.same.edges).toEqual([
+    { node: { id: 'posts/hero.json' } },
+  ]);
   expect(result.data?.postConnection.edges).toEqual([
     { node: { id: 'posts/hero.json' } },
+    { node: { id: 'posts/mixed.json' } },
+  ]);
+});
+
+it('checks absence on actual object list entries', async () => {
+  const { database } = await indexDocument(
+    {
+      ...lock,
+      schema: { collections: [{ ...post, fields: [post.fields[3]] }] },
+    },
+    'posts/mixed.json',
+    '{"authors":[{"score":5},{}]}',
+    { 'posts/empty.json': '{"authors":[]}' }
+  );
+  const result = await resolve({
+    database,
+    variables: {},
+    query:
+      '{postConnection(filter:{authors:{score:{exists:false}}}){edges{node{id}}}}',
+  });
+  expect(result.errors).toBeUndefined();
+  expect(result.data?.postConnection.edges).toEqual([
     { node: { id: 'posts/mixed.json' } },
   ]);
 });
@@ -1395,17 +1426,18 @@ it.each(['v3', 'v4'])('filters blank %s YAML scalars', async (version) => {
     input,
     'posts/main.yaml',
     'draft:\nscore:\nsubtitle:\n',
-    { 'posts/missing.yaml': '{}' }
+    { 'posts/missing.yaml': '{}', 'posts/five.yaml': 'score: 5' }
   );
   const result = await resolve({
     database,
-    variables: {},
+    variables: { scores: [null, 5] },
     query:
-      '{subtitles:postConnection(filter:{subtitle:{eq:null}}){totalCount} drafts:postConnection(filter:{draft:{eq:false}}){totalCount} scores:postConnection(filter:{score:{eq:0}}){totalCount}}',
+      'query($scores:[Float]){membership:postConnection(filter:{score:{in:$scores}}){totalCount} subtitles:postConnection(filter:{subtitle:{eq:null}}){totalCount} drafts:postConnection(filter:{draft:{eq:false}}){totalCount} scores:postConnection(filter:{score:{eq:0}}){totalCount}}',
   });
   expect(result.errors).toBeUndefined();
   const totalCount = version === 'v3' ? 1 : 0;
   expect(result.data).toEqual({
+    membership: { totalCount: 1 },
     subtitles: { totalCount },
     drafts: { totalCount },
     scores: { totalCount },
