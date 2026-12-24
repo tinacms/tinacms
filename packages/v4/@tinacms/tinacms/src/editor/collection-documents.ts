@@ -471,7 +471,11 @@ export const useCollectionActions = (collection: string): CollectionActions => {
     renameFolder: async (from, to) => {
       const fromDirectory = schema ? directoryOf(schema, from) : from;
       const toDirectory = schema ? directoryOf(schema, to) : to;
-      if (newDraftIdsUnder(toDirectory).length > 0) {
+      const ids = [
+        ...openFormIds(readFormStore().forms),
+        ...draftIdsUnder(toDirectory),
+      ];
+      if (ids.some((id) => isUnder(id, toDirectory) && holdsAnyDraft(id))) {
         throw new ContentError('name-taken');
       }
       refuseUnsavedReferrers((path) => isUnder(path, fromDirectory));

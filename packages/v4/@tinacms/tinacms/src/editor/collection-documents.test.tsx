@@ -1087,6 +1087,60 @@ describe('rename guards', () => {
     expect(content.renameFolder).not.toHaveBeenCalled();
   });
 
+  it.each(['a live copy', 'a waiting copy', 'an open form'] as const)(
+    'refuses a folder rename onto %s, until it is discarded',
+    async (holding) => {
+      const content = provider();
+      const { actions } = actionsFor(content);
+      const path = 'content/posts/g/hello.mdx';
+      const id = toFormId(path);
+      const kept = { values: { title: 'Kept' }, baseline: { title: 'Hello' } };
+      if (holding === 'a live copy') writeDraft(id, kept);
+      if (holding === 'a waiting copy') writeWaitingDrafts(id, [kept]);
+      if (holding === 'an open form') {
+        refuseWrites(() => true);
+        keepEditsTo(path, 'Kept');
+        vi.mocked(localStorage.setItem).mockRestore();
+      }
+      const copies = () => ({
+        live: draftOf(path),
+        waiting: readWaitingDrafts(id),
+        form: readFormStore().forms[id],
+      });
+      const before = copies();
+
+      await expect(
+        act(() => actions.current.renameFolder('f', 'g'))
+      ).rejects.toMatchObject({ code: 'name-taken' });
+      expect(content.renameFolder).not.toHaveBeenCalled();
+      expect(copies()).toEqual(before);
+
+      act(() => readFormStore().discardStoredDraft(id));
+      await act(() => actions.current.renameFolder('f', 'g'));
+      expect(content.renameFolder).toHaveBeenCalled();
+    }
+  );
+
+  it('refuses renaming a folder back onto the draft a failed rename kept', async () => {
+    const content = provider();
+    const { actions } = actionsFor(content);
+    const path = 'content/posts/a/hello.mdx';
+    writeDraft(toFormId(path), {
+      values: { title: 'Edited' },
+      baseline: { title: 'Hello' },
+    });
+    const before = draftOf(path);
+    refuseWrites(() => true);
+    await act(() => actions.current.renameFolder('a', 'b'));
+    vi.mocked(localStorage.setItem).mockRestore();
+
+    await expect(
+      act(() => actions.current.renameFolder('b', 'a'))
+    ).rejects.toMatchObject({ code: 'name-taken' });
+    expect(content.renameFolder).toHaveBeenCalledTimes(1);
+    expect(draftOf(path)).toEqual(before);
+  });
+
   const refused = async (
     attempt: () => Promise<unknown>
   ): Promise<UnsavedReferrersError> => {
