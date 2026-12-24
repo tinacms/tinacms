@@ -468,6 +468,11 @@ it.each([
       of: status,
       validators: [{ name: 'required' }],
     },
+    {
+      name: 'choices',
+      type: 'array',
+      of: { ...status, validators: [{ name: 'required' }] },
+    },
   ];
   const original = JSON.stringify({
     title: 'Old',
@@ -483,7 +488,7 @@ it.each([
     resolve({
       database,
       variables: { params: { title: 'Edited', ...params } },
-      query: `mutation($params: PostMutation!) { saved: ${mutation} { ... on Post { title } } }`,
+      query: `mutation($params: PostMutation!) { saved: ${mutation} { ... on Post { title states choices } } }`,
       silenceErrors: true,
     });
   for (const params of [
@@ -496,10 +501,14 @@ it.each([
     );
     expect(readFile()).toBe(original);
   }
-  expect((await save({ states: [null] })).errors?.[0].message).toContain(
-    'Required select'
-  );
-  expect(readFile()).toBe(original);
+  for (const [params, reason] of [
+    [{ choices: ['draft', null] }, /choices.*not to be null/],
+    [{ choices: ['draft', ''] }, /Required select: choices/],
+    [{ states: null }, /Required select: states/],
+  ] as const) {
+    expect((await save(params)).errors?.[0].message).toMatch(reason);
+    expect(readFile()).toBe(original);
+  }
   expect((await save({})).errors).toBeUndefined();
   expect(JSON.parse(readFile()).status).toBe('removed');
   expect(
@@ -508,6 +517,11 @@ it.each([
   expect(JSON.parse(readFile()).status).toBe('draft');
   expect((await save({ status: null })).errors).toBeUndefined();
   expect(JSON.parse(readFile()).status ?? null).toBeNull();
+  const lists = { states: ['draft', null], choices: null };
+  const result = await save(lists);
+  expect(result.errors).toBeUndefined();
+  expect(result.data?.saved).toMatchObject(lists);
+  expect(JSON.parse(readFile()).states).toEqual(lists.states);
 });
 
 it('preserves nullable string lists and matches later entries after reindexing', async () => {

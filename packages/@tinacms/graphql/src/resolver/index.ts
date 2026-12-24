@@ -1807,6 +1807,11 @@ export class Resolver {
             accum[field.name] = existingData[field.name];
           continue;
         }
+        if (value == null) {
+          if (field.required) throw new Error(`Required select: ${field.name}`);
+          continue;
+        }
+        const required = field.itemRequired ?? field.required;
         const allowed = new Set(
           field.options?.map((option) =>
             typeof option === 'string' ? option : option.value
@@ -1814,8 +1819,7 @@ export class Resolver {
         );
         for (const item of Array.isArray(value) ? value : [value]) {
           if (item == null || item === '') {
-            if (field.required)
-              throw new Error(`Required select: ${field.name}`);
+            if (required) throw new Error(`Required select: ${field.name}`);
             continue;
           }
           if (typeof item !== 'string' || !allowed.has(item))

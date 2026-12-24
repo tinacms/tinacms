@@ -164,6 +164,16 @@ export async function buildV4GraphQL(
           if (item.type === 'object' || item.list) {
             throw new Error(`Unsupported array item at ${location}`);
           }
+          if (item.type === 'string' && item.isSelect) {
+            return {
+              ...base,
+              type: 'string',
+              isSelect: true,
+              options: item.options,
+              list: true,
+              itemRequired: item.required,
+            };
+          }
           if (item.type === 'rich-text') {
             return {
               ...base,
