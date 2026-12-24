@@ -128,8 +128,9 @@ export function DocumentScope({
   );
   const entry = usePinnedDocument(path, loaded ?? undefined, instance);
   const formId = collection && path ? toFormId(path) : undefined;
-  // The end of a new branch's read rebuilds the form, or opens it again. It gives no
-  // focus back then: the editor can be in another box, or hold a key down.
+  // The end of a new branch's read gives no focus back: the editor can be in another
+  // box, or hold a key down. A form with unsaved edits is not rebuilt then. Any other
+  // is rebuilt from a passive effect, so this has to be a layout effect to run first.
   const showsOldBranch = isLoading && entry !== undefined;
   useLayoutEffect(() => {
     if (!(showsOldBranch && formId)) return;

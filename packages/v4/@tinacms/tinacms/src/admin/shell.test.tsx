@@ -123,6 +123,7 @@ let holdBeforeSave: Promise<void> | undefined;
 let afterSaveCalls: number;
 let failBeforeSave: boolean;
 let stampBeforeSave: boolean;
+let hookTitle: string | undefined;
 let dropAction: () => void;
 let dropCreate: () => void;
 let createDirect: (name: string, from: string) => void;
@@ -256,6 +257,7 @@ const auditPlugin = definePlugin({
             holdBeforeSave = undefined;
             await held;
             if (failBeforeSave) throw new Error('audit refused');
+            if (hookTitle) return { ...document, title: hookTitle };
             return stampBeforeSave ? { ...document, audited: 'yes' } : document;
           },
           afterSave: async () => {
@@ -353,6 +355,7 @@ const BLOCKS: CollectionSchema = {
   label: 'Blocks',
   path: 'content/blocks',
   format: 'mdx',
+  hooks: [{ name: 'audit' }],
   templates: [
     {
       name: 'hero',
@@ -362,6 +365,12 @@ const BLOCKS: CollectionSchema = {
           name: 'seo',
           label: 'SEO',
           fields: [{ name: 'note', label: 'Note', type: 'string' }],
+        }),
+        object({
+          name: 'extra',
+          label: 'Extra',
+          display: 'drillIn',
+          fields: [{ name: 'headline', label: 'Headline', type: 'string' }],
         }),
       ],
     },
@@ -524,6 +533,7 @@ beforeEach(() => {
   holdBeforeSave = undefined;
   failBeforeSave = false;
   stampBeforeSave = false;
+  hookTitle = undefined;
   sessionStorage.clear();
   window.location.hash = '';
 });
@@ -6753,10 +6763,12 @@ describe('edits typed while the branch changes', () => {
   // A save of hello to a new branch that holds until `finish`. The new branch
   // holds hello and `landed`.
   const saveHeld = async ({
+    saved = HELLO,
     landed = [{ path: OTHER, document: { title: 'Second' } }],
     before,
     answer = (value: TinaDocument) => value,
   }: {
+    saved?: string;
     answer?: (value: TinaDocument) => TinaDocument;
     landed?: DocumentEntry[];
     before?: (user: ReturnType<typeof userEvent.setup>) => Promise<void>;
@@ -6776,7 +6788,7 @@ describe('edits typed while the branch changes', () => {
     const view = renderAdmin();
     await screen.findByText('branch action screen');
     await before?.(user);
-    open(HELLO);
+    open(saved);
     await user.type(await screen.findByLabelText(/^Title\b/), '!');
     await user.keyboard('{Meta>}s{/Meta}');
     const dialog = await screen.findByRole('dialog', {
@@ -8151,6 +8163,92 @@ describe('edits typed while the branch changes', () => {
       await waitFor(() => expect(updates).toHaveLength(written + 1));
     }
   );
+
+  describe('an open level', () => {
+    const headline = () => screen.queryByLabelText(/^Headline\b/);
+    const HERO = {
+      _template: 'hero',
+      title: 'Fresh',
+      extra: { headline: 'deep' },
+    };
+
+    const openLevel = async (user: ReturnType<typeof userEvent.setup>) => {
+      await user.click(
+        await screen.findByRole('button', { name: 'Open Extra' })
+      );
+      await user.click(await screen.findByLabelText(/^Headline\b/));
+    };
+
+    // The block with an open level is the saved document, or one that moves.
+    const landWithLevel = async (which: 'saved' | 'moved') => {
+      templated = true;
+      const main = DATA.main;
+      DATA.main = [...main, { path: BLOCK, document: HERO }];
+      onTestFinished(() => {
+        DATA.main = main;
+      });
+      const moved = which === 'moved';
+      const { user, finish } = await saveHeld({
+        saved: moved ? HELLO : BLOCK,
+        landed: moved
+          ? [{ path: BLOCK, document: HERO }]
+          : [{ path: OTHER, document: { title: 'Second' } }],
+      });
+      if (moved) {
+        open(BLOCK);
+        await user.type(await screen.findByDisplayValue('Fresh'), ' typed');
+      } else {
+        await openLevel(user);
+        await user.keyboard(' typed');
+      }
+      await finish();
+      // The new branch is named after the saved document.
+      await screen.findByRole('button', { name: /^Branch: docs\// });
+      if (moved) await openLevel(user);
+      return user;
+    };
+
+    it.each([
+      [
+        'the server changes a value',
+        () => {
+          serverBody = (value) => ({ ...value, title: 'Stamped' });
+        },
+      ],
+      [
+        'a beforeSave hook changes a value',
+        () => {
+          hookTitle = 'Stamped';
+        },
+      ],
+      ['nothing changes', () => {}],
+    ])(
+      'stays open at the first save of a moved document when %s',
+      async (_case, change) => {
+        const user = await landWithLevel('moved');
+        change();
+        await user.keyboard('{Meta>}s{/Meta}');
+        await waitFor(() => expect(updates).toHaveLength(1));
+        await waitFor(() =>
+          expect(within(statusBar()).queryByText('Unsaved')).toBeNull()
+        );
+        expect(headline()).toHaveValue('deep');
+        expect(headline()).not.toHaveFocus();
+      }
+    );
+
+    it('stays open at the first save of a saved document typed in during the save', async () => {
+      const user = await landWithLevel('saved');
+      serverBody = (value) => ({ ...value, title: 'Stamped' });
+      await user.keyboard('{Meta>}s{/Meta}');
+      await waitFor(() => expect(updates).toHaveLength(1));
+      await waitFor(() =>
+        expect(within(statusBar()).queryByText('Unsaved')).toBeNull()
+      );
+      expect(headline()).toHaveValue('deep typed');
+      expect(headline()).not.toHaveFocus();
+    });
+  });
 
   describe('a new document', () => {
     const NOTE = { _template: 'hero', title: 'Fresh', seo: { note: 'deep' } };

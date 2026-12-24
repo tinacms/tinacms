@@ -563,7 +563,17 @@ function useSeededFormSync(
     discardFormEdits(formId, resetForm, advanceSeedKey, dropFieldTargets);
   }, [formId, resetForm, advanceSeedKey, dropFieldTargets, view]);
 
-  return { seedKey, advanceSeedKey, discardEdits, dropFieldTargets, view };
+  // Whether a reseed was asked for that has not rendered yet.
+  const isReseedPending = () => seedKey !== `${formId}#${reseeds.current}`;
+
+  return {
+    seedKey,
+    isReseedPending,
+    advanceSeedKey,
+    discardEdits,
+    dropFieldTargets,
+    view,
+  };
 }
 
 /**
@@ -729,19 +739,25 @@ function BranchForm({
   const rememberSaved = useCallback((values: TinaDocument) => {
     savedOver.current ??= values;
   }, []);
-  const { seedKey, advanceSeedKey, discardEdits, dropFieldTargets, view } =
-    useSeededFormSync(
-      formId,
-      userId,
-      ingested,
-      equal,
-      seedValues,
-      kept.seed,
-      methods.reset,
-      dropUploadTargets,
-      collection.name,
-      rememberSaved
-    );
+  const {
+    seedKey,
+    isReseedPending,
+    advanceSeedKey,
+    discardEdits,
+    dropFieldTargets,
+    view,
+  } = useSeededFormSync(
+    formId,
+    userId,
+    ingested,
+    equal,
+    seedValues,
+    kept.seed,
+    methods.reset,
+    dropUploadTargets,
+    collection.name,
+    rememberSaved
+  );
 
   // A moved form that is opened here still compares with the other branch, so a
   // Discard or an undo by hand would show that branch's document.
@@ -868,7 +884,9 @@ function BranchForm({
   }, [formId, view, methods, collection, registry]);
   const keepLevelsThroughSave = useEffectEvent(() => {
     const before = savedOver.current;
-    savedOver.current = null;
+    // A pending reseed runs this again, and must not close the levels then.
+    savedOver.current =
+      before && isReseedPending() ? structuredClone(methods.getValues()) : null;
     const { openLevels, showLevels } = view.getState();
     const top = openLevels.at(-1)?.address;
     const { levels, followed } = before
