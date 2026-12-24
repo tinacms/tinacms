@@ -1230,10 +1230,13 @@ export const useFormStore = create<FormStore>()(
             userId,
             branch
           );
-          apply(
-            (state) => ({ draftsVersion: state.draftsVersion + 1 }),
-            DEVTOOLS_ACTION.storeNewDocumentDraft
-          );
+          apply((state) => {
+            const draftsVersion = state.draftsVersion + 1;
+            if (result !== 'ok') return { draftsVersion };
+            const { [formId]: _unstored, ...unstored } = state.unstored;
+            const { [formId]: _failures, ...failures } = state.failures;
+            return { draftsVersion, unstored, failures };
+          }, DEVTOOLS_ACTION.storeNewDocumentDraft);
           return result;
         },
 

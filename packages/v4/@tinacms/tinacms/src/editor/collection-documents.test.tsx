@@ -645,6 +645,58 @@ describe('useCollectionActions', () => {
     expect(readFormStore().unstored[toFormId(copy)]).toBeUndefined();
   });
 
+  it.each([
+    'New after a folder rename',
+    'New after the kept draft is discarded',
+    'Duplicate after an unopened delete',
+  ] as const)('clears an earlier storage warning on %s', async (route) => {
+    const content = provider({
+      get: vi.fn(async (_collection: string, path: string) =>
+        path === ORIGINAL.path ? ORIGINAL : null
+      ),
+    });
+    const { wrapper } = setup(content);
+    const { result } = renderHook(() => useCollectionActions('post'), {
+      wrapper,
+    });
+    let path: string;
+    if (route === 'Duplicate after an unopened delete') {
+      const from = 'content/posts/a/draft.mdx';
+      path = 'content/posts/a/renamed.mdx';
+      writeDraft(toFormId(from), {
+        values: { title: 'Edited' },
+        baseline: { title: 'Hello' },
+      });
+      refuseWrites(() => true);
+      await act(() => result.current.renameDocument(from, path));
+      vi.mocked(localStorage.setItem).mockRestore();
+      await act(() => result.current.deleteDocument(path));
+      await act(() => result.current.duplicateDocument(ORIGINAL.path, path));
+    } else {
+      const kept = 'content/posts/a/fresh.mdx';
+      readFormStore().storeNewDocumentDraft(toFormId(kept), { title: 'Kept' });
+      refuseWrites(() => true);
+      await act(() => result.current.renameFolder('a', 'b'));
+      vi.mocked(localStorage.setItem).mockRestore();
+      if (route === 'New after a folder rename') {
+        path = 'content/posts/b/fresh.mdx';
+      } else {
+        path = kept;
+        act(() => readFormStore().discardStoredDraft(toFormId(kept)));
+      }
+      await act(() => result.current.createDocument(path));
+    }
+    const id = toFormId(path);
+    expect(draftOf(path)?.new).toBe(true);
+    expect(readFormStore().failures[id]).toBeUndefined();
+    expect(readFormStore().unstored[id]).toBeUndefined();
+
+    refuseWrites(() => true);
+    act(() => keepEditsTo(path, 'Typed'));
+    expect(readFormStore().failures[id]).toBeGreaterThan(0);
+    expect(readFormStore().unstored[id]).toBe(true);
+  });
+
   it.each(['rename', 'create', 'duplicate'] as const)(
     'refuses a %s onto a name that holds only waiting copies, until they are discarded',
     async (operation) => {

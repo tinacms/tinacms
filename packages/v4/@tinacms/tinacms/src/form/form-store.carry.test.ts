@@ -386,7 +386,7 @@ describe('moveForm', () => {
       store.getState().moveForm(postA, postB);
 
       expect(raw(liveA)).toEqual(before[0]);
-      // The live slot was free, so the open form stores its edits there if it can.
+      // The open form can still write to the free live slot.
       expect(raw(liveB)[1]).toEqual(before[1][1]);
       expect(store.getState().unstored[postB] ?? false).toBe(refused === liveB);
       expect(store.getState().failures[postB]).toBeGreaterThan(0);

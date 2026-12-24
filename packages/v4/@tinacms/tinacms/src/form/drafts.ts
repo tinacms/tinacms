@@ -318,7 +318,7 @@ export const moveDrafts = (
   const movedLive = live && !readDraft(to, userId, branch) ? live : undefined;
   const joining = live && !movedLive ? [...waiting, live] : waiting;
   const putBack = snapshotDrafts(to, userId, branch);
-  // The waiting list goes first, so a failure there never reaches the live slot.
+  // A failed waiting-list write leaves the live slot untouched.
   let result: StoreResult = 'ok';
   if (joining.length > 0) {
     const copies = [...readWaitingDrafts(to, userId, branch), ...joining];
