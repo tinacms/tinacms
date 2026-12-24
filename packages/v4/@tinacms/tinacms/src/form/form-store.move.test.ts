@@ -512,6 +512,14 @@ describe('the live copy a renamed form may write over', () => {
     expect(store.getState().unstored[b]).toBeUndefined();
   });
 
+  it('offers the copy again once a retry stores both after a failed Resume', () => {
+    const restore = heldByRename();
+    store.getState().resumeWaiting(b);
+    restore();
+    type(b, 'room');
+    expect(offered(b)).toContain('theirs');
+  });
+
   it('keeps the moved copy under a clean form that replaces a dirty one', () => {
     open(b);
     type(b, 'memory');

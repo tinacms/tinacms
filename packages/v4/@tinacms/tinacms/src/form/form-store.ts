@@ -1448,6 +1448,7 @@ const releaseHeld = (formId: FormId) =>
   useFormStore.setState(
     (state) => ({
       held: withoutKey(state.held, formId),
+      hidden: withoutKey(state.hidden, formId),
       waiting: {
         ...state.waiting,
         [formId]: readWaitingDrafts(formId, state.userId, state.branch),
