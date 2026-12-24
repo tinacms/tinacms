@@ -192,7 +192,10 @@ export const makeKeyForField = <T extends object>(
       const rawValue = data[field.name];
       let resolvedValue: string;
       if (field.type === 'datetime') {
-        resolvedValue = parseDatetimeUTC(rawValue);
+        // Deletes read JSON, so use the same representation for parsed YAML dates.
+        resolvedValue = parseDatetimeUTC(
+          Array.isArray(rawValue) ? rawValue.map(dateToISOString) : rawValue
+        );
       } else {
         if (field.type === 'string') {
           const stringValue = Array.isArray(rawValue)

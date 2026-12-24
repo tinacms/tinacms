@@ -48,6 +48,7 @@ export const createBuilder = async ({
  * storing a reference to how we can resolve that type when we come across it.
  */
 export class Builder {
+  readonly scalarFilters = new Set<string>();
   private maxDepth: number;
   private readonly collectionsByName: Map<string, Collection<true>>;
   public tinaSchema: TinaSchema;
@@ -1150,10 +1151,12 @@ export class Builder {
       case 'string': {
         const type = astBuilder.TYPES.Scalar(field.type);
         const operators = scalarFilterOperators[field.type];
+        const name = NAMER.dataFilterTypeName([field.type]);
+        if (field.partialUpdates) this.scalarFilters.add(name);
         return astBuilder.InputValueDefinition({
           name: field.name,
           type: astBuilder.InputObjectTypeDefinition({
-            name: NAMER.dataFilterTypeName([field.type]),
+            name,
             fields: operators.map((name) =>
               astBuilder.InputValueDefinition({
                 name,

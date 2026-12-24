@@ -312,6 +312,25 @@ it.each(['relatedConnection', 'relatedConnectionEdges'])(
   }
 );
 
+it('checks scalar filter names only when both filters are emitted', async () => {
+  const number = {
+    ...post,
+    name: 'number',
+    path: 'numbers',
+    fields: [post.fields[0]],
+  };
+  const scored = { ...post, fields: [{ name: 'score', type: 'number' }] };
+  const load = (collections: unknown[]) =>
+    loadTinaLock({
+      ...lock,
+      primitives: { number: 1, string: 1 },
+      schema: { collections },
+    });
+  await expect(load([number])).resolves.toBeDefined();
+  await expect(load([number, scored])).rejects.toThrow(/NumberFilter/);
+  await expect(load([scored, number])).rejects.toThrow(/NumberFilter/);
+});
+
 it('reserves the template discriminator inside v4 blocks', async () => {
   await expect(
     loadTinaLock(
@@ -2119,6 +2138,36 @@ it('keeps legacy datetime sort keys through incremental indexing and deletion', 
   for (const sort of ['date', 'dates'])
     for (const collection of ['post', `post_${FOLDER_ROOT}`])
       expect(await keys(collection, sort)).toEqual([]);
+});
+
+it('replaces the YAML datetime list sort entry on update', async () => {
+  const fields = [
+    { name: 'dates', type: 'array', of: { name: 'date', type: 'datetime' } },
+  ];
+  const path = 'posts/dates.yaml';
+  const { database } = await indexDocument(
+    {
+      version: 5,
+      primitives: { array: 1, datetime: 1 },
+      schema: { collections: [{ ...post, format: 'yaml', fields }] },
+    },
+    path,
+    'dates: [2026-04-01, 2026-04-02]\n'
+  );
+  const saved = await resolve({
+    database,
+    variables: {},
+    query:
+      'mutation {updatePost(relativePath:"dates.yaml",params:{dates:["2026-04-03"]}){dates}}',
+  });
+  expect(saved.errors).toBeUndefined();
+  const result = await resolve({
+    database,
+    variables: {},
+    query: '{postConnection(sort:"dates"){totalCount}}',
+  });
+  expect(result.errors).toBeUndefined();
+  expect(result.data?.postConnection).toEqual({ totalCount: 1 });
 });
 
 it('saves, reindexes and filters datetime arrays', async () => {

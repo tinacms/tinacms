@@ -225,6 +225,12 @@ const _buildSchema = async (builder: Builder, tinaSchema: TinaSchema) => {
     })
   );
 
+  for (const collection of collections) {
+    const name = NAMER.dataFilterTypeName(collection.namespace);
+    if (builder.scalarFilters.has(name) && builder.canFilter(collection))
+      throw new Error(`Conflicting GraphQL type ${name} at ${collection.name}`);
+  }
+
   const schema: DocumentNode = {
     kind: 'Document' as const,
     definitions: uniqBy(

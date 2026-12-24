@@ -20,7 +20,7 @@ Local v4 apps can pass `await buildV4GraphQL(collections)` to `database.indexCon
 
 The required validator marks a field as required. Applications handle other validators. Rich-text lists and their entries have separate required validators. Missing required lists read as empty lists. Missing or malformed required entries read as empty rich text in place. Editing another field preserves those stored values.
 
-Datetime list comparisons normalize each entry. Scalar comparisons and stored sort keys retain their format, so existing indexes need no rebuild. Use the stored offset for scalar filters.
+Datetime list comparisons normalize each entry. Fully rebuild indexes for collections with unquoted timestamps in datetime lists before editing. Incremental indexing cannot remove old sort keys reliably. Use the stored offset for scalar filters.
 
 ## Getting Started
 
@@ -52,9 +52,6 @@ The package is part of the [TinaCMS repository](https://github.com/tinacms/tinac
 Visit [Tina's documentation](https://tina.io/docs/) to learn more.
 
 ## Questions?
-
-[![Tweet](https://img.shields.io/twitter/url/http/shields.io.svg?style=social)](https://twitter.com/intent/tweet?url=https%3A%2F%2Ftinacms.org&text=I%20just%20checked%20out%20@tinacms%20on%20GitHub%20and%20it%20is%20sweet%21&hashtags=TinaCMS%2Cjamstack%2Cheadlesscms)
-[![Forum](https://shields.io/github/discussions/tinacms/tinacms)](https://github.com/tinacms/tinacms/discussions)
 
 Visit the [GitHub Discussions](https://github.com/tinacms/tinacms/discussions) or our [Community Discord](https://discord.com/invite/zumN63Ybpf) to ask questions, or look us up on Twitter at [@tinacms](https://twitter.com/tinacms).
 
