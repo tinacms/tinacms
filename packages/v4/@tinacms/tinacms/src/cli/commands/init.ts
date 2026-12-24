@@ -1,12 +1,13 @@
 // The `tinacms init` command. It writes the files that a v4 project commits (the CLI
 // rule in packages/v4/README.md): the starter tina/config.ts with the plugin
-// registration, and one document to open. Init writes the document only when it also
-// writes that config. Init does not wrap a process, and it does not edit a file that
-// exists. A file belongs to the project once it is written, so a second run keeps every
-// one of them. Any config that codegen looks for counts as the project's config,
+// registration, and one document to open. Init writes the document only when it goes on
+// to write that config. It writes the document first, so a run that fails leaves no
+// config and can be repeated. Init does not wrap a process, and it does not edit a file
+// that exists. A file belongs to the project once it is written, so a second run keeps
+// every one of them. Any config that codegen looks for counts as the project's config,
 // whatever its extension. The admin route is codegen's, not init's.
 
-import { mkdir, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { lookupConfigPath } from './codegen';
 
@@ -106,17 +107,30 @@ const writeNewFile = async (
   }
 };
 
+// The lookup follows links, so it misses a dangling tina/config.ts.
+const findProjectConfig = async (rootDir: string): Promise<string | null> => {
+  const found = await lookupConfigPath(rootDir);
+  if (found) return found;
+  const starter = path.join(rootDir, CONFIG_PATH);
+  try {
+    await lstat(starter);
+    return starter;
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') throw cause;
+    return null;
+  }
+};
+
 export const runInit = async (options: InitOptions): Promise<InitResult> => {
-  const existingConfig = await lookupConfigPath(options.rootDir);
+  const existingConfig = await findProjectConfig(options.rootDir);
+  if (existingConfig) {
+    return { files: [{ path: existingConfig, outcome: 'kept' }] };
+  }
   const files: InitResult['files'] = [];
-  for (const { relativePath, content } of INIT_FILES) {
-    const file =
-      existingConfig && relativePath === CONFIG_PATH
-        ? { path: existingConfig, outcome: 'kept' as const }
-        : await writeNewFile(path.join(options.rootDir, relativePath), content);
-    files.push(file);
-    // The first document belongs to the starter config, so it needs a new one.
-    if (relativePath === CONFIG_PATH && file.outcome === 'kept') break;
+  // Last file first: the config, once written, means the rest succeeded.
+  for (const { relativePath, content } of INIT_FILES.toReversed()) {
+    const target = path.join(options.rootDir, relativePath);
+    files.unshift(await writeNewFile(target, content));
   }
   return { files };
 };

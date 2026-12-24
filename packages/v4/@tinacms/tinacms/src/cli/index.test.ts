@@ -3,6 +3,7 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  readlink,
   rm,
   symlink,
   writeFile,
@@ -124,6 +125,75 @@ describe('runCli', () => {
     expect(err[0]).toContain('ELOOP');
     expect(err[0]).toContain(unreadable);
     expect(await readdir(path.join(rootDir, 'tina'))).toEqual(['config.tsx']);
+    expect(await readdir(rootDir)).toEqual(['tina']);
+  });
+
+  it('init writes both files on a second run after the first could not write the sample', async () => {
+    await rm(path.join(rootDir, 'tina'), { recursive: true });
+    const content = path.join(rootDir, 'content');
+    await writeFile(content, '');
+    const first = capture();
+
+    expect(await runCli(['init'], first.context)).toBe(1);
+    expect(first.out).toEqual([]);
+    expect(first.err).toHaveLength(1);
+    expect(first.err[0]).toContain(path.join(content, 'posts'));
+    expect(await readdir(rootDir)).toEqual(['content']);
+
+    await rm(content);
+    const second = capture();
+
+    expect(await runCli(['init'], second.context)).toBe(0);
+    const config = path.join(rootDir, 'tina', 'config.ts');
+    const sample = path.join(content, 'posts', 'hello-world.mdx');
+    expect(second.out).toEqual([
+      `Wrote ${config}`,
+      `Wrote ${sample}`,
+      INIT_NEXT_STEPS,
+    ]);
+    expect(await readFile(config, 'utf8')).toContain('defineConfig(');
+    expect(await readFile(sample, 'utf8')).toContain('title: Hello World');
+  });
+
+  it('init keeps the sample and writes the config on a second run after the config write failed', async () => {
+    const tina = path.join(rootDir, 'tina');
+    await rm(tina, { recursive: true });
+    await symlink(path.join(rootDir, 'missing', 'nested'), tina);
+    const config = path.join(tina, 'config.ts');
+    const sample = path.join(rootDir, 'content', 'posts', 'hello-world.mdx');
+    const first = capture();
+
+    expect(await runCli(['init'], first.context)).toBe(1);
+    expect(first.out).toEqual([]);
+    expect(first.err).toHaveLength(1);
+    expect(first.err[0]).toContain(tina);
+    const written = await readFile(sample, 'utf8');
+    expect((await readdir(rootDir)).sort()).toEqual(['content', 'tina']);
+
+    await rm(tina);
+    const second = capture();
+
+    expect(await runCli(['init'], second.context)).toBe(0);
+    expect(second.out).toEqual([
+      `Wrote ${config}`,
+      `Kept ${sample} (it already exists)`,
+      INIT_NEXT_STEPS,
+    ]);
+    expect(await readFile(sample, 'utf8')).toBe(written);
+  });
+
+  it('init writes no sample beside a dangling config link', async () => {
+    const config = path.join(rootDir, 'tina', 'config.ts');
+    const missing = path.join(rootDir, 'missing.ts');
+    await symlink(missing, config);
+    const { out, context } = capture();
+
+    expect(await runCli(['init'], context)).toBe(0);
+    expect(out).toEqual([
+      `Kept ${config} (it already exists)`,
+      INIT_NEXT_STEPS,
+    ]);
+    expect(await readlink(config)).toBe(missing);
     expect(await readdir(rootDir)).toEqual(['tina']);
   });
 
