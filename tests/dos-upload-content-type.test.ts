@@ -81,4 +81,11 @@ describe('next-tinacms-dos upload content type', () => {
       ContentType: 'image/png',
     });
   });
+
+  it('stores a non-English filename as it was sent', async () => {
+    const { res, send } = await upload('ä.jpg', 'image/jpeg');
+    expect(res.statusCode).toBe(200);
+    expect(send.mock.calls[0][0].input).toMatchObject({ Key: 'ä.jpg' });
+    expect(res.body.filename).toBe('ä.jpg');
+  });
 });
