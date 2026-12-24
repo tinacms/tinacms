@@ -21,10 +21,8 @@ interface ImageProps {
 
 // Kept outside the component: a field in a closed group unmounts while its
 // upload is still running, and that upload still writes to the form.
-const fieldChoices = new WeakMap<
-  object,
-  Map<string, { taken: number; written: number }>
->();
+type Choices = { taken: number; written: number };
+const fieldChoices = new WeakMap<object, Map<string, Choices>>();
 
 /**
  * Call when the editor makes a choice (drop, pick or clear). The returned
@@ -32,7 +30,7 @@ const fieldChoices = new WeakMap<
  * already been written.
  */
 const takeChoice = (form: object, name: string) => {
-  const byName = fieldChoices.get(form) ?? new Map();
+  const byName = fieldChoices.get(form) ?? new Map<string, Choices>();
   fieldChoices.set(form, byName);
   const choices = byName.get(name) ?? { taken: 0, written: 0 };
   byName.set(name, choices);

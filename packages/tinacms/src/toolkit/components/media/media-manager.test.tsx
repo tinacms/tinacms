@@ -9,7 +9,7 @@ import {
 import userEvent from '@testing-library/user-event';
 import { EventBus } from '@toolkit/core/event';
 import { MediaManager as MediaManagerCore } from '@toolkit/core/media';
-import type { Media, MediaStore } from '@toolkit/core/media';
+import type { Media, MediaStore, MediaListOptions } from '@toolkit/core/media';
 import { CMSContext } from '@toolkit/react-core/use-cms';
 import { ModalProvider } from '@toolkit/react-modals';
 import React from 'react';
@@ -449,7 +449,7 @@ describe('MediaPicker shows one tile per uploaded file', () => {
 
   const setup = (firstPage: Media[], secondPage: Media[]) => {
     const scrollToBottom = withInfiniteScroll();
-    const list = vi.fn(async ({ offset }: any) =>
+    const list = vi.fn(async ({ offset }: MediaListOptions) =>
       offset
         ? { items: secondPage, nextOffset: undefined }
         : { items: firstPage.map((x) => ({ ...x })), nextOffset: 'page-2' }

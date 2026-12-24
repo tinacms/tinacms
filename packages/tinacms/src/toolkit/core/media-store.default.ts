@@ -49,6 +49,11 @@ interface MediaWorkflowRequest {
 /** TinaCloud itself said the request failed, as opposed to us not hearing back. */
 class MediaRequestFailedError extends Error {}
 
+// Carried on list() options so a subclass that overrides list() still shapes
+// the upload lookup.
+const LOOKUP_BRANCH = Symbol('lookupBranch');
+type ListOptionsWithBranch = MediaListOptions & { [LOOKUP_BRANCH]?: string };
+
 const MAX_UPLOADED_ENTRY_PAGES = 1000;
 
 const MEDIA_WORKFLOW_STEP = {
@@ -739,15 +744,14 @@ export class TinaMediaStore implements MediaStore {
 
     try {
       for (let page = 0; page < MAX_UPLOADED_ENTRY_PAGES; page++) {
-        const { items, nextOffset } = await this.listFromServer(
-          {
-            directory,
-            offset,
-            limit: Math.max(100, names.length * 4),
-            thumbnailSizes: CANONICAL_THUMBNAIL_SIZES,
-          },
-          encodedBranch
-        );
+        const options: ListOptionsWithBranch = {
+          directory,
+          offset,
+          limit: Math.max(100, names.length * 4),
+          thumbnailSizes: CANONICAL_THUMBNAIL_SIZES,
+          [LOOKUP_BRANCH]: encodedBranch,
+        };
+        const { items, nextOffset } = await this.list(options);
         for (const entry of items) {
           if (entry.type === 'file' && missing.delete(entry.filename)) {
             found.set(entry.filename, entry);
@@ -1179,18 +1183,11 @@ export class TinaMediaStore implements MediaStore {
       };
     }
 
-    return this.listFromServer(
-      options,
-      this.isLocal ? '' : this.encodedBranchParam()
-    );
-  }
-
-  private async listFromServer(
-    options: MediaListOptions | undefined,
-    encodedBranch: string
-  ): Promise<MediaList> {
     let res;
     if (!this.isLocal) {
+      const encodedBranch =
+        (options as ListOptionsWithBranch)[LOOKUP_BRANCH] ??
+        this.encodedBranchParam();
       res = await this.api.authProvider.fetchWithToken(
         `${this.listUrl}/list/${options.directory || ''}?limit=${
           options.limit || 20

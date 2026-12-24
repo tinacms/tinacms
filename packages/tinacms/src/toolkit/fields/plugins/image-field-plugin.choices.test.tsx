@@ -35,19 +35,21 @@ const setup = () => {
   };
   const form = { getState: () => ({ values: {} }) };
 
-  const mount = (value = '') =>
-    render(
+  const mount = (value = '') => {
+    // Only what the image field reads.
+    const props = {
+      field: { name: 'hero', accept: 'png', clearable: true },
+      input: { name: 'group.hero', value, onChange },
+      meta: {},
+      form,
+      tinaForm: { id: 'page' },
+    } as unknown as React.ComponentProps<typeof ImageField>;
+    return render(
       <CMSContext.Provider value={{ cms, dispatch: vi.fn(), state: {} } as any}>
-        <ImageField
-          // @ts-expect-error - a field literal is enough for this path
-          field={{ name: 'hero', accept: 'png', clearable: true }}
-          input={{ name: 'group.hero', value, onChange } as any}
-          meta={{} as any}
-          form={form as any}
-          tinaForm={{ id: 'page' } as any}
-        />
+        <ImageField {...props} />
       </CMSContext.Provider>
     );
+  };
 
   const drop = async (view: ReturnType<typeof mount>, name: string) => {
     const before = uploads.length;

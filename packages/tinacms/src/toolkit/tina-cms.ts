@@ -99,14 +99,14 @@ export class TinaCMS extends CMS {
       'media:upload:failure': (
         event: CMSEvent & { error: Error; uploaded: MediaUploadOptions[] }
       ) => {
+        let opening = 'Failed to upload';
+        if (event.error instanceof MediaUploadUnconfirmedError) {
+          opening = "Couldn't confirm the upload of";
+        }
         return {
           error: event.error,
           level: 'error',
-          message: `${
-            event.error instanceof MediaUploadUnconfirmedError
-              ? "Couldn't confirm the upload of"
-              : 'Failed to upload'
-          } file(s) ${event?.uploaded
+          message: `${opening} file(s) ${event?.uploaded
             .map((x) => x.file.name)
             .join(', ')}. \n\n ${event?.error.toString()}`,
         };

@@ -1,7 +1,7 @@
 import type { MediaWorkflowConfirmBranchEvent } from '@toolkit/form-builder/editorial-workflow-utils';
 import type { TinaCMS } from '@toolkit/tina-cms';
 import { EventBus } from './event';
-import type { Media, MediaUploadOptions } from './media';
+import type { Media, MediaListOptions, MediaUploadOptions } from './media';
 import { MediaRenameError } from './media';
 import { TinaMediaStore } from './media-store.default';
 import { MediaUploadUnconfirmedError } from './media-upload-unconfirmed-error';
@@ -2860,6 +2860,65 @@ describe('TinaMediaStore — finding what was just uploaded', () => {
 
     expect(fetchWithToken.mock.calls[2][0]).toContain('&branch=main');
   });
+
+  class RewritingStore extends TinaMediaStore {
+    constructor(
+      cms: TinaCMS,
+      private forward: (options: MediaListOptions) => MediaListOptions
+    ) {
+      super(cms);
+    }
+
+    async list(options: MediaListOptions) {
+      const { items, nextOffset } = await super.list(this.forward(options));
+      return {
+        items: items.map((item) => ({
+          ...item,
+          src: item.src.replace('assets.example', 'custom.example'),
+        })),
+        nextOffset,
+      };
+    }
+  }
+
+  it.each<[string, (options: MediaListOptions) => MediaListOptions, string]>([
+    ['passed on', (options) => options, 'main'],
+    ['spread', (options) => ({ ...options }), 'main'],
+    [
+      'rebuilt',
+      ({ directory, offset, limit, thumbnailSizes }) => ({
+        directory,
+        offset,
+        limit,
+        thumbnailSizes,
+      }),
+      'other',
+    ],
+  ])(
+    'looks uploads up through an overridden list() with options %s',
+    async (_, forward, laterBranch) => {
+      const { cms, fetchWithToken, api } = buildStore();
+      fetchWithToken
+        .mockResolvedValueOnce(signedUrl())
+        .mockResolvedValueOnce(signedUrl())
+        .mockImplementationOnce(async () => {
+          api.branch = 'other';
+          return page(['a.png'], 'next');
+        })
+        .mockResolvedValueOnce(page(['b.png']));
+
+      const media = await persistTwo(new RewritingStore(cms, forward));
+
+      expect(media.map((item) => item.src)).toEqual([
+        'https://custom.example/a.png',
+        'https://custom.example/b.png',
+      ]);
+      expect(fetchWithToken.mock.calls[2][0]).toContain('&branch=main');
+      expect(fetchWithToken.mock.calls[3][0]).toContain(
+        `&branch=${laterBranch}`
+      );
+    }
+  );
 
   it.each([false, true])(
     'says a file may be saved when storage never answers (branch workflow: %s)',
