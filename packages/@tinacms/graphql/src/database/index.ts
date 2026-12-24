@@ -37,6 +37,7 @@ import {
   makeFilter,
   makeFilterSuffixes,
   makeFolderOpsForCollection,
+  makeDateSortedFolderRows,
   makeIndexOpsForDocument,
   makeIndexSublevel,
   makeRefOpsForDocument,
@@ -1157,14 +1158,42 @@ export class Database {
     const valuesRegex = indexDefinition
       ? new RegExp(`^${fieldsPattern}(?<_filepath_>.+)`)
       : new RegExp(`^(?<_filepath_>.+)`);
+    // A subfolder's placeholder can be a line separator, from its 8,136th sibling on.
+    const subfolderRegex = new RegExp(valuesRegex, 's');
     const itemFilter = makeFilter({ filterChain });
 
-    // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-    // @ts-ignore
-    // It looks like tslint is confused by the multiple iterator() overloads
-    const iterator = sublevel.iterator<string, Record<string, any>>(query);
-    for await (const [key, value] of iterator) {
-      const matcher = valuesRegex.exec(key);
+    const isDateSortedFolder =
+      !!folder &&
+      !filterChain.length &&
+      indexDefinition?.fields?.[0]?.type === 'datetime' &&
+      !indexDefinition.fields[0].list;
+    const collectionIndex = (sortKey: string) =>
+      makeIndexSublevel(
+        level.sublevel(collection.name, SUBLEVEL_OPTIONS),
+        sortKey
+      );
+    const folderRows = isDateSortedFolder
+      ? await makeDateSortedFolderRows({
+          folder,
+          collection,
+          folderIndex: sublevel,
+          collectionIndex: collectionIndex(sort),
+          pathIndex: collectionIndex(DEFAULT_COLLECTION_SORT_KEY),
+          range: query,
+        })
+      : undefined;
+
+    type Entry = [string, Record<string, any>?, string?];
+    const entries: AsyncIterable<Entry> =
+      folderRows ??
+      // eslint-disable-next-line @typescript-eslint/ban-ts-comment
+      // @ts-ignore
+      // It looks like tslint is confused by the multiple iterator() overloads
+      sublevel.iterator<string, Record<string, any>>(query);
+    for await (const [key, value, subfolderKey] of entries) {
+      const matcher = subfolderKey
+        ? subfolderRegex.exec(subfolderKey)
+        : valuesRegex.exec(key);
       if (
         !matcher ||
         (indexDefinition &&

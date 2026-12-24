@@ -1,0 +1,961 @@
+import { describe, expect, it, vi } from 'vitest';
+import { MemoryLevel } from 'memory-level';
+import { buildSchema, createDatabaseInternal } from '..';
+import { InMemoryBridge } from './in-memory-bridge';
+import type { Schema } from '@tinacms/schema-tools';
+import { makeFilterChain } from './datalayer';
+import {
+  FOLDER_KEY_PREFIX,
+  INDEX_KEY_FIELD_SEPARATOR,
+  SUBLEVEL_OPTIONS,
+} from './level';
+import type { QueryOptions } from '.';
+
+// Orders keys by their percent-encoded form, as the Upstash store does.
+class EncodedKeyLevel<K, V> extends MemoryLevel<K, V> {
+  constructor(options: object) {
+    super({ ...options, storeEncoding: 'utf8' });
+  }
+}
+
+const encode = (key: string) =>
+  // A range's upper bound ends in U+FFFF, which has to stay above every key.
+  key.endsWith('\uFFFF')
+    ? `${encodeURIComponent(key.slice(0, -1))}\uFFFF`
+    : encodeURIComponent(key);
+
+// Spread keeps the symbol properties the store puts on its options.
+const encodeRange = (options: Record<string, unknown>) => {
+  const encoded = { ...options };
+  for (const bound of ['gt', 'gte', 'lt', 'lte']) {
+    const key = options[bound];
+    if (typeof key === 'string') {
+      encoded[bound] = encode(key);
+    }
+  }
+  return encoded;
+};
+
+const decodeKeys = (iterator: any, decode: (entry: any) => unknown) => {
+  for (const method of ['_nextv', '_all']) {
+    const original = iterator[method].bind(iterator);
+    iterator[method] = (...args: any[]) => {
+      const done = args.pop();
+      original(...args, (error: unknown, entries?: unknown[]) =>
+        done(error, entries?.map(decode))
+      );
+    };
+  }
+  const next = iterator._next.bind(iterator);
+  iterator._next = (done: any) =>
+    next((error: unknown, key?: string, value?: unknown) =>
+      done(error, key === undefined ? key : decodeURIComponent(key), value)
+    );
+  return iterator;
+};
+
+const encodedKeys = EncodedKeyLevel.prototype as any;
+const memory = MemoryLevel.prototype as any;
+for (const method of ['_put', '_get', '_del']) {
+  encodedKeys[method] = function (key: string, ...rest: unknown[]) {
+    return memory[method].call(this, encode(key), ...rest);
+  };
+}
+encodedKeys._batch = function (operations: any[], ...rest: unknown[]) {
+  return memory._batch.call(
+    this,
+    operations.map((op) => ({ ...op, key: encode(op.key) })),
+    ...rest
+  );
+};
+encodedKeys._keys = function (options: Record<string, unknown>) {
+  return decodeKeys(
+    memory._keys.call(this, encodeRange(options)),
+    decodeURIComponent
+  );
+};
+encodedKeys._iterator = function (options: Record<string, unknown>) {
+  return decodeKeys(
+    memory._iterator.call(this, encodeRange(options)),
+    ([key, value]) => [decodeURIComponent(key), value]
+  );
+};
+
+const testSchema: Schema = {
+  collections: [
+    {
+      name: 'post',
+      label: 'Post',
+      path: 'content/posts',
+      format: 'json',
+      fields: [
+        { name: 'title', label: 'Title', type: 'string' },
+        { name: 'when', label: 'When', type: 'datetime' },
+        { name: 'dates', label: 'Dates', type: 'datetime', list: true },
+      ],
+      indexes: [
+        { name: 'whenTitle', fields: [{ name: 'when' }, { name: 'title' }] },
+        { name: 'titleWhen', fields: [{ name: 'title' }, { name: 'when' }] },
+      ],
+    },
+  ],
+};
+
+const year = (y: number) => `${y}-01-01T00:00:00.000Z`;
+
+const at = (name: string) => `content/posts/${name}.json`;
+
+const doc = (when?: string, title = 'T') =>
+  JSON.stringify(when === undefined ? { title } : { title, when });
+
+const PLACEHOLDER = JSON.stringify({ _is_tina_folder_placeholder: true });
+
+const DOCS: Record<string, string> = {
+  'root-old': doc(year(2000)),
+  'root-new': doc(year(2030)),
+  'root-tie': doc(year(2023)),
+  'root-undated': doc(),
+  'a/1': doc(year(2021)),
+  'a/deep/2': doc(year(2029)),
+  'ab/1': doc(year(2015)),
+  'b/1': doc(year(2023)),
+  '日本/記事': doc(year(2024)),
+  'c/1': doc(year(2022)),
+  'c/2': doc(year(2022)),
+  'e/.gitkeep': PLACEHOLDER,
+  'z/1': doc(),
+};
+
+const OLDEST_FIRST = [
+  'e',
+  'z',
+  'root-old',
+  'ab',
+  'c',
+  'b',
+  'root-tie',
+  '日本',
+  'a',
+  'root-new',
+];
+
+const NEWEST_FIRST = [...OLDEST_FIRST].reverse();
+
+async function setup(
+  docs: Record<string, string> = DOCS,
+  schema: Schema = testSchema,
+  Level: typeof MemoryLevel = MemoryLevel
+) {
+  const bridge = new InMemoryBridge();
+  for (const [name, content] of Object.entries(docs)) {
+    bridge.seed(at(name), content);
+  }
+  const level = new Level<string, Record<string, any>>({
+    valueEncoding: 'json',
+  });
+  const database = createDatabaseInternal({
+    bridge,
+    level,
+    tinaDirectory: 'tina',
+  });
+  await database.indexContent(await buildSchema({ schema }));
+
+  const query = async (options: Partial<QueryOptions> = {}) => {
+    const { edges, pageInfo } = await database.query(
+      {
+        collection: 'post',
+        folder: '~',
+        sort: 'when',
+        filterChain: [],
+        ...options,
+      },
+      async (path: string) => {
+        const record = await database.get<{ __folderBasename?: string }>(path);
+        return (
+          record.__folderBasename ??
+          path.slice('content/posts/'.length, -'.json'.length)
+        );
+      }
+    );
+    return { rows: edges.map((edge) => edge.node as string), pageInfo };
+  };
+
+  const pageThrough = async (
+    direction: 'first' | 'last',
+    size: number,
+    options: Partial<QueryOptions> = {}
+  ) => {
+    const rows: string[] = [];
+    let cursor: string | undefined;
+    let more = true;
+    while (more) {
+      const page = await query({
+        ...options,
+        [direction]: size,
+        [direction === 'first' ? 'after' : 'before']: cursor,
+      });
+      rows.push(...page.rows);
+      cursor = page.pageInfo.endCursor;
+      more =
+        direction === 'first'
+          ? page.pageInfo.hasNextPage
+          : page.pageInfo.hasPreviousPage;
+    }
+    return rows;
+  };
+
+  return { database, bridge, level, query, pageThrough };
+}
+
+const prototypeWith = (instance: object, method: string) => {
+  let prototype = Object.getPrototypeOf(instance);
+  while (!Object.hasOwn(prototype, method)) {
+    prototype = Object.getPrototypeOf(prototype);
+  }
+  return prototype;
+};
+
+describe('date sort in the folder view', () => {
+  it('orders folders and documents together by date, in both directions', async () => {
+    const { query } = await setup();
+
+    expect((await query()).rows).toEqual(OLDEST_FIRST);
+    expect((await query({ last: 50 })).rows).toEqual(NEWEST_FIRST);
+  });
+
+  it('counts nested documents towards every ancestor folder', async () => {
+    const { query } = await setup();
+
+    expect((await query({ folder: '~/a' })).rows).toEqual(['a/1', 'deep']);
+    expect((await query({ folder: '~/a', last: 50 })).rows).toEqual([
+      'deep',
+      'a/1',
+    ]);
+    expect((await query({ folder: '~/a/deep' })).rows).toEqual(['a/deep/2']);
+  });
+
+  it.each(['first', 'last'] as const)(
+    'returns each row once when paging with %s',
+    async (direction) => {
+      const { query, pageThrough } = await setup();
+      const expected = direction === 'first' ? OLDEST_FIRST : NEWEST_FIRST;
+
+      expect((await query({ [direction]: -1 })).rows).toEqual(expected);
+      for (const size of [1, 2, 3]) {
+        expect(await pageThrough(direction, size)).toEqual(expected);
+      }
+    }
+  );
+
+  it.each(['first', 'last'] as const)(
+    'goes back a page after paging with %s',
+    async (direction) => {
+      const { query } = await setup();
+      const forward = direction === 'first' ? 'after' : 'before';
+      const [back, bound] =
+        direction === 'first'
+          ? (['last', 'before'] as const)
+          : (['first', 'after'] as const);
+
+      for (const size of [1, 2, 3]) {
+        let page = await query({ [direction]: size });
+        while (
+          direction === 'first'
+            ? page.pageInfo.hasNextPage
+            : page.pageInfo.hasPreviousPage
+        ) {
+          const next = await query({
+            [direction]: size,
+            [forward]: page.pageInfo.endCursor,
+          });
+          const previous = await query({
+            [back]: size,
+            [bound]: next.pageInfo.startCursor,
+          });
+          expect(previous.rows).toEqual([...page.rows].reverse());
+          page = next;
+        }
+      }
+    }
+  );
+
+  it('moves a folder after a partial reindex, and keeps it once undated', async () => {
+    const { database, bridge, query } = await setup();
+
+    bridge.seed(at('c/1'), doc(year(2040)));
+    await database.indexContentByPaths([at('c/1')]);
+
+    expect((await query({ last: 50 })).rows).toEqual([
+      'c',
+      ...NEWEST_FIRST.filter((row) => row !== 'c'),
+    ]);
+
+    await database.delete(at('b/1'));
+
+    expect((await query()).rows).toEqual([
+      'b',
+      'e',
+      'z',
+      'root-old',
+      'ab',
+      'root-tie',
+      '日本',
+      'a',
+      'root-new',
+      'c',
+    ]);
+  });
+
+  it('ignores a folder that is not indexed yet, and returns nothing for a missing one', async () => {
+    const { database, query } = await setup();
+
+    await database.put(at('new/1'), { title: 'T', when: year(2010) }, 'post');
+
+    const page = await query({ first: 4 });
+    expect(page.rows).toEqual(OLDEST_FIRST.slice(0, 4));
+    expect((await query()).rows).toEqual(OLDEST_FIRST);
+    expect((await query({ folder: '~/nope' })).rows).toEqual([]);
+  });
+
+  it('leaves a filtered folder query unchanged', async () => {
+    const { query } = await setup();
+
+    const filtered = await query({
+      filterChain: makeFilterChain({
+        conditions: [
+          {
+            filterPath: 'when',
+            filterExpression: { after: year(2000), _type: 'datetime' },
+          },
+        ],
+      }),
+    });
+
+    expect(filtered.rows).toEqual(['root-tie', 'root-new']);
+  });
+
+  it('follows the date in a multi-field index that starts with one', async () => {
+    const { query } = await setup({
+      ...DOCS,
+      'empty-second/1': doc(year(2050), ''),
+      'line-break/1': doc(year(2051), 'two\nlines'),
+      'no-second/1': JSON.stringify({ when: year(2052) }),
+      'null-second/1': JSON.stringify({ title: null, when: year(2054) }),
+      'root-empty-second': doc(year(2053), ''),
+    });
+    const oldestFirst = [
+      'e',
+      'no-second',
+      'null-second',
+      ...OLDEST_FIRST.slice(1),
+      'empty-second',
+      'line-break',
+    ];
+
+    expect((await query({ sort: 'whenTitle' })).rows).toEqual(oldestFirst);
+    expect((await query({ sort: 'whenTitle', last: 50 })).rows).toEqual(
+      [...oldestFirst].reverse()
+    );
+  });
+
+  it.each(['dates', 'titleWhen'])(
+    'keeps folders first, by name, when sorting by %s',
+    async (sort) => {
+      const { query } = await setup({
+        'a/1': JSON.stringify({ title: 'T', dates: [year(2030)] }),
+        'b/1': JSON.stringify({ title: 'T', dates: [year(2000)] }),
+      });
+
+      expect((await query({ sort })).rows).toEqual(['a', 'b']);
+      expect((await query({ sort, last: 50 })).rows).toEqual(['b', 'a']);
+    }
+  );
+
+  it('places a folder by its eligible dates only', async () => {
+    const { query } = await setup({
+      'mid-doc': doc(year(2001)),
+      'blank/1': doc(''),
+      'epoch/1': doc(year(1970)),
+      'mixed-blank/1': doc(year(2025)),
+      'mixed-blank/2': doc(''),
+      'mixed-word/1': doc(year(2000)),
+      'mixed-word/2': doc('TBD'),
+      'word/1': doc('TBD'),
+      'far/1': doc('+012025-01-01T00:00:00.000Z'),
+      // Indexed as 2025-03-01, as in the query without `folder`.
+      'rolled/1': doc('2025-02-29'),
+    });
+    const oldestFirst = [
+      'blank',
+      'epoch',
+      'far',
+      'word',
+      'mixed-word',
+      'mid-doc',
+      'mixed-blank',
+      'rolled',
+    ];
+
+    expect((await query()).rows).toEqual(oldestFirst);
+    expect((await query({ last: 50 })).rows).toEqual(
+      [...oldestFirst].reverse()
+    );
+  });
+
+  it('counts an old entry only while its document exists', async () => {
+    const { database, query } = await setup({
+      'gone/1': doc(year(1990)),
+      'gone/2': doc(year(2002)),
+      'mid-doc': doc(year(2010)),
+    });
+    await database
+      .contentLevel!.sublevel('post', SUBLEVEL_OPTIONS)
+      .sublevel('when', SUBLEVEL_OPTIONS)
+      .put(`${year(2040)}${INDEX_KEY_FIELD_SEPARATOR}${at('gone/1')}`, {});
+
+    expect((await query()).rows).toEqual(['mid-doc', 'gone']);
+
+    await database.delete(at('gone/1'));
+    expect((await query()).rows).toEqual(['gone', 'mid-doc']);
+
+    await database.put(at('gone/2'), { title: 'T' }, 'post');
+    expect((await query({ last: 50 })).rows).toEqual(['mid-doc', 'gone']);
+  });
+
+  it.each([1001, 2000])(
+    'reads %i index entries 1,000 at a time',
+    async (count) => {
+      const names = Array.from({ length: count }, (_, i) =>
+        String(i).padStart(4, '0')
+      );
+      const { level, query } = await setup(
+        Object.fromEntries(
+          names.map((name, i) => [
+            `${name}/1`,
+            doc(new Date(Date.UTC(2000, 0, 1) + i * 60_000).toISOString()),
+          ])
+        )
+      );
+      const keys = vi.spyOn(prototypeWith(level, 'keys'), 'keys');
+
+      expect((await query({ last: -1 })).rows).toEqual([...names].reverse());
+      // Calls on the sublevels, not the ones they pass down to the store.
+      const ranges = keys.mock.calls
+        .map(([options]) => options)
+        .filter((options) => !('keyEncoding' in options));
+      // Every read of a whole index is limited. The folder's own rows are
+      // not, and that read continues past the subfolder keys.
+      expect(ranges.filter((range) => range.limit === undefined)).toEqual([
+        { reverse: true, gte: '', lte: '\uFFFF' },
+        { reverse: true, gte: '', lt: FOLDER_KEY_PREFIX },
+      ]);
+      expect(new Set(ranges.map((range) => range.limit))).toEqual(
+        new Set([undefined, 1000])
+      );
+      keys.mockRestore();
+    },
+    60_000
+  );
+
+  it('lists a document saved through an overlapping collection', async () => {
+    const { database, query } = await setup(
+      { 'a/1': doc(year(2000)) },
+      {
+        collections: [
+          ...testSchema.collections,
+          { ...testSchema.collections[0], name: 'all', path: 'content' },
+        ],
+      }
+    );
+
+    await database.put(at('new'), { title: 'T', when: year(2010) }, 'all');
+
+    expect((await query()).rows).toEqual(['a', 'new']);
+  });
+
+  // The store orders these two names by bytes, JavaScript the other way round.
+  const TIED = { 'a/📌': doc(year(2000)), 'a/Ａ': doc(year(2000)) };
+
+  it.each([
+    {
+      direction: 'first',
+      cursorArg: 'after',
+      added: 2010,
+      page1: 'a/Ａ',
+      rest: ['a/📌', 'deep'],
+    },
+    {
+      direction: 'last',
+      cursorArg: 'before',
+      added: 1990,
+      page1: 'a/📌',
+      rest: ['a/Ａ', 'deep'],
+    },
+  ] as const)(
+    'keeps tied documents in order when a first subfolder appears while paging with $direction',
+    async ({ direction, cursorArg, added, page1, rest }) => {
+      const { database, bridge, query } = await setup(TIED);
+      const page = await query({ folder: '~/a', [direction]: 1 });
+      expect(page.rows).toEqual([page1]);
+
+      bridge.seed(at('a/deep/3'), doc(year(added)));
+      await database.indexContentByPaths([at('a/deep/3')]);
+
+      const next = await query({
+        folder: '~/a',
+        [direction]: 50,
+        [cursorArg]: page.pageInfo.endCursor,
+      });
+      expect(next.rows).toEqual(rest);
+    }
+  );
+
+  it('puts a subfolder before documents of the same date, oldest first', async () => {
+    const { pageThrough } = await setup({
+      ...TIED,
+      'a/deep/3': doc(year(2000)),
+    });
+    const oldestFirst = ['deep', 'a/Ａ', 'a/📌'];
+    const options = { folder: '~/a' };
+
+    expect(await pageThrough('first', 1, options)).toEqual(oldestFirst);
+    expect(await pageThrough('last', 1, options)).toEqual(
+      [...oldestFirst].reverse()
+    );
+  });
+
+  it.each([
+    ['name', 'when', (_name: string) => 'T'],
+    ['title', 'whenTitle', (name: string) => name],
+  ])(
+    'skips no tied document by %s when the cursor row is deleted',
+    async (_, sort, title) => {
+      for (const [direction, cursorArg, rest] of [
+        ['first', 'after', ['a/📌', 'deep']],
+        ['last', 'before', ['a/Ａ', 'a/q']],
+      ] as const) {
+        const { database, query } = await setup({
+          'a/q': doc(year(2000), '0'),
+          'a/Ａ': doc(year(2000), title('Ａ')),
+          'a/📌': doc(year(2000), title('📌')),
+          'a/deep/3': doc(year(2010)),
+        });
+        const options = { folder: '~/a', sort };
+        const page = await query({ ...options, [direction]: 2 });
+        await database.delete(at(page.rows[1]));
+
+        const next = await query({
+          ...options,
+          [direction]: 50,
+          [cursorArg]: page.pageInfo.endCursor,
+        });
+        expect(next.rows).toEqual(rest);
+      }
+    }
+  );
+
+  it('skips no tied folder when the cursor folder moves to another date', async () => {
+    const { database, bridge, query } = await setup({
+      'Ａ/1': doc(year(2000)),
+      '📌/1': doc(year(2000)),
+    });
+    const page = await query({ first: 1 });
+    expect(page.rows).toEqual(['Ａ']);
+
+    bridge.seed(at('Ａ/1'), doc(year(1990)));
+    await database.indexContentByPaths([at('Ａ/1')]);
+
+    const next = await query({ after: page.pageInfo.endCursor });
+    expect(next.rows).toEqual(['📌']);
+  });
+
+  it.each([
+    ['TBD', ['a/1', 'a/text'], ['none', 'a/1', 'deep', 'a/text']],
+    ['à venir', ['a/1', 'a/text'], ['none', 'a/1', 'deep', 'a/text']],
+    ['\tTBD', ['a/text', 'a/1'], ['a/text', 'none', 'a/1', 'deep']],
+  ])(
+    'lists a document dated %j, with or without a subfolder',
+    async (text, alone, besideFolders) => {
+      const docs = { 'a/text': doc(text), 'a/1': doc(year(2000)) };
+      for (const [seed, oldestFirst] of [
+        [docs, alone],
+        [
+          { ...docs, 'a/deep/3': doc(year(2010)), 'a/none/1': doc() },
+          besideFolders,
+        ],
+      ] as const) {
+        const { query, pageThrough } = await setup(seed);
+        for (const [direction, expected] of [
+          ['first', oldestFirst],
+          ['last', [...oldestFirst].reverse()],
+        ] as const) {
+          const options = { folder: '~/a' };
+          expect(await pageThrough(direction, 1, options)).toEqual(expected);
+          expect((await query({ ...options, [direction]: -1 })).rows).toEqual(
+            expected
+          );
+        }
+      }
+    }
+  );
+
+  it('answers a folder query with an empty sort', async () => {
+    const { query } = await setup();
+
+    expect((await query({ sort: '', first: 2 })).rows).toHaveLength(2);
+  });
+
+  it.each([
+    ['when', 'first', {}],
+    ['when', 'last', {}],
+    ['whenTitle', 'first', { title: '\x1C' }],
+    ['whenTitle', 'last', { title: '\x1C' }],
+  ] as const)(
+    'gives the callback the index entry of each folder, sorting by %s with %s',
+    async (sort, direction, otherFields) => {
+      const { database } = await setup({
+        'a/1': doc(year(2030)),
+        'b/1': doc(),
+        loose: doc(year(2010)),
+      });
+
+      const { edges } = await database.query(
+        {
+          collection: 'post',
+          folder: '~',
+          sort,
+          filterChain: [],
+          [direction]: -1,
+        },
+        async (path: string, value: Record<string, unknown>) => ({
+          path,
+          value: { ...value },
+        })
+      );
+
+      const folderRecord = (placeholder: string) => ({
+        when: placeholder,
+        ...otherFields,
+        _filepath_: expect.stringMatching(/^content\/posts\/[0-9a-f]+\.json$/),
+      });
+      const oldestFirst = [
+        folderRecord('\x1Cb'),
+        expect.objectContaining({ _filepath_: at('loose') }),
+        folderRecord('\x1Ca'),
+      ];
+      expect(edges.map(({ node }) => node.value)).toEqual(
+        direction === 'first' ? oldestFirst : oldestFirst.reverse()
+      );
+      for (const { node } of edges) {
+        expect(node.value._filepath_).toBe(node.path);
+      }
+      const datedFolder = edges[direction === 'first' ? 2 : 0];
+      const cursor = Buffer.from(datedFolder.cursor, 'base64').toString();
+      expect(cursor.startsWith(year(2030))).toBe(true);
+    }
+  );
+
+  it('keeps other sorts and queries without a folder as they were', async () => {
+    const { query } = await setup();
+    const foldersByName = ['a', 'ab', 'b', 'c', 'e', 'z', '日本'];
+    const rootDocuments = ['root-new', 'root-old', 'root-tie', 'root-undated'];
+
+    for (const sort of ['title', 'titleWhen']) {
+      expect((await query({ sort })).rows.slice(0, 7)).toEqual(foldersByName);
+    }
+    expect((await query({ sort: undefined })).rows.sort()).toEqual(
+      [...foldersByName, ...rootDocuments].sort()
+    );
+    expect((await query({ folder: undefined })).rows).toEqual([
+      'root-old',
+      'ab/1',
+      'a/1',
+      'c/1',
+      'c/2',
+      'b/1',
+      'root-tie',
+      '日本/記事',
+      'a/deep/2',
+      'root-new',
+    ]);
+  });
+
+  const FEW = ['a', 'b', 'c', 'd'];
+  const OVER_26 = Array.from(
+    { length: 30 },
+    (_, i) => `f${String(i).padStart(2, '0')}`
+  );
+
+  it.each([
+    ['first', 'after', FEW, ['c'], 2, MemoryLevel],
+    ['last', 'before', FEW, ['c'], 2, MemoryLevel],
+    ['first', 'after', OVER_26, ['f02', 'f15', 'f27'], 10, EncodedKeyLevel],
+    ['last', 'before', OVER_26, ['f02', 'f15', 'f27'], 10, EncodedKeyLevel],
+  ] as const)(
+    'keeps undated folders in place after one is saved while paging with %s, %s',
+    async (direction, cursorArg, folders, saved, size, Level) => {
+      const docs = Object.fromEntries([
+        ...folders.map((folder) => [`${folder}/1`, doc()]),
+        ['root-doc', doc(year(2000))],
+      ]);
+      for (const folder of saved) {
+        const { database, bridge, query } = await setup(
+          docs,
+          testSchema,
+          Level
+        );
+        const all = (await query({ [direction]: -1 })).rows;
+        const page = await query({ [direction]: size });
+
+        bridge.seed(at(`${folder}/1`), doc(undefined, 'changed'));
+        await database.indexContentByPaths([at(`${folder}/1`)]);
+
+        expect((await query({ [direction]: -1 })).rows).toEqual(all);
+        expect(
+          (
+            await query({
+              [direction]: -1,
+              [cursorArg]: page.pageInfo.endCursor,
+            })
+          ).rows
+        ).toEqual(all.slice(size));
+      }
+    }
+  );
+
+  it.each([
+    ['first', 'after', 2, 'one', ['two']],
+    ['last', 'before', 1, 'two', ['one', 'deep']],
+  ] as const)(
+    'skips no tied row on a store that encodes keys, paging with %s',
+    async (direction, cursorArg, size, deleted, rest) => {
+      const { database, query } = await setup(
+        {
+          one: doc(year(2000), 'é'),
+          two: doc(year(2000), 'z'),
+          'deep/1': doc(),
+        },
+        testSchema,
+        EncodedKeyLevel
+      );
+      const page = await query({ sort: 'whenTitle', [direction]: size });
+      expect(page.rows.at(-1)).toBe(deleted);
+
+      await database.delete(at(deleted));
+
+      const next = await query({
+        sort: 'whenTitle',
+        [direction]: 50,
+        [cursorArg]: page.pageInfo.endCursor,
+      });
+      expect(next.rows).toEqual(rest);
+    }
+  );
+
+  it('keeps a text date in place when a first subfolder appears, on a store that encodes keys', async () => {
+    const { database, bridge, query } = await setup(
+      { text: doc('à venir'), dated: doc(year(2000)) },
+      testSchema,
+      EncodedKeyLevel
+    );
+    const page = await query({ first: 1 });
+    expect(page.rows).toEqual(['text']);
+
+    bridge.seed(at('deep/1'), doc(year(2020)));
+    await database.indexContentByPaths([at('deep/1')]);
+
+    expect((await query({ after: page.pageInfo.endCursor })).rows).toEqual([
+      'dated',
+      'deep',
+    ]);
+    expect((await query()).rows).toEqual(['text', 'dated', 'deep']);
+    expect((await query({ last: 50 })).rows).toEqual(['deep', 'dated', 'text']);
+  });
+
+  it.each([
+    ['first', 'after', 'last', 'before'],
+    ['last', 'before', 'first', 'after'],
+  ] as const)(
+    'stops at an undated folder when paging with %s and turning back',
+    async (direction, cursorArg, back, backArg) => {
+      const { query } = await setup({
+        'a/1': doc(),
+        'b/1': doc(),
+        'c/1': doc(),
+        'root-doc': doc(year(2000)),
+      });
+      const all = (await query({ [direction]: -1 })).rows;
+      const middle = all.indexOf('b');
+      const { pageInfo } = await query({ [direction]: middle + 1 });
+
+      expect(
+        (await query({ [back]: 50, [backArg]: pageInfo.endCursor })).rows
+      ).toEqual(all.slice(0, middle).reverse());
+      expect(
+        (await query({ [direction]: 50, [backArg]: pageInfo.endCursor })).rows
+      ).toEqual(all.slice(0, middle));
+    }
+  );
+
+  it.each([
+    ['first', 'after', 'when', MemoryLevel],
+    ['last', 'before', 'when', MemoryLevel],
+    ['first', 'after', 'when', EncodedKeyLevel],
+    ['last', 'before', 'when', EncodedKeyLevel],
+    ['first', 'after', 'whenTitle', MemoryLevel],
+    ['last', 'before', 'whenTitle', MemoryLevel],
+  ] as const)(
+    'lists a folder once when its newest document is renamed or joined by one of the same date, with %s, %s, %s, %o',
+    async (direction, cursorArg, sort, Level) => {
+      const { database, bridge, query } = await setup(
+        {
+          'a/m': doc(year(2020)),
+          'b/deep/m': doc(year(2020)),
+          'b-c/m': doc(year(2020)),
+          'c/m': doc(year(2020)),
+        },
+        testSchema,
+        Level
+      );
+      const all = (await query({ sort, [direction]: -1 })).rows;
+      const page = await query({ sort, [direction]: 2 });
+      const rest = async () =>
+        (
+          await query({
+            sort,
+            [direction]: 50,
+            [cursorArg]: page.pageInfo.endCursor,
+          })
+        ).rows;
+
+      for (const folder of ['a', 'b/deep', 'b-c', 'c']) {
+        for (const name of ['z', '0']) {
+          bridge.seed(at(`${folder}/${name}`), doc(year(2020)));
+          await database.indexContentByPaths([at(`${folder}/${name}`)]);
+          expect(await rest()).toEqual(all.slice(2));
+        }
+        await database.delete(at(`${folder}/m`));
+        await database.delete(at(`${folder}/z`));
+        expect(await rest()).toEqual(all.slice(2));
+      }
+      expect((await query({ sort, [direction]: -1 })).rows).toEqual(all);
+    }
+  );
+
+  it.each([
+    ['first', 'after'],
+    ['last', 'before'],
+  ] as const)(
+    'lists the folder ending a page once when a second field changes, with %s',
+    async (direction, cursorArg) => {
+      for (const title of ['A', 'Z']) {
+        const { database, bridge, query } = await setup({
+          'a/m': doc(year(2020), 'M'),
+          'b/m': doc(year(2020), 'M'),
+          'c/m': doc(year(2020), 'M'),
+        });
+        const sort = 'whenTitle';
+        const { rows, pageInfo } = await query({ sort, [direction]: 2 });
+        expect(rows.at(-1)).toBe('b');
+
+        bridge.seed(at('b/m'), doc(year(2020), title));
+        await database.indexContentByPaths([at('b/m')]);
+
+        expect(
+          (
+            await query({
+              sort,
+              [direction]: 50,
+              [cursorArg]: pageInfo.endCursor,
+            })
+          ).rows
+        ).toEqual([direction === 'first' ? 'c' : 'a']);
+      }
+    }
+  );
+
+  it('stops where a deleted undated folder was, after a full reindex', async () => {
+    const { database, query } = await setup({
+      'a/1': doc(),
+      'b/1': doc(),
+      'c/1': doc(),
+      'd/1': doc(),
+      'dated/1': doc(year(2000)),
+    });
+    const { pageInfo } = await query({ first: 2 });
+
+    await database.delete(at('b/1'));
+    await database.indexContent(await buildSchema({ schema: testSchema }));
+
+    const cursor = pageInfo.endCursor;
+    const rows = async (options: Partial<QueryOptions>) =>
+      (await query(options)).rows;
+    expect(await rows({ first: 50, before: cursor })).toEqual(['a']);
+    expect(await rows({ last: 50, before: cursor })).toEqual(['a']);
+    expect(await rows({ first: 50, after: cursor })).toEqual([
+      'c',
+      'd',
+      'dated',
+    ]);
+    expect(await rows({ last: 50, after: cursor })).toEqual([
+      'dated',
+      'd',
+      'c',
+    ]);
+  });
+
+  it('lists a document once when a save moves its date during the read', async () => {
+    const names = Array.from(
+      { length: 1030 },
+      (_, i) => `p${String(i).padStart(4, '0')}`
+    );
+    const { database, level, query } = await setup({
+      'deep/1': doc(year(2005)),
+      ...Object.fromEntries(
+        names.map((name, i) => [
+          name,
+          doc(new Date(Date.UTC(2006, 0, 1 + i)).toISOString()),
+        ])
+      ),
+    });
+    let saved = false;
+    const saveAfterFirstRead = (method: 'keys' | 'iterator') => {
+      const prototype = prototypeWith(level, method);
+      const open = prototype[method];
+      return vi.spyOn(prototype, method).mockImplementation(function (
+        this: MemoryLevel,
+        ...args: unknown[]
+      ) {
+        const iterator = open.apply(this, args);
+        const ownIndex = this.prefixKey('', 'utf8').includes('post_~');
+        for (const read of ['next', 'all']) {
+          const original = iterator[read].bind(iterator);
+          iterator[read] = async (...readArgs: unknown[]) => {
+            const result = await original(...readArgs);
+            const text = JSON.stringify(result) ?? '';
+            if (!saved && ownIndex && text.includes('/p0990.json')) {
+              saved = true;
+              await database.put(
+                at('p0990'),
+                { title: 'T', when: year(2040) },
+                'post'
+              );
+            }
+            return result;
+          };
+        }
+        return iterator;
+      });
+    };
+    const spies = [saveAfterFirstRead('keys'), saveAfterFirstRead('iterator')];
+
+    const { rows } = await query({ last: 50 });
+    for (const spy of spies) {
+      spy.mockRestore();
+    }
+
+    expect(saved).toBe(true);
+    expect(new Set(rows).size).toBe(50);
+    expect((await query({ last: 1 })).rows).toEqual(['p0990']);
+  }, 60_000);
+});
