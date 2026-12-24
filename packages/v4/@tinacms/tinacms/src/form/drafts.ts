@@ -299,9 +299,11 @@ export const moveDraftsToBranch = (
 };
 
 /**
- * Moves every stored copy of a form, live and waiting, to a new form id. The
- * copies of `to` stay; a moved live copy waits behind a live copy already there.
- * A failed write puts the keys of `to` back and leaves `from` as it was.
+ * Moves every stored copy of a form, live and waiting, to a new form id.
+ * The copies of `to` stay.
+ * A moved live copy waits behind a live copy of `to`.
+ * A failed write puts the keys of `to` back.
+ * A failed write leaves `from` as it was.
  */
 export const moveDrafts = (
   from: FormId,
