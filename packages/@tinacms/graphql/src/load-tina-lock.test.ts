@@ -505,6 +505,7 @@ it.each([
     [{ choices: ['draft', null] }, /choices.*not to be null/],
     [{ choices: ['draft', ''] }, /Required select: choices/],
     [{ states: null }, /Required select: states/],
+    [{ states: [] }, /Required select: states/],
   ] as const) {
     expect((await save(params)).errors?.[0].message).toMatch(reason);
     expect(readFile()).toBe(original);
@@ -522,6 +523,9 @@ it.each([
   expect(result.errors).toBeUndefined();
   expect(result.data?.saved).toMatchObject(lists);
   expect(JSON.parse(readFile()).states).toEqual(lists.states);
+  const cleared = await save({ choices: [] });
+  expect(cleared.errors).toBeUndefined();
+  expect(JSON.parse(readFile()).choices).toEqual([]);
 });
 
 it('preserves nullable string lists and matches later entries after reindexing', async () => {

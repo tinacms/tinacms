@@ -1807,7 +1807,7 @@ export class Resolver {
             accum[field.name] = existingData[field.name];
           continue;
         }
-        if (value == null) {
+        if (value == null || (Array.isArray(value) && value.length === 0)) {
           if (field.required) throw new Error(`Required select: ${field.name}`);
           continue;
         }
