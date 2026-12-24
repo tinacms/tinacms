@@ -525,7 +525,9 @@ export class TinaMediaStore implements MediaStore {
     }
   }
 
-  private async persist_cloud(media: MediaUploadOptions[]): Promise<Media[]> {
+  private async persist_cloud(uploads: MediaUploadOptions[]): Promise<Media[]> {
+    // The caller keeps its array and may change it while we wait.
+    const media = uploads.map(({ directory, file }) => ({ directory, file }));
     if (media.length === 0) {
       return [];
     }
