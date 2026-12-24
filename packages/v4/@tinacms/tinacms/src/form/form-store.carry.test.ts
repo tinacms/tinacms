@@ -439,4 +439,25 @@ describe('forms a save to a new branch takes along', () => {
     expect(store.getState().forms[fresh]).toMatchObject({ isNew: true });
     expect(store.getState().moved[fresh]).toBe(true);
   });
+
+  it('takes the waiting copies of an untouched form, and leaves its live draft', () => {
+    const waiting = {
+      values: { title: 'Earlier' },
+      baseline: { title: 'Other' },
+    };
+    const theirs = {
+      values: { title: 'Theirs' },
+      baseline: { title: 'Other' },
+    };
+    store.getState().setBranch('main');
+    writeWaitingDrafts(postB, [waiting], undefined, 'main');
+    store.getState().registerForm(postB, { [title]: 'Other' });
+    writeDraft(postB, theirs, undefined, 'main');
+    store.getState().setBranch(NEW, [], [postB]);
+
+    expect(store.getState().waiting[postB]).toMatchObject([waiting]);
+    expect(readWaitingDrafts(postB, undefined, NEW)).toMatchObject([waiting]);
+    expect(readWaitingDrafts(postB, undefined, 'main')).toEqual([]);
+    expect(readDraft(postB, undefined, 'main')).toMatchObject(theirs);
+  });
 });
