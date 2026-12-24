@@ -2074,6 +2074,75 @@ it('reads stored Slate JSON list items alongside empty entries', async () => {
   expect(result.data?.post).toEqual(data);
 });
 
+it('round-trips preserved Markdown source in a v4 rich-text list', async () => {
+  const source = '<Greeting message={isOpen ? "Open" : "Closed"} />';
+  const templates = [
+    {
+      name: 'Greeting',
+      inline: true,
+      fields: [{ type: 'string', name: 'message' }],
+    },
+  ];
+  const fields = [post.fields[0], { ...notes, of: { ...notes.of, templates } }];
+  const { database, readFile } = await indexDocument(
+    {
+      ...richLock,
+      primitives: { array: 1, 'rich-text': 1, string: 1 },
+      schema: { collections: [{ ...post, format: 'md', fields }] },
+    },
+    'posts/post.md',
+    "---\ntitle: Old\nnotes:\n  - '" + source + "'\n---\n"
+  );
+  const raw = {
+    type: 'root',
+    children: [
+      {
+        type: 'invalid_markdown',
+        value: source,
+        children: [{ type: 'text', text: '' }],
+      },
+    ],
+  };
+  const saved = await resolve({
+    database,
+    variables: { params: { notes: [raw], title: 'Edited' } },
+    query:
+      'mutation($params:PostMutation!){updatePost(relativePath:"post.md",params:$params){title}}',
+  });
+  expect(saved.errors).toBeUndefined();
+  expect(yaml.safeLoad(readFile().split('---')[1])).toEqual({
+    title: 'Edited',
+    notes: [source],
+  });
+});
+
+it.each(['md', 'mdx'])(
+  'clears a v4 rich-text summary in %s front matter',
+  async (format) => {
+    const fields = [post.fields[0], { name: 'summary', type: 'rich-text' }];
+    const { database, readFile } = await indexDocument(
+      {
+        ...richLock,
+        primitives: { 'rich-text': 1, string: 1 },
+        schema: { collections: [{ ...post, format, fields }] },
+      },
+      'posts/post.' + format,
+      '---\ntitle: Old\nsummary: Hello\n---\n\nBody\n'
+    );
+    const saved = await resolve({
+      database,
+      variables: { path: 'post.' + format },
+      query:
+        'mutation($path:String!){updatePost(relativePath:$path,params:{summary:null}){title}}',
+    });
+    expect(saved.errors).toBeUndefined();
+    expect(yaml.safeLoad(readFile().split('---')[1])).toEqual({
+      title: 'Old',
+      summary: null,
+    });
+  }
+);
+
 it('queries and updates rich-text array items independently', async () => {
   const { database, readFile } = await indexDocument(
     {

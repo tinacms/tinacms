@@ -1982,7 +1982,7 @@ export class Resolver {
       if (
         fieldValue === null &&
         ((field.type === 'object' && field.partialUpdates) ||
-          (field.list && field.type === 'rich-text'))
+          ((field.list || field.partialUpdates) && field.type === 'rich-text'))
       ) {
         accum[fieldName] = null;
         continue;
@@ -2075,9 +2075,18 @@ export class Resolver {
           }
           break;
         case 'rich-text': {
-          const serialize = (item: unknown) =>
-            serializeMDX(
-              item as Parameters<typeof serializeMDX>[0],
+          const serialize = (item: unknown) => {
+            const tree = item as Parameters<typeof serializeMDX>[0];
+            const first = tree?.children?.[0];
+            if (
+              field.partialUpdates &&
+              field.parser?.type === 'markdown' &&
+              first?.type === 'invalid_markdown' &&
+              typeof first.value === 'string'
+            )
+              return first.value;
+            return serializeMDX(
+              tree,
               field,
               (url) =>
                 resolveMediaCloudToRelative(
@@ -2086,6 +2095,7 @@ export class Resolver {
                   this.tinaSchema.schema
                 ) as string
             );
+          };
           accum[fieldName] =
             field.list && Array.isArray(fieldValue)
               ? fieldValue.map((item) =>

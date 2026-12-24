@@ -649,19 +649,6 @@ export class Builder {
     });
   }
 
-  /**
-   * ```graphql
-   * # ex.
-   * mutation {
-   *   updatePostDocument(relativePath: $relativePath, params: $params) {
-   *     id
-   *     data {...}
-   *   }
-   * }
-   * ```
-   *
-   * @param collection
-   */
   public updateCollectionDocumentMutation = async (
     collection: Collection<true>
   ) => {
@@ -684,19 +671,6 @@ export class Builder {
     });
   };
 
-  /**
-   * ```graphql
-   * # ex.
-   * mutation {
-   *   createPostDocument(relativePath: $relativePath, params: $params) {
-   *     id
-   *     data {...}
-   *   }
-   * }
-   * ```
-   *
-   * @param collection
-   */
   public createCollectionDocumentMutation = async (
     collection: Collection<true>
   ) => {
@@ -719,22 +693,6 @@ export class Builder {
     });
   };
 
-  /**
-   * ```graphql
-   * # ex.
-   * {
-   *   getPostList(first: 10) {
-   *     edges {
-   *       node {
-   *         id
-   *       }
-   *     }
-   *   }
-   * }
-   * ```
-   *
-   * @param collection
-   */
   public collectionDocumentList = async (collection: Collection<true>) => {
     const connectionName = NAMER.referenceConnectionType(collection.namespace);
 
