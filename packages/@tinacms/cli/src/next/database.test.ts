@@ -35,6 +35,13 @@ describe('createDBServer', () => {
     socket.destroy();
   });
 
+  it('listens on 127.0.0.1 even when localhost resolves to ::1 first', async () => {
+    const server = await createDBServer(0);
+    servers.push(server);
+
+    expect((server.address() as AddressInfo).address).toBe('127.0.0.1');
+  });
+
   it('rejects naming the port when it is already in use', async () => {
     const server = await createDBServer(0);
     servers.push(server);
