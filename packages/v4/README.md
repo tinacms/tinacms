@@ -40,7 +40,7 @@ the publish rule for a package when a pull request changes that package.
 
 | Package | Path | Role | Build | Releases to |
 |---|---|---|---|---|
-| `@tinacms/tinacms` | `packages/v4/@tinacms/tinacms` | The v4 runtime. It supplies the universal entry and the subpath entries (`/react`, `/client`, `/server`, `/next`, `/express`, `/astro`, `/hono`). It also contains the CLI. The `tinacms` bin supplies the `init` and `codegen` commands. It does not supply `dev` or `build`; refer to [The CLI stays out of the pipeline](#the-cli-stays-out-of-the-pipeline). | Not decided. The alpha scaffold uses `src/*` directly through `exports`. ADR-001 specifies that the production build compiles to `dist/`. | npm `@tinacms/tinacms` |
+| `@tinacms/tinacms` | `packages/v4/@tinacms/tinacms` | The v4 runtime. It supplies the universal entry and the subpath entries (`/react`, `/client`, `/server`, `/next`, `/express`, `/astro`, `/hono`). It also contains the CLI. The `tinacms` bin supplies the `init`, `codegen` and `codemod` commands. It does not supply `dev` or `build`; refer to [The CLI stays out of the pipeline](#the-cli-stays-out-of-the-pipeline). | Not decided. The alpha scaffold uses `src/*` directly through `exports`. ADR-001 specifies that the production build compiles to `dist/`. | npm `@tinacms/tinacms` |
 | `@tinacms/app` | `packages/@tinacms/app` | The admin app bundle. `@tinacms/tinacms` uses it at build time and at development time. | `tinacms-scripts build` | npm `@tinacms/app` |
 | `@tinacms/auth` | `packages/@tinacms/auth` | Shared auth primitives. The core packages and TinaCloud use them. | `tinacms-scripts build` | npm `@tinacms/auth` |
 | `@tinacms/graphql` | `packages/@tinacms/graphql` | The GraphQL runtime. TinaCloud also uses it. | `tinacms-scripts build` | npm `@tinacms/graphql` |
@@ -83,6 +83,8 @@ The rule gives the commands that the bin can supply:
 | `tinacms init` | `tina/config.ts`, the plugin registration, the admin route | Yes |
 | `tinacms codegen` | `tina/tina-lock.json` | Yes |
 | `tinacms codegen --check` | nothing; it exits 1 when the committed lock is stale | Yes |
+| `tinacms codemod` | the v3 config and collections of the project, as v4 (see `@tinacms/tinacms/_docs/codemod.md`) | Yes |
+| `tinacms codemod --dry-run` | nothing; it prints the diff | Yes |
 | `tinacms dev` | — | No. Run the dev server of the framework. The Vite plugin and the adapter do the rest. |
 | `tinacms build` | — | No. The lock is committed, so there is nothing to build. |
 

@@ -36,7 +36,7 @@ use it to verify runtime/editor changes in a browser.
 ## Hard rules
 
 - **The `tinacms` bin only writes files a person commits** (`init`,
-  `codegen`). It must never wrap a process, open a port, or produce a build
+  `codegen`, `codemod`). It must never wrap a process, open a port, or produce a build
   artifact. No `dev` or `build` commands. (See "The CLI stays out of the
   pipeline" in `README.md`.)
 - **`tina-lock.json` is committed, not built.** CI never runs the bin;
