@@ -114,7 +114,7 @@ export interface UnstoredDocument {
 
 /**
  * The browser cannot store unsaved edits, so the rename does not run. A folder
- * rename lists those documents in `documents`. A document rename lists none,
+ * rename lists the documents with those edits in `documents`. A document rename lists none,
  * because its dialog names the document.
  */
 export class UnstoredEditsError extends Error {

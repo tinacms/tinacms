@@ -262,7 +262,8 @@ const restoreQuietly = (key: string, raw: string | null | undefined) => {
 
 /**
  * Writes over the live copy after the waiting list holds it, so the live slot is
- * never empty. A refused write leaves both keys as they were.
+ * never empty. A waiting copy identical to the new live text leaves the list. A
+ * refused write leaves both keys as they were.
  */
 export const replaceLiveDraft = (
   formId: FormId,
@@ -275,7 +276,12 @@ export const replaceLiveDraft = (
   const before = storage()?.getItem(waitingAt);
   const kept = writeWaitingDrafts(
     formId,
-    [...readWaitingDrafts(formId, userId, branch), live],
+    [
+      ...readWaitingDrafts(formId, userId, branch).filter(
+        (copy) => JSON.stringify(copy) !== JSON.stringify(draft)
+      ),
+      live,
+    ],
     userId,
     branch
   );

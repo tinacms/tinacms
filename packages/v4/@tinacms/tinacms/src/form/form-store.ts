@@ -477,44 +477,35 @@ const waitingOf = (
 
 let moveFailureClock = 0;
 
-// Moves a renamed form's stored copies. With nothing to move, a form in memory
-// still sets aside the copy at the new path, which its next write would overwrite.
-const moveRenamedDrafts = (
-  from: FormId,
-  to: FormId,
+// After a rename, the live copy at a form's path can be another tab's, another
+// document's or older text of this form. It waits before the form writes there.
+const settleLiveCopy = (
+  formId: FormId,
+  scope: OpenForm,
   userId: DraftUserScope,
-  branch: string | undefined,
-  inMemory: boolean
+  branch: string | undefined
 ): StoreResult => {
-  if (userId === null) return 'off';
-  if (
-    readDraft(from, userId, branch) ||
-    readWaitingDrafts(from, userId, branch).length > 0
-  ) {
-    return moveStoredDrafts(
-      userId,
-      { formId: from, branch },
-      { formId: to, branch }
-    );
+  const live = readDraft(formId, userId, branch);
+  if (!live) return 'ok';
+  if (isEdited(scope) && (scope.isNew || formStatus(scope) === 'dirty')) {
+    const draft = draftOfScope(scope);
+    return sameDraft(live, draft)
+      ? 'ok'
+      : replaceLiveDraft(formId, draft, live, userId, branch);
   }
-  const target = inMemory ? readDraft(to, userId, branch) : undefined;
-  return target && setDraftAside(to, target, userId, branch) === 'failed'
-    ? 'failed'
-    : 'ok';
+  // A document with no file opens only from its live copy.
+  return live.new ? 'ok' : setDraftAside(formId, live, userId, branch);
 };
 
-// A good move shows storage takes writes again, so a held copy can wait now and
-// the form owns the live slot. Returns true while the copy still cannot move.
-const stillHeld = (
+// True when the live copy at the path is the form's own text, or none is there.
+const ownsLiveCopy = (
   formId: FormId,
+  scope: OpenForm,
   userId: DraftUserScope,
   branch: string | undefined
 ): boolean => {
   const live = readDraft(formId, userId, branch);
-  return (
-    live !== undefined &&
-    setDraftAside(formId, live, userId, branch) === 'failed'
-  );
+  return !live || (isEdited(scope) && sameDraft(live, draftOfScope(scope)));
 };
 
 // A form with no file under it opens on its own values over a file that arrives
@@ -1212,6 +1203,9 @@ export const useFormStore = create<FormStore>()(
 
         moveForm: (from, to) => {
           if (from === to) return;
+          // The form that comes along replaces one left at the new path.
+          const { forms } = readFormStore();
+          if (forms[from] && forms[to]) releaseForm(to);
           const before = readFormStore();
           const { userId, branch } = before;
           const inMemory = before.forms[from] !== undefined;
@@ -1224,24 +1218,28 @@ export const useFormStore = create<FormStore>()(
             branch,
             before.held[from] === true
           );
-          const result = moveRenamedDrafts(from, to, userId, branch, inMemory);
-          const failed = result === 'failed';
-          // A dirty form already at the new path must not overwrite a moved copy.
-          const overTarget =
-            !inMemory &&
-            !failed &&
-            movesLive &&
-            formStatus(before.forms[to]) === 'dirty';
+          const moves = movesLive || offeredAtSource.length > 0;
+          let result: StoreResult = userId === null ? 'off' : 'ok';
+          if (moves) {
+            result = moveStoredDrafts(
+              userId,
+              { formId: from, branch },
+              { formId: to, branch }
+            );
+          }
+          // A form left at the new path takes over copies that move onto it.
+          const scope =
+            before.forms[from] ?? (moves ? before.forms[to] : undefined);
+          const failed =
+            result === 'failed' ||
+            (result === 'ok' &&
+              scope !== undefined &&
+              settleLiveCopy(to, scope, userId, branch) === 'failed');
+          const overTarget = !inMemory && !failed && scope !== undefined;
           // Set when storage now decides what the form at the new path holds and offers.
           const settled =
-            result !== 'off' && (inMemory || overTarget)
-              ? {
-                  held: failed
-                    ? readDraft(to, userId, branch) !== undefined
-                    : overTarget ||
-                      (before.held[from] === true &&
-                        stillHeld(to, userId, branch)),
-                }
+            result !== 'off' && scope
+              ? { held: failed && !ownsLiveCopy(to, scope, userId, branch) }
               : undefined;
           const copies = settled
             ? waitingOf(to, userId, branch, settled.held)
@@ -1277,7 +1275,8 @@ export const useFormStore = create<FormStore>()(
                 : withoutKey(held, to);
             }
             // After a good move an old failure says nothing about the new path.
-            const marks = result === 'ok' && !held[to] ? dropBoth : rekey;
+            const settledMarks = result === 'ok' && !held[to];
+            const marks = settledMarks ? dropBoth : rekey;
             return {
               forms: rekey(state.forms),
               saves: rekey(state.saves),
@@ -1295,7 +1294,7 @@ export const useFormStore = create<FormStore>()(
                     ...withoutKey(state.moveFailures, from),
                     [to]: ++moveFailureClock,
                   }
-                : result === 'ok'
+                : settledMarks
                   ? dropBoth(state.moveFailures)
                   : withoutKey(state.moveFailures, from),
               hidden:
@@ -1418,20 +1417,19 @@ export const syncDrafts = () =>
       const scope = next.forms[formId];
       const before = prev.forms[formId];
       if (scope === before) continue;
+      const dirty = isEdited(scope) && formStatus(scope) === 'dirty';
       // A held draft still owns the live slot: edits stay in memory until the
-      // editor resumes or discards it.
-      if (next.held[formId]) continue;
-      if (isEdited(scope) && formStatus(scope) === 'dirty') {
-        // A rename has just moved this form here, so the live copy at this path
-        // is not known to be its own.
-        if (
-          hasNoFileUnder(scope) &&
-          Object.values(prev.forms).includes(scope) &&
-          readDraft(formId, next.userId, next.branch)
-        ) {
-          markStorage(formId, !keepFormText(formId));
+      // editor resumes or discards it. One that a rename held tries again.
+      if (next.held[formId]) {
+        if (!dirty || next.moveFailures[formId] === undefined) continue;
+        const settled = settleLiveCopy(formId, scope, next.userId, next.branch);
+        if (settled !== 'ok') {
+          markStorage(formId, settled === 'failed');
           continue;
         }
+        releaseHeld(formId);
+      }
+      if (dirty) {
         const result = writeDraft(
           formId,
           draftOfScope(scope),
@@ -1445,6 +1443,20 @@ export const syncDrafts = () =>
       }
     }
   });
+
+const releaseHeld = (formId: FormId) =>
+  useFormStore.setState(
+    (state) => ({
+      held: withoutKey(state.held, formId),
+      waiting: {
+        ...state.waiting,
+        [formId]: readWaitingDrafts(formId, state.userId, state.branch),
+      },
+      draftsVersion: state.draftsVersion + 1,
+    }),
+    false,
+    DEVTOOLS_ACTION.storage
+  );
 
 // Records whether the newest edits of a form are confirmed stored. Only a change
 // updates the store, so the subscriber does not loop.

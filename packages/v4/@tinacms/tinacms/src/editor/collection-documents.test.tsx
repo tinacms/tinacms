@@ -39,6 +39,7 @@ import {
   useFormStore,
 } from '../form/form-store';
 import { connectionOf } from '../test/connection';
+import { simulateReload } from '../test/simulate-reload';
 import {
   UnsavedReferrersError,
   useCollectionActions,
@@ -1859,6 +1860,88 @@ describe('a form with no file under it, when a rename moves a file from its path
         expect(readFormStore().saves[toFormId(to)]).toBeUndefined();
         expect(readFormStore().saveAll.results[toFormId(to)]).toBeUndefined();
         expectOffered(title);
+      }
+    );
+
+    const OTHER = { values: { title: 'Other tab' }, baseline: {} };
+    const LEFT = { values: { title: 'Left' }, baseline: {} };
+    const offeredAt = (path: string) =>
+      readFormStore().waiting[toFormId(path)]?.map((copy) => copy.values.title);
+
+    it.each([
+      ['a leftover at the new name', ['Left', 'Other tab']],
+      ['nothing at the new name', ['Other tab']],
+    ])(
+      'keeps another tab’s edits to a saved document beside its own, with %s',
+      async (_n, waiting) => {
+        open(from);
+        type(from, 'Mine');
+        writeDraft(toFormId(from), OTHER);
+        if (waiting.includes('Left')) writeDraft(toFormId(to), LEFT);
+        const { result } = actionsOf();
+        await rename(result);
+        expect(draftOf(to)?.values.title).toBe('Mine');
+        expect(offeredAt(to)).toEqual(waiting);
+        simulateReload();
+        open(to);
+        expect(offeredAt(to)).toEqual([...waiting, 'Mine']);
+      }
+    );
+
+    const STARTS = {
+      'dirty, beside another tab’s copy': () => {
+        open(from);
+        type(from, 'Mine');
+        writeDraft(toFormId(from), OTHER);
+        return 'Other tab';
+      },
+      'clean, beside another tab’s copy': () => {
+        open(from);
+        writeDraft(toFormId(from), OTHER);
+        return 'Other tab';
+      },
+      'held on open': () => {
+        writeDraft(toFormId(from), OTHER);
+        const unblock = refuseWrites(() => true);
+        open(from);
+        unblock();
+        return 'Other tab';
+      },
+    };
+
+    it.each(
+      Object.entries(STARTS).flatMap(([name, start]) =>
+        [true, false].map((leftover) => [name, leftover, start] as const)
+      )
+    )(
+      'keeps every stored copy at every limit (%s, leftover: %s)',
+      async (_name, leftover, start) => {
+        for (let limit = 0; limit <= 700; limit += 7) {
+          useFormStore.setState(useFormStore.getInitialState(), true);
+          useFormStore.setState({ userId: undefined });
+          localStorage.clear();
+          const other = start();
+          if (leftover) writeDraft(toFormId(to), LEFT);
+          const texts = leftover ? [other, 'Left'] : [other];
+          const expectKept = () =>
+            expect({
+              limit,
+              titles: [...titlesOf(from), ...titlesOf(to)],
+            }).toEqual({ limit, titles: expect.arrayContaining(texts) });
+          const lift = limitStorage(limit);
+          const { result } = actionsOf();
+          await rename(result);
+          expectKept();
+          type(to, 'Typed');
+          expectKept();
+          lift();
+          type(to, 'After');
+          expectKept();
+          expect({ limit, live: draftOf(to)?.values.title }).toEqual({
+            limit,
+            live: 'After',
+          });
+        }
       }
     );
 

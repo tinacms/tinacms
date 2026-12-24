@@ -103,8 +103,8 @@ describe('moveForm with working storage', () => {
     writeDraft(a, copy('moved'));
     move(a, b);
     type(b, 'more');
-    expect(stored(b)).toEqual({ live: 'moved', waiting: ['memory'] });
-    expect(offered(b)).toEqual(['memory', 'moved']);
+    expect(stored(b)).toEqual({ live: 'more', waiting: ['moved'] });
+    expect(offered(b)).toEqual(['moved']);
   });
 });
 
@@ -152,10 +152,15 @@ describe('moveForm when storage refuses the new path', () => {
     open(a);
     type(a, 'typed');
     const restore = fail('setItem', under(b));
+    const before = raw(b);
     move(a, b);
+    expect(raw(b)).toEqual(before);
     restore();
     type(b, 'again');
-    expect(stored(b)).toEqual({ live: 'target', waiting: ['target-older'] });
+    expect(stored(b)).toEqual({
+      live: 'again',
+      waiting: ['target-older', 'target'],
+    });
     expect(offered(b)).toEqual(['target-older', 'target']);
   });
 
@@ -469,4 +474,106 @@ describe('moving a new document onto a copy it cannot keep beside its own', () =
     expect(readDraft(b)?.values.title).toBe('Theirs');
     expect(store.getState().unstored[b]).toBe(true);
   });
+});
+
+describe('the live copy a renamed form may write over', () => {
+  const waitingWrites = (key: string) => key.endsWith('#waiting');
+  // Another tab typed last at the old path, and both texts do not fit at the new.
+  const heldByRename = () => {
+    open(a);
+    type(a, 'mine');
+    writeDraft(a, copy('theirs'));
+    const restore = fail('setItem', waitingWrites);
+    move(a, b);
+    return restore;
+  };
+
+  it('keeps another tab’s copy waiting under a clean form', () => {
+    open(a);
+    writeDraft(a, copy('theirs'));
+    move(a, b);
+    expect(stored(b)).toEqual({ live: undefined, waiting: ['theirs'] });
+    type(b, 'typed');
+    expect(stored(b)).toEqual({ live: 'typed', waiting: ['theirs'] });
+  });
+
+  it('holds the form until both texts fit', () => {
+    const restore = heldByRename();
+    const { held, unstored, moveFailures } = store.getState();
+    expect([held[b], unstored[b]]).toEqual([true, true]);
+    expect(moveFailures[b]).toBeDefined();
+    type(b, 'more');
+    expect(stored(b)).toEqual({ live: 'theirs', waiting: [] });
+    restore();
+    type(b, 'room');
+    expect(stored(b)).toEqual({ live: 'room', waiting: ['theirs'] });
+    expect(offered(b)).toEqual(['theirs']);
+    expect(store.getState().held[b]).toBeUndefined();
+    expect(store.getState().unstored[b]).toBeUndefined();
+  });
+
+  it('keeps the moved copy under a clean form that replaces a dirty one', () => {
+    open(b);
+    type(b, 'memory');
+    localStorage.removeItem(draftKey(b));
+    open(a);
+    writeDraft(a, copy('moved'));
+    move(a, b);
+    type(b, 'typed');
+    expect(stored(b)).toEqual({ live: 'typed', waiting: ['moved'] });
+  });
+
+  it('does not try again for a form held on open', () => {
+    writeDraft(a, copy('held'));
+    const restore = fail('setItem', under(a));
+    open(a);
+    restore();
+    type(a, 'typed');
+    expect(stored(a)).toEqual({ live: 'held', waiting: [] });
+    expect(store.getState().held[a]).toBe(true);
+  });
+
+  it('keeps a moved copy under the clean form of a removed document', () => {
+    writeDraft(a, copy('moved'));
+    open(b);
+    const restore = fail('setItem', waitingWrites);
+    move(a, b);
+    expect(store.getState().held[b]).toBe(true);
+    restore();
+    type(b, 'room');
+    expect(stored(b)).toEqual({ live: 'room', waiting: ['moved'] });
+    expect(offered(b)).toEqual(['moved']);
+  });
+
+  it('frees a form held at the new path when only waiting copies move', () => {
+    writeDraft(b, copy('held'));
+    const restore = fail('setItem', under(b));
+    open(b);
+    restore();
+    writeWaitingDrafts(a, [copy('older')]);
+    move(a, b);
+    expect(store.getState().held[b]).toBeUndefined();
+    type(b, 'typed');
+    expect(stored(b)).toEqual({ live: 'typed', waiting: ['held', 'older'] });
+  });
+
+  it('leaves a held form alone when nothing moves onto its path', () => {
+    const restore = heldByRename();
+    move(toFormId('posts/c.mdx'), b);
+    expect(store.getState().held[b]).toBe(true);
+    expect(store.getState().moveFailures[b]).toBeDefined();
+    restore();
+    type(b, 'room');
+    expect(stored(b)).toEqual({ live: 'room', waiting: ['theirs'] });
+  });
+
+  it.each(['clean', 'dirty'])(
+    'offers nothing new after a rename of a %s form in one tab',
+    (state) => {
+      open(a);
+      if (state === 'dirty') type(a, 'typed');
+      move(a, b);
+      expect(offered(b)).toEqual([]);
+    }
+  );
 });
