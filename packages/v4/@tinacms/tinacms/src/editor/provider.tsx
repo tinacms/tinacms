@@ -823,10 +823,29 @@ function BranchForm({
       ),
     [uploads, uploadForm, methods]
   );
-  const [fieldReseeds, setFieldReseeds] = useState(0);
+  const [{ fieldReseeds, levelReseeds }, setReseeds] = useState({
+    fieldReseeds: 0,
+    levelReseeds: 0,
+  });
   const reseedFields = useCallback(
-    () => setFieldReseeds((count) => count + 1),
-    []
+    (rewritten: readonly FieldAddress[]) => {
+      // Over newer edits, an open level whose values the save left alone is
+      // not rebuilt if no active field would take the caret back.
+      const { forms, active } = readFormStore();
+      const open = forms[formId];
+      const level = view.getState().openLevels.at(-1)?.address;
+      const keepsLevel =
+        level !== undefined &&
+        open !== undefined &&
+        formStatus(open) === 'dirty' &&
+        active?.formId !== formId &&
+        !rewritten.includes(toFieldAddress(level.split('.')[0]));
+      setReseeds((count) => ({
+        fieldReseeds: count.fieldReseeds + 1,
+        levelReseeds: count.levelReseeds + (keepsLevel ? 0 : 1),
+      }));
+    },
+    [formId, view]
   );
   const fieldSeedKey = `${seedKey}~${fieldReseeds}`;
   useEffect(
@@ -937,7 +956,7 @@ function BranchForm({
       onSave: onSave ?? null,
       seedKey,
       fieldSeedKey,
-      fieldReseeds,
+      levelReseeds,
       reseedFields,
       saveFailure,
       setSaveFailure,
@@ -953,7 +972,7 @@ function BranchForm({
       onSave,
       seedKey,
       fieldSeedKey,
-      fieldReseeds,
+      levelReseeds,
       reseedFields,
       saveFailure,
       setSaveFailure,

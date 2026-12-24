@@ -8248,6 +8248,51 @@ describe('edits typed while the branch changes', () => {
       expect(headline()).toHaveValue('deep typed');
       expect(headline()).not.toHaveFocus();
     });
+
+    it.each([
+      ['moved', 'the server'],
+      ['moved', 'a beforeSave hook'],
+      ['saved', 'the server'],
+    ] as const)(
+      'keeps the keys typed in a %s document when %s changes a value and newer edits wait',
+      async (which, by) => {
+        const user = await landWithLevel(which);
+        if (by === 'the server') {
+          serverBody = (value) => ({ ...value, title: 'Stamped' });
+        } else {
+          hookTitle = 'Stamped';
+        }
+        holdUpdates = true;
+        await user.keyboard('{Meta>}s{/Meta}');
+        await waitFor(() => expect(releaseUpdate).toBeDefined());
+        const input = headline();
+        const typed = which === 'moved' ? 'deep' : 'deep typed';
+        await user.keyboard('4');
+        await act(async () => releaseUpdate?.());
+        await waitFor(() => expect(updates).toHaveLength(1));
+        await user.keyboard('5');
+        expect(headline()).toBe(input);
+        expect(input).toHaveValue(`${typed}45`);
+        expect(input).toHaveFocus();
+        expect(within(statusBar()).getByText('Unsaved')).toBeVisible();
+      }
+    );
+
+    it('gives no focus back to a level left while the save runs', async () => {
+      const user = await landWithLevel('moved');
+      serverBody = (value) => ({ ...value, title: 'Stamped' });
+      holdUpdates = true;
+      await user.keyboard('{Meta>}s{/Meta}');
+      await waitFor(() => expect(releaseUpdate).toBeDefined());
+      await user.keyboard('4');
+      const branch = screen.getByRole('button', { name: /^Branch: docs\// });
+      act(() => branch.focus());
+      await act(async () => releaseUpdate?.());
+      await waitFor(() => expect(updates).toHaveLength(1));
+      await user.keyboard('5');
+      expect(branch).toHaveFocus();
+      expect(headline()).toHaveValue('deep4');
+    });
   });
 
   describe('a new document', () => {
