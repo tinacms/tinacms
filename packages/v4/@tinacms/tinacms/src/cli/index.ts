@@ -145,6 +145,7 @@ const codemodCommand = async (
     configPath: values.config
       ? resolveFrom(context.cwd, values.config)
       : undefined,
+    cwd: context.cwd,
     dryRun: values['dry-run'] ?? false,
     log: context.log,
   });

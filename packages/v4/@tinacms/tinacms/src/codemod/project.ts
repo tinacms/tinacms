@@ -9,16 +9,19 @@ const run = promisify(execFile);
 export const git = async (cwd: string, ...args: string[]): Promise<string> => {
   const { stdout } = await run('git', ['--literal-pathspecs', ...args], {
     cwd,
+    // English messages, so that the caller can tell one failure from another.
+    env: { ...process.env, LC_ALL: 'C' },
     maxBuffer: 1 << 28,
   });
   return stdout;
 };
 
-// `.mts`, `.cts` and `.cjs` files are read for uses of a const, never edited.
+// The codemod reads `.mts`, `.cts` and `.cjs` for uses of a const, and never
+// edits them.
 const SOURCE = /\.([cm]?[tj]s|[tj]sx)$/;
-const EDITABLE = /\.(ts|tsx|js|jsx|mjs)$/;
+export const EDITABLE = /\.(ts|tsx|js|jsx|mjs)$/;
 
-/** The source files in the root that git sees, links left out. */
+/** The source files that git sees in the root, without links and dependencies. */
 export const listProjectFiles = async (root: string): Promise<string[]> => {
   const listed = await git(
     root,
@@ -29,7 +32,11 @@ export const listProjectFiles = async (root: string): Promise<string[]> => {
     '--exclude-standard'
   );
   const candidates = [...new Set(listed.split('\0'))].filter(
-    (file) => SOURCE.test(file) && !file.split('/').includes('__generated__')
+    (file) =>
+      SOURCE.test(file) &&
+      !file
+        .split('/')
+        .some((part) => part === '__generated__' || part === 'node_modules')
   );
   const files = await Promise.all(
     candidates.map(async (file) => {

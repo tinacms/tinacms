@@ -1,17 +1,19 @@
 import ts from 'typescript';
 import { findDefineConfig, walkConfig } from './config';
+import { EDITABLE } from './project';
 import { applyEdits, type Edit } from './edits';
 import { migrateImports } from './imports';
 import { type Project, resolveModule } from './project';
 import { REASONS } from './report';
 import {
+  constValue,
   declarationOf,
   type Left,
   newPass,
   type Pass,
-  unwrap,
   symbolAt,
-} from './walk';
+  unwrap,
+} from './pass';
 
 const isReference = (id: ts.Identifier): boolean => {
   const { parent } = id;
@@ -30,7 +32,6 @@ const isReference = (id: ts.Identifier): boolean => {
   return !ts.isTypeQueryNode(node);
 };
 
-// The module named by `import('…')` or `require('…')`.
 const loadedModule = (node: ts.Node): string | undefined => {
   if (!ts.isCallExpression(node)) return undefined;
   const loads =
@@ -42,7 +43,7 @@ const loadedModule = (node: ts.Node): string | undefined => {
     : undefined;
 };
 
-// Every name a file can use for a reached const, however it was renamed.
+// Each name that a file can use for a reached const, after any rename.
 const usableNames = (pass: Pass, sources: readonly ts.SourceFile[]) => {
   const names = new Set<string>();
   for (const { declaration, refs } of pass.reached.values()) {
@@ -52,6 +53,8 @@ const usableNames = (pass: Pass, sources: readonly ts.SourceFile[]) => {
   }
   for (const source of sources) {
     for (const statement of source.statements) {
+      // `ns.default` reads it from a namespace.
+      if (ts.isExportAssignment(statement)) names.add('default');
       if (!ts.isExportDeclaration(statement)) continue;
       const clause = statement.exportClause;
       if (clause && ts.isNamedExports(clause)) {
@@ -64,7 +67,20 @@ const usableNames = (pass: Pass, sources: readonly ts.SourceFile[]) => {
   return names;
 };
 
-/** The first use of each reached const that the walk did not get to. */
+const importedNames = (source: ts.SourceFile): string[] =>
+  source.statements.flatMap((statement) => {
+    if (ts.isImportEqualsDeclaration(statement)) return [statement.name.text];
+    if (!ts.isImportDeclaration(statement)) return [];
+    const { name, namedBindings } = statement.importClause ?? {};
+    const bound = !namedBindings
+      ? []
+      : ts.isNamedImports(namedBindings)
+        ? namedBindings.elements.map((element) => element.name)
+        : [namedBindings.name];
+    return [...(name ? [name] : []), ...bound].map((id) => id.text);
+  });
+
+/** The first use of each reached const that the walk misses. */
 const unreachedUses = (pass: Pass): Map<ts.Declaration, ts.Node> => {
   const { checker, program, optionsFor } = pass.project;
   const sources = program
@@ -99,21 +115,7 @@ const unreachedUses = (pass: Pass): Map<ts.Declaration, ts.Node> => {
     }
   };
   for (const source of sources) {
-    const local = new Set(names);
-    for (const statement of source.statements) {
-      if (ts.isImportEqualsDeclaration(statement)) {
-        local.add(statement.name.text);
-      }
-      if (!ts.isImportDeclaration(statement)) continue;
-      const clause = statement.importClause;
-      if (clause?.name) local.add(clause.name.text);
-      const bindings = clause?.namedBindings;
-      if (bindings && ts.isNamedImports(bindings)) {
-        for (const element of bindings.elements) local.add(element.name.text);
-      } else if (bindings && ts.isNamespaceImport(bindings)) {
-        local.add(bindings.name.text);
-      }
-    }
+    const local = new Set([...names, ...importedNames(source)]);
     const visit = (node: ts.Node) => {
       const specifier = loadedModule(node);
       if (specifier) {
@@ -155,20 +157,43 @@ const changes = (pass: Pass, declaration: ts.Declaration): boolean => {
   );
 };
 
+// True when the rewrite changes the const, or a const that it holds. The other
+// use of a shared list reads those too.
+const changesThrough = (
+  pass: Pass,
+  declaration: ts.Declaration,
+  seen: Set<ts.Declaration> = new Set()
+): boolean => {
+  if (seen.has(declaration)) return false;
+  seen.add(declaration);
+  if (changes(pass, declaration)) return true;
+  const source = declaration.getSourceFile();
+  return [...pass.reached.values()].some(
+    (held) =>
+      [...held.refs].some(
+        (ref) =>
+          ref.getSourceFile() === source &&
+          ref.pos >= declaration.pos &&
+          ref.end <= declaration.end
+      ) && changesThrough(pass, held.declaration, seen)
+  );
+};
+
 const isV3Field = (declaration: ts.Declaration): boolean => {
-  const value = ts.isVariableDeclaration(declaration)
-    ? declaration.initializer
-    : ts.isExportAssignment(declaration)
-      ? declaration.expression
-      : undefined;
+  const value = constValue(declaration);
   return !!value && ts.isObjectLiteralExpression(unwrap(value));
 };
 
 /**
- * Walks the schema until the set of shared consts is stable. A const is
- * rewritten only when the walk reached every use of it in one role.
+ * Walks the schema until the set of shared consts is stable. The rewrite
+ * changes a const only when the walk reaches each use of it in one role.
  */
 export const walkProject = (project: Project, configPath: string): Pass => {
+  if (!EDITABLE.test(configPath)) {
+    throw new Error(
+      `tinacms codemod converts .ts, .tsx, .js, .jsx and .mjs files, so not ${configPath}. No file was written.`
+    );
+  }
   const source = project.program.getSourceFile(configPath)!;
   const found = findDefineConfig(project.checker, source);
   if (!found) {
@@ -187,7 +212,7 @@ export const walkProject = (project: Project, configPath: string): Pass => {
       const use = uses.get(declaration);
       if (!use && roles.size === 1) continue;
       const field = roles.has('field') && isV3Field(declaration);
-      if (!field && !changes(pass, declaration)) continue;
+      if (!field && !changesThrough(pass, declaration)) continue;
       left.set(
         declaration,
         use ? { action: REASONS.shared, use } : { action: REASONS.twoRoles }
@@ -219,7 +244,7 @@ const scriptErrors = (file: string, text: string): boolean =>
     },
   }).diagnostics?.length;
 
-/** Every file the pass changes, after both sides of each have parsed. */
+/** Each file that the pass changes. Both sides of each one must parse. */
 export const rewrites = (pass: Pass): Rewrite[] => {
   const { program, editable } = pass.project;
   for (const source of pass.files) {

@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { COLLECTION_FORMATS } from '../core/schema/types';
 import {
   commentsIn,
   eolOf,
@@ -7,8 +8,6 @@ import {
   keptComments,
   removeProperty,
 } from './edits';
-import { REASONS, type Item } from './report';
-import { V3_OPTIONS } from './v3-options';
 import {
   addEdits,
   findProperty,
@@ -22,10 +21,11 @@ import {
   stringOf,
   unwrap,
   valueOf,
-  walkList,
-} from './walk';
+} from './pass';
+import { REASONS, type Item } from './report';
+import { V3_OPTIONS } from './v3-options';
 
-const FORMATS = ['md', 'mdx', 'json', 'yaml'];
+const formats: readonly string[] = COLLECTION_FORMATS;
 
 const V4_ONLY = ['allowedActions', 'hooks', 'description', 'hidden', 'help'];
 
@@ -49,10 +49,43 @@ export const stripLiteral = (
   return raw[0] + stripSlashes(raw.slice(1, -1)) + raw.at(-1);
 };
 
+// Strips the slashes of a v3 `path`, and reports one that v4 cannot use.
+const convertPath = (
+  pass: Pass,
+  literal: ts.StringLiteralLike,
+  v4Node: boolean,
+  setting: (action: string) => void
+) => {
+  const stripped = stripSlashes(literal.text);
+  if (!stripped) {
+    setting(REASONS.emptyPath);
+    return;
+  }
+  const kept = v4Node ? literal.text : stripped;
+  if (kept !== stripSlashes(kept)) setting(REASONS.slash);
+  if (v4Node || stripped === literal.text) return;
+  const source = literal.getSourceFile();
+  addEdits(pass, source, {
+    start: literal.getStart(source),
+    end: literal.end,
+    text: stripLiteral(literal, source),
+  });
+};
+
+interface CollectionContext {
+  v4Node: boolean;
+  types: ts.TypeNode[];
+  walkList: (
+    pass: Pass,
+    list: ts.Expression,
+    role: 'fields' | 'templates'
+  ) => boolean;
+}
+
 export const convertCollection = (
   pass: Pass,
   object: ts.ObjectLiteralExpression,
-  { v4Node, types }: { v4Node: boolean; types: ts.TypeNode[] }
+  { v4Node, types, walkList }: CollectionContext
 ) => {
   const source = object.getSourceFile();
   const name = stringOf(object, 'name');
@@ -75,23 +108,16 @@ export const convertCollection = (
 
     if (key === 'name' || V4_ONLY.includes(key)) continue;
     if (key === 'label') {
-      const fine = pass.v4 ? !value || !isBooleanLiteral(value) : literal;
-      if (!fine) setting(REASONS.literal('a string'));
-    } else if (key === 'path') {
+      // v3 also takes a boolean here. v4 takes only a string.
       if (!literal) setting(REASONS.literal('a string'));
-      else if (!stripSlashes(literal.text)) setting(REASONS.emptyPath);
-      else if (!v4Node && stripLiteral(literal, source) !== literal.getText()) {
-        addEdits(pass, source, {
-          start: literal.getStart(source),
-          end: literal.end,
-          text: stripLiteral(literal, source),
-        });
-      }
+    } else if (key === 'path') {
+      if (literal) convertPath(pass, literal, v4Node, setting);
+      else setting(REASONS.literal('a string'));
     } else if (key === 'format') {
       if (literal) {
-        if (!FORMATS.includes(literal.text)) setting(REASONS.format);
+        if (!formats.includes(literal.text)) setting(REASONS.format);
       } else if (!(pass.v4 && value && ts.isArrayLiteralExpression(value))) {
-        setting(REASONS.literal('one of md, mdx, json, yaml'));
+        setting(REASONS.literal(`one of ${formats.join(', ')}`));
       }
     } else if (key === 'fields' || key === 'templates') {
       if (raw) walkList(pass, raw, key);
@@ -107,7 +133,9 @@ export const convertCollection = (
     }
   }
 
-  if (!v4Node && !findProperty(object, 'format')) {
+  if (findProperty(object, 'format')) return;
+  if (v4Node) left(object, 'format', REASONS.noFormat);
+  else {
     addEdits(
       pass,
       source,

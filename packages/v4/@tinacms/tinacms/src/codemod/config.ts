@@ -1,3 +1,4 @@
+import path from 'node:path';
 import ts from 'typescript';
 import { stripLiteral, stripSlashes } from './collection';
 import { commentsIn, indentAt, insertProperty, keptComments } from './edits';
@@ -6,32 +7,37 @@ import { REASONS } from './report';
 import { V3_OPTIONS } from './v3-options';
 import {
   addEdits,
+  constValue,
+  declarationOf,
   findProperty,
-  follow,
   hasSpreadOrComputed,
   importOf,
   literalValue,
+  nameOf,
   type Pass,
   propertyName,
   report,
   reportSetting,
   stringOf,
+  unwrap,
   V3_PACKAGE,
   V4_PACKAGE,
   valueOf,
-  walkList,
-} from './walk';
+} from './pass';
+import { follow, walkList } from './walk';
 
 const V4_ONLY = ['rpcUrl', 'projectName'];
 
-/** The `defineConfig` call of the config file, from either version of Tina. */
+/**
+ * The `defineConfig` call that the config file exports, from either version of
+ * Tina. `codegen` loads the default export, so another call does not count.
+ */
 export const findDefineConfig = (
   checker: ts.TypeChecker,
   source: ts.SourceFile
 ): { call: ts.CallExpression; v4: boolean } | undefined => {
-  let found: { call: ts.CallExpression; v4: boolean } | undefined;
+  const calls = new Map<ts.Node, { call: ts.CallExpression; v4: boolean }>();
   const visit = (node: ts.Node) => {
-    if (found) return;
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
       const from = importOf(checker, node.expression);
       const v3 =
@@ -39,12 +45,28 @@ export const findDefineConfig = (
         ['defineConfig', 'defineStaticConfig'].includes(from.imported);
       const v4 =
         from?.module === V4_PACKAGE && from.imported === 'defineConfig';
-      if (v3 || v4) found = { call: node, v4 };
+      if (v3 || v4) calls.set(node, { call: node, v4 });
     }
     ts.forEachChild(node, visit);
   };
   visit(source);
-  return found;
+
+  const exported = source.statements.find(ts.isExportAssignment)?.expression;
+  let node = exported && unwrap(exported);
+  const id = node && nameOf(checker, node);
+  if (id) {
+    const declaration = declarationOf(checker, id);
+    const value = declaration && constValue(declaration);
+    node = value && unwrap(value);
+  }
+  const found = node && calls.get(node);
+  if (found) return found;
+  if (calls.size > 1) {
+    throw new Error(
+      `tinacms codemod cannot tell which \`defineConfig\` call ${source.fileName} exports. Make it the default export.`
+    );
+  }
+  return calls.values().next().value;
 };
 
 const reportEnvironment = (pass: Pass, source: ts.SourceFile) => {
@@ -178,6 +200,85 @@ const walkSchema = (pass: Pass, expression: ts.Expression | undefined) => {
   }
 };
 
+// The admin folder that v3 built. `undefined` when `build` does not say it,
+// because a guess can name a folder that a person must keep.
+const adminFolder = (
+  build: ts.ObjectLiteralExpression | undefined
+): string | undefined => {
+  if (!build || hasSpreadOrComputed(build)) return undefined;
+  const [publicFolder, outputFolder] = ['publicFolder', 'outputFolder'].map(
+    (name) => {
+      const value = stringOf(build, name);
+      return value === undefined ? undefined : stripSlashes(value);
+    }
+  );
+  // v3 takes './' as the root for `publicFolder`.
+  if (publicFolder === undefined || !outputFolder) return undefined;
+  const folder = path.posix.join(publicFolder, outputFolder);
+  return folder === '.' || folder.split('/').includes('..')
+    ? undefined
+    : folder;
+};
+
+const reportMediaRoot = (pass: Pass, node: ts.Node) =>
+  report(pass, node, {
+    kind: 'config',
+    title: 'media.mediaRoot',
+    action: REASONS.mediaRoot,
+  });
+
+// True when the argument of `localMediaPlugin` can set a root but `uploads`.
+const hasOwnRoot = (
+  checker: ts.TypeChecker,
+  argument: ts.Expression
+): boolean => {
+  let node = unwrap(argument);
+  const id = nameOf(checker, node);
+  if (id) {
+    const declaration = declarationOf(checker, id);
+    const value = declaration && constValue(declaration);
+    if (!value) return true;
+    node = unwrap(value);
+  }
+  if (!ts.isObjectLiteralExpression(node) || hasSpreadOrComputed(node)) {
+    return true;
+  }
+  return (
+    !!findProperty(node, 'mediaRoot') &&
+    stringOf(node, 'mediaRoot') !== 'uploads'
+  );
+};
+
+// The Vite plugin needs the same root as each `localMediaPlugin` in `plugins`,
+// also one behind a condition or a `const`.
+const checkMediaPlugins = (pass: Pass, plugins: ts.Expression) => {
+  const { checker } = pass.project;
+  const seen = new Set<ts.Node>();
+  const visit = (node: ts.Node) => {
+    if (seen.has(node)) return;
+    seen.add(node);
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+      const from = importOf(checker, node.expression);
+      const [argument] = node.arguments;
+      if (
+        from?.module === V4_PACKAGE &&
+        from.imported === 'localMediaPlugin' &&
+        argument &&
+        hasOwnRoot(checker, argument)
+      ) {
+        reportMediaRoot(pass, node);
+      }
+    }
+    if (ts.isIdentifier(node)) {
+      const declaration = declarationOf(checker, node);
+      const value = declaration && constValue(declaration);
+      if (value) visit(value);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(plugins);
+};
+
 const convertConfig = (pass: Pass, config: ts.ObjectLiteralExpression) => {
   const source = config.getSourceFile();
   // The argument of a v4 `defineConfig` is a v4 node: report, do not edit.
@@ -191,11 +292,7 @@ const convertConfig = (pass: Pass, config: ts.ObjectLiteralExpression) => {
       : undefined;
   let moved: ts.ObjectLiteralElementLike | undefined;
   let mediaRoot: string | undefined;
-  if (build) {
-    const folder = (name: string, fallback: string) =>
-      stripSlashes(stringOf(build, name) ?? fallback);
-    pass.build = `${folder('publicFolder', 'public')}/${folder('outputFolder', 'admin')}`;
-  }
+  if (findProperty(config, 'build')) pass.build = adminFolder(build);
 
   if (media) {
     const reason = mediaProblem(config, build);
@@ -209,15 +306,11 @@ const convertConfig = (pass: Pass, config: ts.ObjectLiteralExpression) => {
       const root = movableRoot(config)!;
       mediaRoot = stripLiteral(root, source);
       moved = media;
-      if (stripSlashes(root.text) !== 'uploads') {
-        report(pass, media, {
-          kind: 'config',
-          title: 'media.mediaRoot',
-          action: REASONS.mediaRoot,
-        });
-      }
+      if (stripSlashes(root.text) !== 'uploads') reportMediaRoot(pass, media);
     }
   }
+  const pluginList = plugins && valueOf(plugins);
+  if (pluginList) checkMediaPlugins(pass, pluginList);
 
   for (const property of config.properties) {
     const key = propertyName(property)!;

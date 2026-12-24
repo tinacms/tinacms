@@ -15,7 +15,7 @@ export const lineStartOf = (text: string, pos: number): number =>
 export const indentAt = (text: string, pos: number): string =>
   /^[ \t]*/.exec(text.slice(lineStartOf(text, pos)))?.[0] ?? '';
 
-/** Comments inside a range that is about to be deleted or replaced. */
+/** Comments inside a range that the caller deletes or replaces. */
 export const commentsIn = (
   source: ts.SourceFile,
   start: number,
@@ -53,8 +53,21 @@ export const keptComments = (
     )
     .join('');
 
-// The comma after a node, which comments can stand in front of.
-const COMMA = /^(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*,/;
+// The length up to and with the comma that follows `pos`, past any comments.
+// A scanner, because a pattern can run a block comment past its own end.
+const commaAfter = (source: ts.SourceFile, pos: number): number | undefined => {
+  const scanner = ts.createScanner(
+    ts.ScriptTarget.Latest,
+    true,
+    source.languageVariant,
+    source.text,
+    undefined,
+    pos
+  );
+  return scanner.scan() === ts.SyntaxKind.CommaToken
+    ? scanner.getTextPos() - pos
+    : undefined;
+};
 
 /** Removes a property and its comma. `inner` comments are those inside it. */
 export const removeProperty = (
@@ -64,8 +77,8 @@ export const removeProperty = (
 ): Edit => {
   const { text } = source;
   let start = property.getStart(source);
-  const comma = COMMA.exec(text.slice(property.end));
-  let end = property.end + (comma?.[0].length ?? 0);
+  const comma = commaAfter(source, property.end);
+  let end = property.end + (comma ?? 0);
   const lineStart = lineStartOf(text, start);
   const startsLine = text.slice(lineStart, start).trim() === '';
   const rest = /^[ \t]*(\r?\n)/.exec(text.slice(end));
@@ -80,12 +93,11 @@ export const removeProperty = (
   if (startsLine && rest) {
     return { start: lineStart, end: end + rest[0].length, text: '' };
   }
-  if (comma) end += /^[ \t]*/.exec(text.slice(end))![0].length;
+  if (comma !== undefined) end += /^[ \t]*/.exec(text.slice(end))![0].length;
   else while (/[ \t]/.test(text[start - 1]!)) start -= 1;
   return { start, end, text: '' };
 };
 
-/** Adds `added` to an object literal, after `after` or after its last property. */
 export const insertProperty = (
   source: ts.SourceFile,
   object: ts.ObjectLiteralExpression,
@@ -98,21 +110,24 @@ export const insertProperty = (
     const at = object.getStart(source) + 1;
     return [{ start: at, end: at, text: ` ${added} ` }];
   }
-  const comma = COMMA.exec(text.slice(anchor.end));
-  let at = anchor.end + (comma?.[0].length ?? 0);
+  const comma = commaAfter(source, anchor.end);
+  let at = anchor.end + (comma ?? 0);
   const multiline = text
     .slice(object.getStart(source), object.end)
     .includes('\n');
   if (!multiline) {
-    return [{ start: at, end: at, text: comma ? ` ${added},` : `, ${added}` }];
+    const inline = comma === undefined ? `, ${added}` : ` ${added},`;
+    return [{ start: at, end: at, text: inline }];
   }
-  const edits: Edit[] = comma
-    ? []
-    : [{ start: anchor.end, end: anchor.end, text: ',' }];
+  const edits: Edit[] =
+    comma === undefined
+      ? [{ start: anchor.end, end: anchor.end, text: ',' }]
+      : [];
   // A comment on the same line stays with the property before it.
   at +=
-    /^[ \t]*(\/\/[^\r\n]*|\/\*.*?\*\/[ \t]*)/.exec(text.slice(at))?.[0]
-      .length ?? 0;
+    /^[ \t]*(\/\/[^\r\n]*|\/\*[^*\r\n]*\*+(?:[^/*\r\n][^*\r\n]*\*+)*\/[ \t]*)/.exec(
+      text.slice(at)
+    )?.[0].length ?? 0;
   const indent = indentAt(text, anchor.getStart(source));
   edits.push({
     start: at,

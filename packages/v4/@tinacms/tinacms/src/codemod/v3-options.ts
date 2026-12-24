@@ -1,5 +1,5 @@
 // Every option name in v3's types (`@tinacms/schema-tools`). v3 is frozen, so
-// this is a copy. In a v4 node, only these names are reported.
+// this is a copy. In a v4 node, the report names only these.
 export const V3_OPTIONS = {
   config: new Set(
     'admin authProvider branch build client clientId cmsCallback contentApiUrlOverride documentCreatorCallback formifyCallback localContentPath media repoProvider schema search server telemetry tinaioConfig token ui'.split(

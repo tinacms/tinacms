@@ -8,6 +8,8 @@ import { findConfigPath } from './codegen';
 export interface CodemodOptions {
   rootDir: string;
   configPath?: string;
+  /** Paths in the next steps start here. */
+  cwd: string;
   dryRun: boolean;
   log: (message: string) => void;
 }
@@ -45,6 +47,19 @@ const configFile = async (options: CodemodOptions): Promise<string> => {
   }
 };
 
+// Git's own message holds the fix for a problem such as "dubious ownership".
+const gitProblem = (root: string, cause: unknown): string => {
+  const needs = 'tinacms codemod needs git so that you can undo it.';
+  if (!(cause instanceof Error)) return `${needs}\n${String(cause)}`;
+  if ('code' in cause && cause.code === 'ENOENT') {
+    return `git is not installed, or is not on your PATH. ${needs}`;
+  }
+  const said = 'stderr' in cause ? String(cause.stderr).trim() : cause.message;
+  return said.includes('not a git repository')
+    ? `${root} is not in a git repository. ${needs}`
+    : `git cannot read ${root}. ${needs}\n${said}`;
+};
+
 // The files git could not give back: changed, untracked, or hidden from status.
 const uncommitted = async (
   git: (...args: string[]) => Promise<string>,
@@ -79,14 +94,13 @@ export const runCodemod = async (options: CodemodOptions): Promise<void> => {
   );
   const { walkProject, rewrites } = await import('../../codemod/run');
 
+  const { cwd } = options;
   const configPath = await configFile(options);
   const root = await realpath(options.rootDir);
   const repository = await git(root, 'rev-parse', '--show-toplevel').then(
     (out) => out.trim(),
-    () => {
-      throw new Error(
-        `${root} is not in a git repository. tinacms codemod needs git so that you can undo it.`
-      );
+    (cause) => {
+      throw new Error(gitProblem(root, cause));
     }
   );
   const files = await listProjectFiles(root);
@@ -110,8 +124,10 @@ export const runCodemod = async (options: CodemodOptions): Promise<void> => {
     await write(written, root, (...args) => git(root, ...args), options.log);
   }
   await logReport(pass.items, changed, root, options);
-  if (changed.length) logNextSteps(pass.build, options.log);
-  else if (!pass.items.length) options.log('Nothing to convert.');
+  if (changed.length) {
+    const build = pass.build && path.join(path.relative(cwd, root), pass.build);
+    logNextSteps(build, options);
+  } else if (!pass.items.length) options.log('Nothing to convert.');
 };
 
 const readOriginal = async ({ file, source }: Rewrite) => {
@@ -147,8 +163,17 @@ const write = async (
       `No file was written. Commit these files first, so that git can undo the change:\n  ${dirty.join('\n  ')}`
     );
   }
-  for (const { file, bom, text } of written) {
+  const done: string[] = [];
+  for (const { file, raw, bom, text } of written) {
+    // The check above is old by now: an editor can save a later file.
+    if ((await readFile(file, 'utf8')) !== raw) {
+      const already = done.length
+        ? `\nThese files are written, and git can restore them:\n  ${done.join('\n  ')}`
+        : ' No file was written.';
+      throw new Error(`${file} changed during the run.${already}`);
+    }
     await writeFile(file, bom + text);
+    done.push(file);
     log(`Wrote ${file}`);
   }
 };
@@ -209,11 +234,21 @@ const logReport = async (
   );
 };
 
-const logNextSteps = (build: string, log: (message: string) => void) => {
+const logNextSteps = (
+  build: string | undefined,
+  { dryRun, log }: CodemodOptions
+) => {
+  const preview = dryRun
+    ? '\nDry run: nothing was written. These steps apply after a real run, without `--dry-run`.'
+    : '';
+  // Never a guess: a person deletes what this line names.
+  const remove = build
+    ? `Delete ${build}, the admin that v3 built.`
+    : 'Delete the files of the admin that v3 built, and no other file. They are in <publicFolder>/<outputFolder> from `build`.';
   log(`
-Next steps:
+Next steps:${preview}
   1. Format the changed files.
-  2. Delete ${build}, the admin that v3 built. \`tinacms codegen\` keeps an existing index.html, so the v3 admin would still open.
+  2. ${remove} \`tinacms codegen\` keeps an existing index.html, so the v3 admin would still open.
   3. Run \`tinacms codegen\` and your type checker until both pass.
 
 \`codegen\` loads the config, and every file it imports, without the \`paths\` of your tsconfig. If it cannot find an alias import, make that import relative, or move the schema out of the component file.`);

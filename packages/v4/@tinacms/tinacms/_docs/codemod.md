@@ -1,6 +1,6 @@
 # Codemod
 
-`tinacms codemod` moves the config of a v3 project to v4. It reads `tina/config`, follows the schema through your imports, rewrites what has one clear v4 form, and lists all other items by file and line.
+`tinacms codemod` moves the config of a v3 project to v4. It reads `tina/config` and follows the schema through your imports. It rewrites each item that has one clear v4 form. It lists all other items by file and line.
 
 ## Before you run it
 
@@ -17,10 +17,12 @@
 1. `tinacms codemod --dry-run` prints a diff and the list. It writes nothing. `git apply` of the diff from the root of the repository gives the same files as a real run.
 2. `tinacms codemod` writes the files and prints each path.
 3. Format the changed files.
-4. Delete the admin that v3 built (`<publicFolder>/<outputFolder>`). `tinacms codegen` keeps an existing `index.html`.
+4. Delete the files of the admin that v3 built (`<publicFolder>/<outputFolder>`). Delete no other file. `tinacms codegen` keeps an existing `index.html`.
 5. Run `tinacms codegen` and the type checker until both pass.
 
-You can run the command again after a change by hand. A second run writes nothing for code that is converted.
+You can run the command again after a change by hand. A second run does not write converted code again.
+
+The command does not read your Vite config. For a `mediaRoot` other than `uploads`, the reminder about `tinaLocalDataLayerVitePlugin` stays on each run.
 
 Options: `--root <dir>` sets the project root. `--config <path>` names the config. The exit code is 1 only when the command cannot run.
 
@@ -38,6 +40,7 @@ Options: `--root <dir>` sets the project root. `--config <path>` names the confi
 - Fields, templates, blocks and embeds. Write them with the `t.*` builders.
 - All settings in the list. Each group says what to do.
 - A `const` that has a second use. The command leaves it as written.
+- A use of a `const` that the command does not see. Check these by hand: `.astro`, `.vue`, `.svelte` and `.mdx` files, files that git ignores, and files outside `--root`.
 - Code that the command cannot read: function calls, ternaries, computed keys and `let`.
 - Code in `node_modules`, in a file that git ignores, or outside the root.
 - The site code, the custom field components and `package.json`.

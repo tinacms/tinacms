@@ -1,3 +1,5 @@
+import { COLLECTION_FORMATS } from '../core/schema/types';
+
 export interface Item {
   file: string;
   pos: number;
@@ -15,7 +17,7 @@ const AUTH = 'Use a v4 auth plugin (`_docs/auth-plugins.md`).';
 const CALLBACK = 'No v4 equivalent. Write a plugin (`_docs/plugins.md`).';
 const SEARCH = 'Use `defineSearchPlugin` or `tinaCloud({ search })`.';
 const CLOUD =
-  'Add `const clientId = <your value>` and `const isLocal = !clientId`, replace both local plugins with `...(isLocal ? [localContentPlugin(), localMediaPlugin()] : [tinaCloud({ clientId })])`, then delete these. v4 takes no token or branch here.';
+  'Add `const clientId = <your value>` and `const isLocal = !clientId`. Wrap the local plugin calls in `plugins` (this command adds them if you have no `plugins`), unchanged and with their options, as `...(isLocal ? [<those calls>] : [tinaCloud({ clientId })])`. Then delete these. v4 takes no token or branch here.';
 const DEFAULT_VALUE =
   'Move it to the top level as a plain value in the form v4 stores: markdown text for rich-text, a path in the media root for an image, an object for an item of an object list. On a list with `templates`, set it on each template. v4 takes no function here.';
 const COLLECTION_DEFAULT =
@@ -62,6 +64,8 @@ export const ACTIONS: Record<string, string> = {
   'ui.colors': NOT_YET,
   collectionFilter: NOT_YET,
   optionComponent: NOT_YET,
+  'ui.collectionFilter': NOT_YET,
+  'ui.optionComponent': NOT_YET,
   toolbarOverride: NOT_YET,
   uploadDir: NOT_YET,
   accept: NOT_YET,
@@ -108,14 +112,18 @@ export const REASONS = {
   builders: 'Write it with the `t.*` builders.',
   byHand: 'Check by hand: the codemod cannot read this code.',
   emptyPath: 'v4 needs a folder. Move the documents into one.',
-  format: 'v4 reads md, mdx, json and yaml.',
+  format: `v4 reads ${new Intl.ListFormat('en-GB').format(COLLECTION_FORMATS)}.`,
+  noFormat: "v4 needs `format`. Add `format: 'md'`.",
+  slash: 'Remove the slash from each end. v4 does not strip it.',
+  picker: 'v4 has `picker` on `t.array` for this.',
   v3Import: 'v4 has no `tinacms` package. Replace this import.',
   emptyMedia:
     'v4 media needs a folder. Move the files into one and set `localMediaPlugin({ mediaRoot })`.',
   customStore: 'Uploads now go to the local folder. Use a v4 media plugin.',
   media:
     'Set your folder with `localMediaPlugin({ mediaRoot })`, then delete `media`.',
-  mediaRoot: 'Set the same `mediaRoot` on `tinaLocalDataLayerVitePlugin`.',
+  mediaRoot:
+    'Check that `tinaLocalDataLayerVitePlugin` has the same `mediaRoot`. The codemod does not read your Vite config, so this stays listed.',
   env: 'v4 also loads the config in the browser. Use what your bundler exposes there.',
 };
 
