@@ -88,10 +88,12 @@ export class DOSMediaStore implements MediaStore {
   };
 
   private buildQuery(options: MediaListOptions) {
-    const params = Object.keys(options)
-      .filter((key) => options[key] !== '' && options[key] !== undefined)
-      .map((key) => `${key}=${options[key]}`)
-      .join('&');
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(options)) {
+      if (value !== '' && value !== undefined) {
+        params.append(key, String(value));
+      }
+    }
 
     return `?${params}`;
   }
