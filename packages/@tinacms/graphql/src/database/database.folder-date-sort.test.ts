@@ -4,8 +4,83 @@ import { buildSchema, createDatabaseInternal } from '..';
 import { InMemoryBridge } from './in-memory-bridge';
 import type { Schema } from '@tinacms/schema-tools';
 import { makeFilterChain } from './datalayer';
-import { INDEX_KEY_FIELD_SEPARATOR, SUBLEVEL_OPTIONS } from './level';
+import {
+  FOLDER_KEY_PREFIX,
+  INDEX_KEY_FIELD_SEPARATOR,
+  SUBLEVEL_OPTIONS,
+} from './level';
 import type { QueryOptions } from '.';
+
+// Orders keys by their percent-encoded form, as the Upstash store does.
+class EncodedKeyLevel<K, V> extends MemoryLevel<K, V> {
+  constructor(options: object) {
+    super({ ...options, storeEncoding: 'utf8' });
+  }
+}
+
+const encode = (key: string) =>
+  // A range's upper bound ends in U+FFFF, which has to stay above every key.
+  key.endsWith('\uFFFF')
+    ? `${encodeURIComponent(key.slice(0, -1))}\uFFFF`
+    : encodeURIComponent(key);
+
+// Spread keeps the symbol properties the store puts on its options.
+const encodeRange = (options: Record<string, unknown>) => {
+  const encoded = { ...options };
+  for (const bound of ['gt', 'gte', 'lt', 'lte']) {
+    const key = options[bound];
+    if (typeof key === 'string') {
+      encoded[bound] = encode(key);
+    }
+  }
+  return encoded;
+};
+
+// Wraps the callbacks of a store iterator to give back the original keys.
+const decodeKeys = (iterator: any, decode: (entry: any) => unknown) => {
+  for (const method of ['_nextv', '_all']) {
+    const original = iterator[method].bind(iterator);
+    iterator[method] = (...args: any[]) => {
+      const done = args.pop();
+      original(...args, (error: unknown, entries?: unknown[]) =>
+        done(error, entries?.map(decode))
+      );
+    };
+  }
+  const next = iterator._next.bind(iterator);
+  iterator._next = (done: any) =>
+    next((error: unknown, key?: string, value?: unknown) =>
+      done(error, key === undefined ? key : decodeURIComponent(key), value)
+    );
+  return iterator;
+};
+
+const encodedKeys = EncodedKeyLevel.prototype as any;
+const memory = MemoryLevel.prototype as any;
+for (const method of ['_put', '_get', '_del']) {
+  encodedKeys[method] = function (key: string, ...rest: unknown[]) {
+    return memory[method].call(this, encode(key), ...rest);
+  };
+}
+encodedKeys._batch = function (operations: any[], ...rest: unknown[]) {
+  return memory._batch.call(
+    this,
+    operations.map((op) => ({ ...op, key: encode(op.key) })),
+    ...rest
+  );
+};
+encodedKeys._keys = function (options: Record<string, unknown>) {
+  return decodeKeys(
+    memory._keys.call(this, encodeRange(options)),
+    decodeURIComponent
+  );
+};
+encodedKeys._iterator = function (options: Record<string, unknown>) {
+  return decodeKeys(
+    memory._iterator.call(this, encodeRange(options)),
+    ([key, value]) => [decodeURIComponent(key), value]
+  );
+};
 
 const testSchema: Schema = {
   collections: [
@@ -69,13 +144,14 @@ const NEWEST_FIRST = [...OLDEST_FIRST].reverse();
 
 async function setup(
   docs: Record<string, string> = DOCS,
-  schema: Schema = testSchema
+  schema: Schema = testSchema,
+  Level: typeof MemoryLevel = MemoryLevel
 ) {
   const bridge = new InMemoryBridge();
   for (const [name, content] of Object.entries(docs)) {
     bridge.seed(at(name), content);
   }
-  const level = new MemoryLevel<string, Record<string, any>>({
+  const level = new Level<string, Record<string, any>>({
     valueEncoding: 'json',
   });
   const database = createDatabaseInternal({
@@ -105,8 +181,41 @@ async function setup(
     return { rows: edges.map((edge) => edge.node as string), pageInfo };
   };
 
-  return { database, bridge, level, query };
+  // Follows cursors to the end, a page at a time.
+  const pageThrough = async (
+    direction: 'first' | 'last',
+    size: number,
+    options: Partial<QueryOptions> = {}
+  ) => {
+    const rows: string[] = [];
+    let cursor: string | undefined;
+    let more = true;
+    while (more) {
+      const page = await query({
+        ...options,
+        [direction]: size,
+        [direction === 'first' ? 'after' : 'before']: cursor,
+      });
+      rows.push(...page.rows);
+      cursor = page.pageInfo.endCursor;
+      more =
+        direction === 'first'
+          ? page.pageInfo.hasNextPage
+          : page.pageInfo.hasPreviousPage;
+    }
+    return rows;
+  };
+
+  return { database, bridge, level, query, pageThrough };
 }
+
+const prototypeWith = (instance: object, method: string) => {
+  let prototype = Object.getPrototypeOf(instance);
+  while (!Object.hasOwn(prototype, method)) {
+    prototype = Object.getPrototypeOf(prototype);
+  }
+  return prototype;
+};
 
 describe('date sort in the folder view', () => {
   it('orders folders and documents together by date, in both directions', async () => {
@@ -130,28 +239,12 @@ describe('date sort in the folder view', () => {
   it.each(['first', 'last'] as const)(
     'returns each row once when paging with %s',
     async (direction) => {
-      const { query } = await setup();
+      const { query, pageThrough } = await setup();
       const expected = direction === 'first' ? OLDEST_FIRST : NEWEST_FIRST;
 
       expect((await query({ [direction]: -1 })).rows).toEqual(expected);
-
       for (const size of [1, 2, 3]) {
-        const rows: string[] = [];
-        let cursor: string | undefined;
-        let more = true;
-        while (more) {
-          const page = await query({
-            [direction]: size,
-            [direction === 'first' ? 'after' : 'before']: cursor,
-          });
-          rows.push(...page.rows);
-          cursor = page.pageInfo.endCursor;
-          more =
-            direction === 'first'
-              ? page.pageInfo.hasNextPage
-              : page.pageInfo.hasPreviousPage;
-        }
-        expect(rows).toEqual(expected);
+        expect(await pageThrough(direction, size)).toEqual(expected);
       }
     }
   );
@@ -345,17 +438,22 @@ describe('date sort in the folder view', () => {
           ])
         )
       );
-      let prototype = Object.getPrototypeOf(level);
-      while (!Object.hasOwn(prototype, 'keys')) {
-        prototype = Object.getPrototypeOf(prototype);
-      }
-      const keys = vi.spyOn(prototype, 'keys');
+      const keys = vi.spyOn(prototypeWith(level, 'keys'), 'keys');
 
       expect((await query({ last: -1 })).rows).toEqual([...names].reverse());
-      expect(keys.mock.calls.length).toBeGreaterThan(0);
-      for (const [options] of keys.mock.calls) {
-        expect(options).toMatchObject({ limit: 1000 });
-      }
+      // Calls on the sublevels, not the ones they pass down to the store.
+      const ranges = keys.mock.calls
+        .map(([options]) => options)
+        .filter((options) => !('keyEncoding' in options));
+      // Every read of a whole index is limited. The folder's own rows are
+      // not, and that read continues past the subfolder keys.
+      expect(ranges.filter((range) => range.limit === undefined)).toEqual([
+        { reverse: true, gte: '', lte: '\uFFFF' },
+        { reverse: true, gte: '', lt: FOLDER_KEY_PREFIX },
+      ]);
+      expect(new Set(ranges.map((range) => range.limit))).toEqual(
+        new Set([undefined, 1000])
+      );
       keys.mockRestore();
     },
     60_000
@@ -415,52 +513,16 @@ describe('date sort in the folder view', () => {
   );
 
   it('puts a subfolder before documents of the same date, oldest first', async () => {
-    const { query } = await setup({ ...TIED, 'a/deep/3': doc(year(2000)) });
-    const oldestFirst = ['deep', 'a/Ａ', 'a/📌'];
-
-    for (const [direction, cursorArg, expected] of [
-      ['first', 'after', oldestFirst],
-      ['last', 'before', [...oldestFirst].reverse()],
-    ] as const) {
-      const rows: string[] = [];
-      let cursor: string | undefined;
-      for (let i = 0; i < expected.length; i++) {
-        const page = await query({
-          folder: '~/a',
-          [direction]: 1,
-          [cursorArg]: cursor,
-        });
-        rows.push(...page.rows);
-        cursor = page.pageInfo.endCursor;
-      }
-      expect(rows).toEqual(expected);
-    }
-  });
-
-  it('pages past a text date, and past a deleted cursor row', async () => {
-    const { database, query } = await setup({
-      ...DOCS,
-      'root-text': doc('à venir'),
+    const { pageThrough } = await setup({
+      ...TIED,
+      'a/deep/3': doc(year(2000)),
     });
-    const oldestFirst = [...OLDEST_FIRST, 'root-text'];
+    const oldestFirst = ['deep', 'a/Ａ', 'a/📌'];
+    const options = { folder: '~/a' };
 
-    for (const size of [1, 3]) {
-      const rows: string[] = [];
-      let cursor: string | undefined;
-      let more = true;
-      while (more) {
-        const page = await query({ first: size, after: cursor });
-        rows.push(...page.rows);
-        cursor = page.pageInfo.endCursor;
-        more = page.pageInfo.hasNextPage;
-      }
-      expect(rows).toEqual(oldestFirst);
-    }
-
-    const page = await query({ first: 3 });
-    await database.delete(at('root-old'));
-    expect((await query({ after: page.pageInfo.endCursor })).rows).toEqual(
-      oldestFirst.slice(3)
+    expect(await pageThrough('first', 1, options)).toEqual(oldestFirst);
+    expect(await pageThrough('last', 1, options)).toEqual(
+      [...oldestFirst].reverse()
     );
   });
 
@@ -511,6 +573,7 @@ describe('date sort in the folder view', () => {
 
   it.each([
     ['TBD', ['a/1', 'a/text'], ['none', 'a/1', 'deep', 'a/text']],
+    ['à venir', ['a/1', 'a/text'], ['none', 'a/1', 'deep', 'a/text']],
     ['\tTBD', ['a/text', 'a/1'], ['a/text', 'none', 'a/1', 'deep']],
   ])(
     'lists a document dated %j, with or without a subfolder',
@@ -523,26 +586,16 @@ describe('date sort in the folder view', () => {
           besideFolders,
         ],
       ] as const) {
-        const { query } = await setup(seed);
-        for (const [direction, cursorArg, expected] of [
-          ['first', 'after', oldestFirst],
-          ['last', 'before', [...oldestFirst].reverse()],
+        const { query, pageThrough } = await setup(seed);
+        for (const [direction, expected] of [
+          ['first', oldestFirst],
+          ['last', [...oldestFirst].reverse()],
         ] as const) {
-          const rows: string[] = [];
-          let cursor: string | undefined;
-          for (let i = 0; i < expected.length; i++) {
-            const page = await query({
-              folder: '~/a',
-              [direction]: 1,
-              [cursorArg]: cursor,
-            });
-            rows.push(...page.rows);
-            cursor = page.pageInfo.endCursor;
-          }
-          expect(rows).toEqual(expected);
-          expect(
-            (await query({ folder: '~/a', [direction]: -1 })).rows
-          ).toEqual(expected);
+          const options = { folder: '~/a' };
+          expect(await pageThrough(direction, 1, options)).toEqual(expected);
+          expect((await query({ ...options, [direction]: -1 })).rows).toEqual(
+            expected
+          );
         }
       }
     }
@@ -572,4 +625,198 @@ describe('date sort in the folder view', () => {
       'root-new',
     ]);
   });
+
+  it.each([
+    ['first', 'after'],
+    ['last', 'before'],
+  ] as const)(
+    'keeps undated folders in place after one is saved while paging with %s',
+    async (direction, cursorArg) => {
+      const { database, bridge, query } = await setup({
+        'a/1': doc(),
+        'b/1': doc(),
+        'c/1': doc(),
+        'd/1': doc(),
+        'root-doc': doc(year(2000)),
+      });
+      const all = (await query({ [direction]: -1 })).rows;
+      const page = await query({ [direction]: 2 });
+
+      bridge.seed(at('c/1'), doc(undefined, 'changed'));
+      await database.indexContentByPaths([at('c/1')]);
+
+      expect((await query({ [direction]: -1 })).rows).toEqual(all);
+      expect(
+        (await query({ [direction]: 50, [cursorArg]: page.pageInfo.endCursor }))
+          .rows
+      ).toEqual(all.slice(2));
+    }
+  );
+
+  it.each([
+    ['first', 'after'],
+    ['last', 'before'],
+  ] as const)(
+    'keeps over 26 undated folders in place on a store that encodes keys, with %s',
+    async (direction, cursorArg) => {
+      const docs = Object.fromEntries(
+        Array.from({ length: 30 }, (_, i) => [
+          `f${String(i).padStart(2, '0')}/1`,
+          doc(),
+        ])
+      );
+      for (const saved of ['f02/1', 'f15/1', 'f27/1']) {
+        const { database, bridge, query } = await setup(
+          docs,
+          testSchema,
+          EncodedKeyLevel
+        );
+        const all = (await query({ [direction]: -1 })).rows;
+        const page = await query({ [direction]: 10 });
+
+        bridge.seed(at(saved), doc(undefined, 'changed'));
+        await database.indexContentByPaths([at(saved)]);
+
+        expect((await query({ [direction]: -1 })).rows).toEqual(all);
+        expect(
+          (
+            await query({
+              [direction]: -1,
+              [cursorArg]: page.pageInfo.endCursor,
+            })
+          ).rows
+        ).toEqual(all.slice(10));
+      }
+    }
+  );
+
+  it.each([
+    ['first', 'after', 2, 'one', ['two']],
+    ['last', 'before', 1, 'two', ['one', 'deep']],
+  ] as const)(
+    'skips no tied row on a store that encodes keys, paging with %s',
+    async (direction, cursorArg, size, deleted, rest) => {
+      const { database, query } = await setup(
+        {
+          one: doc(year(2000), 'é'),
+          two: doc(year(2000), 'z'),
+          'deep/1': doc(),
+        },
+        testSchema,
+        EncodedKeyLevel
+      );
+      const page = await query({ sort: 'whenTitle', [direction]: size });
+      expect(page.rows.at(-1)).toBe(deleted);
+
+      await database.delete(at(deleted));
+
+      const next = await query({
+        sort: 'whenTitle',
+        [direction]: 50,
+        [cursorArg]: page.pageInfo.endCursor,
+      });
+      expect(next.rows).toEqual(rest);
+    }
+  );
+
+  it('keeps a text date in place when a first subfolder appears, on a store that encodes keys', async () => {
+    const { database, bridge, query } = await setup(
+      { text: doc('à venir'), dated: doc(year(2000)) },
+      testSchema,
+      EncodedKeyLevel
+    );
+    const page = await query({ first: 1 });
+    expect(page.rows).toEqual(['text']);
+
+    bridge.seed(at('deep/1'), doc(year(2020)));
+    await database.indexContentByPaths([at('deep/1')]);
+
+    expect((await query({ after: page.pageInfo.endCursor })).rows).toEqual([
+      'dated',
+      'deep',
+    ]);
+    expect((await query()).rows).toEqual(['text', 'dated', 'deep']);
+    expect((await query({ last: 50 })).rows).toEqual(['deep', 'dated', 'text']);
+  });
+
+  it.each([
+    ['first', 'after', 'last', 'before'],
+    ['last', 'before', 'first', 'after'],
+  ] as const)(
+    'stops at an undated folder when paging with %s and turning back',
+    async (direction, cursorArg, back, backArg) => {
+      const { query } = await setup({
+        'a/1': doc(),
+        'b/1': doc(),
+        'c/1': doc(),
+        'root-doc': doc(year(2000)),
+      });
+      const all = (await query({ [direction]: -1 })).rows;
+      const middle = all.indexOf('b');
+      const { pageInfo } = await query({ [direction]: middle + 1 });
+
+      expect(
+        (await query({ [back]: 50, [backArg]: pageInfo.endCursor })).rows
+      ).toEqual(all.slice(0, middle).reverse());
+      // `first` with `before`, and `last` with `after`, stop at the cursor.
+      expect(
+        (await query({ [direction]: 50, [backArg]: pageInfo.endCursor })).rows
+      ).toEqual(all.slice(0, middle));
+    }
+  );
+
+  it('lists a document once when a save moves its date during the read', async () => {
+    const names = Array.from(
+      { length: 1030 },
+      (_, i) => `p${String(i).padStart(4, '0')}`
+    );
+    const { database, level, query } = await setup({
+      'deep/1': doc(year(2005)),
+      ...Object.fromEntries(
+        names.map((name, i) => [
+          name,
+          doc(new Date(Date.UTC(2006, 0, 1 + i)).toISOString()),
+        ])
+      ),
+    });
+    let saved = false;
+    const saveAfterFirstRead = (method: 'keys' | 'iterator') => {
+      const prototype = prototypeWith(level, method);
+      const open = prototype[method];
+      return vi.spyOn(prototype, method).mockImplementation(function (
+        this: unknown,
+        ...args: unknown[]
+      ) {
+        const iterator = open.apply(this, args);
+        for (const read of ['next', 'all']) {
+          const original = iterator[read].bind(iterator);
+          iterator[read] = async (...readArgs: unknown[]) => {
+            const result = await original(...readArgs);
+            // Only the folder's own index lists these without a later date.
+            const text = JSON.stringify(result) ?? '';
+            if (!saved && text.includes('/p1029.json')) {
+              saved = true;
+              await database.put(
+                at('p0990'),
+                { title: 'T', when: year(2040) },
+                'post'
+              );
+            }
+            return result;
+          };
+        }
+        return iterator;
+      });
+    };
+    const spies = [saveAfterFirstRead('keys'), saveAfterFirstRead('iterator')];
+
+    const { rows } = await query({ last: 50 });
+    for (const spy of spies) {
+      spy.mockRestore();
+    }
+
+    expect(saved).toBe(true);
+    expect(new Set(rows).size).toBe(50);
+    expect((await query({ last: 1 })).rows).toEqual(['p0990']);
+  }, 60_000);
 });

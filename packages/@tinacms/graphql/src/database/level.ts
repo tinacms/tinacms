@@ -41,7 +41,7 @@ export type BatchOp = PutOp | DelOp;
 
 export const ARRAY_ITEM_VALUE_SEPARATOR = ',';
 export const INDEX_KEY_FIELD_SEPARATOR = '\x1D';
-// Starts a subfolder's key, so it sorts below the separator and any value.
+// Starts a subfolder's key, so it sorts below the separator and any date.
 export const FOLDER_KEY_PREFIX = '\x1C';
 export const CONTENT_ROOT_PREFIX = '~';
 export const SUBLEVEL_OPTIONS: AbstractSublevelOptions<

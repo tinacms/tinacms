@@ -748,13 +748,27 @@ const pathInKey = (key: string) =>
 
 type IndexSublevel = ReturnType<typeof makeIndexSublevel>;
 
+type IndexRange = {
+  gt?: string;
+  gte?: string;
+  lt?: string;
+  lte?: string;
+  reverse: boolean;
+};
+
+type KeyRange = Pick<IndexRange, 'gte' | 'lt'>;
+
+type Side = 'before' | 'after';
+
+// Sorts above every key that starts with the text before it.
+const AFTER_KEY = '\x1E';
+
+const DATE_LENGTH = 'YYYY-MM-DDTHH:mm:ss.sssZ'.length;
+
 const KEY_PAGE_SIZE = 1000;
 
 // Without a limit, Upstash sends one request per 50 keys.
-async function* readKeys(
-  index: IndexSublevel,
-  { gte, lt }: { gte?: string; lt?: string } = {}
-) {
+async function* readKeys(index: IndexSublevel, { gte, lt }: KeyRange = {}) {
   const end = lt === undefined ? {} : { lt };
   let start: { gt?: string; gte?: string } = gte === undefined ? {} : { gte };
   let page: string[];
@@ -770,31 +784,63 @@ const isEligibleFolderDate = (value: string) => {
   const time = Date.parse(value);
   return (
     !!time &&
-    value.length === 'YYYY-MM-DDTHH:mm:ss.sssZ'.length &&
+    value.length === DATE_LENGTH &&
     new Date(time).toISOString() === value
   );
 };
 
-// The byte order of memory, SQLite and MongoDB stores, unlike `<` on emoji.
-const compareKeys = (left: string, right: string) =>
-  Buffer.compare(Buffer.from(left), Buffer.from(right));
+const firstValue = (key: string) =>
+  key.slice(0, key.indexOf(INDEX_KEY_FIELD_SEPARATOR));
 
-type FolderRow = [key: string, subfolderPath?: string];
+type FolderRow = [key: string, value: undefined, subfolderPath?: string];
 
-// Documents of one date compare as equal, so a stable sort leaves them in the
-// order the store returned them.
-const sortKey = ([key, subfolderPath]: FolderRow) =>
-  subfolderPath
-    ? key
-    : key.slice(0, key.indexOf(INDEX_KEY_FIELD_SEPARATOR) + 1);
+// The folder's own index, in the store's order. Once the store reaches the
+// subfolder keys they come from memory, as a folder can hold thousands.
+async function* readFolderIndex(
+  index: IndexSublevel,
+  range: IndexRange,
+  subfolderKeys: string[]
+) {
+  const { gt, gte, ...upper } = range;
+  const { lt, lte, ...lower } = range;
+  for await (const key of index.keys(range)) {
+    const position = key.startsWith(FOLDER_KEY_PREFIX)
+      ? subfolderKeys.indexOf(key)
+      : -1;
+    if (position === -1) {
+      yield key;
+    } else if (range.reverse) {
+      yield* subfolderKeys
+        .slice(subfolderKeys.indexOf(gt) + 1, position + 1)
+        .reverse();
+      return yield* index.keys({ ...lower, lt: FOLDER_KEY_PREFIX });
+    } else {
+      const end = subfolderKeys.indexOf(lt);
+      yield* subfolderKeys.slice(position, end === -1 ? undefined : end);
+      return yield* index.keys({ ...upper, gte: INDEX_KEY_FIELD_SEPARATOR });
+    }
+  }
+}
+
+// Where the store puts a cursor among the collection index's keys, given that
+// a subfolder comes before the documents of its date.
+const splitAtCursor = ({ gt, lt }: IndexRange) => {
+  const cursor = gt ?? lt;
+  if (!cursor) {
+    return;
+  }
+  const value = firstValue(cursor);
+  if (cursor.startsWith(FOLDER_KEY_PREFIX, DATE_LENGTH)) {
+    const key = cursor.replace(FOLDER_KEY_PREFIX, INDEX_KEY_FIELD_SEPARATOR);
+    return gt ? `${key}${AFTER_KEY}` : key;
+  }
+  return `${value}${AFTER_KEY}`;
+};
 
 /**
- * Rows of a folder view sorted by date, as [index key, subfolder record path].
- * Documents keep their keys from the folder index. A subfolder has one position
- * in both directions, at the date of its newest dated document in the
- * collection-wide index, ahead of the documents of that date when ascending;
- * without one it keeps its placeholder key. Returns undefined for a folder without subfolders, which
- * needs no merging.
+ * Rows of a folder view sorted by date. The store orders and bounds the
+ * documents, and each subfolder is slotted in at its newest eligible date.
+ * Returns undefined for a folder without subfolders.
  */
 export const makeDateSortedFolderRows = async ({
   folder,
@@ -802,42 +848,30 @@ export const makeDateSortedFolderRows = async ({
   folderIndex,
   collectionIndex,
   pathIndex,
-  reverse,
-  after,
-  before,
+  range,
 }: {
   folder: string;
   collection: Collection<true>;
   folderIndex: IndexSublevel;
   collectionIndex: IndexSublevel;
   pathIndex: IndexSublevel;
-  reverse: boolean;
-  after?: string;
-  before?: string;
+  range: IndexRange;
 }) => {
-  // Only subfolder keys start with the prefix. The lowest one per subfolder wins.
-  const subfolderKeys = new Map<string, string>();
+  const subfolderKeys: string[] = [];
+  const ownKeys = new Map<string, string>();
   for await (const key of readKeys(folderIndex, {
     gte: FOLDER_KEY_PREFIX,
     lt: INDEX_KEY_FIELD_SEPARATOR,
   })) {
-    if (!subfolderKeys.has(pathInKey(key))) {
-      subfolderKeys.set(pathInKey(key), key);
+    subfolderKeys.push(key);
+    // Reindexing a document adds a key with a letter no higher than the first
+    // one's, unless new folders come with it. Only some stores return it first.
+    if (!(ownKeys.get(pathInKey(key)) > key)) {
+      ownKeys.set(pathInKey(key), key);
     }
   }
-  if (!subfolderKeys.size) {
+  if (!subfolderKeys.length) {
     return;
-  }
-
-  // Either side of the subfolder keys: a text date can start below the prefix.
-  const rows: FolderRow[] = [];
-  for (const range of [
-    { lt: FOLDER_KEY_PREFIX },
-    { gte: INDEX_KEY_FIELD_SEPARATOR },
-  ]) {
-    for await (const key of readKeys(folderIndex, range)) {
-      rows.push([key]);
-    }
   }
 
   const documentPaths = new Set<string>();
@@ -845,51 +879,89 @@ export const makeDateSortedFolderRows = async ({
     documentPaths.add(documentPath);
   }
 
-  const recordPaths = new Map<string, string>();
-  for await (const key of readKeys(collectionIndex)) {
-    const documentPath = pathInKey(key);
-    const date = key.slice(0, key.indexOf(INDEX_KEY_FIELD_SEPARATOR));
-    if (!documentPaths.has(documentPath) || !isEligibleFolderDate(date)) {
-      continue;
-    }
-    const folders = folderNamesForDocument(documentPath, collection.path || '');
-    const depth = folders.indexOf(folder);
-    const child = depth === -1 ? undefined : folders[depth + 1];
-    if (!child) {
-      continue;
-    }
-    let recordPath = recordPaths.get(child);
-    if (!recordPath) {
-      recordPath = folderRecordPath(collection, sha.hex(child));
-      recordPaths.set(child, recordPath);
-    }
-    // Keys arrive ascending, so the last one seen is the newest.
-    if (subfolderKeys.has(recordPath)) {
-      subfolderKeys.set(
-        recordPath,
-        key.replace(INDEX_KEY_FIELD_SEPARATOR, FOLDER_KEY_PREFIX)
+  const newest = new Map<string, { key: string; date: string; side: Side }>();
+  // Stores disagree on where text sorts among dates, so note the date it follows.
+  const dateBeforeText = new Map<string, string>();
+  let date = '';
+  const split = splitAtCursor(range);
+  const sides: [Side, KeyRange][] = split
+    ? [
+        ['before', { lt: split }],
+        ['after', { gte: split }],
+      ]
+    : [[range.reverse ? 'before' : 'after', {}]];
+  for (const [side, keys] of sides) {
+    for await (const key of readKeys(collectionIndex, keys)) {
+      const value = firstValue(key);
+      if (!isEligibleFolderDate(value)) {
+        dateBeforeText.set(value, date);
+        continue;
+      }
+      date = value;
+      const documentPath = pathInKey(key);
+      if (!documentPaths.has(documentPath)) {
+        continue;
+      }
+      const folders = folderNamesForDocument(
+        documentPath,
+        collection.path || ''
       );
+      const depth = folders.indexOf(folder);
+      const child = depth === -1 ? undefined : folders[depth + 1];
+      if (!child) {
+        continue;
+      }
+      // Deleting first keeps the map in the order of each newest date.
+      newest.delete(child);
+      newest.set(child, {
+        key: key.replace(INDEX_KEY_FIELD_SEPARATOR, FOLDER_KEY_PREFIX),
+        date,
+        side,
+      });
     }
   }
+  const dated = new Map(
+    [...newest].map(([child, row]) => [
+      folderRecordPath(collection, sha.hex(child)),
+      row,
+    ])
+  );
 
-  for (const [recordPath, key] of subfolderKeys) {
-    rows.push([key, recordPath]);
+  const wanted: Side =
+    range.gt || (!range.reverse && !range.lt) ? 'after' : 'before';
+  const queue = [...dated].filter(
+    ([path, { side }]) => ownKeys.has(path) && side === wanted
+  );
+  if (range.reverse) {
+    queue.reverse();
   }
-  rows.sort((a, b) => compareKeys(sortKey(a), sortKey(b)));
 
-  // Cut at the cursor's row: a store such as Upstash orders tied documents
-  // differently from their bytes. A cursor whose row is gone compares keys.
-  const cursor = after ?? before;
-  const position = rows.findIndex(([key]) => key === cursor);
-  let page = rows;
-  if (position !== -1) {
-    page = after ? rows.slice(position + 1) : rows.slice(0, position);
-  } else if (cursor) {
-    page = rows.filter(([key]) =>
-      after ? compareKeys(key, cursor) > 0 : compareKeys(key, cursor) < 0
-    );
-  }
-  return reverse ? page.reverse() : page;
+  return (async function* (): AsyncGenerator<FolderRow> {
+    for await (const key of readFolderIndex(
+      folderIndex,
+      range,
+      subfolderKeys
+    )) {
+      const recordPath = pathInKey(key);
+      const isSubfolder = key.startsWith(FOLDER_KEY_PREFIX);
+      if (
+        isSubfolder &&
+        (dated.has(recordPath) || ownKeys.get(recordPath) !== key)
+      ) {
+        continue;
+      }
+      const value = firstValue(key);
+      const rowDate = isSubfolder ? '' : (dateBeforeText.get(value) ?? value);
+      while (queue.length && queue[0][1].date <= rowDate !== range.reverse) {
+        const [path, row] = queue.shift();
+        yield [row.key, undefined, path];
+      }
+      yield [key, undefined, isSubfolder ? recordPath : undefined];
+    }
+    for (const [path, row] of queue) {
+      yield [row.key, undefined, path];
+    }
+  })();
 };
 
 export const makeFolderOpsForCollection = <T extends object>(
