@@ -382,6 +382,17 @@ describe('MediaModel (Vite dev server)', () => {
   });
 
   describe('deleteMedia', () => {
+    it('keeps a folder and what is in it', async () => {
+      const folder = path.join(tmpDir, 'public', 'uploads', 'photo.png');
+      await fs.outputFile(path.join(folder, 'inside.png'), 'x');
+      const model = new MediaModel(config);
+
+      const result = await model.deleteMedia({ searchPath: 'photo.png' });
+
+      expect(result.ok).toBe(false);
+      expect(await fs.pathExists(path.join(folder, 'inside.png'))).toBe(true);
+    });
+
     it('deletes a valid file', async () => {
       const mediaDir = path.join(tmpDir, 'public', 'uploads');
       const filePath = path.join(mediaDir, 'remove-me.txt');

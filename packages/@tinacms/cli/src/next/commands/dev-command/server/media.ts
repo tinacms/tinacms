@@ -767,9 +767,7 @@ export class MediaModel {
     try {
       const mediaBase = join(this.rootPath, this.publicFolder, this.mediaRoot);
       const file = resolveStrictlyWithinBase(args.searchPath, mediaBase);
-      // ensure the file exists because fs.remove does not throw an error if the file does not exist
-      await fs.stat(file);
-      await fs.remove(file);
+      await fs.unlink(file);
       return { ok: true };
     } catch (error) {
       // @security PathTraversalError must propagate to the route handler

@@ -132,6 +132,9 @@ export interface StaticMedia {
   [offset: string]: StaticMediaItem[];
 }
 
+const encodePathSegments = (path: string) =>
+  path.split('/').map(encodeURIComponent).join('/');
+
 export class TinaMediaStore implements MediaStore {
   fetchFunction = (input: RequestInfo, init?: RequestInit) => {
     return fetch(input, init);
@@ -795,7 +798,7 @@ export class TinaMediaStore implements MediaStore {
           uploadPath = uploadPath.substr(1);
         }
         const res = await this.fetchFunction(
-          `${this.url}/upload/${uploadPath}`,
+          `${this.url}/upload/${encodePathSegments(uploadPath)}`,
           {
             method: 'POST',
             body: formData,
@@ -1174,7 +1177,7 @@ export class TinaMediaStore implements MediaStore {
       }
     } else {
       res = await this.fetchFunction(
-        `${this.url}/list/${options.directory || ''}?limit=${
+        `${this.url}/list/${encodePathSegments(options.directory || '')}?limit=${
           options.limit || 20
         }${options.offset ? `&cursor=${encodeURIComponent(options.offset)}` : ''}${
           options.search ? `&search=${encodeURIComponent(options.search)}` : ''
@@ -1187,6 +1190,11 @@ export class TinaMediaStore implements MediaStore {
 
       if (res.status == 404) {
         throw E_BAD_ROUTE;
+      }
+
+      // The server refuses folder names that look like path traversal.
+      if (res.status == 403) {
+        return { items: [], nextOffset: 0 };
       }
 
       if (res.status >= 500) {
@@ -1268,8 +1276,7 @@ export class TinaMediaStore implements MediaStore {
         throw E_UNAUTHORIZED;
       }
     } else {
-      const encodedPath = path.split('/').map(encodeURIComponent).join('/');
-      await this.fetchFunction(`${this.url}/${encodedPath}`, {
+      await this.fetchFunction(`${this.url}/${encodePathSegments(path)}`, {
         method: 'DELETE',
       });
     }

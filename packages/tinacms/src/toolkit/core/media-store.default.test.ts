@@ -2776,3 +2776,55 @@ describe('TinaMediaStore — local delete', () => {
     expect(fetchFunction.mock.calls[0][0]).toBe(expected);
   });
 });
+
+describe('TinaMediaStore — local folder names', () => {
+  const localStore = (response: Response) => {
+    const { store } = buildStore({ branch: 'main', isLocalMode: true });
+    Object.assign(store, { isLocal: true, url: '/media' });
+    const fetchFunction = vi.fn().mockResolvedValue(response);
+    store.fetchFunction = fetchFunction;
+    return { store, fetchFunction };
+  };
+
+  it.each([
+    ['upload#2024', 'upload%232024'],
+    ['upload%20one', 'upload%2520one'],
+    ['100%', '100%25'],
+    ['posts/cats', 'posts/cats'],
+    ['', ''],
+  ])('lists, uploads to and deletes in "%s"', async (directory, encoded) => {
+    const prefix = encoded ? `${encoded}/` : '';
+    const { store, fetchFunction } = localStore(
+      new Response(JSON.stringify({ files: [], directories: [] }))
+    );
+    await store.list({ directory, thumbnailSizes: [] });
+    expect(fetchFunction.mock.calls[0][0]).toContain(
+      `/media/list/${encoded}?limit=20`
+    );
+
+    fetchFunction.mockResolvedValue(
+      new Response(JSON.stringify({ success: true }))
+    );
+    const [media] = await store.persist([
+      { directory, file: new File(['x'], 'a.png', { type: 'image/png' }) },
+    ]);
+    expect(fetchFunction.mock.calls[1][0]).toContain(
+      `/media/upload/${prefix}a.png`
+    );
+    expect(media.directory).toBe(directory);
+    expect(media.src).toBe(directory ? `/${directory}/a.png` : '/a.png');
+
+    await store.delete(media);
+    expect(fetchFunction.mock.calls[2][0]).toContain(`/media/${prefix}a.png`);
+  });
+
+  it('shows a folder the server refuses as empty', async () => {
+    const { store } = localStore(
+      new Response(JSON.stringify({ error: 'no' }), { status: 403 })
+    );
+
+    await expect(
+      store.list({ directory: 'a%2fb', thumbnailSizes: [] })
+    ).resolves.toEqual({ items: [], nextOffset: 0 });
+  });
+});
