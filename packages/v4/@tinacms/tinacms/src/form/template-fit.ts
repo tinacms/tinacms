@@ -1,3 +1,4 @@
+import type { FieldAddress } from '../core/field/address';
 import { fieldsOf, scalarItemOf, TEMPLATE_KEY } from '../core/schema/children';
 import type { CollectionSchema, FieldSchema } from '../core/schema/types';
 import type { FormValues } from './form-store';
@@ -39,7 +40,7 @@ export const editFits = (
   collection: CollectionSchema | undefined,
   origin: unknown,
   current: unknown,
-  name: string
+  name: FieldAddress
 ): boolean => {
   if (!collection?.templates || origin === current) return true;
   const shapeIn = (template: unknown) => {
@@ -54,5 +55,18 @@ export const editFits = (
 
 export type CopyFit = (
   copy: { values: FormValues; baseline: FormValues },
-  name: string
+  name: FieldAddress
 ) => boolean;
+
+/** What decides which of a waiting copy's changes are edits, and where they can go. */
+export interface CopyRules {
+  readonly fits: CopyFit;
+  /**
+   * What a new document started with on the template the copy was typed on.
+   * Undefined when the template is gone.
+   */
+  readonly startOf?: (copy: {
+    values: FormValues;
+    baseline: FormValues;
+  }) => FormValues | undefined;
+}

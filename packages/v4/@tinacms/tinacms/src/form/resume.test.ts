@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import type { FieldAddress } from '../core/field/address';
 import type { CollectionSchema } from '../core/schema/types';
 import type { FormValues } from './form-store';
-import { resumeWaiting, type WaitingCopy } from './resume';
+import {
+  editsOf,
+  resumeWaiting,
+  unfitPartOf,
+  type WaitingCopy,
+} from './resume';
 import { type CopyFit, editFits, originTemplateOf } from './template-fit';
 
 const field = (name: string, extra: object = {}) => ({
@@ -59,7 +65,7 @@ const copyOf = (
 const document = values({ _template: 'reference', title: 'About' });
 
 const resume = (copies: WaitingCopy[], current = document) =>
-  resumeWaiting({ document, current, copies, equal, fits });
+  resumeWaiting({ document, current, copies, equal, rules: { fits } });
 
 const read = (of: FormValues) => of as Record<string, unknown>;
 
@@ -92,8 +98,10 @@ describe('resume into another template', () => {
       current: back,
       copies: kept ? [kept] : [],
       equal,
-      fits: (copy, name) =>
-        editFits(collection, originTemplateOf(copy), 'guide', name),
+      rules: {
+        fits: (copy, name) =>
+          editFits(collection, originTemplateOf(copy), 'guide', name),
+      },
     });
     expect(read(result.values).summary).toBe('Long');
     expect(result.copies).toEqual([]);
@@ -127,8 +135,63 @@ describe('resume into another template', () => {
         { ...collection, templates: undefined, fields: [] },
         'a',
         'b',
-        'x'
+        'x' as FieldAddress
       )
     ).toBe(true);
+  });
+});
+
+describe("a new document's copy", () => {
+  const started = values({ title: '', summary: 'Default', tags: [] });
+  const rules = { fits: () => true, startOf: () => started };
+  const created = (of: object): WaitingCopy => ({
+    values: values({ _template: 'guide', ...of }),
+    baseline: values({}),
+    new: true,
+  });
+  const edits = (copy: WaitingCopy) => editsOf(copy, equal, rules).fitting;
+
+  it('counts neither _template nor a field still as it started', () => {
+    expect(edits(created({ title: '', summary: 'Default', tags: [] }))).toEqual(
+      []
+    );
+  });
+
+  it('counts a typed value and a default that was cleared or changed', () => {
+    expect(edits(created({ title: 'Typed', summary: '' }))).toEqual([
+      'title',
+      'summary',
+    ]);
+  });
+
+  it("counts a duplicate's copied values, but not its blank ones", () => {
+    expect(edits(created({ title: '', tags: ['copied'] }))).toEqual(['tags']);
+  });
+
+  it('counts no field the copy does not hold', () => {
+    expect(edits(created({}))).toEqual([]);
+  });
+
+  it('counts only non-blank values when the start cannot be known', () => {
+    const copy = created({ title: '', summary: 'x' });
+    expect(editsOf(copy, equal, { fits: () => true }).fitting).toEqual([
+      'summary',
+    ]);
+  });
+
+  it('keeps its template on the part that stays waiting', () => {
+    const copy = created({ title: 'Typed', summary: 'Mine' });
+    const kept = unfitPartOf(copy, equal, {
+      ...rules,
+      fits: (_copy, name) => name !== 'summary',
+    });
+    expect(kept?.values).toEqual({ _template: 'guide', summary: 'Mine' });
+  });
+
+  it('keeps a leftover that holds only unfit fields waiting', () => {
+    const leftover = copyOf({ summary: 'Lost' }, { leftover: true });
+    const result = resume([leftover]);
+    expect(result.swapped).toBe(false);
+    expect(result.copies).toStrictEqual([leftover]);
   });
 });

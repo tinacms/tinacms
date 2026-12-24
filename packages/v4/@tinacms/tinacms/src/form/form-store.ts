@@ -27,7 +27,7 @@ import {
   writeWaitingDrafts,
 } from './drafts';
 import { resumeWaiting, type WaitingCopy } from './resume';
-import type { CopyFit } from './template-fit';
+import type { CopyRules } from './template-fit';
 
 export type FormId = Brand<string, 'FormId'>;
 
@@ -90,6 +90,8 @@ export type SaveAllResult =
       readonly words: string;
       /** Someone else saved first. The row counts while its edits wait. */
       readonly conflict?: true;
+      /** The template of the saved version that refused the save. */
+      readonly template?: unknown;
     };
 
 export interface SaveAllState {
@@ -178,6 +180,10 @@ export interface FormStore {
   revealOnOpen: Partial<Record<FormId, true>>;
   /** Forms whose Save Document button is between its click and the end of its save. */
   savePending: Partial<Record<FormId, true>>;
+  /** The document Save results asked to Resume, until its form does. */
+  resumeRequest: FormId | undefined;
+  /** Saves of each form refused as a conflict. Each one raises a new prompt. */
+  refusals: Partial<Record<FormId, number>>;
   saveAll: SaveAllState;
   registerCollection: (formId: FormId, collection: string) => void;
   setRevealOnOpen: (formId: FormId) => void;
@@ -237,7 +243,9 @@ export interface FormStore {
     formId: FormId,
     values: FormValues,
     equal?: FieldEquality,
-    version?: string
+    version?: string,
+    /** Given when the document has a file: a stored copy it accepts goes. */
+    holdsNothing?: (copy: StoredDraft) => boolean
   ) => void;
   setFieldValue: (
     formId: FormId,
@@ -261,7 +269,11 @@ export interface FormStore {
   ) => void;
   discardEdits: (formId: FormId) => void;
   /** Puts the waiting copies in the form. Returns the form's new values. */
-  resumeWaiting: (formId: FormId, fits?: CopyFit) => FormValues | undefined;
+  resumeWaiting: (formId: FormId, rules: CopyRules) => FormValues | undefined;
+  /** Asks the open form to Resume, as Save results does. */
+  requestResume: (formId: FormId | undefined) => void;
+  /** Lets the prompt show again for a document the editor had left. */
+  raisePrompt: (formId: FormId) => void;
   removeForm: (formId: FormId) => void;
   /** Re-keys a form, its save state and every stored copy to a new path. */
   moveForm: (from: FormId, to: FormId) => void;
@@ -324,9 +336,9 @@ export const offeredCopies = (
   formId: FormId
 ): readonly StoredDraft[] | undefined => {
   const copies = state.waiting[formId];
-  if (!copies?.length || state.hidden[formId] || state.promptDown[formId]) {
-    return undefined;
-  }
+  if (!copies?.length) return undefined;
+  if (state.resumeRequest === formId) return copies;
+  if (state.hidden[formId] || state.promptDown[formId]) return undefined;
   const scope = state.forms[formId];
   const held =
     isEdited(scope) &&
@@ -456,9 +468,11 @@ const settleStoredDrafts = (
   equal: FieldEquality,
   userId: DraftUserScope,
   branch: string | undefined,
-  alreadyHeld: boolean
+  alreadyHeld: boolean,
+  holdsNothing?: (copy: StoredDraft) => boolean
 ): { held: boolean; failed: boolean } => {
   const saved = (copy: StoredDraft) =>
+    holdsNothing?.(copy) === true ||
     valuesEqual(toFormValues(copy.values), incoming, equal);
   let held = alreadyHeld;
   let failed = false;
@@ -569,6 +583,23 @@ export const useFormStore = create<FormStore>()(
         revealOnOpen: {},
         savePending: {},
         saveAll: IDLE_SAVE_ALL,
+        resumeRequest: undefined,
+        refusals: {},
+
+        requestResume: (formId) =>
+          apply(
+            () => ({ resumeRequest: formId }),
+            DEVTOOLS_ACTION.resumeWaiting
+          ),
+
+        raisePrompt: (formId) =>
+          apply(
+            (state) => ({
+              hidden: withoutKey(state.hidden, formId),
+              promptDown: withoutKey(state.promptDown, formId),
+            }),
+            DEVTOOLS_ACTION.lowerPrompt
+          ),
 
         registerCollection: (formId, collection) =>
           apply((state) => {
@@ -689,6 +720,34 @@ export const useFormStore = create<FormStore>()(
         discardWaiting: (formId, discarded, remainderOf) => {
           const { userId, branch, held, forms } = readFormStore();
           const scope = forms[formId];
+          // A draft still in its live slot is one of the copies (ADR-026 §3).
+          const inSlot = held[formId]
+            ? readDraft(formId, userId, branch)
+            : undefined;
+          const remaining = [
+            ...readWaitingDrafts(formId, userId, branch),
+            ...(inSlot ? [inSlot] : []),
+          ].flatMap((copy) => {
+            if (!discarded.some((gone) => sameDraft(gone, copy))) return [copy];
+            return remainderOf?.(copy) ?? [];
+          });
+          const fail = () =>
+            apply(
+              (state) => ({
+                unstored: { ...state.unstored, [formId]: true },
+                failures: withFailure(state.failures, formId),
+                swapFailures: withFailure(state.swapFailures, formId),
+              }),
+              DEVTOOLS_ACTION.discardWaiting
+            );
+          // What stays of that draft is stored before its slot is reused.
+          if (
+            inSlot &&
+            writeWaitingDrafts(formId, remaining, userId, branch) === 'failed'
+          ) {
+            fail();
+            return;
+          }
           // What the form holds must be confirmed stored before the waiting copies
           // go, because a failed Resume or edit write may have left it in memory only.
           if (isEdited(scope) && formStatus(scope) === 'dirty') {
@@ -699,27 +758,15 @@ export const useFormStore = create<FormStore>()(
               branch
             );
             if (result === 'failed') {
-              apply(
-                (state) => ({
-                  unstored: { ...state.unstored, [formId]: true },
-                  failures: withFailure(state.failures, formId),
-                }),
-                DEVTOOLS_ACTION.discardWaiting
-              );
+              fail();
               return;
             }
-          } else if (held[formId]) {
+          } else if (inSlot) {
             removeDraft(formId, userId, branch);
           }
-          const remaining = readWaitingDrafts(formId, userId, branch).flatMap(
-            (copy) => {
-              if (!discarded.some((gone) => sameDraft(gone, copy))) {
-                return [copy];
-              }
-              return remainderOf?.(copy) ?? [];
-            }
-          );
-          writeWaitingDrafts(formId, remaining, userId, branch);
+          if (!inSlot) {
+            writeWaitingDrafts(formId, remaining, userId, branch);
+          }
           apply((state) => {
             const { [formId]: _waiting, ...waiting } = state.waiting;
             const { [formId]: _held, ...rest } = state.held;
@@ -811,6 +858,7 @@ export const useFormStore = create<FormStore>()(
               active: null,
               hovered: null,
               saveAll: IDLE_SAVE_ALL,
+              resumeRequest: undefined,
             };
           }, DEVTOOLS_ACTION.setBranch);
         },
@@ -883,6 +931,10 @@ export const useFormStore = create<FormStore>()(
                 },
               },
               waiting: { ...state.waiting, [formId]: copies },
+              refusals: {
+                ...state.refusals,
+                [formId]: (state.refusals[formId] ?? 0) + 1,
+              },
               hidden: withoutKey(state.hidden, formId),
               promptDown: withoutKey(state.promptDown, formId),
               draftsVersion: state.draftsVersion + 1,
@@ -921,10 +973,17 @@ export const useFormStore = create<FormStore>()(
               revealOnOpen: {},
               savePending: {},
               saveAll: IDLE_SAVE_ALL,
+              resumeRequest: undefined,
             };
           }, DEVTOOLS_ACTION.setUserId),
 
-        registerForm: (formId, values, equal = STRUCTURAL_EQUALITY, version) =>
+        registerForm: (
+          formId,
+          values,
+          equal = STRUCTURAL_EQUALITY,
+          version,
+          holdsNothing
+        ) =>
           apply((state) => {
             const scope = state.forms[formId];
             const opening = openingScope(scope, values);
@@ -936,7 +995,8 @@ export const useFormStore = create<FormStore>()(
                   equal,
                   state.userId,
                   state.branch,
-                  state.held[formId] === true
+                  state.held[formId] === true,
+                  holdsNothing
                 );
             const copies = waitingOf(
               formId,
@@ -1100,7 +1160,7 @@ export const useFormStore = create<FormStore>()(
             };
           }, DEVTOOLS_ACTION.discardEdits),
 
-        resumeWaiting: (formId, fits = () => true) => {
+        resumeWaiting: (formId, rules) => {
           const state = readFormStore();
           const scope = state.forms[formId];
           if (!scope) return undefined;
@@ -1117,7 +1177,7 @@ export const useFormStore = create<FormStore>()(
             current: scope.values,
             copies: old.map(toWaitingCopy),
             equal: scope.equal,
-            fits,
+            rules,
           });
           const next = copies.map(toStoredDraft);
           const dirty = !valuesEqual(values, document, scope.equal);
@@ -1201,6 +1261,11 @@ export const useFormStore = create<FormStore>()(
               saves: keep
                 ? current.saves
                 : withoutConflict(current.saves, formId),
+              // With nothing left to save, the document has no result to show.
+              saveAll:
+                keep || dirty
+                  ? current.saveAll
+                  : withoutFailedResult(current.saveAll, formId),
               draftsVersion: current.draftsVersion + 1,
             };
           }, DEVTOOLS_ACTION.resumeWaiting);

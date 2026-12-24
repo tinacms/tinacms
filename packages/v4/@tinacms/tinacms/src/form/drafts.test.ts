@@ -220,7 +220,7 @@ describe('form drafts', () => {
     reloadWithEdit();
     open();
     syncing();
-    store.getState().resumeWaiting(postA);
+    store.getState().resumeWaiting(postA, { fits: () => true });
     expect(form()?.values[title]).toBe('Mine');
     expect(formStatus(form())).toBe('dirty');
     expect(readDraft(postA)?.values).toEqual({
@@ -236,7 +236,7 @@ describe('form drafts', () => {
     open();
     syncing();
     store.getState().setFieldValue(postA, summary, 'Typed');
-    store.getState().resumeWaiting(postA);
+    store.getState().resumeWaiting(postA, { fits: () => true });
     expect(form()?.values).toEqual({ [title]: 'Mine', [summary]: 'Typed' });
     expect(readWaitingDrafts(postA)).toEqual([]);
   });
@@ -246,7 +246,7 @@ describe('form drafts', () => {
     open();
     syncing();
     typeTitle('Typed now');
-    store.getState().resumeWaiting(postA);
+    store.getState().resumeWaiting(postA, { fits: () => true });
     expect(form()?.values[title]).toBe('Typed now');
     expect(waitingOf()).toEqual([
       {
@@ -264,8 +264,8 @@ describe('form drafts', () => {
     open();
     syncing();
     typeTitle('Typed now');
-    store.getState().resumeWaiting(postA);
-    store.getState().resumeWaiting(postA);
+    store.getState().resumeWaiting(postA, { fits: () => true });
+    store.getState().resumeWaiting(postA, { fits: () => true });
     expect(form()?.values[title]).toBe('Earlier');
     expect(waitingOf()).toEqual([
       {
@@ -274,7 +274,7 @@ describe('form drafts', () => {
         leftover: true,
       },
     ]);
-    store.getState().resumeWaiting(postA);
+    store.getState().resumeWaiting(postA, { fits: () => true });
     expect(form()?.values[title]).toBe('Typed now');
   });
 
@@ -329,7 +329,7 @@ describe('form drafts', () => {
     reloadWithEdit();
     open();
     syncing();
-    store.getState().resumeWaiting(postA);
+    store.getState().resumeWaiting(postA, { fits: () => true });
     simulateReload();
     open();
     expect(waitingOf()).toHaveLength(1);
@@ -398,7 +398,7 @@ describe('form drafts', () => {
     open();
     syncing();
     failWrites((key) => key === draftKey(postA));
-    store.getState().resumeWaiting(postA);
+    store.getState().resumeWaiting(postA, { fits: () => true });
     expect(form()?.values[title]).toBe('Mine');
     expect(readWaitingDrafts(postA)).toHaveLength(1);
     expect(store.getState().unstored[postA]).toBe(true);
@@ -466,7 +466,7 @@ describe('form drafts', () => {
     open();
     syncing();
     otherTabAddsCopy('Other tab');
-    store.getState().resumeWaiting(postA);
+    store.getState().resumeWaiting(postA, { fits: () => true });
     expect([
       form()?.values[title],
       ...waitingOf().map((copy) => copy.values.title),
@@ -475,7 +475,8 @@ describe('form drafts', () => {
 
   it('row 9: a second Resume keeps every earlier collision value', () => {
     threeValues();
-    const resume = () => store.getState().resumeWaiting(postA);
+    const resume = () =>
+      store.getState().resumeWaiting(postA, { fits: () => true });
     resume();
     expect(form()?.values[title]).toBe('TYPED C');
     for (let at = 0; at < 4; at++) {
@@ -491,9 +492,9 @@ describe('form drafts', () => {
     reloadWithEdit('Earlier');
     open();
     typeTitle('Typed now');
-    store.getState().resumeWaiting(postA);
+    store.getState().resumeWaiting(postA, { fits: () => true });
     failWrites((key) => key.endsWith('#waiting'));
-    store.getState().resumeWaiting(postA);
+    store.getState().resumeWaiting(postA, { fits: () => true });
     expect(form()?.values[title]).toBe('Typed now');
     expect(readDraft(postA)?.values.title).toBe('Typed now');
     expect(readWaitingDrafts(postA).map((copy) => copy.values.title)).toEqual([
@@ -501,7 +502,7 @@ describe('form drafts', () => {
     ]);
     expect(store.getState().failures[postA]).toBeGreaterThan(0);
     expect(store.getState().hidden[postA]).toBeUndefined();
-    store.getState().resumeWaiting(postA);
+    store.getState().resumeWaiting(postA, { fits: () => true });
     expect(store.getState().swapFailures[postA]).toBe(2);
   });
 
@@ -510,7 +511,7 @@ describe('form drafts', () => {
     open();
     syncing();
     failWrites((key) => key === draftKey(postA));
-    store.getState().resumeWaiting(postA);
+    store.getState().resumeWaiting(postA, { fits: () => true });
     expect(store.getState().hidden[postA]).toBe(true);
     expect(readWaitingDrafts(postA)).toHaveLength(1);
     simulateReload();
@@ -524,7 +525,7 @@ describe('form drafts', () => {
     open();
     syncing();
     failWrites((key) => key === draftKey(postA));
-    store.getState().resumeWaiting(postA);
+    store.getState().resumeWaiting(postA, { fits: () => true });
     expect(store.getState().hidden[postA]).toBe(true);
     store.getState().discardEdits(postA);
     expect(store.getState().hidden[postA]).toBeUndefined();
@@ -535,9 +536,9 @@ describe('form drafts', () => {
     open();
     syncing();
     typeTitle('Typed now');
-    store.getState().resumeWaiting(postA);
+    store.getState().resumeWaiting(postA, { fits: () => true });
     store.getState().markSaved(postA);
-    store.getState().resumeWaiting(postA);
+    store.getState().resumeWaiting(postA, { fits: () => true });
     expect(
       waitingOf().every((copy) => Object.keys(copy.values).length > 0)
     ).toBe(true);

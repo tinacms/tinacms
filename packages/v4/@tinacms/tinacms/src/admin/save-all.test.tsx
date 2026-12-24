@@ -652,7 +652,7 @@ describe('Save All guards', () => {
     expect(
       within(await openResults(user)).getAllByRole('listitem')[0]
     ).toHaveTextContent(
-      'Failed: This document no longer exists. Refresh and try again.'
+      'Failed: This document no longer exists. Your edits are kept under Review unsaved.'
     );
     expect(useFormStore.getState().forms[toFormId(POST)]?.status).toBe(
       'edited'
@@ -732,11 +732,15 @@ describe('Save All guards', () => {
       expect(useFormStore.getState().saveAll.running).toBeNull()
     );
     frame.mockRestore();
-    await act(async () => {
+    act(() => {
       for (const callback of frames.splice(0)) callback(0);
-      await new Promise((resolve) => setTimeout(resolve, 500));
     });
-    expect(screen.getByText('Save All: 1 document not saved')).toBeVisible();
+    // The last run's toast leaves on a timer that starts once `act` has
+    // flushed, so wait for one toast here, outside it.
+    await waitFor(() =>
+      expect(screen.getAllByText(/^Save All: /)).toHaveLength(1)
+    );
+    expect(screen.getByText('Save All: 2 documents not saved')).toBeVisible();
   });
 
   it('raises no toast when a failed run had no conflict', async () => {

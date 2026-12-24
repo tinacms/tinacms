@@ -12,14 +12,20 @@ import {
   type RefObject,
   use,
   useEffect,
+  useEffectEvent,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
 import { ContentError } from '../core/content/contract';
+import { toFieldAddress } from '../core/field/address';
+import { fieldEqualityFor } from '../core/form/compare';
 import { resolveFormHooks } from '../core/form/hooks';
+import { documentShapeOf, TEMPLATE_KEY } from '../core/schema/children';
 import type { CollectionSchema } from '../core/schema/types';
 import { useBranchView } from '../editor/branch';
+import { copyRulesFor } from '../editor/copy-rules';
 import { TinaRuntimeContext } from '../editor/context';
 import { useSaveDocument } from '../editor/content-queries';
 import { readFormBindings } from '../editor/form-bindings';
@@ -32,6 +38,7 @@ import {
   isServerFieldRefusal,
   saveDocument,
 } from '../editor/save-pipeline';
+import { editsOf } from '../form/resume';
 import {
   type FormId,
   type SaveAllResult,
@@ -42,6 +49,7 @@ import {
   isStaleTicket,
   summarizeSaves,
   takeScopeTicket,
+  toWaitingCopy,
   unresolvedConflictIds,
   useAnyFormDirty,
   useAnySaveRunning,
@@ -51,12 +59,15 @@ import {
 } from '../form/form-store';
 import { formatAdminRoute } from './routing';
 import { firstInvalidField } from './first-invalid-field';
+import { useAdminRoute } from './use-admin-route';
 import { revealForm } from './one-view';
 import { saveFailureWords } from './save-failure';
 import { dismissSaveFailedToast, leaveToaster } from './document-form';
 import { statusWords } from './status-words';
 
 const FOCUS_CLICK_MS = 400;
+
+const TEMPLATE_ADDRESS = toFieldAddress(TEMPLATE_KEY);
 
 const RUN_STOPPED = 'the run stopped';
 
@@ -126,10 +137,14 @@ const failureOf = (
   }
   if (cause instanceof ContentError) {
     const stop = STOPPING_CODES.includes(cause.code);
+    const { title, text } = saveFailureWords(cause);
     const words =
-      cause.code === 'not-found' || cause.code === 'invalid-template'
+      cause.code === 'invalid-template'
         ? cause.message
-        : saveFailureWords(cause).title;
+        : cause.code === 'not-found'
+          ? // The toast's title without "Couldn't save.": the row says "Failed".
+            `This document no longer exists. ${text}`
+          : title;
     return { result: { status: 'failed', words }, stop };
   }
   return {
@@ -172,7 +187,6 @@ function useSaveAllRun(viewResults: () => void): () => Promise<string> {
     const ticket = takeScopeTicket();
     dismissConflictToast();
     startStore.startSaveAll(snapshot.length);
-    const conflicted: FormId[] = [];
     const record = (formId: FormId, result: SaveAllResult) => {
       if (!isStaleTicket(ticket)) {
         useFormStore.getState().recordSaveAllResult(formId, result);
@@ -238,8 +252,8 @@ function useSaveAllRun(viewResults: () => void): () => Promise<string> {
               status: 'not-saved',
               words: saveFailureWords(cause).title,
               conflict: true,
+              template: context().forms[formId]?.values[TEMPLATE_ADDRESS],
             });
-            conflicted.push(formId);
             continue;
           }
           outcome = failureOf(cause, stage, formId, collection);
@@ -249,8 +263,12 @@ function useSaveAllRun(viewResults: () => void): () => Promise<string> {
         }
         record(formId, outcome.result);
         if (!outcome.stop) continue;
+        const unresolved = unresolvedConflictIds(context());
         for (const rest of snapshot.slice(index + 1)) {
-          if (formStatus(context().forms[rest]) === 'dirty') {
+          if (
+            formStatus(context().forms[rest]) === 'dirty' &&
+            !unresolved.includes(rest)
+          ) {
             record(rest, { status: 'not-saved', words: RUN_STOPPED });
           }
         }
@@ -261,8 +279,7 @@ function useSaveAllRun(viewResults: () => void): () => Promise<string> {
       if (!isStaleTicket(ticket)) useFormStore.getState().endSaveAll();
     }
     if (!isStaleTicket(ticket)) {
-      const unresolved = unresolvedConflictIds(useFormStore.getState());
-      const count = conflicted.filter((id) => unresolved.includes(id)).length;
+      const count = unresolvedConflictIds(useFormStore.getState()).length;
       if (count > 0) showConflictToast(count, viewResults);
     }
     return statusWords(summarizeSaves(useFormStore.getState()), branch?.mode);
@@ -276,18 +293,136 @@ const STATUS_WORDS = {
   'not-saved': 'Not saved',
 } as const;
 
+/** How the row of an unresolved conflict can be answered. */
+function useConflictAnswer(
+  formId: FormId,
+  result: SaveAllResult
+): 'resume' | 'reload' | 'open' | undefined {
+  const runtime = use(TinaRuntimeContext);
+  return useFormStore((state) => {
+    if (result.status !== 'not-saved') return undefined;
+    if (!unresolvedConflictIds(state).includes(formId)) return undefined;
+    const collection = runtime?.schema.collections.find(
+      ({ name }) => name === state.collections[formId]
+    );
+    const shape = collection && documentShapeOf(collection, result.template);
+    if (runtime && collection && shape) {
+      const equal = fieldEqualityFor(shape.fields, {
+        documentPath: formId,
+        registry: runtime.registry,
+      });
+      const rules = copyRulesFor(
+        collection,
+        result.template,
+        formId,
+        runtime.registry
+      );
+      const fits = state.waiting[formId]?.some(
+        (copy) => editsOf(toWaitingCopy(copy), equal, rules).fitting.length > 0
+      );
+      if (fits) return 'resume';
+    }
+    return state.promptDown[formId] ? 'reload' : 'open';
+  });
+}
+
+const UNFIT_ROW_WORDS = {
+  reload: 'Your edits are kept. Reload to copy or discard them.',
+  open: 'Your edits are kept. Open the document to copy or discard them.',
+} as const;
+
+function SaveResultRow({
+  formId,
+  result,
+  close,
+}: {
+  formId: FormId;
+  result: SaveAllResult;
+  close: () => void;
+}) {
+  const collection = useFormStore((state) => state.collections[formId]);
+  const saving = useFormStore(
+    (state) =>
+      state.savePending[formId] === true ||
+      state.saves[formId]?.phase === 'saving'
+  );
+  const answer = useConflictAnswer(formId, result);
+  const { navigate } = useAdminRoute();
+  const words =
+    answer === 'reload' || answer === 'open'
+      ? UNFIT_ROW_WORDS[answer]
+      : result.status === 'failed' || result.status === 'not-saved'
+        ? result.words
+        : result.status === 'saved-with-warning'
+          ? 'Saved, but an afterSave hook failed'
+          : undefined;
+  return (
+    <li className='flex flex-col gap-0.5'>
+      <span className='min-w-0 truncate font-medium' title={formId}>
+        {documentName(formId)}
+      </span>
+      <span>
+        <strong className='font-semibold'>{STATUS_WORDS[result.status]}</strong>
+        {words ? `: ${words}` : null}
+      </span>
+      {result.status !== 'saved' && collection ? (
+        <span className='flex items-center gap-3'>
+          <a
+            className='text-primary underline'
+            onClick={() => {
+              close();
+              revealForm();
+            }}
+            href={formatAdminRoute({
+              view: 'document',
+              collection,
+              path: formId,
+            })}
+            aria-label={`Open ${documentName(formId)}`}
+          >
+            Open
+          </a>
+          {answer === 'resume' ? (
+            <Button
+              variant='outline'
+              size='sm'
+              disabled={saving}
+              aria-label={`Resume ${documentName(formId)}`}
+              onClick={() => {
+                close();
+                revealForm();
+                useFormStore.getState().requestResume(formId);
+                navigate({ view: 'document', collection, path: formId });
+              }}
+            >
+              Resume
+            </Button>
+          ) : null}
+        </span>
+      ) : null}
+    </li>
+  );
+}
+
 function SaveResults({
   open,
   setOpen,
   trigger,
+  onGone,
 }: {
   open: boolean;
   setOpen: (open: boolean) => void;
   trigger: RefObject<HTMLButtonElement | null>;
+  /** The last row went while the list, or its button, had the editor's attention. */
+  onGone: () => void;
 }) {
   const { results } = useSaveAllState();
-  const collections = useFormStore((state) => state.collections);
   const entries = formEntries(results);
+  const leave = useEffectEvent(() => {
+    if (open || document.activeElement === trigger.current) onGone();
+  });
+  // A layout cleanup runs while the button is still in the page.
+  useLayoutEffect(() => () => leave(), []);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
@@ -309,50 +444,32 @@ function SaveResults({
         className='w-80 max-w-[calc(100vw-1rem)]'
       >
         <ul className='m-0 flex list-none flex-col gap-2 p-0'>
-          {entries.map(([formId, result]) => {
-            const words =
-              result.status === 'failed' || result.status === 'not-saved'
-                ? result.words
-                : result.status === 'saved-with-warning'
-                  ? 'Saved, but an afterSave hook failed'
-                  : undefined;
-            const collection = collections[formId];
-            return (
-              <li key={formId} className='flex flex-col gap-0.5'>
-                <span className='min-w-0 truncate font-medium' title={formId}>
-                  {documentName(formId)}
-                </span>
-                <span>
-                  <strong className='font-semibold'>
-                    {STATUS_WORDS[result.status]}
-                  </strong>
-                  {words ? `: ${words}` : null}
-                </span>
-                {result.status !== 'saved' && collection ? (
-                  <a
-                    className='text-primary underline'
-                    onClick={() => {
-                      setOpen(false);
-                      revealForm();
-                    }}
-                    href={formatAdminRoute({
-                      view: 'document',
-                      collection,
-                      path: formId,
-                    })}
-                    aria-label={`Open ${documentName(formId)}`}
-                  >
-                    Open
-                  </a>
-                ) : null}
-              </li>
-            );
-          })}
+          {entries.map(([formId, result]) => (
+            <SaveResultRow
+              key={formId}
+              formId={formId}
+              result={result}
+              close={() => setOpen(false)}
+            />
+          ))}
         </ul>
       </PopoverContent>
     </Popover>
   );
 }
+
+// Focus goes to Save all, or to the main region when Save all is off.
+const focusAfterResults = (saveAll: HTMLElement | null) => {
+  const active = document.activeElement;
+  if (active && active !== document.body && active.isConnected) return;
+  if (saveAll && !saveAll.matches(':disabled, [aria-disabled="true"]')) {
+    saveAll.focus();
+    return;
+  }
+  const main = document.querySelector<HTMLElement>('[data-main-region]');
+  main?.setAttribute('tabindex', '-1');
+  main?.focus();
+};
 
 /** Why Save All is off, when the editor can act on it. Disabled with no words means a save runs or nothing is dirty. */
 const useBlockedMessage = (): string | undefined => {
@@ -371,6 +488,7 @@ const useBlockedMessage = (): string | undefined => {
 export function SaveAllControl() {
   const [resultsOpen, setResultsOpen] = useState(false);
   const resultsButton = useRef<HTMLButtonElement | null>(null);
+  const saveAllButton = useRef<HTMLButtonElement | null>(null);
   const run = useSaveAllRun(() => setResultsOpen(true));
   const anyConflict = useFormStore(
     (state) => unresolvedConflictIds(state).length > 0
@@ -391,6 +509,7 @@ export function SaveAllControl() {
   const label = failed > 0 ? `Save all, ${failed} failed` : 'Save all';
   const button: ReactNode = (
     <Button
+      ref={saveAllButton}
       variant='primary'
       size='sm'
       icon={failed > 0 ? 'error' : Save}
@@ -465,6 +584,11 @@ export function SaveAllControl() {
           open={resultsOpen}
           setOpen={setResultsOpen}
           trigger={resultsButton}
+          onGone={() => {
+            setResultsOpen(false);
+            // After the popover's own focus return.
+            setTimeout(() => focusAfterResults(saveAllButton.current));
+          }}
         />
       ) : null}
       <span

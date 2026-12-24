@@ -121,7 +121,7 @@ export function saveFailureWords(
         return {
           ...failure(
             'This document no longer exists.',
-            'Refresh and try again.',
+            'Your edits are kept under Review unsaved.',
             false,
             'Dismiss'
           ),

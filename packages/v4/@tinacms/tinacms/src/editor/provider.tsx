@@ -16,7 +16,8 @@ import { authSliceOf } from '../core/auth/slice';
 import { currentBranchOf } from '../core/branch/contract';
 import { toFieldAddress } from '../core/field/address';
 import { createFieldRegistry } from '../core/field/registry';
-import { fieldEqualityFor } from '../core/form/compare';
+import { ABSENT_OBJECT_KEY } from '../core/form/absent';
+import { fieldEqualityFor, sameValue } from '../core/form/compare';
 import {
   createFormHookRegistry,
   resolveFormHooks,
@@ -60,8 +61,10 @@ import {
   useFormStore,
   valuesEqual,
 } from '../form/form-store';
+import { isRecord } from '../utils/is-record';
+import { copyRulesFor } from './copy-rules';
 import { editsOf, holdsOnlyUnfit, unfitPartOf } from '../form/resume';
-import { type CopyFit, editFits, originTemplateOf } from '../form/template-fit';
+import { type CopyRules, originTemplateOf } from '../form/template-fit';
 import { MediaPickerHost } from '../plugins/media-manager/media-picker-host';
 import { SELF_CONTAINED_VALIDATORS } from '../plugins/validators/core-validators.schema';
 import { DEFAULT_RPC_URL } from '../rpc/proxy';
@@ -285,7 +288,8 @@ const syncSeededForm = (
   dropFieldTargets: () => void,
   collectionName: string,
   rememberSaved: (values: TinaDocument) => void,
-  version: string | undefined
+  version: string | undefined,
+  holdsNothing: ((copy: StoredDraft) => boolean) | undefined
 ) => {
   const incoming = toFormValues(ingested);
   const before = useFormStore.getState().forms[formId];
@@ -303,7 +307,9 @@ const syncSeededForm = (
     valuesEqual(incoming, before.values, equal) &&
     JSON.stringify(incoming) !== JSON.stringify(before.values);
   seededFormId.current = formId;
-  useFormStore.getState().registerForm(formId, incoming, equal, version);
+  useFormStore
+    .getState()
+    .registerForm(formId, incoming, equal, version, holdsNothing);
   useFormStore.getState().registerCollection(formId, collectionName);
   const signature = seedSignatureOf(formId, userId, seedValues);
   if (seededSignature.current === null) {
@@ -354,34 +360,72 @@ const causeOf = (
   return same ? 'kept' : 'changed';
 };
 
+// What "Copy edits" writes: in a nested object, a key that was never filled is
+// left out, and so is an object with nothing left. List items go as stored.
+const filledOnly = (value: unknown, baseline: unknown): unknown => {
+  if (!isRecord(value)) return value;
+  const before = isRecord(baseline) ? baseline : {};
+  const kept = Object.entries(value).flatMap(([key, nested]) => {
+    const neverFilled = nested === null && (before[key] ?? null) === null;
+    if (key === ABSENT_OBJECT_KEY || neverFilled) return [];
+    const filled = filledOnly(nested, before[key]);
+    return filled === undefined ? [] : [[key, filled] as const];
+  });
+  return kept.length > 0 ? Object.fromEntries(kept) : undefined;
+};
+
+// One object when every copy agrees, else one per copy, oldest first.
+const mergeCopied = (
+  perCopy: Record<string, unknown>[]
+): UnfitEdits['values'] => {
+  const merged: Record<string, unknown> = {};
+  let differ = false;
+  for (const fields of perCopy) {
+    for (const [name, value] of Object.entries(fields)) {
+      if (name in merged && !sameValue(merged[name], value)) differ = true;
+      merged[name] = value;
+    }
+  }
+  if (!differ) return merged;
+  return perCopy.filter(
+    (fields, index) =>
+      Object.keys(fields).length > 0 &&
+      perCopy.findIndex((other) => sameValue(other, fields)) === index
+  );
+};
+
 const unfitEditsOf = (
   copies: readonly StoredDraft[],
   template: string | undefined,
   schema: CollectionSchema | undefined,
   equal: ReturnType<typeof fieldEqualityFor>,
-  fits: CopyFit
+  rules: CopyRules
 ): UnfitEdits | null => {
   const templates = schema?.templates ?? [];
   const labels = new Map<string, string>();
-  const values: Record<string, unknown> = {};
-  for (const copy of copies) {
+  const perCopy = copies.map((copy) => {
     const waiting = toWaitingCopy(copy);
     const origin = templates.find(
       ({ name }) => name === originTemplateOf(copy)
     );
-    for (const address of editsOf(waiting, equal, fits).unfit) {
+    const values: Record<string, unknown> = {};
+    for (const address of editsOf(waiting, equal, rules).unfit) {
       const field = origin?.fields.find(({ name }) => name === address);
       labels.set(address, field?.label ?? address);
-      values[address] = waiting.values[address] ?? null;
+      const value = filledOnly(
+        waiting.values[address],
+        waiting.baseline[address]
+      );
+      if (value !== undefined) values[address] = value;
     }
-  }
+    return values;
+  });
   if (labels.size === 0) return null;
   const current = templates.find(({ name }) => name === template);
   return {
     template: current ? templateTitle(current) : (template ?? ''),
     fields: [...new Set(labels.values())],
-    values,
-    refused: copies.some((copy) => copy.cause === 'conflict'),
+    values: mergeCopied(perCopy),
   };
 };
 
@@ -392,15 +436,14 @@ const buildStaleDraftActions = (
   collection: DocumentShape,
   schema: CollectionSchema | undefined,
   equal: ReturnType<typeof fieldEqualityFor>,
+  rules: CopyRules,
   resetForm: (values: TinaDocument) => void,
   advanceSeedKey: (formId: FormId) => void,
   dropFieldTargets: () => void
 ): StaleDraftActions | null => {
   if (!copies?.length) return null;
-  const fits: CopyFit = (copy, name) =>
-    editFits(schema, originTemplateOf(copy), collection.template, name);
   const resumable = copies.filter(
-    (copy) => !holdsOnlyUnfit(toWaitingCopy(copy), equal, fits)
+    (copy) => !holdsOnlyUnfit(toWaitingCopy(copy), equal, rules)
   );
   const newest = resumable.at(-1);
   const labels = new Map(
@@ -415,7 +458,7 @@ const buildStaleDraftActions = (
       for (const name of Object.keys(copy.values)) {
         const address = toFieldAddress(name);
         const held =
-          fits(toWaitingCopy(copy), name) &&
+          rules.fits(toWaitingCopy(copy), address) &&
           !equal(address, copy.values[name], copy.baseline[name]) &&
           !equal(address, copy.values[name], ingested[name]);
         const label = labels.get(name) ?? name;
@@ -430,16 +473,17 @@ const buildStaleDraftActions = (
   // While Resume is offered, its Discard leaves the edits Resume cannot take.
   const remainderOf = newest
     ? (copy: StoredDraft) => {
-        const kept = unfitPartOf(toWaitingCopy(copy), equal, fits);
+        const kept = unfitPartOf(toWaitingCopy(copy), equal, rules);
         return kept ? toStoredDraft(kept) : undefined;
       }
     : undefined;
   return {
     cause: newest ? causeOf(newest, ingested, equal) : 'template',
     leftoverFields: shown,
-    unfit: unfitEditsOf(copies, collection.template, schema, equal, fits),
+    unfit: unfitEditsOf(copies, collection.template, schema, equal, rules),
+    refused: copies.some((copy) => copy.cause === 'conflict'),
     resume: () => {
-      const values = readFormStore().resumeWaiting(formId, fits);
+      const values = readFormStore().resumeWaiting(formId, rules);
       if (!values) return;
       resetForm(toDocument(values));
       advanceSeedKey(formId);
@@ -561,7 +605,8 @@ function useSeededFormSync(
   dropUploadTargets: () => void,
   collectionName: string,
   rememberSaved: (values: TinaDocument) => void,
-  version: string | undefined
+  version: string | undefined,
+  holdsNothing: ((copy: StoredDraft) => boolean) | undefined
 ) {
   const reseeds = useRef(0);
   const [seedKey, setSeedKey] = useState(() => `${formId}#${reseeds.current}`);
@@ -596,7 +641,8 @@ function useSeededFormSync(
       dropFieldTargets,
       collectionName,
       rememberSaved,
-      version
+      version,
+      holdsNothing
     );
   }, [
     formId,
@@ -611,6 +657,7 @@ function useSeededFormSync(
     collectionName,
     rememberSaved,
     version,
+    holdsNothing,
   ]);
 
   const discardEdits = useCallback(() => {
@@ -702,6 +749,24 @@ export function FormProvider({
     registry,
     hooks
   );
+  const schema = runtime.schema.collections.find(
+    ({ name }) => name === collection.name
+  );
+  const rules = useMemo(
+    () =>
+      copyRulesFor(schema ?? collection, collection.template, path, registry),
+    [schema, collection, path, registry]
+  );
+  // A new document's copy that holds no edit goes when the document opens on a file.
+  const hasFile = document !== undefined;
+  const holdsNothing = useMemo(() => {
+    if (!hasFile) return undefined;
+    return (copy: StoredDraft) => {
+      if (!copy.new) return false;
+      const { fitting, unfit } = editsOf(toWaitingCopy(copy), equal, rules);
+      return fitting.length === 0 && unfit.length === 0;
+    };
+  }, [hasFile, equal, rules]);
   // What a fresh form instance adopts from the store. It samples the store one time,
   // because RHF replaces its full error state each time the `errors` option changes
   // identity — a rebuild on each document would overwrite the live errors of the user.
@@ -751,7 +816,8 @@ export function FormProvider({
       dropUploadTargets,
       collection.name,
       rememberSaved,
-      version
+      version,
+      holdsNothing
     );
 
   const waiting = useFormStore((state) => offeredCopies(state, formId));
@@ -762,8 +828,9 @@ export function FormProvider({
         formId,
         ingested,
         collection,
-        runtime.schema.collections.find(({ name }) => name === collection.name),
+        schema,
         equal,
+        rules,
         methods.reset,
         advanceSeedKey,
         dropFieldTargets
@@ -773,8 +840,9 @@ export function FormProvider({
       formId,
       ingested,
       collection,
-      runtime,
+      schema,
       equal,
+      rules,
       methods,
       advanceSeedKey,
       dropFieldTargets,

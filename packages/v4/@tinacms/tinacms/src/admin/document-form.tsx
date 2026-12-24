@@ -68,6 +68,7 @@ import {
   useOptionalContentSlice,
   useStaleDraft,
 } from '../editor/hooks';
+import type { UnfitEdits } from '../editor/context';
 import {
   type FormId,
   useFormErrors,
@@ -79,6 +80,7 @@ import {
   useIsFormDirty,
   useSaveOrSaveAllRunning,
   type FormStore,
+  readFormStore,
   type ScopeTicket,
   isStaleTicket,
   takeScopeTicket,
@@ -994,11 +996,11 @@ const RESUME_TEXT = {
 } as const;
 
 // The prompt stays up after a copy, so the editor can still Discard.
-const copyEdits = async (values: Record<string, unknown>) => {
+const copyEdits = async (values: UnfitEdits['values']) => {
   const copied = await copyText(
     JSON.stringify(
       values,
-      // The marker of an absent object is form state, not an edit.
+      // The marker of an absent object is form state, also inside a list item.
       (key, value) => (key === ABSENT_OBJECT_KEY ? undefined : value),
       2
     )
@@ -1051,7 +1053,7 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
   const fieldCount = stale?.leftoverFields.length ?? 0;
   const template = stale?.unfit?.template;
   const unfitFields = stale?.unfit?.fields.join(', ');
-  const refused = stale?.unfit?.refused === true;
+  const refused = stale?.refused === true;
   // `stale` is a new object whenever the form changes. The toast must not show
   // again for that, so the effect keys on what the toast says, and the buttons
   // read the latest actions. While the confirm is open the buttons do nothing.
@@ -1060,8 +1062,28 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
     // Sonner returns focus to its toast; the new form column must find focus on `body`.
     leaveToaster();
     stale?.resume();
-    if (cause === 'conflict') showResumed(scope.formId, narrow);
+    const unsaved = formStatus(readFormStore().forms[scope.formId]) === 'dirty';
+    if (refused && unsaved) showResumed(scope.formId, narrow);
   });
+  // Save results asked for this Resume, also while the prompt is down.
+  const requested = useFormStore(
+    (state) => state.resumeRequest === scope.formId
+  );
+  const resumeRequested = useEffectEvent(() => {
+    const store = readFormStore();
+    if (store.resumeRequest !== scope.formId) return;
+    if (stale && stale.cause !== 'template') {
+      store.raisePrompt(scope.formId);
+      resume();
+    }
+    store.requestResume(undefined);
+  });
+  useEffect(() => {
+    if (!requested) return;
+    // After the effects that open the form on the document have run.
+    const timer = setTimeout(resumeRequested);
+    return () => clearTimeout(timer);
+  }, [requested]);
   // The picker closes with the discard. The toast's Discard button goes away with the copies,
   // so focus returns to the picker's opener, else to the form's scroll region.
   const confirmDiscard = () => {
@@ -1086,12 +1108,22 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
     if (confirming || !stale?.unfit) return;
     void copyEdits(stale.unfit.values);
   });
-  const toastId = `resume-draft:${scope.path}`;
+  // Sonner drops a toast that reuses the id of one it is still removing, so
+  // each refused save raises the prompt under a new id.
+  const refusals = useFormStore((state) => state.refusals[scope.formId]);
+  const toastId = refusals
+    ? `resume-draft:${scope.path}:${refusals}`
+    : `resume-draft:${scope.path}`;
+  const raisedId = useRef(toastId);
   useEffect(() => {
+    // The prompt under the last id goes, so two never show together.
+    if (raisedId.current !== toastId) toast.dismiss(raisedId.current);
+    raisedId.current = toastId;
     if (!cause) {
       toast.dismiss(toastId);
       return;
     }
+    if (requested) return;
     const discard = {
       label: 'Discard',
       destructive: true,
@@ -1116,13 +1148,12 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
     }
     toast({
       ...shared,
-      tone: cause === 'conflict' ? 'error' : 'warning',
-      title:
-        cause === 'conflict' ? REFUSED_TITLE : 'Resume your unsaved edits?',
+      tone: refused ? 'error' : 'warning',
+      title: refused ? REFUSED_TITLE : 'Resume your unsaved edits?',
       text:
         cause === 'leftover'
           ? leftoverText(fields ?? '', fieldCount)
-          : RESUME_TEXT[cause],
+          : RESUME_TEXT[refused ? 'conflict' : cause],
       action: { label: 'Resume', onClick: resume },
     });
   }, [
@@ -1134,6 +1165,7 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
     refused,
     toastId,
     narrow,
+    requested,
   ]);
   // A change of wording replaces the toast in place; only an empty list or a
   // different document takes it away.
@@ -1322,6 +1354,9 @@ function FormScroller({
   const remembered = useRef(0);
   const branchCard = useBranchSaveStore((state) => state.record !== null);
   const cardTop = useCardTop();
+  // The template prompt covers the last field on a narrow screen.
+  const unfit = useStaleDraft()?.cause === 'template';
+  const narrow = useTier() !== 'desktop';
   useEffect(() => {
     const element = scroller.current;
     if (!element) return;
@@ -1349,6 +1384,7 @@ function FormScroller({
       hidden={hidden}
       className={cn(
         'min-h-0 flex-1 overflow-y-auto outline-none',
+        unfit && narrow && 'pb-72',
         hidden && 'hidden'
       )}
       style={

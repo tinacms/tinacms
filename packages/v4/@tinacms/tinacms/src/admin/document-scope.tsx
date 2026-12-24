@@ -241,6 +241,13 @@ export function DocumentScope({
     };
   }, []);
   const loadFailed = loadError != null;
+  // A document that cannot be shown drops the Resume asked of it.
+  useEffect(() => {
+    if (!path || isLoading || formShows) return;
+    if (readFormStore().resumeRequest === toFormId(path)) {
+      readFormStore().requestResume(undefined);
+    }
+  }, [path, isLoading, formShows]);
   useEffect(() => {
     if (!(collection && path) || isLoading) return;
     const formId = toFormId(path);

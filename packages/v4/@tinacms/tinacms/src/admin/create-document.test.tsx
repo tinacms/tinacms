@@ -1,3 +1,4 @@
+import { toast } from '@tinacms/ui/components/toast';
 import { QueryClient } from '@tanstack/react-query';
 import {
   act,
@@ -20,6 +21,7 @@ import {
 import { asResolvedConfig } from '../config';
 import type { ContentProvider, DocumentEntry } from '../core/content/contract';
 import { definePlugin } from '../core/plugin';
+import type { TinaDocument } from '../core/schema/types';
 import { readDraft } from '../form/drafts';
 import { toFormId, useFormStore } from '../form/form-store';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
@@ -1072,5 +1074,74 @@ describe('after Create document', () => {
     await waitFor(() =>
       expect(screen.getByRole('heading', { name: 'say-"hi"' })).toHaveFocus()
     );
+  });
+});
+
+describe('a new document whose file appears before it is saved', () => {
+  const path = 'content/pages/launch.mdx';
+
+  const createPage = async (template: string, typed?: [RegExp, string]) => {
+    const user = userEvent.setup();
+    const view = renderAdmin('#/collections/page?max');
+    const dialog = await startDialog(user);
+    await user.click(
+      within(dialog).getByRole('combobox', { name: 'Template' })
+    );
+    await user.click(await screen.findByRole('option', { name: template }));
+    await user.type(
+      within(dialog).getByRole('textbox', { name: 'File name' }),
+      'launch'
+    );
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Create document' })
+    );
+    const [label, text] = typed ?? [];
+    const field = await screen.findByRole('textbox', {
+      name: label ?? /^(Headline|Venue)\b/,
+    });
+    if (text) await user.type(field, text);
+    return view;
+  };
+
+  const reload = (document: TinaDocument) => {
+    cleanup();
+    act(() => toast.dismiss());
+    useFormStore.setState(useFormStore.getInitialState(), true);
+    files.set(path, { path, document });
+    renderAdmin(`#/collections/page/${encodeURIComponent(path)}`);
+  };
+
+  const waiting = () => useFormStore.getState().waiting[toFormId(path)] ?? [];
+
+  it('drops a copy with no edits when the file opens', async () => {
+    await createPage('Article');
+    reload({ _template: 'article', headline: 'Theirs' });
+
+    expect(
+      await screen.findByRole('textbox', { name: /^Headline\b/ })
+    ).toHaveValue('Theirs');
+    expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull();
+    expect(screen.queryByText(/Unsaved edits kept/)).toBeNull();
+    expect(waiting()).toEqual([]);
+    expect(readDraft(toFormId(path))).toBeUndefined();
+  });
+
+  it('keeps a copy with a typed value and offers it', async () => {
+    await createPage('event', [/^Venue\b/, 'Town hall']);
+    reload({ _template: 'event', venue: 'Theirs' });
+
+    expect(await screen.findByRole('button', { name: 'Resume' })).toBeVisible();
+    expect(waiting()).toHaveLength(1);
+  });
+
+  it('names neither _template nor an untouched field on another template', async () => {
+    await createPage('event', [/^Venue\b/, 'Town hall']);
+    reload({ _template: 'article', headline: 'Theirs' });
+
+    expect(
+      await screen.findByText(
+        'This document now uses the Article template. Kept in this browser: Venue.'
+      )
+    ).toBeVisible();
   });
 });

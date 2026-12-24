@@ -386,7 +386,7 @@ async function sendToNewBranch(
             path: record.path,
             value,
             // With no `from`, the branch starts at the default one, where the
-            // form's version would be refused on every retry.
+            // server refuses the form's version on every retry.
             ...(record.from === undefined || baseRef === undefined
               ? {}
               : { baseRef }),

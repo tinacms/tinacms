@@ -80,10 +80,11 @@ export interface UnfitEdits {
   template: string;
   /** Labels of the fields, from the template each edit was typed on. */
   fields: string[];
-  /** Field name to the newest waiting value, `null` for a cleared field. */
-  values: Record<string, unknown>;
-  /** A copy still waits because a save was refused. */
-  refused: boolean;
+  /**
+   * Field name to waiting value. One object per copy, oldest first, when two
+   * copies hold different values for a field.
+   */
+  values: Record<string, unknown> | Record<string, unknown>[];
 }
 
 export interface StaleDraftActions {
@@ -91,10 +92,15 @@ export interface StaleDraftActions {
   /** Labels of the fields held in the newest leftover copy. */
   leftoverFields: string[];
   unfit: UnfitEdits | null;
+  /** A copy still waits because a save was refused. */
+  refused: boolean;
   /** The copies the prompt acts on. Discard takes the ones it was shown. */
   copies: readonly StoredDraft[];
   resume: () => void;
-  /** Removes the given copies. The caller confirms first. */
+  /**
+   * Removes the given copies. Edits the template cannot hold stay waiting while
+   * Resume is offered. The caller confirms first.
+   */
   discard: (copies: readonly StoredDraft[]) => void;
 }
 export const FormScopeContext = createContext<FormScope | null>(null);

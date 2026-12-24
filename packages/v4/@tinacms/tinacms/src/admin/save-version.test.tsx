@@ -9,7 +9,7 @@ import { ContentError, type DocumentEntry } from '../core/content/contract';
 import { definePlugin } from '../core/plugin';
 import type { TinaDocument } from '../core/schema/types';
 import { formStatus, toFormId, useFormStore } from '../form/form-store';
-import { writeWaitingDrafts } from '../form/drafts';
+import { readDraft, writeDraft, writeWaitingDrafts } from '../form/drafts';
 import { contentKeys } from '../editor/content-queries';
 import { FormProvider, TinaProvider } from '../editor/provider';
 import { Field, useFormSave } from '../editor';
@@ -417,7 +417,9 @@ describe('a document whose file was deleted', () => {
     expect(
       await screen.findByText("Couldn't save. This document no longer exists.")
     ).toBeVisible();
-    expect(screen.getByText('Refresh and try again.')).toBeVisible();
+    expect(
+      screen.getByText('Your edits are kept under Review unsaved.')
+    ).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
     expect(files[PAGE]).toBeUndefined();
     expect(statusOf()).toBe('dirty');
@@ -435,7 +437,7 @@ describe('a document whose file was deleted', () => {
     expect(
       await screen.findByRole('dialog', { name: 'Save results' })
     ).toHaveTextContent(
-      'This document no longer exists. Refresh and try again.'
+      'This document no longer exists. Your edits are kept under Review unsaved.'
     );
   });
 });
@@ -741,7 +743,9 @@ describe('a Save All conflict', () => {
       expect(announced()).toBe('Save failed: 1 of 2 documents')
     );
     expect(saveAll()).toHaveAccessibleName('Save all, 1 failed');
-    await waitFor(() => expect(screen.queryByText(/^Save All: /)).toBeNull());
+    expect(
+      await screen.findByText('Save All: 1 document not saved')
+    ).toBeVisible();
 
     await goTo(PAGE);
     await resume();
@@ -750,5 +754,228 @@ describe('a Save All conflict', () => {
     expect(
       useFormStore.getState().saveAll.results[toFormId(PAGE)]
     ).toBeUndefined();
+  });
+});
+
+describe('the copied edits and Discard of waiting copies', () => {
+  const meta = { _template: 'guide', title: 'About', summary: 'Short' };
+
+  it('copies every distinct value, a cleared field as "" and no unfilled key', async () => {
+    writeWaitingDrafts(toFormId(GUIDE), [
+      { values: { ...meta, summary: '' }, baseline: meta },
+      {
+        values: {
+          ...meta,
+          summary: 'Second',
+          meta: { note: 'n', other: null, deep: { x: null } },
+        },
+        baseline: meta,
+      },
+    ]);
+    asReference();
+    const { user } = await open(GUIDE);
+    expect(await copiedEdits(user)).toEqual([
+      { summary: '' },
+      { summary: 'Second', meta: { note: 'n' } },
+    ]);
+  });
+
+  it('keeps the unfit edit of a draft in its live slot through Discard', async () => {
+    const draft = {
+      values: { ...meta, title: 'Mine', summary: 'Short mine' },
+      baseline: meta,
+    };
+    writeDraft(toFormId(GUIDE), draft);
+    asReference();
+    const real = localStorage.setItem.bind(localStorage);
+    let full = true;
+    vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      if (full && key.endsWith('#waiting')) throw new Error('full');
+      real(key, value);
+    });
+    consoleGuard.expect(/could not store the draft/);
+    const { user } = await open(GUIDE);
+    await resume();
+    await discardPrompt(user);
+
+    // Nothing could be stored, so the draft stays whole.
+    expect(readDraft(toFormId(GUIDE))).toEqual(draft);
+    expect(await resume()).toBeVisible();
+
+    full = false;
+    await discardPrompt(user);
+    expect(await screen.findByText(TEMPLATE_TEXT)).toBeVisible();
+    expect(readDraft(toFormId(GUIDE))).toBeUndefined();
+    expect(await copiedEdits(user)).toEqual({ summary: 'Short mine' });
+  });
+
+  it('says the save failed when an older copy decides the prompt', async () => {
+    writeWaitingDrafts(toFormId(GUIDE), [
+      { values: { ...meta, title: 'Older' }, baseline: meta },
+    ]);
+    const { user } = await open(GUIDE);
+    await type(user, 'Summary', ' mine');
+    asReference();
+    await user.click(saveButton());
+
+    expect(await screen.findByText('Couldn’t save your changes')).toBeVisible();
+    await waitFor(() =>
+      expect(screen.queryByText('Resume your unsaved edits?')).toBeNull()
+    );
+  });
+
+  it('raises the prompt again for a second refusal right after Resume', async () => {
+    const { user } = await open();
+    await type(user, 'Title', ' mine');
+    write(PAGE, { title: 'About', tag: 'b' });
+    await user.click(saveButton());
+    await user.click(await resume());
+    write(PAGE, { title: 'About', tag: 'c' });
+    await user.click(screen.getByRole('button', { name: /^Save all/ }));
+
+    await waitFor(() =>
+      expect(screen.getByText('Couldn’t save your changes')).toBeVisible()
+    );
+    expect(await resume()).toBeVisible();
+  });
+
+  it('asks for no save after a Resume that leaves nothing to save', async () => {
+    const { user } = await open();
+    await type(user, 'Title', ' mine');
+    await goTo(OTHER);
+    write(PAGE, { title: 'About mine', tag: 'a' });
+    await user.click(screen.getByRole('button', { name: /^Save all/ }));
+    await waitFor(() =>
+      expect(useFormStore.getState().saveAll.running).toBeNull()
+    );
+    await goTo(PAGE);
+    await user.click(await resume());
+
+    await waitFor(() =>
+      expect(useFormStore.getState().saveAll.results).toEqual({})
+    );
+    expect(
+      screen.queryByText('Your changes are back on top of the saved version.')
+    ).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save again' })).toBeNull();
+  });
+});
+
+describe('a Save results row of a refused document', () => {
+  const saveAll = () => screen.getByRole('button', { name: /^Save all/ });
+  const results = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(
+      await screen.findByRole('button', { name: 'Save results' })
+    );
+    return screen.findByRole('dialog', { name: 'Save results' });
+  };
+  const refusedAway = async () => {
+    const opened = await open();
+    await type(opened.user, 'Title', ' mine');
+    await goTo(OTHER);
+    await input('Title');
+    write(PAGE, { title: 'About', tag: 'theirs' });
+    await opened.user.click(saveAll());
+    await screen.findByText('Save All: 1 document not saved');
+    return opened;
+  };
+  const resumeRow = { name: 'Resume about.mdx' };
+
+  it('resumes it after leaving and reopening it, with no prompt before', async () => {
+    const { user } = await refusedAway();
+    await goTo(PAGE);
+    await screen.findByRole('button', { name: 'Resume' });
+    await goTo(OTHER);
+    await goTo(PAGE);
+    await input('Title');
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull()
+    );
+
+    await user.click(
+      within(await results(user)).getByRole('button', resumeRow)
+    );
+    await waitFor(async () =>
+      expect(await input('Title')).toHaveValue('About mine')
+    );
+    await save(user);
+    expect(files[PAGE]?.document).toEqual({
+      title: 'About mine',
+      tag: 'theirs',
+    });
+  });
+
+  it('resumes a document not opened since, from another route', async () => {
+    const { user } = await refusedAway();
+    await user.click(
+      within(await results(user)).getByRole('button', resumeRow)
+    );
+    await waitFor(async () =>
+      expect(await input('Title')).toHaveValue('About mine')
+    );
+    expect(
+      await screen.findByText(
+        'Your changes are back on top of the saved version.'
+      )
+    ).toBeVisible();
+  });
+
+  it('runs no Resume later when the document could not be shown', async () => {
+    const { user, client, refetch } = await refusedAway();
+    client.removeQueries({ queryKey: contentKeys.all() });
+    failGet = true;
+    await user.click(
+      within(await results(user)).getByRole('button', resumeRow)
+    );
+    await waitFor(() =>
+      expect(useFormStore.getState().resumeRequest).toBeUndefined()
+    );
+    failGet = false;
+    await refetch();
+    await waitFor(async () =>
+      expect(await input('Title')).toHaveValue('About')
+    );
+    expect(useFormStore.getState().waiting[toFormId(PAGE)]).toHaveLength(1);
+  });
+
+  it('has no Resume when no edit fits, and says where to answer', async () => {
+    const { user } = await open(GUIDE);
+    await type(user, 'Summary', ' mine');
+    await goTo(OTHER);
+    await input('Title');
+    asReference();
+    await user.click(saveAll());
+    await screen.findByText('Save All: 1 document not saved');
+
+    const dialog = await results(user);
+    expect(dialog).toHaveTextContent(
+      'Your edits are kept. Open the document to copy or discard them.'
+    );
+    expect(
+      within(dialog).queryByRole('button', { name: /^Resume/ })
+    ).toBeNull();
+    await user.keyboard('{Escape}');
+    await goTo(GUIDE);
+    await screen.findByText(TEMPLATE_TEXT);
+    await goTo(OTHER);
+    expect(await results(user)).toHaveTextContent(
+      'Your edits are kept. Reload to copy or discard them.'
+    );
+  });
+
+  it('moves focus off the list when its last row goes, and stays closed', async () => {
+    consoleGuard.expect(/Save failed/);
+    const { user } = await open();
+    await type(user, 'Title', ' mine');
+    delete files[PAGE];
+    await user.click(saveAll());
+    await results(user);
+    act(() => useFormStore.getState().clearFailedResult(toFormId(PAGE)));
+
+    await waitFor(() => expect(document.activeElement).not.toBe(document.body));
+    expect(document.activeElement).toBe(saveAll());
+    await user.click(saveAll());
+    await screen.findByRole('button', { name: 'Save results' });
+    expect(screen.queryByRole('dialog', { name: 'Save results' })).toBeNull();
   });
 });
