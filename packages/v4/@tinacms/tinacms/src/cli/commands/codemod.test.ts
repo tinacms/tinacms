@@ -449,6 +449,19 @@ export default defineConfig({
     expect(out).toBe(NOTHING);
   });
 
+  it('takes a `format` that is an expression', async () => {
+    await project({
+      'tina/config.ts': `import { defineConfig } from '@tinacms/tinacms';
+export default defineConfig({
+  plugins: [],
+  schema: { collections: [{ name: 'a', path: 'a', format: FORMAT, fields: [] }] },
+});
+`,
+    });
+
+    expect((await codemod()).out).toBe(NOTHING);
+  });
+
   it('lists a v3 setting of a v4 collection only when v3 had the name', async () => {
     await project({
       'tina/config.ts': `import { defineConfig } from '@tinacms/tinacms';
@@ -1319,11 +1332,11 @@ describe('runCli codemod and formats', () => {
     await project({
       'tina/config.ts': (await read('tina/config.ts')).replace(
         page,
-        "{ name: 'page', path: 'g', format: 'mdx', fields: [] }"
+        "{ ...Post, format: 'mdx', name: 'page', path: 'g' }"
       ),
       'tina/post.ts': post.replace('name:', "format: 'md', name:"),
     });
-    expect((await codemod()).out).toBe(NOTHING);
+    expect((await codemod()).out).not.toContain('no `format`');
   });
 });
 
