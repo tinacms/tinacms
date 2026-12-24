@@ -956,6 +956,24 @@ describe('the toast after Resume', () => {
     );
   });
 
+  it('does not show when Resume is pressed while a save runs', async () => {
+    const { user } = await open();
+    await type(user, 'Title', ' mine');
+    write(PAGE, { title: 'About', tag: 'theirs' });
+    await save(user);
+    const prompt = await resume();
+    await type(user, 'Tag', ' more');
+    let release = () => {};
+    holdWrite = new Promise((resolve) => {
+      release = resolve;
+    });
+    await user.click(saveButton());
+    await user.click(prompt);
+    act(release);
+    await waitFor(() => expect(phaseOf()).not.toBe('saving'));
+    expect(screen.queryByText(back)).toBeNull();
+  });
+
   it('closes when a save is stopped by validation', async () => {
     const { user } = await resumed(requiredTitle);
     await user.clear(await input('Title'));

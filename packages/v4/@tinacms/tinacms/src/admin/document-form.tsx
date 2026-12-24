@@ -1089,9 +1089,13 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
     stale?.resume();
     const store = readFormStore();
     const unsaved = formStatus(store.forms[scope.formId]) === 'dirty';
-    // A prompt that follows needs an answer first, and two would stack.
+    // A prompt that follows needs an answer first, and two would stack. A save
+    // already running reports its own result.
     const prompted = offeredCopies(store, scope.formId) !== undefined;
-    if (refused && unsaved && !prompted) showResumed(scope.formId, narrow);
+    const saving = store.saves[scope.formId]?.phase === 'saving';
+    if (refused && unsaved && !prompted && !saving) {
+      showResumed(scope.formId, narrow);
+    }
   });
   // Save results asked for this Resume, also while the prompt is down.
   const requested = useFormStore(
