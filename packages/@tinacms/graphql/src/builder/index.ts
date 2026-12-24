@@ -1350,6 +1350,7 @@ export class Builder {
         return astBuilder.InputValueDefinition({
           name: field.name,
           list: field.list,
+          required: field.list && field.itemRequired,
           type: await this._updateCollectionDocumentMutationType(field),
         });
       case 'rich-text':
@@ -1363,6 +1364,7 @@ export class Builder {
         return astBuilder.InputValueDefinition({
           name: field.name,
           list: field.list,
+          required: field.list && field.itemRequired,
           type: astBuilder.TYPES.String,
         });
       // return astBuilder.InputValueDefinition({
@@ -1644,6 +1646,7 @@ Visit https://tina.io/docs/r/content-fields/#list-fields/ for more information
           name: field.name,
           list: field.list,
           required: field.required,
+          itemRequired: field.itemRequired,
           type: await this._buildObjectOrUnionData(
             this.tinaSchema.getTemplatesForCollectable(field)
           ),

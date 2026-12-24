@@ -412,7 +412,9 @@ export const makeFilter = ({
       } else if (dataType === 'number') {
         operands = resolvedValues.map((resolvedValue) => {
           if (isList) {
-            return resolvedValue.map((listValue) => Number(listValue));
+            return resolvedValue
+              .filter((listValue) => listValue != null)
+              .map(Number);
           }
           return Number(resolvedValue);
         });
@@ -428,13 +430,15 @@ export const makeFilter = ({
       } else if (dataType === 'boolean') {
         operands = resolvedValues.map((resolvedValue) => {
           if (isList) {
-            return resolvedValue.map((listValue) => {
-              return (
-                (typeof listValue === 'boolean' && listValue) ||
-                listValue === 'true' ||
-                listValue === '1'
-              );
-            });
+            return resolvedValue
+              .filter((listValue) => listValue != null)
+              .map((listValue) => {
+                return (
+                  (typeof listValue === 'boolean' && listValue) ||
+                  listValue === 'true' ||
+                  listValue === '1'
+                );
+              });
           }
           return (
             (typeof resolvedValue === 'boolean' && resolvedValue) ||
@@ -589,11 +593,7 @@ export const makeFilterSuffixes = (
     for (const filter of filterChain) {
       // A list has a single sort key. A later item may match even when
       // the key prefix does not.
-      if (
-        filter.list &&
-        (filter.type === 'datetime' || filter.type === 'string')
-      )
-        return;
+      if (filter.list) return;
       const idx = indexFields.indexOf(filter.pathExpression);
       if (idx === -1) {
         // filter chain path expression not present on index

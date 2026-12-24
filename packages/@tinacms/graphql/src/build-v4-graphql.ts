@@ -170,21 +170,22 @@ export async function buildV4GraphQL(
             ...item,
             ...base,
             list: true,
-            ...(item.type !== 'reference'
-              ? { itemRequired: item.required }
-              : {}),
+            itemRequired: item.required,
           } as TinaField;
         }
-        const list = f.type === 'array';
+        const object =
+          f.type === 'array'
+            ? { ...base, list: true as const, itemRequired: true }
+            : { ...base, list: false as const };
         if (templates?.length) {
           if (templates.some((t) => t.fields.length === 0))
             throw new Error(`Empty array template at ${location}`);
-          return { ...base, type: 'object', list, templates };
+          return { ...object, type: 'object', templates };
         }
         if (f.fields) {
           const children = mapFields(f.fields, location, false, markdown);
           if (!children.length) return;
-          return { ...base, type: 'object', list, fields: children };
+          return { ...object, type: 'object', fields: children };
         }
         throw new Error(`Missing fields at ${location}`);
       }

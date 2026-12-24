@@ -465,6 +465,7 @@ export type ReferenceField = (
 ) &
   BaseField & {
     type: 'reference';
+    itemRequired?: boolean;
     /**
      * The names of the collections this field can use as a reference
      * ```ts
@@ -687,6 +688,7 @@ export type ObjectField<WithNamespace extends boolean = false> = (
      * When used without `list: true`, this does not do anything.
      */
     openFormOnCreate?: boolean;
+    itemRequired?: boolean;
   } & (
     | {
         type: 'object';

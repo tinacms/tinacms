@@ -11,11 +11,11 @@ For both v3 and v4 projects, omit empty filter types and unsupported rich-text l
 
 Reference lists can target templated collections. Partial updates to templated documents preserve omitted rich-text lists.
 
-V4 string, number, boolean, image, datetime and rich-text lists keep their stored values when omitted from an update. Required lists reject empty arrays, and each list's item validator determines whether entries can be null.
+V4 lists keep their stored values when omitted from an update. Required lists reject empty arrays, and scalar and reference lists respect required item validators.
 
 GraphQL mutations validate submitted v4 select values against the configured options. Omitting a select field on update preserves its stored value.
 
-Filtering a string or datetime list by an item may scan the sorted index to find matches beyond the first entry. These queries can be slower on large v3 and v4 collections.
+Number and boolean list filters ignore null entries. Filtering a list by an item may scan the sorted index to find matches beyond the first entry. These queries can be slower on large v3 and v4 collections.
 
 Existing datetime sort keys and scalar comparisons stay compatible with previously indexed documents. No full reindex is required for this change.
 

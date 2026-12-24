@@ -1387,3 +1387,104 @@ it.each([
     expect(JSON.parse(readFile()).optionalDates).toEqual([]);
   }
 );
+
+it.each([
+  'updatePost(relativePath:"lists.json",params:$params)',
+  'updateDocument(collection:"post",relativePath:"lists.json",params:{post:$params})',
+])(
+  'checks required reference and object arrays through %s',
+  async (mutation) => {
+    const validators = [{ name: 'required' }];
+    const fields = [
+      post.fields[0],
+      { ...post.fields[3], validators },
+      { ...post.fields[4], validators },
+      {
+        name: 'related',
+        type: 'array',
+        validators,
+        of: {
+          name: 'target',
+          type: 'reference',
+          collections: ['post'],
+          validators,
+        },
+      },
+    ];
+    const original = {
+      title: 'Old',
+      authors: [{ score: 0 }],
+      blocks: [{ _template: 'hero', title: 'Hi' }],
+      related: ['posts/lists.json'],
+    };
+    const { database, readFile } = await indexDocument(
+      {
+        ...lock,
+        primitives: { ...lock.primitives, reference: 1, number: 1 },
+        schema: { collections: [{ ...post, fields }] },
+      },
+      'posts/lists.json',
+      JSON.stringify(original)
+    );
+    const save = (params: Record<string, unknown>) =>
+      resolve({
+        database,
+        variables: { params },
+        silenceErrors: true,
+        query: `mutation($params: PostMutation!) { saved: ${mutation} { ... on Post { title } } }`,
+      });
+    for (const name of ['related', 'authors', 'blocks']) {
+      for (const value of [[], null]) {
+        expect((await save({ [name]: value })).errors?.[0].message).toContain(
+          'Required list: ' + name
+        );
+        expect(readFile()).toBe(JSON.stringify(original));
+      }
+    }
+    expect((await save({ related: [null] })).errors?.[0].message).toMatch(
+      /related.*not to be null/
+    );
+    expect((await save({ title: 'New' })).errors).toBeUndefined();
+    expect(JSON.parse(readFile())).toEqual({ ...original, title: 'New' });
+  }
+);
+
+it('distinguishes null list entries from zero and false in collection filters', async () => {
+  const fields = [
+    { name: 'scores', type: 'array', of: { name: 'score', type: 'number' } },
+    { name: 'flags', type: 'array', of: { name: 'flag', type: 'boolean' } },
+  ];
+  const { database } = await indexDocument(
+    {
+      ...lock,
+      primitives: { array: 1, number: 1, boolean: 1 },
+      schema: { collections: [{ ...post, fields }] },
+    },
+    'posts/null.json',
+    JSON.stringify({ scores: [null, 1], flags: [null, true] }),
+    {
+      'posts/match.json': JSON.stringify({
+        scores: [1, 0],
+        flags: [true, false],
+      }),
+    }
+  );
+  const result = await resolve({
+    database,
+    variables: {},
+    query: `{
+    sortedScores:postConnection(sort:"scores",filter:{scores:{eq:0}}){edges{node{id}}}
+    sortedFlags:postConnection(sort:"flags",filter:{flags:{eq:false}}){edges{node{id}}}
+    scores:postConnection(filter:{scores:{eq:0}}){edges{node{id}}}
+    flags:postConnection(filter:{flags:{eq:false}}){edges{node{id}}}
+  }`,
+  });
+  expect(result.errors).toBeUndefined();
+  const match = { edges: [{ node: { id: 'posts/match.json' } }] };
+  expect(result.data).toEqual({
+    scores: match,
+    flags: match,
+    sortedScores: match,
+    sortedFlags: match,
+  });
+});

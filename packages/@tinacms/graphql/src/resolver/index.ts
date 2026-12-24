@@ -1850,7 +1850,10 @@ export class Resolver {
         value.some(
           (item: unknown) =>
             item == null ||
-            ((field.type === 'string' || field.type === 'image') && item === '')
+            ((field.type === 'string' ||
+              field.type === 'image' ||
+              field.type === 'reference') &&
+              item === '')
         )
       ) {
         throw new Error(`Expected a value for each item in ${field.name}`);
@@ -1880,7 +1883,9 @@ export class Resolver {
       }
       if (
         fieldValue === null &&
-        (field.type === 'datetime' || field.type === 'rich-text') &&
+        (field.type === 'datetime' ||
+          field.type === 'rich-text' ||
+          (field.type === 'object' && field.itemRequired !== undefined)) &&
         field.list
       ) {
         if (field.type === 'datetime' && field.required)
