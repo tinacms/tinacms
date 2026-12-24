@@ -2735,3 +2735,166 @@ describe('TinaMediaStore — upload and delete prompt behaviour is unchanged', (
     expect(prompt.mock.calls[0][0].allowSaveToProtectedBranch).toBe(true);
   });
 });
+
+describe('TinaMediaStore — finding what was just uploaded', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const signedUrl = () =>
+    makeJsonResponse(200, {
+      signedUrl: 'https://s3.example/x',
+      requestId: 'r1',
+    });
+
+  const page = (filenames: string[], cursor: string | number = 0) =>
+    makeJsonResponse(200, {
+      files: filenames.map((filename) => ({
+        filename,
+        src: `https://assets.example/${filename}`,
+      })),
+      directories: [],
+      cursor,
+    });
+
+  const persistPng = async (store: TinaMediaStore) => {
+    stubS3PutOk();
+    const settled = store
+      .persist([
+        {
+          directory: 'uploads',
+          file: new File(['x'], 'a.png', { type: 'image/png' }),
+        },
+      ])
+      .then(
+        (media) => ({ media, error: undefined }),
+        (error: Error) => ({ media: undefined, error })
+      );
+    await vi.advanceTimersByTimeAsync(32_000);
+    return settled;
+  };
+
+  const unlisted = `"a.png" was uploaded but couldn't be listed. Refresh the media library to find it.`;
+
+  it.each([false, true])(
+    'returns a file from a later page (branch workflow: %s)',
+    async (usingProtectedBranch) => {
+      const { store, fetchWithToken, alerts } = buildStore({
+        usingProtectedBranch,
+      });
+      fetchWithToken
+        .mockResolvedValueOnce(signedUrl())
+        .mockResolvedValueOnce(page(['0.png'], 'next'))
+        .mockResolvedValueOnce(page(['a.png']));
+
+      const { media } = await persistPng(store);
+
+      expect(media).toMatchObject([{ filename: 'a.png' }]);
+      expect(fetchWithToken.mock.calls[2][0]).toContain('&cursor=next');
+      expect(alerts.warn).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    ['is not in the listing', () => page(['0.png'])],
+    ['listing fails', () => makeJsonResponse(401, {})],
+    ['listing repeats its cursor', () => page(['0.png'], 'same')],
+  ])('names the file when it %s', async (_, listing) => {
+    const { store, fetchWithToken, alerts } = buildStore();
+    fetchWithToken
+      .mockResolvedValueOnce(signedUrl())
+      .mockImplementation(async () => listing());
+
+    await expect(persistPng(store)).resolves.toEqual({ media: [] });
+
+    expect(alerts.warn).toHaveBeenCalledExactlyOnceWith(unlisted, 0);
+    expect(fetchWithToken.mock.calls.length).toBeLessThanOrEqual(3);
+  });
+
+  it('stops after 1000 pages', async () => {
+    const { store, fetchWithToken, alerts } = buildStore();
+    let cursor = 0;
+    fetchWithToken
+      .mockResolvedValueOnce(signedUrl())
+      .mockImplementation(async () => page([], `${++cursor}`));
+
+    await persistPng(store);
+
+    expect(cursor).toBe(1000);
+    expect(alerts.warn).toHaveBeenCalledExactlyOnceWith(unlisted, 0);
+  });
+
+  it.each(['workflow failed', 'Timed out waiting for workflow status'])(
+    'names every sent file when the branch workflow ends with "%s"',
+    async (reason) => {
+      const { store, fetchWithToken, alerts, events } = buildStore({
+        usingProtectedBranch: true,
+        waitForEditorialWorkflowStatus: vi
+          .fn()
+          .mockRejectedValue(new Error(reason)),
+      });
+      const onError = vi.fn();
+      events.subscribe('media:workflow:error', onError);
+      fetchWithToken.mockImplementation(async () => signedUrl());
+
+      await expect(persistPng(store)).resolves.toEqual({ media: [] });
+
+      expect(onError).toHaveBeenCalledOnce();
+      expect(alerts.warn).toHaveBeenCalledExactlyOnceWith(
+        `The branch workflow didn't finish. "a.png" may have been saved.`,
+        0
+      );
+    }
+  );
+
+  it.each([
+    [
+      'times out',
+      vi.fn().mockResolvedValue({}),
+      'Time out waiting for upload to complete. "a.png" may still have been saved.',
+    ],
+    [
+      'fails',
+      vi.fn().mockRejectedValue(new Error('Failed to fetch')),
+      'Failed to fetch. "a.png" may still have been saved.',
+    ],
+    [
+      'reports a failed upload',
+      vi.fn().mockResolvedValue({ error: true, message: 'Too large' }),
+      'Too large',
+    ],
+  ])(
+    'explains a direct upload whose status request %s',
+    async (_, getRequestStatus, message) => {
+      const { store, fetchWithToken, api, alerts } = buildStore();
+      api.getRequestStatus = getRequestStatus;
+      fetchWithToken.mockResolvedValueOnce(signedUrl());
+
+      const { error } = await persistPng(store);
+
+      expect(error?.message).toBe(message);
+      expect(alerts.warn).not.toHaveBeenCalled();
+    }
+  );
+
+  it('warns about nothing when the upload is cancelled', async () => {
+    const { store, events, alerts } = buildStore({
+      usingProtectedBranch: true,
+      autoConfirmMediaBranchPrompt: false,
+    });
+    events.subscribe('media:workflow:confirm-branch', (event) =>
+      event.onCancel()
+    );
+
+    await expect(persistPng(store)).resolves.toEqual({ media: [] });
+
+    expect(alerts.warn).not.toHaveBeenCalled();
+  });
+});

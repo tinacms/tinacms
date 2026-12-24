@@ -45,6 +45,11 @@ interface MediaWorkflowRequest {
   targetRepoPath?: string;
 }
 
+/** TinaCloud itself said the request failed, as opposed to us not hearing back. */
+class MediaRequestFailedError extends Error {}
+
+const MAX_UPLOADED_ENTRY_PAGES = 1000;
+
 const MEDIA_WORKFLOW_STEP = {
   BRANCH: 1,
   CONTENT: 2,
@@ -508,7 +513,7 @@ export class TinaMediaStore implements MediaStore {
       const { error, message } = await this.api.getRequestStatus(requestId);
       if (error !== undefined) {
         if (error) {
-          throw new Error(message);
+          throw new MediaRequestFailedError(message);
         } else {
           // success
           return;
@@ -571,11 +576,20 @@ export class TinaMediaStore implements MediaStore {
         });
       }
 
-      let entries: Media[] = [];
+      let entries: Media[] | undefined;
       await this.finalizeMediaWorkflow(branchContext, async () => {
         entries = await this.fetchUploadedEntries(media);
       });
-      return entries;
+      if (!entries) {
+        const names = media
+          .map((item) => `"${sanitizeFilename(item.file.name)}"`)
+          .join(', ');
+        this.cms.alerts.warn(
+          `The branch workflow didn't finish. ${names} may have been saved.`,
+          0
+        );
+      }
+      return entries ?? [];
     } catch (err) {
       this.resetWorkflowState();
       this.cms.events.dispatch({ type: 'media:workflow:finish' });
@@ -591,10 +605,8 @@ export class TinaMediaStore implements MediaStore {
     // Sanitize the new file's name so the upload URL, the stored asset, and the
     // value later matched in fetchUploadedEntries all agree (macOS exposes
     // filenames in NFD form). Only uploads sanitize — see prepareProtectedMediaBranch.
-    const path = this.joinMediaPath(
-      item.directory,
-      sanitizeFilename(item.file.name)
-    );
+    const filename = sanitizeFilename(item.file.name);
+    const path = this.joinMediaPath(item.directory, filename);
     // The URL is signed for this type, so the PUT must send exactly that value.
     const contentType = item.file.type || 'application/octet-stream';
     const contentTypeQuery = `?contentType=${encodeURIComponent(contentType)}`;
@@ -639,10 +651,19 @@ export class TinaMediaStore implements MediaStore {
     }
 
     if (waitForStatus) {
-      await this.waitForRequestStatus(
-        requestId,
-        'Time out waiting for upload to complete'
-      );
+      try {
+        await this.waitForRequestStatus(
+          requestId,
+          'Time out waiting for upload to complete'
+        );
+      } catch (err) {
+        if (err instanceof MediaRequestFailedError) throw err;
+        let reason = String(err);
+        if (err instanceof Error) reason = err.message;
+        throw new Error(
+          `${reason.replace(/\.$/, '')}. "${filename}" may still have been saved.`
+        );
+      }
     }
   }
 
@@ -668,49 +689,73 @@ export class TinaMediaStore implements MediaStore {
    * Constructing those URLs on the client would mirror server-side branch
    * routing and CDN-host logic, which is fragile to keep in sync.
    *
-   * Best-effort: items not found within the first page of their directory
-   * (e.g. very large directories) are omitted from the result rather than
-   * throwing — the upload itself already succeeded.
+   * Best-effort: the upload has already succeeded, so a file that can't be
+   * listed is left out of the result and named in a warning instead.
    */
   private async fetchUploadedEntries(
     media: MediaUploadOptions[]
   ): Promise<Media[]> {
     const byDirectory = this.groupMediaByDirectory(media);
 
-    const thumbnailSizes = [
-      { w: 75, h: 75 },
-      { w: 400, h: 400 },
-      { w: 1000, h: 1000 },
-    ];
-
     const results: Media[] = [];
     for (const [directory, items] of byDirectory) {
-      let listed: MediaList;
-      try {
-        listed = await this.list({
-          directory,
-          limit: Math.max(100, items.length * 4),
-          thumbnailSizes,
-        });
-      } catch (err) {
-        console.error('Failed to fetch canonical media entries:', err);
-        continue;
-      }
-
-      const found = new Map<string, Media>();
-      for (const entry of listed.items) {
-        if (entry.type === 'file') {
-          found.set(entry.filename, entry);
+      // The server stores the file under the sanitized name we sent at upload
+      // time, so match the canonical listing on the same value.
+      const names = items.map((item) => sanitizeFilename(item.file.name));
+      const found = await this.findListedFiles(directory, names);
+      for (const name of names) {
+        const entry = found.get(name);
+        if (entry) {
+          results.push(entry);
+        } else {
+          this.cms.alerts.warn(
+            `"${name}" was uploaded but couldn't be listed. Refresh the media library to find it.`,
+            0
+          );
         }
-      }
-      for (const item of items) {
-        // The server stores the file under the sanitized name we sent at
-        // upload time, so match the canonical listing on the same value.
-        const entry = found.get(sanitizeFilename(item.file.name));
-        if (entry) results.push(entry);
       }
     }
     return results;
+  }
+
+  /**
+   * Pages through `directory` until every name in `names` is found, the pages
+   * run out, or a page fails. Returns whatever was found by then.
+   */
+  private async findListedFiles(
+    directory: string,
+    names: string[]
+  ): Promise<Map<string, Media>> {
+    const missing = new Set(names);
+    const found = new Map<string, Media>();
+    const seenCursors = new Set<MediaList['nextOffset']>();
+    let offset: MediaList['nextOffset'];
+
+    try {
+      for (let page = 0; page < MAX_UPLOADED_ENTRY_PAGES; page++) {
+        const { items, nextOffset } = await this.list({
+          directory,
+          offset,
+          limit: Math.max(100, names.length * 4),
+          thumbnailSizes: [
+            { w: 75, h: 75 },
+            { w: 400, h: 400 },
+            { w: 1000, h: 1000 },
+          ],
+        });
+        for (const entry of items) {
+          if (entry.type === 'file' && missing.delete(entry.filename)) {
+            found.set(entry.filename, entry);
+          }
+        }
+        if (!missing.size || !nextOffset || seenCursors.has(nextOffset)) break;
+        seenCursors.add(nextOffset);
+        offset = nextOffset;
+      }
+    } catch (err) {
+      console.error('Failed to fetch canonical media entries:', err);
+    }
+    return found;
   }
 
   /** Media root as a `/uploads/`-style prefix for local `src` values. */
