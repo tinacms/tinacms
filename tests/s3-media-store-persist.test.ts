@@ -112,11 +112,11 @@ const bucketStore = (keys: string[], mediaRoot = '') => {
   const client = S3Client.prototype as unknown as {
     send(command: {
       constructor: { name: string };
-      input: { Key: string; Prefix: string };
+      input: { Key?: string; Prefix?: string };
     }): Promise<unknown>;
   };
   vi.spyOn(client, 'send').mockImplementation(async (command) => {
-    const { Key, Prefix } = command.input;
+    const { Key = '', Prefix = '' } = command.input;
     switch (command.constructor.name) {
       case 'HeadObjectCommand':
         if (!bucket.has(Key)) throw { $metadata: { httpStatusCode: 404 } };
@@ -124,13 +124,15 @@ const bucketStore = (keys: string[], mediaRoot = '') => {
       case 'DeleteObjectCommand':
         bucket.delete(Key);
         return {};
-      default:
+      case 'ListObjectsCommand':
         return {
           Contents: [...bucket]
             .filter((key) => key.startsWith(Prefix))
             .filter((key) => !key.slice(Prefix.length).includes('/'))
             .map((Key) => ({ Key })),
         };
+      default:
+        throw new Error(`unexpected ${command.constructor.name}`);
     }
   });
   putFetch.mockImplementation(async (signedUrl: string) => {
@@ -236,6 +238,17 @@ describe('S3MediaStore.delete', () => {
       expect(listed.items.map((item) => item.id)).toEqual([items[0].id]);
     }
   );
+
+  it('gives an upload under a mediaRoot an id relative to it', async () => {
+    const { store, upload } = bucketStore([], 'media');
+    const { items } = await upload('posts', 'photo.png');
+    const listed = await store.list({ directory: 'posts' });
+
+    expect(items[0].id).toBe('posts/photo.png');
+    expect(listed.items.map((item) => item.id)).toEqual([
+      'media/posts/photo.png',
+    ]);
+  });
 
   it.each(['', 'media'])(
     'removes only the listed file (mediaRoot "%s")',
