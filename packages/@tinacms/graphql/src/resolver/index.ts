@@ -1860,6 +1860,7 @@ export class Resolver {
         case 'datetime':
           if (field.list && Array.isArray(fieldValue)) {
             accum[fieldName] = fieldValue.map((item: unknown) => {
+              if (item === null && !field.required) return null;
               if (typeof item !== 'string') throw new Error('Invalid Date');
               // Match the serialized document so reindexing removes the
               // same list sort key that the mutation wrote.

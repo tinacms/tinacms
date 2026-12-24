@@ -1117,11 +1117,11 @@ it.each([false, true])(
   }
 );
 
-const indexRequiredDates = () => {
+const indexDates = (required: boolean) => {
   const dates = {
     name: 'dates',
     type: 'array',
-    validators: [{ name: 'required' }],
+    validators: required ? [{ name: 'required' }] : [],
     of: { name: 'date', type: 'datetime' },
   };
   return indexDocument(
@@ -1140,7 +1140,7 @@ const indexRequiredDates = () => {
 };
 
 it('skips null datetime entries with and without an explicit sort', async () => {
-  const { database } = await indexRequiredDates();
+  const { database } = await indexDates(true);
   for (const sort of [undefined, 'dates']) {
     for (const [date, totalCount] of [
       ['1970-01-01', 0],
@@ -1158,8 +1158,38 @@ it('skips null datetime entries with and without an explicit sort', async () => 
   }
 });
 
+it.each([
+  'updatePost(relativePath:"dates.json",params:$params)',
+  'updateDocument(collection:"post",relativePath:"dates.json",params:{post:$params})',
+])('round-trips nullable datetime entries through %s', async (mutation) => {
+  const { database, readFile } = await indexDates(false);
+  const read = async () =>
+    resolve({
+      database,
+      variables: {},
+      query: '{ post(relativePath:"dates.json") { title dates } }',
+    });
+  const original = await read();
+  expect(original.data?.post).toMatchObject({ dates: [null, '2026-04-03'] });
+  const result = await resolve({
+    database,
+    variables: { params: { ...original.data?.post, title: 'Edited' } },
+    query: `mutation($params: PostMutation!) { saved: ${mutation} { ... on Post { title dates } } }`,
+    silenceErrors: true,
+  });
+  const expected = {
+    title: 'Edited',
+    dates: [null, '2026-04-03T00:00:00.000Z'],
+  };
+  expect(result.errors).toBeUndefined();
+  expect(result.data?.saved).toEqual(expected);
+  expect(JSON.parse(readFile())).toMatchObject(expected);
+  await database.indexContentByPaths(['posts/dates.json']);
+  expect((await read()).data?.post).toEqual(expected);
+});
+
 it('rejects clearing a required datetime list before writing', async () => {
-  const { database, readFile } = await indexRequiredDates();
+  const { database, readFile } = await indexDates(true);
   const previous = readFile();
   for (const query of [
     'mutation { updatePost(relativePath:"dates.json",params:{dates:null}){title} }',
