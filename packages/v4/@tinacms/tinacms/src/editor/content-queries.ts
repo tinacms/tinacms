@@ -21,13 +21,24 @@ import {
 } from '../core/content/contract';
 import { invariant } from '../core/invariant';
 import {
+  documentShapeOf,
   fieldsetsOf,
   fieldsOf,
   scalarItemOf,
   TEMPLATE_KEY,
 } from '../core/schema/children';
 import type { FieldSchema, TinaDocument } from '../core/schema/types';
-import { takeScopeTicket, useFormStore } from '../form/form-store';
+import {
+  isEdited,
+  isStaleTicket,
+  takeScopeTicket,
+  toDocument,
+  toFormId,
+  toFormValues,
+  useFormStore,
+  valuesEqual,
+} from '../form/form-store';
+import { ingestShape } from '../core/form/ingest';
 import { RpcError } from '../rpc/proxy';
 import { type SavedDocument, TinaRuntimeContext } from './context';
 import { isMissingRouteError } from './rpc-errors';
@@ -262,8 +273,36 @@ export const useSaveDocument = (): DocumentSave => {
       throw toServerSaveError(cause);
     }
   };
+  const reread = useRereadDocument();
+  const checkMovedDocument = async ({
+    collection,
+    path,
+  }: SaveDocumentInput) => {
+    const { moved, forms } = useFormStore.getState();
+    const scope = forms[toFormId(path)];
+    const schema = schemaOf(collection);
+    if (!moved[toFormId(path)] || !isEdited(scope) || !schema) return;
+    const ticket = takeScopeTicket();
+    const stale = () => isStaleTicket(ticket);
+    const file = await reread(collection, path, stale);
+    if (stale()) throw new ContentError('conflict');
+    if (!file) return;
+    const shape = documentShapeOf(schema, file.document[TEMPLATE_KEY]);
+    const own = documentShapeOf(schema, toDocument(scope.values)[TEMPLATE_KEY]);
+    if (!shape || shape.template !== own?.template) {
+      throw new ContentError('invalid-template');
+    }
+    const theirs = ingestShape(file.document, shape, {
+      documentPath: path,
+      registry: runtime.registry,
+    });
+    if (!valuesEqual(toFormValues(theirs), scope.baseline, scope.equal)) {
+      throw new ContentError('conflict');
+    }
+  };
   const mutation = useMutation({
-    mutationFn: (input: SaveDocumentInput): Promise<SavedEntry> => {
+    mutationFn: async (input: SaveDocumentInput): Promise<SavedEntry> => {
+      await checkMovedDocument(input);
       if (savesThroughServer(input.collection)) return saveThroughServer(input);
       if (input.isNew) {
         invariant(

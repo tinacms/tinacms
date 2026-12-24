@@ -61,6 +61,7 @@ beforeEach(() => {
     collections: {},
     revealOnOpen: {},
     savePending: {},
+    moved: {},
     saveAll: IDLE_SAVE_ALL,
   });
   useBranchSaveStore.setState({ record: null, reopen: null, saveAgain: null });

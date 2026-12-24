@@ -351,3 +351,72 @@ describe('useFormSaveState', () => {
     expect(result.current).toMatchObject({ saving: true, busy: true });
   });
 });
+
+describe('forms a save to a new branch takes along', () => {
+  const NEW = 'docs/a-edits';
+
+  it('moves them as unsaved, without their old save result', () => {
+    const stop = editOnMain();
+    store.getState().setSavePhase(postB, { phase: 'saved' });
+    store.getState().setBranch(NEW, [postA], [postB]);
+    stop();
+
+    const state = store.getState();
+    expect(formStatus(state.forms[postB])).toBe('dirty');
+    expect(state.moved).toEqual({ [postB]: true });
+    expect(state.saves[postA]).toBeDefined();
+    expect(state.saves[postB]).toBeUndefined();
+    expect(readDraft(postB, undefined, NEW)?.values.title).toBe('Other edit');
+    expect(readDraft(postB, undefined, 'main')).toBeUndefined();
+  });
+
+  it('keeps the draft under the old branch when the new write fails', () => {
+    const stop = editOnMain();
+    const newKey = draftKey(postB, undefined, NEW);
+    failWrites((key) => key.startsWith(newKey));
+    store.getState().setBranch(NEW, [postA], [postB]);
+    stop();
+
+    const state = store.getState();
+    expect(state.forms[postB]?.values[title]).toBe('Other edit');
+    expect(state.unstored[postB]).toBe(true);
+    expect(state.failures[postB]).toBe(1);
+    expect(readDraft(postB, undefined, 'main')?.values.title).toBe(
+      'Other edit'
+    );
+  });
+
+  it('keeps the mark through a second move, and drops it on a good save', () => {
+    const stop = editOnMain();
+    store.getState().setBranch(NEW, [postA], [postB]);
+    store.getState().setBranch('docs/again', [postB]);
+    expect(store.getState().moved[postB]).toBe(true);
+    store.getState().markSaved(postB, { [title]: 'Other edit' });
+    stop();
+
+    expect(store.getState().moved[postB]).toBeUndefined();
+  });
+
+  it('keeps the mark through Discard, Resume and a conflict', () => {
+    const stop = editOnMain();
+    store.getState().setBranch(NEW, [], [postB]);
+    store.getState().setAsideForConflict(postB, { [title]: 'Theirs' });
+    expect(store.getState().moved[postB]).toBe(true);
+    store.getState().resumeWaiting(postB);
+    expect(store.getState().moved[postB]).toBe(true);
+    store.getState().discardEdits(postB);
+    stop();
+
+    expect(store.getState().moved[postB]).toBe(true);
+  });
+
+  it('keeps a new document new through the move', () => {
+    const fresh = toFormId('posts/new.mdx');
+    store.getState().setBranch('main');
+    store.getState().seedNewDocument(fresh, { [title]: 'Fresh' });
+    store.getState().setBranch(NEW, [], [fresh]);
+
+    expect(store.getState().forms[fresh]).toMatchObject({ isNew: true });
+    expect(store.getState().moved[fresh]).toBe(true);
+  });
+});
