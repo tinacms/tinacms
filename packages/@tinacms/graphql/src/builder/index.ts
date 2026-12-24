@@ -1172,117 +1172,26 @@ export class Builder {
       case 'displayOnly':
         return undefined;
       case 'boolean':
-        return astBuilder.InputValueDefinition({
-          name: field.name,
-          type: astBuilder.InputObjectTypeDefinition({
-            name: NAMER.dataFilterTypeName([field.type]),
-            fields: [
-              astBuilder.InputValueDefinition({
-                name: 'eq',
-                type: astBuilder.TYPES.Boolean,
-              }),
-              astBuilder.InputValueDefinition({
-                name: 'exists',
-                type: astBuilder.TYPES.Boolean,
-              }),
-            ],
-          }),
-        });
       case 'number':
-        return astBuilder.InputValueDefinition({
-          name: field.name,
-          type: astBuilder.InputObjectTypeDefinition({
-            name: NAMER.dataFilterTypeName([field.type]),
-            fields: [
-              astBuilder.InputValueDefinition({
-                name: 'lt',
-                type: astBuilder.TYPES.Number,
-              }),
-              astBuilder.InputValueDefinition({
-                name: 'lte',
-                type: astBuilder.TYPES.Number,
-              }),
-              astBuilder.InputValueDefinition({
-                name: 'gte',
-                type: astBuilder.TYPES.Number,
-              }),
-              astBuilder.InputValueDefinition({
-                name: 'gt',
-                type: astBuilder.TYPES.Number,
-              }),
-              astBuilder.InputValueDefinition({
-                name: 'eq',
-                type: astBuilder.TYPES.Number,
-              }),
-              astBuilder.InputValueDefinition({
-                name: 'exists',
-                type: astBuilder.TYPES.Boolean,
-              }),
-              astBuilder.InputValueDefinition({
-                name: 'in',
-                type: astBuilder.TYPES.Number,
-                list: true,
-              }),
-            ],
-          }),
-        });
       case 'datetime':
-        return astBuilder.InputValueDefinition({
-          name: field.name,
-          type: astBuilder.InputObjectTypeDefinition({
-            name: NAMER.dataFilterTypeName([field.type]),
-            fields: [
-              astBuilder.InputValueDefinition({
-                name: 'after',
-                type: astBuilder.TYPES.String,
-              }),
-              astBuilder.InputValueDefinition({
-                name: 'before',
-                type: astBuilder.TYPES.String,
-              }),
-              astBuilder.InputValueDefinition({
-                name: 'eq',
-                type: astBuilder.TYPES.String,
-              }),
-              astBuilder.InputValueDefinition({
-                name: 'exists',
-                type: astBuilder.TYPES.Boolean,
-              }),
-              astBuilder.InputValueDefinition({
-                name: 'in',
-                type: astBuilder.TYPES.String,
-                list: true,
-              }),
-            ],
-          }),
-        });
       case 'image':
-      case 'string':
+      case 'string': {
+        const type = astBuilder.TYPES.Scalar(field.type);
+        const operators = scalarFilterOperators[field.type];
         return astBuilder.InputValueDefinition({
           name: field.name,
           type: astBuilder.InputObjectTypeDefinition({
             name: NAMER.dataFilterTypeName([field.type]),
-            fields: [
+            fields: operators.map((name) =>
               astBuilder.InputValueDefinition({
-                name: 'startsWith',
-                type: astBuilder.TYPES.String,
-              }),
-              astBuilder.InputValueDefinition({
-                name: 'eq',
-                type: astBuilder.TYPES.String,
-              }),
-              astBuilder.InputValueDefinition({
-                name: 'exists',
-                type: astBuilder.TYPES.Boolean,
-              }),
-              astBuilder.InputValueDefinition({
-                name: 'in',
-                type: astBuilder.TYPES.String,
-                list: true,
-              }),
-            ],
+                name,
+                type: name === 'exists' ? astBuilder.TYPES.Boolean : type,
+                list: name === 'in',
+              })
+            ),
           }),
         });
+      }
       case 'object':
         if (!this.canFilter(field)) return;
         return astBuilder.InputValueDefinition({
@@ -1724,6 +1633,15 @@ Visit https://tina.io/docs/r/content-fields/#list-fields/ for more information
     });
   };
 }
+
+const stringFilterOperators = ['startsWith', 'eq', 'exists', 'in'];
+const scalarFilterOperators = {
+  boolean: ['eq', 'exists'],
+  number: ['lt', 'lte', 'gte', 'gt', 'eq', 'exists', 'in'],
+  datetime: ['after', 'before', 'eq', 'exists', 'in'],
+  image: stringFilterOperators,
+  string: stringFilterOperators,
+};
 
 const listArgs = [
   astBuilder.InputValueDefinition({
