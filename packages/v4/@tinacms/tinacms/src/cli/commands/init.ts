@@ -1,11 +1,11 @@
 // The `tinacms init` command. It writes the files that a v4 project commits (the CLI
 // rule in packages/v4/README.md): the starter tina/config.ts with the plugin
 // registration, and one document to open. Init writes the document only when it goes on
-// to write that config. It writes the document first, so a run that fails leaves no
-// config and can be repeated. Init does not wrap a process, and it does not edit a file
-// that exists. A file belongs to the project once it is written, so a second run keeps
-// every one of them. Any config that codegen looks for counts as the project's config,
-// whatever its extension. The admin route is codegen's, not init's.
+// to write that config. It writes the document first, so if a file cannot be created, a
+// second run writes what is missing. Init does not wrap a process, and it does not edit
+// a file that exists. A file belongs to the project once it is written, so a second run
+// keeps every one of them. Any config that codegen looks for counts as the project's
+// config, whatever its extension. The admin route is codegen's, not init's.
 
 import { lstat, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
