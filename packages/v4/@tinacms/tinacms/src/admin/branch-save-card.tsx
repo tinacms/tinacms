@@ -5,7 +5,7 @@ import {
 import { useTier } from '@tinacms/ui/hooks/use-tier';
 import { use, useEffect, useState } from 'react';
 import { useBranchView } from '../editor/branch';
-import { useForgetContent, useSaveDocument } from '../editor/content-queries';
+import { useSaveDocument } from '../editor/content-queries';
 import { TinaRuntimeContext } from '../editor/context';
 import { useOptionalContentSlice } from '../editor/hooks';
 import { useTakeSavedVersion } from '../editor/save-conflict';
@@ -98,7 +98,6 @@ function BranchSaveCard({ record }: { record: BranchSave }) {
   const elapsed = useElapsed(record);
   useHeldCardLifecycle(record);
   const takeSavedVersion = useTakeSavedVersion();
-  const forgetContent = useForgetContent();
   const newer = useFormStore((state) => {
     const last = state.saves[record.formId];
     return (
@@ -121,7 +120,6 @@ function BranchSaveCard({ record }: { record: BranchSave }) {
       navigate({ view: 'document', collection, path });
     },
     takeSavedVersion,
-    forgetContent,
   };
   const dismiss = () => {
     dismissBranchSave();

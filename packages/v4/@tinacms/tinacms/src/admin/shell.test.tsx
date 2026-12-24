@@ -4005,8 +4005,6 @@ describe('Save to new branch', () => {
       return screen.findByRole('textbox', { name: /^title\b/i });
     };
     const titleField = () => screen.getByRole('textbox', { name: /^title\b/i });
-    const newBranchShown = () =>
-      screen.findByRole('button', { name: /^Branch: docs\/hello-edits/ });
     const saveAll = (user: ReturnType<typeof userEvent.setup>) =>
       user.click(screen.getByRole('button', { name: /^Save all/ }));
 
@@ -4164,43 +4162,6 @@ describe('Save to new branch', () => {
         expect(updates).toHaveLength(0);
         await pressSave(user);
         await expectWritten(branch);
-      }
-    );
-
-    it('reads the saved document again after a save that reuses the deleted name', async () => {
-      const { finish } = await startBranchSave(undefined, undefined, {
-        deletedBranchTo: 'feature/news',
-      });
-      await finish();
-      await goTo(hashOf(B));
-      await goTo(helloHash);
-      expect(titleField()).toHaveValue('Hello!');
-    });
-
-    it.each(['slow', 'failing'])(
-      'shows no old read of the reused name while the new one is %s',
-      async (state) => {
-        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-        onTestFinished(() => errors.mockRestore());
-        const { finish } = await startBranchSave(undefined, undefined, {
-          deletedBranchTo: 'feature/news',
-        });
-        if (state === 'failing') failGet = true;
-        else {
-          holdGetOf = {
-            path: 'content/posts/hello.mdx',
-            until: new Promise<void>(() => {}),
-          };
-        }
-        await finish();
-        for (const hash of [hashOf(B), helloHash]) {
-          act(() => {
-            window.location.hash = hash;
-            window.dispatchEvent(new PopStateEvent('popstate'));
-          });
-          await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
-        }
-        expect(screen.queryByDisplayValue('Hello')).toBeNull();
       }
     );
 

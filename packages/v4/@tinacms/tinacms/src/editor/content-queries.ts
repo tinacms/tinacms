@@ -358,13 +358,6 @@ export const useInvalidateContent = (): (() => Promise<void>) => {
   return () => queryClient.invalidateQueries({ queryKey: contentKeys.all() });
 };
 
-/** For a branch name that now holds other files: no earlier read is shown again. */
-export const useForgetContent = (): (() => void) => {
-  const queryClient = useQueryClient();
-  // Reset, not invalidate: an invalidated read stays on screen until the next one lands.
-  return () => void queryClient.resetQueries({ queryKey: contentKeys.all() });
-};
-
 /**
  * Reads a document from the provider again, past the cache, on the current
  * branch. A fresh entry goes into the cache, so an open document shows it. A

@@ -128,11 +128,6 @@ export type SaveWrite = (input: {
   value: TinaDocument;
 }) => Promise<SavedDocument | void>;
 
-type BranchSaveCallbacks = Pick<
-  BranchSaveDeps,
-  'takeSavedVersion' | 'forgetContent'
->;
-
 export interface BranchSaveDeps {
   runtime: TinaRuntime;
   /** The branch names, read again from the provider. Undefined when the read fails. */
@@ -142,8 +137,6 @@ export interface BranchSaveDeps {
   /** Opens the document, so its Save button can act on a one-shot request. */
   openDocument: (record: BranchSave) => void;
   takeSavedVersion: TakeSavedVersion;
-  /** Drops earlier reads, for a new branch that reuses the current name. */
-  forgetContent: () => void;
 }
 
 let runs = 0;
@@ -358,7 +351,7 @@ const serverAnswered = (cause: unknown): boolean => {
 async function sendToNewBranch(
   runtime: TinaRuntime,
   run: number,
-  { takeSavedVersion, forgetContent }: BranchSaveCallbacks
+  takeSavedVersion: TakeSavedVersion
 ): Promise<void> {
   const record = live(run);
   if (!record) return;
@@ -422,7 +415,6 @@ async function sendToNewBranch(
                 formStatus(store.forms[formId]) === 'dirty'))
         );
         store.setBranch(record.name, [record.formId], others);
-        if (store.branch === record.name) forgetContent();
         slice?.switchTo(record.name);
       },
     });
@@ -482,7 +474,7 @@ export function startBranchSave(
     BranchSave,
     'formId' | 'path' | 'collection' | 'document' | 'name' | 'from' | 'route'
   >,
-  callbacks: BranchSaveCallbacks
+  takeSavedVersion: TakeSavedVersion
 ): Promise<void> {
   if (!canStartBranchSave()) return Promise.resolve();
   const run = ++runs;
@@ -496,7 +488,7 @@ export function startBranchSave(
       state: 'running',
     },
   });
-  return sendToNewBranch(runtime, run, callbacks);
+  return sendToNewBranch(runtime, run, takeSavedVersion);
 }
 
 const restartAtStep3 = (run: number) =>
@@ -676,7 +668,7 @@ export async function retryBranchSave(deps: BranchSaveDeps): Promise<void> {
     heldOn: undefined,
     startedAt: Date.now(),
   });
-  await sendToNewBranch(runtime, record.run, deps);
+  await sendToNewBranch(runtime, record.run, deps.takeSavedVersion);
 }
 
 /** "Save again" on a done card: an ordinary save of the document on the new branch. */

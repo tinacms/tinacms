@@ -183,9 +183,10 @@ export interface FormStore {
   /**
    * Resets the per-branch state on a branch change. The `carry` forms move to
    * the new branch with their save state and their stored drafts. The `moved`
-   * forms move with their drafts but without their save result, and are marked
-   * so that their first save checks the file. They are marked, and lose old
-   * save results, also when the branch name does not change.
+   * forms move with their drafts, but not with their save result. The store
+   * marks each `moved` form, and its first save then checks the file. A
+   * `moved` form also gets the mark and loses old save results when the branch
+   * name stays the same.
    */
   setBranch: (
     branch: string | undefined,
