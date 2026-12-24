@@ -19,6 +19,7 @@ import {
   readWaitingDrafts,
   removeAllDrafts,
   removeDraft,
+  replaceLiveDraft,
   type StoredDraft,
   type StoreResult,
   setDraftAside,
@@ -516,7 +517,8 @@ const stillHeld = (
   );
 };
 
-// Such a form opens on its own values over a file that arrives at its path (#8210).
+// A form with no file under it opens on its own values over a file that arrives
+// at its path (#8210).
 export const hasNoFileUnder = (scope: OpenForm | undefined): boolean =>
   isEdited(scope) &&
   (scope.isNew === true ||
@@ -557,6 +559,7 @@ const DEVTOOLS_ACTION = {
   discardEdits: 'form/discardEdits',
   resumeWaiting: 'form/resumeWaiting',
   removeForm: 'form/removeForm',
+  releaseForm: 'form/releaseForm',
   lowerPrompt: 'form/lowerPrompt',
   registerCollection: 'form/registerCollection',
   revealOnOpen: 'form/revealOnOpen',
@@ -1121,6 +1124,8 @@ export const useFormStore = create<FormStore>()(
           });
           const next = copies.map(toStoredDraft);
           const dirty = !valuesEqual(values, document, scope.equal);
+          const mark =
+            isEdited(scope) && scope.isNew ? { isNew: true as const } : {};
           // Each step runs only when the one before is confirmed, and the old copies
           // go last, so a failed write at any point leaves every value stored.
           const added = next.filter(
@@ -1137,6 +1142,7 @@ export const useFormStore = create<FormStore>()(
                   {
                     values: toDocument(values),
                     baseline: toDocument(document),
+                    ...(mark.isNew ? { new: true } : {}),
                   },
                   userId,
                   branch
@@ -1168,6 +1174,7 @@ export const useFormStore = create<FormStore>()(
                           baseline: document,
                           errors: {},
                           equal: scope.equal,
+                          ...mark,
                         }
                       : {
                           status: 'pristine',
@@ -1415,6 +1422,16 @@ export const syncDrafts = () =>
       // editor resumes or discards it.
       if (next.held[formId]) continue;
       if (isEdited(scope) && formStatus(scope) === 'dirty') {
+        // A rename has just moved this form here, so the live copy at this path
+        // is not known to be its own.
+        if (
+          hasNoFileUnder(scope) &&
+          Object.values(prev.forms).includes(scope) &&
+          readDraft(formId, next.userId, next.branch)
+        ) {
+          markStorage(formId, !keepFormText(formId));
+          continue;
+        }
         const result = writeDraft(
           formId,
           draftOfScope(scope),
@@ -1745,36 +1762,43 @@ export const keepFormText = (formId: FormId): boolean => {
   if ([...waiting, live].some((copy) => copy && sameDraft(copy, draft))) {
     return true;
   }
-  let result: StoreResult;
-  if (held[formId]) {
-    result = writeWaitingDrafts(formId, [...waiting, draft], userId, branch);
-  } else if (live && setDraftAside(formId, live, userId, branch) === 'failed') {
-    result = 'failed';
-  } else {
-    result = writeDraft(formId, draft, userId, branch);
-  }
+  const result = held[formId]
+    ? writeWaitingDrafts(formId, [...waiting, draft], userId, branch)
+    : live
+      ? replaceLiveDraft(formId, draft, live, userId, branch)
+      : writeDraft(formId, draft, userId, branch);
   if (result !== 'ok') return false;
-  useFormStore.setState({
-    unstored: withoutKey(readFormStore().unstored, formId),
-    draftsVersion: draftsVersion + 1,
-  });
+  useFormStore.setState(
+    {
+      unstored: withoutKey(readFormStore().unstored, formId),
+      draftsVersion: draftsVersion + 1,
+    },
+    false,
+    DEVTOOLS_ACTION.storage
+  );
   return true;
 };
 
 /**
- * Removes a form from memory and keeps its stored copies. The next open of the
- * path shows the file and offers the copies.
+ * Removes a form from memory and keeps its stored copies. Call `keepFormText`
+ * first, or the form's text is lost. `collections` stays, because it names the
+ * collection of the stored copy. A rename then moves the copies to the new path
+ * with `moveForm`, and the next open shows the file and offers them.
  */
 export const releaseForm = (formId: FormId) =>
-  useFormStore.setState((state) => {
-    const released: Partial<FormStore> = {
-      saveAll: withoutFailedResult(state.saveAll, formId),
-    };
-    for (const key of PER_FORM_KEYS) {
-      if (key === 'collections') continue;
-      Object.assign(released, {
-        [key]: withoutKey<unknown>(state[key], formId),
-      });
-    }
-    return released;
-  });
+  useFormStore.setState(
+    (state) => {
+      const released: Partial<FormStore> = {
+        saveAll: withoutFailedResult(state.saveAll, formId),
+      };
+      for (const key of PER_FORM_KEYS) {
+        if (key === 'collections') continue;
+        Object.assign(released, {
+          [key]: withoutKey<unknown>(state[key], formId),
+        });
+      }
+      return released;
+    },
+    false,
+    DEVTOOLS_ACTION.releaseForm
+  );

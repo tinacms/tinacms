@@ -1198,7 +1198,9 @@ describe('TinaAdmin Discard of several sets of edits', () => {
     ]);
     await confirm(user, again);
     expect(readWaitingDrafts(hello)).toEqual([copyOf('From another tab')]);
-    expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Hello');
+    expect(screen.getByRole('textbox', { name: /^Title/ })).toHaveValue(
+      'Hello'
+    );
   });
 
   it('counts both sets after a rename onto a name with leftover edits', async () => {
@@ -1669,7 +1671,7 @@ describe('TinaAdmin draft recovery contract', () => {
     onTestFinished(() => spy.mockRestore());
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     await openDoc(/hello\.mdx/);
-    await screen.findByLabelText(/^Title\b/);
+    await screen.findByRole('textbox', { name: /^Title/ });
     const failRename = () => {
       store(hello, { title: 'Mine' }, { title: 'Hello' });
       move(hello, second);
@@ -1707,7 +1709,7 @@ describe('TinaAdmin draft recovery contract', () => {
     onTestFinished(() => spy.mockRestore());
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     await openDoc(/hello\.mdx/);
-    await screen.findByLabelText(/^Title\b/);
+    await screen.findByRole('textbox', { name: /^Title/ });
     store(hello, { title: 'Mine' }, { title: 'Hello' });
     act(() => useFormStore.getState().moveForm(hello, second));
     goTo(`#/collections/post/${encodeURIComponent(second)}`);
@@ -1764,12 +1766,15 @@ describe('TinaAdmin draft recovery contract', () => {
     goTo('#/collections/post');
     act(() => useFormStore.getState().discardStoredDraft(second));
     goTo(`#/collections/post/${encodeURIComponent(hello)}`);
-    await screen.findByLabelText(/^Title\b/);
+    await screen.findByRole('textbox', { name: /^Title/ });
     act(() => useFormStore.getState().moveForm(hello, second));
     await waitFor(() => expect(screen.queryByText(warning)).toBeNull());
     spy = refuseSecond();
     goTo(`#/collections/post/${encodeURIComponent(second)}`);
-    await userEvent.type(await screen.findByLabelText(/^Title\b/), '?');
+    await userEvent.type(
+      await screen.findByRole('textbox', { name: /^Title/ }),
+      '?'
+    );
     await waitFor(() => expect(screen.getByText(warning)).toBeVisible());
   });
 
@@ -1795,7 +1800,10 @@ describe('TinaAdmin draft recovery contract', () => {
     localStorage.clear();
     spy = refuse('');
     goTo(`#/collections/post/${encodeURIComponent(hello)}`);
-    await userEvent.type(await screen.findByLabelText(/^Title\b/), '!');
+    await userEvent.type(
+      await screen.findByRole('textbox', { name: /^Title/ }),
+      '!'
+    );
     act(() => {
       toast.dismiss();
     });
@@ -1810,7 +1818,7 @@ describe('TinaAdmin draft recovery contract', () => {
     const warning = 'Edits can’t be stored in this browser';
     const user = userEvent.setup();
     await openDoc(/hello\.mdx/);
-    const field = await screen.findByLabelText(/^Title\b/);
+    const field = await screen.findByRole('textbox', { name: /^Title/ });
     onTestFinished(() => warnedStorage.clear());
     const spy = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
       throw new DOMException('full');
@@ -1824,7 +1832,10 @@ describe('TinaAdmin draft recovery contract', () => {
     act(() => useFormStore.getState().moveForm(second, hello));
     await waitFor(() => expect(screen.queryByText(warning)).toBeNull());
     goTo(`#/collections/post/${encodeURIComponent(hello)}`);
-    await user.type(await screen.findByLabelText(/^Title\b/), '?');
+    await user.type(
+      await screen.findByRole('textbox', { name: /^Title/ }),
+      '?'
+    );
     await waitFor(() => expect(screen.getByText(warning)).toBeVisible());
   });
 

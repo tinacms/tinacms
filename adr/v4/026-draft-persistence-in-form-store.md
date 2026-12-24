@@ -20,6 +20,8 @@ A document has a **live copy** (what the form holds now, under the key above) an
 
 Resume applies the waiting copies oldest to newest over the file, then puts what the form holds on top, so a field typed since opening keeps the typed value. Every value that loses stays in a **leftover** copy, and Resume on a leftover swaps it with the form's value without dropping either. Resume writes the result as the live copy and removes the waiting copies only after that write is confirmed.
 
+When a rename moves a file from the path of an open form that has no file under it, the form leaves memory and its text becomes a stored copy, offered by Resume.
+
 ### 3. Only a confirmed Discard or a good Save removes typed values
 A good save removes the live copy and leaves every waiting copy. A failed save removes nothing. Discard in the toast asks first and removes waiting copies only. Discard unsaved edits (ADR-012 §5) removes the live copy only. A write that fails removes nothing and shows one warning, and no screen says the edits are kept in the browser unless the live copy was confirmed written. Rows of the full contract are in the v4 admin spec ("Draft recovery contract").
 

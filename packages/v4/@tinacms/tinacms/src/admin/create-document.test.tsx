@@ -26,8 +26,14 @@ import type {
 } from '../core/content/contract';
 import { queryDocuments } from '../core/content/list-query';
 import { definePlugin } from '../core/plugin';
-import { readDraft, writeDraft, writeWaitingDrafts } from '../form/drafts';
+import {
+  readDraft,
+  readWaitingDrafts,
+  writeDraft,
+  writeWaitingDrafts,
+} from '../form/drafts';
 import { toFormId, useFormStore } from '../form/form-store';
+import { simulateReload } from '../test/simulate-reload';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import coreValidatorsPlugin from '../plugins/validators/core-validators.plugin';
 import { connectionOf } from '../test/connection';
@@ -611,7 +617,9 @@ describe('a name freed by a delete or a rename, after its document was opened', 
       document: { title: 'Source' },
     });
     renderAdmin(route);
-    expect(await screen.findByLabelText(/^Title\b/)).toHaveValue('Old');
+    expect(await screen.findByRole('textbox', { name: /^Title/ })).toHaveValue(
+      'Old'
+    );
     goTo(table);
   };
   const free = {
@@ -646,7 +654,9 @@ describe('a name freed by a delete or a rename, after its document was opened', 
   };
   const opensAndSaves = async (user: User, title: string) => {
     await waitFor(() => expect(window.location.hash).toBe(route));
-    expect(await screen.findByLabelText(/^Title\b/)).toHaveValue(title);
+    expect(await screen.findByRole('textbox', { name: /^Title/ })).toHaveValue(
+      title
+    );
     expect(documentStatus()).toHaveTextContent('Unsaved');
     expect(screen.queryByText('Document not found')).toBeNull();
     expect(screen.queryByText('Resume your unsaved edits?')).toBeNull();
@@ -708,7 +718,9 @@ describe('a name freed by a delete or a rename, after its document was opened', 
       new: true,
     });
     renderAdmin(to);
-    expect(await screen.findByLabelText(/^Title\b/)).toHaveValue('Old');
+    expect(await screen.findByRole('textbox', { name: /^Title/ })).toHaveValue(
+      'Old'
+    );
     goTo(table);
 
     const removal = await pick(user, 'b', 'Delete');
@@ -725,12 +737,180 @@ describe('a name freed by a delete or a rename, after its document was opened', 
     await user.click(await screen.findByRole('button', { name: 'b/' }));
     await user.click(await screen.findByRole('button', { name: 'x.mdx' }));
 
-    expect(await screen.findByLabelText(/^Title\b/)).toHaveValue('Typed');
+    expect(await screen.findByRole('textbox', { name: /^Title/ })).toHaveValue(
+      'Typed'
+    );
     expect(documentStatus()).toHaveTextContent('Unsaved');
     expect(screen.queryByText('Document not found')).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
       expect(create).toHaveBeenCalledWith('post', old, { title: 'Typed' })
+    );
+  });
+});
+
+describe('a document renamed onto a viewed name, opened before the read ends', () => {
+  const table = '#/collections/post?max';
+  const routeOf = (path: string) =>
+    `#/collections/post/${encodeURIComponent(path)}`;
+  const actOn = async (
+    user: ReturnType<typeof userEvent.setup>,
+    row: string,
+    item: 'Delete' | 'Rename'
+  ) => {
+    await user.click(
+      await screen.findByRole('button', { name: `Actions for ${row}` })
+    );
+    await user.click(await screen.findByRole('menuitem', { name: item }));
+    return screen.findByRole(item === 'Delete' ? 'alertdialog' : 'dialog');
+  };
+
+  it.each([
+    [
+      'document',
+      'content/posts/hello.mdx',
+      'content/posts/other.mdx',
+      'other.mdx',
+      'hello.mdx',
+    ],
+    ['folder', 'content/posts/a/x.mdx', 'content/posts/b/x.mdx', 'b', 'a'],
+  ])(
+    'keeps both stored copies through a %s rename',
+    async (kind, from, to, gone, row) => {
+      const user = userEvent.setup();
+      files.set(to, { path: to, document: { title: 'Old' } });
+      files.set(from, { path: from, document: { title: 'Source' } });
+      const older = { values: { title: 'Old' }, baseline: { title: 'First' } };
+      writeDraft(toFormId(from), {
+        values: { title: 'Old' },
+        baseline: { title: 'Source' },
+      });
+      writeWaitingDrafts(toFormId(from), [older]);
+      renderAdmin(routeOf(to));
+      expect(
+        await screen.findByRole('textbox', { name: /^Title/ })
+      ).toHaveValue('Old');
+      goTo(table);
+
+      const removal = await actOn(user, gone, 'Delete');
+      await user.click(within(removal).getByRole('button', { name: 'Delete' }));
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      const renaming = await actOn(user, row, 'Rename');
+      const box = within(renaming).getByRole('textbox', {
+        name: kind === 'folder' ? 'Folder name' : 'File name',
+      });
+      await user.clear(box);
+      await user.type(box, kind === 'folder' ? 'b' : 'other');
+      let release = () => {};
+      getGate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await user.click(
+        within(renaming).getByRole('button', {
+          name: kind === 'folder' ? 'Rename folder' : 'Rename document',
+        })
+      );
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      if (kind === 'folder') {
+        await user.click(await screen.findByRole('button', { name: 'b/' }));
+      }
+      const name = kind === 'folder' ? 'x.mdx' : 'other.mdx';
+      await user.click(await screen.findByRole('button', { name }));
+      await act(async () => release());
+
+      expect(
+        await screen.findByRole('textbox', { name: /^Title/ })
+      ).toHaveValue('Source');
+      await screen.findByText('Resume your unsaved edits?');
+      expect(readWaitingDrafts(toFormId(to), undefined)).toHaveLength(2);
+    }
+  );
+});
+
+describe('a new document through a folder rename with refused writes', () => {
+  const PATH = 'content/posts/a/x.mdx';
+  const moved = 'content/posts/b/x.mdx';
+  const refuse = (match: (key: string, value: string) => boolean) => {
+    const real = localStorage.setItem.bind(localStorage);
+    const spy = vi
+      .spyOn(localStorage, 'setItem')
+      .mockImplementation((key, value) => {
+        if (match(key, value)) throw new Error('quota');
+        real(key, value);
+      });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    return () => spy.mockRestore();
+  };
+  const start = async () => {
+    emptyFolders.add('a');
+    writeDraft(toFormId(PATH), {
+      values: { title: 'Stored' },
+      baseline: {},
+      new: true,
+    });
+    renderAdmin(`#/collections/post/${encodeURIComponent(PATH)}`);
+    return screen.findByRole('textbox', { name: /^Title/ });
+  };
+  const renameFolder = async (user: ReturnType<typeof userEvent.setup>) => {
+    goTo('#/collections/post?max');
+    await user.click(
+      await screen.findByRole('button', { name: 'Actions for a' })
+    );
+    await user.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+    const dialog = await screen.findByRole('dialog');
+    const box = within(dialog).getByRole('textbox', { name: 'Folder name' });
+    await user.clear(box);
+    await user.type(box, 'b');
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Rename folder' })
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  };
+  const reload = async () => {
+    cleanup();
+    simulateReload();
+    renderAdmin(`#/collections/post/${encodeURIComponent(moved)}`);
+  };
+  const titleBox = () => screen.findByRole('textbox', { name: /^Title/ });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('opens on the stored text after a refused paste and a reload', async () => {
+    const user = userEvent.setup();
+    await user.type(await start(), ' more');
+    // Too long to store: the browser takes every shorter value.
+    const lift = refuse((_key, value) => value.includes('pasted'));
+    await user.type(await titleBox(), ' pasted');
+    await renameFolder(user);
+    lift();
+    await reload();
+    await waitFor(async () =>
+      expect(await titleBox()).toHaveValue('Stored more paste')
+    );
+  });
+
+  it('stays a new document through two Resumes and a reload', async () => {
+    const user = userEvent.setup();
+    await start();
+    const lift = refuse(() => true);
+    await user.type(await titleBox(), ' typed');
+    lift();
+    await renameFolder(user);
+    await user.click(await screen.findByRole('button', { name: 'b/' }));
+    await user.click(await screen.findByRole('button', { name: 'x.mdx' }));
+    await titleBox();
+    for (const _press of [1, 2]) {
+      fireEvent.click(await screen.findByRole('button', { name: 'Resume' }));
+      await titleBox();
+      expect(screen.queryByText('Document not found')).toBeNull();
+    }
+    await reload();
+    await titleBox();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith('post', moved, expect.anything())
     );
   });
 });
@@ -752,7 +932,7 @@ describe('a new document whose file appears before a rename from its row', () =>
   const openOverFile = async () => {
     cleanup();
     renderAdmin(`#/collections/post/${encodeURIComponent(PATH)}`);
-    await screen.findByLabelText(/^Title\b/);
+    await screen.findByRole('textbox', { name: /^Title/ });
   };
 
   it.each([
@@ -777,7 +957,10 @@ describe('a new document whose file appears before a rename from its row', () =>
         await waitFor(() =>
           expect(screen.queryByRole('alertdialog')).toBeNull()
         );
-        await user.type(screen.getByLabelText(/^Title\b/), 'Again');
+        await user.type(
+          screen.getByRole('textbox', { name: /^Title/ }),
+          'Again'
+        );
       },
       'Again',
     ],
@@ -790,9 +973,9 @@ describe('a new document whose file appears before a rename from its row', () =>
         await openOverFile();
         await user.click(await screen.findByRole('button', { name: 'Resume' }));
         await waitFor(() =>
-          expect(
-            useFormStore.getState().forms[toFormId(PATH)]
-          ).not.toHaveProperty('isNew')
+          expect(readWaitingDrafts(toFormId(PATH), undefined)).toMatchObject([
+            { leftover: true },
+          ])
         );
         // The copy that lost is offered next. Lower that prompt before leaving.
         act(() => useFormStore.getState().lowerPrompt(toFormId(PATH)));
@@ -819,7 +1002,7 @@ describe('a new document whose file appears before a rename from its row', () =>
       await user.click(
         within(dialog).getByRole('button', { name: 'Create document' })
       );
-      const title = await screen.findByLabelText(/^Title\b/);
+      const title = await screen.findByRole('textbox', { name: /^Title/ });
       await user.clear(title);
       await user.type(title, 'Mine');
 
@@ -841,13 +1024,17 @@ describe('a new document whose file appears before a rename from its row', () =>
       await user.click(await screen.findByRole('button', { name: 'e.mdx' }));
 
       await screen.findByText('Resume your unsaved edits?');
-      expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Theirs');
+      expect(screen.getByRole('textbox', { name: /^Title/ })).toHaveValue(
+        'Theirs'
+      );
       expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
       expect(update).not.toHaveBeenCalled();
       // An earlier prompt still leaves the toaster, so a pointer check fails.
       fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
       await waitFor(() =>
-        expect(screen.getByLabelText(/^Title\b/)).toHaveValue(text)
+        expect(screen.getByRole('textbox', { name: /^Title/ })).toHaveValue(
+          text
+        )
       );
       await user.click(screen.getByRole('button', { name: 'Save' }));
       await waitFor(() =>

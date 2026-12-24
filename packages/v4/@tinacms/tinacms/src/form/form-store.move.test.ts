@@ -458,3 +458,15 @@ describe('storing a copy at a path that failed a rename', () => {
     expect(marks()).not.toContain(undefined);
   });
 });
+
+describe('moving a new document onto a copy it cannot keep beside its own', () => {
+  it('leaves that copy and marks the form unstored', () => {
+    store.getState().seedNewDocument(a, { [title]: 'Mine' });
+    // Another tab typed last at the old path, so its copy is the one that moves.
+    writeDraft(a, { values: { title: 'Theirs' }, baseline: {}, new: true });
+    fail('setItem', (key) => key.includes('#waiting'));
+    move(a, b);
+    expect(readDraft(b)?.values.title).toBe('Theirs');
+    expect(store.getState().unstored[b]).toBe(true);
+  });
+});

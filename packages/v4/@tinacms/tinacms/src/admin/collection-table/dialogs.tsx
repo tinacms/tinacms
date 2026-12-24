@@ -38,6 +38,7 @@ import { isValidFileName, isValidName, nameOf } from '../../core/content/names';
 import {
   type ReferrerLookup,
   UnsavedReferrersError,
+  UnstoredEditsError,
 } from '../../editor/collection-documents';
 import { formatAdminRoute } from '../routing';
 
@@ -73,6 +74,9 @@ const refusalOf = (cause: unknown): Refusal => {
       message: 'Save or discard your unsaved edits to these documents first:',
       blockedBy: cause.referrers,
     };
+  }
+  if (cause instanceof UnstoredEditsError) {
+    return { message: cause.message, blockedBy: cause.documents };
   }
   return { message: messageOf(cause), blockedBy: [] };
 };

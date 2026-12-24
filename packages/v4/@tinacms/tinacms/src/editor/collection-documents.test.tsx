@@ -24,6 +24,7 @@ import type { FieldRegistry } from '../core/field/registry';
 import type { TinaStoreState } from '../core/plugin';
 import type { CollectionSchema, FieldSchema } from '../core/schema/types';
 import {
+  draftKey,
   readDraft,
   readWaitingDrafts,
   unmarkStoredDrafts,
@@ -185,15 +186,27 @@ const keepEditsTo = (path: string, title: string) => {
   store.setFieldValue(id, 'title' as never, title);
 };
 
-// Storage refuses writes of the keys that match, for one test.
-const refuseWrites = (match: (key: string) => boolean) => {
+const storedEntries = () =>
+  Object.fromEntries(
+    Array.from({ length: localStorage.length }, (_, at) => {
+      const key = localStorage.key(at) as string;
+      return [key, localStorage.getItem(key)];
+    })
+  );
+
+// Storage takes a write only while all keys and values stay under the limit.
+const limitStorage = (limit: number) => {
   const real = localStorage.setItem.bind(localStorage);
-  const spy = vi
-    .spyOn(localStorage, 'setItem')
-    .mockImplementation((key, value) => {
-      if (match(key)) throw new Error('quota');
-      real(key, value);
-    });
+  return refuseWith((key, value) => {
+    const others = Object.entries(storedEntries()).filter(([at]) => at !== key);
+    const size = [...others, [key, value]].join('').length;
+    if (size > limit) throw new Error('quota');
+    real(key, value);
+  });
+};
+
+const refuseWith = (setItem: (key: string, value: string) => void) => {
+  const spy = vi.spyOn(localStorage, 'setItem').mockImplementation(setItem);
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   const restore = () => {
     spy.mockRestore();
@@ -201,6 +214,15 @@ const refuseWrites = (match: (key: string) => boolean) => {
   };
   onTestFinished(restore);
   return restore;
+};
+
+// Storage refuses writes of the keys that match, for one test.
+const refuseWrites = (match: (key: string) => boolean) => {
+  const real = localStorage.setItem.bind(localStorage);
+  return refuseWith((key, value) => {
+    if (match(key)) throw new Error('quota');
+    real(key, value);
+  });
 };
 
 let stopSyncingDrafts: () => void;
@@ -907,7 +929,8 @@ describe('useCollectionActions', () => {
       wrapper,
     });
     await act(() => result.current.renameFolder('a', 'b'));
-    expect(queryClient.getQueryData(cachedKey(to))).toEqual(moved);
+    // A file is there, so the entry is not "no file".
+    expect(queryClient.getQueryData(cachedKey(to))).not.toBeNull();
     expect(readFormStore().failures[toFormId(to)]).toBe(1);
   });
 
@@ -1124,6 +1147,15 @@ describe('useCollectionActions', () => {
         code: 'invalid-path',
       });
       expect(draftOf(to)).toBeUndefined();
+    });
+
+    it('says the same for Duplicate', async () => {
+      refuseWrites(() => true);
+      await expect(
+        duplicate(reading(), 'content/posts/a/copy.mdx')
+      ).rejects.toMatchObject({
+        message: 'This browser cannot keep the new document.',
+      });
     });
   });
 
@@ -1894,9 +1926,11 @@ describe('a form with no file under it, when a rename moves a file from its path
           get: vi.fn(async () => ({ path: from, document: {} })),
         });
         const { result } = actionsOf(content);
-        await expect(rename(result)).rejects.toMatchObject({
-          code: 'draft-not-stored',
-        });
+        await expect(rename(result)).rejects.toThrow(
+          `This browser can’t store your unsaved edits to ${
+            kind === 'document' ? 'this document' : 'the document below'
+          }, so nothing was renamed. Free some space or discard the edits, then try again.`
+        );
         lift();
         expect(content[operation]).not.toHaveBeenCalled();
         expect(titleAt(from)).toBe('Newest');
@@ -1936,6 +1970,21 @@ describe('a form with no file under it, when a rename moves a file from its path
       expect(readFormStore().waiting[toFormId(to)]).toMatchObject([
         { values: { title: 'Typed' } },
       ]);
+    });
+
+    it('leaves every stored copy as it was when only the live write is refused', async () => {
+      openNew(from);
+      const lift = refuseWrites((key) => key.includes(from));
+      type(from, 'Newest');
+      lift();
+      const before = storedEntries();
+      refuseWrites((key) => key === draftKey(toFormId(from)));
+      const content = provider({
+        get: vi.fn(async () => ({ path: from, document: {} })),
+      });
+      const { result } = actionsOf(content);
+      await expect(rename(result)).rejects.toThrow('nothing was renamed');
+      expect(storedEntries()).toEqual(before);
     });
 
     it('keeps the longer text of another tab when the provider refuses', async () => {
@@ -1994,6 +2043,119 @@ describe('a form with no file under it, when a rename moves a file from its path
     });
   });
 
+  describe.each(KINDS)(
+    'the cached read at a path a %s rename moves a file to',
+    (kind, from, to) => {
+      const key = contentKeys.document('post', to);
+      const moving = () => {
+        const content = provider({
+          renameFolder: vi.fn(async (_c, _from, path) => ({
+            folder: { path, name: path, documentCount: 1 },
+            moved: [{ from, to }],
+            referrers: [],
+          })),
+        });
+        const { wrapper, queryClient } = setup(content);
+        const { result } = renderHook(() => useCollectionActions('post'), {
+          wrapper,
+        });
+        const rename = () =>
+          act(async () => {
+            if (kind === 'document') {
+              await result.current.renameDocument(from, to);
+            } else {
+              await result.current.renameFolder('a', 'b');
+            }
+          });
+        return { queryClient, rename };
+      };
+
+      it.each(['fresh', 'stale'])('drops a %s entry', async (state) => {
+        const { queryClient, rename } = moving();
+        queryClient.setQueryData(key, ORIGINAL);
+        if (state === 'stale') {
+          await queryClient.invalidateQueries({ queryKey: key });
+        }
+        await rename();
+        expect(queryClient.getQueryData(key)).toBeUndefined();
+      });
+
+      it('cancels a read of the old file that is still running', async () => {
+        const { queryClient, rename } = moving();
+        let release = (_entry: DocumentEntry) => {};
+        const read = queryClient
+          .fetchQuery({
+            queryKey: key,
+            queryFn: () =>
+              new Promise<DocumentEntry>((resolve) => {
+                release = resolve;
+              }),
+          })
+          .catch(() => {});
+        await rename();
+        release(ORIGINAL);
+        await read;
+        expect(queryClient.getQueryData(key)).toBeUndefined();
+      });
+    }
+  );
+
+  describe('a folder rename refused for text it cannot store', () => {
+    const one = 'content/posts/a/one.mdx';
+    const two = 'content/posts/a/two.mdx';
+    const noFile = 'content/posts/a/three.mdx';
+    const refusedRename = async (
+      content: ContentProvider,
+      actions = actionsOf(content).result
+    ) => {
+      for (const path of [one, two, noFile]) openNew(path);
+      refuseWrites(() => true);
+      for (const path of [one, two, noFile]) type(path, 'Newest');
+      return act(() => actions.current.renameFolder('a', 'b'));
+    };
+    const files = () =>
+      draftOnly({
+        get: vi.fn(async (_c, path) =>
+          path === noFile
+            ? null
+            : { path, document: path === one ? { title: 'One' } : {} }
+        ),
+      });
+
+    it('lists exactly the documents that hold a file, then goes ahead after Discard', async () => {
+      const content = files();
+      const { result } = actionsOf(content);
+      await expect(refusedRename(content, result)).rejects.toMatchObject({
+        message: expect.stringContaining('the documents below'),
+        documents: [
+          { collection: 'post', path: one, title: 'One' },
+          { collection: 'post', path: two },
+        ],
+      });
+      expect(content.renameFolder).not.toHaveBeenCalled();
+      for (const path of [one, two]) {
+        readFormStore().discardEdits(toFormId(path));
+      }
+      await act(() => result.current.renameFolder('a', 'b'));
+      expect(content.renameFolder).toHaveBeenCalled();
+    });
+
+    it("looks the file up in the draft's own collection", async () => {
+      const content = files();
+      openNew(one);
+      readFormStore().registerCollection(toFormId(one), 'page');
+      refuseWrites(() => true);
+      type(one, 'Newest');
+      const { result } = actionsOf(content);
+      await expect(
+        act(() => result.current.renameFolder('a', 'b'))
+      ).rejects.toMatchObject({
+        documents: [{ collection: 'page', path: one, title: 'One' }],
+      });
+      expect(content.get).toHaveBeenCalledWith('page', one);
+    });
+  });
+
   const draftOnly = (overrides: Partial<ContentProvider> = {}) =>
     provider({
       renameFolder: vi.fn(async (_c, _from, to) => ({
@@ -2022,6 +2184,125 @@ describe('a form with no file under it, when a rename moves a file from its path
     expect(
       readFormStore().forms[toFormId('content/posts/b/hello.mdx')]
     ).toMatchObject({ isNew: true });
+  });
+
+  describe('a new document with no file, through a folder rename with little room', () => {
+    const to = 'content/posts/b/hello.mdx';
+    const THEIRS = 'From another tab';
+    const storedTitles = () =>
+      [...titlesOf(folderFrom), ...titlesOf(to)] as string[];
+
+    const AT_NEW_PATH = {
+      'no form': () => {},
+      'a clean form': () => open(to),
+      'a dirty form on a file': () => {
+        open(to);
+        type(to, 'Dirty');
+      },
+      'a dirty form with no mark': () => {
+        useFormStore.setState((state) => ({
+          forms: {
+            ...state.forms,
+            [toFormId(to)]: {
+              status: 'edited',
+              values: toFormValues({ title: 'Dirty' }),
+              baseline: {},
+              errors: {},
+              equal: Object.is as never,
+            },
+          },
+        }));
+      },
+    };
+
+    it.each(
+      Object.entries(AT_NEW_PATH).flatMap(([name, arrange]) =>
+        (['this tab', 'another tab'] as const).map(
+          (owner) => [name, owner, arrange] as const
+        )
+      )
+    )(
+      'keeps the older copy at every limit (%s, %s)',
+      async (_name, owner, arrange) => {
+        const kept = owner === 'this tab' ? 'Mine' : THEIRS;
+        for (let limit = 0; limit <= 900; limit += 7) {
+          useFormStore.setState(useFormStore.getInitialState(), true);
+          useFormStore.setState({ userId: undefined });
+          localStorage.clear();
+          arrange();
+          openNew(folderFrom);
+          const unblock = refuseWrites(() => true);
+          type(folderFrom, 'Newest text');
+          unblock();
+          if (owner === 'another tab') {
+            writeDraft(toFormId(folderFrom), {
+              values: { title: THEIRS },
+              baseline: {},
+              new: true,
+            });
+          }
+          const lift = limitStorage(limit);
+          const { result } = actionsOf(draftOnly());
+          await act(() => result.current.renameFolder('a', 'b'));
+          lift();
+          expect({ limit, titles: storedTitles() }).toEqual({
+            limit,
+            titles: expect.arrayContaining([kept]),
+          });
+          expect(titleAt(to)).toBe('Newest text');
+          expect(draftOf(to)?.new ?? draftOf(folderFrom)?.new).toBe(true);
+        }
+      }
+    );
+
+    it('keeps the text another tab stores while the provider works', async () => {
+      openNew(folderFrom);
+      const content = draftOnly({
+        renameFolder: vi.fn(async (_c, _from, path) => {
+          writeDraft(toFormId(folderFrom), {
+            values: { title: THEIRS },
+            baseline: {},
+            new: true,
+          });
+          return {
+            folder: { path, name: path, documentCount: 0 },
+            moved: [],
+            referrers: [],
+          };
+        }),
+      });
+      open(to);
+      const { result } = actionsOf(content);
+      await act(() => result.current.renameFolder('a', 'b'));
+      expect(storedTitles()).toEqual(expect.arrayContaining([THEIRS, 'Mine']));
+    });
+  });
+
+  it('keeps a new document new through two Resumes', () => {
+    openNew(folderFrom);
+    writeWaitingDrafts(toFormId(folderFrom), [
+      { values: { title: 'Older' }, baseline: {} },
+    ]);
+    open(folderFrom);
+    for (const _press of [1, 2]) {
+      readFormStore().resumeWaiting(toFormId(folderFrom));
+      expect(readFormStore().forms[toFormId(folderFrom)]).toMatchObject({
+        isNew: true,
+      });
+      expect(draftOf(folderFrom)?.new).toBe(true);
+    }
+  });
+
+  it('does not make a document with a file new by a Resume', () => {
+    writeWaitingDrafts(toFormId(folderFrom), [
+      { values: { title: 'Older' }, baseline: {}, new: true },
+    ]);
+    open(folderFrom);
+    readFormStore().resumeWaiting(toFormId(folderFrom));
+    expect(readFormStore().forms[toFormId(folderFrom)]).not.toHaveProperty(
+      'isNew'
+    );
+    expect(draftOf(folderFrom)?.new).toBeUndefined();
   });
 
   it('renames nothing when the check for a file fails', async () => {

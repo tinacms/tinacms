@@ -300,7 +300,7 @@ describe('DocumentScope on a cached document with a draft marked new', () => {
         <Actions />
       </TinaProvider>
     );
-    await screen.findByLabelText(/^Title\b/);
+    await screen.findByRole('textbox', { name: /^Title/ });
 
     expect(read).not.toHaveBeenCalled();
     const copies = [readDraft(id), ...readWaitingDrafts(id)].filter(Boolean);

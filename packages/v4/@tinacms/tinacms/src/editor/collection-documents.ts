@@ -106,6 +106,29 @@ export class UnsavedReferrersError extends Error {
   }
 }
 
+/**
+ * A rename was refused because the browser cannot store unsaved edits. Nothing
+ * was renamed. A folder rename lists the affected documents in `documents`; a
+ * document rename lists none, because its dialog already names the document.
+ */
+export class UnstoredEditsError extends Error {
+  readonly documents: DocumentReferrer[];
+
+  constructor(documents: DocumentReferrer[] = []) {
+    const what =
+      documents.length === 0
+        ? 'this document'
+        : documents.length === 1
+          ? 'the document below'
+          : 'the documents below';
+    super(
+      `This browser can’t store your unsaved edits to ${what}, so nothing was renamed. Free some space or discard the edits, then try again.`
+    );
+    this.name = 'UnstoredEditsError';
+    this.documents = documents;
+  }
+}
+
 export const toContentError = (cause: unknown): ContentError => {
   if (cause instanceof ContentError) return cause;
   if (cause instanceof TypeError)
@@ -384,7 +407,8 @@ const unmarkMovedDrafts = (paths: readonly string[]) => {
 };
 
 // A file has moved from this path. A form with no file under it must not follow
-// the file, so its values wait in storage for Resume.
+// the file, so its values wait in storage for Resume. A form whose values cannot
+// be stored stays in memory and follows the file.
 const releaseMovedForms = (paths: readonly string[]) => {
   for (const path of paths) {
     const formId = toFormId(path);
@@ -442,13 +466,21 @@ export const useCollectionActions = (collection: string): CollectionActions => {
     queryClient.setQueryData(queryKey, null);
   };
 
+  // A file has moved to this path. A cached read is of the file that was there
+  // before, and a stored draft equal to it would be removed as saved. The next
+  // open waits for the provider.
+  const forgetRead = (path: string) => {
+    const queryKey = contentKeys.document(collection, path, branch);
+    void queryClient.resetQueries({ queryKey, exact: true });
+  };
+
   return {
     renameDocument: async (from, to) => {
       assertRenameTarget(to);
       refuseUnsavedReferrers((path) => path === from);
       const id = toFormId(from);
       if (hasNoFileUnder(readFormStore().forms[id]) && !keepFormText(id)) {
-        throw new ContentError('draft-not-stored');
+        throw new UnstoredEditsError();
       }
       return attempt(async () => {
         const result = await requireOperation(content.rename)(
@@ -456,6 +488,7 @@ export const useCollectionActions = (collection: string): CollectionActions => {
           from,
           to
         );
+        forgetRead(to);
         releaseMovedForms([from]);
         unmarkMovedDrafts([from]);
         readFormStore().moveForm(toFormId(from), toFormId(to));
@@ -518,23 +551,35 @@ export const useCollectionActions = (collection: string): CollectionActions => {
         throw new ContentError('name-taken');
       }
       refuseUnsavedReferrers((path) => isUnder(path, fromDirectory));
-      return attempt(async () => {
-        const { forms } = readFormStore();
+      const unstored = await attempt(async () => {
+        const { forms, collections } = readFormStore();
+        const blocked: DocumentReferrer[] = [];
         for (const id of openFormIds(forms)) {
           if (!isUnder(id, fromDirectory) || !hasNoFileUnder(forms[id])) {
             continue;
           }
           if (keepFormText(id)) continue;
           // With no file at the path, no file moves and the form keeps its text.
-          if (await content.get(collection, id)) {
-            throw new ContentError('draft-not-stored');
-          }
+          const owner = collections[id] ?? collection;
+          const file = await content.get(owner, id);
+          if (!file) continue;
+          const { title } = file.document;
+          blocked.push({
+            collection: owner,
+            path: id,
+            ...(typeof title === 'string' && title ? { title } : {}),
+          });
         }
+        return blocked;
+      });
+      if (unstored.length > 0) throw new UnstoredEditsError(unstored);
+      return attempt(async () => {
         const result = await requireOperation(content.renameFolder)(
           collection,
           from,
           to
         );
+        for (const pair of result.moved) forgetRead(pair.to);
         const movedFiles = new Set(result.moved.map((pair) => pair.from));
         releaseMovedForms([...movedFiles]);
         unmarkMovedDrafts([...movedFiles]);

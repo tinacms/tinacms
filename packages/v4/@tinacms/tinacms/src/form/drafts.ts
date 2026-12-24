@@ -260,6 +260,31 @@ const restoreQuietly = (key: string, raw: string | null | undefined) => {
   }
 };
 
+/**
+ * Writes over the live copy after the waiting list holds it, so the live slot is
+ * never empty. A refused write leaves both keys as they were.
+ */
+export const replaceLiveDraft = (
+  formId: FormId,
+  draft: StoredDraft,
+  live: StoredDraft,
+  userId: DraftUserScope,
+  branch: string | undefined
+): StoreResult => {
+  const waitingAt = waitingKey(formId, userId, branch);
+  const before = storage()?.getItem(waitingAt);
+  const kept = writeWaitingDrafts(
+    formId,
+    [...readWaitingDrafts(formId, userId, branch), live],
+    userId,
+    branch
+  );
+  if (kept !== 'ok') return kept;
+  const result = writeDraft(formId, draft, userId, branch);
+  if (result !== 'ok') restoreQuietly(waitingAt, before);
+  return result;
+};
+
 /** Where the stored copies of one form sit. */
 export interface DraftLocation {
   readonly formId: FormId;
