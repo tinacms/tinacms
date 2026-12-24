@@ -1,38 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { MemoryLevel } from 'memory-level';
 import { buildSchema, createDatabaseInternal } from '..';
-import type { Bridge } from './bridge';
+import { InMemoryBridge } from './in-memory-bridge';
 import type { Schema } from '@tinacms/schema-tools';
 import { makeFilterChain } from './datalayer';
-import { CONTENT_ROOT_PREFIX, SUBLEVEL_OPTIONS } from './level';
+import { INDEX_KEY_FIELD_SEPARATOR, SUBLEVEL_OPTIONS } from './level';
 import type { QueryOptions } from '.';
-
-class InMemoryBridge implements Bridge {
-  rootPath = '';
-  private files: Map<string, string> = new Map();
-
-  seed(filepath: string, content: string) {
-    this.files.set(filepath, content);
-    return this;
-  }
-  async glob(pattern: string, extension: string): Promise<string[]> {
-    return Array.from(this.files.keys()).filter(
-      (p) => p.startsWith(pattern) && p.endsWith(`.${extension}`)
-    );
-  }
-  async get(filepath: string): Promise<string> {
-    const content = this.files.get(filepath);
-    if (content === undefined)
-      throw new Error(`InMemoryBridge: file not found: ${filepath}`);
-    return content;
-  }
-  async put(filepath: string, data: string): Promise<void> {
-    this.files.set(filepath, data);
-  }
-  async delete(filepath: string): Promise<void> {
-    this.files.delete(filepath);
-  }
-}
 
 const testSchema: Schema = {
   collections: [
@@ -44,6 +17,7 @@ const testSchema: Schema = {
       fields: [
         { name: 'title', label: 'Title', type: 'string' },
         { name: 'when', label: 'When', type: 'datetime' },
+        { name: 'dates', label: 'Dates', type: 'datetime', list: true },
       ],
       indexes: [
         { name: 'whenTitle', fields: [{ name: 'when' }, { name: 'title' }] },
@@ -83,40 +57,33 @@ const OLDEST_FIRST = [
   'z',
   'root-old',
   'ab',
-  'a',
   'c',
   'b',
   'root-tie',
   '日本',
-  'root-new',
-];
-
-const NEWEST_FIRST = [
-  'root-new',
   'a',
-  '日本',
-  'root-tie',
-  'b',
-  'c',
-  'ab',
-  'root-old',
-  'z',
-  'e',
+  'root-new',
 ];
 
-async function setup(docs: Record<string, string> = DOCS) {
+const NEWEST_FIRST = [...OLDEST_FIRST].reverse();
+
+async function setup(
+  docs: Record<string, string> = DOCS,
+  schema: Schema = testSchema
+) {
   const bridge = new InMemoryBridge();
   for (const [name, content] of Object.entries(docs)) {
     bridge.seed(at(name), content);
   }
+  const level = new MemoryLevel<string, Record<string, any>>({
+    valueEncoding: 'json',
+  });
   const database = createDatabaseInternal({
     bridge,
-    level: new MemoryLevel<string, Record<string, any>>({
-      valueEncoding: 'json',
-    }),
+    level,
     tinaDirectory: 'tina',
   });
-  await database.indexContent(await buildSchema({ schema: testSchema }));
+  await database.indexContent(await buildSchema({ schema }));
 
   const query = async (options: Partial<QueryOptions> = {}) => {
     const { edges, pageInfo } = await database.query(
@@ -135,14 +102,10 @@ async function setup(docs: Record<string, string> = DOCS) {
         );
       }
     );
-    return {
-      rows: edges.map((edge) => edge.node as string),
-      cursors: edges.map((edge) => edge.cursor),
-      pageInfo,
-    };
+    return { rows: edges.map((edge) => edge.node as string), pageInfo };
   };
 
-  return { database, bridge, query };
+  return { database, bridge, level, query };
 }
 
 describe('date sort in the folder view', () => {
@@ -193,6 +156,38 @@ describe('date sort in the folder view', () => {
     }
   );
 
+  it.each(['first', 'last'] as const)(
+    'goes back a page after paging with %s',
+    async (direction) => {
+      const { query } = await setup();
+      const forward = direction === 'first' ? 'after' : 'before';
+      const [back, bound] =
+        direction === 'first'
+          ? (['last', 'before'] as const)
+          : (['first', 'after'] as const);
+
+      for (const size of [1, 2, 3]) {
+        let page = await query({ [direction]: size });
+        while (
+          direction === 'first'
+            ? page.pageInfo.hasNextPage
+            : page.pageInfo.hasPreviousPage
+        ) {
+          const next = await query({
+            [direction]: size,
+            [forward]: page.pageInfo.endCursor,
+          });
+          const previous = await query({
+            [back]: size,
+            [bound]: next.pageInfo.startCursor,
+          });
+          expect(previous.rows).toEqual([...page.rows].reverse());
+          page = next;
+        }
+      }
+    }
+  );
+
   it('moves a folder after a partial reindex, and keeps it once undated', async () => {
     const { database, bridge, query } = await setup();
 
@@ -212,11 +207,11 @@ describe('date sort in the folder view', () => {
       'z',
       'root-old',
       'ab',
-      'a',
-      'c',
       'root-tie',
       '日本',
+      'a',
       'root-new',
+      'c',
     ]);
   });
 
@@ -251,46 +246,137 @@ describe('date sort in the folder view', () => {
   it('follows the date in a multi-field index that starts with one', async () => {
     const { query } = await setup({
       ...DOCS,
-      'untitled/1': doc(year(2050), ''),
+      'empty-second/1': doc(year(2050), ''),
+      'line-break/1': doc(year(2051), 'two\nlines'),
+      'no-second/1': JSON.stringify({ when: year(2052) }),
+      'root-empty-second': doc(year(2053), ''),
     });
+    const oldestFirst = [
+      'e',
+      'no-second',
+      ...OLDEST_FIRST.slice(1),
+      'empty-second',
+      'line-break',
+    ];
 
-    expect((await query({ sort: 'whenTitle' })).rows).toEqual([
-      'e',
-      'untitled',
-      'z',
-      ...OLDEST_FIRST.slice(2),
-    ]);
-    expect((await query({ sort: 'whenTitle', last: 50 })).rows).toEqual([
-      ...NEWEST_FIRST.slice(0, -2),
-      'z',
-      'untitled',
-      'e',
-    ]);
+    expect((await query({ sort: 'whenTitle' })).rows).toEqual(oldestFirst);
+    expect((await query({ sort: 'whenTitle', last: 50 })).rows).toEqual(
+      [...oldestFirst].reverse()
+    );
   });
 
-  it('places empty and invalid dates like the flat index, and survives a leftover entry', async () => {
-    const { database, query } = await setup({
-      'root/x': doc(year(2000)),
+  it.each(['dates', 'titleWhen'])(
+    'keeps folders first, by name, when sorting by %s',
+    async (sort) => {
+      const { query } = await setup({
+        'a/1': JSON.stringify({ title: 'T', dates: [year(2030)] }),
+        'b/1': JSON.stringify({ title: 'T', dates: [year(2000)] }),
+      });
+
+      expect((await query({ sort })).rows).toEqual(['a', 'b']);
+      expect((await query({ sort, last: 50 })).rows).toEqual(['b', 'a']);
+    }
+  );
+
+  it('places a folder by its real dates only', async () => {
+    const { query } = await setup({
       'mid-doc': doc(year(2001)),
       'blank/1': doc(''),
+      'epoch/1': doc(year(1970)),
+      'mixed-blank/1': doc(year(2025)),
+      'mixed-blank/2': doc(''),
+      'mixed-word/1': doc(year(2000)),
+      'mixed-word/2': doc('TBD'),
       'word/1': doc('TBD'),
+    });
+    const oldestFirst = [
+      'blank',
+      'epoch',
+      'word',
+      'mixed-word',
+      'mid-doc',
+      'mixed-blank',
+    ];
+
+    expect((await query()).rows).toEqual(oldestFirst);
+    expect((await query({ last: 50 })).rows).toEqual(
+      [...oldestFirst].reverse()
+    );
+  });
+
+  it('counts an old entry only while its document exists', async () => {
+    const { database, query } = await setup({
       'gone/1': doc(year(1990)),
       'gone/2': doc(year(2002)),
+      'mid-doc': doc(year(2010)),
+    });
+    await database
+      .contentLevel!.sublevel('post', SUBLEVEL_OPTIONS)
+      .sublevel('when', SUBLEVEL_OPTIONS)
+      .put(`${year(2040)}${INDEX_KEY_FIELD_SEPARATOR}${at('gone/1')}`, {});
+
+    expect((await query()).rows).toEqual(['mid-doc', 'gone']);
+
+    await database.delete(at('gone/1'));
+    expect((await query()).rows).toEqual(['gone', 'mid-doc']);
+
+    await database.put(at('gone/2'), { title: 'T' }, 'post');
+    expect((await query({ last: 50 })).rows).toEqual(['mid-doc', 'gone']);
+  });
+
+  it.each([1001, 2000])(
+    'reads %i index entries 1,000 at a time',
+    async (count) => {
+      const names = Array.from({ length: count }, (_, i) =>
+        String(i).padStart(4, '0')
+      );
+      const { level, query } = await setup(
+        Object.fromEntries(
+          names.map((name, i) => [
+            `${name}/1`,
+            doc(new Date(Date.UTC(2000, 0, 1) + i * 60_000).toISOString()),
+          ])
+        )
+      );
+      let prototype = Object.getPrototypeOf(level);
+      while (!Object.hasOwn(prototype, 'keys')) {
+        prototype = Object.getPrototypeOf(prototype);
+      }
+      const keys = vi.spyOn(prototype, 'keys');
+
+      expect((await query({ last: -1 })).rows).toEqual([...names].reverse());
+      expect(keys.mock.calls.length).toBeGreaterThan(0);
+      for (const [options] of keys.mock.calls.slice(1)) {
+        expect(options).toMatchObject({ limit: 1000 });
+      }
+      keys.mockRestore();
+    },
+    60_000
+  );
+
+  it('lists a document saved through an overlapping collection', async () => {
+    const { database, query } = await setup(
+      { 'a/1': doc(year(2000)) },
+      {
+        collections: [
+          ...testSchema.collections,
+          { ...testSchema.collections[0], name: 'all', path: 'content' },
+        ],
+      }
+    );
+
+    await database.put(at('new'), { title: 'T', when: year(2010) }, 'all');
+
+    expect((await query()).rows).toEqual(['a', 'new']);
+  });
+
+  it('keeps the index order in a folder without subfolders', async () => {
+    const { query } = await setup({
+      'a/📌': doc(year(2000)),
+      'a/Ａ': doc(year(2000)),
     });
 
-    await database
-      .contentLevel!.sublevel(CONTENT_ROOT_PREFIX, SUBLEVEL_OPTIONS)
-      .del(at('gone/1'));
-
-    const flat = await query({ folder: undefined });
-    expect(flat.rows.at(-1)).toEqual('word/1');
-    expect((await query()).rows).toEqual([
-      'blank',
-      'gone',
-      'root',
-      'mid-doc',
-      'word',
-    ]);
+    expect((await query({ folder: '~/a' })).rows).toEqual(['a/Ａ', 'a/📌']);
   });
 
   it('keeps other sorts and queries without a folder as they were', async () => {

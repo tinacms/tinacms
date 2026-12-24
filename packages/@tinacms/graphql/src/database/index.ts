@@ -1163,42 +1163,52 @@ export class Database {
     const isDateSortedFolder =
       !!folder &&
       !filterChain.length &&
-      indexDefinition?.fields[0]?.type === 'datetime';
+      indexDefinition?.fields[0]?.type === 'datetime' &&
+      !indexDefinition.fields[0].list;
+    const collectionIndex = (sortKey: string) =>
+      makeIndexSublevel(
+        level.sublevel(collection.name, SUBLEVEL_OPTIONS),
+        sortKey
+      );
+    const folderRows = isDateSortedFolder
+      ? await makeDateSortedFolderRows({
+          folder,
+          collection,
+          folderIndex: sublevel,
+          collectionIndex: collectionIndex(sort),
+          pathIndex: collectionIndex(DEFAULT_COLLECTION_SORT_KEY),
+          reverse: query.reverse,
+          after: query.gt,
+          before: query.lt,
+        })
+      : undefined;
+
     type Entry = [string, Record<string, any>?, string?];
-    const entries: AsyncIterable<Entry> | Entry[] = isDateSortedFolder
-      ? (
-          await makeDateSortedFolderRows({
-            folder,
-            collection,
-            folderIndex: sublevel,
-            collectionIndex: makeIndexSublevel(
-              level.sublevel(collection.name, SUBLEVEL_OPTIONS),
-              sort
-            ),
-            keyPattern: valuesRegex,
-            reverse: query.reverse,
-            after: query.gt,
-            before: query.lt,
-          })
-        ).map(([key, recordPath]): Entry => [key, undefined, recordPath])
+    const entries: AsyncIterable<Entry> | Entry[] = folderRows
+      ? folderRows.map(
+          ([key, subfolderPath]): Entry => [key, undefined, subfolderPath]
+        )
       : // eslint-disable-next-line @typescript-eslint/ban-ts-comment
         // @ts-ignore
         // It looks like tslint is confused by the multiple iterator() overloads
         sublevel.iterator<string, Record<string, any>>(query);
-    for await (const [key, value, recordPath] of entries) {
-      const matcher = valuesRegex.exec(key);
+    for await (const [key, value, subfolderPath] of entries) {
+      // A subfolder's key may be one the pattern can't read, such as one with an
+      // empty second value.
+      const matcher = subfolderPath ? null : valuesRegex.exec(key);
       if (
-        !matcher ||
-        (indexDefinition &&
-          matcher.length !== indexDefinition.fields.length + 2)
+        !subfolderPath &&
+        (!matcher ||
+          (indexDefinition &&
+            matcher.length !== indexDefinition.fields.length + 2))
       ) {
         continue;
       }
 
-      const filepath = recordPath ?? matcher.groups['_filepath_'];
+      const filepath = subfolderPath ?? matcher.groups['_filepath_'];
       let itemRecord: Record<string, any>;
       if (filterSuffixes) {
-        itemRecord = matcher.groups;
+        itemRecord = matcher?.groups ?? {};
         // for index match fields, convert the array value from comma-separated string to array
         for (const field of indexDefinition.fields) {
           if (itemRecord[field.name]) {
