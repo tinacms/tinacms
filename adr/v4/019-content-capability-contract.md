@@ -1,7 +1,7 @@
 # ADR-019: Content Capability Contract
 
 ## Status
-**Accepted** — defines the `content` capability whose substance was scattered across [ADR-015](./015-execution-boundary.md) (boundary), [ADR-016](./016-schema-compiled-artifact.md) (schema → GraphQL), [ADR-017](./017-content-model.md) (content model), and [ADR-018](./018-save-flow.md) (save flow). Builds on [ADR-011](./011-reference-fields.md) (references), [ADR-012](./012-form-lifecycle.md) (hydration), [ADR-013](./013-ui-extension-slots.md) (list views).
+**Accepted**, amended for #8210 — defines the `content` capability whose substance was scattered across [ADR-015](./015-execution-boundary.md) (boundary), [ADR-016](./016-schema-compiled-artifact.md) (schema → GraphQL), [ADR-017](./017-content-model.md) (content model), and [ADR-018](./018-save-flow.md) (save flow). Builds on [ADR-011](./011-reference-fields.md) (references), [ADR-012](./012-form-lifecycle.md) (hydration), [ADR-013](./013-ui-extension-slots.md) (list views).
 
 ## Context
 Every prior ADR leaned on the `content` capability, but none defined its **contract** — the operations, the read/query surface, the developer-facing shape, and (entirely untouched) the fact that content is *also the user's website's data API*. This ADR pins it down.

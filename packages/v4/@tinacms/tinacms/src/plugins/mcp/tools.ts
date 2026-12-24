@@ -366,6 +366,14 @@ export const registerContentTools = (
           if (!saved) {
             throw new ToolError('not-found', `No document at "${path}".`);
           }
+          // Before the template checks: a changed template is a changed document.
+          if (
+            baseRef !== undefined &&
+            saved.version !== undefined &&
+            saved.version !== baseRef
+          ) {
+            throw new ToolError('conflict', CONTENT_ERROR_MESSAGES.conflict);
+          }
           const shape = documentShapeOf(schema, saved.document[TEMPLATE_KEY]);
           if (!shape) {
             throw new ToolError(

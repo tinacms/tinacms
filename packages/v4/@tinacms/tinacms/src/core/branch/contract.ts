@@ -103,6 +103,8 @@ export interface BranchSlice {
     collection: string;
     path: string;
     value: TinaDocument;
+    /** The version on `from` that `value` started from. Absent with no version, or no `from`. */
+    baseRef?: string;
   }) => Promise<DocumentEntry & { hookWarnings?: string[] }>;
 }
 

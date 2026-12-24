@@ -659,7 +659,10 @@ describe('a document of a collection with templates', () => {
     await user.click(
       within(dialog).getByRole('button', { name: 'Create document' })
     );
-    await user.type(await screen.findByLabelText(/^Venue\b/), 'Town hall');
+    await user.type(
+      await screen.findByRole('textbox', { name: /^Venue\b/ }),
+      'Town hall'
+    );
     files.set(path, {
       path,
       document: { _template: 'article', headline: 'Theirs' },
@@ -667,8 +670,10 @@ describe('a document of a collection with templates', () => {
     const before = getsDone;
     await act(() => client.invalidateQueries());
     await waitFor(() => expect(getsDone).toBeGreaterThan(before));
-    expect(screen.queryByLabelText(/^Headline\b/)).toBeNull();
-    expect(screen.getByLabelText(/^Venue\b/)).toHaveValue('Town hall');
+    expect(screen.queryByRole('textbox', { name: /^Headline\b/ })).toBeNull();
+    expect(screen.getByRole('textbox', { name: /^Venue\b/ })).toHaveValue(
+      'Town hall'
+    );
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     expect(create.mock.calls[0]?.slice(0, 3)).toEqual([

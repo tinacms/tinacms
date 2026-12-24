@@ -30,7 +30,12 @@ import {
   type TinaStoreState,
 } from '../core/plugin';
 import { initializePlugins, validateCapabilityGraph } from '../core/resolve';
-import type { DocumentShape, TinaDocument } from '../core/schema/types';
+import { templateTitle } from '../core/schema/children';
+import type {
+  CollectionSchema,
+  DocumentShape,
+  TinaDocument,
+} from '../core/schema/types';
 import { createScreenRegistry } from '../core/screen/registry';
 import { createGlobalNav } from '../core/slot/global-nav';
 import { addressesWithValidators } from '../core/validation';
@@ -50,9 +55,13 @@ import {
   toDocument,
   toFormId,
   toFormValues,
+  toStoredDraft,
+  toWaitingCopy,
   useFormStore,
   valuesEqual,
 } from '../form/form-store';
+import { editsOf, holdsOnlyUnfit, unfitPartOf } from '../form/resume';
+import { type CopyFit, editFits, originTemplateOf } from '../form/template-fit';
 import { MediaPickerHost } from '../plugins/media-manager/media-picker-host';
 import { SELF_CONTAINED_VALIDATORS } from '../plugins/validators/core-validators.schema';
 import { DEFAULT_RPC_URL } from '../rpc/proxy';
@@ -65,6 +74,7 @@ import {
   type TinaRuntime,
   TinaRuntimeContext,
   type WaitingCause,
+  type UnfitEdits,
 } from './context';
 import {
   flattenFieldErrors,
@@ -344,30 +354,68 @@ const causeOf = (
   return same ? 'kept' : 'changed';
 };
 
+const unfitEditsOf = (
+  copies: readonly StoredDraft[],
+  template: string | undefined,
+  schema: CollectionSchema | undefined,
+  equal: ReturnType<typeof fieldEqualityFor>,
+  fits: CopyFit
+): UnfitEdits | null => {
+  const templates = schema?.templates ?? [];
+  const labels = new Map<string, string>();
+  const values: Record<string, unknown> = {};
+  for (const copy of copies) {
+    const waiting = toWaitingCopy(copy);
+    const origin = templates.find(
+      ({ name }) => name === originTemplateOf(copy)
+    );
+    for (const address of editsOf(waiting, equal, fits).unfit) {
+      const field = origin?.fields.find(({ name }) => name === address);
+      labels.set(address, field?.label ?? address);
+      values[address] = waiting.values[address] ?? null;
+    }
+  }
+  if (labels.size === 0) return null;
+  const current = templates.find(({ name }) => name === template);
+  return {
+    template: current ? templateTitle(current) : (template ?? ''),
+    fields: [...new Set(labels.values())],
+    values,
+    refused: copies.some((copy) => copy.cause === 'conflict'),
+  };
+};
+
 const buildStaleDraftActions = (
   copies: readonly StoredDraft[] | undefined,
   formId: FormId,
   ingested: TinaDocument,
   collection: DocumentShape,
+  schema: CollectionSchema | undefined,
   equal: ReturnType<typeof fieldEqualityFor>,
   resetForm: (values: TinaDocument) => void,
   advanceSeedKey: (formId: FormId) => void,
   dropFieldTargets: () => void
 ): StaleDraftActions | null => {
-  const newest = copies?.at(-1);
-  if (!copies || !newest) return null;
+  if (!copies?.length) return null;
+  const fits: CopyFit = (copy, name) =>
+    editFits(schema, originTemplateOf(copy), collection.template, name);
+  const resumable = copies.filter(
+    (copy) => !holdsOnlyUnfit(toWaitingCopy(copy), equal, fits)
+  );
+  const newest = resumable.at(-1);
   const labels = new Map(
     collection.fields.map((field) => [field.name, field.label ?? field.name])
   );
   // The swap restores the newest leftover, so the words name every field the
   // trailing leftover copies hold.
   const leftoverFields: string[] = [];
-  if (newest.leftover) {
-    for (const copy of copies.toReversed()) {
+  if (newest?.leftover) {
+    for (const copy of resumable.toReversed()) {
       if (!copy.leftover) break;
       for (const name of Object.keys(copy.values)) {
         const address = toFieldAddress(name);
         const held =
+          fits(toWaitingCopy(copy), name) &&
           !equal(address, copy.values[name], copy.baseline[name]) &&
           !equal(address, copy.values[name], ingested[name]);
         const label = labels.get(name) ?? name;
@@ -379,18 +427,27 @@ const buildStaleDraftActions = (
     leftoverFields.length > 5
       ? [...leftoverFields.slice(0, 5), `${leftoverFields.length - 5} more`]
       : leftoverFields;
+  // While Resume is offered, its Discard leaves the edits Resume cannot take.
+  const remainderOf = newest
+    ? (copy: StoredDraft) => {
+        const kept = unfitPartOf(toWaitingCopy(copy), equal, fits);
+        return kept ? toStoredDraft(kept) : undefined;
+      }
+    : undefined;
   return {
-    cause: causeOf(newest, ingested, equal),
+    cause: newest ? causeOf(newest, ingested, equal) : 'template',
     leftoverFields: shown,
+    unfit: unfitEditsOf(copies, collection.template, schema, equal, fits),
     resume: () => {
-      const values = readFormStore().resumeWaiting(formId);
+      const values = readFormStore().resumeWaiting(formId, fits);
       if (!values) return;
       resetForm(toDocument(values));
       advanceSeedKey(formId);
       dropFieldTargets();
     },
-    copies,
-    discard: (shown) => readFormStore().discardWaiting(formId, shown),
+    copies: newest ? resumable : copies,
+    discard: (shown) =>
+      readFormStore().discardWaiting(formId, shown, remainderOf),
   };
 };
 
@@ -705,6 +762,7 @@ export function FormProvider({
         formId,
         ingested,
         collection,
+        runtime.schema.collections.find(({ name }) => name === collection.name),
         equal,
         methods.reset,
         advanceSeedKey,
@@ -715,6 +773,7 @@ export function FormProvider({
       formId,
       ingested,
       collection,
+      runtime,
       equal,
       methods,
       advanceSeedKey,

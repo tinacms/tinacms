@@ -64,15 +64,34 @@ export interface FormScope extends FormHookScope {
 
 /**
  * Why a draft waits: kept since the last visit, the file changed since, a
- * leftover of an earlier Resume, or someone else saved the document first.
+ * leftover of an earlier Resume, someone else saved the document first, or the
+ * document's template can hold none of the waiting edits.
  */
-export type WaitingCause = 'kept' | 'changed' | 'leftover' | 'conflict';
+export type WaitingCause =
+  | 'kept'
+  | 'changed'
+  | 'leftover'
+  | 'conflict'
+  | 'template';
+
+/** Waiting edits that the document's template cannot hold. Resume leaves them. */
+export interface UnfitEdits {
+  /** The label of the template the document uses now. */
+  template: string;
+  /** Labels of the fields, from the template each edit was typed on. */
+  fields: string[];
+  /** Field name to the newest waiting value, `null` for a cleared field. */
+  values: Record<string, unknown>;
+  /** A copy still waits because a save was refused. */
+  refused: boolean;
+}
 
 export interface StaleDraftActions {
   cause: WaitingCause;
   /** Labels of the fields held in the newest leftover copy. */
   leftoverFields: string[];
-  /** The waiting copies the editor sees now. Discard removes the ones it was shown. */
+  unfit: UnfitEdits | null;
+  /** The copies the prompt acts on. Discard takes the ones it was shown. */
   copies: readonly StoredDraft[];
   resume: () => void;
   /** Removes the given copies. The caller confirms first. */

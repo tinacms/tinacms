@@ -371,7 +371,7 @@ async function sendToNewBranch(
     await saveDocument(target, () => readFormBindings(record.formId), {
       ticket,
       toNewBranch: true,
-      write: async (value) => {
+      write: async (value, baseRef) => {
         writeSaveMarker({
           name: record.name,
           collection: record.collection,
@@ -385,6 +385,11 @@ async function sendToNewBranch(
             collection: record.collection,
             path: record.path,
             value,
+            // With no `from`, the branch starts at the default one, where the
+            // form's version would be refused on every retry.
+            ...(record.from === undefined || baseRef === undefined
+              ? {}
+              : { baseRef }),
           });
           clearSaveMarker();
           return entry;

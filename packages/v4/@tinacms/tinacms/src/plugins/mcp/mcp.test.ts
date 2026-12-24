@@ -1307,6 +1307,38 @@ describe('the MCP tools: templated collections', () => {
   const client = () =>
     tools('editor-token', handlerWith(undefined, { schema: templatedSchema }));
 
+  it('answers conflict, not invalid-input, when the template changed since the version', async () => {
+    const update = vi.fn();
+    const changed = definePlugin({
+      name: 'test-changed-template',
+      provides: ['content'],
+      server: async () => ({
+        default: defineServerPlugin({
+          get: async () => ({
+            path: 'content/docs/start.mdx',
+            document: { _template: 'reference', title: 'Start' },
+            version: 'v2',
+          }),
+          update,
+        }),
+      }),
+    });
+    const answer = await tools(
+      'editor-token',
+      handlerWith([authPlugin(), changed], { schema: templatedSchema })
+    ).callTool('update_document', {
+      collection: 'doc',
+      path: 'content/docs/start.mdx',
+      values: { summary: 'Mine' },
+      baseRef: 'v1',
+    });
+    expect(answer).toMatchObject({
+      isError: true,
+      value: { code: 'conflict' },
+    });
+    expect(update).not.toHaveBeenCalled();
+  });
+
   it('lists templates instead of fields for a templated collection', async () => {
     const { isError, value } = await client().callTool('list_collections');
     expect(isError).toBe(false);

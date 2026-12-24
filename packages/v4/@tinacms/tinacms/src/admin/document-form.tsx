@@ -104,6 +104,7 @@ import { ContentError } from '../core/content/contract';
 import { ErrorSuccessBubble, useErrorSummary } from './error-summary';
 import { saveFailureWords } from './save-failure';
 import { leftoverText } from './leftover-text';
+import { copyPath as copyText } from './copy-path';
 import { Segmented } from '@tinacms/ui/components/segmented';
 import { useTier } from '@tinacms/ui/hooks/use-tier';
 import { OneViewContext } from './one-view';
@@ -224,7 +225,7 @@ const isBranchGoneError = (cause: unknown) => {
 
 // Sonner puts focus back where it was when focus leaves the toasts. A dialog a
 // toast action opens would lose its focus to that, so focus leaves first.
-const leaveToaster = () => {
+export const leaveToaster = () => {
   const active = document.activeElement;
   if (
     active instanceof HTMLElement &&
@@ -982,12 +983,24 @@ function FormBar() {
   );
 }
 
+const REFUSED_TITLE = 'Couldn’t save your changes';
+
 const RESUME_TEXT = {
   kept: 'Kept in this browser since your last visit.',
   changed: 'The document changed since. Resume puts your edits on top.',
   conflict:
-    'Someone else saved first. Resume puts your changes on top of theirs.',
+    'Someone else saved this document first. Your edits are safe. Select Resume to apply them to the latest version.',
 } as const;
+
+// The prompt stays up after a copy, so the editor can still Discard.
+const copyEdits = async (values: Record<string, unknown>) => {
+  const copied = await copyText(JSON.stringify(values, null, 2));
+  toast(
+    copied
+      ? { title: 'Edits copied' }
+      : { tone: 'error', title: 'Couldn’t copy your edits' }
+  );
+};
 
 const documentTitle = (values: TinaDocument | undefined, path: string) => {
   const named = values?.title;
@@ -1028,6 +1041,9 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
   const cause = stale?.cause;
   const fields = stale?.leftoverFields.join(', ');
   const fieldCount = stale?.leftoverFields.length ?? 0;
+  const template = stale?.unfit?.template;
+  const unfitFields = stale?.unfit?.fields.join(', ');
+  const refused = stale?.unfit?.refused === true;
   // `stale` is a new object whenever the form changes. The toast must not show
   // again for that, so the effect keys on what the toast says, and the buttons
   // read the latest actions. While the confirm is open the buttons do nothing.
@@ -1058,31 +1074,59 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
     shown.current = stale?.copies ?? [];
     setConfirming(true);
   });
+  const copy = useEffectEvent(() => {
+    if (confirming || !stale?.unfit) return;
+    void copyEdits(stale.unfit.values);
+  });
   const toastId = `resume-draft:${scope.path}`;
   useEffect(() => {
     if (!cause) {
       toast.dismiss(toastId);
       return;
     }
-    toast({
+    const discard = {
+      label: 'Discard',
+      destructive: true,
+      onClick: askToDiscard,
+    };
+    const shared = {
       id: toastId,
-      tone: 'warning',
       actionsInline: !narrow,
-      title: 'Resume your unsaved edits?',
+      dismissible: false,
+      duration: Number.POSITIVE_INFINITY,
+      secondaryAction: discard,
+    };
+    if (cause === 'template') {
+      toast({
+        ...shared,
+        tone: refused ? 'error' : 'warning',
+        title: refused ? REFUSED_TITLE : 'Some edits don’t fit this template',
+        text: `This document now uses the ${template} template. Kept in this browser: ${unfitFields}.`,
+        action: { label: 'Copy edits', onClick: copy },
+      });
+      return;
+    }
+    toast({
+      ...shared,
+      tone: cause === 'conflict' ? 'error' : 'warning',
+      title:
+        cause === 'conflict' ? REFUSED_TITLE : 'Resume your unsaved edits?',
       text:
         cause === 'leftover'
           ? leftoverText(fields ?? '', fieldCount)
           : RESUME_TEXT[cause],
-      dismissible: false,
-      duration: Number.POSITIVE_INFINITY,
       action: { label: 'Resume', onClick: resume },
-      secondaryAction: {
-        label: 'Discard',
-        destructive: true,
-        onClick: askToDiscard,
-      },
     });
-  }, [cause, fields, fieldCount, toastId, narrow]);
+  }, [
+    cause,
+    fields,
+    fieldCount,
+    template,
+    unfitFields,
+    refused,
+    toastId,
+    narrow,
+  ]);
   // A change of wording replaces the toast in place; only an empty list or a
   // different document takes it away.
   useToastOwner(toastId, cause !== undefined);

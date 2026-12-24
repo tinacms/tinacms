@@ -568,8 +568,12 @@ opened it (ADR-018 §4).
 - With no `baseRef`, `update` saves as before.
 - A version must be equal across branches for the same content, or the
   provider must accept a `baseRef` on a branch that it has just created.
+- `saveToNewBranch` can carry `baseRef`. The provider compares it with the
+  document on the `from` branch before it creates the branch. Another version
+  is `ContentError('conflict')`, and no branch is created.
 - A provider with no `version` needs no change.
 - A custom `FormProvider` passes the `version` of its `document`. Its `onSave`
   gets `baseRef` as the second argument. An `onSave` that uses `baseRef`
   returns the saved entry. An `onSave` that returns nothing, or an entry with
-  no `version`, ends the check for that form.
+  no `version`, ends the check for that form, until a form with no unsaved
+  edits receives a new `version`.

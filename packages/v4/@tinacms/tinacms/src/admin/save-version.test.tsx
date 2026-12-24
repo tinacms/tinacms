@@ -3,12 +3,13 @@ import { toast } from '@tinacms/ui/components/toast';
 import { configure } from '@testing-library/dom';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { asResolvedConfig } from '../config';
 import { ContentError, type DocumentEntry } from '../core/content/contract';
 import { definePlugin } from '../core/plugin';
 import type { TinaDocument } from '../core/schema/types';
 import { formStatus, toFormId, useFormStore } from '../form/form-store';
+import { writeWaitingDrafts } from '../form/drafts';
 import { contentKeys } from '../editor/content-queries';
 import { FormProvider, TinaProvider } from '../editor/provider';
 import { Field, useFormSave } from '../editor';
@@ -56,6 +57,7 @@ const contentPlugin = definePlugin({
     default: {
       slice: () => ({
         local: true,
+        templateSaves: true,
         list: async () => Object.keys(files).map((path) => ({ path })),
         get: async (_collection: string, path: string) => {
           if (failGet) throw new Error('offline');
@@ -106,38 +108,64 @@ const collection = {
   ],
 } as const;
 
+const title = { name: 'title', label: 'Title', type: 'string' };
+
+const guides = {
+  name: 'guide',
+  label: 'Guides',
+  path: 'content/guides',
+  format: 'mdx' as const,
+  templates: [
+    {
+      name: 'guide',
+      label: 'Guide',
+      fields: [title, { name: 'summary', label: 'Summary', type: 'string' }],
+    },
+    { name: 'reference', label: 'Reference', fields: [title] },
+  ],
+};
+
 const config = asResolvedConfig({
   plugins: [contentPlugin, stringFieldPlugin],
-  schema: { collections: [{ ...collection, fields: [...collection.fields] }] },
+  schema: {
+    collections: [{ ...collection, fields: [...collection.fields] }, guides],
+  },
 });
 
 const newQueryClient = () =>
   new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
+const GUIDE = 'content/guides/one.mdx';
+
+const hashOf = (path: string) =>
+  `#/collections/${path === GUIDE ? 'guide' : 'post'}/${encodeURIComponent(path)}`;
+
 const goTo = (path: string) =>
   act(() => {
-    window.location.hash = `#/collections/post/${encodeURIComponent(path)}`;
+    window.location.hash = hashOf(path);
     window.dispatchEvent(new PopStateEvent('popstate'));
   });
 
-const input = (label: 'Title' | 'Tag') =>
-  screen.findByLabelText(new RegExp(`^${label}\\b`), { selector: 'input' });
+type Label = 'Title' | 'Tag' | 'Summary';
+
+const input = (label: Label) =>
+  screen.findByRole('textbox', { name: new RegExp(`^${label}\\b`) });
 
 const open = async (path = PAGE) => {
   const user = userEvent.setup();
   const client = newQueryClient();
-  window.location.hash = `#/collections/post/${encodeURIComponent(path)}`;
-  render(<TinaAdmin config={config} queryClient={client} />);
+  window.location.hash = hashOf(path);
+  const view = render(<TinaAdmin config={config} queryClient={client} />);
   await input('Title');
   // A refetch, as a window focus runs one.
   const refetch = () =>
     act(() => client.invalidateQueries({ queryKey: contentKeys.all() }));
-  return { user, client, refetch };
+  return { user, client, refetch, unmount: view.unmount };
 };
 
 const type = async (
   user: ReturnType<typeof userEvent.setup>,
-  label: 'Title' | 'Tag',
+  label: Label,
   text: string
 ) => user.type(await input(label), text);
 
@@ -165,6 +193,9 @@ beforeEach(() => {
   files = {};
   write(PAGE, { title: 'About', tag: 'a' });
   write(OTHER, { title: 'Other', tag: 'o' });
+  write(GUIDE, { _template: 'guide', title: 'About', summary: 'Short' });
+  localStorage.clear();
+  useFormStore.setState(useFormStore.getInitialState(), true);
   writes = [];
   holdWrite = undefined;
   holdGet = undefined;
@@ -534,5 +565,175 @@ describe('a custom FormProvider', () => {
     await type(user, 'Title', '?');
     await user.click(screen.getByRole('button', { name: 'Custom save' }));
     await waitFor(() => expect(saved.at(-1)?.title).toBe('About!?'));
+  });
+});
+
+const waitingCopies = () =>
+  useFormStore.getState().waiting[toFormId(GUIDE)] ?? [];
+
+const asReference = (title = 'About') =>
+  write(GUIDE, { _template: 'reference', title });
+
+const TEMPLATE_TEXT =
+  'This document now uses the Reference template. Kept in this browser: Summary.';
+
+const discardPrompt = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(screen.getByRole('button', { name: 'Discard' }));
+  const dialog = await screen.findByRole('alertdialog');
+  await user.click(within(dialog).getByRole('button', { name: /^Discard/ }));
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+};
+
+const copiedEdits = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(await screen.findByRole('button', { name: 'Copy edits' }));
+  expect(await screen.findByText('Edits copied')).toBeVisible();
+  return JSON.parse(await navigator.clipboard.readText());
+};
+
+describe('waiting edits the new template cannot hold', () => {
+  const refusedGuide = async (typed: ('Title' | 'Summary')[]) => {
+    const opened = await open(GUIDE);
+    for (const label of typed) await type(opened.user, label, ' mine');
+    asReference();
+    await opened.user.click(saveButton());
+    await waitFor(() => expect(waitingCopies()).toHaveLength(1));
+    return opened;
+  };
+
+  it('keeps an edit the new template has no field for through Resume and a second save', async () => {
+    const { user, unmount } = await refusedGuide(['Title', 'Summary']);
+    await user.click(await resume());
+    expect(await screen.findByText(TEMPLATE_TEXT)).toBeVisible();
+    expect(
+      screen.getByText('Some edits don’t fit this template')
+    ).toBeVisible();
+    await user.click(saveButton());
+    await waitFor(() => expect(phaseOf(GUIDE)).toBe('saved'));
+
+    expect(files[GUIDE]?.document).toEqual({
+      _template: 'reference',
+      title: 'About mine',
+    });
+    expect(statusOf(GUIDE)).not.toBe('dirty');
+    expect(waitingCopies()).toMatchObject([
+      { values: { summary: 'Short mine' } },
+    ]);
+
+    unmount();
+    act(() => toast.dismiss());
+    useFormStore.setState(useFormStore.getInitialState(), true);
+    const again = await open(GUIDE);
+    expect(await screen.findByText(TEMPLATE_TEXT)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull();
+
+    write(GUIDE, { _template: 'guide', title: 'About mine', summary: 'Short' });
+    await again.refetch();
+    await again.user.click(await resume());
+    await waitFor(async () =>
+      expect(await input('Summary')).toHaveValue('Short mine')
+    );
+  });
+
+  it('says the save failed when no edit applies, and copies the kept values', async () => {
+    const { user } = await refusedGuide(['Summary']);
+    expect(await screen.findByText(TEMPLATE_TEXT)).toBeVisible();
+    expect(screen.getByText('Couldn’t save your changes')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull();
+    expect(await copiedEdits(user)).toEqual({ summary: 'Short mine' });
+    expect(screen.getByText(TEMPLATE_TEXT)).toBeVisible();
+
+    vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(
+      new Error('denied')
+    );
+    await user.click(screen.getByRole('button', { name: 'Copy edits' }));
+    expect(await screen.findByText('Couldn’t copy your edits')).toBeVisible();
+
+    act(() => screen.getByRole('button', { name: 'Discard' }).focus());
+    await user.keyboard('{Enter}');
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Discard' })).toHaveFocus()
+    );
+    await discardPrompt(user);
+    expect(waitingCopies()).toEqual([]);
+  });
+
+  it('Discard on a Resume prompt leaves the copy that only holds an unfit edit', async () => {
+    writeWaitingDrafts(toFormId(GUIDE), [
+      {
+        values: { _template: 'guide', title: 'Older', summary: 'Short' },
+        baseline: { _template: 'guide', title: 'About', summary: 'Short' },
+      },
+    ]);
+    const { user } = await open(GUIDE);
+    await type(user, 'Summary', ' mine');
+    asReference();
+    await user.click(saveButton());
+    await waitFor(() => expect(waitingCopies()).toHaveLength(2));
+    await resume();
+    await discardPrompt(user);
+
+    expect(await screen.findByText(TEMPLATE_TEXT)).toBeVisible();
+    expect(screen.getByText('Couldn’t save your changes')).toBeVisible();
+    expect(await copiedEdits(user)).toEqual({ summary: 'Short mine' });
+  });
+
+  it('Discard on the leftover prompt leaves the unfit edit of a mixed copy', async () => {
+    const { user } = await refusedGuide(['Title', 'Summary']);
+    await type(user, 'Title', ' newer');
+    await user.click(await resume());
+    expect(
+      await screen.findByText('Your earlier edit to Title is still kept.')
+    ).toBeVisible();
+    await discardPrompt(user);
+
+    expect(await screen.findByText(TEMPLATE_TEXT)).toBeVisible();
+    expect(await copiedEdits(user)).toEqual({ summary: 'Short mine' });
+  });
+});
+
+describe('a Save All conflict', () => {
+  const announced = () =>
+    document.querySelector('[data-save-all-status]')?.textContent;
+  const saveAll = () => screen.getByRole('button', { name: /^Save all/ });
+
+  it('counts as failed, in this run and the next, until Discard', async () => {
+    const { user } = await open();
+    await type(user, 'Title', ' mine');
+    await goTo(OTHER);
+    await waitFor(async () =>
+      expect(await input('Title')).toHaveValue('Other')
+    );
+    await type(user, 'Title', ' mine');
+    write(PAGE, { title: 'About', tag: 'theirs' });
+    await user.click(saveAll());
+
+    await waitFor(() =>
+      expect(announced()).toBe('Save failed: 1 of 2 documents')
+    );
+    expect(saveAll()).toHaveAccessibleName('Save all, 1 failed');
+    expect(
+      await screen.findByText('Save All: 1 document not saved')
+    ).toBeVisible();
+
+    await type(user, 'Title', ' again');
+    await user.click(saveAll());
+    await waitFor(() =>
+      expect(useFormStore.getState().saveAll.running).toBeNull()
+    );
+    await waitFor(() =>
+      expect(announced()).toBe('Save failed: 1 of 2 documents')
+    );
+    expect(saveAll()).toHaveAccessibleName('Save all, 1 failed');
+    await waitFor(() => expect(screen.queryByText(/^Save All: /)).toBeNull());
+
+    await goTo(PAGE);
+    await resume();
+    await discardPrompt(user);
+    await waitFor(() => expect(saveAll()).toHaveAccessibleName('Save all'));
+    expect(
+      useFormStore.getState().saveAll.results[toFormId(PAGE)]
+    ).toBeUndefined();
   });
 });

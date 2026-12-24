@@ -1,4 +1,5 @@
 import { Button } from '@tinacms/ui/components/button';
+import { toast } from '@tinacms/ui/components/toast';
 import {
   Popover,
   PopoverContent,
@@ -6,7 +7,15 @@ import {
 } from '@tinacms/ui/components/popover';
 import { cn } from '@tinacms/ui/lib/utils';
 import { Save } from 'lucide-react';
-import { type ReactNode, use, useId, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  type RefObject,
+  use,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 import { ContentError } from '../core/content/contract';
 import { resolveFormHooks } from '../core/form/hooks';
 import type { CollectionSchema } from '../core/schema/types';
@@ -33,6 +42,7 @@ import {
   isStaleTicket,
   summarizeSaves,
   takeScopeTicket,
+  unresolvedConflictIds,
   useAnyFormDirty,
   useAnySaveRunning,
   useFormStore,
@@ -43,7 +53,7 @@ import { formatAdminRoute } from './routing';
 import { firstInvalidField } from './first-invalid-field';
 import { revealForm } from './one-view';
 import { saveFailureWords } from './save-failure';
-import { dismissSaveFailedToast } from './document-form';
+import { dismissSaveFailedToast, leaveToaster } from './document-form';
 import { statusWords } from './status-words';
 
 const FOCUS_CLICK_MS = 400;
@@ -56,6 +66,24 @@ const STOPPING_CODES: readonly string[] = [
   'forbidden',
   'network',
 ];
+
+const CONFLICT_TOAST_ID = 'save-all-conflict';
+
+const showConflictToast = (count: number, viewResults: () => void) =>
+  toast({
+    id: CONFLICT_TOAST_ID,
+    tone: 'error',
+    title: `Save All: ${count} ${count === 1 ? 'document' : 'documents'} not saved`,
+    text: 'Someone else saved first. Your edits are kept.',
+    action: {
+      label: 'View results',
+      onClick: () => {
+        // Sonner puts focus back when it leaves the toasts, so it leaves first.
+        leaveToaster();
+        viewResults();
+      },
+    },
+  });
 
 const documentName = (formId: FormId) => formId.split('/').at(-1) ?? formId;
 
@@ -100,7 +128,7 @@ const failureOf = (
   };
 };
 
-function useSaveAllRun(): () => Promise<string> {
+function useSaveAllRun(viewResults: () => void): () => Promise<string> {
   const runtime = use(TinaRuntimeContext);
   const { save } = useSaveDocument();
   const takeSavedVersion = useTakeSavedVersion();
@@ -132,7 +160,9 @@ function useSaveAllRun(): () => Promise<string> {
       .filter(([, form]) => formStatus(form) === 'dirty')
       .map(([formId]) => formId);
     const ticket = takeScopeTicket();
+    toast.dismiss(CONFLICT_TOAST_ID);
     startStore.startSaveAll(snapshot.length);
+    const conflicted: FormId[] = [];
     const record = (formId: FormId, result: SaveAllResult) => {
       if (!isStaleTicket(ticket)) {
         useFormStore.getState().recordSaveAllResult(formId, result);
@@ -197,7 +227,9 @@ function useSaveAllRun(): () => Promise<string> {
             record(formId, {
               status: 'not-saved',
               words: saveFailureWords(cause).title,
+              conflict: true,
             });
+            conflicted.push(formId);
             continue;
           }
           outcome = failureOf(cause, stage, formId, collection);
@@ -218,6 +250,11 @@ function useSaveAllRun(): () => Promise<string> {
       // A run that a user change left ends without ending a newer user's run.
       if (!isStaleTicket(ticket)) useFormStore.getState().endSaveAll();
     }
+    if (!isStaleTicket(ticket)) {
+      const unresolved = unresolvedConflictIds(useFormStore.getState());
+      const count = conflicted.filter((id) => unresolved.includes(id)).length;
+      if (count > 0) showConflictToast(count, viewResults);
+    }
     return statusWords(summarizeSaves(useFormStore.getState()), branch?.mode);
   };
 }
@@ -229,14 +266,22 @@ const STATUS_WORDS = {
   'not-saved': 'Not saved',
 } as const;
 
-function SaveResults() {
-  const [open, setOpen] = useState(false);
+function SaveResults({
+  open,
+  setOpen,
+  trigger,
+}: {
+  open: boolean;
+  setOpen: (open: boolean) => void;
+  trigger: RefObject<HTMLButtonElement | null>;
+}) {
   const { results } = useSaveAllState();
   const collections = useFormStore((state) => state.collections);
   const entries = formEntries(results);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
+        ref={trigger}
         render={
           <Button
             variant='icon'
@@ -249,6 +294,8 @@ function SaveResults() {
       <PopoverContent
         aria-label='Save results'
         align='end'
+        // Opened from the toast, focus still returns here.
+        finalFocus={trigger}
         className='w-80 max-w-[calc(100vw-1rem)]'
       >
         <ul className='m-0 flex list-none flex-col gap-2 p-0'>
@@ -312,7 +359,15 @@ const useBlockedMessage = (): string | undefined => {
 };
 
 export function SaveAllControl() {
-  const run = useSaveAllRun();
+  const [resultsOpen, setResultsOpen] = useState(false);
+  const resultsButton = useRef<HTMLButtonElement | null>(null);
+  const run = useSaveAllRun(() => setResultsOpen(true));
+  const anyConflict = useFormStore(
+    (state) => unresolvedConflictIds(state).length > 0
+  );
+  useEffect(() => {
+    if (!anyConflict) toast.dismiss(CONFLICT_TOAST_ID);
+  }, [anyConflict]);
   const running = useAnySaveRunning();
   const dirty = useAnyFormDirty();
   const message = useBlockedMessage();
@@ -395,7 +450,13 @@ export function SaveAllControl() {
       ) : (
         button
       )}
-      {Object.keys(results).length > 0 ? <SaveResults /> : null}
+      {Object.keys(results).length > 0 ? (
+        <SaveResults
+          open={resultsOpen}
+          setOpen={setResultsOpen}
+          trigger={resultsButton}
+        />
+      ) : null}
       <span
         role='status'
         aria-live='polite'
