@@ -196,6 +196,25 @@ describe('structural writes through the v3 pipeline', () => {
     );
     expect(result.data?.post).toMatchObject({ author: { name: 'Ada' } });
   });
+
+  it('refuses a rename when a referring file would lose a mapping name', async () => {
+    const holder = path.join(rootDir, 'content/posts/hello.mdx');
+    const ada = path.join(rootDir, 'content/authors/ada.md');
+    const raw =
+      '---\n{title: T, author: content/authors/ada.md, hero: {{name}}}\n---\nRest\n';
+    await fs.writeFile(holder, raw);
+    await dataLayer.graphql('query { postConnection { totalCount } }');
+    await expect(
+      dataLayer.rename(
+        'author',
+        'content/authors/ada.md',
+        'content/authors/ada-l.md',
+        { maySave: true }
+      )
+    ).rejects.toThrow(/a mapping such as \{name\} as a field name/);
+    expect(await fs.readFile(holder, 'utf8')).toBe(raw);
+    expect(await fs.readFile(ada, 'utf8')).toBe(ADA_RAW);
+  });
 });
 
 describe('a mixed-format collection through the v3 pipeline', () => {
@@ -879,10 +898,14 @@ describe('a body that starts with --- through the v3 pipeline', () => {
       for (const [name, block] of Object.entries(files)) {
         const to = `content/notes/${name}-moved.${format}`;
         await layer.rename('note', `content/notes/${name}.${format}`, to);
-        await expect(layer.get('note', to)).rejects.toThrow();
-        await expect(
-          layer.update('note', to, { title: 'E' })
-        ).rejects.toThrow();
+        if (name === 'comment' || name === 'mapping') {
+          expect((await layer.get('note', to))?.document.title).toBe('D');
+        } else {
+          await expect(layer.get('note', to)).rejects.toThrow();
+          await expect(
+            layer.update('note', to, { title: 'E' })
+          ).rejects.toThrow();
+        }
         expect(await fileOf(`${name}-moved.${format}`)).toBe(under(block));
       }
       await check('-moved');
@@ -1171,6 +1194,104 @@ describe('a body that starts with --- through the v3 pipeline', () => {
       ],
     }).graphql('{ noteConnection { totalCount } }');
     expect(listed.data?.noteConnection).toEqual({ totalCount: 1 });
+  });
+
+  const COMMENTED = [
+    '{$schema: x, title: T, draft: true}',
+    '{ # meta\n  $schema: x, title: T, draft: true}',
+    '{title: T}\n# c',
+    '{title: T,\n # Optional\n draft: false}',
+    '# c\n{title: T}',
+    'title: T\n# c\ndraft: false',
+  ];
+
+  it.each(['md', 'mdx'] as const)(
+    'serves %s mappings with comments as main does, through saves',
+    async (format) => {
+      for (const [index, block] of COMMENTED.entries()) {
+        await write(`c${index}.${format}`, under(block));
+      }
+      await write(`plain.${format}`, 'Rest\n');
+      const layer = notes(format);
+      const check = async (prefix: string, title: string) => {
+        const result = await bodies(layer);
+        for (const [index, block] of COMMENTED.entries()) {
+          expect(result[`${prefix}${index}.${format}`], block).toEqual({
+            title,
+            body: result[`plain.${format}`].body,
+          });
+        }
+      };
+      await check('c', 'T');
+      for (const index of COMMENTED.keys()) {
+        const file = `content/notes/c${index}.${format}`;
+        await layer.update('note', file, { title: 'U' });
+        await layer.update('note', file, { title: 'V' });
+      }
+      await check('c', 'V');
+      for (const index of COMMENTED.keys()) {
+        await layer.rename(
+          'note',
+          `content/notes/c${index}.${format}`,
+          `content/notes/moved${index}.${format}`
+        );
+      }
+      await check('moved', 'V');
+      expect(warn).not.toHaveBeenCalled();
+    }
+  );
+
+  const PROSE = [
+    ...[
+      'Meet at 10:30.',
+      'Mix 3:1.',
+      '3:1 odds',
+      'C:\\Users\\bob',
+      'See https://x.y for more.',
+      '"Time: flies," he said.',
+    ].map((line) => `${line}\n\n## Next\n\nMore.`),
+    'Meet at 10:30.\nNote: x',
+    '9:30 Registration\n10:00 Keynote: The future',
+    'title:Hello\nauthor: Bob',
+  ];
+
+  it.each(['md', 'mdx'] as const)(
+    'serves the whole %s body for prose with a colon',
+    async (format) => {
+      for (const [index, block] of PROSE.entries()) {
+        await write(`p${index}.${format}`, under(block));
+      }
+      await write(`plain.${format}`, 'Rest\n');
+      const layer = notes(format);
+      const check = async (prefix: string) => {
+        const result = await bodies(layer);
+        for (const [index, block] of PROSE.entries()) {
+          const body = JSON.stringify(result[`${prefix}${index}.${format}`]);
+          expect(body, block).toContain('"hr"');
+          expect(body, block).toContain('Rest');
+        }
+      };
+      await check('p');
+      for (const index of PROSE.keys()) {
+        await layer.rename(
+          'note',
+          `content/notes/p${index}.${format}`,
+          `content/notes/moved${index}.${format}`
+        );
+      }
+      await check('moved');
+    }
+  );
+
+  it.each([
+    'Re: your mail\n\nMore.',
+    'Warning: read this.\n\nMore.',
+    'Meet at 10:30: bring food\n\nMore.',
+  ])('fails the index on %j, as main does', async (block) => {
+    await write('bad.md', under(block));
+    await expect(notes('md').graphql(QUERY)).rejects.toThrow(
+      /Unable to seed content\/notes\/bad\.md/
+    );
   });
 
   it('serves field, empty-block, plain and json files as before', async () => {

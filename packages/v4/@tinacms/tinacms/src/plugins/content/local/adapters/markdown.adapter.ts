@@ -96,18 +96,16 @@ const OPENS_BLOCK = /^---(?!-)/;
 const YAML_NAMES = new Set(['', 'yaml', 'yml']);
 const DATA_NAMES = new Set(['json', 'cson', 'toml']);
 const CONFLICT_MARKER = /^(<<<<<<<|>>>>>>>)(\s|$)/m;
-// After `{`, a quote that does not close before a `:` also counts, so the file
-// is refused.
-const FIELD_LINE =
-  /^\s*(\{\s*(?:"[^"]*|'[^']*)|\{[^}]*|"[^"]*"|'[^']*'|[^\s{*\x60[<>|+~:-][^:\n]*):(?!\/\/)/;
+// YAML stops at once on these first characters, so it reads no key.
+const REJECTED_KEY = /^\{?\s*["'@].*:\s/;
 // YAML allows blanks and comments between a key and its colon.
 const COLON_NEXT = /^(?:\s|#[^\r\n]*[\r\n])*:/;
+/** A key with no value and a forgotten space: `{title:Draft}`. */
+const WORD_COLON = /^[^\s:]+:(?!\/\/)/;
 const LEADING_BOMS = /^\uFEFF+/;
-const ONLY_COMMENT = /^\{\s*\/\*[^*]*\*\/\s*\}\s*$/;
+const MDX_COMMENT = /^\{\s*\/\*(?:[^*]|\*(?!\/))*\*\/\s*\}/;
 /** Put before a body that starts with `---`, so that it reads as body. */
 export const EMPTY_BLOCK = '---\n---\n';
-// js-yaml names a mapping used as a key `[object Object]`.
-const MAPPING_AS_KEY = /\[object Object\][^"]*":/;
 const COMMENT = /^[ \t]*#/;
 
 const openerName = (text: string): string =>
@@ -129,22 +127,17 @@ const withoutBlanksAndComments = (block: string): string =>
 
 /**
  * Whether each line of a block is a `#` comment, and the text without the `#`
- * is fields. `## Heading` is not. A block that `isFieldBlock` refuses also counts
- * as disabled fields.
+ * is fields. `## Heading` is not.
  */
 const isDisabledFields = (block: string): boolean => {
   const lines = linesOf(block);
-  if (lines.length === 0) return false;
   const isSingleHash = (line: string) =>
     COMMENT.test(line) && !/^[ \t]*#\s*#/.test(line);
-  if (!lines.every(isSingleHash)) return false;
-  try {
-    return isFieldBlock(
-      lines.map((line) => line.replace(/^[ \t]*# ?/, '')).join('\n')
-    );
-  } catch {
-    return true;
-  }
+  return (
+    lines.length > 0 &&
+    lines.every(isSingleHash) &&
+    isFieldBlock(lines.map((line) => line.replace(/^[ \t]*# ?/, '')).join('\n'))
+  );
 };
 
 /** The disabled fields at the top of a file's frontmatter, or ''. */
@@ -153,55 +146,53 @@ const disabledFieldsOf = (raw: string): string => {
   if (!OPENS_BLOCK.test(text) || !YAML_NAMES.has(openerName(text))) return '';
   if (isAllBody(text)) return '';
   const lines = linesOf(text.slice(text.indexOf('\n') + 1));
-  const end = lines.findIndex((line) => !COMMENT.test(line));
-  const run = lines.slice(0, end === -1 ? undefined : end).join('\n');
+  const end = [...lines, ''].findIndex((line) => !COMMENT.test(line));
+  const run = lines.slice(0, end).join('\n');
   return isDisabledFields(run) ? `${run}\n` : '';
 };
 
 /**
- * Whether a block that is not empty holds fields, or was meant to. A block that
- * is not YAML but looks like fields counts, so that gray-matter throws on it.
- * Throws on braces that could be either, since a save would lose text.
+ * Whether a block that is not empty holds fields, or was meant to. YAML decides.
+ * A block that YAML cannot parse counts if YAML read a key before it stopped, so
+ * that gray-matter throws on it.
  */
 const isFieldBlock = (block: string): boolean => {
   const text = withoutBlanksAndComments(block).trimStart();
   // gray-matter reads no fields from a block it finds empty by this pattern.
   const emptyToGrayMatter = block.replace(/^\s*#[^\n]+/gm, '').trim() === '';
   if (text === '' || emptyToGrayMatter) return isDisabledFields(block);
-  if (ONLY_COMMENT.test(text)) return false;
+  if (MDX_COMMENT.test(text)) return false;
   const inBraces = text.startsWith('{');
-  let hasColon = FIELD_LINE.test(text);
-  let depth = 0;
-  // The data has null for both `{title}` and `{title: null}`. Only the parser
-  // sees the colon. `{title:Draft}` has it in the key. The braces are at
-  // depth 2, and their keys are below that.
+  // Undefined until YAML reads a node.
+  let hasKey: boolean | undefined;
+  const starts: number[] = [];
   const listener = (event: yaml.EventType, state: yaml.State) => {
-    depth += event === 'open' ? 1 : -1;
-    if (event === 'close' && inBraces && depth > 1) {
-      hasColon ||=
-        COLON_NEXT.test(state.input.slice(state.position)) ||
-        (state.kind === 'scalar' && /:(?!\/\/)/.test(String(state.result)));
+    if (event === 'open') {
+      starts.push(state.position);
+      return;
+    }
+    const node = state.input.slice(starts.pop(), state.position).trimStart();
+    if (node !== '') hasKey ??= false;
+    const colon = COLON_NEXT.exec(state.input.slice(state.position))?.[0];
+    // The keys of a block are at depth 2, and the keys in braces below that.
+    if (inBraces) {
+      hasKey ||= starts.length > 1 && (!!colon || WORD_COLON.test(node));
+    } else if (starts.length === 1 && state.kind === 'scalar' && colon) {
+      // YAML takes the lines of a paragraph above `Note: x` as one key.
+      hasKey ||= !/[\r\n]/.test(node + colon);
     }
   };
   let data: unknown;
   try {
     data = yaml.safeLoad(block, { schema: FRONTMATTER_SCHEMA, listener });
   } catch {
-    return hasColon;
+    return hasKey ?? REJECTED_KEY.test(`${text}\n`);
   }
   if (!isPlainObject(data)) return false;
-  if (!inBraces) return true;
+  if (!inBraces || hasKey) return true;
   // YAML reads prose such as `{props.title}` as a mapping with no values.
   const values = Object.values(data);
-  const allNull = values.length > 0 && values.every((value) => value === null);
-  if (allNull && !hasColon) return false;
-  const hasComment = linesOf(block).some((line) => COMMENT.test(line));
-  if (hasComment || MAPPING_AS_KEY.test(JSON.stringify(data))) {
-    throw new Error(
-      'The frontmatter in braces could be fields or body text (to keep it as text, add an empty --- block at the top of the file; to keep it as fields, remove or move the # lines, and remove any braces used as a field name)'
-    );
-  }
-  return true;
+  return values.length === 0 || values.some((value) => value !== null);
 };
 
 /** Whether a leading `---` starts the body rather than a frontmatter block. */
@@ -280,23 +271,6 @@ export const bodyUnderBlock = (body: string): string | undefined => {
     : undefined;
 };
 
-// With an empty block first, the next read takes a `---` body as body.
-const guardBody = (content: string): string =>
-  OPENS_BLOCK.test(content.replace(LEADING_BOMS, ''))
-    ? `${EMPTY_BLOCK}${content}`
-    : content;
-
-const withDisabledFields = (
-  text: string,
-  disabled: string,
-  hasBlock: boolean
-): string => {
-  if (!disabled) return text;
-  return hasBlock
-    ? `---\n${disabled}${text.slice(4)}`
-    : `---\n${disabled}---\n${text}`;
-};
-
 const isSameValue = (next: unknown, previous: unknown): boolean =>
   JSON.stringify(next) === JSON.stringify(previous);
 
@@ -358,8 +332,9 @@ export const markdownAdapter = (extension: string): FormatAdapter => ({
       : document;
   },
   serialize: (document, previousRaw, bodyField, schemaKeys) => {
-    const crlf = previousRaw?.includes(CRLF) ?? false;
-    const previous = readMarkdown(previousRaw ?? '');
+    const stored = previousRaw ?? '';
+    const crlf = stored.includes(CRLF);
+    const previous = readMarkdown(stored);
     const frontmatter = mergeFrontmatter(
       document,
       previous.data,
@@ -368,7 +343,9 @@ export const markdownAdapter = (extension: string): FormatAdapter => ({
     if (bodyField != null) {
       delete frontmatter[bodyField];
     }
-    const hasFrontmatter = Object.keys(frontmatter).length > 0;
+    // gray-matter drops a `__proto__` key like this, and then writes no block.
+    const hasFrontmatter =
+      Object.keys(Object.assign({}, frontmatter)).length > 0;
     const content = bodyToWrite(
       document,
       previous.content,
@@ -382,22 +359,30 @@ export const markdownAdapter = (extension: string): FormatAdapter => ({
     ) {
       return previousRaw;
     }
-    const disabled = disabledFieldsOf(previousRaw ?? '');
-    const guard = !hasFrontmatter && !disabled;
-    // gray-matter drops a `__proto__` key, and then can write no block.
-    const writesBlock =
-      matter.stringify({ content: '' }, frontmatter, MATTER_OPTIONS) !== '\n';
+    // js-yaml gives this name to a mapping used as a field name.
+    const losesName = [previous.data, frontmatter].every((data) =>
+      JSON.stringify(data).includes('[object Object]')
+    );
+    if (losesName && !stored.includes('[object Object]')) {
+      throw new Error(
+        'The frontmatter has a mapping such as {name} as a field name, and a save would lose its text (put it in quotes)'
+      );
+    }
+    const opening = `---\n${disabledFieldsOf(stored)}`;
+    if (
+      !hasFrontmatter &&
+      OPENS_BLOCK.test(content.replace(LEADING_BOMS, ''))
+    ) {
+      return toDocumentEol(
+        toLineFeeds(`${opening}---\n${content}`),
+        crlf || content.includes(CRLF)
+      );
+    }
     // gray-matter parses a string for frontmatter again, so pass an object.
+    const text = matter.stringify({ content }, frontmatter, MATTER_OPTIONS);
+    if (opening === '---\n') return toDocumentEol(text, crlf);
     return toDocumentEol(
-      withDisabledFields(
-        matter.stringify(
-          { content: guard ? guardBody(content) : content },
-          frontmatter,
-          MATTER_OPTIONS
-        ),
-        disabled,
-        writesBlock
-      ),
+      opening + (hasFrontmatter ? text.slice(4) : `---\n${text}`),
       crlf
     );
   },

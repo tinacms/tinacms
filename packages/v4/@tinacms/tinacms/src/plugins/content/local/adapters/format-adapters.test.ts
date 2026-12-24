@@ -474,7 +474,6 @@ describe.each(['md', 'mdx'] as const)(
 
     it.each([
       '---\ntitle: "unclosed\n---\nRest\n',
-      '---\ntitle:Hello\nauthor: Bob\n---\nRest\n',
       '---\nPublish Date: "x\n---\nRest\n',
       '---\n title: Hello\nauthor: Bob\n---\nRest\n',
     ])('still throws on the broken block %j', (raw) => {
@@ -588,32 +587,108 @@ describe.each(['md', 'mdx'] as const)(
       expectRefused('{name: value} is the syntax');
     });
 
+    // A title save, a body save and a second title save.
+    const saveThrice = (block: string, eol = '\n') => {
+      const raw = `---\n${block}\n---\nRest\n`.replace(/\n/g, eol);
+      const { body, ...fields } = read(raw);
+      expect(body).toBe('Rest\n');
+      let file = raw;
+      for (const [title, next] of [
+        ['New', 'Rest\n'],
+        ['New', 'More\n'],
+        ['Newer', 'More\n'],
+      ]) {
+        const document = { ...fields, title, body: next };
+        file = write(document, file);
+        expect(read(file)).toEqual(document);
+      }
+      return { fields, saved: file };
+    };
+
     it.each([
-      '{cond ? a : b}\n## Release notes',
-      '{$schema: x, title: T}\n# c',
-      '## Release notes\n{title: T}',
-      '{title: T}\n  # c',
+      ['{title: Draft,\n # Optional\n draft: false}', { title: 'Draft' }],
+      ['# c\n{title: T}', { title: 'T' }],
+      ['{title: T}\n# c', { title: 'T' }],
+      ['{title: T}\n  # c', { title: 'T' }],
+      ['{$schema: x, title: T}\n# c', { $schema: 'x', title: 'T' }],
+      ['{cond ? a : b}\n## Release notes', { 'cond ? a': 'b' }],
+      ['## Release notes\n{title: T}', { title: 'T' }],
+      ['title: T\n# c\ndraft: false', { title: 'T', draft: false }],
+    ])('opens and saves %j, a mapping with comments', (block, fields) => {
+      for (const eol of ['\n', '\r\n']) {
+        const result = saveThrice(block, eol);
+        expect(result.fields).toMatchObject(fields);
+        expect(result.saved).not.toMatch(/# (c|Optional|#)/);
+      }
+    });
+
+    it('keeps a disabled field above a mapping with comments', () => {
+      expect(saveThrice('# note: x\n{title: T}\n# c').saved).toContain(
+        '---\n# note: x\n'
+      );
+    });
+
+    const LOST_NAME = /a mapping such as \{name\} as a field name.*quotes\)$/;
+
+    it.each([
       '{user.name}: hi there',
       '{title: T, hero: {{name}}, draft: true}',
       '{style: {{color: red}}}',
-    ])('refuses the ambiguous brace block %j and says why', (block) => {
-      expectRefused(
-        block,
-        /could be fields or body text \(.*add an empty --- block at the top.*remove or move the # lines, and remove any braces used as a field name\)$/
+      '{{title}: }',
+    ])('opens %j and refuses a save that would lose the name', (block) => {
+      const raw = `---\n${block}\n---\n\nRest\n`;
+      const fields = read(raw);
+      expect(fields.body).toBe('Rest\n');
+      expect(write(fields, raw)).toBe(raw);
+      expect(() => write({ ...fields, title: 'New' }, raw)).toThrow(LOST_NAME);
+      expect(() => write({ ...fields, body: 'New.\n' }, raw)).toThrow(
+        LOST_NAME
       );
+    });
+
+    it('saves over a mapping name that the save replaces or removes', () => {
+      const raw = '---\n{title: T, hero: {{name}}}\n---\nRest\n';
+      const replaced = write(
+        { title: 'T', hero: 'a.jpg', body: 'Rest\n' },
+        raw
+      );
+      expect(read(replaced)).toEqual({
+        title: 'T',
+        hero: 'a.jpg',
+        body: 'Rest\n',
+      });
+      const removed = adapter.serialize(
+        { title: 'T', body: 'Rest\n' },
+        raw,
+        'body',
+        ['title', 'hero']
+      );
+      expect(read(removed)).toEqual({ title: 'T', body: 'Rest\n' });
+    });
+
+    it.each([
+      "hero:\n  '[object Object]': null",
+      'note: \'Why "[object Object]": a guide\'',
+    ])('saves over %j, which holds that text itself', (block) => {
       const raw = `---\n${block}\n---\nRest\n`;
-      expect(read(`---\n---\n${raw}`)).toEqual({ body: raw });
+      const fields = read(raw);
+      const saved = write({ ...fields, title: 'New' }, raw);
+      expect(read(saved)).toEqual({ ...fields, title: 'New' });
     });
 
     it.each([
       ['{cond ? a : b}', { 'cond ? a': 'b' }],
       ['{$schema: x, title: T}', { $schema: 'x', title: 'T' }],
       ['{title: T}', { title: 'T' }],
+      ['{ /* meta */ title: T }', { '/* meta */ title': 'T' }],
+      ['{/* a */ x: 1}', { '/* a */ x': 1 }],
+      ['{3:1 odds}', { '3:1 odds': null }],
+      ['{mailto:x}', { 'mailto:x': null }],
       [
         '{title: T, hero: "{{name}}", draft: true}',
         { title: 'T', hero: '{{name}}', draft: true },
       ],
-    ])('reads %j, the way out, as fields', (block, fields) => {
+    ])('reads the block %j as fields', (block, fields) => {
       expect(read(`---\n${block}\n---\nRest\n`)).toEqual({
         ...fields,
         body: 'Rest\n',
@@ -634,7 +709,10 @@ describe.each(['md', 'mdx'] as const)(
       const saved = write({ ...fields, title: 'New', body: 'Rest\n' }, raw);
       expect(saved).not.toContain('{');
       expect(read(saved)).toEqual({ ...fields, title: 'New', body: 'Rest\n' });
-      expectRefused(`${block}\n## H`, /could be fields or body text/);
+      expect(read(`---\n${block}\n## H\n---\nRest\n`)).toEqual({
+        ...fields,
+        body: 'Rest\n',
+      });
     });
 
     it('refuses a broken quoted key that holds a }', () => {
@@ -666,11 +744,10 @@ describe.each(['md', 'mdx'] as const)(
         expect(read(file)).toEqual(document);
         expect(matter(file, {}).content.trim()).toBe(body.trim());
       }
-      expectRefused(`${block}\n## H`, /could be fields or body text/);
-    });
-
-    it('refuses a mapping used as a key with a colon', () => {
-      expectRefused('{{title}: }', /could be fields or body text/);
+      expect(read(`---\n${block}\n## H\n---\nRest\n`)).toEqual({
+        ...fields,
+        body: 'Rest\n',
+      });
     });
 
     it.each([
@@ -731,8 +808,138 @@ describe.each(['md', 'mdx'] as const)(
       '"C:\\": x',
       '"title: Draft\nauthor: Bob',
       "'title: Draft",
+      'title: a\ntitle: b',
+      '~~x: y~~: z',
+      'Re: your mail\n\nMore.',
+      'Warning: read this.\n\nMore.',
+      'Meet at 10:30: bring food\n\nMore.',
     ])('refuses the broken frontmatter %j', (block) => {
       expectRefused(block);
+    });
+
+    const PROSE = [
+      'Meet at 10:30.',
+      'Mix 3:1.',
+      '3:1 odds',
+      'C:\\Users\\bob',
+      'See https://x.y for more.',
+      '"Time: flies," he said.',
+    ].map((line) => `${line}\n\n## Next\n\nMore.`);
+    const ABOVE_A_NOTE = [
+      'Meet at 10:30.',
+      '10:30 start',
+      '10:30',
+      'C:\\Users\\bob',
+      'Dear reader,',
+      'See https://x.y',
+    ].flatMap((line) => [`${line}\nNote: x`, `${line}\n\nNote: x`]);
+
+    it.each([
+      ...PROSE,
+      ...ABOVE_A_NOTE,
+      '9:30 Registration\n10:00 Keynote: The future',
+    ])('reads the prose %j as body', (block) => {
+      const raw = `---\n${block}\n---\nRest\n`;
+      expect(read(raw)).toEqual({ body: raw });
+      const body = `${raw}Edited.\n`;
+      expect(read(write({ body }, raw))).toEqual({ body });
+      expect(read(`---\n---\n${raw}`)).toEqual({ body: raw });
+    });
+
+    it.each([
+      'title:Hello',
+      'title:Hello\nauthor: Bob',
+      'title:Hello\ntags:\n  - a',
+    ])('reads %j, with no space after the colon, as body', (block) => {
+      const raw = `---\n${block}\n---\nRest\n`;
+      expect(read(raw)).toEqual({ body: raw });
+      const body = `${raw}Edited.\n`;
+      expect(read(write({ body }, raw))).toEqual({ body });
+      expect(read(write({ title: 'New', body: raw }, raw))).toEqual({
+        title: 'New',
+        body: raw,
+      });
+    });
+
+    it.each([
+      '{/* TODO: tidy */}',
+      '{/* TODO: tidy */}\n## Release notes',
+      '{/* TODO: tidy */}\n\nIntro',
+      '{/* TODO: tidy */}\n{/* b: c */}',
+      '{/* TODO: tidy */} text: x',
+      '{/* TODO: tidy **now** */}\n## Release notes',
+      '{/**\n * Note: x\n */}',
+    ])('reads %j, which starts with an MDX comment, as body', (block) => {
+      const raw = `---\n${block}\n---\nRest\n`;
+      expect(read(raw)).toEqual({ body: raw });
+      for (const document of [
+        { title: 'New', body: raw },
+        { body: `${raw}Edited.\n` },
+      ]) {
+        expect(read(write(document, raw))).toEqual(document);
+      }
+    });
+
+    it('refuses an MDX comment that never closes', () => {
+      expectRefused('{/* open: x');
+    });
+
+    const BODIES = [
+      '---\nRest',
+      '---\nIntro\n---\nRest',
+      '---',
+      '---\ntitle: x\n---\nRest',
+    ].flatMap((body) => [body, `${body}\n`, `${body}\n\n`]);
+    const PREVIOUS = [
+      undefined,
+      '',
+      'Old.\n',
+      '---\nOld',
+      '---\nOld\n',
+      '---\n---\nOld\n',
+      'Old.\r\n',
+      '---\n# a: 1\n---\nOld\n',
+    ];
+
+    it.each(BODIES)('keeps the ending of the body %j', (body) => {
+      for (const previous of PREVIOUS) {
+        const saved = write({ body }, previous);
+        expect(read(saved)).toEqual({ body });
+        expect(write({ body }, saved)).toBe(saved);
+        const other = write({ body: `${body}x` }, saved);
+        expect(write({ body }, other)).toBe(saved);
+        const crlf = previous?.includes('\r\n') ?? false;
+        expect(saved.includes('\r\n')).toBe(crlf);
+      }
+      // A body with no line ending cannot show a CRLF.
+      if (!body.includes('\n')) return;
+      const sent = body.replace(/\n/g, '\r\n');
+      for (const previous of [undefined, 'Old.\n', 'Old.\r\n']) {
+        const saved = write({ body: sent }, previous);
+        expect(saved.replace(/\r\n/g, '')).not.toMatch(/[\r\n]/);
+        expect(saved.endsWith(sent)).toBe(true);
+        expect(read(saved)).toEqual({ body });
+      }
+      expect(write({ title: 'T', body }).endsWith('\n')).toBe(true);
+    });
+
+    it.each([
+      '---\n__proto__: x\n---\n---\nRest\n',
+      '---\n__proto__: x\n---\n---\nIntro\n---\nRest\n',
+    ])('adds the empty block when the fields of %j write none', (raw) => {
+      const { body } = read(raw);
+      expect(write(read(raw), raw)).toBe(raw);
+      const stale = JSON.parse('{"__proto__": "y"}');
+      for (const [document, expected] of [
+        [stale, body],
+        [{ body: '---\nNew' }, '---\nNew'],
+      ]) {
+        const saved = write(document, raw);
+        expect(saved.startsWith('---\n---\n---\n')).toBe(true);
+        expect(read(saved)).toEqual({ body: expected });
+      }
+      const titled = write({ title: 'N' }, raw);
+      expect(read(titled)).toMatchObject({ title: 'N', body });
     });
 
     it.each([
@@ -742,8 +949,9 @@ describe.each(['md', 'mdx'] as const)(
       '[a: b](x): c: d',
       '> q: a: b"',
       '- a: "x',
-      '~~x: y~~: z',
       '![a](https://x.y): c: d',
+      'Term\n: Definition',
+      '- Tip: a: b',
     ])('reads the block %j, which starts as Markdown, as body', (block) => {
       const raw = `---\n${block}\n---\nRest\n`;
       expect(read(raw)).toEqual({ body: raw });
@@ -765,7 +973,10 @@ describe.each(['md', 'mdx'] as const)(
       const saved = write({ ...fields, title: 'New', body: 'Rest\n' }, raw);
       expect(saved).not.toContain('{');
       expect(read(saved)).toEqual({ ...fields, title: 'New', body: 'Rest\n' });
-      expectRefused(`${block}\n## H`, /could be fields or body text/);
+      expect(read(`---\n${block}\n## H\n---\nRest\n`)).toEqual({
+        ...fields,
+        body: 'Rest\n',
+      });
     });
 
     it('refuses a broken flow mapping with an escaped quote in its key', () => {
@@ -811,7 +1022,7 @@ describe.each(['md', 'mdx'] as const)(
         const raw = `---\n${block}\n${fields}---\nRest\n`;
         // YAML reads a no-break space line as text, so fields cannot follow it.
         if (fields && block.includes('\u00a0')) {
-          expect(() => read(raw)).toThrow();
+          expect(read(raw)).toEqual({ body: raw });
           continue;
         }
         const saved = write({ title: 'New', body: 'More\n' }, raw);
