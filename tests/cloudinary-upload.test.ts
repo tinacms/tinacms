@@ -114,7 +114,6 @@ const upload = async (
   return res;
 };
 
-/** A temp directory of this file's own. */
 let tempRoot: string;
 
 beforeAll(() => {

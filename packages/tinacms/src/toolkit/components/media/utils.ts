@@ -241,8 +241,8 @@ export const announceNewNames = (
       )
     )
   );
-  // A numbered name that didn't come back whole came back without its extension,
-  // which can read the same as another dropped file.
+  // A numbered name that didn't come back whole may have lost its extension or
+  // been renumbered. Its base can read the same as another dropped file.
   for (const name of [...numbered]) {
     if (!returned.includes(name)) numbered.add(splitFilename(name).base);
   }
