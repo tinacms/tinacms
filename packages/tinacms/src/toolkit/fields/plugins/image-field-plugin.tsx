@@ -47,7 +47,7 @@ export const ImageField = wrapFieldsWithMeta<InputProps, ImageProps>(
           props.field.accept
         );
         // Some stores carry the extension only on `src` — Cloudinary's
-        // `original_filename` drops it — so an unusable filename falls back
+        // public id drops it — so an unusable filename falls back
         // rather than refusing every file the store returns.
         const ext = extensionOf(item.filename) || extensionOf(item.src ?? '');
         if (allowed.length && !allowed.includes(ext)) {

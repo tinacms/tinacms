@@ -93,6 +93,61 @@ const submitRename = async (newBase: string) => {
   fireEvent.click(modal().getByText('Rename').closest('button'));
 };
 
+const isHighlighted = (row: HTMLElement) =>
+  row.classList.contains('text-tina-orange') ||
+  row.querySelector('button.ring-2') !== null;
+
+const highlighted = () =>
+  screen.queryAllByRole('listitem').filter(isHighlighted);
+
+describe('MediaPicker highlighted tile', () => {
+  const of = (kind: string): Media => ({
+    ...file('clip'),
+    src: `/${kind}/upload/clip`,
+    thumbnails: undefined,
+  });
+
+  it.each(['Grid view', 'List view'])(
+    'is only the selected file of two with one id (%s)',
+    async (view) => {
+      const folder: Media = {
+        type: 'dir',
+        id: 'clip',
+        filename: 'clip',
+        directory: '',
+      };
+      const { cms } = buildCms({}, [folder, of('image'), of('video')]);
+      const consoleError = vi.spyOn(console, 'error');
+      renderPicker(cms);
+      const user = userEvent.setup();
+      await screen.findAllByTitle('clip');
+      await user.click(screen.getByRole('button', { name: view }));
+      const rows = () => screen.getAllByRole('listitem').slice(-2);
+      const lit = () => rows().map(isHighlighted);
+      const click = (index: number) =>
+        user.click(rows()[index].querySelector('button') ?? rows()[index]);
+      const previewed = (src: string) => document.body.innerHTML.includes(src);
+
+      await click(1);
+      expect(lit()).toEqual([false, true]);
+      expect(highlighted()).toHaveLength(1);
+
+      await click(0);
+      expect(lit()).toEqual([true, false]);
+      expect(highlighted()).toHaveLength(1);
+      expect(previewed('/image/upload/clip')).toBe(true);
+      expect(previewed('/video/upload/clip')).toBe(false);
+
+      await click(0);
+      expect(highlighted()).toHaveLength(0);
+      expect(consoleError.mock.calls.flat().join(' ')).not.toContain(
+        'same key'
+      );
+      consoleError.mockRestore();
+    }
+  );
+});
+
 describe('MediaPicker rename action', () => {
   it('shows Rename when the store implements it', async () => {
     const { cms } = buildCms({ rename: vi.fn() });
@@ -180,7 +235,7 @@ describe('MediaPicker rename action', () => {
     const renamed = file('new.jpg');
     let current = [file('old.jpg')];
     const rename = vi.fn().mockImplementation(async () => {
-      current = [renamed];
+      current = [{ ...renamed, src: '/listed/new.jpg' }];
       return renamed;
     });
     const list = vi.fn().mockImplementation(async () => ({ items: current }));
@@ -199,6 +254,7 @@ describe('MediaPicker rename action', () => {
       expect(list.mock.calls.length).toBeGreaterThan(callsBefore)
     );
     await waitFor(() => expect(screen.queryByTitle('old.jpg')).toBeNull());
+    expect(highlighted()).toHaveLength(1);
   });
 
   it('keeps a second picker in sync through the event bus', async () => {
@@ -689,61 +745,66 @@ describe('MediaPicker after a failed upload of several files', () => {
 describe('MediaPicker list view after paging', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it('leaves no rows behind when the upload and its listed copy share an id', async () => {
-    const scrollToBottom = withInfiniteScroll();
-    const uploaded = { ...file('z.png', 'posts'), id: 'posts/z.png' };
-    const folder: Media = {
-      type: 'dir',
-      id: '2024',
-      filename: '2024',
-      directory: 'posts',
-    };
-    const list = vi.fn(async ({ offset }) =>
-      offset
-        ? { items: [uploaded], nextOffset: undefined }
-        : {
-            items: [folder, file('a.png', 'posts')],
-            nextOffset: 'page-2',
-          }
-    );
-    const persist = vi.fn().mockResolvedValue([uploaded]);
-    const { cms } = buildCms({ list, persist });
-    const consoleError = vi.spyOn(console, 'error');
-    const { container } = renderPicker(cms);
-    const user = userEvent.setup();
-    const rows = () =>
-      screen
-        .getAllByRole('listitem')
-        .map((row) =>
-          ['2024', 'a.png', 'z.png'].find((name) =>
-            row.textContent.includes(name)
+  it.each(['List view', 'Grid view'])(
+    'leaves no rows behind when the upload and its listed copy share an id (%s)',
+    async (view) => {
+      const scrollToBottom = withInfiniteScroll();
+      const uploaded = { ...file('z.png', 'posts'), id: 'posts/z.png' };
+      const folder: Media = {
+        type: 'dir',
+        id: '2024',
+        filename: '2024',
+        directory: 'posts',
+      };
+      const list = vi.fn(async ({ offset }) =>
+        offset
+          ? { items: [uploaded], nextOffset: undefined }
+          : {
+              items: [folder, file('a.png', 'posts')],
+              nextOffset: 'page-2',
+            }
+      );
+      const persist = vi.fn().mockResolvedValue([uploaded]);
+      const { cms } = buildCms({ list, persist });
+      const consoleError = vi.spyOn(console, 'error');
+      const { container } = renderPicker(cms);
+      const user = userEvent.setup();
+      const rows = () =>
+        screen
+          .getAllByRole('listitem')
+          .map((row) =>
+            ['2024', 'a.png', 'z.png'].find((name) =>
+              row.textContent.includes(name)
+            )
           )
-        )
-        .sort();
+          .sort();
 
-    await screen.findByTitle('a.png');
-    await user.click(screen.getByRole('button', { name: 'List view' }));
-    consoleError.mockClear();
-    await user.upload(
-      container.querySelector<HTMLInputElement>('input[type="file"]'),
-      new File(['x'], 'z.png', { type: 'image/png' })
-    );
-    await waitFor(() => expect(rows()).toContain('z.png'));
-    act(() => scrollToBottom());
-    const all = ['2024', 'a.png', 'z.png', 'z.png'];
-    await waitFor(() => expect(rows()).toEqual(all));
+      await screen.findByTitle('a.png');
+      await user.click(screen.getByRole('button', { name: view }));
+      consoleError.mockClear();
+      await user.upload(
+        container.querySelector<HTMLInputElement>('input[type="file"]'),
+        new File(['x'], 'z.png', { type: 'image/png' })
+      );
+      await waitFor(() => expect(rows()).toContain('z.png'));
+      act(() => scrollToBottom());
+      const all = ['2024', 'a.png', 'z.png', 'z.png'];
+      await waitFor(() => expect(rows()).toEqual(all));
+      expect(highlighted()).toHaveLength(1);
 
-    for (let cycle = 0; cycle < 2; cycle++) {
-      await user.click(screen.getByRole('button', { name: 'Folders' }));
-      expect(rows()).toEqual(['2024']);
-      await user.click(screen.getByRole('button', { name: 'All' }));
-      expect(rows()).toEqual(all);
+      for (let cycle = 0; cycle < 2; cycle++) {
+        await user.click(screen.getByRole('button', { name: 'Folders' }));
+        expect(rows()).toEqual(['2024']);
+        await user.click(screen.getByRole('button', { name: 'All' }));
+        expect(rows()).toEqual(all);
+        expect(highlighted()).toHaveLength(1);
+      }
+      expect(consoleError).not.toHaveBeenCalledWith(
+        expect.stringContaining('same key'),
+        expect.anything(),
+        expect.anything()
+      );
+      consoleError.mockRestore();
     }
-    expect(consoleError).not.toHaveBeenCalledWith(
-      expect.stringContaining('same key'),
-      expect.anything(),
-      expect.anything()
-    );
-    consoleError.mockRestore();
-  });
+  );
 });

@@ -2,8 +2,13 @@
 
 */
 
-import { v2 as cloudinary } from 'cloudinary';
+import {
+  v2 as cloudinary,
+  type UploadApiOptions,
+  type UploadApiResponse,
+} from 'cloudinary';
 import type { Media, MediaListOptions } from 'tinacms';
+import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { NextApiRequest, NextApiResponse } from 'next';
@@ -58,11 +63,26 @@ export const createMediaHandler = (
 };
 
 async function uploadMedia(req: NextApiRequest, res: NextApiResponse) {
+  const tempDir = await fs.promises.mkdtemp(
+    path.join(os.tmpdir(), 'tina-upload-')
+  );
+  try {
+    await storeUpload(req, res, tempDir);
+  } finally {
+    await fs.promises.rm(tempDir, { recursive: true, force: true });
+  }
+}
+
+async function storeUpload(
+  req: NextApiRequest,
+  res: NextApiResponse,
+  tempDir: string
+) {
   const upload = promisify(
     multer({
       storage: multer.diskStorage({
         destination: (req, file, cb) => {
-          cb(null, os.tmpdir());
+          cb(null, tempDir);
         },
         filename: (req, file, cb) => {
           cb(null, safeUploadName(file.originalname));
@@ -93,9 +113,7 @@ async function uploadMedia(req: NextApiRequest, res: NextApiResponse) {
     // is allowed, but traversal / absolute folders are rejected.
     const rawFolder = (directory || '').replace(/^\/+/, '');
     folder = rawFolder ? resolveKey('', rawFolder, { decode: false }) : '';
-    // Validate the filename with the same rules. Cloudinary still derives the
-    // public_id from folder + use_filename; we only reject illegal names here
-    // and leave the naming model unchanged.
+    // Validate the filename with the same rules, only to reject illegal names.
     resolveKey('', filename, { decode: false });
   } catch (e) {
     if (e instanceof MediaKeyError) {
@@ -105,18 +123,78 @@ async function uploadMedia(req: NextApiRequest, res: NextApiResponse) {
   }
 
   try {
-    //@ts-ignore
-    const result = await cloudinary.uploader.upload(req.file.path, {
+    // @ts-ignore - multer augments the request with `file`
+    const filePath: string = req.file.path;
+    const options = {
       folder,
       use_filename: true,
+      unique_filename: false,
       overwrite: false,
-      resource_type: 'auto',
-    });
+      resource_type: 'auto' as const,
+    };
+    let result = await cloudinary.uploader.upload(filePath, options);
+    if (result.existing) {
+      result = await uploadUnderFreeNumber(filePath, options, result);
+    }
+    if (!result) {
+      return res
+        .status(409)
+        .json({ message: `File already exists: '${filename}'` });
+    }
 
     res.json(result);
   } catch (error) {
-    res.status(error.http_code).json({ message: error.message });
+    res
+      .status(error.http_code || 500)
+      .json({ message: findErrorMessage(error) });
   }
+}
+
+/**
+ * Uploads again as `<name>-1`, `<name>-2`… for a file whose id Cloudinary says
+ * is taken. Resolves with nothing when five free-looking numbers are taken too.
+ */
+async function uploadUnderFreeNumber(
+  filePath: string,
+  options: UploadApiOptions,
+  { public_id, resource_type }: UploadApiResponse
+) {
+  const nameStart = public_id.lastIndexOf('/') + 1;
+  const name = public_id.slice(nameStart);
+  // Only a raw id carries its extension.
+  const ext = resource_type === 'raw' ? path.extname(name) : '';
+  const base = name.slice(0, name.length - ext.length);
+  const idFolder = public_id.slice(0, nameStart);
+  const taken = await idsStartingWith(`${idFolder}${base}-`, resource_type);
+
+  let attempts = 0;
+  for (let n = 1; attempts < 5; n++) {
+    const numbered = `${base}-${n}${ext}`;
+    if (taken.has(idFolder + numbered)) continue;
+    attempts++;
+    const result = await cloudinary.uploader.upload(filePath, {
+      ...options,
+      public_id: numbered,
+    });
+    if (!result.existing) return result;
+  }
+}
+
+async function idsStartingWith(prefix: string, resource_type: string) {
+  const ids = new Set<string>();
+  let next_cursor: string | undefined;
+  do {
+    const page = await cloudinary.api.resources({
+      type: 'upload',
+      resource_type,
+      prefix,
+      max_results: 500,
+      next_cursor,
+    });
+    for (const { public_id } of page.resources) ids.add(public_id);
+    next_cursor = page.next_cursor;
+  } while (next_cursor);
+  return ids;
 }
 
 async function listMedia(
@@ -244,6 +322,26 @@ const findErrorMessage = (e: any) => {
   return 'an error occurred';
 };
 
+const RESOURCE_TYPES = ['image', 'video', 'raw'];
+const DELIVERY_TYPES = ['upload', 'private', 'authenticated'];
+
+/**
+ * Which of the files sharing an id to destroy. The SDK puts `resource_type` in
+ * the address it calls, so only known values pass.
+ */
+function destroyOptions(req: NextApiRequest) {
+  const { resource_type, type } = req.query;
+  if (
+    typeof resource_type !== 'string' ||
+    typeof type !== 'string' ||
+    !RESOURCE_TYPES.includes(resource_type) ||
+    !DELIVERY_TYPES.includes(type)
+  ) {
+    return {};
+  }
+  return { resource_type, type };
+}
+
 async function deleteAsset(req: NextApiRequest, res: NextApiResponse) {
   const { media } = req.query;
   const [, rawPublicId] = media as string[];
@@ -260,7 +358,7 @@ async function deleteAsset(req: NextApiRequest, res: NextApiResponse) {
     throw e;
   }
 
-  cloudinary.uploader.destroy(public_id, {}, (err: any) => {
+  cloudinary.uploader.destroy(public_id, destroyOptions(req), (err: any) => {
     if (err) res.status(500);
     res.json({
       err,

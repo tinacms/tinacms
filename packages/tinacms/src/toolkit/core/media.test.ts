@@ -1,3 +1,4 @@
+import { announceNewNames } from '../components/media/utils';
 import { EventBus } from './event';
 import {
   E_UNAUTHORIZED,
@@ -365,4 +366,155 @@ describe('MediaManager.persist', () => {
       manager.persist(names.map((name) => upload(name)))
     ).rejects.toBe(refused);
   });
+});
+
+describe('MediaManager.persist and what it was given', () => {
+  const file = (name: string) => new File(['x'], name);
+  const withoutExtension = (name: string) => name.replace(/\.[^.]+$/, '');
+
+  const drop = async (
+    files: File[],
+    held: string[],
+    reverse = false,
+    savedName = (name: string) => name
+  ) => {
+    const info = vi.fn();
+    const error = vi.fn();
+    const { manager } = buildManager(
+      buildStore({
+        list: async () => ({ items: held.map((name) => media(name)) }),
+        async persist(sent) {
+          const saved = sent.map((upload) =>
+            media(savedName(upload.file.name))
+          );
+          return reverse ? saved.reverse() : saved;
+        },
+      })
+    );
+    const saved = await manager.persist(
+      files.map((f) => ({ directory: '', file: f }))
+    );
+    announceNewNames({ info, error }, files, saved);
+    return [...info.mock.calls, ...error.mock.calls].map(([text]) => text);
+  };
+
+  it.each([
+    ['photo.jpg', 'photo-1.jpg'],
+    ['report.pdf', 'report-1.pdf'],
+  ])(
+    'names the number given to %s beside a file with that name before its extension',
+    async (name, numbered) => {
+      const files = [file(name), file(`${numbered}.png`)];
+      const message = [`Saved under a new name: "${numbered}".`];
+
+      expect(await drop(files, [name])).toEqual(message);
+      expect(await drop(files, [name], true)).toEqual(message);
+    }
+  );
+
+  it.each([false, true])(
+    'lists every number the check gave, reversed %s',
+    async (reverse) => {
+      const [text] = await drop(
+        [file('photo.jpg'), file('photo-1.jpg.png')],
+        ['photo.jpg', 'photo-1.jpg.png'],
+        reverse
+      );
+
+      expect(text).toContain('"photo-1.jpg"');
+      expect(text).toContain('"photo-1.jpg-1.png"');
+    }
+  );
+
+  it('names a number with no extension beside a file with that number', async () => {
+    const files = [file('trips'), file('trips-1.jpg')];
+
+    expect(await drop(files, ['trips'])).toEqual([
+      'Saved under a new name: "trips-1".',
+    ]);
+  });
+
+  it('shows nothing when the same File is dropped after its name became free', async () => {
+    const same = file('a.png');
+    await drop([same], ['a.png']);
+
+    expect(await drop([same], [])).toEqual([]);
+  });
+
+  it.each([false, true])(
+    'names a number that reads as another dropped file without its extension (reversed %s)',
+    async (reverse) => {
+      const files = [
+        file('my photo.jpg'),
+        file('my-photo.jpg'),
+        file('my-photo-1.mp4'),
+      ];
+      expect(await drop(files, [], reverse, withoutExtension)).toEqual([
+        'Saved under a new name: "my-photo-1".',
+      ]);
+    }
+  );
+
+  it('leaves a short name alone when a dotted number was taken meanwhile', async () => {
+    const answer = (name: string) =>
+      name === 'a.b-1.csv' ? 'a.b-2.csv' : withoutExtension(name);
+    expect(
+      await drop([file('a.b.csv'), file('a.jpg')], ['a.b.csv'], false, answer)
+    ).toEqual(['Saved under a new name: "a.b-2.csv".']);
+  });
+
+  it('names every number given to one File dropped twice', async () => {
+    const photo = file('photo.jpg');
+    expect(
+      await drop([photo, photo, file('photo-1.jpg.png')], ['photo.jpg'])
+    ).toEqual(['Saved under a new name: "photo-1.jpg", "photo-2.jpg".']);
+  });
+
+  it('passes on a file the caller reads through a getter', async () => {
+    const persist = vi.fn(async () => []);
+    const { manager } = buildManager(
+      buildStore({ list: async () => ({ items: [] }), persist })
+    );
+    const selected = file('b.png');
+    class Entry {
+      directory = '';
+      get file() {
+        return selected;
+      }
+    }
+
+    await manager.persist([new Entry()]);
+
+    expect(persist).toHaveBeenCalledWith([
+      expect.objectContaining({ file: selected }),
+    ]);
+  });
+
+  it.each([
+    ['keeps its name', 'b.png', ''],
+    ['gets a number', 'a.png', ''],
+    ['has no folder', 'b.png', undefined],
+    ['goes to a static store', 'a.png', '', true],
+  ])(
+    'passes extra fields on for a file that %s',
+    async (_case, name, directory, isStatic = false) => {
+      const persist = vi.fn(async () => []);
+      const { manager } = buildManager(
+        buildStore({
+          isStatic,
+          list: async () => ({ items: [media('a.png')] }),
+          persist,
+        })
+      );
+      const given = { directory, file: file(name), alt: 'A cat' };
+
+      await manager.persist([given as MediaUploadOptions]);
+
+      expect(persist).toHaveBeenCalledWith([
+        expect.objectContaining({ alt: 'A cat' }),
+      ]);
+      expect(given.directory).toBe(directory);
+      expect(given.file.name).toBe(name);
+    }
+  );
 });
