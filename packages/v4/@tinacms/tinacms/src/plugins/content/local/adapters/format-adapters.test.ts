@@ -228,6 +228,144 @@ Body.
   });
 });
 
+describe.each(['md', 'mdx'] as const)(
+  'markdown adapter — preserving unchanged frontmatter text (%s)',
+  (format) => {
+    const adapter = formatAdapterFor(format);
+
+    describe.each([
+      ['LF', '\n'],
+      ['CRLF', '\r\n'],
+    ] as const)('%s line endings', (_label, eol) => {
+      const withEol = (text: string) => text.replace(/\n/g, eol);
+
+      it('keeps unchanged field text, quotes, number format, order and comments when another field changes', () => {
+        const raw = withEol(`---
+# file header comment
+title: Contact
+zip: 0123
+time: 12:30
+price: 1.10
+quoted: "hello"
+singleQuoted: 'world'
+# section comment
+note: keep me # inline comment
+---
+
+Body text.
+`);
+        const document = overTheWire(adapter.parse(raw, 'body'));
+        const saved = adapter.serialize(
+          { ...document, title: 'Contact us' },
+          raw,
+          'body'
+        );
+        expect(saved).toBe(
+          withEol(`---
+# file header comment
+title: Contact us
+zip: 0123
+time: 12:30
+price: 1.10
+quoted: "hello"
+singleQuoted: 'world'
+# section comment
+note: keep me # inline comment
+---
+
+Body text.
+`)
+        );
+      });
+
+      it('keeps other top-level fields byte-identical when an object or list item changes', () => {
+        const raw = withEol(`---
+title: Launch
+zip: 0123
+time: 12:30
+event:
+  starts: 2024-02-01
+  name: Draft
+history:
+  - at: 2024-03-01
+    note: First
+price: 1.10
+---
+
+Body text.
+`);
+        const document = overTheWire(adapter.parse(raw, 'body'));
+        const saved = adapter.serialize(
+          {
+            ...document,
+            event: { ...document.event, name: 'Live' },
+            history: [{ ...document.history[0], note: 'Updated' }],
+          },
+          raw,
+          'body'
+        );
+        expect(saved).toContain(withEol('title: Launch\n'));
+        expect(saved).toContain(withEol('zip: 0123\n'));
+        expect(saved).toContain(withEol('time: 12:30\n'));
+        expect(saved).toContain(withEol('price: 1.10\n'));
+        expect(saved).toContain(
+          withEol('event:\n  starts: 2024-02-01\n  name: Live\n')
+        );
+        expect(saved).toContain(
+          withEol('history:\n  - at: 2024-03-01\n    note: Updated\n')
+        );
+        expect(saved).toMatch(
+          new RegExp(withEol('title: Launch\nzip: 0123\ntime: 12:30\n'))
+        );
+      });
+
+      it('removes a cleared schema field while keeping unchanged fields and comments intact', () => {
+        const raw = withEol(`---
+# keep this comment
+title: Contact
+featured: true
+zip: 0123
+time: 12:30
+---
+
+Body text.
+`);
+        const saved = adapter.serialize(
+          { title: 'Contact us', zip: 83, time: 750, body: 'Body text.\n' },
+          raw,
+          'body',
+          ['title', 'featured', 'zip', 'time', 'body']
+        );
+        expect(saved).toBe(
+          withEol(`---
+# keep this comment
+title: Contact us
+zip: 0123
+time: 12:30
+---
+
+Body text.
+`)
+        );
+      });
+
+      it('leaves a document with no changes byte-identical', () => {
+        const raw = withEol(`---
+# top comment
+title: Contact   # shown in the nav
+zip: 0123
+time: 12:30
+---
+
+Body text.
+`);
+        const document = overTheWire(adapter.parse(raw, 'body'));
+        expect(adapter.serialize(document, raw, 'body')).toBe(raw);
+      });
+    });
+  }
+);
+
 describe('markdown adapter — documents with and without frontmatter', () => {
   const adapter = formatAdapterFor('md');
 
