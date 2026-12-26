@@ -132,6 +132,126 @@ const mergeFrontmatter = (
   return frontmatter;
 };
 
+type FrontmatterSegment =
+  | { kind: 'comment'; raw: string }
+  | { kind: 'field'; key: string; raw: string };
+
+const TOP_LEVEL_KEY_PATTERN =
+  /^("(?:\\.|[^"\\])*"|'(?:''|[^'])*'|[^#:\s\-?][^:]*?)\s*:(?:[ \t]|\n|$)/;
+
+const parseTopLevelKey = (line: string): string | null => {
+  const match = TOP_LEVEL_KEY_PATTERN.exec(line);
+  if (!match) return null;
+  const parsed = yaml.safeLoad(`${match[1]}: null`, {
+    schema: FRONTMATTER_SCHEMA,
+  });
+  if (!isPlainObject(parsed)) return null;
+  const keys = Object.keys(parsed);
+  return keys.length === 1 ? keys[0] : null;
+};
+
+const extractFrontmatterRange = (normalizedRaw: string): string | null => {
+  if (!normalizedRaw.startsWith('---\n')) return null;
+  const bodyStart = 4;
+  const closingIndex = normalizedRaw.indexOf('\n---', bodyStart - 1);
+  if (closingIndex === -1) return null;
+  const afterClosing = normalizedRaw.slice(closingIndex + 4);
+  if (afterClosing !== '' && !afterClosing.startsWith('\n')) return null;
+  return normalizedRaw.slice(bodyStart, closingIndex + 1);
+};
+
+const splitFrontmatterSegments = (
+  rawFrontmatter: string
+): FrontmatterSegment[] => {
+  const lines = rawFrontmatter.match(/[^\n]*\n/g) ?? [];
+  const segments: FrontmatterSegment[] = [];
+  let current: { key: string; lines: string[] } | null = null;
+
+  const flushCurrent = () => {
+    if (!current) return;
+    const trailingBlanks: string[] = [];
+    while (
+      current.lines.length > 1 &&
+      current.lines[current.lines.length - 1].trim() === ''
+    ) {
+      trailingBlanks.unshift(current.lines.pop()!);
+    }
+    segments.push({
+      kind: 'field',
+      key: current.key,
+      raw: current.lines.join(''),
+    });
+    for (const blank of trailingBlanks) {
+      segments.push({ kind: 'comment', raw: blank });
+    }
+    current = null;
+  };
+
+  for (const line of lines) {
+    const key = parseTopLevelKey(line);
+    if (key !== null) {
+      flushCurrent();
+      current = { key, lines: [line] };
+      continue;
+    }
+    if (line.startsWith('#')) {
+      flushCurrent();
+      segments.push({ kind: 'comment', raw: line });
+      continue;
+    }
+    if (current) {
+      current.lines.push(line);
+    } else {
+      segments.push({ kind: 'comment', raw: line });
+    }
+  }
+  flushCurrent();
+  return segments;
+};
+
+const dumpFrontmatterField = (key: string, value: unknown): string =>
+  yaml.safeDump({ [key]: value }, { schema: FRONTMATTER_SCHEMA });
+
+const stringifyPreservingFrontmatter = (
+  previousRaw: string,
+  previousData: Record<string, unknown>,
+  frontmatter: Record<string, unknown>,
+  content: string
+): string => {
+  const rawFrontmatter = extractFrontmatterRange(toLineFeeds(previousRaw));
+  if (rawFrontmatter === null) {
+    return matter.stringify(content, frontmatter, MATTER_OPTIONS);
+  }
+  const segments = splitFrontmatterSegments(rawFrontmatter);
+  const emitted = new Set<string>();
+  const output: string[] = [];
+
+  for (const segment of segments) {
+    if (segment.kind === 'comment') {
+      output.push(segment.raw);
+      continue;
+    }
+    if (!(segment.key in frontmatter) || emitted.has(segment.key)) {
+      continue;
+    }
+    emitted.add(segment.key);
+    const nextValue = frontmatter[segment.key];
+    output.push(
+      isSameValue(nextValue, previousData[segment.key])
+        ? segment.raw
+        : dumpFrontmatterField(segment.key, nextValue)
+    );
+  }
+
+  for (const [key, value] of Object.entries(frontmatter)) {
+    if (!emitted.has(key)) {
+      output.push(dumpFrontmatterField(key, value));
+    }
+  }
+
+  return `---\n${output.join('')}---\n${content}`;
+};
+
 export const markdownAdapter = (extension: string): FormatAdapter => ({
   extension,
   parse: (raw, bodyField) => {
@@ -166,10 +286,16 @@ export const markdownAdapter = (extension: string): FormatAdapter => ({
     ) {
       return previousRaw;
     }
-    return toDocumentEol(
-      matter.stringify(content, frontmatter, MATTER_OPTIONS),
-      crlf
-    );
+    const serialized =
+      previousRaw !== undefined && hasFrontmatter
+        ? stringifyPreservingFrontmatter(
+            previousRaw,
+            previous.data,
+            frontmatter,
+            content
+          )
+        : matter.stringify(content, frontmatter, MATTER_OPTIONS);
+    return toDocumentEol(serialized, crlf);
   },
 });
 
