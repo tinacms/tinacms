@@ -67,6 +67,10 @@ it('keeps the generated v3 schema, lookup and document intact', async () => {
   for (const lookup of [
     {},
     rest,
+    {
+      ...legacy.lookup,
+      Post: { ...legacy.lookup.Post, createPost: undefined },
+    },
     { ...legacy.lookup, PostAuthor: undefined },
     { ...legacy.lookup, PageBlocks: undefined },
     {
@@ -1353,9 +1357,14 @@ it('preserves YAML timestamps and quoted strings on partial updates', async () =
   }
 });
 
-it.each(['md', 'mdx'])(
-  'preserves %s timestamps and body spacing across reindexing',
-  async (format) => {
+it.each([
+  ['md', ''],
+  ['md', '\n'],
+  ['mdx', ''],
+  ['mdx', '\n'],
+])(
+  'preserves %s timestamps and body spacing across reindexing (%j)',
+  async (format, spacing) => {
     const fields = [
       post.fields[0],
       { name: 'publishDate', type: 'datetime' },
@@ -1369,7 +1378,7 @@ it.each(['md', 'mdx'])(
         schema: { collections: [{ ...post, format, fields }] },
       },
       path,
-      '---\ntitle: Old\npublishDate: 2026-04-01\n---\n\nHello\n'
+      `---\ntitle: Old\npublishDate: 2026-04-01\n---\n${spacing}Hello\n`
     );
     for (const title of ['Edited', 'Again']) {
       const saved = await resolve({
@@ -1386,7 +1395,7 @@ it.each(['md', 'mdx'])(
         title,
         publishDate: new Date('2026-04-01'),
       });
-      expect(body).toBe('\nHello\n');
+      expect(body).toBe(spacing + 'Hello\n');
       await database.indexContentByPaths([path]);
     }
   }
@@ -2302,6 +2311,26 @@ it('reads a configured Markdown shortcode as a component locally and from a lock
       fields: [{ name: 'body', type: 'rich-text', isBody: true, templates }],
     },
   ];
+  for (const config of [{ start: '(' }, { end: '*' }, { name: '?' }]) {
+    const input = structuredClone(collections);
+    Object.assign(input[0].fields[0].templates[0].match, config);
+    await expect(
+      loadTinaLock({
+        ...lock,
+        primitives: { string: 1, 'rich-text': 1 },
+        schema: { collections: input },
+      })
+    ).rejects.toThrow(/match/);
+  }
+  const bracketed = structuredClone(collections);
+  bracketed[0].fields[0].templates[0].match = {
+    start: '[',
+    end: ']',
+    name: 'recent-posts',
+  };
+  await expect(buildV4GraphQL(bracketed)).resolves.toBeDefined();
+  bracketed[0].format = 'mdx';
+  await expect(buildV4GraphQL(bracketed)).rejects.toThrow(/match/);
   const local = await buildV4GraphQL(collections);
   expect(local.tinaSchema.getCollection('post').fields[0]).toMatchObject({
     templates: [{ match }],
@@ -3305,4 +3334,109 @@ it('matches the referenced template before counting and paging', async () => {
   expect(remaining.data?.pageConnection.edges).toEqual([
     { node: { title: 'Welcome' } },
   ]);
+});
+
+it('reads missing required v4 lists before and after partial edits', async () => {
+  const types = ['string', 'datetime', 'boolean', 'number', 'image'];
+  const fields = [
+    post.fields[0],
+    ...types.map((type) => ({
+      name: type + 'List',
+      type: 'array',
+      validators: [{ name: 'required' }],
+      of: { name: 'item', type },
+    })),
+  ];
+  const { database, readFile } = await indexDocument(
+    {
+      ...lock,
+      primitives: {
+        ...lock.primitives,
+        datetime: 1,
+        boolean: 1,
+        number: 1,
+        image: 1,
+      },
+      schema: { collections: [{ ...post, fields }] },
+    },
+    'posts/main.json',
+    '{"title":"Old"}'
+  );
+  const selection = types.map((type) => type + 'List').join(' ');
+  for (const query of [
+    `{doc:post(relativePath:"main.json"){${selection}}}`,
+    `mutation{doc:updatePost(relativePath:"main.json",params:{title:"New"}){${selection}}}`,
+    `mutation{doc:updateDocument(collection:"post",relativePath:"main.json",params:{post:{title:"Edited"}}){...on Post{${selection}}}}`,
+  ]) {
+    const result = await resolve({ database, variables: {}, query });
+    expect(result.errors).toBeUndefined();
+    expect(result.data?.doc).toEqual(
+      Object.fromEntries(types.map((type) => [type + 'List', []]))
+    );
+  }
+  expect(JSON.parse(readFile())).toEqual({ title: 'Edited' });
+});
+
+it('sorts matching Markdown posts by their stored body', async () => {
+  const fields = [
+    post.fields[0],
+    { name: 'body', type: 'string', isBody: true },
+  ];
+  const { database } = await indexDocument(
+    { ...lock, schema: { collections: [{ ...post, format: 'md', fields }] } },
+    'posts/main.md',
+    '---\ntitle: Z\n---\nHello\n',
+    { 'posts/other.md': '---\ntitle: A\n---\nBye\n' }
+  );
+  const result = await resolve({
+    database,
+    variables: {},
+    query:
+      '{postConnection(sort:"body",filter:{body:{exists:true}}){totalCount edges{node{title}}}}',
+  });
+  expect(result.errors).toBeUndefined();
+  expect(result.data?.postConnection).toEqual({
+    totalCount: 2,
+    edges: [{ node: { title: 'A' } }, { node: { title: 'Z' } }],
+  });
+});
+
+it('checks required v4 fields against submitted values', async () => {
+  const fields = [{ ...post.fields[0], name: 'toString' }];
+  const { database, readFile } = await indexDocument(
+    { ...lock, schema: { collections: [{ ...post, fields }] } },
+    'posts/main.json',
+    '{}'
+  );
+  const result = await resolve({
+    database,
+    variables: {},
+    query: 'mutation{createPost(relativePath:"new.json",params:{}){id}}',
+  });
+  expect(result.errors?.[0].message).toMatch(/required/i);
+  expect(readFile()).toBe('{}');
+});
+
+it('compares custom numeric values at their stored precision', async () => {
+  const fields = [{ name: 'score', type: 'rating', storageType: 'number' }];
+  const { database } = await indexDocument(
+    {
+      ...lock,
+      primitives: { rating: 1 },
+      schema: { collections: [{ ...post, fields }] },
+    },
+    'posts/main.json',
+    '{"score":1.2341}'
+  );
+  const result = await resolve({
+    database,
+    variables: {},
+    query:
+      '{exact:postConnection(sort:"score",filter:{score:{eq:1.2341}}){totalCount} rounded:postConnection(sort:"score",filter:{score:{eq:1.234}}){totalCount}}',
+  });
+  expect(result.errors).toBeUndefined();
+  expect(result.data).toEqual({
+    exact: { totalCount: 1 },
+    rounded: { totalCount: 0 },
+  });
 });

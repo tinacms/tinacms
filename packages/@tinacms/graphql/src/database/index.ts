@@ -945,6 +945,12 @@ export class Database {
           const schema = await this.getSchema(level || this.contentLevel);
           const collections = schema.getCollections();
           for (const collection of collections) {
+            const storedName = (field: TinaField<true>) =>
+              'isBody' in field &&
+              field.isBody &&
+              ['md', 'mdx'].includes(collection.format)
+                ? '$_body'
+                : field.name;
             const indexDefinitions = {
               [DEFAULT_COLLECTION_SORT_KEY]: { fields: [] }, // provide a default sort key which is the file sort
               // pseudo-index for the collection's references
@@ -1007,7 +1013,7 @@ export class Database {
                 indexDefinitions[field.name] = {
                   fields: [
                     {
-                      name: field.name,
+                      name: storedName(field),
                       type: field.type,
                       list: !!field.list,
                       pad:
@@ -1029,7 +1035,7 @@ export class Database {
                       (field) => indexField.name === field.name
                     );
                     return {
-                      name: indexField.name,
+                      name: field ? storedName(field) : indexField.name,
                       type: field?.type,
                       list: !!field?.list,
                       pad:
@@ -1159,7 +1165,9 @@ export class Database {
       sort !== requestedSort &&
       (templateFilters.size > 1 || sortFields.length > 1);
     let filterSuffixes =
-      !templateFilters.size && indexDefinition
+      !templateFilters.size &&
+      indexDefinition &&
+      !filterChain.some((f) => f.type === 'number')
         ? makeFilterSuffixes(filterChain, indexDefinition)
         : undefined;
     // Older sort keys may contain compact offsets. Compare the keys without narrowing to an ISO prefix.

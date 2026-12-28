@@ -115,7 +115,7 @@ export const stringifyFile = (
       const ok = matter.stringify(
         typeof $_body === 'undefined'
           ? ''
-          : partialUpdates && /^\r?\n/.test($_body)
+          : partialUpdates
             ? $_body
             : `\n${$_body}`,
         strippedContent,

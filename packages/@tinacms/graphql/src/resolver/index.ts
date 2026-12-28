@@ -143,7 +143,13 @@ export const resolveFieldData = async (
     return undefined;
   }
   assertShape<{ [key: string]: unknown }>(rawData, (yup) => yup.object());
-  const value = rawData[field.name];
+  const value = Object.hasOwn(rawData, field.name)
+    ? rawData[field.name]
+    : undefined;
+  if (field.partialUpdates && field.list && field.required && value == null) {
+    accumulator[field.name] = [];
+    return;
+  }
   switch (field.type) {
     case 'displayOnly':
       break;
@@ -1910,9 +1916,11 @@ export class Resolver {
   ) => {
     const accum: { [key: string]: unknown } = {};
     for (const field of template.fields) {
-      const value = fieldParams[field.name];
+      const value = Object.hasOwn(fieldParams, field.name)
+        ? fieldParams[field.name]
+        : undefined;
       if (field.partialUpdates && value === undefined && existingData) {
-        if (Object.prototype.hasOwnProperty.call(existingData, field.name))
+        if (Object.hasOwn(existingData, field.name))
           accum[field.name] = existingData[field.name];
         continue;
       }

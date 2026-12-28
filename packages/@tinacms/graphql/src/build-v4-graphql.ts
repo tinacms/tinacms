@@ -43,6 +43,7 @@ const supported = new Set([
 const scalar = named.extend({
   validators: z.array(z.object({ name: identifier })).optional(),
 });
+const delimiter = identifier.regex(/^[{}<>%#@!_~:=-]{1,16}$/);
 const field = header.extend({
   validators: scalar.shape.validators,
   isBody: z.boolean().optional(),
@@ -56,9 +57,9 @@ const field = header.extend({
         inline: z.boolean().optional(),
         match: z
           .object({
-            start: identifier,
-            end: identifier,
-            name: identifier.optional(),
+            start: delimiter.or(z.literal('[')),
+            end: delimiter.or(z.literal(']')),
+            name: identifier.regex(/^[a-zA-Z0-9_-]+$/).optional(),
           })
           .optional(),
       })
@@ -186,16 +187,25 @@ export async function buildV4GraphQL(
       label: f.label,
       required: f.validators?.some((v) => v.name === 'required') ?? false,
     };
-    const templates = f.templates?.map((t) => ({
-      ...t,
-      name: t.name,
-      match: t.match && {
-        start: t.match.start,
-        end: t.match.end,
-        name: t.match.name,
-      },
-      fields: mapFields(t.fields, `${location}.${t.name}`, pinned, markdown),
-    }));
+    const templates = f.templates?.map((t) => {
+      const { match } = t;
+      if (
+        match &&
+        (match.start === '[' || match.end === ']') &&
+        !(markdown && match.start === '[' && match.end === ']')
+      )
+        throw new Error(`Invalid match at ${location}`);
+      return {
+        ...t,
+        name: t.name,
+        match: match && {
+          start: match.start,
+          end: match.end,
+          name: match.name,
+        },
+        fields: mapFields(t.fields, `${location}.${t.name}`, pinned, markdown),
+      };
+    });
     if (
       templates &&
       new Set(templates.map((t) => t.name)).size !== templates.length
@@ -336,6 +346,8 @@ export async function buildV4GraphQL(
       })),
     };
   });
+  // The shared schema includes legacy addPendingDocument. V4 keeps drafts in
+  // the browser until createDocument runs. Local v4 GraphQL rejects mutations.
   const built = await buildDotTinaFiles({
     config: {
       build: { outputFolder: 'admin', publicFolder: 'public' },

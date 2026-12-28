@@ -184,12 +184,10 @@ export const makeKeyForField = <T extends object>(
 ): string | null => {
   const valueParts = [];
   for (const field of definition.fields) {
-    if (
-      field.name in data &&
-      data[field.name] !== undefined &&
-      data[field.name] !== null
-    ) {
-      const rawValue = data[field.name];
+    const rawValue = Object.hasOwn(data, field.name)
+      ? data[field.name]
+      : undefined;
+    if (rawValue != null) {
       let resolvedValue: string;
       if (field.type === 'datetime') {
         // Deletes read JSON, so use the same representation for parsed YAML dates.

@@ -68,3 +68,5 @@ Legacy locks are checked for a valid GraphQL schema and matching query lookup en
 V4 collections can explicitly select the repository root with `path: ""`. Legacy connection lookups must include every filter target.
 
 V4 rich-text templates preserve Markdown shortcode delimiters and aliases locally and when indexing a lock.
+
+Reindex Markdown and MDX collections to sort by a string body. Sorted numeric filters compare stored values and may scan the index. V4 reads missing required lists as empty arrays and preserves body spacing on partial edits.

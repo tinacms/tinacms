@@ -1,31 +1,16 @@
 # @tinacms/graphql
 
-[Tina](https://tina.io) indexes Markdown, MDX, JSON and YAML files for [GraphQL queries](https://tina.io/docs/graphql/queries). This package generates the schema and resolves references between documents.
+[Tina](https://tina.io) indexes Markdown, MDX, JSON and YAML files for [GraphQL queries](https://tina.io/docs/graphql/queries). Install with `pnpm add @tinacms/graphql`.
 
-## Loading a committed lock
+## Indexing
 
-Call `await loadTinaLock(JSON.parse(contents))` to validate a lock and get the serializable `schema`, `graphql` and `lookup` for indexing. The reader preserves v3 generated values and builds GraphQL from v4 format 5 collections without running plugins.
+Pass a parsed lock to `await loadTinaLock(input)`. The reader validates the v3 schema and lookup or generates both from v4 collections without running project plugins. Local v4 apps use `buildV4GraphQL(collections)`.
 
-TinaCloud uses `needsSchemaBuild(input)` to apply a size limit before building. The function checks for a `version` or `primitives` key. Always validate with `loadTinaLock`, even when the check returns false.
+- [Lock formats, field behavior and reindexing](https://github.com/tinacms/tinacms/blob/main/packages/@tinacms/graphql/_docs/Loading-a-lock.md)
+- [Index and query a Markdown post](https://github.com/tinacms/tinacms/blob/main/packages/@tinacms/graphql/_docs/Query-a-Markdown-post.md)
 
-Local v4 apps can pass `await buildV4GraphQL(collections)` to `database.indexContent()`. Both paths index the first format in a multi-format collection. The local builder warns and skips unsupported nested plugins. Committed locks must declare supported field contracts throughout. For example, the barebones rating plugin declares `storageType: 'number'` and pins contract version 1.
+## Drafts
 
-### Field behavior
+V4 keeps unsaved drafts in the browser and calls `createDocument` on save. The legacy `addPendingDocument` mutation writes an incomplete document to storage. The local v4 GraphQL endpoint rejects mutations.
 
-The required validator marks a field as required. Applications handle other validators. Rich-text lists and their entries have separate required validators. Missing required lists read as empty lists. Missing or malformed required entries read as empty rich text in place. Editing another field preserves those stored values.
-
-V4 datetime filters compare instants across offsets. Fully rebuild indexes for collections with unquoted timestamps in datetime lists before editing. Incremental indexing cannot remove old sort keys reliably. Use the stored offset for v3 scalar filters.
-
-## Getting Started
-
-Start a TinaCMS site with `npx create-tina-app@latest` or add the package to an existing project with `pnpm add @tinacms/graphql`.
-
-### Query a Markdown post
-
-The [TypeScript example](https://github.com/tinacms/tinacms/blob/main/packages/@tinacms/graphql/_docs/Query-a-Markdown-post.md) builds a schema, indexes a Markdown file in memory and queries its title.
-
-## Resources
-
-- [Documentation](https://tina.io/docs/)
-- [GitHub Discussions](https://github.com/tinacms/tinacms/discussions) and [Discord](https://discord.com/invite/zumN63Ybpf)
-- [Contributing](https://github.com/tinacms/tinacms/blob/main/CONTRIBUTING.md)
+[Documentation](https://tina.io/docs/) · [Discussions](https://github.com/tinacms/tinacms/discussions) · [Discord](https://discord.com/invite/zumN63Ybpf) · [Contributing](https://github.com/tinacms/tinacms/blob/main/CONTRIBUTING.md)

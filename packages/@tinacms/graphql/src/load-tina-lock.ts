@@ -85,6 +85,13 @@ export async function loadTinaLock(input: unknown): Promise<IndexableLock> {
     const type = getNamedType(fields[name]?.type)?.name;
     check(type, templates ? 'unionData' : 'collectionDocument', name);
     const entry = legacy.lookup[type];
+    const create = NAMER.createName([name]);
+    if (
+      entry.resolveType === 'collectionDocument' &&
+      schema.getMutationType()?.getFields()[create] &&
+      entry[create] !== 'create'
+    )
+      throw new Error(`Invalid lookup for ${type}`);
     if (
       entry.resolveType === 'unionData' &&
       templates.some(
