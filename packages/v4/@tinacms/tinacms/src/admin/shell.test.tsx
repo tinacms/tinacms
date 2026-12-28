@@ -1,6 +1,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -56,6 +57,7 @@ import homePlugin from '../plugins/home/home.plugin';
 import coreValidatorsPlugin from '../plugins/validators/core-validators.plugin';
 import { returnToTree } from '../test/collection-tree';
 import { connectionOf } from '../test/connection';
+import { simulateReload } from '../test/simulate-reload';
 import { TinaAdmin } from './admin';
 import { resetToastClocks } from './document-form';
 
@@ -4129,6 +4131,28 @@ describe('Save to new branch', () => {
       await pressSave(user);
       await expectWritten();
       expect(readDraft(formId)).toMatchObject(theirs);
+    });
+
+    it('keeps another tab’s earlier draft of an untouched document offered on the old branch', async () => {
+      const { user, finish } = await startBranchSave();
+      writeDraft(toFormId(B), {
+        values: { title: 'Second tab' },
+        baseline: { title: fileB.title },
+      });
+      await goTo(hashOf(B));
+      expect(
+        await screen.findByRole('button', { name: 'Resume' })
+      ).toBeVisible();
+      await finish();
+      cleanup();
+      simulateReload();
+      localStorage.removeItem('tina-store');
+      sessionStorage.clear();
+      useFormStore.getState().setBranch('main');
+      window.location.hash = hashOf(B);
+      renderAdmin();
+      await user.click(await screen.findByRole('button', { name: 'Resume' }));
+      await waitFor(() => expect(titleField()).toHaveValue('Second tab'));
     });
 
     it('keeps text typed before the new branch has been read', async () => {

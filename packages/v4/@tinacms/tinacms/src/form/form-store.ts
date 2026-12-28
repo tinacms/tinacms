@@ -183,10 +183,10 @@ export interface FormStore {
   /**
    * Resets the per-branch state on a branch change. The `carry` forms move to
    * the new branch with their save state and their stored drafts. The `moved`
-   * forms move too. They lose their save state. A `moved` form takes its live
-   * draft only when it has unsaved edits. Its waiting copies always move. The
-   * store marks each `moved` form. Its first save then checks the file. The
-   * mark and the loss also apply when the branch name stays the same.
+   * forms move too. They lose their save state. A `moved` form takes its stored
+   * drafts only when it has unsaved edits. The store marks each `moved` form.
+   * Its first save then checks the file. The mark and the loss also apply when
+   * the branch name stays the same.
    */
   setBranch: (
     branch: string | undefined,
@@ -741,7 +741,7 @@ export const useFormStore = create<FormStore>()(
           const carried = [...carry, ...moved].filter(
             (formId) => before.forms[formId]
           );
-          // The live draft of a form without edits is not this tab's to move.
+          // The stored drafts of a form without edits are not this tab's to move.
           const untouched = moved.filter(
             (formId) => formStatus(before.forms[formId]) !== 'dirty'
           );
@@ -754,7 +754,7 @@ export const useFormStore = create<FormStore>()(
                   before.userId,
                   before.branch,
                   branch,
-                  { keepLive: untouched.includes(formId) }
+                  { keepOld: untouched.includes(formId) }
                 ),
               ] as const
           );
