@@ -42,7 +42,7 @@ const reportName = (
   const specifier = importDeclaration?.moduleSpecifier;
   const target =
     specifier && ts.isStringLiteral(specifier)
-      ? resolveModule(specifier.text, id.getSourceFile().fileName, optionsFor)
+      ? resolveModule(specifier, optionsFor)
       : undefined;
   const loaded = target ? program.getSourceFile(target) : undefined;
   const declared = declaration?.getSourceFile();

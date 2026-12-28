@@ -82,7 +82,6 @@ export const REASONS = {
   build:
     'v4 takes only `publicFolder` and `outputFolder` in `build`. Check that it holds nothing else.',
   plainObject: 'Write it as a plain object. Then run again.',
-  v3Import: 'v4 has no `tinacms` package. Replace this import.',
   env: 'v4 also loads the config in the browser. Use what your bundler exposes there. This list covers only the files that hold the config. Check the files that the config imports too.',
 };
 

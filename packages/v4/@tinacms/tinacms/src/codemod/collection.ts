@@ -44,7 +44,6 @@ export const convertCollection = (
   object: ts.ObjectLiteralExpression,
   { v4Node, types, walkList }: CollectionContext
 ) => {
-  const source = object.getSourceFile();
   const name = stringOf(object, 'name');
 
   if (hasSpreadOrComputed(object)) {

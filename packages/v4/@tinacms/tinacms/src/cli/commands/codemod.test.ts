@@ -20,8 +20,8 @@ import { runCli } from '../index';
 let root: string;
 
 const NOTE =
-  "This list is not complete. It does not cover settings inside `t.*` calls or beside them in a template. It lists `import … from 'tinacms'` only, and only in the schema files. `tinacms codegen` and your type checker name most of what is left. `git grep tinacms` finds every other use of the package.";
-const NOTHING = `Found nothing to change or list in the config and its collections.\n\n${NOTE}`;
+  'This list is not complete. It does not cover settings inside `t.*` calls or beside them in a template. It lists v3 module names in quotes in .ts, .tsx, .js, .jsx, .mjs, .mts, .cts, .cjs, .astro, .vue and .svelte files, and v3 scripts and dependencies in `package.json`. `tinacms codegen` and your type checker name most of what is left. `git grep tinacms` finds every other use of the package.';
+const NOTHING = `Found nothing to change or list.\n\n${NOTE}`;
 const MEDIA = 'media: v4 sets media on its plugins. Do these in order.';
 
 const git = (...args: string[]) =>
@@ -191,10 +191,9 @@ describe('runCli codemod', () => {
     expect(git('status', '--porcelain')).toBe(
       ' M tina/collections/post.ts\n M tina/config.ts\n'
     );
-    expect(out).toContain(`Wrote ${path.join(root, 'tina/config.ts')}`);
-    expect(out).toContain(
-      `Wrote ${path.join(root, 'tina/collections/post.ts')}`
-    );
+    const posix = root.replaceAll('\\', '/');
+    expect(out).toContain(`Wrote ${posix}/tina/config.ts`);
+    expect(out).toContain(`Wrote ${posix}/tina/collections/post.ts`);
     expect(await read('tina/collections/post.ts')).toBe(
       POST.replace(
         "import type { Collection } from 'tinacms';",
@@ -855,7 +854,7 @@ export default defineConfig({ schema: { collections: [] } });
     expect(await read('tina/config.ts')).toContain(
       "import tina from 'tinacms';"
     );
-    expect(out).toContain('import "tina"');
+    expect(out).toContain('import "default"');
   });
 
   it.each([
@@ -993,27 +992,19 @@ export default [t.string({ name: 'title' })];
     }
   );
 
-  it.each([
-    ['nothing else', ''],
-    ['`export *` from v3', "export * from 'tinacms';\n"],
-  ])(
-    'ends with the note that the list is not complete, with %s',
-    async (_, extra) => {
-      await run({
-        'tina/config.ts': `import { defineConfig, t } from '@tinacms/tinacms';
-import './extra';
+  it('ends with the note that the list is not complete when it lists nothing', async () => {
+    await run({
+      'tina/config.ts': `import { defineConfig, t } from '@tinacms/tinacms';
 export default defineConfig({
   plugins: [],
   schema: { collections: [{ name: 'a', path: 'a', format: 'md', fields: [t.string({ name: 's', required: true })] }] },
 });
 `,
-        'tina/extra.ts': extra,
-      });
+    });
 
-      expect((await codemod()).out).toBe(NOTHING);
-      expect((await codemod('--dry-run')).out).toBe(NOTHING);
-    }
-  );
+    expect((await codemod()).out).toBe(NOTHING);
+    expect((await codemod('--dry-run')).out).toBe(NOTHING);
+  });
 
   it('says in a dry run that the next steps come after a real run', async () => {
     const dry = await run(SMALL, '--dry-run');
@@ -1139,7 +1130,7 @@ export default defineConfig({ ...base });
       await run({ 'tina/config.ts': config(statement, '[]') });
 
       expect((await rerun()).out).toContain(
-        'v4 has no `tinacms` package. Replace this import.'
+        'tina/config.ts:2  names "tinacms"'
       );
     }
   );
@@ -1823,5 +1814,317 @@ describe('codemod engine with Windows paths', () => {
 
     expect(slashed.written).toHaveLength(2);
     expect(run(backslashes)).toEqual(slashed);
+  });
+});
+
+const GENERAL =
+  'v4 has no `tinacms` package. Replace this. Admin code, such as a custom field, becomes a v4 plugin (`_docs/plugins.md`).';
+
+const V4_CONFIG = `import { defineConfig } from '@tinacms/tinacms';
+export default defineConfig({ plugins: [], schema: { collections: [] } });
+`;
+
+// The entries of the site section, as `path:line  text` under each heading.
+const siteSection = (out: string) => {
+  const section = out
+    .split('The command does not change what this part lists.\n\n')[1]
+    ?.split(
+      /\n\nThe command changes no file\.|\n\nThis list is not complete/
+    )[0];
+  return Object.fromEntries(
+    (section?.split('\n\n') ?? []).map((group) => {
+      const [heading, ...places] = group.split('\n');
+      return [heading!, places.map((place) => place.trim())];
+    })
+  );
+};
+
+const placesOf = (out: string) => Object.values(siteSection(out)).flat().sort();
+
+const listed = async (files: Record<string, string>, ...args: string[]) => {
+  await project({ 'tina/config.ts': V4_CONFIG, ...files });
+  const { out, err } = await codemod(...args);
+  expect(err).toBe('');
+  return out;
+};
+
+describe('runCli codemod and the site code', () => {
+  it('lists each form that holds a v3 module name in quotes', async () => {
+    const files = {
+      'site/a.tsx': `// don't remove
+import {
+  useTina,
+  tinaField as field,
+} from 'tinacms/dist/react';
+const lazy = () => import("tinacms/dist/rich-text");
+export * from 'tinacms/dist/client';
+`,
+      'site/b.cjs': "const { x } = require('tinacms');\n",
+      'site/c.mts': 'vi.mock(`tinacms/react`);\n',
+      'site/d.cts': "/** @type {import('tinacms').Template} */\n",
+      'site/e.js': "export default { exclude: ['tinacms'] };\n",
+      'site/f.ts': `import type { Template } from 'tinacms';
+export { Collection as C, wrapFieldsWithMeta } from 'tinacms';
+`,
+      'site/kept.ts': `import '@tinacms/mdx';
+import '@tinacms/tinacms';
+import '@tinacms/bridge/tina-field';
+const prose = 'tinacms is great';
+`,
+    };
+
+    const out = await listed(files);
+
+    expect(placesOf(out)).toEqual(
+      [
+        'site/a.tsx:5  import "useTina"',
+        'site/a.tsx:5  import "tinaField"',
+        'site/a.tsx:6  names "tinacms/dist/rich-text"',
+        'site/a.tsx:7  names "tinacms/dist/client"',
+        'site/b.cjs:1  names "tinacms"',
+        'site/c.mts:1  names "tinacms/react"',
+        'site/d.cts:1  names "tinacms"',
+        'site/e.js:1  names "tinacms"',
+        'site/f.ts:1  import "Template"',
+        'site/f.ts:2  import "Collection"',
+        'site/f.ts:2  import "wrapFieldsWithMeta"',
+      ].sort()
+    );
+    const headings = Object.keys(siteSection(out)).join('\n');
+    expect(headings).toContain(
+      'tinacms: From `@tinacms/tinacms`, use `ArrayTemplateSchema`'
+    );
+    expect(headings).toContain('tinacms: Use `CollectionSchema`');
+    expect(headings).toContain(`tinacms: ${GENERAL}`);
+    for (const [name, content] of Object.entries(files)) {
+      expect(await read(name)).toBe(content);
+    }
+    clean();
+  });
+
+  it('says how the v4 calls differ', async () => {
+    const out = await listed({
+      'site/a.tsx': `import { useTina, tinaField, useEditState } from 'tinacms/dist/react';
+import { TinaMarkdown, type Components } from 'tinacms/dist/rich-text';
+import { StaticTinaMarkdown } from 'tinacms/dist/rich-text/static';
+import { tinaField as other, helper } from 'tinacms/dist/tina-field';
+`,
+    });
+
+    const entry = (place: string) =>
+      Object.entries(siteSection(out)).find(([, places]) =>
+        places.includes(place)
+      )?.[0];
+    expect(entry('site/a.tsx:1  import "useTina"')).toContain(
+      'takes `{ data, document }`. v3 takes `{ query, variables, data }`'
+    );
+    expect(entry('site/a.tsx:1  import "tinaField"')).toContain(
+      'takes `(address, document)`. v3 takes `(object, property)`'
+    );
+    expect(entry('site/a.tsx:1  import "useEditState"')).toContain(
+      'no v4 replacement yet'
+    );
+    expect(entry('site/a.tsx:4  import "helper"')).toContain(
+      'no v4 replacement yet'
+    );
+    for (const place of [
+      'site/a.tsx:2  import "TinaMarkdown"',
+      'site/a.tsx:2  import "Components"',
+      'site/a.tsx:3  import "StaticTinaMarkdown"',
+    ]) {
+      expect(entry(place)).toContain('`@tinacms/tinacms/adapters/react`');
+      expect(entry(place)).toContain('does not take `null`');
+    }
+  });
+
+  it('lists the generated folder from the path of the file, and v3 packages', async () => {
+    const out = await listed({
+      'tina/pages/a.ts': "import client from '../__generated__/client';\n",
+      'site/b.ts': `import q from '@/tina/__generated__/types';
+import s from '@tinacms/schema-tools/dist/x';
+import c from 'next-tinacms-cloudinary';
+import u from './__generated__/client';
+`,
+    });
+
+    expect(placesOf(out)).toEqual(
+      [
+        'tina/pages/a.ts:1  import "default"',
+        'site/b.ts:1  import "default"',
+        'site/b.ts:2  import "default"',
+        'site/b.ts:3  import "default"',
+      ].sort()
+    );
+    expect(out).toContain('tina/__generated__: No v4 replacement yet.');
+    expect(out).toContain('Use the same export from `@tinacms/tinacms`.');
+    expect(out).toContain(
+      'No v4 package yet. The plan names it `@tinacms/cloudinary`.'
+    );
+  });
+
+  it('searches .astro, .vue and .svelte files without names, and no other type', async () => {
+    const page = "---\nimport { useTina } from 'tinacms/dist/react';\n---\n";
+    await project({ '.gitignore': 'ignored.ts\n' }, false);
+    const out = await listed({
+      'site/a.astro': page,
+      'site/b.vue': page,
+      'site/c.svelte': page,
+      'site/d.mdx': page,
+      'site/e.json': '{ "a": "tinacms" }\n',
+      'node_modules/x/index.js': page,
+      'site/__generated__/x.ts': page,
+      'ignored.ts': page,
+    });
+
+    expect(placesOf(out)).toEqual([
+      'site/a.astro:2  names "tinacms/dist/react"',
+      'site/b.vue:2  names "tinacms/dist/react"',
+      'site/c.svelte:2  names "tinacms/dist/react"',
+    ]);
+  });
+
+  it('lists no import that the run takes away, in a dry run too', async () => {
+    await project({
+      'tina/config.ts': `import { defineConfig } from 'tinacms';
+import type { Collection, Template } from 'tinacms';
+const hero: Template | null = null;
+const posts: Collection[] = [];
+export default defineConfig({ schema: { collections: posts } });
+`,
+    });
+
+    for (const args of [['--dry-run'], []]) {
+      const { out } = await codemod(...args);
+
+      expect(placesOf(out)).toEqual(['tina/config.ts:2  import "Template"']);
+    }
+  });
+
+  it('keeps and lists an import that a JSDoc type in a JavaScript file names', async () => {
+    const config = (doc: string) => `// @ts-check
+import { defineStaticConfig } from 'tinacms';
+${doc}const config = defineStaticConfig({ schema: { collections: [] } });
+export default config;
+`;
+    const doc = '/** @type {ReturnType<typeof defineStaticConfig>} */\n';
+    await project({ 'tina/config.js': config(doc) });
+
+    const { out } = await codemod();
+    const written = await read('tina/config.js');
+
+    expect(written).toContain("import { defineStaticConfig } from 'tinacms';");
+    expect(written).toContain(`${doc}const config = defineConfig(`);
+    expect(placesOf(out)).toEqual([
+      'tina/config.js:2  import "defineStaticConfig"',
+    ]);
+
+    await project({ 'tina/config.js': config('') });
+    const second = await codemod();
+
+    expect(await read('tina/config.js')).not.toContain("'tinacms'");
+    expect(placesOf(second.out)).toEqual([]);
+  });
+
+  const nodeNext = {
+    'package.json': JSON.stringify({
+      type: 'module',
+      imports: { '#posts': { import: './lib/posts.ts' } },
+    }),
+    'tsconfig.json': JSON.stringify({
+      compilerOptions: { module: 'NodeNext', moduleResolution: 'NodeNext' },
+    }),
+    'tina/config.ts': `import { defineConfig } from 'tinacms';
+import { Post } from '#posts';
+export default defineConfig({ schema: { collections: [Post] } });
+`,
+  };
+
+  it('follows a package mapping that has only an `import` condition', async () => {
+    await project({
+      ...nodeNext,
+      'lib/posts.ts': `import type { Collection } from 'tinacms';
+export const Post: Collection = { name: 'post', path: 'posts', format: 'md', fields: [] };
+`,
+    });
+
+    const { err } = await codemod();
+
+    expect(err).toBe('');
+    expect(await read('lib/posts.ts')).toContain(
+      'export const Post: CollectionSchema ='
+    );
+  });
+
+  it('says when such a mapping leads outside the project', async () => {
+    await project({
+      ...nodeNext,
+      'package.json': JSON.stringify({
+        type: 'module',
+        imports: { '#posts': { import: './lib/posts.ts' } },
+      }),
+      '.gitignore': 'lib/\n',
+      'lib/posts.ts': "export const Post = { name: 'post' };\n",
+    });
+    const { out } = await codemod();
+
+    expect(out).toContain('outside the project');
+    expect(out).toContain('tina/config.ts:2  import "Post"');
+  });
+
+  it('lists each script that names tinacms, and each v3 dependency', async () => {
+    const scripts = {
+      dev: 'tinacms dev -c "next dev"',
+      npx: 'npx tinacms dev',
+      env: 'cross-env X=1 tinacms dev',
+      both: 'concurrently "tinacms dev"',
+      chain: 'tinacms codegen && tinacms build',
+      path: 'node_modules/.bin/tinacms server:start',
+      index: 'tinacms search-index',
+      codegen: 'tinacms codegen',
+      quoted: 'concurrently "tinacms codegen" "next dev"',
+      other:
+        'tinacms init && tinacms codemod --dry-run && tinacms search reindex',
+      unrelated: 'mytinacms dev && tinacms-x',
+    };
+    const manifest = `${JSON.stringify(
+      {
+        name: 'site',
+        scripts,
+        dependencies: { tinacms: '^2', '@tinacms/mdx': '^1' },
+        devDependencies: { '@tinacms/cli': '^1' },
+        peerDependencies: { 'next-tinacms-s3': '^1' },
+        optionalDependencies: { '@tinacms/datalayer': '^1' },
+      },
+      null,
+      2
+    )}\n`;
+
+    const out = await listed({
+      'package.json': manifest,
+      'apps/broken/package.json': '{ "scripts": \n',
+    });
+
+    const lineOf = (key: string) =>
+      manifest
+        .split('\n')
+        .findIndex((line) => line.trim().startsWith(`"${key}":`)) + 1;
+    const script = (name: string) =>
+      `package.json:${lineOf(name)}  script "${name}"`;
+    const dependency = (name: string) =>
+      `package.json:${lineOf(name)}  dependency "${name}"`;
+    expect(placesOf(out)).toEqual(
+      [
+        'apps/broken/package.json:1  file',
+        ...['dev', 'npx', 'env', 'both', 'chain', 'path', 'index'].map(script),
+        ...[
+          'tinacms',
+          '@tinacms/cli',
+          'next-tinacms-s3',
+          '@tinacms/datalayer',
+        ].map(dependency),
+      ].sort()
+    );
+    expect(out).toContain('v4 has no `dev` or `build`. Run `tinacms codegen`');
+    expect(await read('package.json')).toBe(manifest);
   });
 });

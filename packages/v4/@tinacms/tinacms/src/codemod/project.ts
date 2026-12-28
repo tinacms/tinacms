@@ -20,6 +20,10 @@ export const readText = (file: string): string | undefined =>
 
 export const EDITABLE = /\.(ts|tsx|js|jsx|mjs)$/;
 
+/** What the site report searches. Its `package.json` files come too. */
+const SEARCHED =
+  /(\.([cm]?[jt]s|tsx|jsx|astro|vue|svelte)|(^|\/)package\.json)$/;
+
 export const listProjectFiles = async (root: string): Promise<string[]> => {
   const listed = await git(
     root,
@@ -31,7 +35,7 @@ export const listProjectFiles = async (root: string): Promise<string[]> => {
   );
   const candidates = [...new Set(listed.split('\0'))].filter(
     (file) =>
-      EDITABLE.test(file) &&
+      SEARCHED.test(file) &&
       !file
         .split('/')
         .some((part) => part === '__generated__' || part === 'node_modules')
@@ -115,17 +119,30 @@ const compilerOptions = (
   };
 };
 
+// The mode picks the `import` or `require` condition of a package mapping.
+const resolveLiteral = (
+  literal: ts.StringLiteralLike,
+  source: ts.SourceFile,
+  optionsFor: OptionsFor
+) => {
+  const options = optionsFor(source.fileName);
+  return ts.resolveModuleName(
+    literal.text,
+    source.fileName,
+    options,
+    ts.sys,
+    undefined,
+    undefined,
+    ts.getModeForUsageLocation(source, literal, options)
+  );
+};
+
 export const resolveModule = (
-  specifier: string,
-  from: string,
+  literal: ts.StringLiteral,
   optionsFor: OptionsFor
 ): string | undefined => {
-  const resolved = ts.resolveModuleName(
-    specifier,
-    from,
-    optionsFor(from),
-    ts.sys
-  ).resolvedModule?.resolvedFileName;
+  const resolved = resolveLiteral(literal, literal.getSourceFile(), optionsFor)
+    .resolvedModule?.resolvedFileName;
   return resolved && path.resolve(resolved);
 };
 
@@ -147,15 +164,8 @@ export const openProject = (
 ): Project => {
   const { main, optionsFor } = compilerOptions(root, configPath);
   const host = ts.createCompilerHost(main);
-  host.resolveModuleNameLiterals = (literals, containing) =>
-    literals.map((literal) =>
-      ts.resolveModuleName(
-        literal.text,
-        containing,
-        optionsFor(containing),
-        ts.sys
-      )
-    );
+  host.resolveModuleNameLiterals = (literals, _, __, ___, source) =>
+    literals.map((literal) => resolveLiteral(literal, source, optionsFor));
   const program = ts.createProgram(files, main, host);
   return {
     program,

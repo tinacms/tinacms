@@ -6,15 +6,7 @@ import {
   keptComments,
   lineStartOf,
 } from './edits';
-import { REASONS } from './report';
-import {
-  addEdits,
-  type Pass,
-  report,
-  symbolAt,
-  V3_PACKAGE,
-  V4_PACKAGE,
-} from './pass';
+import { addEdits, type Pass, symbolAt, V3_PACKAGE, V4_PACKAGE } from './pass';
 
 interface Wanted {
   imported: string;
@@ -126,8 +118,11 @@ const referencesTo = (
 ): ts.Identifier[] => {
   const symbol = checker.getSymbolAtLocation(specifier.name);
   const found: ts.Identifier[] = [];
+  const source = specifier.getSourceFile();
+  // A JSDoc type is code to the type checker only in a JavaScript file.
+  const javascript = /\.(jsx?|mjs)$/.test(source.fileName);
   const visit = (node: ts.Node) => {
-    if (ts.isImportDeclaration(node)) return;
+    if (ts.isImportDeclaration(node) || ts.isJSDocLinkLike(node)) return;
     if (
       ts.isIdentifier(node) &&
       node.text === specifier.name.text &&
@@ -137,9 +132,11 @@ const referencesTo = (
     ) {
       found.push(node);
     }
-    ts.forEachChild(node, visit);
+    // `getChildren` gives the JSDoc nodes too. `forEachChild` does not.
+    if (javascript) node.getChildren(source).forEach(visit);
+    else ts.forEachChild(node, visit);
   };
-  visit(specifier.getSourceFile());
+  visit(source);
   return found;
 };
 
@@ -212,36 +209,6 @@ const isV3Module = (specifier: ts.Expression | undefined): boolean =>
   (specifier.text === V3_PACKAGE ||
     specifier.text.startsWith(`${V3_PACKAGE}/`));
 
-const reportImport = (pass: Pass, node: ts.Node, name: string) =>
-  report(pass, node, {
-    kind: 'import',
-    name,
-    title: 'import',
-    action: REASONS.v3Import,
-  });
-
-const reportKept = (
-  pass: Pass,
-  { declaration, elements, removed }: ReturnType<typeof planImport>
-) => {
-  for (const specifier of elements) {
-    if (!removed.has(specifier)) {
-      reportImport(pass, specifier, specifier.name.text);
-    }
-  }
-  const clause = declaration.importClause;
-  const other =
-    clause?.name ??
-    (clause?.namedBindings && ts.isNamespaceImport(clause.namedBindings)
-      ? clause.namedBindings.name
-      : undefined);
-  if (other) reportImport(pass, other, other.text);
-  // `import 'tinacms'` and `import {} from 'tinacms'` still need the package.
-  else if (!elements.length) {
-    reportImport(pass, declaration, declaration.moduleSpecifier.text);
-  }
-};
-
 // A comment behind an import stays on its line.
 const afterComments = (source: ts.SourceFile, pos: number): number =>
   ts.getTrailingCommentRanges(source.text, pos)?.at(-1)?.end ?? pos;
@@ -308,7 +275,6 @@ const migrateFile = (pass: Pass, source: ts.SourceFile) => {
   for (const plan of plans) {
     const { declaration, elements, removed } = plan;
     const clause = declaration.importClause;
-    reportKept(pass, plan);
     if (!removed.size) continue;
     const added = pending.length
       ? declarationText(pending, declaration, source)

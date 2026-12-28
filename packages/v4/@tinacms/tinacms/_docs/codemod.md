@@ -1,6 +1,6 @@
 # Codemod
 
-`tinacms codemod` moves the config of a v3 project to v4. It reads `tina/config` and follows the schema through your imports. It lists what it sees is left by file and line, with an action.
+`tinacms codemod` moves the config of a v3 project to v4. It reads `tina/config` and follows the schema through your imports. It lists what it sees is left by file and line, with an action. It also lists the v3 module names in your site code.
 
 ## The one rule for edits
 
@@ -56,6 +56,37 @@ The exit code is 1 only when the command cannot run.
 - A `media.tina.mediaRoot` that is a string in place. It also goes to the `localMediaPlugin` that the command adds.
 - The type `Collection`.
 
+## The site section
+
+The second part of the list shows where your project still names v3 packages. The command changes nothing that this part lists.
+
+### Source files
+
+The command searches the files that git lists under the root with one of these endings: `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.mts`, `.cts`, `.cjs`, `.astro`, `.vue` and `.svelte`. It does not search `node_modules` or `__generated__` folders.
+
+It lists each line that holds one of these names in quotes:
+
+- `tinacms`, or a path that starts with `tinacms/`.
+- A package in [`DEPRECATIONS.md`](../../../DEPRECATIONS.md) or [`INTEGRATIONS.md`](../../../INTEGRATIONS.md), or a path inside one.
+- A path with `tina/__generated__` in it. The command reads a path that starts with `.` from the folder of its file.
+
+A listed line is not always an import. It can be a comment or a bundler option. A static `import` or `export … from` also shows its imported names. An `.astro`, `.vue` or `.svelte` file shows no imported names.
+
+### `package.json`
+
+The command lists each script with the word `tinacms`. It does not list the script when `init`, `codegen`, `codemod` or `search` follows each such word. It also lists each v3 package in the dependencies.
+
+v4 has no `dev` or `build` command. Run `tinacms codegen` when the schema changes. Start and build the site with its own command.
+
+### How the v4 calls differ
+
+Change these calls by hand. A new module path alone breaks the page.
+
+- `useTina` from `@tinacms/tinacms/adapters/react` takes `{ data, document }`. v3 takes `{ query, variables, data }`. v4 returns `data`, `isEditing` and `tinaField`.
+- `tinaField` takes `(address, document)`. v3 takes `(object, property)`. v4 returns attributes. Spread them on the element.
+- `TinaMarkdown` does not take `null` or `undefined` as `content`. A `table` component gets its rows as `children`, not as `tableRows`.
+- v4 has no generated client.
+
 ## What you do by hand
 
 - Fields, templates, blocks and embeds. Write them with the `t.*` builders.
@@ -65,7 +96,7 @@ The exit code is 1 only when the command cannot run.
 - `media`, a `path` with a slash at an end and `ui.allowedActions`. They stay until you change them.
 - Code that the command cannot read: function calls, ternaries, computed keys and `let`.
 - Code in `node_modules`, in a file that git ignores, or outside the root.
-- The site code, the custom field components and `package.json`.
+- The site code, the custom field components and `package.json`. The command never edits them.
 
 Other code can read an object that you change. Search your project for its name first.
 
@@ -74,7 +105,8 @@ Other code can read an object that you change. Search your project for its name 
 The command does not check these:
 
 - Settings inside `t.*` calls, or beside them in a template.
-- Imports of `tinacms` outside the schema files, or in another form than `import … from`.
+- A module name that your code builds from parts.
+- Other file types, such as `.mdx`, `.css` and `.json`. It reads only `package.json` of the JSON files.
 
 `tinacms codegen` and the type checker name most of what is left. `git grep tinacms` finds every other use of the package.
 
