@@ -206,6 +206,18 @@ export const string: ValueFieldHelper<StringFieldSchema> = (config) => ({
 });
 ```
 
+The type of the result keeps whether the author set `hidden` or `description`,
+because the `of` field of an array refuses both. To set one of them after the
+call, annotate the variable with the schema type:
+
+```ts
+const title: StringFieldSchema = t.string({ name: 'title' });
+title.hidden = true;
+```
+
+Without the annotation, the assignment is a type error. TypeScript refuses an
+annotated field in `of`, so pass the helper's result there directly.
+
 ### 4. The component (`.ui.tsx`)
 
 The component gets its address and its resolved schema node from the context.

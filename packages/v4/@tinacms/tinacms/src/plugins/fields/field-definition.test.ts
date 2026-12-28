@@ -200,6 +200,13 @@ describe('a field written as a plain object', () => {
     t.array({ name: 'a', of: t.string({ name: 'b', hidden: true }) });
     // @ts-expect-error `description` goes on the array
     t.array({ name: 'a', of: t.string({ name: 'b', description: 'c' }) });
+    typed({
+      type: 'array',
+      name: 'a',
+      templates: [],
+      // @ts-expect-error the build refuses the key, even as `undefined`
+      defaultItem: undefined,
+    });
     // @ts-expect-error a helper refuses an option its type does not have
     t.boolean({ name: 'a', multiline: true });
   });

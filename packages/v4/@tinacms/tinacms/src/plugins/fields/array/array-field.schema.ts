@@ -60,7 +60,7 @@ export interface TemplatesArrayFieldSchema extends ArrayFieldBase {
   picker?: Picker;
   /** How the blocks open. Unset, a block opens as its own level. */
   display?: ListDisplay;
-  defaultItem?: undefined;
+  defaultItem?: never;
   itemLabel?: undefined;
   fields?: undefined;
   of?: undefined;
