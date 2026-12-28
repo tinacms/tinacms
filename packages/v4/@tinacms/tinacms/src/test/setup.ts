@@ -52,7 +52,7 @@ beforeEach(() => {
     savesRunning: 0,
     waiting: {},
     held: {},
-    setAside: {},
+    edited: {},
     unstored: {},
     failures: {},
     swapFailures: {},

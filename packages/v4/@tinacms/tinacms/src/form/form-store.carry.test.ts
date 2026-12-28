@@ -464,22 +464,44 @@ describe('forms a save to a new branch takes along', () => {
     expect(readDraft(postB, undefined, 'main')).toMatchObject(theirs);
   });
 
-  it('takes the copy this tab set aside for a conflict, and leaves a live draft', () => {
-    const theirs = {
-      values: { title: 'Second tab' },
-      baseline: { title: 'Other' },
-    };
-    store.getState().setBranch('main');
-    store.getState().registerForm(postB, { [title]: 'Other' });
-    store.getState().setFieldValue(postB, title, 'Mine');
-    store.getState().setAsideForConflict(postB, { [title]: 'Newer' });
-    writeDraft(postB, theirs, undefined, 'main');
-    store.getState().setBranch(NEW, [], [postB]);
+  it.each([
+    ['right away', () => {}],
+    [
+      'after Resume',
+      () => {
+        store.getState().setFieldValue(postB, title, 'Newer typed');
+        store.getState().resumeWaiting(postB);
+        store.getState().markSaved(postB);
+      },
+    ],
+    [
+      'after a visit to another branch',
+      () => {
+        store.getState().setBranch('elsewhere');
+        store.getState().setBranch('main');
+        store.getState().registerForm(postB, { [title]: 'Newer' });
+      },
+    ],
+  ])(
+    'takes the waiting copies of a document this tab edited, %s, and leaves a live draft',
+    (_, then) => {
+      const theirs = {
+        values: { title: 'Second tab' },
+        baseline: { title: 'Other' },
+      };
+      store.getState().setBranch('main');
+      store.getState().registerForm(postB, { [title]: 'Other' });
+      store.getState().setFieldValue(postB, title, 'Mine');
+      store.getState().setAsideForConflict(postB, { [title]: 'Newer' });
+      then();
+      const own = readWaitingDrafts(postB, undefined, 'main');
+      writeDraft(postB, theirs, undefined, 'main');
+      store.getState().setBranch(NEW, [], [postB]);
 
-    expect(store.getState().waiting[postB]).toMatchObject([
-      { values: { title: 'Mine' }, cause: 'conflict' },
-    ]);
-    expect(readWaitingDrafts(postB, undefined, 'main')).toEqual([]);
-    expect(readDraft(postB, undefined, 'main')).toMatchObject(theirs);
-  });
+      expect(own).not.toEqual([]);
+      expect(readWaitingDrafts(postB, undefined, NEW)).toEqual(own);
+      expect(readWaitingDrafts(postB, undefined, 'main')).toEqual([]);
+      expect(readDraft(postB, undefined, 'main')).toMatchObject(theirs);
+    }
+  );
 });

@@ -6,7 +6,7 @@ export const simulateReload = () => {
     forms: {},
     waiting: {},
     held: {},
-    setAside: {},
+    edited: {},
     unstored: {},
     failures: {},
     swapFailures: {},
