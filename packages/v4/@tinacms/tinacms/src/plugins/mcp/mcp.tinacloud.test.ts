@@ -13,6 +13,7 @@ const IDENTITY_ORIGIN = new URL(TINACLOUD_IDENTITY_URL).origin;
 
 const isIdentityUrl = (url: string): boolean =>
   new URL(url).origin === IDENTITY_ORIGIN;
+
 import { mcpPlugin } from './mcp.plugin';
 
 const MCP_URL = 'https://site.example/api/tina/mcp';
@@ -78,7 +79,7 @@ const stubTinaCloud = (
       return Response.json({
         data: {
           createDocument: {
-            _sys: { path: variables.path },
+            _sys: { path: variables.path, revision: 'r1' },
             _values: variables.params,
           },
         },

@@ -183,7 +183,7 @@ export const updateDocument = async (
   ).updateDocument;
 
 const CREATE_MUTATION = `mutation($collection: String!, $path: String!, $params: JSON!) {
-  createDocument(collection: $collection, path: $path, params: $params) { _sys { path } _values }
+  createDocument(collection: $collection, path: $path, params: $params) { _sys { path revision } _values }
 }`;
 
 export const createDocument = async (
@@ -197,7 +197,13 @@ export const createDocument = async (
     await requestGraphQL(
       client,
       branch,
-      z.object({ createDocument: documentSchema }),
+      z.object({
+        createDocument: documentSchema.extend({
+          _sys: documentSchema.shape._sys.extend({
+            revision: z.string().min(1),
+          }),
+        }),
+      }),
       CREATE_MUTATION,
       { collection, path, params }
     )

@@ -16,10 +16,13 @@ import {
 import { digestShape, ingestShape } from '../core/form/ingest';
 import {
   blockOriginsOf,
+  copyWithMarks,
   keepUnchangedFields,
+  markNewItems,
   movePlaces,
   placesAfterSave,
   withoutHiddenMarks,
+  withoutStoredItemMarks,
 } from '../core/form/stored-items';
 import {
   documentShapeOf,
@@ -36,6 +39,7 @@ import {
   type FormId,
   type FormValues,
   formStatus,
+  isEdited,
   isStaleTicket,
   type SavePhase,
   type ScopeTicket,
@@ -94,6 +98,32 @@ interface Adopted {
   values: FormValues;
 }
 
+// Names the items that this save adds, in the form and in the store, so that the
+// saved positions reach them even when the editor moves them during the write. A
+// provider that gives no revision has no use for them.
+const markNewItemsInForm = (
+  formId: FormId,
+  shape: DocumentShape,
+  bindings: FormBindings | undefined
+) => {
+  const store = useFormStore.getState();
+  const open = store.forms[formId];
+  if (!open || (open.revision === undefined && !(isEdited(open) && open.isNew)))
+    return;
+  const mark = (values: TinaDocument) =>
+    markNewItems(values, shape.fields, open.revision);
+  store.setItemMarks(formId, toFormValues(mark(toDocument(open.values))));
+  if (!bindings) return;
+  const values = bindings.getValues();
+  const marked = mark(values);
+  for (const { name } of shape.fields) {
+    const address = toFieldAddress(name);
+    for (const write of writesBetween(address, values[name], marked[name])) {
+      bindings.setValue(write.address, write.value);
+    }
+  }
+};
+
 // The mirror is compared only with its own snapshot (`mirrored`): it keeps an
 // untouched object or list field in the file's shape, which `submitted` does not.
 const adoptSavedValues = (
@@ -104,7 +134,7 @@ const adoptSavedValues = (
   live: TinaDocument | undefined,
   saved: FormValues,
   revision: string | undefined,
-  places: ReadonlyMap<string, string>,
+  settleItems: (value: unknown) => unknown,
   setValue: (address: FieldAddress, value: unknown) => void
 ): (Adopted & { rewritten: boolean }) | null => {
   const store = useFormStore.getState();
@@ -135,14 +165,13 @@ const adoptSavedValues = (
   for (const address of Object.keys(saved).map(toFieldAddress)) {
     if (typed.has(address)) {
       const current = open.values[address];
-      const kept = movePlaces(
+      const kept = settleItems(
         withoutStoredSentinels(
           current,
           saved[address],
           positions,
           live?.[address]
-        ),
-        places
+        )
       );
       if (kept !== current) {
         writePaths(address, current, kept);
@@ -151,9 +180,8 @@ const adoptSavedValues = (
       continue;
     }
     store.setFieldValue(formId, address, saved[address]);
-    const sent = movePlaces(
-      withoutStoredSentinels(submitted[address], saved[address], 'submitted'),
-      places
+    const sent = settleItems(
+      withoutStoredSentinels(submitted[address], saved[address], 'submitted')
     );
     if (!open.equal(address, sent, saved[address])) {
       setValue(address, saved[address]);
@@ -577,8 +605,15 @@ export function saveDocument(
         validateWithoutForm(target);
       }
       stopIfStale();
-      const open = useFormStore.getState().forms[formId];
       const current = bindings();
+      const shape = shapeOfValues(
+        collection,
+        current
+          ? current.getValues()
+          : toDocument(useFormStore.getState().forms[formId]?.values ?? {})
+      );
+      markNewItemsInForm(formId, shape, current);
+      const open = useFormStore.getState().forms[formId];
       const values = current
         ? current.getValues()
         : toDocument(open?.values ?? {});
@@ -587,11 +622,11 @@ export function saveDocument(
       const mirrored = structuredClone(open?.values ?? submitted);
       const sent = structuredClone(values);
       const context = { documentPath: path, registry };
-      const shape = shapeOfValues(collection, values);
       const hookScope = { formId, path, collection: shape };
       stage('beforeSave');
-      const unhooked = digestShape(values, shape, context);
-      const hooked = await runBeforeSave(hooks, unhooked, hookScope);
+      const document = digestShape(values, shape, context);
+      const unhooked = copyWithMarks(document);
+      const hooked = await runBeforeSave(hooks, document, hookScope);
       const placed = keepUnchangedFields(pinTemplate(hooked, shape), unhooked);
       const digested = withoutHiddenMarks(placed);
       const baseRef = open?.revision;
@@ -616,6 +651,10 @@ export function saveDocument(
       const savedDocument = saved ? saved.document : digested;
       const revision = saved ? saved.revision : undefined;
       const itemMoves = saved ? saved.itemMoves : undefined;
+      const places =
+        revision === undefined
+          ? undefined
+          : placesAfterSave(placed, shape.fields, revision, itemMoves);
       const adopted: (Adopted & { rewritten: boolean }) | null =
         adoptSavedValues(
           formId,
@@ -625,9 +664,8 @@ export function saveDocument(
           bindings()?.getValues(),
           toFormValues(ingestShape(savedDocument, shape, context, revision)),
           revision,
-          revision === undefined
-            ? new Map()
-            : placesAfterSave(placed, shape.fields, revision, itemMoves),
+          (value) =>
+            places ? movePlaces(value, places) : withoutStoredItemMarks(value),
           (address, value) => bindings()?.setValue(address, value)
         );
       if (adopted) report(adopted);

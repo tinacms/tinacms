@@ -93,6 +93,7 @@ const mergeSave = (
 
 let stored: Values;
 let saves: Save[];
+let held: Promise<void> | undefined;
 
 const document = () => ({
   _sys: { path: PATH, revision: JSON.stringify(stored) },
@@ -130,20 +131,21 @@ const config = asResolvedConfig({
   schema: { collections: [collection] },
 });
 
-const openDocument = () =>
-  render(
-    <TinaProvider
-      config={config}
-      queryClient={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
-      <DocumentScope collection={collection} path={PATH}>
-        <DocumentForm />
-      </DocumentScope>
-      <Toaster />
-    </TinaProvider>
-  );
+let queryClient: QueryClient;
+const page = (path: string) => (
+  <TinaProvider config={config} queryClient={queryClient}>
+    <DocumentScope collection={collection} path={path}>
+      <DocumentForm key={path} />
+    </DocumentScope>
+    <Toaster />
+  </TinaProvider>
+);
+const openDocument = () => {
+  queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(page(PATH));
+};
 
 const listNamed = async (name: string) =>
   screen.findByRole('group', { name: new RegExp(`^${name}`) });
@@ -174,6 +176,7 @@ const saved = () =>
 beforeEach(() => {
   localStorage.clear();
   saves = [];
+  held = undefined;
   stored = {
     title: 'Hello',
     blocks: [
@@ -196,6 +199,11 @@ beforeEach(() => {
         return Response.json({ defaultBranch: 'main' });
       }
       const { query, variables } = JSON.parse(String(init?.body));
+      if (query.includes('updateDocument') && held) {
+        saves.push(variables);
+        await held;
+        saves.pop();
+      }
       return Response.json(answer(query, variables));
     })
   );
@@ -289,16 +297,42 @@ describe('Blocks saved to TinaCloud from the form', () => {
   });
 
   const editLabel = async (label: string) => {
-    openDocument();
+    const view = openDocument();
     await userEvent.click(
       await screen.findByRole('button', { name: /^Item 1:/ })
     );
     const input = await screen.findByRole('textbox', { name: /^Label/ });
     await userEvent.clear(input);
     await userEvent.type(input, label);
+    return view;
   };
   const resume = async () =>
     userEvent.click(await screen.findByRole('button', { name: 'Resume' }));
+
+  it('know a new block that the editor changes while its first save runs', async () => {
+    openDocument();
+    const picker = await openBlockPicker(await listNamed('Blocks'));
+    await userEvent.click(within(picker).getByRole('button', { name: /CTA/ }));
+    const input = await screen.findByRole('textbox', { name: /^Label/ });
+    await userEvent.type(input, 'New');
+    let release = () => {};
+    held = new Promise((resolve) => {
+      release = resolve;
+    });
+    expect((await save()).blockOrigins?.['/blocks']).toEqual([0, 1, null]);
+    await userEvent.type(input, ' typed');
+    expect(input).toBeInTheDocument();
+    release();
+    held = undefined;
+    await waitFor(() => expect(stored.blocks).toHaveLength(3));
+    await waitFor(() =>
+      expect(useFormStore.getState().forms[toFormId(PATH)]?.revision).toBe(
+        JSON.stringify(stored)
+      )
+    );
+    expect(input).toHaveValue('New typed');
+    expect((await save()).blockOrigins?.['/blocks']).toEqual([0, 1, 2]);
+  });
 
   it('take the undeclared fields that the document holds at Resume', async () => {
     await editLabel('Click');
@@ -314,14 +348,20 @@ describe('Blocks saved to TinaCloud from the form', () => {
     ]);
   });
 
-  it('keep waiting when Resume cannot place them', async () => {
-    await editLabel('Click');
+  const REFUSED = 'Your edits can’t be resumed on this version.';
+  const refuseResume = async () => {
+    const view = await editLabel('Click');
     const [a, b] = stored.blocks as Values[];
     const theirs = { ...a, label: 'Theirs', tracking: 'new' };
     stored = { ...stored, blocks: [theirs, b] };
     await save();
     await resume();
-    await screen.findByText('Your edits can’t be resumed on this version.');
+    await screen.findByText(REFUSED);
+    return view;
+  };
+
+  it('keep waiting when Resume cannot place them', async () => {
+    await refuseResume();
     expect(screen.queryByText(/Your changes are back/)).toBeNull();
     expect(await screen.findByRole('button', { name: 'Resume' })).toBeVisible();
     const { forms, waiting } = useFormStore.getState();
@@ -329,5 +369,24 @@ describe('Blocks saved to TinaCloud from the form', () => {
       blocks: [{ label: 'Theirs' }, { label: 'B' }],
     });
     expect(waiting[toFormId(PATH)]).toHaveLength(1);
+  });
+
+  it('take the refusal away when the editor discards them', async () => {
+    await refuseResume();
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Discard' })
+    );
+    await userEvent.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', {
+        name: /Discard/,
+      })
+    );
+    await waitFor(() => expect(screen.queryByText(REFUSED)).toBeNull());
+  });
+
+  it('take the refusal away when the editor leaves the document', async () => {
+    const view = await refuseResume();
+    view.rerender(page('content/posts/other.md'));
+    await waitFor(() => expect(screen.queryByText(REFUSED)).toBeNull());
   });
 });

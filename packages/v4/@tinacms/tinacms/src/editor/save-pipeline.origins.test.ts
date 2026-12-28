@@ -20,7 +20,7 @@ import { t } from '../index';
 import arrayFieldPlugin from '../plugins/fields/array/array-field.plugin';
 import objectFieldPlugin from '../plugins/fields/object/object-field.plugin';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
-import type { SaveOrigin } from './context';
+import type { SaveHandler, SaveOrigin } from './context';
 import { saveDocument } from './save-pipeline';
 
 const PATH = 'content/posts/hello.mdx';
@@ -299,6 +299,41 @@ describe('The origins of a save with beforeSave hooks', () => {
     );
     expect(origins).toEqual({});
   });
+
+  it('are left out when only the nested items of a rebuilt item hold undeclared fields', async () => {
+    const nested = cta('N', { items: [{ text: '1', id: 'one' }] });
+    useFormStore.getState().removeForm(formId);
+    await open({ title: 'New', blocks: [nested] }, 'r1');
+    const { origins } = await originsWith((items) => {
+      const [copy] = structuredClone(items);
+      return [{ ...copy, label: 'edited' }];
+    });
+    expect(origins).toEqual({});
+  });
+
+  it('follow two items that read the same and change places', async () => {
+    useFormStore.getState().removeForm(formId);
+    await open({ title: 'New', blocks: [cta('S'), cta('S')] }, 'r1');
+    const { origins } = await originsWith(([first, second]) => [second, first]);
+    expect(origins).toMatchObject({ '/blocks': [1, 0] });
+  });
+
+  it('follow a list that a hook reorders in place', async () => {
+    const { document, origin } = await save([
+      {
+        beforeSave: (value) => {
+          (value.blocks as TinaDocument[]).reverse();
+          return value;
+        },
+      },
+    ]);
+    expect(document.blocks).toMatchObject([
+      { label: 'C' },
+      { label: 'B' },
+      { label: 'A' },
+    ]);
+    expect(origin?.blockOrigins).toMatchObject({ '/blocks': [2, 1, 0] });
+  });
 });
 
 describe('The origins of a save through server hooks', () => {
@@ -361,6 +396,37 @@ describe('The origins of a save through server hooks', () => {
       },
     });
     expect(result.itemMoves).toMatchObject({ '/blocks': [null, 2, 1, 0] });
+  });
+
+  it('follow a list that a hook reorders in place', async () => {
+    const { sent, result } = await serverSave(
+      (document) => {
+        (document.blocks as TinaDocument[]).reverse();
+        return document;
+      },
+      { title: 'Hello', blocks: [b, c, a] },
+      sentOrigins
+    );
+    expect(sent).toMatchObject({
+      value: { blocks: [{ label: 'A' }, { label: 'C' }, { label: 'B' }] },
+      blockOrigins: { '/blocks': [0, null, 1], '/blocks/2/items': [1, 0] },
+    });
+    expect(result.itemMoves).toMatchObject({ '/blocks': [2, 1, 0] });
+  });
+
+  it('are left out when a hook rebuilds an item whose nested items hold undeclared fields', async () => {
+    const { sent } = await serverSave(
+      (document) => {
+        const [copy] = structuredClone(document.blocks as TinaDocument[]);
+        return { ...document, blocks: [{ ...copy, label: 'edited' }] };
+      },
+      {
+        title: 'Hello',
+        blocks: [cta('N', { items: [{ text: '1', id: 'one' }] })],
+      },
+      { '/blocks': [0], '/blocks/0/items': [0] }
+    );
+    expect(sent).toHaveProperty('blockOrigins', {});
   });
 
   it('keep the editor right on the save after one', async () => {
@@ -426,6 +492,148 @@ describe('The origins of edits typed while a save runs', () => {
       baseRef: 'r2',
       blockOrigins: { '/blocks': [1, 0], '/blocks/0/items': [0, 1] },
     });
+  });
+});
+
+describe('The items that a save adds', () => {
+  const runSave = async (write: SaveHandler) =>
+    saveDocument(
+      {
+        formId,
+        path: PATH,
+        collection,
+        hooks: [],
+        registry: (await context()).registry,
+        validators: new Map(),
+      },
+      () => undefined,
+      { write }
+    );
+  const marksInForm = () => JSON.stringify(listAt(blocks));
+
+  it('get their stored place when the editor moves and changes them during the write', async () => {
+    const added = cta('New', { items: [{ text: 'x' }, { text: 'y' }] });
+    edit(([a, b, c]) => [a, added, b, c]);
+    await runSave((document) => {
+      edit(([a, own, b]) => {
+        const [x, y] = own.items as TinaDocument[];
+        return [
+          cta('Later'),
+          { ...own, label: 'typed', items: [y, { ...x, text: 'x2' }] },
+          b,
+          a,
+        ];
+      });
+      return { document, revision: 'r2' };
+    });
+    const { document, origin } = await save();
+    expect(document.blocks).toMatchObject([
+      { label: 'Later' },
+      { label: 'typed' },
+      { label: 'B' },
+      { label: 'A' },
+    ]);
+    expect(origin).toMatchObject({
+      baseRef: 'r2',
+      blockOrigins: { '/blocks': [null, 1, 2, 0], '/blocks/1/items': [1, 0] },
+    });
+  });
+
+  it('stay new after a save that failed', async () => {
+    edit(([a, b, c]) => [cta('First'), a, b, c]);
+    await expect(
+      runSave(() => Promise.reject(new Error('offline')))
+    ).rejects.toThrow('offline');
+    edit((items) => [cta('Second'), ...items]);
+    expect((await save()).origin).toMatchObject({
+      baseRef: 'r1',
+      blockOrigins: { '/blocks': [null, null, 0, 1, 2] },
+    });
+    expect((await save()).origin).toMatchObject({
+      baseRef: 'r2',
+      blockOrigins: { '/blocks': [0, 1, 2, 3, 4] },
+    });
+  });
+
+  describe('to a new document', () => {
+    const seed = () => {
+      useFormStore.getState().removeForm(formId);
+      useFormStore
+        .getState()
+        .seedNewDocument(
+          formId,
+          toFormValues({ title: 'Hello', blocks: [cta('One'), cta('Two')] })
+        );
+    };
+
+    it('protect the next save, with what the editor typed during the first', async () => {
+      seed();
+      const origins: unknown[] = [];
+      await runSave((document, origin) => {
+        origins.push(origin);
+        edit(([one, two]) => [two, { ...one, label: 'typed' }]);
+        return {
+          document: {
+            ...document,
+            blocks: [...(document.blocks as TinaDocument[])].reverse(),
+          },
+          revision: 'r1',
+          itemMoves: { '/blocks': [1, 0] },
+        };
+      });
+      expect(origins).toEqual([undefined]);
+      const { document, origin } = await save();
+      expect(document.blocks).toMatchObject([
+        { label: 'Two' },
+        { label: 'typed' },
+      ]);
+      expect(origin).toMatchObject({
+        baseRef: 'r1',
+        blockOrigins: { '/blocks': [0, 1] },
+      });
+    });
+
+    it('leave no mark when the provider gives no revision', async () => {
+      seed();
+      await runSave((document) => {
+        edit(([one, two]) => [two, one]);
+        return { document };
+      });
+      expect(marksInForm()).not.toContain('__tina_stored__');
+    });
+  });
+
+  it('get a place through the server when a hook moves them in a new document', async () => {
+    const run = createServerSave({
+      hooks: new Map([
+        [
+          'order',
+          () => ({
+            beforeSave: (document: TinaDocument) => ({
+              ...document,
+              blocks: [...(document.blocks as TinaDocument[])].reverse(),
+            }),
+          }),
+        ],
+      ]),
+      validators: new Map(),
+      stored: new Map(),
+      collections: [{ ...collection, hooks: [{ name: 'order' }] }],
+      write: async ({ value }) => ({
+        path: PATH,
+        document: value,
+        revision: 'r1',
+      }),
+    });
+    const result = await run(
+      {
+        collection: 'post',
+        path: PATH,
+        value: { title: 'Hello', blocks: [cta('One'), cta('Two')] },
+      },
+      null
+    );
+    expect(result.itemMoves).toMatchObject({ '/blocks': [1, 0] });
   });
 });
 

@@ -227,6 +227,8 @@ export interface FormStore {
     address: FieldAddress,
     value: unknown
   ) => void;
+  /** Takes values that differ from the form's only in the marks of list items. It is no edit. */
+  setItemMarks: (formId: FormId, values: FormValues) => void;
   setFieldErrors: (formId: FormId, errors: FieldErrors) => void;
   setActive: (
     formId: FormId,
@@ -512,6 +514,7 @@ const DEVTOOLS_ACTION = {
   restoreSavePhase: 'form/restoreSavePhase',
   register: 'form/register',
   setFieldValue: 'form/setFieldValue',
+  setItemMarks: 'form/setItemMarks',
   setFieldErrors: 'form/setFieldErrors',
   setActive: 'form/setActive',
   setHovered: 'form/setHovered',
@@ -987,6 +990,15 @@ export const useFormStore = create<FormStore>()(
               },
             };
           }, DEVTOOLS_ACTION.setFieldValue),
+
+        setItemMarks: (formId, values) =>
+          apply((state) => {
+            const scope = state.forms[formId];
+            if (!scope) return state;
+            return {
+              forms: { ...state.forms, [formId]: { ...scope, values } },
+            };
+          }, DEVTOOLS_ACTION.setItemMarks),
 
         setFieldErrors: (formId, errors) =>
           apply((state) => {

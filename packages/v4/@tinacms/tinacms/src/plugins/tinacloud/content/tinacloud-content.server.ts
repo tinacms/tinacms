@@ -146,7 +146,7 @@ export const createTinaCloudContentServer = (options: TinaCloudOptions) => {
         }
         return createDocument(client, target, collection, path, value);
       });
-      return { path: document._sys.path, document: document._values };
+      return toDocumentEntry(document);
     },
   } satisfies ServerSegment;
 };

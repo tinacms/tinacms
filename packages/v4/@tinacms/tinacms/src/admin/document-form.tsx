@@ -1013,9 +1013,9 @@ const showResumed = (formId: FormId, narrow: boolean) =>
     },
   });
 
-const showResumeRefused = (formId: FormId) =>
+const showResumeRefused = (toastId: string) =>
   toast({
-    id: `resume-refused:${formId}`,
+    id: toastId,
     tone: 'warning',
     title: 'Your edits can’t be resumed on this version.',
     text: 'Its list items changed too much to match yours safely. Your edits are still kept, and the document did not change.',
@@ -1037,6 +1037,7 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
   const cause = stale?.cause;
   const fields = stale?.leftoverFields.join(', ');
   const fieldCount = stale?.leftoverFields.length ?? 0;
+  const refusedToastId = `resume-refused:${scope.path}`;
   // `stale` is a new object whenever the form changes. The toast must not show
   // again for that, so the effect keys on what the toast says, and the buttons
   // read the latest actions. While the confirm is open the buttons do nothing.
@@ -1045,10 +1046,10 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
     // Sonner returns focus to its toast; the new form column must find focus on `body`.
     leaveToaster();
     if (stale?.resume() === false) {
-      showResumeRefused(scope.formId);
+      showResumeRefused(refusedToastId);
       return;
     }
-    toast.dismiss(`resume-refused:${scope.formId}`);
+    toast.dismiss(refusedToastId);
     if (cause === 'conflict') showResumed(scope.formId, narrow);
   });
   // The picker closes with the discard. The toast's Discard button goes away with the copies,
@@ -1056,6 +1057,7 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
   const confirmDiscard = () => {
     const picker = scope.view.getState().picker;
     stale?.discard(shown.current);
+    toast.dismiss(refusedToastId);
     if (!picker) return;
     scope.view.getState().closePicker();
     const region = Array.from(
@@ -1099,6 +1101,7 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
   // A change of wording replaces the toast in place; only an empty list or a
   // different document takes it away.
   useToastOwner(toastId, cause !== undefined);
+  useToastOwner(refusedToastId, cause !== undefined);
   return (
     <DiscardConfirm
       open={confirming}

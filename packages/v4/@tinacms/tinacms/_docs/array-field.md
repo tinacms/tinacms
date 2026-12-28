@@ -254,6 +254,11 @@ stored position of each item, or `null` for a new item. TinaCloud uses them to
 keep the fields that the schema does not declare on the right item.
 
 - A duplicate is a new item. It holds the declared fields alone.
+- A save names its new items before the write. They get their stored position when
+  the write ends, also when the editor moved or changed them in the meantime.
+- A `beforeSave` hook can move or spread an item. A deep copy that also changes
+  the list loses the marks. The list then has no origins when an item in it, or
+  a nested item, holds undeclared fields.
 - A list with an item of an unknown template has no origins. TinaCloud refuses a
   change to such a list.
 - After Resume on a document that changed, an item keeps its place when one item

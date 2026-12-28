@@ -314,7 +314,11 @@ describe('tinaCloud() content/create on the site server', () => {
       }),
     });
 
-  const stubCreate = (_role: 'editor', existing: boolean) => {
+  const stubCreate = (
+    _role: 'editor',
+    existing: boolean,
+    revision: string | null = 'r1'
+  ) => {
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       if (url === `${TINACLOUD_IDENTITY_URL}/v2/apps/abc`) {
         return Response.json({ role: 'editor', defaultBranch: 'main' });
@@ -327,7 +331,7 @@ describe('tinaCloud() content/create on the site server', () => {
         return Response.json({
           data: {
             createDocument: {
-              _sys: { path: variables.path },
+              _sys: { path: variables.path, revision },
               _values: variables.params,
             },
           },
@@ -361,10 +365,31 @@ describe('tinaCloud() content/create on the site server', () => {
       path: 'content/posts/new.mdx',
       params: { title: 'HI', savedBy: tinaCloudUser.id },
     });
+    expect(JSON.parse(String(create?.[1]?.body)).query).toContain(
+      '_sys { path revision }'
+    );
+    expect(await response.json()).toMatchObject({
+      entry: { revision: 'r1' },
+    });
     expect(new Headers(create?.[1]?.headers).get('Authorization')).toBe(
       'Bearer id-token'
     );
   });
+
+  it.each([null, ''])(
+    'rejects a create response with revision %j',
+    async (revision) => {
+      stubCreate('editor', false, revision);
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const response = await handler(createRequest());
+        expect(response.status).toBe(500);
+        expect(await response.json()).not.toHaveProperty('entry');
+      } finally {
+        log.mockRestore();
+      }
+    }
+  );
 
   it('refuses a path that already has a document and creates nothing', async () => {
     const fetchMock = stubCreate('editor', true);

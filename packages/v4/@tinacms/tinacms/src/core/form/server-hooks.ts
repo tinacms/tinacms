@@ -14,6 +14,7 @@ import { jsonEqual } from './deep-equal';
 import {
   blockOriginsOf,
   composeOrigins,
+  copyWithMarks,
   keepUnchangedFields,
   markOwnItems,
   withoutHiddenMarks,
@@ -197,17 +198,15 @@ export const createServerSave =
       ? { path: documentPath, collection: shape, session, branch }
       : null;
     const { baseRef, blockOrigins } = save;
-    const unhooked =
-      shape && blockOrigins
-        ? markOwnItems(save.value, shape.fields)
-        : save.value;
+    const marked = shape ? markOwnItems(save.value, shape.fields) : save.value;
+    const unhooked = copyWithMarks(marked);
     const hooked = scope
       ? await runBeforeSave(
           resolved.map((hook) => hook.hooks),
-          unhooked,
+          marked,
           scope
         )
-      : unhooked;
+      : marked;
     const declaresTemplate = shape?.fields.some(
       (field) => field.name === TEMPLATE_KEY
     );
@@ -219,9 +218,10 @@ export const createServerSave =
           ? hooked
           : omitTemplate(hooked);
     const placed = keepUnchangedFields(value, unhooked);
-    const itemMoves =
-      shape && blockOrigins && !jsonEqual(placed, unhooked)
-        ? blockOriginsOf(placed, shape.fields)
+    const places = shape ? blockOriginsOf(placed, shape.fields) : {};
+    const moves =
+      shape && !jsonEqual(places, blockOriginsOf(unhooked, shape.fields))
+        ? places
         : undefined;
     const written = documentEntrySchema.parse(
       await write({
@@ -232,8 +232,8 @@ export const createServerSave =
         ...(baseRef === undefined ? {} : { baseRef }),
         ...(blockOrigins
           ? {
-              blockOrigins: itemMoves
-                ? composeOrigins(itemMoves, blockOrigins)
+              blockOrigins: moves
+                ? composeOrigins(moves, blockOrigins)
                 : blockOrigins,
             }
           : {}),
@@ -263,5 +263,7 @@ export const createServerSave =
         }
       }
     }
+    // The editor follows its items only in a document that has a revision.
+    const itemMoves = entry.revision === undefined ? undefined : moves;
     return { entry, hookWarnings, ...(itemMoves ? { itemMoves } : {}) };
   };

@@ -143,10 +143,10 @@ export const withoutStoredItemMarks = (value: unknown): unknown =>
 /** Moves the marks of a digested document out of its keys, so no write holds them. */
 export const hideStoredItemMarks = (document: TinaDocument): TinaDocument =>
   mapDocument(document, (item) => {
+    if (!(STORED_ITEM_KEY in item)) return item;
     const place = item[STORED_ITEM_KEY];
-    return place === undefined
-      ? item
-      : { ...withoutMark(item), [PLACE]: place };
+    const rest = withoutMark(item);
+    return place === undefined ? rest : { ...rest, [PLACE]: place };
   });
 
 /** The document that a write sends: no marks, visible or hidden. */
@@ -161,9 +161,80 @@ export const markOwnItems = (
   fields: Fields
 ): TinaDocument => hideStoredItemMarks(markStoredItems(document, fields, ''));
 
+// An item that is new in this save. Only the save that is running reads the
+// pointer, so each save names its new items again.
+const NEW_ITEM = 'new';
+
+const isNewPlace = (place: string) => place.startsWith(placeAt(NEW_ITEM, ''));
+
+/**
+ * Marks each item that `revision` does not hold, so that the save can find it
+ * again in a form that the editor changed during the write.
+ */
+export const markNewItems = (
+  values: TinaDocument,
+  fields: Fields,
+  revision: string | undefined
+): TinaDocument => {
+  const seen = new Set<string>();
+  return mapLists(
+    values,
+    fields,
+    function mark(items, node, pointer): unknown[] {
+      return items.map((item, index) => {
+        if (!isPlainObject(item)) return item;
+        const at = `${pointer}/${index}`;
+        const place = placeOf(item);
+        const isStored =
+          place !== undefined &&
+          revision !== undefined &&
+          place.startsWith(placeAt(revision, '')) &&
+          !seen.has(place);
+        if (isStored) seen.add(place);
+        return {
+          ...mapLists(item, fieldsetOf(node, item) ?? [], mark, at),
+          [STORED_ITEM_KEY]: isStored ? place : placeAt(NEW_ITEM, at),
+        };
+      });
+    }
+  );
+};
+
+const copyOf = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(copyOf);
+  if (!isPlainObject(value)) return value;
+  const copy = { ...value };
+  for (const key of Object.keys(copy)) copy[key] = copyOf(copy[key]);
+  return copy;
+};
+
+/** A copy that keeps the hidden marks, taken before a hook can change the document in place. */
+export const copyWithMarks = (document: TinaDocument): TinaDocument => {
+  const copy = copyOf(document);
+  return isPlainObject(copy) ? copy : document;
+};
+
+// Whether a hook gave an item a mark that differs from the one it had there. A
+// deep copy has no marks, so it moves nothing.
+const movesMarks = (after: unknown, before: unknown): boolean => {
+  if (Array.isArray(after)) {
+    return after.some((item, index) =>
+      movesMarks(item, Array.isArray(before) ? before[index] : undefined)
+    );
+  }
+  if (!isPlainObject(after)) return false;
+  const place = placeOf(after);
+  if (place !== undefined && place !== placeOf(before)) return true;
+  return Object.entries(after).some(([key, value]) =>
+    movesMarks(value, isRecord(before) ? before[key] : undefined)
+  );
+};
+
 /**
  * The document after the `beforeSave` hooks, where each field that a hook
  * copied without a change is the original again. A deep copy drops the marks.
+ * Two items that read the same can still have changed places, so a moved mark is
+ * a change. `before` must be a copy, because a hook can change its input.
  */
 export const keepUnchangedFields = (
   after: TinaDocument,
@@ -174,7 +245,9 @@ export const keepUnchangedFields = (
     : Object.fromEntries(
         Object.entries(after).map(([key, value]) => [
           key,
-          jsonEqual(value, before[key]) ? before[key] : value,
+          jsonEqual(value, before[key]) && !movesMarks(value, before[key])
+            ? before[key]
+            : value,
         ])
       );
 
@@ -221,6 +294,22 @@ const undeclaredOf = (
 const holdsUndeclared = (item: unknown, node: FieldSchema, fields: Fields) =>
   isRecord(item) &&
   undeclaredOf(item, fields, node.templates !== undefined).length > 0;
+
+const listsHoldUndeclared = (item: unknown, fields: Fields): boolean =>
+  listsOf(item, fields).some(({ node, items }) =>
+    items.some((child) => holdsUndeclaredAtAnyDepth(child, node))
+  );
+
+const holdsUndeclaredAtAnyDepth = (
+  item: unknown,
+  node: FieldSchema
+): boolean => {
+  const fields = fieldsetOf(node, item);
+  if (!fields) return true;
+  return (
+    holdsUndeclared(item, node, fields) || listsHoldUndeclared(item, fields)
+  );
+};
 
 /**
  * The stored position of each item of each object list, by the JSON Pointer of
@@ -284,7 +373,7 @@ const positionsOf = (
       indexes.push(index);
       continue;
     }
-    if (holdsUndeclared(item, node, fields)) return undefined;
+    if (holdsUndeclaredAtAnyDepth(item, node)) return undefined;
     indexes.push(null);
   }
   return indexes;
@@ -362,7 +451,7 @@ export const placesAfterSave = (
         const sent = `${pointer}${list.pointer}/${index}`;
         const at = movedTo ? movedTo.get(sent) : sent;
         const place = placeOf(item);
-        if (place !== undefined && at !== undefined) {
+        if (place !== undefined && at !== undefined && !places.has(place)) {
           places.set(place, placeAt(revision, at));
         }
         visit(item, fieldsetOf(node, item) ?? [], sent);
@@ -425,7 +514,10 @@ const asNewItem = (item: unknown, node: FieldSchema): unknown => {
  */
 export const duplicateItem = (item: unknown, node: FieldSchema): unknown => {
   const copy: unknown = structuredClone(item);
-  return placeOf(copy) === undefined ? copy : asNewItem(copy, node);
+  const place = placeOf(copy);
+  return place === undefined || isNewPlace(place)
+    ? withoutStoredItemMarks(copy)
+    : asNewItem(copy, node);
 };
 
 /** Resume cannot tell which item of the changed document an item of the draft is. */
@@ -444,22 +536,6 @@ const keyOf = (value: unknown): string =>
         )
       : entry
   );
-
-const listsHoldUndeclared = (item: unknown, fields: Fields): boolean =>
-  listsOf(item, fields).some(({ node, items }) =>
-    items.some((child) => holdsUndeclaredAtAnyDepth(child, node))
-  );
-
-const holdsUndeclaredAtAnyDepth = (
-  item: unknown,
-  node: FieldSchema
-): boolean => {
-  const fields = fieldsetOf(node, item);
-  if (!fields) return true;
-  return (
-    holdsUndeclared(item, node, fields) || listsHoldUndeclared(item, fields)
-  );
-};
 
 const templateOf = (item: unknown) =>
   isRecord(item) ? item[TEMPLATE_KEY] : undefined;

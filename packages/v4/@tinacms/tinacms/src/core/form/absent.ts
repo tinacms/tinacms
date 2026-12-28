@@ -2,7 +2,11 @@ import { isPlainObject, isRecord } from '../../utils/is-record';
 import type { FieldAddress } from '../field/address';
 import { toFieldAddress } from '../field/address';
 import type { FieldRegistry } from '../field/registry';
-import { ABSENT_OBJECT_KEY, TEMPLATE_KEY } from '../schema/children';
+import {
+  ABSENT_OBJECT_KEY,
+  STORED_ITEM_KEY,
+  TEMPLATE_KEY,
+} from '../schema/children';
 import type { FieldSchema, TinaDocument } from '../schema/types';
 import { jsonEqual } from './deep-equal';
 
@@ -170,15 +174,20 @@ const collectWrites = (
   if (Object.is(current, next)) return;
   if (isPlainObject(current) && isPlainObject(next)) {
     const removed = Object.keys(current).filter((key) => !(key in next));
-    if (removed.some((key) => key !== ABSENT_OBJECT_KEY)) {
+    if (
+      removed.some(
+        (key) => key !== ABSENT_OBJECT_KEY && key !== STORED_ITEM_KEY
+      )
+    ) {
       writes.push({ address, value: next });
       return;
     }
-    if (removed.length > 0) {
-      // The sentinel is bookkeeping, not content: `undefined` retires it
-      // without writing the whole record (JSON ignores the key from then on).
+    // The sentinel and the mark are bookkeeping, not content: `undefined` retires
+    // them without writing the whole record (JSON ignores the key from then on).
+    for (const key of removed) {
+      if (current[key] === undefined) continue;
       writes.push({
-        address: toFieldAddress(`${address}.${ABSENT_OBJECT_KEY}`),
+        address: toFieldAddress(`${address}.${key}`),
         value: undefined,
       });
     }
