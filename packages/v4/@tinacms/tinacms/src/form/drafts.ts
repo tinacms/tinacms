@@ -269,18 +269,19 @@ const restoreQuietly = (key: string, raw: string | null | undefined) => {
  * old keys keep the copies until every write under the new keys is confirmed.
  * A failed write puts back only the keys this move wrote, each to the text it
  * held. A remove that throws leaves a copy under the old keys, and never throws
- * on. With `keepOld`, the move does not read or remove the old copies.
+ * on. `keep` names old copies the move does not read or remove: the live copy,
+ * or all of them.
  */
 export const moveDraftsToBranch = (
   formId: FormId,
   userId: DraftUserScope,
   from: string | undefined,
   to: string | undefined,
-  { keepOld = false } = {}
+  { keep }: { keep?: 'live' | 'all' } = {}
 ): StoreResult => {
   if (userId === null || from === to) return 'off';
-  const live = keepOld ? undefined : readDraft(formId, userId, from);
-  const waiting = keepOld ? [] : readWaitingDrafts(formId, userId, from);
+  const live = keep ? undefined : readDraft(formId, userId, from);
+  const waiting = keep === 'all' ? [] : readWaitingDrafts(formId, userId, from);
   const older = readDraft(formId, userId, to);
   if (!live && waiting.length === 0 && !older) return 'ok';
   const liveKey = draftKey(formId, userId, to);
@@ -311,8 +312,8 @@ export const moveDraftsToBranch = (
     return 'failed';
   }
   removeQuietly(() => {
-    if (keepOld) return;
-    removeDraft(formId, userId, from);
+    if (keep === 'all') return;
+    if (!keep) removeDraft(formId, userId, from);
     writeWaitingDrafts(formId, [], userId, from);
   });
   return results.includes('off') ? 'off' : 'ok';

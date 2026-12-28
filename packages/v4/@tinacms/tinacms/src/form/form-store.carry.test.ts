@@ -463,4 +463,23 @@ describe('forms a save to a new branch takes along', () => {
     ]);
     expect(readDraft(postB, undefined, 'main')).toMatchObject(theirs);
   });
+
+  it('takes the copy this tab set aside for a conflict, and leaves a live draft', () => {
+    const theirs = {
+      values: { title: 'Second tab' },
+      baseline: { title: 'Other' },
+    };
+    store.getState().setBranch('main');
+    store.getState().registerForm(postB, { [title]: 'Other' });
+    store.getState().setFieldValue(postB, title, 'Mine');
+    store.getState().setAsideForConflict(postB, { [title]: 'Newer' });
+    writeDraft(postB, theirs, undefined, 'main');
+    store.getState().setBranch(NEW, [], [postB]);
+
+    expect(store.getState().waiting[postB]).toMatchObject([
+      { values: { title: 'Mine' }, cause: 'conflict' },
+    ]);
+    expect(readWaitingDrafts(postB, undefined, 'main')).toEqual([]);
+    expect(readDraft(postB, undefined, 'main')).toMatchObject(theirs);
+  });
 });

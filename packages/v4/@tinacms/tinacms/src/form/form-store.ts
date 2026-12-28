@@ -144,6 +144,8 @@ export interface FormStore {
   waiting: Partial<Record<FormId, readonly StoredDraft[]>>;
   /** Forms whose draft could not be moved aside: it still sits in the live slot. */
   held: Partial<Record<FormId, true>>;
+  /** The copy this tab last set aside for a conflict. While it waits, the tab has edited the document. */
+  setAside: Partial<Record<FormId, StoredDraft>>;
   /** Forms whose newest edits are not confirmed written to storage. */
   unstored: Partial<Record<FormId, true>>;
   /** Counts failed writes per form, so the warning shows even when a later write succeeds. */
@@ -183,10 +185,11 @@ export interface FormStore {
   /**
    * Resets the per-branch state on a branch change. The `carry` forms move to
    * the new branch with their save state and their stored drafts. The `moved`
-   * forms move too. They lose their save state. A `moved` form takes its stored
-   * drafts only when it has unsaved edits. The store marks each `moved` form.
-   * Its first save then checks the file. The mark and the loss also apply when
-   * the branch name stays the same.
+   * forms move too. They lose their save state. A `moved` form with unsaved edits
+   * takes its stored drafts. One without takes only the waiting copies, and only
+   * when a copy this tab set aside is among them. The store marks each `moved`
+   * form. Its first save then checks the file. The mark and the loss also apply
+   * when the branch name stays the same.
    */
   setBranch: (
     branch: string | undefined,
@@ -351,6 +354,7 @@ const PER_FORM_KEYS = [
   'collections',
   'waiting',
   'held',
+  'setAside',
   'unstored',
   'failures',
   'swapFailures',
@@ -383,6 +387,7 @@ const carriedEntries = (
   collections: pickForms(state.collections, carry),
   waiting: pickForms(state.waiting, carry),
   held: pickForms(state.held, carry),
+  setAside: pickForms(state.setAside, carry),
   unstored: pickForms(state.unstored, carry),
   failures: pickForms(state.failures, carry),
   swapFailures: pickForms(state.swapFailures, carry),
@@ -544,6 +549,7 @@ export const useFormStore = create<FormStore>()(
         draftsVersion: 0,
         waiting: {},
         held: {},
+        setAside: {},
         unstored: {},
         failures: {},
         swapFailures: {},
@@ -741,10 +747,21 @@ export const useFormStore = create<FormStore>()(
           const carried = [...carry, ...moved].filter(
             (formId) => before.forms[formId]
           );
-          // The stored drafts of a form without edits are not this tab's to move.
-          const untouched = moved.filter(
+          // The live draft of a form without edits is not this tab's to move.
+          const clean = moved.filter(
             (formId) => formStatus(before.forms[formId]) !== 'dirty'
           );
+          // Nor are the waiting copies, unless this tab set one of them aside.
+          const keptBy = (formId: FormId) => {
+            if (!clean.includes(formId)) return undefined;
+            const own = before.setAside[formId];
+            const edited =
+              own &&
+              readWaitingDrafts(formId, before.userId, before.branch).some(
+                (copy) => sameDraft(copy, own)
+              );
+            return edited ? 'live' : 'all';
+          };
           const moves = carried.map(
             (formId) =>
               [
@@ -754,7 +771,7 @@ export const useFormStore = create<FormStore>()(
                   before.userId,
                   before.branch,
                   branch,
-                  { keepOld: untouched.includes(formId) }
+                  { keep: keptBy(formId) }
                 ),
               ] as const
           );
@@ -771,8 +788,7 @@ export const useFormStore = create<FormStore>()(
                       formId,
                       before.userId,
                       branch,
-                      before.held[formId] === true &&
-                        !untouched.includes(formId)
+                      before.held[formId] === true && !clean.includes(formId)
                     ),
                   ] as const,
                 ]
@@ -791,7 +807,7 @@ export const useFormStore = create<FormStore>()(
                   copies.length > 0
                     ? { ...waiting, [formId]: copies }
                     : waiting,
-                [...unmoved, ...untouched].reduce(withoutKey, kept.waiting)
+                [...unmoved, ...clean].reduce(withoutKey, kept.waiting)
               ),
               unstored: unmoved.reduce(
                 (unstored, formId) => ({
@@ -806,7 +822,7 @@ export const useFormStore = create<FormStore>()(
                   readDraft(formId, before.userId, branch)
                     ? { ...held, [formId]: true as const }
                     : withoutKey(held, formId),
-                untouched.reduce(withoutKey, kept.held)
+                clean.reduce(withoutKey, kept.held)
               ),
               failures: unmoved.reduce(withFailure, kept.failures),
               active: null,
@@ -882,6 +898,7 @@ export const useFormStore = create<FormStore>()(
                 },
               },
               waiting: { ...state.waiting, [formId]: copies },
+              setAside: { ...state.setAside, [formId]: copy },
               hidden: withoutKey(state.hidden, formId),
               promptDown: withoutKey(state.promptDown, formId),
               draftsVersion: state.draftsVersion + 1,
@@ -909,6 +926,7 @@ export const useFormStore = create<FormStore>()(
               saves: {},
               waiting: {},
               held: {},
+              setAside: {},
               unstored: {},
               failures: {},
               swapFailures: {},
@@ -1202,6 +1220,7 @@ export const useFormStore = create<FormStore>()(
               saves: rekey(state.saves),
               waiting: rekey(state.waiting),
               held: rekey(state.held),
+              setAside: rekey(state.setAside),
               unstored: rekey(state.unstored),
               failures: rekey(state.failures),
               swapFailures: rekey(state.swapFailures),
