@@ -119,6 +119,39 @@ it('checks the template map on a legacy collection', async () => {
   ).rejects.toThrow(/lookup/);
 });
 
+it('preserves existing documents with a v3 template lock from b5180ca', async () => {
+  const old = JSON.parse(
+    await readFile(
+      new URL('./test-fixtures/v3-template-b5180ca.json', import.meta.url),
+      'utf8'
+    )
+  );
+  old.graphql = parse(old.graphql, { noLocation: true });
+  const raw = '---\n_template: article\ntitle: Original\n---\n';
+  const { database, readFile: stored } = await indexDocument(
+    old,
+    'posts/post.md',
+    raw
+  );
+  const duplicate = await resolve({
+    database,
+    variables: {},
+    silenceErrors: true,
+    query:
+      'mutation{createPost(relativePath:"post.md",params:{article:{title:"New"}}){__typename}}',
+  });
+  expect(duplicate.errors?.[0].message).toMatch(/already exists/);
+  expect(stored()).toBe(raw);
+  const update = await resolve({
+    database,
+    variables: {},
+    query:
+      'mutation{updatePost(relativePath:"post.md",params:{article:{title:"Edited"}}){__typename}}',
+  });
+  expect(update.errors).toBeUndefined();
+  expect(stored()).toContain('title: Edited');
+});
+
 it('rejects a malformed legacy document before indexing', async () => {
   await expect(
     loadTinaLock({
@@ -3479,3 +3512,53 @@ it('compares custom numeric values at their stored precision', async () => {
     rounded: { totalCount: 0 },
   });
 });
+
+it.each([true, false])(
+  'sorts v3 Markdown by each template’s body storage (article first: %s)',
+  async (articleFirst) => {
+    const template = (name: string, isBody: boolean) => ({
+      name,
+      label: name,
+      fields: [{ name: 'body', type: 'string' as const, isBody }],
+    });
+    const templates = [template('article', true), template('gallery', false)];
+    const {
+      tinaSchema,
+      graphQLSchema: graphql,
+      lookup,
+    } = await buildDotTinaFiles({
+      config: {
+        build: { publicFolder: 'public', outputFolder: 'admin' },
+        schema: {
+          collections: [
+            {
+              name: 'page',
+              path: 'pages',
+              format: 'md',
+              templates: articleFirst ? templates : templates.reverse(),
+            },
+          ],
+        },
+      },
+    });
+    const { database } = await indexDocument(
+      { schema: tinaSchema.schema, graphql, lookup },
+      'pages/a.md',
+      '---\n_template: gallery\nbody: Zebra\n---\n',
+      {
+        'pages/b.md': '---\n_template: gallery\nbody: Apple\n---\n',
+        'pages/c.md': '---\n_template: article\n---\nPear\n',
+      }
+    );
+    const result = await resolve({
+      database,
+      variables: {},
+      query:
+        '{pageConnection(sort:"body"){edges{node{...on PageGallery{body} ...on PageArticle{body}}}}}',
+    });
+    expect(result.errors).toBeUndefined();
+    expect(
+      result.data?.pageConnection.edges.map(({ node }) => node.body.trim())
+    ).toEqual(['Apple', 'Pear', 'Zebra']);
+  }
+);

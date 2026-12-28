@@ -822,9 +822,6 @@ export class Database {
     );
   };
 
-  /**
-   * Clears the internal cache of the tinaSchema and the lookup file. This allows the state to be reset
-   */
   public clearCache() {
     this.tinaSchema = null;
     this._lookup = null;
@@ -970,6 +967,7 @@ export class Database {
               },
             };
 
+            const bodyTemplates: Record<string, string[]> = Object.create(null);
             let fields: TinaField<true>[] = [];
             if (collection.templates) {
               // Aggregate all fields from all templates
@@ -977,6 +975,9 @@ export class Database {
               const conflictedFields: Set<string> = new Set();
               for (const template of collection.templates) {
                 for (const field of template.fields) {
+                  if (storedName(field) === '$_body') {
+                    (bodyTemplates[field.name] ??= []).push(template.name);
+                  }
                   if (!templateFieldMap[field.name]) {
                     templateFieldMap[field.name] = field;
                   } else {
@@ -1013,7 +1014,10 @@ export class Database {
                 indexDefinitions[field.name] = {
                   fields: [
                     {
-                      name: storedName(field),
+                      name: collection.templates
+                        ? field.name
+                        : storedName(field),
+                      bodyTemplates: bodyTemplates[field.name],
                       type: field.type,
                       list: !!field.list,
                       pad:
@@ -1504,11 +1508,7 @@ export class Database {
     }
   };
 
-  /**
-   * Deletes every sort-index and reference entry for the given paths by matching the
-   * path rather than the stored value, so entries left by an earlier value change go
-   * too. Run it after deleteContentByPaths with the same paths.
-   */
+  /** After deleteContentByPaths, remove stale sort and reference entries by path. */
   public deleteIndexEntriesForPaths = async (documentPaths: string[]) => {
     await this.initLevel();
     if (!documentPaths.length) {

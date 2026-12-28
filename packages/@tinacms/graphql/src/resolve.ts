@@ -503,7 +503,11 @@ export const resolve = async ({
                           params: yup.object().required(),
                         })
                       );
-                      if (isCreation) {
+                      // Older v3 collection unions have no create marker.
+                      if (
+                        isCreation ||
+                        info.fieldName === NAMER.createName([lookup.collection])
+                      ) {
                         return resolver.resolveCreateDocument({
                           collectionName: lookup.collection,
                           relativePath: args.relativePath,

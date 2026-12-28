@@ -52,6 +52,7 @@ export type TernaryFilter = {
 };
 export type IndexDefinition = {
   fields: {
+    bodyTemplates?: string[];
     name: string;
     type?: string;
     pad?: PadDefinition;
@@ -186,9 +187,10 @@ export const makeKeyForField = <T extends object>(
 ): string | null => {
   const valueParts = [];
   for (const field of definition.fields) {
-    const rawValue = Object.hasOwn(data, field.name)
-      ? data[field.name]
-      : undefined;
+    const key = field.bodyTemplates?.includes(data['_template'])
+      ? '$_body'
+      : field.name;
+    const rawValue = Object.hasOwn(data, key) ? data[key] : undefined;
     if (rawValue != null) {
       let resolvedValue: string;
       if (field.type === 'datetime') {
