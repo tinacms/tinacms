@@ -9,6 +9,7 @@ export const simulateReload = () => {
     unstored: {},
     failures: {},
     swapFailures: {},
+    moveFailures: {},
     hidden: {},
     promptDown: {},
     active: null,

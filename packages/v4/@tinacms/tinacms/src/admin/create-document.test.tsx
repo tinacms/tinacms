@@ -2,6 +2,7 @@ import { QueryClient } from '@tanstack/react-query';
 import {
   act,
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -18,10 +19,21 @@ import {
   vi,
 } from 'vitest';
 import { asResolvedConfig } from '../config';
-import type { ContentProvider, DocumentEntry } from '../core/content/contract';
+import type {
+  ContentProvider,
+  DocumentEntry,
+  ListQuery,
+} from '../core/content/contract';
+import { queryDocuments } from '../core/content/list-query';
 import { definePlugin } from '../core/plugin';
-import { readDraft } from '../form/drafts';
+import {
+  readDraft,
+  readWaitingDrafts,
+  writeDraft,
+  writeWaitingDrafts,
+} from '../form/drafts';
 import { toFormId, useFormStore } from '../form/form-store';
+import { simulateReload } from '../test/simulate-reload';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import coreValidatorsPlugin from '../plugins/validators/core-validators.plugin';
 import { connectionOf } from '../test/connection';
@@ -37,6 +49,9 @@ let getsDone = 0;
 let getCalls = 0;
 let getError: Error | null = null;
 let stalledCall: { nth: number; until: Promise<void> } | null = null;
+let slowRead: Promise<DocumentEntry> | null = null;
+
+const emptyFolders = new Set<string>();
 
 const contentPlugin = definePlugin({
   name: 'test:content',
@@ -44,13 +59,51 @@ const contentPlugin = definePlugin({
   client: async () => ({
     default: {
       slice: () => ({
-        list: async () =>
-          connectionOf(
-            [...files.values()].map(
-              ({ document: _document, ...summary }) => summary
-            )
-          ),
+        list: async (collection: string, query?: ListQuery) => {
+          const summaries = [...files.values()].map(
+            ({ document: _document, ...summary }) => summary
+          );
+          return collection === 'post'
+            ? queryDocuments({
+                summaries,
+                root: 'content/posts',
+                emptyFolders: [...emptyFolders],
+                query,
+              })
+            : connectionOf(summaries);
+        },
+        renameFolder: async (_collection: string, from: string, to: string) => {
+          const moved = [...files.keys()]
+            .filter((path) => path.startsWith(`content/posts/${from}/`))
+            .map((path) => ({
+              from: path,
+              to: path.replace(`/${from}/`, `/${to}/`),
+            }));
+          for (const pair of moved) {
+            const entry = files.get(pair.from);
+            files.delete(pair.from);
+            if (entry) files.set(pair.to, { ...entry, path: pair.to });
+          }
+          emptyFolders.delete(from);
+          emptyFolders.add(to);
+          return {
+            folder: { path: to, name: to, documentCount: moved.length },
+            moved,
+            referrers: [],
+          };
+        },
+        deleteFolder: async (_collection: string, folder: string) => {
+          const deleted = [...files.keys()].filter((path) =>
+            path.startsWith(`content/posts/${folder}/`)
+          );
+          for (const path of deleted) files.delete(path);
+          emptyFolders.delete(folder);
+          return { deleted };
+        },
         get: async (_collection: string, path: string) => {
+          const slow = slowRead;
+          slowRead = null;
+          if (slow) return slow;
           const gate = getGate;
           getGate = null;
           await gate;
@@ -62,6 +115,16 @@ const contentPlugin = definePlugin({
         },
         update,
         create,
+        delete: async (_collection: string, path: string) => {
+          files.delete(path);
+        },
+        rename: async (_collection: string, from: string, to: string) => {
+          const entry = files.get(from);
+          files.delete(from);
+          if (entry) files.set(to, { ...entry, path: to });
+          return { path: to, referrers: [] };
+        },
+        referrers: async () => [],
         ...(templateSaves ? { templateSaves: true as const } : {}),
       }),
     },
@@ -148,12 +211,14 @@ const documentStatus = (): HTMLElement => {
 
 beforeEach(() => {
   files.clear();
+  emptyFolders.clear();
   templateSaves = true;
   getGate = null;
   getsDone = 0;
   getCalls = 0;
   getError = null;
   stalledCall = null;
+  slowRead = null;
   create.mockReset();
   update.mockReset();
   create.mockImplementation(async (_collection, path, value) => {
@@ -519,6 +584,466 @@ describe('a dismissed create never wipes a later opening at the same path', () =
       expect(readDraft(toFormId('content/posts/copy.mdx'))?.new).toBe(true);
     });
   });
+});
+
+describe('a name freed by a delete or a rename, after its document was opened', () => {
+  type User = ReturnType<typeof userEvent.setup>;
+  const PATH = 'content/posts/hello.mdx';
+  const table = '#/collections/post?max';
+  const route = `#/collections/post/${encodeURIComponent(PATH)}`;
+
+  const pick = async (user: User, row: string, item: string) => {
+    await user.click(
+      await screen.findByRole('button', { name: `Actions for ${row}` })
+    );
+    await user.click(await screen.findByRole('menuitem', { name: item }));
+    return screen.findByRole(item === 'Delete' ? 'alertdialog' : 'dialog');
+  };
+  const fill = async (
+    user: User,
+    dialog: HTMLElement,
+    box: string,
+    confirm: string
+  ) => {
+    const input = within(dialog).getByRole('textbox', { name: box });
+    await user.clear(input);
+    await user.type(input, 'hello');
+    await user.click(within(dialog).getByRole('button', { name: confirm }));
+  };
+  const viewThenLeave = async () => {
+    files.set(PATH, { path: PATH, document: { title: 'Old' } });
+    files.set('content/posts/source.mdx', {
+      path: 'content/posts/source.mdx',
+      document: { title: 'Source' },
+    });
+    renderAdmin(route);
+    expect(await screen.findByRole('textbox', { name: /^Title/ })).toHaveValue(
+      'Old'
+    );
+    goTo(table);
+  };
+  const free = {
+    delete: async (user: User) => {
+      const dialog = await pick(user, 'hello.mdx', 'Delete');
+      await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    },
+    rename: async (user: User) => {
+      const dialog = await pick(user, 'hello.mdx', 'Rename');
+      const input = within(dialog).getByRole('textbox', { name: 'File name' });
+      await user.clear(input);
+      await user.type(input, 'moved');
+      await user.click(
+        within(dialog).getByRole('button', { name: 'Rename document' })
+      );
+    },
+  };
+  const take = {
+    'New document': async (user: User) => {
+      await fill(user, await startDialog(user), 'File name', 'Create document');
+      return 'Untitled';
+    },
+    Duplicate: async (user: User) => {
+      await fill(
+        user,
+        await pick(user, 'source.mdx', 'Duplicate'),
+        'File name for the copy',
+        'Duplicate document'
+      );
+      return 'Source';
+    },
+  };
+  const opensAndSaves = async (user: User, title: string) => {
+    await waitFor(() => expect(window.location.hash).toBe(route));
+    expect(await screen.findByRole('textbox', { name: /^Title/ })).toHaveValue(
+      title
+    );
+    expect(documentStatus()).toHaveTextContent('Unsaved');
+    expect(screen.queryByText('Document not found')).toBeNull();
+    expect(screen.queryByText('Resume your unsaved edits?')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith('post', PATH, { title })
+    );
+  };
+  const freed = async (user: User) => {
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: 'Actions for hello.mdx' })
+      ).toBeNull()
+    );
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  };
+
+  it.each([
+    ['New document', 'delete'],
+    ['New document', 'rename'],
+    ['Duplicate', 'delete'],
+    ['Duplicate', 'rename'],
+  ] as const)('opens %s after a %s', async (create_, change) => {
+    const user = userEvent.setup();
+    await viewThenLeave();
+    await free[change](user);
+    await freed(user);
+    await opensAndSaves(user, await take[create_](user));
+  });
+
+  it('keeps the old file out when a slow read of it is still running', async () => {
+    const user = userEvent.setup();
+    await viewThenLeave();
+    await free.delete(user);
+    await freed(user);
+    let release: (entry: DocumentEntry) => void = () => {};
+    slowRead = new Promise((resolve) => {
+      release = resolve;
+    });
+    goTo(route);
+    await waitFor(() => expect(slowRead).toBeNull());
+    goTo(table);
+    const title = await take['New document'](user);
+    await act(async () => release({ path: PATH, document: { title: 'Old' } }));
+    await opensAndSaves(user, title);
+  });
+
+  // The stored draft stands for one typed before a reload: no form holds it.
+  it('opens an unsaved document that a folder rename moves onto a deleted, viewed name', async () => {
+    const user = userEvent.setup();
+    const old = 'content/posts/b/x.mdx';
+    const to = `#/collections/post/${encodeURIComponent(old)}`;
+    emptyFolders.add('a');
+    files.set(old, { path: old, document: { title: 'Old' } });
+    writeDraft(toFormId('content/posts/a/x.mdx'), {
+      values: { title: 'Typed' },
+      baseline: {},
+      new: true,
+    });
+    renderAdmin(to);
+    expect(await screen.findByRole('textbox', { name: /^Title/ })).toHaveValue(
+      'Old'
+    );
+    goTo(table);
+
+    const removal = await pick(user, 'b', 'Delete');
+    await user.click(within(removal).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    const renaming = await pick(user, 'a', 'Rename');
+    const box = within(renaming).getByRole('textbox', { name: 'Folder name' });
+    await user.clear(box);
+    await user.type(box, 'b');
+    await user.click(
+      within(renaming).getByRole('button', { name: 'Rename folder' })
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await user.click(await screen.findByRole('button', { name: 'b/' }));
+    await user.click(await screen.findByRole('button', { name: 'x.mdx' }));
+
+    expect(await screen.findByRole('textbox', { name: /^Title/ })).toHaveValue(
+      'Typed'
+    );
+    expect(documentStatus()).toHaveTextContent('Unsaved');
+    expect(screen.queryByText('Document not found')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith('post', old, { title: 'Typed' })
+    );
+  });
+});
+
+describe('a document renamed onto a viewed name, opened before the read ends', () => {
+  const table = '#/collections/post?max';
+  const routeOf = (path: string) =>
+    `#/collections/post/${encodeURIComponent(path)}`;
+  const actOn = async (
+    user: ReturnType<typeof userEvent.setup>,
+    row: string,
+    item: 'Delete' | 'Rename'
+  ) => {
+    await user.click(
+      await screen.findByRole('button', { name: `Actions for ${row}` })
+    );
+    await user.click(await screen.findByRole('menuitem', { name: item }));
+    return screen.findByRole(item === 'Delete' ? 'alertdialog' : 'dialog');
+  };
+
+  it.each([
+    [
+      'document',
+      'content/posts/hello.mdx',
+      'content/posts/other.mdx',
+      'other.mdx',
+      'hello.mdx',
+    ],
+    ['folder', 'content/posts/a/x.mdx', 'content/posts/b/x.mdx', 'b', 'a'],
+  ])(
+    'keeps both stored copies through a %s rename',
+    async (kind, from, to, gone, row) => {
+      const user = userEvent.setup();
+      files.set(to, { path: to, document: { title: 'Old' } });
+      files.set(from, { path: from, document: { title: 'Source' } });
+      const older = { values: { title: 'Old' }, baseline: { title: 'First' } };
+      writeDraft(toFormId(from), {
+        values: { title: 'Old' },
+        baseline: { title: 'Source' },
+      });
+      writeWaitingDrafts(toFormId(from), [older]);
+      renderAdmin(routeOf(to));
+      expect(
+        await screen.findByRole('textbox', { name: /^Title/ })
+      ).toHaveValue('Old');
+      goTo(table);
+
+      const removal = await actOn(user, gone, 'Delete');
+      await user.click(within(removal).getByRole('button', { name: 'Delete' }));
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      const renaming = await actOn(user, row, 'Rename');
+      const box = within(renaming).getByRole('textbox', {
+        name: kind === 'folder' ? 'Folder name' : 'File name',
+      });
+      await user.clear(box);
+      await user.type(box, kind === 'folder' ? 'b' : 'other');
+      let release = () => {};
+      getGate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await user.click(
+        within(renaming).getByRole('button', {
+          name: kind === 'folder' ? 'Rename folder' : 'Rename document',
+        })
+      );
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      if (kind === 'folder') {
+        await user.click(await screen.findByRole('button', { name: 'b/' }));
+      }
+      const name = kind === 'folder' ? 'x.mdx' : 'other.mdx';
+      await user.click(await screen.findByRole('button', { name }));
+      await act(async () => release());
+
+      expect(
+        await screen.findByRole('textbox', { name: /^Title/ })
+      ).toHaveValue('Source');
+      await screen.findByText('Resume your unsaved edits?');
+      expect(readWaitingDrafts(toFormId(to), undefined)).toHaveLength(2);
+    }
+  );
+});
+
+describe('a new document through a folder rename with refused writes', () => {
+  const PATH = 'content/posts/a/x.mdx';
+  const moved = 'content/posts/b/x.mdx';
+  const refuse = (match: (key: string, value: string) => boolean) => {
+    const real = localStorage.setItem.bind(localStorage);
+    const spy = vi
+      .spyOn(localStorage, 'setItem')
+      .mockImplementation((key, value) => {
+        if (match(key, value)) throw new Error('quota');
+        real(key, value);
+      });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    return () => spy.mockRestore();
+  };
+  const start = async () => {
+    emptyFolders.add('a');
+    writeDraft(toFormId(PATH), {
+      values: { title: 'Stored' },
+      baseline: {},
+      new: true,
+    });
+    renderAdmin(`#/collections/post/${encodeURIComponent(PATH)}`);
+    return screen.findByRole('textbox', { name: /^Title/ });
+  };
+  const renameFolder = async (user: ReturnType<typeof userEvent.setup>) => {
+    goTo('#/collections/post?max');
+    await user.click(
+      await screen.findByRole('button', { name: 'Actions for a' })
+    );
+    await user.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+    const dialog = await screen.findByRole('dialog');
+    const box = within(dialog).getByRole('textbox', { name: 'Folder name' });
+    await user.clear(box);
+    await user.type(box, 'b');
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Rename folder' })
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  };
+  const reload = async () => {
+    cleanup();
+    simulateReload();
+    renderAdmin(`#/collections/post/${encodeURIComponent(moved)}`);
+  };
+  const titleBox = () => screen.findByRole('textbox', { name: /^Title/ });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('opens on the stored text after a refused paste and a reload', async () => {
+    const user = userEvent.setup();
+    await user.type(await start(), ' more');
+    // Too long to store: the browser takes every shorter value.
+    const lift = refuse((_key, value) => value.includes('pasted'));
+    await user.type(await titleBox(), ' pasted');
+    await renameFolder(user);
+    lift();
+    await reload();
+    await waitFor(async () =>
+      expect(await titleBox()).toHaveValue('Stored more paste')
+    );
+  });
+
+  it('stays a new document through two Resumes and a reload', async () => {
+    const user = userEvent.setup();
+    await start();
+    const lift = refuse(() => true);
+    await user.type(await titleBox(), ' typed');
+    lift();
+    await renameFolder(user);
+    await user.click(await screen.findByRole('button', { name: 'b/' }));
+    await user.click(await screen.findByRole('button', { name: 'x.mdx' }));
+    await titleBox();
+    for (const _press of [1, 2]) {
+      fireEvent.click(await screen.findByRole('button', { name: 'Resume' }));
+      await titleBox();
+      expect(screen.queryByText('Document not found')).toBeNull();
+    }
+    await reload();
+    await titleBox();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith('post', moved, expect.anything())
+    );
+  });
+});
+
+describe('a new document whose file appears before a rename from its row', () => {
+  type User = ReturnType<typeof userEvent.setup>;
+  const PATH = 'content/posts/d.mdx';
+  const table = '#/collections/post?max';
+
+  const rowAction = async (user: User, row: string, item: string) => {
+    await user.click(
+      await screen.findByRole('button', { name: `Actions for ${row}` })
+    );
+    await user.click(await screen.findByRole('menuitem', { name: item }));
+    return screen.findByRole(item === 'Delete' ? 'alertdialog' : 'dialog');
+  };
+
+  // The admin is rendered again for a fresh read of the file. The form stays in memory.
+  const openOverFile = async () => {
+    cleanup();
+    renderAdmin(`#/collections/post/${encodeURIComponent(PATH)}`);
+    await screen.findByRole('textbox', { name: /^Title/ });
+  };
+
+  it.each([
+    ['typing', async () => {}, 'Mine'],
+    [
+      'Discard unsaved edits and new typing',
+      async (user: User) => {
+        await openOverFile();
+        await user.click(
+          screen.getByRole('button', { name: 'Document actions' })
+        );
+        await user.click(
+          await screen.findByRole('menuitem', {
+            name: 'Discard unsaved edits',
+          })
+        );
+        await user.click(
+          within(await screen.findByRole('alertdialog')).getByRole('button', {
+            name: 'Discard',
+          })
+        );
+        await waitFor(() =>
+          expect(screen.queryByRole('alertdialog')).toBeNull()
+        );
+        await user.type(
+          screen.getByRole('textbox', { name: /^Title/ }),
+          'Again'
+        );
+      },
+      'Again',
+    ],
+    [
+      'Resume',
+      async (user: User) => {
+        writeWaitingDrafts(toFormId(PATH), [
+          { values: { title: 'Resumed' }, baseline: {} },
+        ]);
+        await openOverFile();
+        await user.click(await screen.findByRole('button', { name: 'Resume' }));
+        await waitFor(() =>
+          expect(readWaitingDrafts(toFormId(PATH), undefined)).toMatchObject([
+            { leftover: true },
+          ])
+        );
+        // The copy that lost is offered next. Lower that prompt before leaving.
+        act(() => useFormStore.getState().lowerPrompt(toFormId(PATH)));
+        await waitFor(() =>
+          expect(screen.queryByText('Resume your unsaved edits?')).toBeNull()
+        );
+      },
+      'Mine',
+    ],
+  ])(
+    'keeps the file and offers the text after %s',
+    async (_name, more, text) => {
+      const user = userEvent.setup();
+      files.set('content/posts/source.mdx', {
+        path: 'content/posts/source.mdx',
+        document: { title: 'Source' },
+      });
+      renderAdmin(table);
+      const dialog = await startDialog(user);
+      await user.type(
+        within(dialog).getByRole('textbox', { name: 'File name' }),
+        'd'
+      );
+      await user.click(
+        within(dialog).getByRole('button', { name: 'Create document' })
+      );
+      const title = await screen.findByRole('textbox', { name: /^Title/ });
+      await user.clear(title);
+      await user.type(title, 'Mine');
+
+      files.set(PATH, { path: PATH, document: { title: 'Theirs' } });
+      await more(user);
+      goTo(table);
+      // A delete reads the list again, so the table lists the new file.
+      const removal = await rowAction(user, 'source.mdx', 'Delete');
+      await user.click(within(removal).getByRole('button', { name: 'Delete' }));
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      const renaming = await rowAction(user, 'd.mdx', 'Rename');
+      const box = within(renaming).getByRole('textbox', { name: 'File name' });
+      await user.clear(box);
+      await user.type(box, 'e');
+      await user.click(
+        within(renaming).getByRole('button', { name: 'Rename document' })
+      );
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await user.click(await screen.findByRole('button', { name: 'e.mdx' }));
+
+      await screen.findByText('Resume your unsaved edits?');
+      expect(screen.getByRole('textbox', { name: /^Title/ })).toHaveValue(
+        'Theirs'
+      );
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+      expect(update).not.toHaveBeenCalled();
+      // An earlier prompt still leaves the toaster, so a pointer check fails.
+      fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+      await waitFor(() =>
+        expect(screen.getByRole('textbox', { name: /^Title/ })).toHaveValue(
+          text
+        )
+      );
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() =>
+        expect(update).toHaveBeenCalledWith('post', 'content/posts/e.mdx', {
+          title: text,
+        })
+      );
+    }
+  );
 });
 
 describe('New document in a collection with templates', () => {

@@ -1,6 +1,8 @@
 import { QueryClient } from '@tanstack/react-query';
+import { warnedStorage } from './use-gone-form-toasts';
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -9,7 +11,15 @@ import {
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { toast } from '@tinacms/ui/components/toast';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest';
 import { asResolvedConfig } from '../config';
 import type { ContentProvider, DocumentEntry } from '../core/content/contract';
 import { toFieldAddress } from '../core/field/address';
@@ -17,7 +27,13 @@ import { definePlugin } from '../core/plugin';
 import type { TinaDocument } from '../core/schema/types';
 import type { AdminScreenProps } from '../core/screen/contract';
 import { useFieldValue, useFormId } from '../editor/hooks';
-import { draftKey, readDraft, readWaitingDrafts } from '../form/drafts';
+import {
+  draftKey,
+  readDraft,
+  readWaitingDrafts,
+  writeDraft,
+  writeWaitingDrafts,
+} from '../form/drafts';
 import { toFormId, useFormStore } from '../form/form-store';
 import { required } from '../plugins/fields';
 import imageFieldPlugin from '../plugins/fields/image/image-field.plugin';
@@ -1111,7 +1127,7 @@ describe('TinaAdmin stale drafts', () => {
 
     await user.click(screen.getByRole('button', { name: 'Discard' }));
     const dialog = await screen.findByRole('alertdialog', {
-      name: 'Discard earlier unsaved edits to “Hello”?',
+      name: 'Discard earlier unsaved edits in “Hello”?',
     });
     expect(dialog).toHaveTextContent(
       'Discarded edits can’t be brought back. What you typed since stays.'
@@ -1130,6 +1146,128 @@ describe('TinaAdmin stale drafts', () => {
     expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Hello');
     expect(readWaitingDrafts(helloFormId)).toEqual([]);
     expect(readDraft(helloFormId)).toBeUndefined();
+  });
+});
+
+describe('TinaAdmin Discard of several sets of edits', () => {
+  const hello = toFormId('content/posts/hello.mdx');
+  const second = toFormId('content/posts/second.mdx');
+  const copyOf = (title: string) => ({
+    values: { title },
+    baseline: { title: 'Old' },
+  });
+  const openHello = async (beforeOpen: () => void) => {
+    const user = userEvent.setup();
+    renderAdmin();
+    await openCollectionTree('post');
+    const row = await screen.findByRole('button', { name: /hello\.mdx/ });
+    act(beforeOpen);
+    await user.click(row);
+    await screen.findByText('Resume your unsaved edits?');
+    return user;
+  };
+  const askToDiscard = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByRole('button', { name: 'Discard' }));
+    return screen.findByRole('alertdialog', {
+      name: 'Discard 2 sets of earlier unsaved edits in “Hello”?',
+    });
+  };
+  const confirm = async (
+    user: ReturnType<typeof userEvent.setup>,
+    dialog: HTMLElement
+  ) => {
+    await user.click(within(dialog).getByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  };
+
+  it('says how many sets go and removes only those it counted', async () => {
+    const user = await openHello(() =>
+      writeWaitingDrafts(hello, [copyOf('One'), copyOf('Two')])
+    );
+    const dialog = await askToDiscard(user);
+    expect(dialog).toHaveTextContent(
+      'All of them are removed, including any from another document. Discarded edits can’t be brought back. What you typed since stays.'
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(readWaitingDrafts(hello)).toHaveLength(2);
+
+    const again = await askToDiscard(user);
+    writeWaitingDrafts(hello, [
+      ...readWaitingDrafts(hello),
+      copyOf('From another tab'),
+    ]);
+    await confirm(user, again);
+    expect(readWaitingDrafts(hello)).toEqual([copyOf('From another tab')]);
+    expect(screen.getByRole('textbox', { name: /^Title/ })).toHaveValue(
+      'Hello'
+    );
+  });
+
+  it('counts both sets after a rename onto a name with leftover edits', async () => {
+    const user = await openHello(() => {
+      writeDraft(second, copyOf('Renamed'));
+      writeWaitingDrafts(hello, [copyOf('Leftover')]);
+      useFormStore.getState().moveForm(second, hello);
+    });
+    await confirm(user, await askToDiscard(user));
+    expect(readWaitingDrafts(hello)).toEqual([]);
+    expect(readDraft(hello)).toBeUndefined();
+  });
+
+  const oneSet = {
+    name: 'Discard earlier unsaved edits in “Hello”?',
+  };
+  const ONE_SET_TEXT =
+    'They may include edits from another document. Discarded edits can’t be brought back. What you typed since stays.';
+  const askOne = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByRole('button', { name: 'Discard' }));
+    return screen.findByRole('alertdialog', oneSet);
+  };
+
+  it('says the same after a rename brings one set from another document, and after a reload', async () => {
+    const user = await openHello(() => {
+      writeDraft(second, copyOf('Leftover'));
+      useFormStore.getState().moveForm(second, hello);
+    });
+    expect(await askOne(user)).toHaveTextContent(ONE_SET_TEXT);
+    cleanup();
+    useFormStore.setState(useFormStore.getInitialState(), true);
+    const again = await openHello(() => {});
+    await confirm(again, await askOne(again));
+    expect(readWaitingDrafts(hello)).toEqual([]);
+    expect(readDraft(hello)).toBeUndefined();
+  });
+
+  it('says the same for a leftover copy after Resume', async () => {
+    const user = await openHello(() =>
+      writeWaitingDrafts(hello, [{ ...copyOf('One'), leftover: true }])
+    );
+    expect(await askOne(user)).toHaveTextContent(ONE_SET_TEXT);
+  });
+
+  it('counts both sets when the renamed document had stored edits and was not open', async () => {
+    const user = await openHello(() => {
+      writeDraft(second, copyOf('Renamed'));
+      writeDraft(hello, copyOf('Leftover'));
+      useFormStore.getState().moveForm(second, hello);
+    });
+    await confirm(user, await askToDiscard(user));
+    expect(readWaitingDrafts(hello)).toEqual([]);
+    expect(readDraft(hello)).toBeUndefined();
+  });
+
+  it('resumes one of two sets without asking and keeps the other', async () => {
+    const user = await openHello(() =>
+      writeWaitingDrafts(hello, [copyOf('One'), copyOf('Two')])
+    );
+    await user.click(screen.getByRole('button', { name: 'Resume' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    const title = await screen.findByRole('textbox', { name: /^Title/ });
+    const kept = readWaitingDrafts(hello).map((copy) => copy.values.title);
+    expect([title.getAttribute('value'), ...kept].sort()).toEqual([
+      'One',
+      'Two',
+    ]);
   });
 });
 
@@ -1519,6 +1657,209 @@ describe('TinaAdmin draft recovery contract', () => {
     });
   });
 
+  it('warns again for each failed rename to a path that already warned', async () => {
+    const warning = 'Edits can’t be stored in this browser';
+    const move = (from: typeof hello, to: typeof hello) =>
+      act(() => useFormStore.getState().moveForm(from, to));
+    const real = localStorage.setItem.bind(localStorage);
+    const spy = vi
+      .spyOn(localStorage, 'setItem')
+      .mockImplementation((key, value) => {
+        if (key.includes('second')) throw new DOMException('full');
+        real(key, value);
+      });
+    onTestFinished(() => spy.mockRestore());
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await openDoc(/hello\.mdx/);
+    await screen.findByRole('textbox', { name: /^Title/ });
+    const failRename = () => {
+      store(hello, { title: 'Mine' }, { title: 'Hello' });
+      move(hello, second);
+      goTo(`#/collections/post/${encodeURIComponent(second)}`);
+    };
+    failRename();
+    await waitFor(() => expect(screen.getByText(warning)).toBeVisible());
+    act(() => toast.dismiss());
+    await waitFor(() => expect(screen.queryByText(warning)).toBeNull());
+    move(second, hello);
+    goTo(`#/collections/post/${encodeURIComponent(hello)}`);
+    failRename();
+    await waitFor(() => expect(screen.getByText(warning)).toBeVisible());
+
+    // A branch switch resets the per-form counts, and the path still warns.
+    act(() => toast.dismiss());
+    await waitFor(() => expect(screen.queryByText(warning)).toBeNull());
+    act(() => {
+      useFormStore.getState().setBranch('other');
+      useFormStore.getState().setBranch(undefined);
+    });
+    failRename();
+    await waitFor(() => expect(screen.getByText(warning)).toBeVisible());
+  });
+
+  it('closes the warning of the old path once the document is renamed back', async () => {
+    const warning = 'Edits can’t be stored in this browser';
+    const real = localStorage.setItem.bind(localStorage);
+    const spy = vi
+      .spyOn(localStorage, 'setItem')
+      .mockImplementation((key, value) => {
+        if (key.includes('second')) throw new DOMException('full');
+        real(key, value);
+      });
+    onTestFinished(() => spy.mockRestore());
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await openDoc(/hello\.mdx/);
+    await screen.findByRole('textbox', { name: /^Title/ });
+    store(hello, { title: 'Mine' }, { title: 'Hello' });
+    act(() => useFormStore.getState().moveForm(hello, second));
+    goTo(`#/collections/post/${encodeURIComponent(second)}`);
+    await waitFor(() => expect(screen.getByText(warning)).toBeVisible());
+    spy.mockRestore();
+    act(() => useFormStore.getState().moveForm(second, hello));
+    goTo(`#/collections/post/${encodeURIComponent(hello)}`);
+    await waitFor(() => expect(screen.queryByText(warning)).toBeNull());
+  });
+
+  it('closes a deleted document’s warning once a new copy is stored under its name', async () => {
+    const warning = 'Edits can’t be stored in this browser';
+    const real = localStorage.setItem.bind(localStorage);
+    const spy = vi
+      .spyOn(localStorage, 'setItem')
+      .mockImplementation((key, value) => {
+        if (key.includes('second')) throw new DOMException('full');
+        real(key, value);
+      });
+    onTestFinished(() => spy.mockRestore());
+    onTestFinished(() => warnedStorage.clear());
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    store(hello, { title: 'Mine' }, { title: 'Hello' });
+    useFormStore.getState().moveForm(hello, second);
+    await openDoc(/second\.mdx/);
+    await waitFor(() => expect(screen.getByText(warning)).toBeVisible());
+    spy.mockRestore();
+    goTo('#/collections/post');
+    act(() => useFormStore.getState().discardStoredDraft(second));
+    expect(screen.getByText(warning)).toBeVisible();
+    act(() => {
+      useFormStore.getState().storeNewDocumentDraft(second, { title: 'Copy' });
+    });
+    await waitFor(() => expect(screen.queryByText(warning)).toBeNull());
+  });
+
+  it('closes a deleted document’s warning once an open document is renamed onto its name, and warns again there', async () => {
+    const warning = 'Edits can’t be stored in this browser';
+    const real = localStorage.setItem.bind(localStorage);
+    const refuseSecond = () =>
+      vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+        if (key.includes('second')) throw new DOMException('full');
+        real(key, value);
+      });
+    let spy = refuseSecond();
+    onTestFinished(() => spy.mockRestore());
+    onTestFinished(() => warnedStorage.clear());
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    store(hello, { title: 'Mine' }, { title: 'Hello' });
+    useFormStore.getState().moveForm(hello, second);
+    await openDoc(/second\.mdx/);
+    await waitFor(() => expect(screen.getByText(warning)).toBeVisible());
+    spy.mockRestore();
+    goTo('#/collections/post');
+    act(() => useFormStore.getState().discardStoredDraft(second));
+    goTo(`#/collections/post/${encodeURIComponent(hello)}`);
+    await screen.findByRole('textbox', { name: /^Title/ });
+    act(() => useFormStore.getState().moveForm(hello, second));
+    await waitFor(() => expect(screen.queryByText(warning)).toBeNull());
+    spy = refuseSecond();
+    goTo(`#/collections/post/${encodeURIComponent(second)}`);
+    await userEvent.type(
+      await screen.findByRole('textbox', { name: /^Title/ }),
+      '?'
+    );
+    await waitFor(() => expect(screen.getByText(warning)).toBeVisible());
+  });
+
+  it('warns at a deleted document’s path when the document renamed onto it cannot be stored either', async () => {
+    const warning = 'Edits can’t be stored in this browser';
+    const real = localStorage.setItem.bind(localStorage);
+    const refuse = (part: string) =>
+      vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+        if (key.includes(part)) throw new DOMException('full');
+        real(key, value);
+      });
+    let spy = refuse('second');
+    onTestFinished(() => spy.mockRestore());
+    onTestFinished(() => warnedStorage.clear());
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    store(hello, { title: 'Mine' }, { title: 'Hello' });
+    useFormStore.getState().moveForm(hello, second);
+    await openDoc(/second\.mdx/);
+    await waitFor(() => expect(screen.getByText(warning)).toBeVisible());
+    spy.mockRestore();
+    goTo('#/collections/post');
+    act(() => useFormStore.getState().discardStoredDraft(second));
+    localStorage.clear();
+    spy = refuse('');
+    goTo(`#/collections/post/${encodeURIComponent(hello)}`);
+    await userEvent.type(
+      await screen.findByRole('textbox', { name: /^Title/ }),
+      '!'
+    );
+    act(() => {
+      toast.dismiss();
+    });
+    await waitFor(() => expect(screen.queryByText(warning)).toBeNull());
+    goTo('#/collections/post');
+    act(() => useFormStore.getState().moveForm(hello, second));
+    goTo(`#/collections/post/${encodeURIComponent(second)}`);
+    await waitFor(() => expect(screen.getByText(warning)).toBeVisible());
+  });
+
+  it('warns again at a path whose warning closed when it was renamed away', async () => {
+    const warning = 'Edits can’t be stored in this browser';
+    const user = userEvent.setup();
+    await openDoc(/hello\.mdx/);
+    const field = await screen.findByRole('textbox', { name: /^Title/ });
+    onTestFinished(() => warnedStorage.clear());
+    const spy = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new DOMException('full');
+    });
+    onTestFinished(() => spy.mockRestore());
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await user.type(field, '!');
+    await waitFor(() => expect(screen.getByText(warning)).toBeVisible());
+    act(() => useFormStore.getState().moveForm(hello, second));
+    goTo(`#/collections/post/${encodeURIComponent(second)}`);
+    act(() => useFormStore.getState().moveForm(second, hello));
+    await waitFor(() => expect(screen.queryByText(warning)).toBeNull());
+    goTo(`#/collections/post/${encodeURIComponent(hello)}`);
+    await user.type(
+      await screen.findByRole('textbox', { name: /^Title/ }),
+      '?'
+    );
+    await waitFor(() => expect(screen.getByText(warning)).toBeVisible());
+  });
+
+  it('warns when a document whose stored edits did not move is opened later', async () => {
+    const real = localStorage.setItem.bind(localStorage);
+    const spy = vi
+      .spyOn(localStorage, 'setItem')
+      .mockImplementation((key, value) => {
+        if (key.includes('second')) throw new DOMException('full');
+        real(key, value);
+      });
+    onTestFinished(() => spy.mockRestore());
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    store(hello, { title: 'Mine' }, { title: 'Hello' });
+    useFormStore.getState().moveForm(hello, second);
+    await openDoc(/second\.mdx/);
+    await waitFor(() =>
+      expect(
+        screen.getByText('Edits can’t be stored in this browser')
+      ).toBeVisible()
+    );
+    expect(readDraft(hello)?.values).toEqual({ title: 'Mine' });
+  });
+
   it('rows 22 and 26: with the move-aside write failing, the warning shows and no screen says kept', async () => {
     store(hello, { title: 'Mine' }, { title: 'Hello' });
     const real = localStorage.setItem.bind(localStorage);
@@ -1627,6 +1968,18 @@ describe('TinaAdmin leaving a document with unsaved edits', () => {
     renderAdmin();
     await user.type(await screen.findByLabelText(/^Title\b/), '!');
   };
+
+  it('closes the kept notice once the document is renamed', async () => {
+    const user = userEvent.setup();
+    await editHello(user);
+    await user.click(screen.getByRole('button', { name: 'Home' }));
+    const notice = 'Edits to “Hello!” are kept in this browser';
+    expect(await screen.findByText(notice)).toBeVisible();
+    const from = toFormId('content/posts/hello.mdx');
+    const to = toFormId('content/posts/second.mdx');
+    act(() => useFormStore.getState().moveForm(from, to));
+    await waitFor(() => expect(screen.queryByText(notice)).toBeNull());
+  });
 
   it('leaves at once, then says the edits are kept in this browser and offers Open', async () => {
     const user = userEvent.setup();

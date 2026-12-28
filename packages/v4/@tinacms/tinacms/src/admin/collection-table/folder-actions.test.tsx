@@ -35,8 +35,10 @@ import type { TinaStoreState } from '../../core/plugin';
 import type { AllowedActions, CollectionSchema } from '../../core/schema/types';
 import { type TinaRuntime, TinaRuntimeContext } from '../../editor/context';
 import { readDraft, writeDraft } from '../../form/drafts';
+import { toFieldAddress } from '../../core/field/address';
 import { toFormId, useFormStore } from '../../form/form-store';
 import { guardConsole } from '../../test/console-guard';
+import { simulateReload } from '../../test/simulate-reload';
 import { CollectionTable } from './collection-table';
 
 const ROOT = 'content/posts';
@@ -76,8 +78,9 @@ const provider = (): ContentProvider => ({
   get: async (_collection, path) => {
     if (world.getGate) await world.getGate;
     if (world.getFails) throw world.getFails;
-    return world.summaries.some((entry) => entry.path === path)
-      ? { path, document: {} }
+    const found = world.summaries.find((entry) => entry.path === path);
+    return found
+      ? { path, document: found.title ? { title: found.title } : {} }
       : null;
   },
   update: async (_collection, path, document) => ({ path, document }),
@@ -1442,4 +1445,80 @@ describe('leaving the table while a create or duplicate is in flight', () => {
       expect(readDraft(toFormId(path))).toBeUndefined();
     }
   );
+});
+
+describe('a rename refused for unsaved text the browser cannot store', () => {
+  const TITLE = toFieldAddress('title');
+  const openUnstored = (...paths: string[]) => {
+    const forms = paths.map((path) => toFormId(`${ROOT}/${path}`));
+    consoleGuard.expect(/could not store the draft/);
+    act(() => {
+      for (const id of forms) {
+        useFormStore.getState().seedNewDocument(id, { [TITLE]: 'Mine' });
+      }
+      vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+        throw new Error('quota');
+      });
+      for (const id of forms) {
+        useFormStore.getState().setFieldValue(id, TITLE, 'Typed');
+      }
+    });
+  };
+  const after = (what: string) =>
+    `This browser can’t store your unsaved edits to ${what}, so nothing was renamed. Free some space or discard the edits, then try again.`;
+
+  afterEach(() => {
+    // The outer reset of the store must not reach a mounted table.
+    cleanup();
+    simulateReload();
+    window.location.hash = '';
+  });
+
+  it('says so in Rename document', async () => {
+    const user = userEvent.setup();
+    world.summaries = [doc('beta.md', 'Beta')];
+    openUnstored('beta.md');
+    renderTable();
+    const dialog = await renameDialogFor(user, 'Beta');
+    await submitRename(user, dialog, 'File name', 'beta-2');
+    expect((await within(dialog).findByRole('alert')).textContent).toContain(
+      after('this document')
+    );
+    expect(within(dialog).queryByRole('link')).toBeNull();
+    expect(world.renameCalls).toBe(0);
+  });
+
+  it('links each affected document in Rename folder, and a link closes the dialog', async () => {
+    const user = userEvent.setup();
+    world.summaries = [
+      doc('guides/a.md', 'First'),
+      doc('guides/untitled.md'),
+      ...Array.from({ length: 9 }, (_, index) =>
+        doc(`guides/r${index}.md`, `R${index}`)
+      ),
+    ];
+    openUnstored(
+      'guides/a.md',
+      'guides/untitled.md',
+      ...Array.from({ length: 9 }, (_, index) => `guides/r${index}.md`)
+    );
+    renderTable();
+    const dialog = await renameDialogFor(user, 'guides');
+    await submitRename(user, dialog, 'Folder name', 'target');
+    const alert = await within(dialog).findByRole('alert');
+    expect(dialog).toHaveTextContent(after('the documents below'));
+    expect(within(dialog).getAllByRole('link')).toHaveLength(10);
+    expect(dialog).toHaveTextContent('and 1 more');
+    expect(
+      within(dialog).getByRole('link', {
+        name: `${ROOT}/guides/untitled.md`,
+      })
+    ).toBeVisible();
+    expect(alert).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('link', { name: 'First' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(
+      useFormStore.getState().forms[toFormId(`${ROOT}/guides/a.md`)]?.values
+    ).toEqual({ [TITLE]: 'Typed' });
+  });
 });

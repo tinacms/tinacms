@@ -38,6 +38,7 @@ import { isValidFileName, isValidName, nameOf } from '../../core/content/names';
 import {
   type ReferrerLookup,
   UnsavedReferrersError,
+  UnstoredEditsError,
 } from '../../editor/collection-documents';
 import { formatAdminRoute } from '../routing';
 
@@ -74,6 +75,9 @@ const refusalOf = (cause: unknown): Refusal => {
       blockedBy: cause.referrers,
     };
   }
+  if (cause instanceof UnstoredEditsError) {
+    return { message: cause.message, blockedBy: cause.documents };
+  }
   return { message: messageOf(cause), blockedBy: [] };
 };
 
@@ -90,7 +94,8 @@ function DocumentList({
     <>
       <ul className='m-0 flex list-none flex-col gap-1.5 p-0'>
         {shown.map((referrer) => {
-          const name = referrer.title ? referrer.title : referrer.path;
+          const title = referrer.title?.trim();
+          const name = title ? title : referrer.path;
           return (
             <li
               key={`${referrer.collection}:${referrer.path}`}
@@ -111,7 +116,7 @@ function DocumentList({
               ) : (
                 <span className='truncate text-foreground'>{name}</span>
               )}
-              {referrer.title ? (
+              {title ? (
                 <span className='truncate text-xs'>{referrer.path}</span>
               ) : null}
             </li>

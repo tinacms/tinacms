@@ -135,14 +135,18 @@ export const buildRows = ({
   view,
   sort,
 }: BuildRowsInput): TableRow[] => {
+  const documents = (connection?.edges ?? []).map(({ node }) =>
+    documentRowOf(node, unsavedIds)
+  );
+  // A listed file keeps its own row and menu when its stored copy is marked new.
+  const listed = new Set(documents.map((row) => row.path));
   const copies = isFirstPage
     ? copyPaths
-        .filter((path) => matchesFilter(nameOf(path), filter))
+        .filter(
+          (path) => !listed.has(path) && matchesFilter(nameOf(path), filter)
+        )
         .map(copyRowOf)
     : [];
-  const documents = (connection?.edges ?? [])
-    .map(({ node }) => documentRowOf(node, unsavedIds))
-    .filter((row) => !copies.some((copy) => copy.path === row.path));
   const inView = (row: DocumentRow) =>
     view === 'all' || (view === 'unsaved' ? row.unsaved : !row.unsaved);
   const shown = [...copies, ...documents].filter(inView);

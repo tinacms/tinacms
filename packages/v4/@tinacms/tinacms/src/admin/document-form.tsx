@@ -106,6 +106,7 @@ import { leftoverText } from './leftover-text';
 import { Segmented } from '@tinacms/ui/components/segmented';
 import { useTier } from '@tinacms/ui/hooks/use-tier';
 import { OneViewContext } from './one-view';
+import { storageWarningId, warnedStorage } from './use-gone-form-toasts';
 
 const toastOwners = new Map<string, number>();
 const liveRetries = new Map<
@@ -1023,7 +1024,7 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
   const [confirming, setConfirming] = useState(false);
   const discardButton = useRef<HTMLElement | null>(null);
   // The copies on screen when the confirm opened. Only these go on Confirm.
-  const shown = useRef<readonly StoredDraft[]>([]);
+  const [shown, setShown] = useState<readonly StoredDraft[]>([]);
   const cause = stale?.cause;
   const fields = stale?.leftoverFields.join(', ');
   const fieldCount = stale?.leftoverFields.length ?? 0;
@@ -1041,7 +1042,7 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
   // so focus returns to the picker's opener, else to the form's scroll region.
   const confirmDiscard = () => {
     const picker = scope.view.getState().picker;
-    stale?.discard(shown.current);
+    stale?.discard(shown);
     if (!picker) return;
     scope.view.getState().closePicker();
     const region = Array.from(
@@ -1054,7 +1055,7 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
   const askToDiscard = useEffectEvent(() => {
     if (confirming) return;
     discardButton.current = document.activeElement as HTMLElement | null;
-    shown.current = stale?.copies ?? [];
+    setShown(stale?.copies ?? []);
     setConfirming(true);
   });
   const toastId = `resume-draft:${scope.path}`;
@@ -1085,25 +1086,34 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
   // A change of wording replaces the toast in place; only an empty list or a
   // different document takes it away.
   useToastOwner(toastId, cause !== undefined);
+  // The app cannot tell whose a set is, so each wording allows for another's.
+  const several = shown.length > 1;
+  const earlier = several ? `${shown.length} sets of earlier` : 'earlier';
+  const others = several
+    ? 'All of them are removed, including any from another document.'
+    : 'They may include edits from another document.';
   return (
     <DiscardConfirm
       open={confirming}
       onOpenChange={setConfirming}
       onConfirm={confirmDiscard}
       returnFocusTo={discardButton}
-      title={`Discard earlier unsaved edits to “${documentTitle(values, scope.path)}”?`}
-      description='Discarded edits can’t be brought back. What you typed since stays.'
+      title={`Discard ${earlier} unsaved edits in “${documentTitle(values, scope.path)}”?`}
+      description={`${others} Discarded edits can’t be brought back. What you typed since stays.`}
     />
   );
 }
 
 // Edits that cannot be written to storage are not kept. The warning stays until
-// dismissed and shows once per document in a session.
-const warnedStorage = new Set<string>();
+// dismissed and shows once per document in a session, and again after each
+// failed rename. `useGoneFormToasts` forgets it when the path no longer needs it.
 function StorageWarning({ scope }: { scope: FormScope }) {
   const failures = useFormStore((state) => state.failures[scope.formId]);
   const swapFailures = useFormStore(
     (state) => state.swapFailures[scope.formId]
+  );
+  const moveFailures = useFormStore(
+    (state) => state.moveFailures[scope.formId]
   );
   const lastSwap = useRef(swapFailures);
   useEffect(() => {
@@ -1111,17 +1121,19 @@ function StorageWarning({ scope }: { scope: FormScope }) {
     const swapped = swapFailures !== lastSwap.current;
     lastSwap.current = swapFailures;
     if (!failures) return;
-    if (warnedStorage.has(scope.path) && !swapped) return;
-    warnedStorage.add(scope.path);
+    const warnedAt = warnedStorage.get(scope.path);
+    const moved = moveFailures !== undefined && moveFailures !== warnedAt;
+    if (warnedStorage.has(scope.path) && !swapped && !moved) return;
+    warnedStorage.set(scope.path, moveFailures ?? warnedAt);
     toast({
-      id: `storage-warning:${scope.path}`,
+      id: storageWarningId(scope.path),
       tone: 'warning',
       title: 'Edits can’t be stored in this browser',
       text: 'The browser’s storage is full or blocked. Free space, then reload.',
       dismissible: true,
       duration: Number.POSITIVE_INFINITY,
     });
-  }, [failures, swapFailures, scope.path]);
+  }, [failures, swapFailures, moveFailures, scope.path]);
   return null;
 }
 
