@@ -61,7 +61,7 @@ The exit code is 1 only when the command cannot run.
 - Fields, templates, blocks and embeds. Write them with the `t.*` builders.
 - All settings in the list. Each group says what to do.
 - A missing `plugins` that the command does not add.
-- A collection with no `format`. v4 needs one, and the v3 default is `md`. The command adds no `format`, because it can change another collection. For example, another collection is `{ format: 'mdx', ...Post }`. A `format` on `Post` wins over `mdx`. First, give that other collection its own `format` after `...Post`. Then write `format: 'md'` on `Post`.
+- A collection with no `format`. v4 requires a format. The v3 default is `md`. The command adds no `format`, because it can change another collection. For example, another collection is `{ format: 'mdx', ...Post }`. A `format` on `Post` wins over `mdx`. First, give that other collection its own `format` after `...Post`. Then write `format: 'md'` on `Post`.
 - `media`, a `path` with a slash at an end and `ui.allowedActions`. They stay until you change them.
 - Code that the command cannot read: function calls, ternaries, computed keys and `let`.
 - Code in `node_modules`, in a file that git ignores, or outside the root.

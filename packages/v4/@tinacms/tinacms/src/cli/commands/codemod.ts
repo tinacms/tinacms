@@ -286,7 +286,7 @@ const logNextSteps = ({ sameFlags, dryRun, log }: CodemodOptions) => {
   log(`
 Next steps:${preview}
   1. Format the changed files.
-  2. Run \`tinacms codegen\` and your type checker until both pass. Start \`codegen\` the way you start this command${same}. The type checker reads a JavaScript file only with \`// @ts-check\` or \`checkJs\`. Give each \`const\` with a field, a template or a collection its v4 type. Without the type, the checker misses v3 settings.
+  2. Run \`tinacms codegen\` until it passes. Run the type checker until it passes. Start \`codegen\` the way you start this command${same}. The type checker reads a JavaScript file only with \`// @ts-check\` or \`checkJs\`. Give each \`const\` with a field, a template or a collection its v4 type. Without the type, the checker misses v3 settings.
   3. \`codegen\` keeps an \`index.html\` that is already in the admin folder (\`<publicFolder>/<outputFolder>\` in \`build\`). If that file is v3's admin, delete that one file. Then run \`codegen\` again. The v4 file loads \`/tina/admin.tsx\`. The v3 file does not.
   4. If that folder has a \`.gitignore\` with an \`index.html\` line, remove the line. Then you can commit the v4 file.
   5. \`defineConfig\` from v4 returns only \`plugins\`, \`schema\`, \`build\`, \`rpcUrl\` and \`projectName\`. Code that reads another setting from your config, such as \`clientId\`, must get it from another place. A config that spreads this result also gets its \`plugins\`. Write that config's own \`plugins\` after the spread. \`CollectionSchema\` has fewer names than v3's \`Collection\`. Your type checker finds the code that needs one of those names.
