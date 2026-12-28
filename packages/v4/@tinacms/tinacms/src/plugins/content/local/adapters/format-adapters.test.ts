@@ -362,6 +362,20 @@ Body text.
         const document = overTheWire(adapter.parse(raw, 'body'));
         expect(adapter.serialize(document, raw, 'body')).toBe(raw);
       });
+
+      it('matches gray-matter trailing newline when body is empty or lacks one', () => {
+        const emptyBodyRaw = withEol('---\ntitle: A\nzip: 0123\n---\n');
+        expect(adapter.serialize({ title: 'B' }, emptyBodyRaw)).toBe(
+          withEol('---\ntitle: B\nzip: 0123\n---\n\n')
+        );
+
+        const noTrailingNewlineRaw = withEol(
+          '---\ntitle: A\nzip: 0123\n---\nBody'
+        );
+        expect(adapter.serialize({ title: 'B' }, noTrailingNewlineRaw)).toBe(
+          withEol('---\ntitle: B\nzip: 0123\n---\nBody\n')
+        );
+      });
     });
   }
 );

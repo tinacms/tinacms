@@ -249,7 +249,8 @@ const stringifyPreservingFrontmatter = (
     }
   }
 
-  return `---\n${output.join('')}---\n${content}`;
+  const body = content.endsWith('\n') ? content : `${content}\n`;
+  return `---\n${output.join('')}---\n${body}`;
 };
 
 export const markdownAdapter = (extension: string): FormatAdapter => ({
