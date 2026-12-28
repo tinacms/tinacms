@@ -9,7 +9,7 @@ import type {
 } from '../../../../core/schema/types';
 import { t } from '../../../fields';
 import { createGraphQLPipeline } from '../graphql/graphql-pipeline';
-import { type LocalDataLayer, createLocalDataLayer } from './local-data-layer';
+import { createLocalDataLayer } from './local-data-layer';
 
 vi.mock('../graphql/graphql-pipeline', () => ({
   createGraphQLPipeline: vi.fn(),

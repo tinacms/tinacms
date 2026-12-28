@@ -2,7 +2,6 @@ import {
   type ArrayTemplateSchema,
   type CollectionSchema,
   defineConfig,
-  definePlugin,
   localContentPlugin,
   localMediaPlugin,
   mediaManagerPlugin,

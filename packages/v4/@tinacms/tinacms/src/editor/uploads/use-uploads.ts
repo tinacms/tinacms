@@ -12,8 +12,6 @@ import {
   type UploadEntry,
   type UploadList,
   type UploadListState,
-  type UploadOrigin,
-  isSameOrigin,
   uploadListOf,
 } from './upload-list';
 import { type UploadBatchView, uploadViewOf } from './upload-view';

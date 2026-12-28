@@ -17,7 +17,7 @@ import {
   omitTemplate,
   TEMPLATE_KEY,
 } from '../schema/children';
-import type { CollectionSchema, HookRef, TinaDocument } from '../schema/types';
+import type { CollectionSchema, HookRef } from '../schema/types';
 import {
   type StoredValidationConfig,
   validateStoredDocument,

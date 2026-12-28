@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AuthError } from '../../core/auth/contract';
-import { BranchCreateError } from '../../core/branch/contract';
 import {
   TINACLOUD_CONTENT_URL,
   TINACLOUD_IDENTITY_URL,

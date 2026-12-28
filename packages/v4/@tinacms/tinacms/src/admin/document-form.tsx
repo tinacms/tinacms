@@ -43,7 +43,6 @@ import {
   levelDrillsIn,
   levelsFor,
   lockAbove,
-  type OpenLevel,
 } from '../editor/form-view-state';
 import { useBranchView } from '../editor/branch';
 import { formRootProps } from '../editor/outline-markup';
