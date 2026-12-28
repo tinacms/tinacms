@@ -3,9 +3,15 @@
 // registration, and one document to open. Init does not wrap a process. It does not
 // edit a file that exists. The admin route is codegen's, not init's.
 
-import { mkdir, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { findProjectConfig } from './codegen';
+import { invariant } from '../../core/invariant';
+import {
+  LOCK_FILENAME,
+  TINA_DIRECTORY,
+  findProjectConfig,
+  firstExisting,
+} from './codegen';
 
 const CONFIG_TEMPLATE = `// The content model of this project. Two consumers import it: the Vite plugin runs it
 // in node to serve the local data layer, and the admin imports it in the browser. One
@@ -110,6 +116,12 @@ export const runInit = async (options: InitOptions): Promise<InitResult> => {
   if (existingConfig) {
     return { files: [{ path: existingConfig, outcome: 'kept' }] };
   }
+  const lockPath = path.join(options.rootDir, TINA_DIRECTORY, LOCK_FILENAME);
+  invariant(
+    !(await firstExisting([lockPath], lstat)),
+    'lock-without-config',
+    `${lockPath} exists, but init found no config that codegen looks for under ${TINA_DIRECTORY}/. To keep your config, run \`tinacms codegen --config <path>\`. To start a new site, delete the lock and run \`tinacms init\` again.`
+  );
   // This call fails on a broken tina/ link. Thus init adds no document to a project
   // whose config it cannot see.
   await mkdir(path.join(options.rootDir, path.dirname(CONFIG_PATH)), {

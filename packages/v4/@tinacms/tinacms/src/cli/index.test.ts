@@ -216,6 +216,47 @@ describe('runCli', () => {
     expect(await readdir(rootDir)).toEqual(['tina']);
   });
 
+  it.each([
+    { lock: 'a file', create: (file: string) => writeFile(file, '{}') },
+    {
+      lock: 'a dangling link',
+      create: (file: string) => symlink(path.join(rootDir, 'missing'), file),
+    },
+  ])(
+    'init writes nothing when there is no config and the lock is $lock',
+    async ({ create }) => {
+      const lock = path.join(rootDir, 'tina', 'tina-lock.json');
+      await create(lock);
+      const { out, err, context } = capture();
+
+      expect(await runCli(['init'], context)).toBe(1);
+      expect(out).toEqual([]);
+      expect(err).toEqual([
+        `lock-without-config: ${lock} exists, but init found no config that codegen looks for under tina/. To keep your config, run \`tinacms codegen --config <path>\`. To start a new site, delete the lock and run \`tinacms init\` again.`,
+      ]);
+      expect(await readdir(path.join(rootDir, 'tina'))).toEqual([
+        'tina-lock.json',
+      ]);
+      expect(await readdir(rootDir)).toEqual(['tina']);
+    }
+  );
+
+  it('init writes both files after you delete a lock that stopped it', async () => {
+    const lock = path.join(rootDir, 'tina', 'tina-lock.json');
+    await writeFile(lock, '{}');
+    expect(await runCli(['init'], capture().context)).toBe(1);
+
+    await rm(lock);
+    const { out, context } = capture();
+
+    expect(await runCli(['init'], context)).toBe(0);
+    expect(out).toEqual([
+      `Wrote ${path.join(rootDir, 'tina', 'config.ts')}`,
+      `Wrote ${path.join(rootDir, 'content', 'posts', 'hello-world.mdx')}`,
+      INIT_NEXT_STEPS,
+    ]);
+  });
+
   it('resolves init --root relative to the working directory', async () => {
     const { context } = capture();
 

@@ -32,8 +32,8 @@ afterEach(async () => {
 });
 
 // execFile rejects on a non-zero exit, with the child's stderr in the message.
-const runBin = (command: string) =>
-  promisify(execFile)(process.execPath, [bin, command], {
+const runBin = (...args: string[]) =>
+  promisify(execFile)(process.execPath, [bin, ...args], {
     cwd: rootDir,
     timeout: 25_000,
   });
@@ -67,5 +67,24 @@ describe('the tinacms bin', () => {
     await runBin('codegen');
 
     expect(await readFile(lock, 'utf8')).toBe(committed);
+  }, 60_000);
+
+  it('keeps the lock of a config outside tina/ when init and codegen run', async () => {
+    const lock = path.join(rootDir, 'tina', 'tina-lock.json');
+    await mkdir(path.join(rootDir, 'app'));
+    await writeFile(
+      path.join(rootDir, 'app', 'config.tsx'),
+      INIT_FILES[0].content.replace("name: 'post'", "name: 'product'")
+    );
+    await runBin('codegen', '--config', 'app/config.tsx');
+    const committed = await readFile(lock, 'utf8');
+
+    await expect(runBin('init')).rejects.toThrow('lock-without-config');
+    await expect(runBin('codegen')).rejects.toThrow('config-not-found');
+
+    expect(await readFile(lock, 'utf8')).toBe(committed);
+    await expect(
+      access(path.join(rootDir, 'tina', 'config.ts'))
+    ).rejects.toThrow('ENOENT');
   }, 60_000);
 });

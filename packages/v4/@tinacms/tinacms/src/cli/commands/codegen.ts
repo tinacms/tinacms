@@ -56,7 +56,7 @@ export interface CodegenResult {
 const configPaths = (rootDir: string): string[] =>
   CONFIG_FILENAMES.map((name) => path.join(rootDir, TINA_DIRECTORY, name));
 
-const firstExisting = async (
+export const firstExisting = async (
   candidates: string[],
   probe: (candidate: string) => Promise<unknown> = (candidate) =>
     access(candidate, constants.R_OK)

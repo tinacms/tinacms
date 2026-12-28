@@ -81,7 +81,7 @@ The rule gives the commands that the bin can supply:
 
 | Command | What it writes | Allowed |
 |---|---|---|
-| `tinacms init` | `tina/config.ts` (with the plugin registration) and a first document, both only when `tina/` has no config under a name codegen looks for | Yes |
+| `tinacms init` | `tina/config.ts` (with the plugin registration) and a first document, both only when `tina/` has no config under a name codegen looks for. Without such a config, init writes nothing and exits 1 if `tina/tina-lock.json` exists | Yes |
 | `tinacms codegen` | `tina/tina-lock.json`, plus `tina/admin.tsx`, `tina/admin.css` and the admin page when they do not exist. The page is `public/admin/index.html` by default. `build.publicFolder` and `build.outputFolder` set its location. | Yes |
 | `tinacms codegen --check` | nothing; it exits 1 when the committed lock is stale | Yes |
 | `tinacms search reindex` | nothing in the repository. It replaces the project's search index with every document of the searchable collections. It writes nothing when the search provider indexes itself. | Yes |
