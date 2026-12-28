@@ -194,6 +194,8 @@ async function setup(
         [direction]: size,
         [direction === 'first' ? 'after' : 'before']: cursor,
       });
+      // An empty page has no cursor, so going on would start again.
+      expect(page.rows).not.toEqual([]);
       rows.push(...page.rows);
       cursor = page.pageInfo.endCursor;
       more =
@@ -680,49 +682,6 @@ describe('date sort in the folder view', () => {
     ]);
   });
 
-  const FEW = ['a', 'b', 'c', 'd'];
-  const OVER_26 = Array.from(
-    { length: 30 },
-    (_, i) => `f${String(i).padStart(2, '0')}`
-  );
-
-  it.each([
-    ['first', 'after', FEW, ['c'], 2, MemoryLevel],
-    ['last', 'before', FEW, ['c'], 2, MemoryLevel],
-    ['first', 'after', OVER_26, ['f02', 'f15', 'f27'], 10, EncodedKeyLevel],
-    ['last', 'before', OVER_26, ['f02', 'f15', 'f27'], 10, EncodedKeyLevel],
-  ] as const)(
-    'keeps undated folders in place after one is saved while paging with %s, %s',
-    async (direction, cursorArg, folders, saved, size, Level) => {
-      const docs = Object.fromEntries([
-        ...folders.map((folder) => [`${folder}/1`, doc()]),
-        ['root-doc', doc(year(2000))],
-      ]);
-      for (const folder of saved) {
-        const { database, bridge, query } = await setup(
-          docs,
-          testSchema,
-          Level
-        );
-        const all = (await query({ [direction]: -1 })).rows;
-        const page = await query({ [direction]: size });
-
-        bridge.seed(at(`${folder}/1`), doc(undefined, 'changed'));
-        await database.indexContentByPaths([at(`${folder}/1`)]);
-
-        expect((await query({ [direction]: -1 })).rows).toEqual(all);
-        expect(
-          (
-            await query({
-              [direction]: -1,
-              [cursorArg]: page.pageInfo.endCursor,
-            })
-          ).rows
-        ).toEqual(all.slice(size));
-      }
-    }
-  );
-
   it.each([
     ['first', 'after', 2, 'one', ['two']],
     ['last', 'before', 1, 'two', ['one', 'deep']],
@@ -958,4 +917,196 @@ describe('date sort in the folder view', () => {
     expect(new Set(rows).size).toBe(50);
     expect((await query({ last: 1 })).rows).toEqual(['p0990']);
   }, 60_000);
+
+  const FIFTY = Array.from(
+    { length: 50 },
+    (_, i) => `f${String(i).padStart(2, '0')}`
+  );
+  const BOTH_STORES = [
+    ['bytes', MemoryLevel],
+    ['percent-encoded keys', EncodedKeyLevel],
+  ] as const;
+  // Saving through this collection leaves `when` text out of the post index.
+  const OVERLAPPING: Schema = {
+    collections: [
+      ...testSchema.collections,
+      {
+        ...testSchema.collections[0],
+        name: 'all',
+        path: 'content',
+        fields: [
+          { name: 'title', label: 'Title', type: 'string' },
+          { name: 'when', label: 'When', type: 'string' },
+        ],
+      },
+    ],
+  };
+
+  describe.each(BOTH_STORES)('on a store ordering by %s', (_, Level) => {
+    it.each([
+      ['???', 'when'],
+      ['[pending]', 'whenTitle'],
+      ['<pending>', 'when'],
+      ['à venir', 'whenTitle'],
+    ])(
+      'places the text %j, missing from the collection index, under %s',
+      async (text, sort) => {
+        const docs = {
+          ...Object.fromEntries(
+            FIFTY.map((name, i) => [`${name}/1`, doc(year(1990 + i))])
+          ),
+          loose: doc(year(2045)),
+          'undated/1': doc(),
+        };
+        const { database, query, pageThrough } = await setup(
+          docs,
+          OVERLAPPING,
+          Level
+        );
+        await database.put(at('text'), { title: 'T', when: text }, 'all');
+        const indexed = await setup(
+          { ...docs, text: doc(text) },
+          testSchema,
+          Level
+        );
+        const expected = (await indexed.query({ sort, first: -1 })).rows;
+
+        expect((await query({ sort, first: -1 })).rows).toEqual(expected);
+        for (const size of [1, 50]) {
+          expect(await pageThrough('first', size, { sort })).toEqual(expected);
+          expect(await pageThrough('last', size, { sort })).toEqual(
+            [...expected].reverse()
+          );
+        }
+      }
+    );
+
+    it.each([
+      ['first', 'after'],
+      ['last', 'before'],
+    ] as const)(
+      'keeps undated folders in name order across partial builds, paging with %s',
+      async (direction, cursorArg) => {
+        const { database, bridge, query } = await setup(
+          {
+            ...Object.fromEntries(
+              FIFTY.slice(1).map((name, i) => [name, doc(year(1990 + i))])
+            ),
+            'm/1': doc(),
+            'z/1': doc(),
+          },
+          testSchema,
+          Level
+        );
+        const build = async (folders: string[], title: string) => {
+          const paths = folders.map((folder) => at(`${folder}/1`));
+          for (const path of paths) {
+            bridge.seed(path, doc(undefined, title));
+          }
+          await database.indexContentByPaths(paths);
+        };
+        await build(['a', 'b'], 'T');
+        const all = (await query({ [direction]: -1 })).rows;
+        const byName = ['a', 'b', 'm', 'z'];
+        const undated = direction === 'first' ? byName : [...byName].reverse();
+        expect(all.filter((row) => byName.includes(row))).toEqual(undated);
+
+        // A page ending at each undated folder, the last build adding folders.
+        for (const [round, added] of [[], [], [], ['0', 'n', 'zz']].entries()) {
+          const size = all.indexOf(undated[round]) + 1;
+          const page = await query({ [direction]: size });
+          const before = (await query({ [direction]: -1 })).rows;
+          await build(['a', 'b', 'm', ...added], `build ${round}`);
+          const next = await query({
+            [direction]: -1,
+            [cursorArg]: page.pageInfo.endCursor,
+          });
+          expect(next.rows.filter((row) => !added.includes(row))).toEqual(
+            before.slice(before.indexOf(page.rows.at(-1)) + 1)
+          );
+        }
+      }
+    );
+
+    it.each([
+      ['first', 'after'],
+      ['last', 'before'],
+    ] as const)(
+      'keeps emptied and placeholder folders in place, paging with %s',
+      async (direction, cursorArg) => {
+        const { database, query } = await setup(
+          {
+            'a/1': doc(),
+            'b/1': doc(),
+            'c/.gitkeep': PLACEHOLDER,
+            '日本/1': doc(),
+            'dated/1': doc(year(2000)),
+          },
+          testSchema,
+          Level
+        );
+        const all = (await query({ [direction]: -1 })).rows;
+        const cursors: string[] = [];
+        for (let size = 1; size <= all.length; size++) {
+          cursors.push((await query({ [direction]: size })).pageInfo.endCursor);
+        }
+
+        await database.delete(at('b/1'));
+        await database.delete(at('日本/1'));
+
+        for (const [i, cursor] of cursors.entries()) {
+          expect(
+            (await query({ [direction]: -1, [cursorArg]: cursor })).rows
+          ).toEqual(all.slice(i + 1));
+        }
+
+        // An undated folder's cursor used to be its stored key.
+        const stored = await database.contentLevel
+          .sublevel('post_~', SUBLEVEL_OPTIONS)
+          .sublevel('when', SUBLEVEL_OPTIONS)
+          .keys({ gte: FOLDER_KEY_PREFIX, lt: INDEX_KEY_FIELD_SEPARATOR })
+          .all();
+        const oldCursor = stored.find((key) => key.startsWith('\x1Cb'));
+        const next = await query({
+          [direction]: -1,
+          [cursorArg]: Buffer.from(oldCursor).toString('base64'),
+        });
+        expect(next.rows).toEqual(all.slice(all.indexOf('b') + 1));
+      }
+    );
+  });
+
+  it('leaves no read open when a page ends among undated folders', async () => {
+    const { level, query } = await setup({
+      'a/1': doc(),
+      'b/1': doc(),
+      'c/1': doc(),
+      'dated/1': doc(year(2000)),
+    });
+    const prototype = prototypeWith(level, 'keys');
+    const open = prototype.keys;
+    const opened: any[] = [];
+    const closed = new Set<unknown>();
+    const spy = vi.spyOn(prototype, 'keys').mockImplementation(function (
+      this: MemoryLevel,
+      ...args: unknown[]
+    ) {
+      const iterator = open.apply(this, args);
+      for (const method of ['close', 'all']) {
+        const original = iterator[method].bind(iterator);
+        iterator[method] = (...readArgs: unknown[]) => {
+          closed.add(iterator);
+          return original(...readArgs);
+        };
+      }
+      opened.push(iterator);
+      return iterator;
+    });
+
+    const { pageInfo } = await query({ first: 1 });
+    await query({ first: 1, after: pageInfo.endCursor });
+    spy.mockRestore();
+
+    expect(opened.filter((iterator) => !closed.has(iterator))).toEqual([]);
+  });
 });

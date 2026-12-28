@@ -1179,6 +1179,7 @@ export class Database {
           folderIndex: sublevel,
           collectionIndex: collectionIndex(sort),
           pathIndex: collectionIndex(DEFAULT_COLLECTION_SORT_KEY),
+          records: rootLevel,
           range: query,
         })
       : undefined;
