@@ -2,24 +2,28 @@ import { QueryClient } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Toaster } from '@tinacms/ui/components/sonner';
+import { use } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DocumentForm } from '../../../admin/document-form';
 import { DocumentScope } from '../../../admin/document-scope';
-import { asResolvedConfig } from '../../../config';
+import { asResolvedConfig, type ResolvedConfig } from '../../../config';
 import type { BlockOrigins } from '../../../core/content/contract';
 import { definePlugin } from '../../../core/plugin';
 import type { CollectionSchema } from '../../../core/schema/types';
+import { FormScopeContext } from '../../../editor/context';
 import { TinaProvider } from '../../../editor/index';
 import { toFormId, useFormStore } from '../../../form/form-store';
 import { t } from '../../../index';
+import { LevelHead } from '../../../test/level-head';
 import { openBlockPicker } from '../../../test/open-block-picker';
 import arrayFieldPlugin from '../../fields/array/array-field.plugin';
+import objectFieldPlugin from '../../fields/object/object-field.plugin';
 import stringFieldPlugin from '../../fields/string/string-field.plugin';
 import { TINACLOUD_IDENTITY_URL } from '../client';
 import { createTinaCloudContentSlice } from './tinacloud-content.client';
 
 const PATH = 'content/posts/hello.md';
-const collection: CollectionSchema = {
+const collapsible: CollectionSchema = {
   name: 'post',
   label: 'Posts',
   path: 'content/posts',
@@ -94,57 +98,69 @@ const mergeSave = (
 let stored: Values;
 let saves: Save[];
 let held: Promise<void> | undefined;
+let respond: (query: string, variables: Save) => unknown;
 
-const document = () => ({
+const storedEntry = () => ({
   _sys: { path: PATH, revision: JSON.stringify(stored) },
   _values: stored,
 });
 const answer = (query: string, variables: Save) => {
   if (!query.includes('updateDocument'))
-    return { data: { document: document() } };
+    return { data: { document: storedEntry() } };
   saves.push(variables);
   const { params, baseRef, blockOrigins = {} } = variables;
   if (baseRef !== JSON.stringify(stored)) {
     return { errors: [{ message: 'Old.', extensions: { code: 'CONFLICT' } }] };
   }
   stored = mergeSave(params, stored, blockOrigins);
-  return { data: { updateDocument: document() } };
+  return { data: { updateDocument: storedEntry() } };
 };
 
-const config = asResolvedConfig({
-  plugins: [
-    definePlugin({
-      name: 'test:tinacloud',
-      provides: ['content'],
-      client: async () => ({
-        default: {
-          slice: createTinaCloudContentSlice({
-            clientId: 'abc',
-            getToken: async () => 'secret',
-          }),
-        },
+const configs = new Map<CollectionSchema, ResolvedConfig>();
+const configFor = (collection: CollectionSchema) => {
+  const known = configs.get(collection);
+  if (known) return known;
+  const config = asResolvedConfig({
+    plugins: [
+      definePlugin({
+        name: 'test:tinacloud',
+        provides: ['content'],
+        client: async () => ({
+          default: {
+            slice: createTinaCloudContentSlice({
+              clientId: 'abc',
+              getToken: async () => 'secret',
+            }),
+          },
+        }),
       }),
-    }),
-    arrayFieldPlugin,
-    stringFieldPlugin,
-  ],
-  schema: { collections: [collection] },
-});
+      arrayFieldPlugin,
+      objectFieldPlugin,
+      stringFieldPlugin,
+    ],
+    schema: { collections: [collection] },
+  });
+  configs.set(collection, config);
+  return config;
+};
+
+const HeadOnceLoaded = () => (use(FormScopeContext) ? <LevelHead /> : null);
 
 let queryClient: QueryClient;
-const page = (path: string) => (
-  <TinaProvider config={config} queryClient={queryClient}>
+const page = (path: string, collection: CollectionSchema = collapsible) => (
+  <TinaProvider config={configFor(collection)} queryClient={queryClient}>
     <DocumentScope collection={collection} path={path}>
+      <HeadOnceLoaded />
       <DocumentForm key={path} />
     </DocumentScope>
     <Toaster />
   </TinaProvider>
 );
-const openDocument = () => {
+const openDocument = (collection?: CollectionSchema) => {
   queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  return render(page(PATH));
+  return render(page(PATH, collection));
 };
 
 const listNamed = async (name: string) =>
@@ -177,6 +193,7 @@ beforeEach(() => {
   localStorage.clear();
   saves = [];
   held = undefined;
+  respond = answer;
   stored = {
     title: 'Hello',
     blocks: [
@@ -204,7 +221,7 @@ beforeEach(() => {
         await held;
         saves.pop();
       }
-      return Response.json(answer(query, variables));
+      return Response.json(respond(query, variables));
     })
   );
 });
@@ -388,5 +405,68 @@ describe('Blocks saved to TinaCloud from the form', () => {
     const view = await refuseResume();
     view.rerender(page('content/posts/other.md'));
     await waitFor(() => expect(screen.queryByText(REFUSED)).toBeNull());
+  });
+
+  it('keep a block open that was added between a failed save and one that rewrites the form', async () => {
+    const levels: CollectionSchema = {
+      ...collapsible,
+      fields: collapsible.fields.map((field) =>
+        field.name === 'blocks' ? { ...field, display: undefined } : field
+      ),
+    };
+    const addBlock = async (label: string) => {
+      const picker = await openBlockPicker(await listNamed('Blocks'));
+      await userEvent.click(
+        within(picker).getByRole('button', { name: /CTA/ })
+      );
+      await userEvent.type(
+        await screen.findByRole('textbox', { name: /^Label/ }),
+        label
+      );
+    };
+    openDocument(levels);
+    await addBlock('One');
+    respond = (query, variables) => {
+      if (!query.includes('updateDocument')) return answer(query, variables);
+      saves.push(variables);
+      return { errors: [{ message: 'Down.' }] };
+    };
+    await save();
+    await waitFor(() =>
+      expect(useFormStore.getState().saves[toFormId(PATH)]?.phase).toBe(
+        'failed'
+      )
+    );
+    await userEvent.click(
+      within(screen.getByRole('navigation', { name: 'Location' })).getByRole(
+        'button',
+        { name: /Hello/ }
+      )
+    );
+    await addBlock('Two');
+    respond = (query, variables) =>
+      answer(query, {
+        ...variables,
+        params: { ...variables.params, title: 'Rewritten' },
+      });
+    await save();
+    await saved();
+    expect(stored.title).toBe('Rewritten');
+    expect(await screen.findByRole('textbox', { name: /^Label/ })).toHaveValue(
+      'Two'
+    );
+  });
+
+  it('show an unknown block without its mark', async () => {
+    stored = {
+      title: 'Hello',
+      blocks: [{ _template: 'gone', label: 'Old', items: [{ text: 'x' }] }],
+    };
+    openDocument();
+    await userEvent.click(
+      await screen.findByRole('button', { name: /^Item 1:/ })
+    );
+    expect(await screen.findByText(/"_template": "gone"/)).toBeVisible();
+    expect(document.body.textContent).not.toContain('__tina_stored__');
   });
 });

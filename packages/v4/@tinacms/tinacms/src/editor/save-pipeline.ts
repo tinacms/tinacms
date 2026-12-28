@@ -17,6 +17,7 @@ import { digestShape, ingestShape } from '../core/form/ingest';
 import {
   blockOriginsOf,
   copyWithMarks,
+  fieldErrorsBefore,
   keepUnchangedFields,
   markNewItems,
   movePlaces,
@@ -119,7 +120,7 @@ const markNewItemsInForm = (
   for (const { name } of shape.fields) {
     const address = toFieldAddress(name);
     for (const write of writesBetween(address, values[name], marked[name])) {
-      bindings.setValue(write.address, write.value);
+      bindings.setItemMark(write.address, write.value);
     }
   }
 };
@@ -541,6 +542,24 @@ export const isServerFieldRefusal = (cause: unknown): cause is ContentError => {
   return false;
 };
 
+// The refusal names the document that the `beforeSave` hooks returned. The form
+// shows its messages on the items that it holds, or as one message when any item has no match.
+const refusalInForm = (
+  cause: unknown,
+  written: TinaDocument,
+  sent: TinaDocument
+): unknown => {
+  if (!isServerFieldRefusal(cause) || !cause.fieldErrors) return cause;
+  const { fieldErrors, message } = fieldErrorsBefore(
+    cause.fieldErrors,
+    written,
+    sent
+  );
+  return message !== undefined
+    ? new ContentError('write-refused', message)
+    : new ContentError(cause.code, cause.detail, fieldErrors);
+};
+
 // Shows the refusal like the form's own errors: on the open form, or in the store for
 // the form that opens later. The values stay as the editor typed them.
 const showServerFieldErrors = (
@@ -635,7 +654,12 @@ export function saveDocument(
           ? undefined
           : {
               baseRef,
-              blockOrigins: blockOriginsOf(placed, shape.fields, baseRef),
+              blockOrigins: blockOriginsOf(
+                placed,
+                shape.fields,
+                baseRef,
+                unhooked
+              ),
             };
       stopIfStale();
       stage('write');
@@ -644,8 +668,9 @@ export function saveDocument(
         saved = await (origin ? write?.(digested, origin) : write?.(digested));
       } catch (cause) {
         stopIfStale();
-        showServerFieldErrors(target, bindings(), cause, sent);
-        throw cause;
+        const refusal = refusalInForm(cause, placed, sent);
+        showServerFieldErrors(target, bindings(), refusal, sent);
+        throw refusal;
       }
       stopIfStale();
       const savedDocument = saved ? saved.document : digested;

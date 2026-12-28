@@ -6,7 +6,10 @@ export interface FormBindings {
   /** Reveals the form's errors in place. Resolves false when the form is invalid. */
   validate: () => Promise<boolean>;
   getValues: () => TinaDocument;
+  /** Writes back a saved value. Open levels follow their fields through the reseed after it. */
   setValue: (address: FieldAddress, value: unknown) => void;
+  /** Writes the mark of a list item. It saves nothing, so no reseed follows it. */
+  setItemMark: (address: FieldAddress, mark: unknown) => void;
   /** Shows the Backend's messages on their fields. A later validation of the address clears them. */
   setServerErrors: (errors: Record<string, string[]>) => void;
   /** Lists the failing fields in the Errors pane. False when none fail. */

@@ -580,7 +580,15 @@ function useSeededFormSync(
     discardFormEdits(formId, resetForm, advanceSeedKey, dropFieldTargets);
   }, [formId, resetForm, advanceSeedKey, dropFieldTargets, view]);
 
-  return { seedKey, advanceSeedKey, discardEdits, dropFieldTargets, view };
+  const isLastReseed = () => seedKey === `${formId}#${reseeds.current}`;
+  return {
+    seedKey,
+    isLastReseed,
+    advanceSeedKey,
+    discardEdits,
+    dropFieldTargets,
+    view,
+  };
 }
 
 function useFormMethodSubscriptions(
@@ -701,20 +709,26 @@ export function FormProvider({
   const rememberSaved = useCallback((values: TinaDocument) => {
     savedOver.current ??= values;
   }, []);
-  const { seedKey, advanceSeedKey, discardEdits, dropFieldTargets, view } =
-    useSeededFormSync(
-      formId,
-      userId,
-      ingested,
-      revision,
-      equal,
-      seedValues,
-      kept.seed,
-      methods.reset,
-      dropUploadTargets,
-      collection.name,
-      rememberSaved
-    );
+  const {
+    seedKey,
+    isLastReseed,
+    advanceSeedKey,
+    discardEdits,
+    dropFieldTargets,
+    view,
+  } = useSeededFormSync(
+    formId,
+    userId,
+    ingested,
+    revision,
+    equal,
+    seedValues,
+    kept.seed,
+    methods.reset,
+    dropUploadTargets,
+    collection.name,
+    rememberSaved
+  );
 
   const waiting = useFormStore((state) => offeredCopies(state, formId));
   const staleDraftActions = useMemo(
@@ -776,6 +790,7 @@ export function FormProvider({
           rememberSaved({ ...methods.getValues() });
           methods.setValue(address, value);
         },
+        setItemMark: (address, mark) => methods.setValue(address, mark),
         setServerErrors: (errors) => {
           for (const [address, messages] of Object.entries(errors)) {
             methods.setError(address, toFieldErrorEntry(messages));
@@ -821,6 +836,8 @@ export function FormProvider({
     }
   }, [formId, view, methods, collection, registry]);
   const keepLevelsThroughSave = useEffectEvent(() => {
+    // The save's new document can reseed the form again, which needs the snapshot too.
+    if (!isLastReseed()) return;
     const before = savedOver.current;
     savedOver.current = null;
     const { openLevels, showLevels } = view.getState();

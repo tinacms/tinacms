@@ -1,5 +1,6 @@
 import { Button } from '@tinacms/ui/components/button';
 import { FieldWrapper } from '@tinacms/ui/components/field-wrapper';
+import { withoutStoredItemMarks } from '../../core/form/stored-items';
 import type { TinaDocument } from '../../core/schema/types';
 import { useFieldAddress, useFieldFrame, useFieldValue } from '../../editor';
 
@@ -50,7 +51,7 @@ export function UneditableValue({
 export function StoredValue({ value }: { value: unknown }) {
   return (
     <pre className='overflow-x-auto rounded-sm bg-muted/50 p-2 text-xs text-muted-foreground'>
-      {JSON.stringify(value, null, 2)}
+      {JSON.stringify(withoutStoredItemMarks(value), null, 2)}
     </pre>
   );
 }

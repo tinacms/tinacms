@@ -2,11 +2,13 @@ import { z } from 'zod';
 import type { Session } from '../auth/contract';
 import {
   type ContentSaveInput,
+  ContentWriteError,
   DocumentValidationError,
   type ContentSaveResult,
   CONTENT_ERROR_MESSAGES,
   type DocumentEntry,
   InvalidSaveInputError,
+  isDocumentValidationError,
   ProviderRefusalError,
 } from '../content/contract';
 import { invariant } from '../invariant';
@@ -15,6 +17,7 @@ import {
   blockOriginsOf,
   composeOrigins,
   copyWithMarks,
+  fieldErrorsBefore,
   keepUnchangedFields,
   markOwnItems,
   withoutHiddenMarks,
@@ -218,13 +221,30 @@ export const createServerSave =
           ? hooked
           : omitTemplate(hooked);
     const placed = keepUnchangedFields(value, unhooked);
-    const places = shape ? blockOriginsOf(placed, shape.fields) : {};
+    const writeOrRefuse = async (toWrite: ContentSaveInput) => {
+      try {
+        return await write(toWrite);
+      } catch (cause) {
+        if (!isDocumentValidationError(cause)) throw cause;
+        const { fieldErrors, message } = fieldErrorsBefore(
+          cause.fieldErrors,
+          placed,
+          unhooked
+        );
+        throw message !== undefined
+          ? new ContentWriteError(message)
+          : new DocumentValidationError(fieldErrors);
+      }
+    };
+    const places = shape
+      ? blockOriginsOf(placed, shape.fields, '', unhooked)
+      : {};
     const moves =
       shape && !jsonEqual(places, blockOriginsOf(unhooked, shape.fields))
         ? places
         : undefined;
     const written = documentEntrySchema.parse(
-      await write({
+      await writeOrRefuse({
         collection: save.collection,
         path: documentPath,
         value: withoutHiddenMarks(placed),

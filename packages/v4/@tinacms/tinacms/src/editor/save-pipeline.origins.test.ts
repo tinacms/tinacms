@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { BlockOrigins } from '../core/content/contract';
+import {
+  type BlockOrigins,
+  ContentError,
+  ContentWriteError,
+  DocumentValidationError,
+  parseFieldErrors,
+} from '../core/content/contract';
 import { type FieldAddress, toFieldAddress } from '../core/field/address';
 import { resolveFieldPlugins } from '../core/field/registry';
 import { documentValuesOf } from '../core/form/document-values';
@@ -318,6 +324,37 @@ describe('The origins of a save with beforeSave hooks', () => {
     expect(origins).toMatchObject({ '/blocks': [1, 0] });
   });
 
+  const fromSchema = ({ label, items }: TinaDocument): TinaDocument =>
+    cta(`${label}`.trim(), {
+      items: ((items ?? []) as TinaDocument[]).map(({ text }) => ({ text })),
+    });
+
+  it('are left out when a hook builds the items again from their declared fields', async () => {
+    const { origins } = await originsWith((items) => items.map(fromSchema));
+    expect(origins).toEqual({});
+  });
+
+  it('are left out for a nested list alone when a hook builds only that again', async () => {
+    const { origins } = await originsWith(([a, b, c]) => [
+      a,
+      { ...b, items: fromSchema(b).items },
+      c,
+    ]);
+    expect(origins).toMatchObject({ '/blocks': [0, 1, 2] });
+    expect(origins).not.toHaveProperty(['/blocks/1/items']);
+  });
+
+  it('keep a new item, a copy and a rebuilt item with nothing to lose as new', async () => {
+    const { origins } = await originsWith(([a, b, c]) => [
+      cta('Hook'),
+      a,
+      b,
+      fromSchema(b),
+      fromSchema(c),
+    ]);
+    expect(origins).toMatchObject({ '/blocks': [null, 0, 1, null, null] });
+  });
+
   it('follow a list that a hook reorders in place', async () => {
     const { document, origin } = await save([
       {
@@ -414,6 +451,34 @@ describe('The origins of a save through server hooks', () => {
     expect(result.itemMoves).toMatchObject({ '/blocks': [2, 1, 0] });
   });
 
+  it('are left out when a hook builds the items again from their declared fields', async () => {
+    const { sent } = await serverSave(
+      (document) => ({
+        ...document,
+        blocks: (document.blocks as TinaDocument[]).map(({ label }) =>
+          cta(`${label}`)
+        ),
+      }),
+      { title: 'Hello', blocks: [b, c, a] },
+      sentOrigins
+    );
+    expect(sent).toHaveProperty('blockOrigins', {});
+  });
+
+  it('keep an item that a hook adds as new', async () => {
+    const { sent } = await serverSave(
+      (document) => ({
+        ...document,
+        blocks: [...(document.blocks as TinaDocument[]), cta('Hook')],
+      }),
+      { title: 'Hello', blocks: [b, c, a] },
+      sentOrigins
+    );
+    expect(sent).toMatchObject({
+      blockOrigins: { '/blocks': [1, null, 0, null] },
+    });
+  });
+
   it('are left out when a hook rebuilds an item whose nested items hold undeclared fields', async () => {
     const { sent } = await serverSave(
       (document) => {
@@ -492,6 +557,133 @@ describe('The origins of edits typed while a save runs', () => {
       baseRef: 'r2',
       blockOrigins: { '/blocks': [1, 0], '/blocks/0/items': [0, 1] },
     });
+  });
+});
+
+describe('The field errors of a refused save', () => {
+  const swap = (document: TinaDocument): TinaDocument => {
+    const [first, second, ...rest] = document.blocks as TinaDocument[];
+    return {
+      ...document,
+      blocks: [
+        cta('Hook'),
+        {
+          ...second,
+          items: [...((second.items ?? []) as unknown[])].reverse(),
+        },
+        first,
+        ...rest,
+      ],
+    };
+  };
+  const refused = (fieldErrors: Record<string, string[]>) =>
+    new DocumentValidationError(parseFieldErrors(fieldErrors) ?? {});
+  const throughServer = async (cause: Error) => {
+    const run = createServerSave({
+      hooks: new Map([['swap', () => ({ beforeSave: swap })]]),
+      validators: new Map(),
+      stored: new Map(),
+      collections: [{ ...collection, hooks: [{ name: 'swap' }] }],
+      write: () => Promise.reject(cause),
+    });
+    return run({ collection: 'post', path: PATH, value: STORED }, null);
+  };
+
+  it('name the items that the editor sent, after a server hook moved them', async () => {
+    await expect(
+      throughServer(
+        refused({
+          'blocks.1.label': ['b'],
+          'blocks.1.items.0.text': ['two'],
+          'blocks.2.link.url': ['a'],
+          title: ['t'],
+        })
+      )
+    ).rejects.toMatchObject({
+      fieldErrors: {
+        'blocks.1.label': ['b'],
+        'blocks.1.items.1.text': ['two'],
+        'blocks.0.link.url': ['a'],
+        title: ['t'],
+      },
+    });
+  });
+
+  it('become one message when only an item of a server hook is wrong', async () => {
+    const save = throughServer(refused({ 'blocks.0.label': ['Too short.'] }));
+    await expect(save).rejects.toBeInstanceOf(ContentWriteError);
+    await expect(save).rejects.toThrow('Too short.');
+  });
+
+  it('keeps every message when a server hook adds an invalid item', async () => {
+    await expect(
+      throughServer(
+        refused({ 'blocks.0.label': ['Too short.'], title: ['Required.'] })
+      )
+    ).rejects.toThrow('Too short. Required.');
+  });
+
+  const inForm = async (fieldErrors: Record<string, string[]>) => {
+    useFormStore.getState().setFieldValue(formId, title, 'New');
+    await expect(
+      saveDocument(
+        {
+          formId,
+          path: PATH,
+          collection,
+          hooks: [{ beforeSave: swap }],
+          registry: (await context()).registry,
+          validators: new Map(),
+        },
+        () => undefined,
+        {
+          write: () =>
+            Promise.reject(
+              new ContentError(
+                'validation',
+                undefined,
+                parseFieldErrors(fieldErrors)
+              )
+            ),
+        }
+      )
+    ).rejects.toBeInstanceOf(ContentError);
+    const { forms, saves } = useFormStore.getState();
+    const scope = forms[formId];
+    return {
+      errors: scope?.status === 'edited' ? scope.errors : undefined,
+      phase: saves[formId],
+    };
+  };
+
+  it('show on the items of the form, after a client hook moved them', async () => {
+    const { errors } = await inForm({
+      'blocks.1.items.0.text': ['two'],
+      'blocks.2.label': ['a'],
+    });
+    expect(errors).toEqual({
+      'blocks.1.items.1.text': ['two'],
+      'blocks.0.label': ['a'],
+    });
+  });
+
+  it('keeps every message when a client hook adds an invalid item', async () => {
+    const { phase } = await inForm({
+      'blocks.0.label': ['Too short.'],
+      title: ['Required.'],
+    });
+    expect(phase).toMatchObject({
+      phase: 'failed',
+      message: 'Too short. Required.',
+    });
+  });
+
+  it('show as one message when only an item of a client hook is wrong', async () => {
+    const { errors, phase } = await inForm({
+      'blocks.0.label': ['Too short.'],
+    });
+    expect(errors).toEqual({});
+    expect(phase).toMatchObject({ phase: 'failed', message: 'Too short.' });
   });
 });
 
@@ -819,5 +1011,91 @@ describe('The origins of a draft that waits for Resume', () => {
         resumeOver([section('1')], relabel, [section('2', '3')])
       ).rejects.toThrow(AmbiguousItemsError);
     });
+  });
+
+  describe('that was stored before items had marks', () => {
+    const go = cta('Go');
+    const resumeOld = async (
+      before: TinaDocument[],
+      change: (items: TinaDocument[]) => TinaDocument[],
+      after: TinaDocument[]
+    ) => {
+      useFormStore.getState().removeForm(formId);
+      await open({ blocks: before });
+      const stop = syncDrafts();
+      edit(change);
+      stop();
+      expect(JSON.stringify(readDraft(formId))).not.toContain(
+        '__tina_stored__'
+      );
+      useFormStore.getState().removeForm(formId);
+      await open({ blocks: after }, 'r9');
+      useFormStore.getState().resumeWaiting(formId, shape.fields);
+      return save();
+    };
+    const stop = cta('Stop', {
+      items: [{ text: 'a', id: '1' }, { text: 'b' }],
+    });
+
+    it('places the items that are clearly the same, nested ones too', async () => {
+      const { document, origin } = await resumeOld(
+        [go, stop],
+        ([first, second]) => {
+          const [a, b] = second.items as TinaDocument[];
+          return [
+            { ...second, label: 'Edited', items: [b, { ...a, text: 'a2' }] },
+            first,
+          ];
+        },
+        [
+          { ...go, tracking: 'new' },
+          { ...stop, tracking: 'new' },
+        ]
+      );
+      expect(origin).toMatchObject({
+        baseRef: 'r9',
+        blockOrigins: { '/blocks': [1, 0], '/blocks/0/items': [1, 0] },
+      });
+      expect(document.blocks).toMatchObject([
+        { label: 'Edited', tracking: 'new' },
+        { label: 'Go', tracking: 'new' },
+      ]);
+    });
+
+    it('keeps a new item new when every stored item has its place', async () => {
+      const { origin } = await resumeOld(
+        [go],
+        ([first]) => [cta('Added'), first],
+        [{ ...go, tracking: 'new' }]
+      );
+      expect(origin?.blockOrigins).toMatchObject({ '/blocks': [null, 0] });
+    });
+
+    it('makes an edited item new when the file has no field to lose', async () => {
+      const { origin } = await resumeOld(
+        [go],
+        ([first]) => [{ ...first, label: 'Click' }],
+        [go]
+      );
+      expect(origin?.blockOrigins).toMatchObject({ '/blocks': [null] });
+    });
+
+    it.each<[string, TinaDocument, TinaDocument, TinaDocument]>([
+      ['a block', go, cta('Click'), { ...go, tracking: 'new' }],
+      [
+        'a nested item',
+        cta('Go', { items: [{ text: 'a' }] }),
+        cta('Go', { items: [{ text: 'a2' }] }),
+        cta('Go', { items: [{ text: 'a', id: '1' }] }),
+      ],
+    ])(
+      'refuses when an edit of %s can drop a stored field',
+      async (_name, before, edited, after) => {
+        await expect(
+          resumeOld([before], () => [edited], [after])
+        ).rejects.toThrow(AmbiguousItemsError);
+        expect(useFormStore.getState().waiting[formId]).toHaveLength(1);
+      }
+    );
   });
 });

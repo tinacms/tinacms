@@ -258,7 +258,12 @@ keep the fields that the schema does not declare on the right item.
   the write ends, also when the editor moved or changed them in the meantime.
 - A `beforeSave` hook can move or spread an item. A deep copy that also changes
   the list loses the marks. The list then has no origins when an item in it, or
-  a nested item, holds undeclared fields.
+  a nested item, holds undeclared fields. The same applies when a hook builds an
+  item again from its declared fields: the document before the hook shows what
+  the item held.
+- The field errors of a refused save name the document that the hooks returned.
+  They go back to the item that the editor has. When none of them has such an
+  item, the document shows the messages as one error.
 - A list with an item of an unknown template has no origins. TinaCloud refuses a
   change to such a list.
 - After Resume on a document that changed, an item keeps its place when one item
@@ -268,6 +273,9 @@ keep the fields that the schema does not declare on the right item.
 - Resume stops when no match is clear and the document has an unmatched item of
   the same template that holds undeclared fields. The form does not change, and
   the edits keep waiting.
+- A draft from before the marks is compared with the document that it was edited
+  from. An item that is clearly the same gets its place. An edited item stops
+  Resume when it can be an item that holds undeclared fields now.
 - Any other item is gone from the document, so it becomes a new item.
 
 A provider with no `revision`, such as the local one, gets no marks. A duplicate
