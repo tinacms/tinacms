@@ -18,6 +18,7 @@ import { resolveKey, resolveDirectory, MediaKeyError } from './media-key';
 import { escapeSearchValue } from './search-expression';
 import { safeUploadName } from './upload-filename';
 import { isDisallowedUploadType } from './upload-type';
+import { DELIVERY_TYPES } from './delivery-types';
 
 export interface CloudinaryConfig {
   cloud_name: string;
@@ -51,7 +52,7 @@ export const createMediaHandler = (
     }
     switch (req.method) {
       case 'GET':
-        return listMedia(req, res, options);
+        return listMedia(req, res, config.cloud_name, options);
       case 'POST':
         return uploadMedia(req, res);
       case 'DELETE':
@@ -130,6 +131,8 @@ async function storeUpload(
       use_filename: true,
       unique_filename: false,
       overwrite: false,
+      // An upload preset can turn this on, and then the answer has no id.
+      async: false,
       resource_type: 'auto' as const,
     };
     let result = await cloudinary.uploader.upload(filePath, options);
@@ -197,9 +200,35 @@ async function idsStartingWith(prefix: string, resource_type: string) {
   return ids;
 }
 
+const folderModes = new Map<string, 'dynamic' | 'fixed'>();
+
+/** Marks the cursor of a search by `asset_folder`, so later pages use it too. */
+const ASSET_FOLDER_OFFSET = 'asset_folder:';
+
+/**
+ * Accounts in dynamic folder mode can't be searched by `folder`. A mode that
+ * can't be read counts as fixed for this request only.
+ */
+async function usesAssetFolders(cloudName: string) {
+  let mode = folderModes.get(cloudName);
+  if (!mode) {
+    try {
+      const { settings } = await cloudinary.api.config({ settings: true });
+      mode = settings?.folder_mode;
+    } catch {
+      return false;
+    }
+    if (mode === 'dynamic' || mode === 'fixed') {
+      folderModes.set(cloudName, mode);
+    }
+  }
+  return mode === 'dynamic';
+}
+
 async function listMedia(
   req: NextApiRequest,
   res: NextApiResponse,
+  cloudName: string,
   opts?: CloudinaryOptions
 ) {
   try {
@@ -213,7 +242,9 @@ async function listMedia(
     const mediaListOptions: MediaListOptions = {
       directory: directory || '""',
       limit: parseInt(req.query.limit as string, 10) || 500,
-      offset: req.query.offset as string,
+      offset: Array.isArray(req.query.offset)
+        ? req.query.offset[0]
+        : req.query.offset,
       filesOnly: req.query.filesOnly === 'true' || false,
     };
 
@@ -237,17 +268,33 @@ async function listMedia(
       }
     }
 
+    const offset = mediaListOptions.offset as string | undefined;
+    const byAssetFolder = offset
+      ? offset.startsWith(ASSET_FOLDER_OFFSET)
+      : await usesAssetFolders(cloudName);
+    const cursor =
+      offset && byAssetFolder
+        ? offset.slice(ASSET_FOLDER_OFFSET.length)
+        : offset;
+
+    const field = byAssetFolder ? 'asset_folder' : 'folder';
     const query = useRootDirectory
-      ? 'folder=""'
-      : `folder="${escapeSearchValue(mediaListOptions.directory)}"`;
+      ? `${field}=""`
+      : `${field}="${escapeSearchValue(mediaListOptions.directory)}"`;
 
     const response = await cloudinary.search
       .expression(query)
       .max_results(mediaListOptions.limit)
-      .next_cursor(mediaListOptions.offset as string)
+      .next_cursor(cursor)
       .execute();
 
-    const files = response.resources.map(getCloudinaryToTinaFunc(opts));
+    const files = response.resources.map(
+      getCloudinaryToTinaFunc(opts, byAssetFolder)
+    );
+    const nextOffset =
+      byAssetFolder && response.next_cursor
+        ? `${ASSET_FOLDER_OFFSET}${response.next_cursor}`
+        : response.next_cursor;
 
     //@ts-ignore TODO: Open PR to cloudinary-core
     cloudinary.api.folders = (directory: string = '""') => {
@@ -263,7 +310,7 @@ async function listMedia(
     if (mediaListOptions.filesOnly) {
       res.json({
         items: [...files],
-        offset: response.next_cursor,
+        offset: nextOffset,
       });
       return;
     }
@@ -273,7 +320,11 @@ async function listMedia(
       folderRes = await cloudinary.api.folders(mediaListOptions.directory);
     } catch (e) {
       // If the folder doesn't exist, just return an empty array
-      if (e.error?.message.startsWith("Can't find folder with path")) {
+      // By `asset_folder`, any 404 means the folder isn't there yet.
+      if (
+        e.error?.message.startsWith("Can't find folder with path") ||
+        (byAssetFolder && e.error?.http_code === 404)
+      ) {
         // ignore
       } else {
         console.error('Error getting folders');
@@ -299,7 +350,7 @@ async function listMedia(
 
     res.json({
       items: [...folders, ...files],
-      offset: response.next_cursor,
+      offset: nextOffset,
     });
   } catch (e) {
     console.log(e);
@@ -323,7 +374,6 @@ const findErrorMessage = (e: any) => {
 };
 
 const RESOURCE_TYPES = ['image', 'video', 'raw'];
-const DELIVERY_TYPES = ['upload', 'private', 'authenticated'];
 
 /**
  * Which of the files sharing an id to destroy. The SDK puts `resource_type` in
@@ -366,7 +416,10 @@ async function deleteAsset(req: NextApiRequest, res: NextApiResponse) {
     });
   });
 }
-function getCloudinaryToTinaFunc(opts: CloudinaryOptions) {
+function getCloudinaryToTinaFunc(
+  opts: CloudinaryOptions,
+  byAssetFolder: boolean
+) {
   return function cloudinaryToTina(file: any): Media {
     // TODO: I want to use this but it seams we might have to update our webpack config in order to do this in node
     // const useHttps = opts?.useHttps ?? true
@@ -380,7 +433,10 @@ function getCloudinaryToTinaFunc(opts: CloudinaryOptions) {
     const sel = useHttps ? ('secure_url' as const) : ('url' as const);
 
     const filename = path.basename(file.public_id);
-    const directory = path.dirname(file.public_id);
+    // A file moved in dynamic folder mode keeps its id, not its folder.
+    const directory = byAssetFolder
+      ? file.asset_folder
+      : path.dirname(file.public_id);
 
     return {
       id: file.public_id,

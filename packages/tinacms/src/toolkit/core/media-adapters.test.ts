@@ -152,6 +152,33 @@ describe('the Cloudinary store behind the manager', () => {
 
   it.each([
     [
+      'a numbered file and an unchanged one reading the same',
+      ['my photo.jpg', 'my-photo.jpg', 'my-photo-1.jpg.png', 'my-photo-1.mp4'],
+      {},
+      'my-photo-1',
+    ],
+    [
+      'a number Cloudinary added beside a file of that name',
+      ['photo.jpg', 'photo-1.mp4'],
+      { 'photo.jpg': 'photo-1' },
+      'photo-1',
+    ],
+    [
+      'a number renumbered beside a file of that name',
+      ['a b.jpg', 'a-b.jpg', 'a-b-1.mp4'],
+      { 'a-b-1.jpg': 'a-b-1-1' },
+      'a-b-1-1',
+    ],
+  ])('lists only %s', async (_case, names, ids, listed) => {
+    const { store } = cloudinary({}, { ids });
+
+    expect((await drop(store, names)).messages).toEqual([
+      [`Saved under a new name: "${listed}".`, 10000],
+    ]);
+  });
+
+  it.each([
+    [
       ['a.jpg', 'no.jpg'],
       'Too large\n\nSaved under new names: "a.jpg" as "a-1".',
     ],
@@ -228,7 +255,36 @@ describe('the Cloudinary store behind the manager', () => {
       'https://res.cloudinary.com/raw/image/private/video/upload/clip.jpg',
       '?resource_type=image&type=private',
     ],
-    ['https://res.cloudinary.com/demo/image/fetch/https://x.test/a.jpg', ''],
+    [
+      'https://res.cloudinary.com/demo/image/fetch/https://x.test/video/upload/a.jpg',
+      '?resource_type=image&type=fetch',
+    ],
+    ...[
+      'upload',
+      'private',
+      'authenticated',
+      'list',
+      'fetch',
+      'facebook',
+      'twitter',
+      'twitter_name',
+      'gravatar',
+      'youtube',
+      'hulu',
+      'vimeo',
+      'animoto',
+      'worldstarhiphop',
+      'dailymotion',
+      'multi',
+      'text',
+      'url2png',
+      'asset',
+      'instagram',
+    ].map((type) => [
+      `https://res.cloudinary.com/demo/image/${type}/v1/clip.jpg`,
+      `?resource_type=image&type=${type}`,
+    ]),
+    ['https://res.cloudinary.com/demo/image/unknown/v1/clip.jpg', ''],
     [undefined, ''],
   ])('deletes a listed item at %s', async (src, query) => {
     const store = new CloudinaryMediaStore();
@@ -247,6 +303,29 @@ describe('the Cloudinary store behind the manager', () => {
       `/api/cloudinary/media/a%2Fclip${query}`,
       { method: 'DELETE' }
     );
+  });
+
+  it('uploads and browses on a dynamic folder account', async () => {
+    const store = new CloudinaryMediaStore();
+    const sent: string[] = [];
+    store.fetchFunction = async (input, init) => {
+      if (init?.method === 'POST') {
+        const name = String((init.body as FormData).get('filename'));
+        sent.push(name);
+        return Response.json({ public_id: 'trips/a-1', secure_url: 'a-1' });
+      }
+      const offset = new URL(String(input), 'http://x').searchParams.get(
+        'offset'
+      );
+      return Response.json({
+        items: [{ type: 'file', filename: offset ? 'a.csv' : 'x.csv' }],
+        offset: offset ? undefined : 'asset_folder:c1',
+      });
+    };
+
+    await drop(store, ['a.csv'], 'trips');
+
+    expect(sent).toEqual(['a-1.csv']);
   });
 
   it('deletes the file it just uploaded, by its kind', async () => {

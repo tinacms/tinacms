@@ -1,6 +1,7 @@
 import {
   type MediaAccept,
   extensionOf,
+  MEDIA_MIME_TYPES,
   resolveMediaAccept,
 } from '@tinacms/schema-tools';
 import { Media } from '@toolkit/core';
@@ -46,10 +47,11 @@ export const ImageField = wrapFieldsWithMeta<InputProps, ImageProps>(
         const allowed: readonly string[] = resolveMediaAccept(
           props.field.accept
         );
-        // Some stores carry the extension only on `src` — Cloudinary's
-        // public id drops it — so an unusable filename falls back
-        // rather than refusing every file the store returns.
-        const ext = extensionOf(item.filename) || extensionOf(item.src ?? '');
+        // Some stores carry the extension only on `src`: Cloudinary's
+        // public id drops it, and can keep an inner dot (`photo.jpg-1`).
+        const named = extensionOf(item.filename);
+        const ext =
+          named in MEDIA_MIME_TYPES ? named : extensionOf(item.src ?? '');
         if (allowed.length && !allowed.includes(ext)) {
           cms.alerts.error(
             `${item.filename} is not an accepted file type. This field accepts ${allowed.join(', ')}.`

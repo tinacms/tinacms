@@ -217,6 +217,53 @@ export const recordChosenNames = (
 };
 
 /**
+ * The names the store gave that no file went in under, and the numbers the
+ * folder check chose. Each saved name stands for one file at most, and a store
+ * may leave out the extension. Files that kept their name claim theirs first,
+ * so an unchanged one is never taken for a number that reads the same. Each
+ * tries the answer at its own place first, then any, as a store may reorder.
+ */
+const newNames = (
+  files: readonly File[],
+  returned: readonly string[]
+): string[] => {
+  const seen = new Map<File, number>();
+  const sent = files.map((file) => {
+    const nth = seen.get(file) ?? 0;
+    seen.set(file, nth + 1);
+    const clean = cleanFilename(file.name);
+    const name = chosenNames.get(file)?.[nth] ?? clean;
+    return {
+      forms: [name, splitFilename(name).base],
+      numbered: name !== clean,
+    };
+  });
+
+  const owners = new Map<number, number>();
+  const claim = (file: number, tried: Set<number>): boolean =>
+    [file, ...returned.keys()].some((answer) => {
+      if (tried.has(answer)) return false;
+      if (!sent[file].forms.includes(returned[answer])) return false;
+      tried.add(answer);
+      const owner = owners.get(answer);
+      if (owner !== undefined && !claim(owner, tried)) return false;
+      owners.set(answer, file);
+      return true;
+    });
+  for (const numbered of [false, true]) {
+    sent.forEach((file, index) => {
+      if (file.numbered === numbered) claim(index, new Set());
+    });
+  }
+
+  const names = returned.filter((_, answer) => {
+    const owner = owners.get(answer);
+    return owner === undefined || sent[owner].numbered;
+  });
+  return [...new Set(names)];
+};
+
+/**
  * After an upload, tells the editor any name the store saved that no dropped
  * file had. Several names go in a dialog, which scrolls and stays open.
  */
@@ -225,29 +272,9 @@ export const announceNewNames = (
   files: readonly File[],
   saved: readonly { filename: string }[]
 ): void => {
-  const sent = files.map((file) => cleanFilename(file.name));
-  const returned = saved.map(({ filename }) =>
-    lastSegment(filename).normalize('NFC')
-  );
-  // Cloudinary reports a name without its extension.
-  const dropped = new Set([
-    ...sent,
-    ...sent.map((name) => splitFilename(name).base),
-  ]);
-  const numbered = new Set(
-    files.flatMap((file) =>
-      (chosenNames.get(file) ?? []).filter(
-        (chosen) => chosen !== cleanFilename(file.name)
-      )
-    )
-  );
-  // A numbered name that didn't come back whole may have lost its extension or
-  // been renumbered. Its base can read the same as another dropped file.
-  for (const name of [...numbered]) {
-    if (!returned.includes(name)) numbered.add(splitFilename(name).base);
-  }
-  const names = [...new Set(returned)].filter(
-    (name) => numbered.has(name) || !dropped.has(name)
+  const names = newNames(
+    files,
+    saved.map(({ filename }) => lastSegment(filename).normalize('NFC'))
   );
   if (!names.length) return;
 

@@ -6,7 +6,12 @@ import type {
   MediaUploadOptions,
 } from 'tinacms';
 import { DEFAULT_MEDIA_UPLOAD_TYPES, sanitizeFilename } from 'tinacms';
+import { DELIVERY_TYPES } from './delivery-types';
 import { E_UNAUTHORIZED, E_BAD_ROUTE, interpretErrorMessage } from './errors';
+
+const ASSET_ADDRESS = new RegExp(
+  `/(image|video|raw)/(${DELIVERY_TYPES.join('|')})/`
+);
 
 export type CloudinaryMediaStoreOptions = {
   baseUrl?: string;
@@ -105,9 +110,7 @@ export class CloudinaryMediaStore implements MediaStore {
   async delete(media: Media) {
     // Cloudinary keeps ids apart by kind of file, which its addresses name.
     const [, resourceType, deliveryType] =
-      media.src?.match(
-        /\/(image|video|raw)\/(upload|private|authenticated)\//
-      ) ?? [];
+      media.src?.match(ASSET_ADDRESS) ?? [];
     const query = resourceType
       ? `?${new URLSearchParams({ resource_type: resourceType, type: deliveryType })}`
       : '';

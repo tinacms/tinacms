@@ -161,6 +161,17 @@ describe('next-tinacms-cloudinary upload', () => {
     }
   });
 
+  it('asks for the finished answer on every try', async () => {
+    assets = new Set(['photo']);
+
+    await upload('photo.jpg');
+
+    expect(uploader.upload.mock.calls.map(([, { async }]) => async)).toEqual([
+      false,
+      false,
+    ]);
+  });
+
   it('reads only the numbered names, not a folder of the same name', async () => {
     assets = new Set(['image', 'images/a']);
 
@@ -282,6 +293,8 @@ describe('next-tinacms-cloudinary delete', () => {
     ['image/upload/a.csv', 'raw/upload/a.csv'],
     ['image/authenticated/clip', 'image/upload/clip'],
     ['image/upload/clip', 'image/authenticated/clip'],
+    ['image/facebook/clip', 'image/upload/clip'],
+    ['image/upload/clip', 'image/facebook/clip'],
   ])('removes %s and leaves %s', async (picked, other) => {
     held = new Set([picked, other]);
     const [resource_type, type, id] = picked.split('/');
@@ -296,7 +309,7 @@ describe('next-tinacms-cloudinary delete', () => {
     ['only a resource type', { resource_type: 'video' }],
     ['a repeated value', { resource_type: ['video', 'video'], type: 'upload' }],
     ['an unknown resource type', { resource_type: '../x', type: 'upload' }],
-    ['an unknown delivery type', { resource_type: 'video', type: 'fetch' }],
+    ['an unknown delivery type', { resource_type: 'video', type: 'unknown' }],
   ])('removes the uploaded image with %s', async (_case, query) => {
     held = new Set(['image/upload/clip', 'video/upload/clip']);
 
@@ -307,6 +320,38 @@ describe('next-tinacms-cloudinary delete', () => {
     expect(res.json).toHaveBeenCalledWith({
       err: undefined,
       public_id: 'clip',
+    });
+  });
+
+  it.each([
+    'upload',
+    'private',
+    'authenticated',
+    'list',
+    'fetch',
+    'facebook',
+    'twitter',
+    'twitter_name',
+    'gravatar',
+    'youtube',
+    'hulu',
+    'vimeo',
+    'animoto',
+    'worldstarhiphop',
+    'dailymotion',
+    'multi',
+    'text',
+    'url2png',
+    'asset',
+    'instagram',
+  ])('passes the %s delivery type to Cloudinary', async (type) => {
+    held = new Set();
+
+    await remove('clip', { resource_type: 'image', type });
+
+    expect(uploader.destroy.mock.calls[0][1]).toEqual({
+      resource_type: 'image',
+      type,
     });
   });
 

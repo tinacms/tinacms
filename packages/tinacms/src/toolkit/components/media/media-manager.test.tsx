@@ -148,6 +148,70 @@ describe('MediaPicker highlighted tile', () => {
   );
 });
 
+describe('MediaPicker selection on a later page', () => {
+  it.each(['Grid view', 'List view'])(
+    'never highlights the file of another kind that shares its id (%s)',
+    async (view) => {
+      const of = (kind: string): Media => ({
+        ...file('clip'),
+        src: `https://res.cloudinary.com/demo/${kind}/upload/v1/clip`,
+        thumbnails: undefined,
+      });
+      const remove = vi.fn(async () => {});
+      const { cms, media } = buildCms({
+        delete: remove,
+        async list({ offset }) {
+          return offset
+            ? { items: [of('video')], nextOffset: undefined }
+            : { items: [of('image')], nextOffset: 'next' };
+        },
+      });
+      vi.stubGlobal(
+        'IntersectionObserver',
+        class {
+          constructor(private seen: IntersectionObserverCallback) {}
+          observe() {
+            this.seen([{ isIntersecting: true } as any], this as any);
+          }
+          disconnect() {}
+          unobserve() {}
+        }
+      );
+      renderPicker(cms);
+      const user = userEvent.setup();
+      await waitFor(() => expect(screen.getAllByTitle('clip')).toHaveLength(2));
+      await user.click(screen.getByRole('button', { name: view }));
+      const last = screen.getAllByRole('listitem').at(-1);
+      await user.click(last.querySelector('button') ?? last);
+      expect(highlighted()).toHaveLength(1);
+
+      // The new listing stops at page one, where only the image is.
+      vi.stubGlobal(
+        'IntersectionObserver',
+        class {
+          observe() {}
+          disconnect() {}
+          unobserve() {}
+        }
+      );
+      await act(async () => {
+        media.pageSize = 1;
+      });
+      await waitFor(() =>
+        expect(screen.getAllByRole('listitem')).toHaveLength(1)
+      );
+
+      expect(highlighted()).toHaveLength(0);
+      fireEvent.click(screen.getByText('Delete').closest('button'));
+      await act(async () => {
+        fireEvent.click(modal().getByText('Delete').closest('button'));
+      });
+      expect(remove).toHaveBeenCalledWith(of('video'));
+      vi.unstubAllGlobals();
+    }
+  );
+});
+
 describe('MediaPicker rename action', () => {
   it('shows Rename when the store implements it', async () => {
     const { cms } = buildCms({ rename: vi.fn() });

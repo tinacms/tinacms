@@ -100,6 +100,18 @@ describe('image field accept guard', () => {
     );
   });
 
+  // A numbered Cloudinary id can keep an inner dot, as `photo.jpg-1` does.
+  it('falls back to src when the dot in the filename starts no file type', async () => {
+    const { onSelect, onChange, error } = renderField('jpg');
+    const src =
+      'https://res.cloudinary.com/demo/image/upload/v1/photo.jpg-1.jpg';
+
+    await onSelect({ ...media('photo.jpg-1'), src });
+
+    expect(error).not.toHaveBeenCalled();
+    expect(onChange).toHaveBeenCalledWith(src);
+  });
+
   it('still refuses an extension-less filename whose src does not match', async () => {
     const { onSelect, onChange, error } = renderField('png');
 
