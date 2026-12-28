@@ -98,9 +98,11 @@ const indexDate = (value: string) =>
     ? `${value}Z`
     : value;
 
-const parseDatetimeUTC = (value: unknown, normalize = indexDate): string => {
-  const n = Number(value);
-  const d = Number.isNaN(n) ? new Date(normalize(String(value))) : new Date(n);
+const parseDatetimeUTC = (value: unknown, useISO = false): string => {
+  const n = useISO && typeof value === 'string' ? NaN : Number(value);
+  const d = Number.isNaN(n)
+    ? new Date(useISO ? ensureUTC(String(value)) : indexDate(String(value)))
+    : new Date(n);
   return Number.isNaN(d.getTime()) ? String(value) : d.toISOString();
 };
 
@@ -242,10 +244,7 @@ export const coerceFilterChainOperands = (
             throw new Error(
               'Expected a non-null datetime. Use exists to check presence.'
             );
-          return parseDatetimeUTC(
-            value,
-            filter.list || !legacyScalars ? ensureUTC : indexDate
-          );
+          return parseDatetimeUTC(value, filter.list || !legacyScalars);
         };
         const { rightOperand } = filter;
         result.push({
@@ -393,10 +392,7 @@ export const makeFilter = ({
         operands = resolvedValues.map(Number);
       } else if (dataType === 'datetime') {
         operands = resolvedValues.map((value) =>
-          parseDatetimeUTC(
-            value,
-            isList || !legacyScalars ? ensureUTC : indexDate
-          )
+          parseDatetimeUTC(value, isList || !legacyScalars)
         );
       } else if (dataType === 'boolean') {
         operands = resolvedValues.map(

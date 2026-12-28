@@ -946,7 +946,7 @@ export class Database {
           const collections = schema.getCollections();
           for (const collection of collections) {
             const storedName = (field: TinaField<true>) =>
-              'isBody' in field &&
+              field.type === 'string' &&
               field.isBody &&
               ['md', 'mdx'].includes(collection.format)
                 ? '$_body'

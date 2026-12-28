@@ -758,7 +758,8 @@ describe('index', () => {
       expect((resolver as any).buildFieldMutations).toHaveBeenCalledWith(
         fieldValue,
         objectField,
-        undefined
+        undefined,
+        false
       );
       expect(result).toEqual({ subtitle: 'About', transformed: true });
     });
@@ -808,7 +809,8 @@ describe('index', () => {
       expect((resolver as any).buildFieldMutations).toHaveBeenCalledWith(
         { heading: 'Welcome' },
         heroTemplate,
-        undefined
+        undefined,
+        false
       );
       expect(result).toEqual({
         heading: 'Welcome',

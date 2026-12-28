@@ -488,8 +488,6 @@ export const resolve = async ({
                 if (!unionValue) {
                   const unionArgs = args as { relativePath?: string };
                   if (unionArgs.relativePath) {
-                    // FIXME: there is a bug in the lookup generation where the create fieldname is not generated.
-                    // Therefore, you cannot create a new item using create{{ COLLECTION-NAME }}.
                     assertShape<{
                       relativePath: string;
                     }>(args, (yup) =>

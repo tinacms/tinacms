@@ -1186,6 +1186,7 @@ export class Builder {
       this.addToLookupMap({
         type: name,
         resolveType: 'unionData',
+        ...(collection && { [NAMER.createName([collection.name])]: 'create' }),
         collection: collection?.name,
         typeMap,
       });

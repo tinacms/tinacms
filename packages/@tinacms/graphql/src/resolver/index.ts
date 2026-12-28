@@ -575,6 +575,8 @@ export class Resolver {
     field: Collectable,
     existingData?: Record<string, any> | Record<string, any>[]
   ) => {
+    const markdown =
+      'format' in field && (field.format === 'md' || field.format === 'mdx');
     if (field.fields) {
       const objectTemplate = field;
       if (Array.isArray(fieldValue)) {
@@ -613,7 +615,8 @@ export class Resolver {
           fieldValue,
           //@ts-ignore
           objectTemplate,
-          existingData
+          existingData,
+          markdown
         );
       }
     }
@@ -675,7 +678,8 @@ export class Resolver {
             !Array.isArray(existingData) &&
               existingData?._template === templateName
               ? existingData
-              : undefined
+              : undefined,
+            markdown
           )),
           //@ts-ignore
           _template: template.name,
@@ -1912,7 +1916,8 @@ export class Resolver {
   private buildFieldMutations = async (
     fieldParams: FieldParams,
     template: Template<true>,
-    existingData?: Record<string, any>
+    existingData?: Record<string, any>,
+    markdown = false
   ) => {
     const accum: { [key: string]: unknown } = {};
     for (const field of template.fields) {
@@ -2136,6 +2141,27 @@ export class Resolver {
           // @ts-ignore
           throw new Error(`No mutation builder for field type ${field.type}`);
       }
+    }
+    const body =
+      markdown &&
+      template.fields.find(
+        (f) =>
+          f.partialUpdates &&
+          'isBody' in f &&
+          f.isBody &&
+          Object.hasOwn(fieldParams, f.name)
+      );
+    if (
+      body &&
+      (!('format' in template) ||
+        Object.keys(accum).length > 1 ||
+        Object.keys(existingData ?? {}).some(
+          (key) => key !== body.name && !storageKeys.has(key)
+        ))
+    ) {
+      const value = accum[body.name];
+      if (typeof value === 'string' && value && !value.startsWith('\n'))
+        accum[body.name] = '\n' + value;
     }
     return existingData && template.fields.some((field) => field.partialUpdates)
       ? preserveKeyOrder(existingData, accum)

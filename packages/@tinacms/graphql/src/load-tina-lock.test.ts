@@ -1360,6 +1360,7 @@ it('preserves YAML timestamps and quoted strings on partial updates', async () =
 it.each([
   ['md', ''],
   ['md', '\n'],
+  ['md', '---\nSection\n---\n'],
   ['mdx', ''],
   ['mdx', '\n'],
 ])(
@@ -1380,6 +1381,8 @@ it.each([
       path,
       `---\ntitle: Old\npublishDate: 2026-04-01\n---\n${spacing}Hello\n`
     );
+    const indexes = await database.getIndexDefinitions(database.contentLevel);
+    expect(indexes.post.body?.fields[0]?.name).not.toBe('$_body');
     for (const title of ['Edited', 'Again']) {
       const saved = await resolve({
         database,
@@ -1390,12 +1393,12 @@ it.each([
           '",params:{title:$title}){title}}',
       });
       expect(saved.errors).toBeUndefined();
-      const [, front, body] = readFile().split('---\n');
+      const [, front, ...body] = readFile().split('---\n');
       expect(yaml.safeLoad(front)).toEqual({
         title,
         publishDate: new Date('2026-04-01'),
       });
-      expect(body).toBe(spacing + 'Hello\n');
+      expect(body.join('---\n')).toBe(spacing + 'Hello\n');
       await database.indexContentByPaths([path]);
     }
   }
@@ -1459,6 +1462,23 @@ it('keeps existing v4 JSON keys in file order before adding new keys', async () 
   ]);
 });
 
+it('keeps the layout of a replacement body with retired front matter', async () => {
+  const fields = [{ name: 'body', type: 'string', isBody: true }];
+  const { database, readFile } = await indexDocument(
+    { ...lock, schema: { collections: [{ ...post, format: 'md', fields }] } },
+    'posts/main.md',
+    '---\nretired: kept\n---\nOld\n'
+  );
+  const result = await resolve({
+    database,
+    variables: {},
+    query:
+      'mutation{updatePost(relativePath:"main.md",params:{body:"New"}){id}}',
+  });
+  expect(result.errors).toBeUndefined();
+  expect(readFile()).toBe('---\nretired: kept\n---\n\nNew\n');
+});
+
 it.each(['md', 'mdx'])(
   'clears an optional v4 string body in %s',
   async (format) => {
@@ -1472,6 +1492,14 @@ it.each(['md', 'mdx'])(
       path,
       '---\ntitle: Hello\n---\n\nOld body\n'
     );
+    const replaced = await resolve({
+      database,
+      variables: { path: 'main.' + format },
+      query:
+        'mutation($path:String!){updatePost(relativePath:$path,params:{body:"New"}){title}}',
+    });
+    expect(replaced.errors).toBeUndefined();
+    expect(readFile()).toBe('---\ntitle: Hello\n---\n\nNew\n');
     const result = await resolve({
       database,
       variables: { path: 'main.' + format },
@@ -2748,10 +2776,10 @@ it('saves, reindexes and filters datetime arrays', async () => {
     });
   const first = '2025-05-03T12:30:00.000Z';
   const second = '2024-06-30T10:00:00.000Z';
-  const matchingDates = async (sort?: string) => {
+  const matchingDates = async (sort?: string, date = second) => {
     const result = await resolve({
       database,
-      variables: { sort, date: second },
+      variables: { sort, date },
       silenceErrors: true,
       query:
         'query($sort:String, $date:String!) { postConnection(sort:$sort, filter:{ dates:{eq:$date} }) { totalCount } }',
@@ -2788,6 +2816,8 @@ it('saves, reindexes and filters datetime arrays', async () => {
       expect(await matchingDates('dates')).toEqual({ totalCount: 1 });
     }
   }
+  expect((await save(['2026'])).errors).toBeUndefined();
+  expect(await matchingDates('dates', '2026')).toEqual({ totalCount: 1 });
   const cleared = await save(null);
   expect(cleared.errors).toBeUndefined();
   expect(cleared.data?.updatePost).toEqual({ dates: null });
@@ -2829,6 +2859,15 @@ it.each([false, true])(
       'posts/post.json',
       JSON.stringify(initial)
     );
+    const duplicate = await resolve({
+      database,
+      variables: {},
+      silenceErrors: true,
+      query:
+        'mutation { createPost(relativePath:"post.json",params:{article:{title:"Replacement",notes:[{type:"root",children:[{type:"p",children:[{text:"Text"}]}]}]}}){__typename} }',
+    });
+    expect(duplicate.errors?.[0].message).toMatch(/already exists/);
+    expect(JSON.parse(readFile())).toEqual(initial);
     for (const [title, query] of [
       [
         'First',

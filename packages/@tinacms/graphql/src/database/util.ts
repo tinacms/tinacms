@@ -18,61 +18,24 @@ import { Bridge } from './bridge';
 
 export { normalizePath };
 
+const disabledEngine = (language: string) => {
+  const reject = () => {
+    throw new Error(
+      `${language} execution in frontmatter is not allowed for security reasons`
+    );
+  };
+  return { parse: reject, stringify: reject };
+};
+
 const matterEngines = {
   toml: {
     parse: (val) => toml.parse(val),
     stringify: (val) => toml.stringify(val),
   },
-  // Disable JavaScript and CoffeeScript execution to prevent code execution vulnerability (CVE)
-  // gray-matter executes JS/Coffee code by default, which is a security risk
-  js: {
-    parse: () => {
-      throw new Error(
-        'JavaScript execution in frontmatter is not allowed for security reasons'
-      );
-    },
-    stringify: () => {
-      throw new Error(
-        'JavaScript execution in frontmatter is not allowed for security reasons'
-      );
-    },
-  },
-  javascript: {
-    parse: () => {
-      throw new Error(
-        'JavaScript execution in frontmatter is not allowed for security reasons'
-      );
-    },
-    stringify: () => {
-      throw new Error(
-        'JavaScript execution in frontmatter is not allowed for security reasons'
-      );
-    },
-  },
-  coffee: {
-    parse: () => {
-      throw new Error(
-        'CoffeeScript execution in frontmatter is not allowed for security reasons'
-      );
-    },
-    stringify: () => {
-      throw new Error(
-        'CoffeeScript execution in frontmatter is not allowed for security reasons'
-      );
-    },
-  },
-  coffeescript: {
-    parse: () => {
-      throw new Error(
-        'CoffeeScript execution in frontmatter is not allowed for security reasons'
-      );
-    },
-    stringify: () => {
-      throw new Error(
-        'CoffeeScript execution in frontmatter is not allowed for security reasons'
-      );
-    },
-  },
+  js: disabledEngine('JavaScript'),
+  javascript: disabledEngine('JavaScript'),
+  coffee: disabledEngine('CoffeeScript'),
+  coffeescript: disabledEngine('CoffeeScript'),
 };
 
 export const stringifyFile = (
@@ -113,11 +76,14 @@ export const stringifyFile = (
         },
       };
       const ok = matter.stringify(
-        typeof $_body === 'undefined'
-          ? ''
-          : partialUpdates
-            ? $_body
-            : `\n${$_body}`,
+        {
+          content:
+            typeof $_body === 'undefined'
+              ? ''
+              : partialUpdates
+                ? $_body
+                : `\n${$_body}`,
+        },
         strippedContent,
         {
           language: markdownParseConfig?.frontmatterFormat ?? 'yaml',
