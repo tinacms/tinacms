@@ -779,7 +779,7 @@ describe('compileSchema array options', () => {
   it('rejects a list display it does not know, and a display on a list of values', () => {
     for (const display of ['collapsible', 'drillIn']) {
       expect(() =>
-        compileSchema(configWith(blocks({ display }), plugins))
+        compileSchema(configWith(blocks({ display, of: undefined }), plugins))
       ).not.toThrow();
     }
     expect(() =>

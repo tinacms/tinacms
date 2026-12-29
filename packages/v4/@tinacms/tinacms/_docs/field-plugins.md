@@ -437,14 +437,18 @@ in the plugin; the collection supplies only the data that configures it.
 
 ```ts
 // Wrong. A function is not JSON, and this does not compile.
-{
+const wrong: FieldDefinition = {
   type: 'string',
   name: 'slug',
   validators: [{ name: 'custom', args: [(value) => value.length > 3] }],
-}
+};
 
 // Correct. The plugin holds the logic; the collection supplies the number.
-{ type: 'string', name: 'slug', validators: [minLength(3)] }
+const slug: FieldDefinition = {
+  type: 'string',
+  name: 'slug',
+  validators: [minLength(3)],
+};
 ```
 
 A rule that one collection needs, and that no data can configure, is a field

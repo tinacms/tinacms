@@ -298,7 +298,7 @@ const assertTemplatesArrayOptions = (collections: CollectionSchema[]): void => {
       const where = `The array "${String(node.name)}" in collection "${collection.name}"`;
       if ('display' in node && node.display !== undefined) {
         invariant(
-          !('of' in node) && isListDisplay(node.display),
+          node.of === undefined && isListDisplay(node.display),
           'schema-array-display-invalid',
           `${where} sets "display" to ${JSON.stringify(node.display)}. "display" takes ${LIST_DISPLAYS.map((display) => `"${display}"`).join(' or ')} and only applies to an array with "fields" or "templates".`
         );
