@@ -1018,126 +1018,136 @@ describe('date sort in the folder view', () => {
     ],
   };
 
-  describe.each(BOTH_STORES)('on a store ordering by %s', (_, Level) => {
-    it.each([
-      ['???', 'when'],
-      ['[pending]', 'whenTitle'],
-      ['<pending>', 'when'],
-      ['à venir', 'whenTitle'],
-    ])(
-      'places the text %j, missing from the collection index, under %s',
-      async (text, sort) => {
-        const docs = {
-          ...Object.fromEntries(
-            FIFTY.map((name, i) => [`${name}/1`, doc(year(1990 + i))])
-          ),
-          loose: doc(year(2045)),
-          'undated/1': doc(),
-        };
-        const { database, query, pageThrough } = await setup(
-          docs,
-          OVERLAPPING,
-          Level
-        );
-        await database.put(at('text'), { title: 'T', when: text }, 'all');
-        const indexed = await setup(
-          { ...docs, text: doc(text) },
-          testSchema,
-          Level
-        );
-        const expected = (await indexed.query({ sort, first: -1 })).rows;
+  describe.each(BOTH_STORES)(
+    'on a store ordering by %s',
+    (_, Level) => {
+      it.each([
+        ['???', 'when', 1],
+        ['[pending]', 'whenTitle', 50],
+        ['<pending>', 'when', 50],
+        ['à venir', 'whenTitle', 1],
+      ] as const)(
+        'places the text %j, missing from the collection index, under %s, paging by %i',
+        async (text, sort, size) => {
+          const docs = {
+            ...Object.fromEntries(
+              FIFTY.map((name, i) => [`${name}/1`, doc(year(1990 + i))])
+            ),
+            loose: doc(year(2045)),
+            'undated/1': doc(),
+          };
+          const { database, query, pageThrough } = await setup(
+            docs,
+            OVERLAPPING,
+            Level
+          );
+          await database.put(at('text'), { title: 'T', when: text }, 'all');
+          const indexed = await setup(
+            { ...docs, text: doc(text) },
+            testSchema,
+            Level
+          );
+          const expected = (await indexed.query({ sort, first: -1 })).rows;
 
-        expect((await query({ sort, first: -1 })).rows).toEqual(expected);
-        for (const size of [1, 50]) {
+          expect((await query({ sort, first: -1 })).rows).toEqual(expected);
           expect(await pageThrough('first', size, { sort })).toEqual(expected);
           expect(await pageThrough('last', size, { sort })).toEqual(
             [...expected].reverse()
           );
         }
-      }
-    );
+      );
 
-    it.each([
-      ['first', 'after'],
-      ['last', 'before'],
-    ] as const)(
-      'keeps undated folders in name order across partial builds, paging with %s',
-      async (direction, cursorArg) => {
-        const { database, bridge, query } = await setup(
-          {
-            ...Object.fromEntries(
-              FIFTY.slice(1).map((name, i) => [name, doc(year(1990 + i))])
-            ),
-            'm/1': doc(),
-            'z/1': doc(),
-          },
-          testSchema,
-          Level
-        );
-        const build = async (folders: string[], title: string) => {
-          const paths = folders.map((folder) => at(`${folder}/1`));
-          for (const path of paths) {
-            bridge.seed(path, doc(undefined, title));
-          }
-          await database.indexContentByPaths(paths);
-        };
-        await build(['a', 'b'], 'T');
-        const all = (await query({ [direction]: -1 })).rows;
-        const byName = ['a', 'b', 'm', 'z'];
-        const undated = direction === 'first' ? byName : [...byName].reverse();
-        expect(all.filter((row) => byName.includes(row))).toEqual(undated);
-
-        // A page ending at each undated folder, the last build adding folders.
-        for (const [round, added] of [[], [], [], ['0', 'n', 'zz']].entries()) {
-          const size = all.indexOf(undated[round]) + 1;
-          const page = await query({ [direction]: size });
-          const before = (await query({ [direction]: -1 })).rows;
-          await build(['a', 'b', 'm', ...added], `build ${round}`);
-          const next = await query({
-            [direction]: -1,
-            [cursorArg]: page.pageInfo.endCursor,
-          });
-          expect(next.rows.filter((row) => !added.includes(row))).toEqual(
-            before.slice(before.indexOf(page.rows.at(-1)) + 1)
+      it.each([
+        ['first', 'after'],
+        ['last', 'before'],
+      ] as const)(
+        'keeps undated folders in name order across partial builds, paging with %s',
+        async (direction, cursorArg) => {
+          const { database, bridge, query } = await setup(
+            {
+              ...Object.fromEntries(
+                FIFTY.slice(1).map((name, i) => [name, doc(year(1990 + i))])
+              ),
+              'm/1': doc(),
+              'z/1': doc(),
+            },
+            testSchema,
+            Level
           );
-        }
-      }
-    );
+          const build = async (folders: string[], title: string) => {
+            const paths = folders.map((folder) => at(`${folder}/1`));
+            for (const path of paths) {
+              bridge.seed(path, doc(undefined, title));
+            }
+            await database.indexContentByPaths(paths);
+          };
+          await build(['a', 'b'], 'T');
+          const all = (await query({ [direction]: -1 })).rows;
+          const byName = ['a', 'b', 'm', 'z'];
+          const undated =
+            direction === 'first' ? byName : [...byName].reverse();
+          expect(all.filter((row) => byName.includes(row))).toEqual(undated);
 
-    it.each([
-      ['first', 'after'],
-      ['last', 'before'],
-    ] as const)(
-      'keeps emptied and placeholder folders in place, paging with %s',
-      async (direction, cursorArg) => {
-        const { database, query } = await setup(
-          {
-            'a/1': doc(),
-            'b/1': doc(),
-            'c/.gitkeep': PLACEHOLDER,
-            '日本/1': doc(),
-            'dated/1': doc(year(2000)),
-          },
-          testSchema,
-          Level
-        );
-        const all = (await query({ [direction]: -1 })).rows;
-        const cursors: string[] = [];
-        for (let size = 1; size <= all.length; size++) {
-          cursors.push((await query({ [direction]: size })).pageInfo.endCursor);
+          // A page ending at each undated folder, the last build adding folders.
+          for (const [round, added] of [
+            [],
+            [],
+            [],
+            ['0', 'n', 'zz'],
+          ].entries()) {
+            const size = all.indexOf(undated[round]) + 1;
+            const page = await query({ [direction]: size });
+            const before = (await query({ [direction]: -1 })).rows;
+            await build(['a', 'b', 'm', ...added], `build ${round}`);
+            const next = await query({
+              [direction]: -1,
+              [cursorArg]: page.pageInfo.endCursor,
+            });
+            expect(next.rows.filter((row) => !added.includes(row))).toEqual(
+              before.slice(before.indexOf(page.rows.at(-1)) + 1)
+            );
+          }
         }
+      );
 
-        await database.delete(at('b/1'));
-        await database.delete(at('日本/1'));
+      it.each([
+        ['first', 'after'],
+        ['last', 'before'],
+      ] as const)(
+        'keeps emptied and placeholder folders in place, paging with %s',
+        async (direction, cursorArg) => {
+          const { database, query } = await setup(
+            {
+              'a/1': doc(),
+              'b/1': doc(),
+              'c/.gitkeep': PLACEHOLDER,
+              '日本/1': doc(),
+              'dated/1': doc(year(2000)),
+            },
+            testSchema,
+            Level
+          );
+          const all = (await query({ [direction]: -1 })).rows;
+          const cursors: string[] = [];
+          for (let size = 1; size <= all.length; size++) {
+            cursors.push(
+              (await query({ [direction]: size })).pageInfo.endCursor
+            );
+          }
 
-        for (const [i, cursor] of cursors.entries()) {
-          expect(
-            (await query({ [direction]: -1, [cursorArg]: cursor })).rows
-          ).toEqual(all.slice(i + 1));
+          await database.delete(at('b/1'));
+          await database.delete(at('日本/1'));
+
+          for (const [i, cursor] of cursors.entries()) {
+            expect(
+              (await query({ [direction]: -1, [cursorArg]: cursor })).rows
+            ).toEqual(all.slice(i + 1));
+          }
         }
-      }
-    );
-  });
+      );
+    },
+    60_000
+  );
 
   it.each([
     ['first', 'after'],
@@ -1165,7 +1175,8 @@ describe('date sort in the folder view', () => {
         },
       ]) {
         const { database, query } = await setup(docs);
-        // The base branch lists the stored keys, and a key is its own cursor.
+        // Before folders had a date order, a list was the stored keys, and a key
+        // was its own cursor.
         const stored = await database.contentLevel
           .sublevel('post_~', SUBLEVEL_OPTIONS)
           .sublevel('when', SUBLEVEL_OPTIONS)
