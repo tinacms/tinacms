@@ -24,6 +24,7 @@ import type {
   CollectionSchema,
   DocumentShape,
   TinaDocument,
+  FieldDefinition,
 } from '../../../core/schema/types';
 import { createValidatorRegistry } from '../../../core/validator/registry';
 import {
@@ -970,7 +971,11 @@ describe('AC9 & AC10: required object validation and list item error isolation',
       Component: () => null,
       serialize: (value) => (value === 'omit' ? undefined : value),
     });
-    const tags = t.array({ name: 'tags', of: { name: 'tag', type: 'custom' } });
+    const tags = {
+      name: 'tags',
+      type: 'array',
+      of: { name: 'tag', type: 'custom' },
+    } as unknown as FieldDefinition;
     expect(
       digestDocument({ tags: ['a', 'omit', null, 'b'] }, [tags], { registry })
     ).toEqual({ tags: ['a', null, 'b'] });

@@ -60,6 +60,8 @@ The endpoint is configured per Data Layer:
 The content schema (`defineConfig({ schema: { collections: [...] } })`) drives type generation:
 
 ```ts
+import { defineConfig, defineCollection, required } from '@tinacms/tinacms'
+
 defineConfig({
   schema: {
     collections: [
@@ -68,8 +70,8 @@ defineConfig({
         path: 'content/posts',
         format: 'mdx',
         fields: [
-          t.string({ name: 'title', label: 'Title', required: true }),
-          t.richText({ name: 'body', label: 'Body' }),
+          { type: 'string', name: 'title', label: 'Title', validators: [required()] },
+          { type: 'rich-text', name: 'body', label: 'Body' },
         ],
       }),
     ],
