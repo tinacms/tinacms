@@ -46,6 +46,7 @@ import {
   ARRAY_ITEM_VALUE_SEPARATOR,
   type BatchOp,
   CONTENT_ROOT_PREFIX,
+  DATE_ORDER_CURSOR_SUFFIX,
   type DelOp,
   INDEX_KEY_FIELD_SEPARATOR,
   type Level,
@@ -1087,10 +1088,13 @@ export class Database {
       reverse: boolean;
     } = { reverse: !!last };
 
+    const cursor = atob(after || before || '');
+    const isDateOrderCursor = cursor.endsWith(DATE_ORDER_CURSOR_SUFFIX);
+    const cursorKey = isDateOrderCursor ? cursor.slice(0, -1) : cursor;
     if (after) {
-      query.gt = atob(after);
+      query.gt = cursorKey;
     } else if (before) {
-      query.lt = atob(before);
+      query.lt = cursorKey;
     }
     const tinaSchema = await this.getSchema(this.contentLevel);
     const collection = tinaSchema.getCollection(queryOptions.collection);
@@ -1162,23 +1166,22 @@ export class Database {
     const subfolderRegex = new RegExp(valuesRegex, 's');
     const itemFilter = makeFilter({ filterChain });
 
+    // A cursor from before folders had a date order goes on in the order it had.
     const isDateSortedFolder =
+      (!cursor || isDateOrderCursor) &&
       !!folder &&
       !filterChain.length &&
       indexDefinition?.fields?.[0]?.type === 'datetime' &&
       !indexDefinition.fields[0].list;
-    const collectionIndex = (sortKey: string) =>
-      makeIndexSublevel(
-        level.sublevel(collection.name, SUBLEVEL_OPTIONS),
-        sortKey
-      );
     const folderRows = isDateSortedFolder
       ? await makeDateSortedFolderRows({
           folder,
           collection,
           folderIndex: sublevel,
-          collectionIndex: collectionIndex(sort),
-          pathIndex: collectionIndex(DEFAULT_COLLECTION_SORT_KEY),
+          collectionIndex: makeIndexSublevel(
+            level.sublevel(collection.name, SUBLEVEL_OPTIONS),
+            sort
+          ),
           records: rootLevel,
           range: query,
         })
@@ -1237,9 +1240,15 @@ export class Database {
         break;
       }
 
-      startKey = startKey || key || '';
-      endKey = key || '';
-      edges = [...edges, { cursor: key, path: filepath, value: itemRecord }];
+      const rowCursor = isDateSortedFolder
+        ? `${key}${DATE_ORDER_CURSOR_SUFFIX}`
+        : key;
+      startKey = startKey || rowCursor || '';
+      endKey = rowCursor || '';
+      edges = [
+        ...edges,
+        { cursor: rowCursor, path: filepath, value: itemRecord },
+      ];
     }
 
     const hydratedEdges = await sequential(

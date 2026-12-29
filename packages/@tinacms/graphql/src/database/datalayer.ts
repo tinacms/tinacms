@@ -767,6 +767,11 @@ const DATE_LENGTH = 'YYYY-MM-DDTHH:mm:ss.sssZ'.length;
 
 const KEY_PAGE_SIZE = 1000;
 
+const RECORD_READS_AT_ONCE = 50;
+
+// What Upstash returns in one request.
+const SUBFOLDER_KEYS_TO_WALK = 50;
+
 // Without a limit, Upstash sends one request per 50 keys.
 async function* readKeys(index: IndexSublevel, { gte, lt }: KeyRange = {}) {
   const end = lt === undefined ? {} : { lt };
@@ -817,12 +822,26 @@ async function* readFolderIndex(
     }
     return;
   }
-  for await (const key of index.keys(range)) {
-    if (key.startsWith(FOLDER_KEY_PREFIX)) {
-      yield* undated;
-      return yield* index.keys(range.reverse ? below : above);
+  const keys = index.keys(range);
+  // Opened with the first read, so both see the same version of the index.
+  const beyondSubfolders = index.keys(range.reverse ? below : above);
+  try {
+    let subfolders = 0;
+    for await (const key of keys) {
+      if (!key.startsWith(FOLDER_KEY_PREFIX)) {
+        yield key;
+        continue;
+      }
+      subfolders++;
+      if (subfolders === 1) {
+        yield* undated;
+      }
+      if (subfolders === SUBFOLDER_KEYS_TO_WALK) {
+        return yield* beyondSubfolders;
+      }
     }
-    yield key;
+  } finally {
+    await beyondSubfolders.close();
   }
 }
 
@@ -848,7 +867,6 @@ export const makeDateSortedFolderRows = async ({
   collection,
   folderIndex,
   collectionIndex,
-  pathIndex,
   records,
   range,
 }: {
@@ -856,7 +874,6 @@ export const makeDateSortedFolderRows = async ({
   collection: Collection<true>;
   folderIndex: IndexSublevel;
   collectionIndex: IndexSublevel;
-  pathIndex: IndexSublevel;
   records: IndexSublevel;
   range: IndexRange;
 }) => {
@@ -879,7 +896,11 @@ export const makeDateSortedFolderRows = async ({
   const names = new Map<string, string>();
   const recordPaths = new Map<string, string>();
   const subfolders = new Map<string, { path: string; pathInFolder: string }>();
-  for await (const documentPath of readKeys(pathIndex)) {
+  // Records include folder placeholders, which no index lists.
+  const contentRange = collection.path
+    ? { gte: `${collection.path}/`, lt: `${collection.path}0` }
+    : {};
+  for await (const documentPath of readKeys(records, contentRange)) {
     const folders = folderNamesForDocument(documentPath, collection.path || '');
     const depth = folders.indexOf(folder);
     const child = depth === -1 ? undefined : folders[depth + 1];
@@ -898,17 +919,18 @@ export const makeDateSortedFolderRows = async ({
       .join('/');
     subfolders.set(documentPath, { path, pathInFolder });
   }
-  // A folder with no document in the collection index has its name in its record.
-  await Promise.all(
-    [...ownKeys.keys()]
-      .filter((path) => !names.has(path))
-      .map(async (path) => {
+  // A folder emptied since the last full index has its name in its record only.
+  const unnamed = [...ownKeys.keys()].filter((path) => !names.has(path));
+  for (let i = 0; i < unnamed.length; i += RECORD_READS_AT_ONCE) {
+    await Promise.all(
+      unnamed.slice(i, i + RECORD_READS_AT_ONCE).map(async (path) => {
         const record = await records.get(path);
         if (record?.__folderPath) {
           names.set(path, record.__folderPath);
         }
       })
-  );
+    );
+  }
 
   const dated = new Map<string, { key: string; date: string; side: Side }>();
   // Stores disagree on where text sorts among dates, so note the date it follows.
@@ -945,20 +967,17 @@ export const makeDateSortedFolderRows = async ({
   }
 
   // By name, as a full index lists them, whatever order they were indexed in.
+  // No name holds a NUL, so one that starts with another sorts after it.
   const undatedKey = (path: string) =>
-    `${FOLDER_KEY_PREFIX}${names.get(path) ?? path}${INDEX_KEY_FIELD_SEPARATOR}${path}`;
+    `${FOLDER_KEY_PREFIX}${names.get(path) ?? path}\0${INDEX_KEY_FIELD_SEPARATOR}${path}`;
   const cursor = range.gt ?? range.lt;
-  const cursorKey =
-    cursor?.startsWith(FOLDER_KEY_PREFIX) && names.has(pathInKey(cursor))
-      ? undatedKey(pathInKey(cursor))
-      : cursor;
   const undated = [...ownKeys.keys()]
     .filter((path) => !dated.has(path))
     .map(undatedKey)
     .filter(
       (key) =>
-        !cursorKey?.startsWith(FOLDER_KEY_PREFIX) ||
-        (range.gt ? key > cursorKey : key < cursorKey)
+        !cursor?.startsWith(FOLDER_KEY_PREFIX) ||
+        (range.gt ? key > cursor : key < cursor)
     )
     .sort();
   if (range.reverse) {

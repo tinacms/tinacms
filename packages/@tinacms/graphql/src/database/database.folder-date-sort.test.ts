@@ -1059,22 +1059,199 @@ describe('date sort in the folder view', () => {
             (await query({ [direction]: -1, [cursorArg]: cursor })).rows
           ).toEqual(all.slice(i + 1));
         }
-
-        // An undated folder's cursor used to be its stored key.
-        const stored = await database.contentLevel
-          .sublevel('post_~', SUBLEVEL_OPTIONS)
-          .sublevel('when', SUBLEVEL_OPTIONS)
-          .keys({ gte: FOLDER_KEY_PREFIX, lt: INDEX_KEY_FIELD_SEPARATOR })
-          .all();
-        const oldCursor = stored.find((key) => key.startsWith('\x1Cb'));
-        const next = await query({
-          [direction]: -1,
-          [cursorArg]: Buffer.from(oldCursor).toString('base64'),
-        });
-        expect(next.rows).toEqual(all.slice(all.indexOf('b') + 1));
       }
     );
   });
+
+  it.each([
+    ['first', 'after'],
+    ['last', 'before'],
+  ] as const)(
+    'finishes a list opened before folders had a date order, paging with %s',
+    async (direction, cursorArg) => {
+      for (const docs of [
+        Object.fromEntries(
+          Array.from({ length: 51 }, (_, i) => [
+            `f${String(i).padStart(2, '0')}/1`,
+            doc(year(1980 + i)),
+          ])
+        ),
+        {
+          ...Object.fromEntries(
+            Array.from({ length: 60 }, (_, i) => [`p${i}`, doc(year(1970 + i))])
+          ),
+          ...Object.fromEntries(
+            Array.from({ length: 8 }, (_, i) => [
+              `g${i}/1`,
+              doc(i < 6 ? year(1985 + 7 * i) : undefined),
+            ])
+          ),
+        },
+      ]) {
+        const { database, query } = await setup(docs);
+        // The base branch lists the stored keys, and a key is its own cursor.
+        const stored = await database.contentLevel
+          .sublevel('post_~', SUBLEVEL_OPTIONS)
+          .sublevel('when', SUBLEVEL_OPTIONS)
+          .keys({ reverse: direction === 'last', limit: 50 })
+          .all();
+        const one: string[] = [];
+        for (const key of stored) {
+          const path = key.split(INDEX_KEY_FIELD_SEPARATOR).at(-1);
+          const record = await database.get<{ __folderBasename?: string }>(
+            path
+          );
+          one.push(
+            record.__folderBasename ??
+              path.slice('content/posts/'.length, -'.json'.length)
+          );
+        }
+
+        const next = await query({
+          [direction]: 50,
+          [cursorArg]: Buffer.from(stored.at(-1)).toString('base64'),
+        });
+
+        expect([...one, ...next.rows].sort()).toEqual(
+          (await query({ first: -1 })).rows.sort()
+        );
+      }
+    }
+  );
+
+  it.each(['first', 'last'] as const)(
+    'lists a folder name before a longer one that starts with it, paging with %s',
+    async (direction) => {
+      const { query, pageThrough } = await setup({
+        'a/1': doc(),
+        'a\tb/1': doc(),
+        'ab/1': doc(),
+        'dated/1': doc(year(2000)),
+      });
+      const oldestFirst = ['a', 'a\tb', 'ab', 'dated'];
+      const expected =
+        direction === 'first' ? oldestFirst : [...oldestFirst].reverse();
+
+      expect((await query({ [direction]: -1 })).rows).toEqual(expected);
+      expect(await pageThrough(direction, 1)).toEqual(expected);
+    }
+  );
+
+  it.each([
+    ['first', 1],
+    ['last', 1],
+    ['first', 60],
+    ['last', 60],
+  ] as const)(
+    'lists a text date once when it is corrected during a read, with %s and %i subfolders',
+    async (direction, subfolders) => {
+      const { database, level, query } = await setup({
+        loose: doc(year(2002)),
+        corrected: doc('\tTBD'),
+        ...Object.fromEntries(
+          Array.from({ length: subfolders }, (_, i) => [
+            `f${i}/1`,
+            doc(i % 2 ? year(2001) : undefined),
+          ])
+        ),
+      });
+      const prototype = prototypeWith(level, 'keys');
+      const open = prototype.keys;
+      let saved = false;
+      const spy = vi.spyOn(prototype, 'keys').mockImplementation(function (
+        this: MemoryLevel,
+        ...args: unknown[]
+      ) {
+        const iterator = open.apply(this, args);
+        if (this.prefixKey('', 'utf8').includes('post_~')) {
+          const next = iterator.next.bind(iterator);
+          iterator.next = async () => {
+            const key = await next();
+            if (!saved) {
+              saved = true;
+              await database.put(
+                at('corrected'),
+                { title: 'T', when: year(2025) },
+                'post'
+              );
+            }
+            return key;
+          };
+        }
+        return iterator;
+      });
+
+      const { rows } = await query({ [direction]: -1 });
+      spy.mockRestore();
+
+      expect(saved).toBe(true);
+      expect(rows.filter((row) => row === 'corrected')).toHaveLength(1);
+      expect((await query({ last: 1 })).rows).toEqual(['corrected']);
+    }
+  );
+
+  it.each([
+    ['holding only a placeholder', 3000, '.gitkeep', 0],
+    ['emptied by delete', 120, '1', 120],
+  ])(
+    'reads few records at a time for folders %s',
+    async (_, count, name, most) => {
+      const folders = Array.from({ length: count }, (_, i) => `e${i}`);
+      const { database, level } = await setup({
+        ...Object.fromEntries(
+          folders.map((folder) => [
+            `${folder}/${name}`,
+            name === '.gitkeep' ? PLACEHOLDER : doc(),
+          ])
+        ),
+        ...Object.fromEntries(FIFTY.map((post) => [post, doc(year(2000))])),
+      });
+      if (name !== '.gitkeep') {
+        for (const folder of folders) {
+          await database.delete(at(`${folder}/${name}`));
+        }
+      }
+      const prototype = prototypeWith(level, 'get');
+      const get = prototype.get;
+      let reads = 0;
+      let open = 0;
+      let peak = 0;
+      const spy = vi.spyOn(prototype, 'get').mockImplementation(async function (
+        this: MemoryLevel,
+        ...args: unknown[]
+      ) {
+        // The record sublevel's own call, not the one it passes down.
+        if (!(this as { prefix?: string }).prefix?.endsWith('~\x1D')) {
+          return get.apply(this, args);
+        }
+        reads++;
+        peak = Math.max(peak, ++open);
+        try {
+          return await get.apply(this, args);
+        } finally {
+          open--;
+        }
+      });
+
+      const { edges } = await database.query(
+        {
+          collection: 'post',
+          folder: '~',
+          sort: 'when',
+          filterChain: [],
+          first: 50,
+        },
+        // Rows' own records are the hydrator's to read, so none are counted.
+        async (path: string) => path
+      );
+      spy.mockRestore();
+
+      expect(edges).toHaveLength(50);
+      expect(reads).toBeLessThanOrEqual(most);
+      expect(peak).toBeLessThanOrEqual(50);
+    },
+    60_000
+  );
 
   it('leaves no read open when a page ends among undated folders', async () => {
     const { level, query } = await setup({
