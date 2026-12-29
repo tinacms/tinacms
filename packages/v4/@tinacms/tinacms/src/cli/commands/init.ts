@@ -22,7 +22,6 @@ import {
   defineConfig,
   localContentPlugin,
   required,
-  t,
 } from '@tinacms/tinacms';
 
 export const postCollection = {
@@ -31,8 +30,8 @@ export const postCollection = {
   path: 'content/posts',
   format: 'mdx',
   fields: [
-    t.string({ name: 'title', label: 'Title', validators: [required()] }),
-    t.richText({ name: 'body', label: 'Body', isBody: true }),
+    { type: 'string', name: 'title', label: 'Title', validators: [required()] },
+    { type: 'rich-text', name: 'body', label: 'Body', isBody: true },
   ],
 } satisfies CollectionSchema;
 
