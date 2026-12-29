@@ -996,7 +996,10 @@ describe('branches', () => {
     addBranch(release, [post]);
     const user = userEvent.setup();
     const first = loadOn(release, postHash);
-    await user.type(await screen.findByLabelText(/^Title\b/), '!');
+    await user.type(
+      await screen.findByRole('textbox', { name: /^Title\b/ }),
+      '!'
+    );
     await waitFor(() =>
       expect(readDraft(toFormId(post), undefined, release)).toBeDefined()
     );
