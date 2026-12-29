@@ -33,7 +33,6 @@ import {
   valueOf,
 } from './pass';
 import {
-  type ArrayChildren,
   FIELD_ACTIONS,
   NO_SUCH_SETTING,
   OBJECT_HEADINGS,
@@ -65,7 +64,6 @@ const ONLY_FOR: Record<string, string[]> = {
   templates: ['rich-text', 'array'],
 };
 
-// The types of a list of single values that the command converts.
 const LIST_TYPES = new Set([
   'string',
   'number',
@@ -83,12 +81,6 @@ const LIST_NAMES = new Set([
   'required',
   'list',
 ]);
-
-// v3's component for a list of objects that names none.
-const LIST_COMPONENTS: Partial<Record<ArrayChildren, string>> = {
-  fields: 'group-list',
-  templates: 'blocks',
-};
 
 const isList = (field: ts.ObjectLiteralExpression): boolean =>
   literalValue(field, 'list')?.kind === ts.SyntaxKind.TrueKeyword &&
@@ -167,7 +159,7 @@ const isConstAssertion = (
 const isReadOnly = (node: ts.Node): boolean =>
   !!node.parent && (isConstAssertion(node.parent) || isReadOnly(node.parent));
 
-// The type literal that takes the text `select`. Any other cast hides it.
+// The `type` literal that takes a new text. Another cast hides it.
 const typeLiteral = (
   field: ts.ObjectLiteralExpression
 ): ts.StringLiteralLike | undefined => {
@@ -399,7 +391,6 @@ const convertSettings = (
   return edits;
 };
 
-// Writes a new text in the quotes of the `type` literal.
 const typeEdit = (field: ts.ObjectLiteralExpression, to: string): Edit => {
   const source = field.getSourceFile();
   const type = typeLiteral(field)!;
@@ -428,13 +419,6 @@ const selectEdits = (
   return edits;
 };
 
-const childrenOf = (field: ts.ObjectLiteralExpression): ArrayChildren => {
-  if (findProperty(field, 'fields')) return 'fields';
-  if (findProperty(field, 'templates')) return 'templates';
-  // A list of single values gets its `of` from this run.
-  return findProperty(field, 'of') || isList(field) ? 'of' : 'none';
-};
-
 // The edits of one field. It also adds the imports and items of `pass`.
 const fieldEdits = (pass: Pass, field: ts.ObjectLiteralExpression): Edit[] => {
   const name = stringOf(field, 'name');
@@ -442,14 +426,13 @@ const fieldEdits = (pass: Pass, field: ts.ObjectLiteralExpression): Edit[] => {
   const list = isList(field);
   const options = type === 'string' && !list ? readOptions(field) : undefined;
   const kind = list || type === 'array' ? 'array' : options ? 'select' : type;
-  const array = kind === 'array' ? childrenOf(field) : undefined;
   return [
     ...convertSettings(pass, field, kind),
     ...convertUi(pass, field, {
       name,
-      component: array ? LIST_COMPONENTS[array] : DEFAULT_COMPONENTS[kind],
+      component: DEFAULT_COMPONENTS[kind],
       takesMultiline: kind === 'string',
-      array,
+      isArray: kind === 'array',
     }),
     ...(options ? selectEdits(field, options) : []),
     ...(list ? [typeEdit(field, 'array')] : []),

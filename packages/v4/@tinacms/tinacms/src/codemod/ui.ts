@@ -22,11 +22,9 @@ import {
   type Pass,
   propertyName,
   reportSetting,
-  unparenthesized,
 } from './pass';
 import {
   ARRAY_ACTIONS,
-  type ArrayChildren,
   FIELD_ACTIONS,
   NO_SUCH_SETTING,
   REASONS,
@@ -38,94 +36,15 @@ interface Target {
   component: string | undefined;
   /** A string without options. */
   takesMultiline: boolean;
-  /** The children of an array. A field with one value has none. */
-  array?: ArrayChildren;
+  isArray: boolean;
 }
-
-const isItemType = (type: ts.TypeNode): boolean => {
-  if (type.kind === ts.SyntaxKind.AnyKeyword) return true;
-  if (!ts.isTypeReferenceNode(type) || type.typeName.getText() !== 'Record') {
-    return false;
-  }
-  const [key, value] = type.typeArguments ?? [];
-  return (
-    key?.kind === ts.SyntaxKind.StringKeyword &&
-    (value?.kind === ts.SyntaxKind.AnyKeyword ||
-      value?.kind === ts.SyntaxKind.UnknownKeyword)
-  );
-};
-
-// The object that the body of an arrow function returns at once.
-const returnedObject = (
-  body: ts.ConciseBody
-): ts.ObjectLiteralExpression | undefined => {
-  let expression: ts.Expression | undefined;
-  if (!ts.isBlock(body)) {
-    // Without brackets, `{` starts a block.
-    expression = ts.isParenthesizedExpression(body) ? body : undefined;
-  } else {
-    const [only] = body.statements;
-    if (body.statements.length === 1 && ts.isReturnStatement(only!)) {
-      expression = only.expression;
-    }
-  }
-  const object = expression && unparenthesized(expression);
-  return isObject(object) ? object : undefined;
-};
-
-/**
- * The edit that turns the one form of `itemProps` into `itemLabel`:
- * `(item) => ({ label: <text> })`. Returns `undefined` for another form.
- */
-const labelEdit = (setting: ts.ObjectLiteralElementLike): Edit | undefined => {
-  if (!ts.isPropertyAssignment(setting)) return undefined;
-  const fn = setting.initializer;
-  if (
-    !ts.isArrowFunction(fn) ||
-    fn.modifiers ||
-    fn.typeParameters ||
-    fn.type ||
-    fn.parameters.length !== 1
-  ) {
-    return undefined;
-  }
-  const [parameter] = fn.parameters;
-  if (
-    !ts.isIdentifier(parameter!.name) ||
-    parameter.initializer ||
-    parameter.questionToken ||
-    parameter.dotDotDotToken ||
-    (parameter.type && !isItemType(parameter.type))
-  ) {
-    return undefined;
-  }
-  const object = returnedObject(fn.body);
-  const [label] = object?.properties ?? [];
-  if (
-    object?.properties.length !== 1 ||
-    !ts.isPropertyAssignment(label!) ||
-    label.name.getText() !== 'label'
-  ) {
-    return undefined;
-  }
-  const source = setting.getSourceFile();
-  const start = fn.body.getStart(source);
-  const text = label.initializer;
-  if (
-    commentsIn(source, start, text.getStart(source)).length ||
-    commentsIn(source, text.end, fn.body.end).length
-  ) {
-    return undefined;
-  }
-  return { start, end: fn.body.end, text: `(${text.getText(source)})` };
-};
 
 /** What each `ui` setting becomes: new text, removed, or listed and kept. */
 const sortUi = (
   pass: Pass,
   field: ts.ObjectLiteralExpression,
   ui: ts.ObjectLiteralExpression,
-  { name, component, takesMultiline, array }: Target
+  { name, component, takesMultiline, isArray }: Target
 ) => {
   const source = field.getSourceFile();
   const moved = new Map<ts.ObjectLiteralElementLike, string>();
@@ -135,7 +54,7 @@ const sortUi = (
     const title = `ui.${key}`;
     const value = literalValue(ui, key);
     const list = (
-      action = (array && ARRAY_ACTIONS[array].get(title)) ??
+      action = (isArray ? ARRAY_ACTIONS.get(title) : undefined) ??
         FIELD_ACTIONS.get(title) ??
         NO_SUCH_SETTING
     ) => reportSetting(pass, setting, 'field', name, title, action);
@@ -144,48 +63,21 @@ const sortUi = (
       if (findProperty(field, to)) list(clash);
       else moved.set(setting, written);
     };
-    const edited = (edits: Edit[]) => {
-      const start = setting.getStart(source);
-      return applyEdits(
-        text(),
-        edits.map((edit) => ({
-          ...edit,
-          start: edit.start - start,
-          end: edit.end - start,
-        }))
-      );
+    const flag = (to: string) => {
+      const property = setting as ts.PropertyAssignment;
+      const start = property.getStart(source);
+      const edits = renameSetting(source, property, to, 'true').map((edit) => ({
+        ...edit,
+        start: edit.start - start,
+        end: edit.end - start,
+      }));
+      move(to, REASONS.v4Flag, applyEdits(text(), edits));
     };
-    const rename = (to: string, written: string) =>
-      edited(
-        renameSetting(source, setting as ts.PropertyAssignment, to, written)
-      );
-    const flag = (to: string) => move(to, REASONS.v4Flag, rename(to, 'true'));
 
     if (key === 'description') move(key, REASONS.v4Text);
     else if (key === 'label') {
       if (value && isBooleanLiteral(value)) list(REASONS.label);
       else move(key, REASONS.v4Text);
-    } else if (key === 'itemProps' && array === 'fields') {
-      const edit = labelEdit(setting);
-      if (findProperty(field, 'itemLabel')) list(REASONS.v4Flag);
-      else if (!edit) list();
-      else {
-        const { name } = setting as ts.PropertyAssignment;
-        const renamed = {
-          start: name.getStart(source),
-          end: name.end,
-          text: 'itemLabel',
-        };
-        moved.set(setting, edited([renamed, edit]));
-      }
-    } else if (key === 'visualSelector' && array === 'templates') {
-      if (findProperty(field, 'picker')) list(REASONS.v4Flag);
-      else if (!value || !isBooleanLiteral(value)) list();
-      else {
-        const picker =
-          value.kind === ts.SyntaxKind.TrueKeyword ? "'grid'" : "'list'";
-        moved.set(setting, rename('picker', picker));
-      }
     } else if (
       key === 'component' &&
       value &&

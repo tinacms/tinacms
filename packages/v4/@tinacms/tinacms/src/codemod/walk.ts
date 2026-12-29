@@ -244,10 +244,7 @@ const walkChild = (
   const value = valueOf(property);
   if (!value) byHand(pass, property, key);
   else if (key === 'of') walkField(pass, value, known);
-  else {
-    const role = key as 'fields' | 'templates';
-    walkList(pass, value, role, known, embeds && role === 'templates');
-  }
+  else walkList(pass, value, key as 'fields' | 'templates', known, embeds);
 };
 
 // A field that is v4 code already. Only the fields inside it can be v3 ones.
@@ -255,7 +252,8 @@ const walkV4Field = (
   pass: Pass,
   node: ts.Expression,
   needsChildren: boolean,
-  known: boolean
+  known: boolean,
+  embeds = false
 ) => {
   const object = ts.isObjectLiteralExpression(node) ? node : undefined;
   if (needsChildren && !(object && hasChildren(object))) {
@@ -263,7 +261,7 @@ const walkV4Field = (
     reportUnseen(pass, node, 'field', name);
   }
   for (const property of object?.properties ?? []) {
-    walkChild(pass, property, known);
+    walkChild(pass, property, known, embeds);
   }
 };
 
@@ -288,7 +286,8 @@ const walkField = (
     if (argument) {
       const nests = builder === 'object' || builder === 'array';
       const knownInside = known && allKnown(pass, argument.types);
-      walkV4Field(pass, argument.node, nests, knownInside);
+      const rich = builder === 'richText';
+      walkV4Field(pass, argument.node, nests, knownInside, rich);
     }
     return;
   }

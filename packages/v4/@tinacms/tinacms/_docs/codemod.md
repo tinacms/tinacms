@@ -160,7 +160,7 @@ A field stays as written, with all that is inside it, in these cases. The list n
 | A spread or computed key | Write the settings out. Then run again. If all of them are v4 settings, leave it. |
 | The same name twice | Keep one. Then run again. |
 | `type` or `list` that is not a literal, or no `type` | Write them as plain values. Then run again. |
-| `type` of a string with `options` with a cast other than `as const` | Write `type` as a plain value. Then run again. |
+| `type` of a list, or of a string with `options`, with a cast other than `as const` | Write `type` as a plain value. Then run again. |
 | A field that would change, with a type around it that the command does not know. See [Known types](#known-types). | v4 needs other settings here. The command does not know if each type around this field takes them. Look at the field and its list. Look at each object, template and collection that holds it. Look at the schema and the config too. Check the casts at each use. Write the v4 type there, from `@tinacms/tinacms`. Use `FieldDefinition` for a field and `CollectionSchema` for a collection. Use `TinaSchema` for the schema and `TinaConfig` for the config. For a list, add `[]` to the type of its entries. For a template, write `TemplateSchema` in a collection. Write `RichTextTemplate` in rich-text, or `ArrayTemplateSchema` in an array. Write the v4 type in place of a cast to `any` or `unknown`. An embed also needs `key` and `label`. Then run again. |
 | An object that an `of` names. See [The `of` of an array](#the-of-of-an-array). | An `of` names this object, or an object that holds it. The command does not change what an `of` names. v4 takes only a single value in an `of`. For an object, first copy its other settings to the array. Write `required()` in `validators`. Write `ui.itemProps` as `itemLabel`, a function that returns the label text. Write `ui.defaultItem` as `defaultItem`, a plain object. v4 does not call a function. Write the object that it returns. With `fields`, write `itemLabel` and `defaultItem` on the array. With `templates`, write them on each block template, never on the array. Then delete the `of`. Write `fields` on the array, with the fields of the object. For blocks, write `templates` on the array. A list of fields can use the same single value. Then first write a copy in its own `const`. Use the copy as the `of`. Change only the copy. Then run again. The command then converts the field. In the `of`, write the v4 settings by hand. This guide has them. v4 takes no `description`, `hidden` or `templates` there. Write `description` and `hidden` on the array. Give a `const` that is an `of` no type. End it with `satisfies FieldDefinition`. Do not write `FieldDefinition` as its type, also when the list says so for the import. Leave this if the `of` is a single value with no type `TinaField` and only settings that v4 takes there. If the `of` reads only one value from this object, write that value there. |
 | A list that the command does not convert. See [Lists](#lists). | Write `type: 'array'`, as [Lists that stay](#lists-that-stay) says. |
@@ -276,25 +276,25 @@ After:
 A list of objects before:
 
 ```ts
-{ type: 'object', name: 'links', list: true, ui: { itemProps: (item) => ({ label: item?.title }) }, fields: [{ type: 'string', name: 'title' }] }
+{ type: 'object', name: 'links', list: true, fields: [{ type: 'string', name: 'title' }] }
 ```
 
 After:
 
 ```ts
-{ type: 'array', name: 'links', itemLabel: (item) => (item?.title), fields: [{ type: 'string', name: 'title' }] }
+{ type: 'array', name: 'links', fields: [{ type: 'string', name: 'title' }] }
 ```
 
 A list of blocks before:
 
 ```ts
-{ type: 'object', name: 'blocks', list: true, ui: { visualSelector: true }, templates: [hero] }
+{ type: 'object', name: 'blocks', list: true, templates: [hero] }
 ```
 
 After:
 
 ```ts
-{ type: 'array', name: 'blocks', picker: 'grid', templates: [hero] }
+{ type: 'array', name: 'blocks', templates: [hero] }
 ```
 
 ### What converts
@@ -303,29 +303,16 @@ After:
 |---|---|
 | `string`, `number`, `boolean`, `datetime` or `image`, with a `name` that is a string in place. The object holds only `type`, `name`, `label`, `description`, `required` and `list`. | `type: 'array'`. `list` becomes `of` with the old type and the name. |
 | `object` with `fields` or `templates`, not both | `type: 'array'`. The command removes `list`. |
-| `ui.itemProps` in the one form, on a list with `fields` | `itemLabel` |
-| `ui.visualSelector: true` or `false`, on a list with `templates` | `picker: 'grid'` or `picker: 'list'` |
 
-The other rows of [Settings that convert](#settings-that-convert) also apply to an array. v3 uses `group-list` for a list with `fields`, and `blocks` for one with `templates`. The command removes a `ui.component` with that name. It removes a `list` setting from an object that is `type: 'array'` already.
+The other rows of [Settings that convert](#settings-that-convert) also apply to an array. v4 has no default component name for an array. The command also removes a `list` setting from an object that is `type: 'array'` already.
 
 The command reads each plain `type: 'array'` object, also one that you write. It converts or lists each v3 setting there.
-
-### The one form of `itemProps`
-
-```ts
-itemProps: (item) => ({ label: <expression> })
-itemProps: (item) => { return { label: <expression> }; }
-```
-
-The function is not `async`. It has no return type and one parameter with a plain name. The parameter has no type, or `any`, `Record<string, any>` or `Record<string, unknown>`. The body returns only `label`, with no comment or cast around it. The command keeps the text in front of the body. It does not change the parameter or the expression.
-
-v4 types the values of the item as `unknown`. So the type checker names a line that reads `item.a.b`. v4 shows "Item 1" when `itemLabel` returns no text, so return a string.
 
 ### Lists that stay
 
 Any other list stays whole. A list of references or of rich-text stays. So does a list of single values with one more setting, such as `options` or `ui`. The action is:
 
-> v4 has no `list` setting. It reads this as a single value. The command converts a list of single values only in one case. It has no settings beside `type`, `name`, `label`, `description`, `required` and `list`. Write `type: 'array'`. For single values, write `of` with the type and a name. Write `options`, `collections`, `overrides` and `multiline` in the `of`. A string with `options` has `type: 'select'` there. Write the other settings on the array. For objects, write `fields` or `templates` on the array. Then delete `list`.
+> v4 has no `list` setting. It reads this as a single value. The command converts a list of strings, numbers, booleans, dates or images only in one case. It has no settings except `type`, `name`, `label`, `description`, `required` and `list`. Its `name` is a string in place. Write `type: 'array'`. For single values, write `of` with the type and a name. Write `options`, `collections`, `overrides` and `multiline` in the `of`. A string with `options` has `type: 'select'` there. Write the other settings on the array. An `of` takes no `templates`. For rich-text with `templates`, `_docs/codemod.md` has the steps. For objects, write `fields` or `templates` on the array. Then delete `list`. `_docs/codemod.md` has an example.
 
 For example, do this by hand for a list of strings with `options`:
 
@@ -336,26 +323,56 @@ For example, do this by hand for a list of strings with `options`:
 { type: 'array', name: 'topics', label: 'Topics', of: { type: 'select', name: 'topics', options: [{ value: 'a' }, { value: 'b' }] } }
 ```
 
+An `of` takes no `templates`. For a list of rich-text with `templates`, do these:
+
+1. Write `type: 'array'` and delete `list`.
+2. Write `fields` on the array, with one rich-text field.
+3. Move `templates` and the other rich-text settings to that field. Give each embed a `key` and a `label`.
+4. Change your documents and your site code. Each entry is now an object.
+
+```ts
+// v3
+{ type: 'rich-text', name: 'notes', list: true, templates: [{ name: 'Aside', fields: [{ type: 'string', name: 'text' }] }] }
+// v4
+{ type: 'array', name: 'notes', fields: [{ type: 'rich-text', name: 'note', templates: [{ name: 'Aside', key: 'Aside', label: 'Aside', fields: [{ type: 'string', name: 'text' }] }] }] }
+```
+
+The same document before:
+
+```yaml
+notes:
+  - First note
+  - Second note
+```
+
+After:
+
+```yaml
+notes:
+  - note: First note
+  - note: Second note
+```
+
 ### Settings that stay on an array
 
 | Setting | Action |
 |---|---|
-| `ui.itemProps`, with `fields` | Write `itemLabel` at the top level, a function that returns the label text. Give its parameter no type. Then delete it. |
-| `ui.itemProps`, with `templates` | Write `itemLabel` on each template, a function that returns the label text. Then delete it. |
-| `ui.itemProps` or `ui.visualSelector` beside `itemLabel` or `picker` | v4 reads the one at the top level. Check it. Then delete it. |
-| `ui.visualSelector` in another form, with `templates` | Write `picker: 'grid'` or `picker: 'list'` at the top level. Then delete it. |
-| `ui.defaultItem`, with `fields` | Write it as `defaultItem` at the top level, a plain object in the form v4 stores. |
-| `ui.defaultItem`, with `templates` | Write it as `defaultItem` on the block template that it fills. |
-| `ui.defaultItem`, with `of` | Write it as `defaultItem` at the top level of the array, one plain value. v4 gives it to each new item. |
-| `ui.defaultValue` | Write it as `defaultValue` at the top level, a plain list in the form v4 stores. |
+| `ui.itemProps` | With `fields`, write `itemLabel` at the top level. With `templates`, write `itemLabel` on each template. With `of`, write nothing. Then delete it. |
+| `ui.visualSelector` | With `templates`, write `picker` at the top level: `'grid'` for `true`, `'list'` for `false`. Then delete it. |
+| `ui.defaultItem` | With `fields`, write `defaultItem` at the top level, a plain object. With `templates`, write it on the block template that it fills. With `of`, write one plain value at the top level. Then delete it. |
+| `ui.defaultValue` | Write it as `defaultValue` at the top level, a plain list. Then delete it. |
 | `ui.min`, `ui.max` | Use `min(n)` or `max(n)` in `validators`. Then delete it. |
-| `ui.itemProps`, `ui.visualSelector`, with `of` | Delete it. |
+| `ui.component` | Delete `group-list`, `blocks` or `list`. For another component, register a field plugin and use its type. |
 
-v4 does not call a function for a default. Write the value that it returns. Leave out a value that is new each time, such as the date. Then delete the `ui` setting.
+`itemLabel` is a function that returns the label text. Give its parameter no type. v4 types the values of the item as `unknown`. v4 shows "Item 1" when `itemLabel` returns no text.
+
+In a `const` with no type, first give the `const` its v4 type before you write `itemLabel` or `picker`. Use `FieldDefinition` for a field. Use `ArrayTemplateSchema` for a block.
+
+Use the form that v4 stores for a default. v4 does not call a function. Write the value that it returns. Leave out a value that is new each time, such as the date.
 
 ### Embeds
 
-The command changes no setting of an embed. v4 needs `key` and `label` on each template of a rich-text field. v3 used the name for both. Write `key: '<name>'` and `label: '<name>'` when they are missing. Each embed of a field needs its own `key`. The list names each embed with no `key` or no `label`.
+The command changes no setting of a block or an embed. v4 needs `key` and `label` on each template of a rich-text field. v3 uses the name for both. Write `key: '<name>'` and `label: '<name>'` when they are missing. Each embed of a field needs its own `key`. The list names each embed with no `key` or no `label`.
 
 ## The site section
 
