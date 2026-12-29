@@ -3116,6 +3116,7 @@ export default defineConfig({ schema: { collections: [Post] } });
     expect(await config()).toContain(of);
     expect(count(out, IN_OF)).toBe(1);
     expect(count(out, 'field "i"')).toBe(1);
+    expect(out).toContain('only settings that v4 takes there.');
   });
 
   it.each([
