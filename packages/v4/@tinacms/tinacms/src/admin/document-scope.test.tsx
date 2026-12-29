@@ -13,7 +13,11 @@ import { use } from 'react';
 import { useFormContext } from 'react-hook-form';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { asResolvedConfig } from '../config';
-import type { ContentProvider, DocumentEntry } from '../core/content/contract';
+import {
+  ContentError,
+  type ContentProvider,
+  type DocumentEntry,
+} from '../core/content/contract';
 import {
   defineHook,
   defineHooksPlugin,
@@ -21,15 +25,14 @@ import {
 } from '../core/form/hooks';
 import { definePlugin } from '../core/plugin';
 import type { CollectionSchema, TinaDocument } from '../core/schema/types';
+import { type FieldAddress, toFieldAddress } from '../core/field/address';
 import { contentKeys, useDocument } from '../editor/content-queries';
 import { FormScopeContext } from '../editor/context';
-import { readFormBindings } from '../editor/form-bindings';
 import { TinaProvider } from '../editor/index';
 import { writeDraft, readDraft } from '../form/drafts';
 import {
   readFormStore,
   toFormId,
-  toFormValues,
   useFormStatus,
   useFormStore,
 } from '../form/form-store';
@@ -305,11 +308,19 @@ describe('DocumentScope keeps the fields and the document together', () => {
   let files: Record<string, TinaDocument>;
   let writing: Promise<void> | undefined;
   let reading: Promise<void> | undefined;
+  let replying: Promise<void> | undefined;
+  let refusal: TinaDocument | undefined;
   let queryClient: QueryClient;
 
   const write = async (_: string, target: string, value: TinaDocument) => {
     await writing;
+    if (refusal) {
+      files[target] = refusal;
+      refusal = undefined;
+      throw new ContentError('conflict');
+    }
     files[target] = structuredClone(value);
+    await replying;
     return { path: target, document: structuredClone(value) };
   };
   const inMemory = definePlugin({
@@ -378,7 +389,6 @@ describe('DocumentScope keeps the fields and the document together', () => {
     view.rerender(admin());
     await settle();
   };
-  /** Saves and leaves the write running until `finish`. */
   const slowSave = async () => {
     const write = deferred();
     writing = write.promise;
@@ -401,6 +411,8 @@ describe('DocumentScope keeps the fields and the document together', () => {
     queryClient = makeQueryClient();
     writing = undefined;
     reading = undefined;
+    replying = undefined;
+    refusal = undefined;
     slow.gate.after = undefined;
     files = { [PAGE]: { title: 'A', tag: 't' } };
   });
@@ -560,6 +572,8 @@ describe('DocumentScope keeps the fields and the document together', () => {
     const afterSave = seedKey();
     await teammateSaves({ tag: 't', title: 'M' });
     expect(seedKey()).toBe(afterSave);
+    await saveTag();
+    expect(files[PAGE]).toEqual({ title: 'M', tag: 't2' });
   });
 
   it('keeps the input mounted when text typed during a save is undone', async () => {
@@ -588,6 +602,8 @@ describe('DocumentScope keeps the fields and the document together', () => {
     expect(await titleInput()).toHaveValue('A');
     await press('discard');
     expect(await titleInput()).toHaveValue('X');
+    await saveTag();
+    expect(files[PAGE]).toEqual({ title: 'X', tag: 't2' });
   });
 
   it.each([true, false])(
@@ -611,7 +627,6 @@ describe('DocumentScope keeps the fields and the document together', () => {
     }
   );
 
-  /** Holds a read of the file as it is now, to end it later. */
   const slowRead = async () => {
     const read = deferred();
     reading = read.promise;
@@ -623,6 +638,140 @@ describe('DocumentScope keeps the fields and the document together', () => {
       await settle();
     };
   };
+
+  // 0 is the same turn, and the other counts put one answer just before the other.
+  it.each([-2, -1, 0, 1, 2, 3])(
+    'never shows the old text again when the read answers %s ticks after the write',
+    async (ticks) => {
+      const view = render(admin());
+      await fill(await titleInput(), 'X');
+      const save = deferred();
+      writing = save.promise;
+      await press('save');
+      const read = deferred();
+      reading = read.promise;
+      void queryClient.invalidateQueries({ queryKey: contentKeys.all() });
+      await settle();
+      reading = undefined;
+      writing = undefined;
+      const seen: unknown[] = [];
+      const stop = queryClient.getQueryCache().subscribe((event) => {
+        if (event.type !== 'updated' || event.action.type !== 'success') return;
+        const entry = event.query.state.data as DocumentEntry;
+        if (entry.path === PAGE) seen.push(entry.document.title);
+      });
+      const after = async (count: number, release: () => void) => {
+        for (let i = 0; i < count; i++) await null;
+        release();
+      };
+      await act(async () => {
+        await Promise.all([
+          after(-ticks, save.release),
+          after(ticks, read.release),
+        ]);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      stop();
+      await settle();
+
+      expect(seen.slice(seen.indexOf('X'))).not.toContain('A');
+      await leaveAndReturn(view);
+      expect(await titleInput()).toHaveValue('X');
+      await saveTag();
+      expect(files[PAGE]).toEqual({ title: 'X', tag: 't2' });
+    }
+  );
+
+  it('keeps a later text that a read still brings when the slow save answers', async () => {
+    render(admin());
+    await fill(await titleInput(), 'X');
+    const reply = deferred();
+    replying = reply.promise;
+    await press('save');
+    files[PAGE] = { title: 'T', tag: 't' };
+    const endRead = await slowRead();
+    replying = undefined;
+    reply.release();
+    await settle();
+    await endRead();
+
+    expect(await titleInput()).toHaveValue('T');
+    await saveTag();
+    expect(files[PAGE]).toEqual({ title: 'T', tag: 't2' });
+  });
+
+  it('shows a later text, read before the slow save answers, on the next read', async () => {
+    render(admin());
+    await fill(await titleInput(), 'X');
+    const reply = deferred();
+    replying = reply.promise;
+    await press('save');
+    await teammateSaves({ title: 'T', tag: 't' });
+    replying = undefined;
+    reply.release();
+    await settle();
+    expect(await titleInput()).toHaveValue('X');
+    await refetch();
+
+    expect(await titleInput()).toHaveValue('T');
+    await saveTag();
+    expect(files[PAGE]).toEqual({ title: 'T', tag: 't2' });
+  });
+
+  it('reads again only after an overlap, also for a closed document', async () => {
+    const view = render(admin());
+    await fill(await titleInput(), 'X');
+    let reads = 0;
+    const stop = queryClient.getQueryCache().subscribe((event) => {
+      if (event.type !== 'updated' || event.action.type !== 'fetch') return;
+      if (event.query.queryHash.includes(PAGE)) reads += 1;
+    });
+    await press('save');
+    expect(reads).toBe(0);
+    await fill(await titleInput(), 'Y');
+    const endRead = await slowRead();
+    const save = await slowSave();
+    view.rerender(admin(''));
+    await settle();
+    await save.finish();
+    await endRead();
+    stop();
+    view.rerender(admin());
+    await settle();
+
+    expect(await titleInput()).toHaveValue('Y');
+    await saveTag();
+    expect(files[PAGE]).toEqual({ title: 'Y', tag: 't2' });
+  });
+
+  it('gives a preview read that a save cancels no chance to bring old text back', async () => {
+    render(admin());
+    await fill(await titleInput(), 'X');
+    const read = deferred();
+    reading = read.promise;
+    const preview = queryClient.fetchQuery({
+      queryKey: contentKeys.document('post', PAGE),
+      queryFn: async () => {
+        const document = structuredClone(files[PAGE]);
+        await reading;
+        return { path: PAGE, document };
+      },
+      staleTime: 0,
+    });
+    await press('save');
+    reading = undefined;
+    read.release();
+    await preview;
+    await settle();
+
+    expect(
+      queryClient.getQueryData<DocumentEntry>(
+        contentKeys.document('post', PAGE)
+      )?.document
+    ).toEqual({ title: 'X', tag: 't' });
+    await saveTag();
+    expect(files[PAGE]).toEqual({ title: 'X', tag: 't2' });
+  });
 
   it('ignores an older read that ends after a save', async () => {
     render(admin());
@@ -651,32 +800,42 @@ describe('DocumentScope keeps the fields and the document together', () => {
     expect(files[PAGE]).toEqual({ title: 'X', tag: 't2' });
   });
 
-  it('records the document a set-aside save read, and the resumed edits', async () => {
-    render(admin());
+  it('records the document that a refused save read, and the resumed edits', async () => {
+    render(
+      admin(
+        PAGE,
+        syncCollection,
+        <>
+          <DocumentForm />
+          <Toaster />
+        </>
+      )
+    );
+    const save = () =>
+      userEvent.click(screen.getByRole('button', { name: 'Save' }));
     await fill(await titleInput(), 'M');
-    const theirs = { title: 'A', tag: 'theirs' };
-    files[PAGE] = theirs;
-    await act(async () => {
-      queryClient.setQueryData(contentKeys.document('post', PAGE), {
-        path: PAGE,
-        document: theirs,
-      });
-      readFormStore().setAsideForConflict(toFormId(PAGE), toFormValues(theirs));
-      readFormBindings(toFormId(PAGE))?.reset(theirs);
-    });
+    refusal = { title: 'A', tag: 'theirs' };
+    await save();
     await settle();
     expect(await titleInput()).toHaveValue('A');
-    await press('resume');
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Resume' })
+    );
+    await settle();
     expect(await titleInput()).toHaveValue('M');
-    await press('save');
+    await save();
+    await settle();
     expect(files[PAGE]).toEqual({ title: 'M', tag: 'theirs' });
     await fill(await titleInput(), 'M2');
-    await press('save');
+    await save();
+    await settle();
     expect(files[PAGE]).toEqual({ title: 'M2', tag: 'theirs' });
     await teammateSaves({ title: 'M', tag: 'theirs' });
-
     expect(await titleInput()).toHaveValue('M');
-    await saveTag();
+    await fill(await tagInput(), 't2');
+    await save();
+    await settle();
+
     expect(files[PAGE]).toEqual({ title: 'M', tag: 't2' });
   });
 
@@ -768,6 +927,8 @@ describe('DocumentScope keeps the fields and the document together', () => {
       title: 'Z',
       tag: 't',
     });
+    await saveTag();
+    expect(files[PAGE]).toEqual({ title: 'Z', tag: 't2' });
   });
 
   const requiredTitle: CollectionSchema = {
@@ -799,6 +960,8 @@ describe('DocumentScope keeps the fields and the document together', () => {
 
     expect(await titleInput()).toHaveValue('T');
     expect(screen.queryByRole('alert')).toBeNull();
+    await saveTag();
+    expect(files[PAGE]).toEqual({ title: 'T', tag: 't2' });
   });
 
   it('drops an old error when the branch goes', async () => {
@@ -815,6 +978,8 @@ describe('DocumentScope keeps the fields and the document together', () => {
 
     expect(await titleInput()).toHaveValue('Z');
     expect(screen.queryByRole('alert')).toBeNull();
+    await saveTag();
+    expect(files[PAGE]).toEqual({ title: 'Z', tag: 't2' });
   });
 
   describe('values inside other values', () => {
@@ -841,19 +1006,38 @@ describe('DocumentScope keeps the fields and the document together', () => {
       ],
     };
     const cases = [
-      { address: 'seo.desc', before: 'a', after: 'b', typedOver: 'c' },
-      { address: 'links.0.desc', before: 'a', after: 'b', typedOver: 'c' },
-      { address: 'on', before: false, after: true, typedOver: false },
-      { address: 'body', before: 'a', after: 'b', typedOver: 'c' },
+      {
+        address: toFieldAddress('seo.desc'),
+        before: 'a',
+        after: 'b',
+        typedOver: 'c',
+      },
+      {
+        address: toFieldAddress('links.0.desc'),
+        before: 'a',
+        after: 'b',
+        typedOver: 'c',
+      },
+      {
+        address: toFieldAddress('on'),
+        before: false,
+        after: true,
+        typedOver: false,
+      },
+      {
+        address: toFieldAddress('body'),
+        before: 'a',
+        after: 'b',
+        typedOver: 'c',
+      },
     ];
 
     type Case = (typeof cases)[number];
 
-    // The file holds rich text as markdown, and the field holds a tree.
-    const typed = (address: string, value: unknown) =>
+    const typed = (address: FieldAddress, value: unknown) =>
       address === 'body' ? paragraph(String(value)) : value;
 
-    const holding = (address: string, value: unknown, tag = 't') => {
+    const holding = (address: FieldAddress, value: unknown, tag = 't') => {
       const [name] = address.split('.');
       if (name === 'seo') return { title: 'A', tag, seo: { desc: value } };
       if (name === 'links') {
@@ -890,14 +1074,19 @@ describe('DocumentScope keeps the fields and the document together', () => {
       return () => (use(FormScopeContext) ? <ValueProbe /> : null);
     };
 
-    const expectSaved = async (address: string, value: unknown) => {
+    const expectSaved = async (address: FieldAddress, value: unknown) => {
       expect(screen.getByTestId('value')).toHaveTextContent(
         address === 'body' ? `"${value}"` : JSON.stringify(value)
       );
       await saveTag();
       const stored =
         address === 'body' ? expect.stringContaining(String(value)) : value;
-      expect(files[PAGE]).toMatchObject(holding(address, stored, 't2'));
+      // The save writes the empty value of each unset field with a default.
+      expect(files[PAGE]).toEqual({
+        on: false,
+        body: '',
+        ...holding(address, stored, 't2'),
+      });
     };
 
     it.each(cases)(

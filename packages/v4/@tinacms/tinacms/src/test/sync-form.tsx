@@ -44,7 +44,6 @@ export function SyncProbes() {
   );
 }
 
-/** Lets reads, writes and effects finish. */
 export const settle = () =>
   act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 30));
@@ -62,11 +61,11 @@ export const fill = async (input: HTMLInputElement, value: string) => {
 };
 
 export const press = async (name: string) => {
-  fireEvent.click(screen.getByText(name));
+  fireEvent.click(screen.getByRole('button', { name }));
   await settle();
 };
 
-/** Changes the other field and saves, so the file shows what the form holds. */
+/** A save of the other field puts the values of the form in the file. */
 export const saveTag = async (value = 't2') => {
   await fill(await tagInput(), value);
   await press('save');
@@ -74,7 +73,7 @@ export const saveTag = async (value = 't2') => {
 
 export const seedKey = () => screen.getByTestId('seed').textContent;
 
-/** A promise the test settles itself, to hold a read, a write or a hook open. */
+/** Holds a read, a write or a hook open. */
 export const deferred = () => {
   let release = () => {};
   let fail = (_cause: Error) => {};

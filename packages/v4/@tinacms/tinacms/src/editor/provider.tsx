@@ -241,8 +241,8 @@ export function TinaProvider({
   );
 }
 
-// The document the mounted fields were seeded on. It decides only when the fields
-// mount again. Their values always come from the store, so it can never bring text back.
+// The document under the mounted fields. It decides only when the fields mount
+// again. Their values always come from the store.
 interface SeededOn {
   formId: FormId;
   base: FormValues;
@@ -273,19 +273,18 @@ const receiveDocument = (
     seededOn.current = { formId, base };
     return;
   }
-  // Errors stay only on a form the store still held.
+  // A form that the store dropped loses its errors.
   if (opened) {
     return seedFields(toDocument(after.values), before ? 'opened' : 'taken');
   }
   if (after.values !== before.values) {
     return seedFields(toDocument(after.values), 'taken');
   }
-  // The host passed back the document this form saved.
   const { received } = after;
   if (!received || !valuesEqual(received, base, equal)) return;
   if (valuesEqual(base, seeded.base, equal)) return;
-  // The editor types already, or the parser gave the document other keys than the
-  // editor did (rich-text anchors, ADR-009 §5). The fields stay mounted.
+  // Typed text, and other parser keys for the same rich text (ADR-009 §5), keep the
+  // fields mounted.
   const staysMounted =
     formStatus(after) === 'dirty' ||
     JSON.stringify(received) !== JSON.stringify(after.values);
@@ -527,10 +526,21 @@ function useSeededFormSync(
     )
   );
   useEffect(() => receive(), [formId, userId, ingested, equal, collectionName]);
-  // The form is free to take a document that waited, or a save moved its baseline. A
-  // form the store dropped (a branch change) waits for its own document.
+  // Runs when the form can take a document that waits, or a save moves its baseline.
+  // After a branch change, the form waits for the document of the new branch.
   useEffect(() => {
-    if (readFormStore().forms[formId]) receive();
+    const scope = readFormStore().forms[formId];
+    if (!scope) return;
+    const { received } = scope;
+    // Another provider on this path owns the last document.
+    if (
+      passed &&
+      received &&
+      !valuesEqual(received, toFormValues(ingested), equal)
+    ) {
+      return;
+    }
+    receive();
   }, [formId, holds, base]);
 
   const discardEdits = useCallback(() => {
@@ -557,7 +567,14 @@ function useSeededFormSync(
     view,
   ]);
 
-  return { seedKey, advanceSeedKey, discardEdits, dropFieldTargets, view };
+  return {
+    seedKey,
+    advanceSeedKey,
+    discardEdits,
+    dropFieldTargets,
+    view,
+    base,
+  };
 }
 
 function useFormMethodSubscriptions(
@@ -640,7 +657,11 @@ export function FormProvider({
   // because RHF replaces its full error state each time the `errors` option changes
   // identity — a rebuild on each document would overwrite the live errors of the user.
   const opening = useMemo(() => {
-    const scope = readOpeningScope(formId, toFormValues(ingested));
+    const scope = readOpeningScope(
+      formId,
+      toFormValues(ingested),
+      document !== undefined
+    );
     return {
       values: scope ? toDocument(scope.values) : ingested,
       errors: nestFieldErrors(scope?.errors ?? {}),
@@ -671,24 +692,26 @@ export function FormProvider({
   const followSaved = useCallback((values: TinaDocument | null) => {
     savedOver.current = values && (savedOver.current ?? values);
   }, []);
-  const { seedKey, advanceSeedKey, discardEdits, dropFieldTargets, view } =
-    useSeededFormSync(
-      formId,
-      userId,
-      ingested,
-      equal,
-      methods.reset,
-      dropUploadTargets,
-      collection.name,
-      document !== undefined,
-      followSaved
-    );
+  const {
+    seedKey,
+    advanceSeedKey,
+    discardEdits,
+    dropFieldTargets,
+    view,
+    base,
+  } = useSeededFormSync(
+    formId,
+    userId,
+    ingested,
+    equal,
+    methods.reset,
+    dropUploadTargets,
+    collection.name,
+    document !== undefined,
+    followSaved
+  );
 
   const waiting = useFormStore((state) => offeredCopies(state, formId));
-  const base = useFormStore((state) => {
-    const scope = state.forms[formId];
-    return scope ? baseOf(scope) : undefined;
-  });
   const staleDraftActions = useMemo(
     () =>
       buildStaleDraftActions(

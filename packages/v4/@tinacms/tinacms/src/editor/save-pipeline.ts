@@ -96,6 +96,7 @@ const adoptSavedValues = (
   positions: ReturnType<typeof captureListItems>,
   live: TinaDocument | undefined,
   saved: FormValues,
+  keepsNewer: boolean,
   setValue: (address: FieldAddress, value: unknown) => void
 ): (Adopted & { rewritten: boolean }) | null => {
   const store = useFormStore.getState();
@@ -154,7 +155,7 @@ const adoptSavedValues = (
       stored[address] = saved[address];
     }
   }
-  store.markSaved(formId, saved, stored);
+  store.markSaved(formId, saved, stored, keepsNewer);
   return {
     typed: typed.size > 0,
     values: useFormStore.getState().forms[formId]?.values ?? saved,
@@ -599,6 +600,13 @@ export function saveDocument(
       }
       stopIfStale();
       const savedDocument = saved ? saved.document : digested;
+      // Without a returned document, one that the page passed during the write is
+      // the stored one.
+      const received = useFormStore.getState().forms[formId]?.received;
+      const passedNow =
+        !saved &&
+        received !== undefined &&
+        !(open?.received && valuesEqual(received, open.received, open.equal));
       const adopted: (Adopted & { rewritten: boolean }) | null =
         adoptSavedValues(
           formId,
@@ -607,6 +615,7 @@ export function saveDocument(
           positions,
           bindings()?.getValues(),
           toFormValues(ingestShape(savedDocument, shape, context)),
+          passedNow,
           (address, value) => bindings()?.setValue(address, value)
         );
       if (adopted) report(adopted);

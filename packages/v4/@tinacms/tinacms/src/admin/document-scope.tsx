@@ -65,10 +65,9 @@ export interface DocumentScopeProps {
   children: ReactNode;
 }
 
-// A pinned entry holds the form on one document while the document query
-// refetches. A refetch that brings newer content must reach the form, or a save
-// writes the stale values back over the file. A dirty form keeps its pin: the
-// edits of the user come first.
+// The pin passes each newer entry to the form, and the form keeps unsaved edits
+// itself. While the form holds back, an entry on another template waits here,
+// because it changes the fields under the edits.
 const usePinnedDocument = (
   path: string | undefined,
   cached: DocumentEntry | undefined

@@ -51,14 +51,19 @@ document. The store keeps the last document that the page passed
 `form/form-store.ts`).
 
 - A document is newer when it differs from the last document that the page
-  passed. The text in the form does not count.
+  passed, and from the document that the form is on. The typed text does not
+  count.
 - A form with no unsaved edits takes a newer document.
-- A form with unsaved edits keeps them. The newer document waits. The form
-  takes it when the editor undoes or discards the edits.
+- A form with unsaved edits keeps them. The newer document waits, also while the
+  page passes no document. The form takes it when the editor undoes or discards
+  the edits.
 - While the write of a save runs, the form also keeps its values. While only
   `afterSave` runs, it does not.
+- A form that opens before its page has a document takes the first one, also
+  over typed text.
 - After a save, a page must pass the saved document, or must not change
-  `document`.
+  `document`. A page whose `onSave` returns nothing can pass the stored document
+  while the write runs.
 - A page that opens a form must pass the current document. A form with no
   unsaved edits opens on it.
 

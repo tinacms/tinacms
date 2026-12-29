@@ -5,8 +5,6 @@ import {
   useQueries,
   useQuery,
   useQueryClient,
-  type QueryClient,
-  type QueryKey,
 } from '@tanstack/react-query';
 import { use } from 'react';
 import { currentBranchOf } from '../core/branch/contract';
@@ -116,25 +114,6 @@ export const useCollectionsDocumentPaths = (
   };
 };
 
-/**
- * The `queryFn` of a document key. A read that runs across a save returns the
- * saved document, never the text from before the save.
- */
-export const readDocument =
-  (
-    queryClient: QueryClient,
-    queryKey: QueryKey,
-    read: () => Promise<DocumentEntry | null>
-  ) =>
-  async (): Promise<DocumentEntry | null> => {
-    const writes = () =>
-      queryClient.getQueryState(queryKey)?.dataUpdateCount ?? 0;
-    const before = writes();
-    const entry = await read();
-    if (writes() === before) return entry;
-    return queryClient.getQueryData<DocumentEntry | null>(queryKey) ?? null;
-  };
-
 export interface DocumentRead {
   entry: DocumentEntry | null;
   isLoading: boolean;
@@ -147,16 +126,10 @@ export const useDocument = (
 ): DocumentRead => {
   const content = useContentSlice();
   const branch = useCurrentBranch();
-  const queryClient = useQueryClient();
-  const queryKey = contentKeys.document(collection ?? '', path ?? '', branch);
   const query = useQuery({
-    queryKey,
+    queryKey: contentKeys.document(collection ?? '', path ?? '', branch),
     queryFn:
-      collection && path
-        ? readDocument(queryClient, queryKey, () =>
-            content.get(collection, path)
-          )
-        : skipToken,
+      collection && path ? () => content.get(collection, path) : skipToken,
     staleTime: CONTENT_STALE_TIME,
   });
   return {
@@ -311,20 +284,29 @@ export const useSaveDocument = (): DocumentSave => {
       branch: currentBranchOf(runtime.store.getState()),
       ticket: takeScopeTicket(),
     }),
-    onSuccess: (
+    onSuccess: async (
       { document, hookWarnings, ...summary },
       { collection },
       { branch, ticket }
     ) => {
       if (ticket.user !== useFormStore.getState().userEpoch) return;
+      const queryKey = contentKeys.document(collection, summary.path, branch);
+      const read = { queryKey, exact: true };
+      // A read that ran across the write can hold older or newer text. It ends here,
+      // and a new read replaces it.
+      const overlapped = queryClient.isFetching(read) > 0;
+      await queryClient.cancelQueries(read);
       queryClient.setQueryData<DocumentSummary[]>(
         contentKeys.list(collection, branch),
         (cached) => (cached ? upsertByPath(cached, summary) : undefined)
       );
-      queryClient.setQueryData<DocumentEntry>(
-        contentKeys.document(collection, summary.path, branch),
-        { ...summary, document }
-      );
+      queryClient.setQueryData<DocumentEntry>(queryKey, {
+        ...summary,
+        document,
+      });
+      if (overlapped) {
+        void queryClient.invalidateQueries(read);
+      }
       void queryClient.invalidateQueries({
         queryKey: [...contentKeys.list(collection, branch), PAGE_KEY_PART],
       });
