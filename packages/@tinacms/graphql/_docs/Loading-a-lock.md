@@ -10,7 +10,7 @@ Local v4 apps can pass `await buildV4GraphQL(collections)` to `database.indexCon
 
 The required validator marks a field as required. Applications handle other validators. Rich-text lists and their entries have separate required validators. Missing required lists read as empty lists. Missing or malformed required entries read as empty rich text in place. Editing another field preserves those stored values.
 
-V4 datetime filters compare instants across offsets. Fully rebuild indexes for collections with unquoted timestamps in datetime lists before editing. Incremental indexing cannot remove old sort keys reliably. Use the stored offset for v3 scalar filters.
+V4 datetime filters compare instants across offsets. Fully rebuild indexes for collections with unquoted timestamps in datetime lists before editing. Incremental indexing cannot remove old sort keys reliably. Use the stored offset for v3 scalar filters. V3 date filters read numeric strings as milliseconds. Year strings such as `"2026"` mean a calendar year in v4 only.
 
 Reindex Markdown and MDX documents before sorting by a string body. Reindex documents with empty strings or empty or all-null string lists to include them in sorted results. Reindex v4 YAML, Markdown and MDX documents before editing to retain timestamp types.
 

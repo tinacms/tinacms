@@ -2851,6 +2851,7 @@ it('saves, reindexes and filters datetime arrays', async () => {
   }
   expect((await save(['2026'])).errors).toBeUndefined();
   expect(await matchingDates('dates', '2026')).toEqual({ totalCount: 1 });
+  expect(await matchingDates(undefined, '2026')).toEqual({ totalCount: 1 });
   const cleared = await save(null);
   expect(cleared.errors).toBeUndefined();
   expect(cleared.data?.updatePost).toEqual({ dates: null });
@@ -3562,3 +3563,429 @@ it.each([true, false])(
     ).toEqual(['Apple', 'Pear', 'Zebra']);
   }
 );
+
+async function indexV3(
+  collections: any[],
+  path: string,
+  raw: string,
+  targets: Record<string, string> = {}
+) {
+  const { tinaSchema, graphQLSchema, lookup } = await buildDotTinaFiles({
+    config: {
+      build: { publicFolder: 'public', outputFolder: 'admin' },
+      schema: { collections },
+    },
+  });
+  const indexed = await indexDocument(
+    { schema: tinaSchema.schema, graphql: graphQLSchema, lookup },
+    path,
+    raw,
+    targets
+  );
+  const run = async (
+    query: string,
+    variables: Record<string, unknown> = {}
+  ) => {
+    const result = await resolve({
+      database: indexed.database,
+      query,
+      variables,
+    });
+    expect(result.errors).toBeUndefined();
+    return result.data;
+  };
+  return { ...indexed, run };
+}
+
+const datetime = { name: 'date', type: 'datetime' };
+const datetimeList = { name: 'dates', type: 'datetime', list: true };
+const newYear = '2024-01-01T00:00:00.000Z';
+const newYearMs = '1704067200000';
+
+it.each([
+  ['eq', { eq: newYearMs }, 1],
+  ['ISO eq', { eq: newYear }, 1],
+  ['before', { before: '1704067200001' }, 1],
+  ['ISO before', { before: '2024-01-01T00:00:00.001Z' }, 1],
+  ['after', { after: '1704067200001' }, 0],
+  ['ISO after', { after: '2024-01-01T00:00:00.001Z' }, 0],
+  ['in', { in: [newYearMs] }, 1],
+  ['range', { after: '1704067199999', before: '1704067200001' }, 1],
+  ['year eq', { eq: '2024' }, 0],
+])(
+  'reads numeric strings as milliseconds in v3 date list %s filters',
+  async (_, filter, totalCount) => {
+    const { run } = await indexV3(
+      [{ name: 'post', path: 'posts', format: 'json', fields: [datetimeList] }],
+      'posts/a.json',
+      JSON.stringify({ dates: [newYear] })
+    );
+    for (const sort of [undefined, 'dates'])
+      expect(
+        await run(
+          'query($sort:String,$filter:PostFilter){postConnection(sort:$sort,filter:$filter){totalCount}}',
+          { sort, filter: { dates: filter } }
+        )
+      ).toEqual({ postConnection: { totalCount } });
+  }
+);
+
+it.each([
+  ['a stored millisecond string', [newYearMs], newYear],
+  ['a stored number', [Number(newYearMs)], newYearMs],
+  ['a later list item', ['2023-05-05T00:00:00.000Z', newYear], newYearMs],
+])('matches v3 date lists holding %s', async (_, dates, eq) => {
+  const { run } = await indexV3(
+    [{ name: 'post', path: 'posts', format: 'json', fields: [datetimeList] }],
+    'posts/a.json',
+    JSON.stringify({ dates })
+  );
+  for (const sort of [undefined, 'dates'])
+    expect(
+      await run(
+        'query($sort:String,$eq:String){postConnection(sort:$sort,filter:{dates:{eq:$eq}}){totalCount}}',
+        { sort, eq }
+      )
+    ).toEqual({ postConnection: { totalCount: 1 } });
+});
+
+it('keeps v3 scalar date filters on millisecond strings', async () => {
+  const { run } = await indexV3(
+    [{ name: 'post', path: 'posts', format: 'json', fields: [datetime] }],
+    'posts/a.json',
+    JSON.stringify({ date: newYear })
+  );
+  for (const sort of [undefined, 'date'])
+    for (const [filter, totalCount] of [
+      [{ eq: newYearMs }, 1],
+      [{ before: '1704067200001' }, 1],
+      [{ after: '1704067200001' }, 0],
+    ] as const)
+      expect(
+        await run(
+          'query($sort:String,$filter:PostFilter){postConnection(sort:$sort,filter:$filter){totalCount}}',
+          { sort, filter: { date: filter } }
+        )
+      ).toEqual({ postConnection: { totalCount } });
+});
+
+it('reads millisecond strings in templated v3 date list filters', async () => {
+  const { run } = await indexV3(
+    [
+      {
+        name: 'page',
+        path: 'pages',
+        format: 'json',
+        templates: [
+          { name: 'event', label: 'Event', fields: [datetimeList] },
+          { name: 'note', label: 'Note', fields: [datetimeList] },
+        ],
+      },
+    ],
+    'pages/a.json',
+    JSON.stringify({ _template: 'event', dates: [newYear] })
+  );
+  for (const sort of [undefined, 'dates'])
+    expect(
+      await run(
+        `query($sort:String){pageConnection(sort:$sort,filter:{event:{dates:{eq:"${newYearMs}"}}}){totalCount}}`,
+        { sort }
+      )
+    ).toEqual({ pageConnection: { totalCount: 1 } });
+});
+
+it('reads millisecond strings when filtering through a v3 reference', async () => {
+  const { run } = await indexV3(
+    [
+      {
+        name: 'post',
+        path: 'posts',
+        format: 'json',
+        fields: [{ name: 'event', type: 'reference', collections: ['event'] }],
+      },
+      { name: 'event', path: 'events', format: 'json', fields: [datetimeList] },
+    ],
+    'posts/a.json',
+    JSON.stringify({ event: 'events/a.json' }),
+    { 'events/a.json': JSON.stringify({ dates: [newYear] }) }
+  );
+  expect(
+    await run(
+      `{postConnection(filter:{event:{event:{dates:{eq:"${newYearMs}"}}}}){totalCount}}`
+    )
+  ).toEqual({ postConnection: { totalCount: 1 } });
+});
+
+it('matches a v4 scalar year', async () => {
+  const { database } = await indexDocument(
+    {
+      version: 5,
+      primitives: { datetime: 1 },
+      schema: {
+        collections: [{ ...post, fields: [datetime] }],
+      },
+    },
+    'posts/a.json',
+    '{}'
+  );
+  const saved = await resolve({
+    database,
+    variables: {},
+    query:
+      'mutation{updatePost(relativePath:"a.json",params:{date:"2026"}){date}}',
+  });
+  expect(saved.errors).toBeUndefined();
+  for (const sort of [undefined, 'date']) {
+    const result = await resolve({
+      database,
+      variables: { sort },
+      query:
+        'query($sort:String){postConnection(sort:$sort,filter:{date:{eq:"2026"}}){totalCount}}',
+    });
+    expect(result.data?.postConnection).toEqual({ totalCount: 1 });
+  }
+});
+
+const stringBody = { name: 'body', type: 'string', isBody: true };
+const title = { name: 'title', type: 'string' };
+const markdown = (title: string, body: string, eol = '\n') =>
+  ['---', `title: ${title}`, '---', body].join(eol);
+
+async function indexBodies(
+  bodies: Record<string, string>,
+  { format = 'md', eol = '\n' } = {}
+) {
+  const [[path, raw], ...rest] = Object.entries(bodies).map(
+    ([name, body]) =>
+      [`posts/${name}.${format}`, markdown(name, body, eol)] as const
+  );
+  const indexed = await indexV3(
+    [
+      {
+        name: 'post',
+        path: 'posts',
+        format,
+        fields: [title, stringBody],
+        indexes: [
+          { name: 'byBody', fields: [{ name: 'body' }, { name: 'title' }] },
+        ],
+      },
+    ],
+    path,
+    raw,
+    Object.fromEntries(rest)
+  );
+  return { ...indexed, path };
+}
+
+const orderQuery = '{postConnection(sort:"body"){edges{node{_sys{filename}}}}}';
+const filenames = (data: any) =>
+  data.postConnection.edges.map(({ node }) => node._sys.filename);
+const update =
+  'mutation($path:String!,$params:PostMutation!){updatePost(relativePath:$path,params:$params){body}}';
+const read = 'query($path:String!){post(relativePath:$path){body}}';
+
+// The saved document is the first entry, the only one the test bridge rewrites.
+it.each([
+  {
+    name: 'its current body',
+    bodies: { b: 'Pear\n', c: 'Apple\n', a: 'Zebra\n' },
+    order: ['c', 'b', 'a'],
+  },
+  {
+    name: 'no final line break',
+    bodies: { b: 'Pear\n', c: 'Apple\n', a: 'Zebra\n' },
+    order: ['c', 'b', 'a'],
+    submit: 'Pear',
+  },
+  {
+    name: 'a longer body starting with the same line',
+    bodies: { b: 'Pear\n', a: 'Pear\nx\n' },
+    order: ['a', 'b'],
+    submit: 'Pear',
+  },
+  {
+    name: 'an empty body',
+    bodies: { b: '', a: 'Apple\n' },
+    order: ['b', 'a'],
+  },
+  {
+    name: 'CRLF line endings',
+    bodies: { b: 'Pear\r\n', c: 'Apple\r\n', a: 'Zebra\r\n' },
+    order: ['c', 'b', 'a'],
+    format: 'mdx',
+    eol: '\r\n',
+  },
+  {
+    name: 'a difference at the 100th character',
+    bodies: { b: `${'x'.repeat(99)}b\n`, a: `${'x'.repeat(99)}a\n` },
+    order: ['a', 'b'],
+  },
+])(
+  'keeps the body sort place after saving $name and reindexing',
+  async ({ bodies, order, submit, format = 'md', eol }) => {
+    const { database, run, path } = await indexBodies(bodies, { format, eol });
+    const relativePath = path.slice('posts/'.length);
+    expect(filenames(await run(orderQuery))).toEqual(order);
+    for (let round = 0; round < 2; round++) {
+      const current = await run(read, { path: relativePath });
+      await run(update, {
+        path: relativePath,
+        params: { title: 'b', body: submit ?? current.post.body },
+      });
+      expect(filenames(await run(orderQuery))).toEqual(order);
+      await database.indexContentByPaths([path]);
+      expect(filenames(await run(orderQuery))).toEqual(order);
+    }
+  }
+);
+
+it.each([
+  ['its current body', undefined],
+  ['no final line break', 'Pear'],
+])('keeps the v4 body sort place after saving %s', async (_, submit) => {
+  const path = 'posts/b.md';
+  const { database } = await indexDocument(
+    {
+      version: 5,
+      primitives: { string: 1 },
+      schema: {
+        collections: [{ ...post, format: 'md', fields: [title, stringBody] }],
+      },
+    },
+    path,
+    markdown('b', 'Pear\n'),
+    {
+      'posts/c.md': markdown('c', 'Apple\n'),
+      'posts/a.md': markdown('a', 'Zebra\n'),
+    }
+  );
+  const run = async (query: string, variables = {}) => {
+    const result = await resolve({ database, query, variables });
+    expect(result.errors).toBeUndefined();
+    return result.data as any;
+  };
+  const current = await run(read, { path: 'b.md' });
+  await run(update, {
+    path: 'b.md',
+    params: { title: 'b', body: submit ?? current.post.body },
+  });
+  expect(filenames(await run(orderQuery))).toEqual(['c', 'b', 'a']);
+  await database.indexContentByPaths([path]);
+  expect(filenames(await run(orderQuery))).toEqual(['c', 'b', 'a']);
+});
+
+it('filters stored bodies the same way sorted and unsorted', async () => {
+  const { run } = await indexBodies({
+    c: 'Apple\n',
+    b: '\nPear\n',
+    a: 'Zebra\n',
+  });
+  const query =
+    'query($sort:String,$filter:PostFilter,$first:Float){postConnection(sort:$sort,filter:$filter,first:$first){totalCount edges{node{_sys{filename}}}}}';
+  for (const sort of [undefined, 'body'])
+    for (const body of [
+      { eq: '\nPear\n' },
+      { startsWith: '\nPe' },
+      { in: ['\nPear\n'] },
+    ]) {
+      const data = await run(query, { sort, filter: { body } });
+      expect(filenames(data)).toEqual(['b']);
+    }
+  expect(
+    filenames(
+      await run(query, {
+        sort: 'byBody',
+        filter: { body: { eq: '\nPear\n' } },
+      })
+    )
+  ).toEqual(['b']);
+  expect(
+    filenames(
+      await run(query, {
+        sort: 'body',
+        first: 1,
+        filter: { body: { eq: 'Zebra\n' } },
+      })
+    )
+  ).toEqual(['a']);
+});
+
+it('moves and removes a single body sort key', async () => {
+  const { database, run, path } = await indexBodies({
+    b: 'Pear\n',
+    a: 'Mango\n',
+  });
+  const keys = async () => {
+    const all: string[][] = [];
+    for (const collection of ['post', `post_${FOLDER_ROOT}`])
+      all.push(
+        await database
+          .contentLevel!.sublevel(collection, SUBLEVEL_OPTIONS)
+          .sublevel('body', SUBLEVEL_OPTIONS)
+          .keys()
+          .all()
+      );
+    return all;
+  };
+  const key = (value: string, file: string) =>
+    value + INDEX_KEY_FIELD_SEPARATOR + `posts/${file}.md`;
+  const save = (body: string) =>
+    run(update, { path: 'b.md', params: { title: 'b', body } });
+  await save('Pear');
+  await database.indexContentByPaths([path]);
+  await save('Apple');
+  for (const found of await keys())
+    expect(found).toEqual([key('Apple', 'b'), key('Mango', 'a')]);
+  await database.deleteContentByPaths([path]);
+  for (const found of await keys()) expect(found).toEqual([key('Mango', 'a')]);
+});
+
+it('keeps the saved file and returned body, and drops an omitted v3 body', async () => {
+  const { run, readFile } = await indexBodies({ b: 'Pear\n' });
+  await run(update, { path: 'b.md', params: { title: 'b', body: '\nPear' } });
+  expect(readFile()).toBe('---\ntitle: b\n---\n\n\nPear\n');
+  expect((await run(read, { path: 'b.md' })).post.body).toBe('\nPear');
+  await run(update, { path: 'b.md', params: { title: 'b' } });
+  expect(readFile()).toBe('---\ntitle: b\n---\n\n');
+});
+
+it('keeps the templated body sort place after a save and reindex', async () => {
+  const template = (name: string, isBody: boolean) => ({
+    name,
+    label: name,
+    fields: [{ name: 'body', type: 'string', isBody }],
+  });
+  const { database, run } = await indexV3(
+    [
+      {
+        name: 'page',
+        path: 'pages',
+        format: 'md',
+        templates: [template('article', true), template('gallery', false)],
+      },
+    ],
+    'pages/c.md',
+    '---\n_template: article\n---\nPear\n',
+    {
+      'pages/b.md': '---\n_template: gallery\nbody: Apple\n---\n',
+      'pages/a.md': '---\n_template: gallery\nbody: Zebra\n---\n',
+    }
+  );
+  const order = async () =>
+    (
+      await run(
+        '{pageConnection(sort:"body"){edges{node{...on PageArticle{_sys{filename}} ...on PageGallery{_sys{filename}}}}}}'
+      )
+    ).pageConnection.edges.map(({ node }) => node._sys.filename);
+  const current = await run(
+    '{page(relativePath:"c.md"){...on PageArticle{body}}}'
+  );
+  await run(
+    'mutation($body:String){updatePage(relativePath:"c.md",params:{article:{body:$body}}){__typename}}',
+    { body: current.page.body }
+  );
+  expect(await order()).toEqual(['b', 'c', 'a']);
+  await database.indexContentByPaths(['pages/c.md']);
+  expect(await order()).toEqual(['b', 'c', 'a']);
+});

@@ -99,8 +99,13 @@ const indexDate = (value: string) =>
     ? `${value}Z`
     : value;
 
-const parseDatetimeUTC = (value: unknown, useISO = false): string => {
-  const n = useISO && typeof value === 'string' ? NaN : Number(value);
+// `useISO` picks how a date without a zone is read. `numericStrings` reads "1704067200000" as milliseconds.
+const parseDatetimeUTC = (
+  value: unknown,
+  useISO = false,
+  numericStrings = !useISO
+): string => {
+  const n = !numericStrings && typeof value === 'string' ? NaN : Number(value);
   const d = Number.isNaN(n)
     ? new Date(useISO ? ensureUTC(String(value)) : indexDate(String(value)))
     : new Date(n);
@@ -215,9 +220,12 @@ export const makeKeyForField = <T extends object>(
           resolvedValue = String(rawValue);
         }
       }
-      valueParts.push(
-        applyPadding(resolvedValue.substring(0, maxStringLength), field.pad)
-      );
+      // A save and a reindex can read the same body with different outer line breaks.
+      const isBody = key === '$_body' && typeof rawValue === 'string';
+      if (isBody) resolvedValue = resolvedValue.replace(/^[\r\n]+/, '');
+      resolvedValue = resolvedValue.substring(0, maxStringLength);
+      if (isBody) resolvedValue = resolvedValue.replace(/[\r\n]+$/, '');
+      valueParts.push(applyPadding(resolvedValue, field.pad));
     } else {
       return null; // tell caller that one of the fields is missing and we can't index
     }
@@ -246,7 +254,11 @@ export const coerceFilterChainOperands = (
             throw new Error(
               'Expected a non-null datetime. Use exists to check presence.'
             );
-          return parseDatetimeUTC(value, filter.list || !legacyScalars);
+          return parseDatetimeUTC(
+            value,
+            filter.list || !legacyScalars,
+            legacyScalars
+          );
         };
         const { rightOperand } = filter;
         result.push({
@@ -394,7 +406,7 @@ export const makeFilter = ({
         operands = resolvedValues.map(Number);
       } else if (dataType === 'datetime') {
         operands = resolvedValues.map((value) =>
-          parseDatetimeUTC(value, isList || !legacyScalars)
+          parseDatetimeUTC(value, isList || !legacyScalars, legacyScalars)
         );
       } else if (dataType === 'boolean') {
         operands = resolvedValues.map(
@@ -517,8 +529,8 @@ export const makeFilterSuffixes = (
     const orderedFilterChain = [];
     for (const filter of filterChain) {
       // A list has a single sort key. A later item may match even when
-      // the key prefix does not.
-      if (filter.list) return;
+      // the key prefix does not. A body key drops the outer line breaks.
+      if (filter.list || filter.pathExpression === '$_body') return;
       // Reverse references store full paths only in the index, never on the document.
       if (
         filter.pathExpression !== REFS_REFERENCE_FIELD &&
