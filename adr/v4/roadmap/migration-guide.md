@@ -1,6 +1,6 @@
 # Migration Guide
 
-> **Important:** v4 is a **rewrite**, not an incremental upgrade. There is no automatic codemod that turns v2 code into v4 code. This guide is a translation of v2 concepts to their v4 counterparts so projects can plan the move; details will firm up as implementation lands.
+> **Important:** v4 is a **rewrite**, not an incremental upgrade. `tinacms codemod` moves the imports and types of a v3 config and its collections to v4, and adds the local plugins to a config that has none when it can. It lists what else it sees is left, but you do the rest by hand, including fields. This guide is a translation of v2 concepts to their v4 counterparts so projects can plan the move; details will firm up as implementation lands.
 
 ## Mental-model changes
 
@@ -184,7 +184,7 @@ The workflow shape (branches → PR → merge) is unchanged. The **location** of
 
 ## Schema
 
-The schema helpers (`defineCollection`, `t.string`, `t.object`, `t.list`, `t.reference`) are conceptually preserved from v2. The exact API will be pinned down in the Configuration ADR (not yet written — see [Milestones M3](./milestones.md)).
+Fields stay plain objects, as in v3: `{ type: 'string', name: 'title' }`. The `t.*` helpers return the same objects. See [Public API](../api/public-api.md).
 
 ### Field options
 

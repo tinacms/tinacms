@@ -3,6 +3,8 @@
 ## Status
 **Accepted** — builds on [ADR-002](./002-plugin-first-architecture.md) (plugin-first), [ADR-006](./006-plugin-dependency-resolution.md) (capabilities + resolution), and [ADR-007](./007-full-stack-plugins-client-backend-segments.md) (segments + Capability RPC). Introduces **keyed capabilities**, refining ADR-006. Paired with [ADR-010](./010-form-state-model.md) (form state).
 
+**Amended 2026-12-24 ([#8220](https://github.com/tinacms/tinacms/pull/8220)):** a field plugin also adds its schema to the `FieldTypes` interface (§6).
+
 ## Context
 ADR-002 used field plugins as the poster child for "everything is a plugin" but never reconciled them with the capability model, and `CONTEXT.md` had no entry for them at all. Three unresolved pressures forced the issue:
 
@@ -30,6 +32,24 @@ Click-to-edit `postMessage`s a **Field address** across the iframe; the form set
 
 ### 5. Rich-text embeds are composite children, not nested forms
 A rich-text field's **prose** is its opaque value (the editor's AST). Each **embedded block** (`<Cta>`, a template instance) is an **anchor** (stable key + position) in that AST whose field data lives at `body.<key>.*` — the **same `Form` scope**, addressed like any field, so it is focusable / editable / cloneable for free. The editor routes embed insert/move/delete through the form's structural actions (it cannot mutate embeds in isolation). **Presentation is independent of mechanism** — inline, popover, or panel are mount points, not editing models. (A *reference* field, which points at a different document, is the case that gets a second `Form` scope.)
+
+### 6. A field plugin adds its schema to `FieldTypes`
+An author writes a field as a plain object, and its `type` decides which options it takes. TypeScript learns those options from the `FieldTypes` interface. Each field plugin, built-in or custom, adds one entry to it by declaration merging:
+
+```ts
+declare module '@tinacms/tinacms' {
+  interface FieldTypes {
+    color: ColorFieldSchema;
+  }
+}
+```
+
+- The entry's key is the field `type`, the same key at which the plugin provides `field` (§1).
+- The entry's schema extends `BaseFieldSchema`.
+- `FieldDefinition` is the union of every entry. Collections, templates and composite fields accept a `FieldDefinition`, so a custom field type-checks at every level.
+- Without an entry, TypeScript refuses the `type` in a collection.
+- The entry is types only. It does not register the plugin; `plugins` in `defineConfig` does that.
+- A `t.*` helper is optional. It returns the same plain object.
 
 ## Consequences
 

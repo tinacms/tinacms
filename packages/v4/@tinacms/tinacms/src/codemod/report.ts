@@ -149,7 +149,7 @@ export const REASONS = {
   build:
     'v4 takes only `publicFolder` and `outputFolder` in `build`. Check that it holds nothing else.',
   plainObject: 'Write it as a plain object. Then run again.',
-  env: 'v4 also loads the config in the browser. Use what your bundler exposes there. This list covers only the files that hold the config. Check the files that the config imports too.',
+  env: 'v4 also loads the config in the browser. Use what your bundler exposes there. Only expose public values in the browser. Keep tokens and other secrets on the server. This list covers only the files that hold the config. Check the files that the config imports too.',
 };
 
 export interface Place {
@@ -173,7 +173,8 @@ export const formatReport = (
     );
   for (const { item, at } of placed) {
     const heading = `${item.title}: ${item.action}`;
-    const places = groups.get(heading) ?? new Map();
+    const places =
+      groups.get(heading) ?? new Map<string, { text: string; at: Place }>();
     const name = item.name === undefined ? '' : ` "${item.name}"`;
     const text = `${item.kind}${name}`;
     places.set(`${item.file}:${item.pos}:${text}`, { text, at });

@@ -27,6 +27,7 @@ Some things also change for code that reads the config or its types:
 
 - Install `vite` and TypeScript 5 or 6 in your project. TypeScript 7 has no compiler API.
 - Commit your work. The command writes only files that git can give back.
+- Do not edit the config while the command runs.
 - The v3 package `@tinacms/cli` owns the `tinacms` command. While you have that package, use this command:
 
   ```sh
@@ -55,7 +56,7 @@ The exit code is 1 only when the command cannot run.
 
 - The config that the default export of the config file leads to.
 - `defineConfig` and `defineStaticConfig` from `tinacms`.
-- `defineSchema(...)`.
+- `defineSchema(...)` with one argument.
 - A config with no `plugins`, when its object is inside the `defineConfig` call. It gets `localContentPlugin()` and `localMediaPlugin()`.
 - A `media.tina.mediaRoot` that is a string in place. It also goes to the `localMediaPlugin` that the command adds.
 - The type `Collection`.
