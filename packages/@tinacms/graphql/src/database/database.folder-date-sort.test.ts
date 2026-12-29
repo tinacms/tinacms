@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryLevel } from 'memory-level';
 import { buildSchema, createDatabaseInternal } from '..';
 import { InMemoryBridge } from './in-memory-bridge';
@@ -219,6 +219,12 @@ const prototypeWith = (instance: object, method: string) => {
 };
 
 describe('date sort in the folder view', () => {
+  // A spy left on a shared prototype by a failed test would be wrapped by the
+  // next one.
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it('orders folders and documents together by date, in both directions', async () => {
     const { query } = await setup();
 
@@ -524,7 +530,7 @@ describe('date sort in the folder view', () => {
       // Every read of a whole index is limited. The folder's own rows are
       // not, and that read continues past the subfolder keys.
       expect(ranges.filter((range) => range.limit === undefined)).toEqual([
-        { reverse: true, gte: '', lte: '\uFFFF' },
+        { reverse: true, gte: '' },
         { reverse: true, gte: '', lt: FOLDER_KEY_PREFIX },
       ]);
       expect(new Set(ranges.map((range) => range.limit))).toEqual(
