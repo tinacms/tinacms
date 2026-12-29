@@ -78,8 +78,8 @@ const isReadableOption = (element: ts.Expression): boolean => {
   );
 };
 
-// A v4 select reads `''` as no value. This check reads only a literal that is
-// written in the array.
+// A v4 select reads `''` as no value. This check reads only a literal in the
+// array.
 const hasEmptyOption = (field: ts.ObjectLiteralExpression): boolean => {
   const options = literalValue(field, 'options');
   return (

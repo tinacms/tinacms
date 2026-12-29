@@ -124,7 +124,7 @@ Each run lists these until they are gone. It lists only the names from v3's fiel
 
 | Setting | Action |
 |---|---|
-| `ui.defaultValue`, `ui.defaultItem` | Write it as `defaultValue` at the top level, as a plain value in the form that v4 stores. v4 does not call a function. Write the value that it returns. Leave out a value that is new each time, such as the date. |
+| `ui.defaultValue`, `ui.defaultItem` | Write it as `defaultValue` at the top level. Use a plain value in the form v4 stores. That is markdown text for rich-text. It is a path in the media root for an image. It is an object for an object field. v4 does not call a function. Write the value that it returns. Leave out a value that is new each time, such as the date. |
 | `ui.hidden` | Write it as `hidden` at the top level. Then delete it. |
 | `required` that is not `true` or `false` | Use `required()` in `validators`. Then delete it. |
 | `required: true` beside `validators` | Check that `validators` has `required()`. Then delete it. |
@@ -244,7 +244,7 @@ The fields of a template convert. The command changes no other setting of the te
 | `ui` that is empty | Delete it. |
 | `match`, `nameOverride` | Not in v4 yet. |
 | `label` of `true` or `false` | Write a string. |
-| A spread or a computed key in the template | This command does not read a spread. The object that it spreads can change too. Write the settings out and run again. If all of them are v4 settings, leave this. |
+| A spread or a computed key in the template | This command does not read a spread. The object that it spreads can change too. Write the settings out. Then run again. If all of them are v4 settings, leave this. |
 
 The list names a template with a spread on each run, because the spread can hide a `ui.defaultItem`. Its `fields` still convert.
 
