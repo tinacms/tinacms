@@ -224,6 +224,29 @@ describe('listMedia by folder mode', () => {
   });
 
   it.each([
+    ['dynamic', undefined],
+    ['fixed', '/'],
+  ])(
+    'fails on a %s account when the root folders answer 404',
+    async (mode, directory) => {
+      vi.spyOn(console, 'log').mockImplementation(() => {});
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const list = account(`root 404, ${mode}`, mode);
+      api.root_folders.mockRejectedValue({
+        error: {
+          http_code: 404,
+          message: "Can't find folder with path",
+        },
+      });
+
+      const res = await list({ directory });
+
+      expect(res.status).toHaveBeenCalledWith(500);
+      vi.restoreAllMocks();
+    }
+  );
+
+  it.each([
     [
       'dynamic',
       () => Promise.resolve({ settings: { folder_mode: 'dynamic' } }),

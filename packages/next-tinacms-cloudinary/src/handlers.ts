@@ -333,9 +333,9 @@ async function listMedia(
       // If the folder doesn't exist, just return an empty array
       const status = e.error?.http_code;
       const saysMissing = e.error?.message?.startsWith(MISSING_FOLDER_MESSAGE);
-      if (
-        status === 404 ? byAssetFolder || saysMissing : !status && saysMissing
-      ) {
+      const missing =
+        status === 404 ? byAssetFolder || saysMissing : !status && saysMissing;
+      if (!useRootDirectory && missing) {
         // ignore
       } else {
         console.error('Error getting folders');
