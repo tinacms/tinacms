@@ -53,7 +53,7 @@ const manyTemplates = Array.from({ length: 12 }, (_, index) => ({
   name: `Block${index + 1}`,
   label: `Block ${index + 1}`,
   key: `block-${index + 1}`,
-  fields: [{ name: 'text', type: 'string' }],
+  fields: [{ name: 'text', type: 'string' as const }],
 }));
 
 const filled = doc(

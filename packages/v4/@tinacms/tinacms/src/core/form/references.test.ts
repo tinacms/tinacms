@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { CollectionSchema, FieldSchema } from '../schema/types';
+import type { CollectionSchema, FieldDefinition } from '../schema/types';
 import { ABSENT_OBJECT_KEY } from './absent';
 import { collectReferences, resolveReferences } from './references';
 
@@ -8,20 +8,20 @@ const collections: CollectionSchema[] = [
   { name: 'page', format: 'mdx', path: 'content/pages', fields: [] },
 ];
 
-const pageReference: FieldSchema = {
+const pageReference: FieldDefinition = {
   name: 'page',
   type: 'reference',
   collections: ['page'],
 };
 
-const fields: FieldSchema[] = [
+const fields: FieldDefinition[] = [
   { name: 'title', type: 'string' },
   pageReference,
   {
     name: 'related',
     type: 'array',
     fields: [pageReference],
-  } as FieldSchema,
+  } as FieldDefinition,
   {
     name: 'blocks',
     type: 'array',
@@ -34,7 +34,7 @@ const fields: FieldSchema[] = [
     name: 'pages',
     type: 'array',
     of: pageReference,
-  } as FieldSchema,
+  } as FieldDefinition,
 ];
 
 const page = { title: 'Test Title' };
@@ -200,7 +200,7 @@ describe('resolveReferences', () => {
   });
 
   it('omits untouched absent objects and strips sentinels from edited objects everywhere', () => {
-    const objectFields: FieldSchema[] = [
+    const objectFields: FieldDefinition[] = [
       {
         name: 'seo',
         type: 'object',
@@ -211,9 +211,9 @@ describe('resolveReferences', () => {
             name: 'social',
             type: 'object',
             fields: [{ name: 'handle', type: 'string' }],
-          } as FieldSchema,
+          } as FieldDefinition,
         ],
-      } as FieldSchema,
+      } as FieldDefinition,
       {
         name: 'items',
         type: 'array',
@@ -222,9 +222,9 @@ describe('resolveReferences', () => {
             name: 'meta',
             type: 'object',
             fields: [{ name: 'title', type: 'string' }, pageReference],
-          } as FieldSchema,
+          } as FieldDefinition,
         ],
-      } as FieldSchema,
+      } as FieldDefinition,
       {
         name: 'blocks',
         type: 'array',
@@ -236,7 +236,7 @@ describe('resolveReferences', () => {
                 name: 'meta',
                 type: 'object',
                 fields: [{ name: 'title', type: 'string' }, pageReference],
-              } as FieldSchema,
+              } as FieldDefinition,
             ],
           },
         ],

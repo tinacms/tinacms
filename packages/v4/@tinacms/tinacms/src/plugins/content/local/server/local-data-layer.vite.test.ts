@@ -6,7 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type ResolvedConfig, asResolvedConfig } from '../../../../config';
 import { DEFAULT_CONTENT_URL } from '../../../../core/content/contract';
 import { definePlugin } from '../../../../core/plugin';
-import type { CollectionSchema } from '../../../../core/schema/types';
+import type {
+  CollectionSchema,
+  FieldDefinition,
+} from '../../../../core/schema/types';
 import { createGraphQLPipeline } from '../graphql/graphql-pipeline';
 import type { Rollup } from 'vite';
 import { tinaLocalDataLayerVitePlugin } from './local-data-layer.vite';
@@ -315,7 +318,7 @@ const serverDouble = () => {
   };
 };
 
-const configOf = (fields: { name: string; type: string }[]): ResolvedConfig =>
+const configOf = (fields: FieldDefinition[]): ResolvedConfig =>
   asResolvedConfig({
     plugins: [
       definePlugin({ name: 'test:content', provides: ['content'] }),

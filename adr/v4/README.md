@@ -25,7 +25,7 @@ The ADRs are the canonical decisions. Read them in order; each one's `Status` fi
 - [ADR-006: Plugin Dependency Resolution via Capabilities](./006-plugin-dependency-resolution.md)
 - [ADR-007: Full-Stack Plugins with Client/Server Segments](./007-full-stack-plugins-client-backend-segments.md)
 - [ADR-008: Authorization — Secure-by-Default RPC, Permission-Based RBAC](./008-authorization-permissions-roles.md) — *amended by ADR-028*
-- [ADR-009: Field Plugins — Keyed Capability, Composition by Delegation](./009-field-plugins.md) — *extends ADR-006*
+- [ADR-009: Field Plugins — Keyed Capability, Composition by Delegation](./009-field-plugins.md) — *extends ADR-006; amended: field plugins add their schema to `FieldTypes`*
 - [ADR-010: Form State Model — Flat, Normalized-by-Address](./010-form-state-model.md)
 - [ADR-011: Reference Fields — Select-Only in v4](./011-reference-fields.md)
 - [ADR-012: Form Lifecycle — Discovery, Lazy Loading, Hydration, Teardown](./012-form-lifecycle.md) — *refines ADR-007's boot-composition rule*
