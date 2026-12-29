@@ -20,7 +20,7 @@ import {
 } from '../core/content/contract';
 import type { FieldRegistry } from '../core/field/registry';
 import type { TinaStoreState } from '../core/plugin';
-import type { CollectionSchema, FieldSchema } from '../core/schema/types';
+import type { CollectionSchema, FieldDefinition } from '../core/schema/types';
 import {
   readDraft,
   readWaitingDrafts,
@@ -67,7 +67,7 @@ const POST: CollectionSchema = {
   fields: [{ name: 'title', label: 'Title', type: 'string' }],
 };
 
-const REFERENCE_TO_POST: FieldSchema = {
+const REFERENCE_TO_POST: FieldDefinition = {
   name: 'related',
   label: 'Related',
   type: 'reference',
@@ -890,7 +890,7 @@ describe('useCollectionActions', () => {
               fields: [{ name: 'card', type: 'string', defaultValue: 'big' }],
             },
           ],
-        } as FieldSchema,
+        } as FieldDefinition,
       ],
     };
     const TEMPLATED: CollectionSchema = {

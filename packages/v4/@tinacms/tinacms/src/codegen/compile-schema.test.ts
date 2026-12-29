@@ -11,7 +11,11 @@ import {
   searchIndex,
 } from '../plugins/search/search.plugin';
 import type { SearchFields } from '../core/search/index-contract';
-import type { CollectionSchema, FieldSchema } from '../core/schema/types';
+import type {
+  CollectionSchema,
+  FieldDefinition,
+  TemplateSchema,
+} from '../core/schema/types';
 import { HELP_URL_PATTERN } from '../core/schema/types';
 import { tinaCloud } from '../plugins/tinacloud/tinacloud.plugin';
 import { LOCK_VERSION, checkLock, compileSchema } from './compile-schema';
@@ -24,7 +28,7 @@ const fieldPlugin = (type: string, contractVersion: number) =>
   });
 
 const configWith = (
-  fields: FieldSchema[],
+  fields: FieldDefinition[],
   plugins = [fieldPlugin('string', 1), fieldPlugin('rich-text', 1)]
 ): ResolvedConfig =>
   asResolvedConfig({
@@ -56,7 +60,7 @@ describe('compileSchema', () => {
       name: 'review',
       type: 'object',
       fields: [{ name: 'score', type: 'rating', storageType: 'number' }],
-    };
+    } as unknown as FieldDefinition;
     const lock = compileSchema(
       configWith([review], [fieldPlugin('object', 1), fieldPlugin('rating', 1)])
     );
@@ -106,7 +110,7 @@ describe('compileSchema field-level validators', () => {
     validators: ['matches'],
     client: async () => ({ default: {} }),
   });
-  const slug: FieldSchema = {
+  const slug: FieldDefinition = {
     name: 'slug',
     type: 'string',
     validators: [{ name: 'matches', args: ['^[a-z]+$'] }],
@@ -133,7 +137,9 @@ describe('compileSchema field-level validators', () => {
             {
               name: 'blocks',
               type: 'rich-text',
-              templates: [{ name: 'hero', fields: [slug] }],
+              templates: [
+                { name: 'hero', label: 'Hero', key: 'hero', fields: [slug] },
+              ],
             },
           ],
           [fieldPlugin('string', 1), fieldPlugin('rich-text', 1)]
@@ -144,8 +150,8 @@ describe('compileSchema field-level validators', () => {
 });
 
 describe('compileSchema with an array of scalar items', () => {
-  const tags = (of: FieldSchema) =>
-    ({ name: 'tags', type: 'array', of }) as FieldSchema;
+  const tags = (of: FieldDefinition) =>
+    ({ name: 'tags', type: 'array', of }) as FieldDefinition;
 
   it('pins the type of the of field', () => {
     const lock = compileSchema(
@@ -325,7 +331,7 @@ describe('checkLock', () => {
   });
 });
 
-const withFields = (fields: FieldSchema[]): ResolvedConfig =>
+const withFields = (fields: FieldDefinition[]): ResolvedConfig =>
   asResolvedConfig({
     plugins: [fieldPlugin('rich-text', 1), fieldPlugin('string', 3)],
     schema: {
@@ -341,7 +347,12 @@ const withTemplate = (nestedType: string): ResolvedConfig =>
       name: 'body',
       type: 'rich-text',
       templates: [
-        { name: 'cta', fields: [{ name: 'label', type: nestedType }] },
+        {
+          name: 'cta',
+          label: 'CTA',
+          key: 'cta',
+          fields: [{ name: 'label', type: nestedType } as FieldDefinition],
+        },
       ],
     },
   ]);
@@ -370,6 +381,8 @@ describe('compileSchema with nested template fields', () => {
             templates: [
               {
                 name: 'cta',
+                label: 'CTA',
+                key: 'cta',
                 fields: [
                   {
                     name: 'blurb',
@@ -377,6 +390,8 @@ describe('compileSchema with nested template fields', () => {
                     templates: [
                       {
                         name: 'note',
+                        label: 'Note',
+                        key: 'note',
                         fields: [{ name: 'icon', type: 'image' }],
                       },
                     ],
@@ -422,7 +437,7 @@ describe('checkLock across lock formats', () => {
   it('does not read prototype keys as pinned versions', () => {
     const lock = compileSchema(
       configWith(
-        [{ name: 'title', type: 'constructor' }],
+        [{ name: 'title', type: 'constructor' } as unknown as FieldDefinition],
         [fieldPlugin('constructor', 1)]
       )
     );
@@ -430,7 +445,12 @@ describe('checkLock across lock formats', () => {
       checkLock(
         lock,
         configWith(
-          [{ name: 'title', type: 'constructor' }],
+          [
+            {
+              name: 'title',
+              type: 'constructor',
+            } as unknown as FieldDefinition,
+          ],
           [fieldPlugin('constructor', 1)]
         )
       )
@@ -453,14 +473,14 @@ describe('compileSchema dropped v3 options', () => {
     'min',
     'max',
   ];
-  const placements: Record<string, (extra: object) => FieldSchema[]> = {
+  const placements: Record<string, (extra: object) => FieldDefinition[]> = {
     'a top-level field': (extra) => [{ name: 'a', type: 'string', ...extra }],
     'a field inside fields': (extra) => [
       {
         name: 'o',
         type: 'object',
         fields: [{ name: 'a', type: 'string', ...extra }],
-      } as FieldSchema,
+      } as FieldDefinition,
     ],
     'a field inside templates': (extra) => [
       {
@@ -469,21 +489,21 @@ describe('compileSchema dropped v3 options', () => {
         templates: [
           { name: 't', fields: [{ name: 'a', type: 'string', ...extra }] },
         ],
-      } as FieldSchema,
+      } as FieldDefinition,
     ],
     'a template': (extra) => [
       {
         name: 'l',
         type: 'array',
         templates: [{ name: 't', fields: [], ...extra }],
-      } as FieldSchema,
+      } as FieldDefinition,
     ],
     'an of field': (extra) => [
       {
         name: 'l',
         type: 'array',
         of: { name: 'a', type: 'string', ...extra },
-      } as FieldSchema,
+      } as FieldDefinition,
     ],
   };
 
@@ -501,7 +521,7 @@ describe('compileSchema dropped v3 options', () => {
     expect(() =>
       compileSchema(
         configWith(
-          [{ name: 'a', type: 'string', pluginOption: 1 } as FieldSchema],
+          [{ name: 'a', type: 'string', pluginOption: 1 } as FieldDefinition],
           plugins
         )
       )
@@ -518,7 +538,7 @@ describe('compileSchema dropped v3 options', () => {
                 name: 'l',
                 type: 'array',
                 of: { name: 'a', type: 'string', [option]: true },
-              } as FieldSchema,
+              } as FieldDefinition,
             ],
             plugins
           )
@@ -725,7 +745,7 @@ describe('compileSchema collection help', () => {
 
 describe('compileSchema array options', () => {
   const plugins = [fieldPlugin('string', 1), fieldPlugin('array', 1)];
-  const blocks = (extra: object): FieldSchema[] => [
+  const blocks = (extra: object): FieldDefinition[] => [
     {
       name: 'blocks',
       type: 'array',
@@ -738,7 +758,7 @@ describe('compileSchema array options', () => {
         },
       ],
       ...extra,
-    } as unknown as FieldSchema,
+    } as unknown as FieldDefinition,
   ];
 
   it('rejects defaultItem on a templates array', () => {
@@ -760,7 +780,7 @@ describe('compileSchema array options', () => {
               type: 'array',
               picker: 'grid',
               fields: [],
-            } as FieldSchema,
+            } as FieldDefinition,
           ],
           plugins
         )
@@ -771,7 +791,7 @@ describe('compileSchema array options', () => {
   it('rejects a list display it does not know, and a display on a list of values', () => {
     for (const display of ['collapsible', 'drillIn']) {
       expect(() =>
-        compileSchema(configWith(blocks({ display }), plugins))
+        compileSchema(configWith(blocks({ display, of: undefined }), plugins))
       ).not.toThrow();
     }
     expect(() =>
@@ -786,7 +806,7 @@ describe('compileSchema array options', () => {
               type: 'array',
               display: 'collapsible',
               of: { name: 'tag', type: 'string' },
-            } as FieldSchema,
+            } as FieldDefinition,
           ],
           plugins
         )
@@ -797,7 +817,7 @@ describe('compileSchema array options', () => {
   it('rejects an object display it does not know, naming the object', () => {
     const objectPlugins = [...plugins, fieldPlugin('object', 1)];
     const object = (extra: object) => [
-      { name: 'seo', type: 'object', fields: [], ...extra } as FieldSchema,
+      { name: 'seo', type: 'object', fields: [], ...extra } as FieldDefinition,
     ];
     expect(() =>
       compileSchema(configWith(object({ display: 'tabs' }), objectPlugins))
@@ -821,7 +841,7 @@ describe('compileSchema array options', () => {
                 type: 'object',
                 fields: [],
                 ...extra,
-              } as unknown as FieldSchema,
+              } as unknown as FieldDefinition,
             ],
             objectPlugins
           )
@@ -840,7 +860,7 @@ describe('compileSchema array options', () => {
               type: 'wheel',
               picker: 'spin',
               of: { name: 'a', type: 'string', description: 'x' },
-            } as FieldSchema,
+            } as unknown as FieldDefinition,
           ],
           [...plugins, fieldPlugin('wheel', 1)]
         )
@@ -935,7 +955,9 @@ describe('compileSchema search fields', () => {
             path: 'content/posts',
             format: 'md',
             hooks,
-            fields: fieldTypes.map((type) => ({ name: `${type}Field`, type })),
+            fields: fieldTypes.map(
+              (type) => ({ name: `${type}Field`, type }) as FieldDefinition
+            ),
           },
         ],
       },
@@ -1063,7 +1085,7 @@ describe('compileSchema collection templates', () => {
     fieldPlugin('boolean', 1),
   ];
   const withTemplates = (
-    templates: { name: string; fields: FieldSchema[] }[],
+    templates: { name: string; fields: FieldDefinition[] }[],
     extra: Pick<ResolvedConfig, 'plugins'>['plugins'] = []
   ): ResolvedConfig =>
     asResolvedConfig({
@@ -1076,7 +1098,7 @@ describe('compileSchema collection templates', () => {
     });
 
   it('writes the templates to the lock verbatim and pins a type only a template uses', () => {
-    const templates = [
+    const templates: TemplateSchema[] = [
       { name: 'a', fields: [{ name: 'title', type: 'string' }] },
       { name: 'b', fields: [{ name: 'count', type: 'number' }] },
     ];
@@ -1096,7 +1118,7 @@ describe('compileSchema collection templates', () => {
         withTemplates([
           {
             name: 'a',
-            fields: [{ name: 'x', type: 'string', ui: {} } as FieldSchema],
+            fields: [{ name: 'x', type: 'string', ui: {} } as FieldDefinition],
           },
         ])
       )
@@ -1123,7 +1145,7 @@ describe('compileSchema collection templates', () => {
         server: () => import('../test/in-memory-search.server'),
       }),
     ];
-    const templates = [
+    const templates: TemplateSchema[] = [
       { name: 'a', fields: [{ name: 'title', type: 'string' }] },
       {
         name: 'b',
