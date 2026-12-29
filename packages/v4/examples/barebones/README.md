@@ -32,6 +32,10 @@ Open the printed URL. The site renders at `/`, and the admin at `/admin/`
 it). A schema change in `tina/config.ts` refreshes `tina/tina-lock.json` on
 the next dev run or `pnpm codegen` — commit the lock.
 
+The admin page and the site page carry `<meta name="generator" content="TinaCMS 4">`
+(ADR-033). Third parties use it to count sites that use TinaCMS. It holds the major
+version only. Delete the line from both files to opt out. Codegen never writes it back.
+
 ## Visual editing with more than one document
 
 This site calls `useTina({ data })` for one document, so the admin treats the

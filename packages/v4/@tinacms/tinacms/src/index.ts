@@ -13,6 +13,7 @@ export {
   type TinaConfig,
   type TinaSchema,
 } from './config';
+export { TINA_GENERATOR } from './core/generator';
 export {
   AuthError,
   type AuthErrorCode,

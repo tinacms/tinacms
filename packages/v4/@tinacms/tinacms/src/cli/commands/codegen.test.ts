@@ -201,6 +201,8 @@ describe('runCodegen and the admin route', () => {
       'utf8'
     );
     expect(html).toContain('<script type="module" src="/tina/admin.tsx">');
+    expect(html).toContain('<meta name="generator" content="TinaCMS 4" />');
+    expect(html).toContain('<title>TinaCMS</title>');
     const entry = await readFile(
       path.join(rootDir, 'tina', 'admin.tsx'),
       'utf8'
