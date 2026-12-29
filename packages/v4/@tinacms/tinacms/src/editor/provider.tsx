@@ -7,6 +7,7 @@ import {
   useEffect,
   useEffectEvent,
   useMemo,
+  useReducer,
   useRef,
   useState,
 } from 'react';
@@ -630,6 +631,27 @@ export interface FormProviderProps {
   children: ReactNode;
 }
 
+// A page's state update and this one render together, and the effects that receive
+// the document run before the one that resolves.
+function useNextRender() {
+  const waiting = useRef<(() => void)[]>([]);
+  const [, render] = useReducer((count: number) => count + 1, 0);
+  const resolveAll = () => {
+    for (const resolve of waiting.current.splice(0)) resolve();
+  };
+  useEffect(resolveAll);
+  // An unmounted form has no next render.
+  useEffect(() => resolveAll, []);
+  return useCallback(
+    () =>
+      new Promise<void>((resolve) => {
+        waiting.current.push(resolve);
+        render();
+      }),
+    []
+  );
+}
+
 export function FormProvider({
   collection,
   path,
@@ -753,6 +775,7 @@ export function FormProvider({
       ),
     [uploads, uploadForm, methods]
   );
+  const rendered = useNextRender();
   const [fieldReseeds, setFieldReseeds] = useState(0);
   const reseedFields = useCallback(
     () => setFieldReseeds((count) => count + 1),
@@ -788,6 +811,7 @@ export function FormProvider({
           dropFieldTargets();
         },
         resetReveal: () => view.getState().resetReveal(),
+        rendered,
       }),
     [
       formId,
@@ -797,6 +821,7 @@ export function FormProvider({
       collection,
       registry,
       rememberSaved,
+      rendered,
       advanceSeedKey,
       dropFieldTargets,
     ]

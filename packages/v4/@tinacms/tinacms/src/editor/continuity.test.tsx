@@ -1098,6 +1098,29 @@ describe('a page around FormProvider', () => {
     expect(page.saved.at(-1)).toEqual({ title: 'xyz', tag: 't2' });
   });
 
+  // Outside `act`, React renders the page later, as it does in a browser.
+  it('takes a stored document passed just before onSave resolves', async () => {
+    const write = deferred();
+    let first = true;
+    const page = openCustomPage(start, async (value, pass) => {
+      if (!first) return;
+      first = false;
+      await write.promise;
+      pass(lowerTitle(value));
+    });
+    await fill(await titleInput(), 'XYZ');
+    await press('save');
+    await fill(await tagInput(), 'typed');
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', false);
+    write.release();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    vi.unstubAllGlobals();
+
+    expect(await titleInput()).toHaveValue('xyz');
+    await press('save');
+    expect(page.saved.at(-1)).toEqual({ title: 'xyz', tag: 'typed' });
+  });
+
   it.each(['save', 'discard'])(
     'keeps text typed in another field during that save, then %s',
     async (then) => {

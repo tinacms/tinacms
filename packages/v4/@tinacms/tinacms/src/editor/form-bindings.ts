@@ -15,6 +15,8 @@ export interface FormBindings {
   /** Replaces every value with `values`, as a Discard does. */
   reset: (values: TinaDocument) => void;
   resetReveal: () => void;
+  /** Resolves once the form has what its page set before this call. */
+  rendered: () => Promise<void>;
 }
 
 // Bindings are read at each save step, so a form that mounts or unmounts mid-save is handled.
