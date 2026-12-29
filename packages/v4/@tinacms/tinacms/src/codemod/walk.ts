@@ -63,29 +63,6 @@ const reportName = (
   });
 };
 
-// A barrel passes a name on with `export … from`, or with an import that it
-// exports again.
-const readBarrel = (pass: Pass, specifier: ts.Expression | undefined) => {
-  if (!specifier || !ts.isStringLiteral(specifier)) return;
-  const { program, editable, optionsFor } = pass.project;
-  const target = resolveModule(specifier, optionsFor);
-  const source = target ? program.getSourceFile(target) : undefined;
-  if (!source || !editable.has(source) || pass.barrels.has(source)) return;
-  pass.barrels.add(source);
-  const onlyPasses = source.statements.every(
-    (statement) =>
-      ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)
-  );
-  for (const statement of source.statements) {
-    if (
-      ts.isExportDeclaration(statement) ||
-      (onlyPasses && ts.isImportDeclaration(statement))
-    ) {
-      readBarrel(pass, statement.moduleSpecifier);
-    }
-  }
-};
-
 export interface Followed {
   node: ts.Expression;
   /** Every type written on the way to the node. */
@@ -119,7 +96,6 @@ export const follow = (
   }
   seen.add(declaration);
   pass.files.add(declaration.getSourceFile());
-  readBarrel(pass, importDeclarationOf(checker, id)?.moduleSpecifier);
   if (ts.isVariableDeclaration(declaration) && declaration.type) {
     types.push(declaration.type);
   }
@@ -134,11 +110,13 @@ const KNOWN_TYPES: Record<string, string[]> = {
     'TemplateSchema',
     'ArrayTemplateSchema',
     'RichTextTemplate',
+    'TinaSchema',
+    'TinaConfig',
   ],
 };
 
-// Each of these takes a `select` where the field was a string. A type is known
-// by its module and its exported name. No other type is judged.
+// Each of these takes a `select` where the field was a string. The command
+// checks only the module and the exported name.
 const isKnownType = (pass: Pass, type: ts.TypeNode): boolean => {
   if (ts.isArrayTypeNode(type)) return isKnownType(pass, type.elementType);
   if (!ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) {
@@ -149,7 +127,7 @@ const isKnownType = (pass: Pass, type: ts.TypeNode): boolean => {
   return !!from && !!KNOWN_TYPES[from.module]?.includes(from.imported);
 };
 
-const allKnown = (pass: Pass, types: ts.TypeNode[]): boolean =>
+export const allKnown = (pass: Pass, types: ts.TypeNode[]): boolean =>
   types.every((type) => isKnownType(pass, type));
 
 const builderOf = (pass: Pass, call: ts.CallExpression): string | undefined => {
@@ -182,7 +160,7 @@ export const walkList = (
   pass: Pass,
   expression: ts.Expression,
   role: 'collections' | 'fields' | 'templates',
-  knownAbove = true
+  knownAbove: boolean
 ): boolean => {
   const found = follow(pass, expression, role);
   if (!found) return false;
@@ -262,7 +240,7 @@ const walkChild = (
   if (!key || !CHILD_KEYS.includes(key)) return;
   const value = valueOf(property);
   if (!value) byHand(pass, property, key);
-  else if (key === 'of') walkField(pass, value, known, true);
+  else if (key === 'of') walkField(pass, value, known);
   else walkList(pass, value, key as 'fields' | 'templates', known);
 };
 
@@ -286,8 +264,7 @@ const walkV4Field = (
 const walkField = (
   pass: Pass,
   expression: ts.Expression,
-  knownAbove: boolean,
-  inOf = false
+  knownAbove: boolean
 ) => {
   const found = follow(pass, expression, 'field');
   if (!found) return;
@@ -314,22 +291,19 @@ const walkField = (
     return;
   }
   const type = stringOf(node, 'type');
-  if (type !== undefined && type !== 'select' && !V3_FIELD_TYPES.has(type)) {
+  const inOf = pass.inOf.has(node);
+  const v4Type =
+    type !== undefined && type !== 'select' && !V3_FIELD_TYPES.has(type);
+  if (v4Type && !inOf) {
     rewriteType(pass, found.types, 'TinaField');
     walkV4Field(pass, node, type === 'array', known);
     return;
   }
   // A field can have more places. `convertFields` decides after all of them.
-  const use = pass.fields.get(node) ?? {
-    inOf: false,
-    known: true,
-    types: [],
-  };
-  use.inOf ||= inOf;
+  const use = pass.fields.get(node) ?? { known: true, types: [] };
   use.known &&= known;
   use.types.push(...found.types);
   pass.fields.set(node, use);
-  // The command never goes into an `of` that it reads.
   if (inOf || leftWhole(node)) return;
   if (type === 'object' && !hasChildren(node)) {
     reportUnseen(pass, node, 'field', stringOf(node, 'name'));

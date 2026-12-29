@@ -1,6 +1,7 @@
 import ts from 'typescript';
 import { commentsIn, type Edit, indentAt, keptComments } from './edits';
 import type { Project } from './project';
+import type { Reached } from './reach';
 import { ACTIONS, type Item, NO_SUCH_SETTING } from './report';
 
 export const V3_PACKAGE = 'tinacms';
@@ -34,23 +35,29 @@ export interface Pass {
   /** The schema has a plain image field. */
   images: boolean;
   files: Set<ts.SourceFile>;
-  /** Files that a name passes through. The command reads them and edits none. */
-  barrels: Set<ts.SourceFile>;
+  reached: Reached;
+  /** Each object that an `of` names. The command changes none of them. */
+  inOf: Set<ts.Node>;
 }
 
 /** What all the places that reach one field say about it. */
 export interface FieldUse {
-  /** One of the places is the `of` of an array. */
-  inOf: boolean;
   /** Each type around each place is on the list of known types. */
   known: boolean;
   /** The types written on the field, its `const`s and aliases, from every place. */
   types: ts.TypeNode[];
 }
 
-export const newPass = (project: Project, v4: boolean): Pass => ({
+export const newPass = (
+  project: Project,
+  v4: boolean,
+  reached: Reached,
+  inOf: Set<ts.Node>
+): Pass => ({
   project,
   v4,
+  reached,
+  inOf,
   edits: new Map(),
   replaced: new Map(),
   additions: new Map(),
@@ -59,7 +66,6 @@ export const newPass = (project: Project, v4: boolean): Pass => ({
   objects: [],
   images: false,
   files: new Set(),
-  barrels: new Set(),
 });
 
 export const addEdits = (

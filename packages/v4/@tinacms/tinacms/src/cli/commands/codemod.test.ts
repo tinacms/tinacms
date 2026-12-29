@@ -22,6 +22,7 @@ import { defineConfig, type TinaSchema } from '../../config';
 import { localContentPlugin } from '../../plugins/content/local/local-content.plugin';
 import { createLocalDataLayer } from '../../plugins/content/local/server/local-data-layer';
 import { t } from '../../plugins/fields';
+import { asArrayFieldSchema } from '../../plugins/fields/array/array-field.schema';
 import { required } from '../../plugins/validators/core-validators.schema';
 import { runCli } from '../index';
 
@@ -1227,7 +1228,7 @@ export default defineConfig({ ...base });
     expect(code).toBe(1);
     expect(err.join('\n')).toContain('changes during the run.');
     expect(err.join('\n')).toContain(
-      `These files now hold the new text:\n  ${first}\nLook at them with \`git diff\`.`
+      `The command wrote these files:\n  ${first}\nAn editor can save over them. Check them with \`git diff\`. Search now for each \`const\` that changed: the next list can leave it out.`
     );
     expect(err.join('\n')).toContain('Commit your work. Then run the same');
     expect(err.join('\n')).not.toMatch(/restore|revert|discard|checkout/i);
@@ -1740,15 +1741,16 @@ describe('runCli codemod and what else it reads', () => {
 
     expect(code).toBe(1);
     expect(err).toMatch(
-      /The write of .*tina\/(post|config)\.ts failed: ENOSPC[\s\S]*can be half-written\. Open it\. Check it\. Then commit\. `git show HEAD:\.\/tina\/(post|config)\.ts` prints/
+      /Cannot write .*tina\/(post|config)\.ts\. ENOSPC[\s\S]*can be half-written\. Open it\. Check it\. Then commit\. `git show HEAD:\.\/tina\/(post|config)\.ts` prints/
     );
-    expect(err.includes('These files now hold the new text')).toBe(nth === 2);
+    expect(err.includes('The command wrote these files:')).toBe(nth === 2);
+    expect(err.includes('the next list can leave it out')).toBe(nth === 2);
     expect(err.includes('git diff')).toBe(nth === 2);
     expect(err).toContain('Commit your work.');
     expect(err).not.toMatch(/restore|revert|discard|checkout/i);
   });
 
-  // The editor saves just before the command reads a file to write it.
+  // The editor saves immediately before the command reads a file to write it.
   const saveBeforeWrite = () => {
     const readAsync = fsPromises.readFile;
     let saved = false;
@@ -1886,6 +1888,150 @@ describe('runCli codemod and what else it reads', () => {
       expect(err.join('\n')).toContain(
         'tina/collections/index.ts changes during the run.'
       );
+    }
+  );
+
+  // Saves `file` after the diff of a dry run prints.
+  const dryRunWithSave = async (
+    imports: string,
+    collections: string,
+    files: Record<string, string>,
+    file: string,
+    text?: string
+  ) => {
+    await project({
+      'tina/config.ts': configWith(imports, `{ collections: ${collections} }`),
+      'tina/collections/post.ts': collection(),
+      'tina/collections/other.ts': collection(),
+      ...files,
+    });
+    const err: string[] = [];
+    const code = await runCli(['codemod', '--dry-run'], {
+      cwd: root,
+      log: (message) => {
+        if (!message.startsWith('--- ')) return;
+        const full = path.join(root, file);
+        writeFileSync(full, text ?? readFileSync(full));
+      },
+      logError: (line) => err.push(line),
+    });
+    return { code, err: err.join('\n') };
+  };
+
+  const FROM_POST = "export { Post } from './post';\n";
+  const FROM_OTHER = "export { Post } from './other';\n";
+
+  it.each([
+    [
+      '`import * as all`',
+      "import * as all from './collections/index';",
+      '[all.Post]',
+      { 'tina/collections/index.ts': FROM_POST },
+      'tina/collections/index.ts',
+    ],
+    [
+      'a file that also holds a `const`',
+      "import { Post } from './collections/index';",
+      '[Post]',
+      {
+        'tina/collections/index.ts':
+          "import { Post } from './middle';\nconst version = 1;\nexport { Post };\n",
+        'tina/collections/middle.ts': FROM_POST,
+      },
+      'tina/collections/middle.ts',
+    ],
+    [
+      'a chain of default exports',
+      "import Post from './collections/index';",
+      '[Post]',
+      {
+        'tina/collections/index.ts':
+          "import Post from './middle';\nexport default Post;\n",
+        'tina/collections/middle.ts':
+          "import { Post } from './post';\nexport default Post;\n",
+      },
+      'tina/collections/middle.ts',
+    ],
+    [
+      'a file that ends in `.mts`',
+      "import { Post } from './collections/index.mjs';",
+      '[Post]',
+      { 'tina/collections/index.mts': FROM_POST },
+      'tina/collections/index.mts',
+    ],
+  ])(
+    'asks for a new dry run after a save behind %s',
+    async (_, imports, collections, files, file) => {
+      const { code, err } = await dryRunWithSave(
+        imports,
+        collections,
+        files,
+        file,
+        FROM_OTHER
+      );
+
+      expect(code).toBe(1);
+      expect(err).toContain(`${file} changes during the run.`);
+    }
+  );
+
+  it.each([
+    ['a file that the config does not reach', 'tina/unused.ts', '// new\n'],
+    ['the same text', 'tina/collections/index.ts', undefined],
+  ])('ends a dry run after a save of %s', async (_, file, text) => {
+    const { code } = await dryRunWithSave(
+      "import { Post } from './collections/index';",
+      '[Post]',
+      { 'tina/collections/index.ts': FROM_POST, 'tina/unused.ts': '' },
+      file,
+      text
+    );
+
+    expect(code).toBe(0);
+  });
+
+  it.each([
+    [
+      'a real run',
+      [],
+      /changes during the run\. The command writes no file\. Check the file\. Commit your work\. Then run the same command again\./,
+    ],
+    [
+      'a dry run',
+      ['--dry-run'],
+      /changes during the run\. Run the same command again, with the same options/,
+    ],
+  ])(
+    'calls a save before the first byte check a save, in %s',
+    async (_, args, message) => {
+      await project(TYPED);
+      const readAsync = fsPromises.readFile;
+      // The command reads the bytes without an encoding. A module that loads
+      // here keeps this function, so it saves only once.
+      let saved = false;
+      fsPromises.readFile = (async (file, options) => {
+        if (!saved && !options && /tina.\w+\.ts$/.test(String(file))) {
+          saved = true;
+          writeFileSync(String(file), `${readFileSync(String(file))}// new\n`);
+        }
+        return readAsync(file, options);
+      }) as typeof readAsync;
+      syncBuiltinESMExports();
+      vi.resetModules();
+      const { runCli: fresh } = await import('../index');
+      const err: string[] = [];
+      const code = await fresh(['codemod', ...args], {
+        cwd: root,
+        log: () => {},
+        logError: (line) => err.push(line),
+      }).finally(() => {
+        fsPromises.readFile = readAsync;
+        syncBuiltinESMExports();
+      });
+
+      expect(code).toBe(1);
+      expect(err.join('\n')).toMatch(message);
+      expect(err.join('\n')).not.toContain('UTF-8');
     }
   );
 
@@ -2905,7 +3051,8 @@ export default defineConfig({ schema: { collections: [Post] } });
     }
   });
 
-  const IN_OF = 'in an `of`: The command does not change the `of` of an array.';
+  const IN_OF =
+    'in an `of`: An `of` names this object, or an object that holds it.';
 
   it.each([
     ['`required`', 'required: true'],
@@ -2936,13 +3083,10 @@ export default defineConfig({ schema: { collections: [Post] } });
     }
   });
 
-  it.each([
-    [
-      'only v4 settings',
-      "{ type: 'string', name: 'i', label: 'I', multiline: true, validators: [] }",
-    ],
-    ['an object', "{ type: 'object', name: 'i', fields: [] }"],
-  ])('has no item for an `of` with %s', async (_, of) => {
+  it('has no item for an `of` with only names that v4 takes there', async () => {
+    const of =
+      "{ type: 'string', name: 'i', label: 'I', multiline: true, validators: [] }";
+
     const { out } = await run(
       withFields(
         `list`,
@@ -2954,7 +3098,102 @@ export default defineConfig({ schema: { collections: [Post] } });
     expect(out).not.toMatch(/field "i"/);
   });
 
-  it('converts the fields of an object that is an `of` and a list field', async () => {
+  it.each([
+    ['an object', "{ type: 'object', name: 'i', fields: [] }"],
+    ['an array', "{ type: 'array', name: 'i' }"],
+    ['`hidden`', "{ type: 'string', name: 'i', hidden: true }"],
+    ['`templates`', "{ type: 'rich-text', name: 'i', templates: [] }"],
+    [
+      'a name of another type',
+      "{ type: 'number', name: 'i', multiline: true }",
+    ],
+    ['the type `password`', "{ type: 'password', name: 'i' }"],
+  ])('lists an `of` with %s once, and changes nothing', async (_, of) => {
+    const { out } = await run(
+      withFields(`[{ type: 'array', name: 'l', of: ${of} }]`)
+    );
+
+    expect(await config()).toContain(of);
+    expect(count(out, IN_OF)).toBe(1);
+    expect(count(out, 'field "i"')).toBe(1);
+  });
+
+  it.each([
+    ['a custom type', "{ type: 'color', name: 'i', ui: 1 }"],
+    ['a `t.*` call', "t.string({ name: 'i' })"],
+  ])('has no item for an `of` with %s', async (_, of) => {
+    const { out } = await run(
+      withFields(
+        `[{ type: 'array', name: 'l', of: ${of} }]`,
+        "import { t } from '@tinacms/tinacms';"
+      )
+    );
+
+    expect(await config()).toContain(of);
+    expect(out).not.toContain(IN_OF);
+  });
+
+  const ITEM = "const item = { type: 'string', name: 'i', required: true };";
+
+  it.each([
+    [
+      'the array `type` is a constant',
+      "[item, { type: kind, name: 'l', of: item }]",
+      "const kind = 'array' as const;",
+    ],
+    [
+      'the `of` spreads it',
+      "[item, { type: 'array', name: 'l', of: { ...item } }]",
+      '',
+    ],
+    [
+      'the `of` picks it with a condition',
+      "[item, { type: 'array', name: 'l', of: flag ? item : other }]",
+      'const flag = true;\nconst other = item;',
+    ],
+    [
+      'the `of` takes it from an object',
+      "[item, { type: 'array', name: 'l', of: all.item }]",
+      'const all = { item };',
+    ],
+    [
+      'the `of` is a call',
+      "[item, { type: 'array', name: 'l', of: make() }]",
+      'function make() {\n  return item;\n}',
+    ],
+  ])('keeps a `const` whole when %s', async (_, fields, extra) => {
+    await run(withFields(fields, `${ITEM}\n${extra}`));
+
+    expect(await config()).toContain(ITEM);
+  });
+
+  it('keeps what an `of` names in a collection with a spread', async () => {
+    await run({
+      'tina/config.ts': configWith(
+        "import { item } from './item';\nconst base = {};",
+        "{ collections: [{ name: 'a', path: 'a', format: 'md', fields: [item] }, { ...base, fields: [{ type: 'array', name: 'l', of: item }] }] }"
+      ),
+      'tina/item.ts': `export ${ITEM}\n`,
+    });
+
+    expect(await read('tina/item.ts')).toContain(ITEM);
+  });
+
+  it('takes `item` and not the whole module for `all.item`', async () => {
+    await run({
+      'tina/config.ts': configWith(
+        "import * as all from './item';",
+        "{ collections: [{ name: 'a', path: 'a', format: 'md', fields: [all.item, all.other, { type: 'array', name: 'l', of: all.item }] }] }"
+      ),
+      'tina/item.ts': `export ${ITEM}\nexport const other = { type: 'string', name: 'o', required: true };\n`,
+    });
+
+    const written = await read('tina/item.ts');
+    expect(written).toContain(ITEM);
+    expect(written).toContain("name: 'o', validators: [required()]");
+  });
+
+  it('keeps the fields of an object that is an `of` and a list field', async () => {
     const above =
       "const item = { type: 'object', name: 'o', list: false, fields: [{ type: 'string', name: 'y', required: false }] };";
 
@@ -2962,13 +3201,53 @@ export default defineConfig({ schema: { collections: [Post] } });
       withFields("[{ type: 'array', name: 'l', of: item }, item]", above)
     );
 
-    expect(squash(await config())).toContain(
-      squash(
-        "const item = { type: 'object', name: 'o', list: false, fields: [{ type: 'string', name: 'y'}] };"
-      )
-    );
+    expect(await config()).toContain(above);
     expect(count(out, IN_OF)).toBe(1);
+    expect(out).not.toContain('field "y"');
   });
+
+  // The sentences of the item that the next two tests follow.
+  const COPY =
+    'A list of fields can use the same single value. Then first write a copy in its own `const`. Use the copy as the `of`. Change only the copy.';
+  const COPY_TYPE =
+    'Give a `const` that is an `of` no type. End it with `satisfies FieldDefinition`. Do not write `FieldDefinition` as its type';
+  const MOVE =
+    'For an object, first copy its other settings to the array. Write `required()` in `validators`. Write `ui.itemProps` as `itemLabel`, a function that returns the label text. Write `ui.defaultItem` as `defaultItem`. Then delete the `of`. Write `fields` on the array, with the fields of the object.';
+
+  // Also reads each array as the editor does.
+  const compiled = async () => {
+    const { configs } = await evaluate('tina/config.ts', { required, t });
+    const { schema } = configs[0] as { schema: TinaSchema };
+    compileSchema(defineConfig({ plugins: [localContentPlugin()], schema }));
+    for (const node of schema.collections[0]!.fields ?? []) {
+      if (node.type === 'array') asArrayFieldSchema(node);
+    }
+  };
+
+  it('converts after a person moves an object in an `of` to its array', async () => {
+    const item =
+      "{ type: 'object', name: 'o', required: true, ui: { itemProps: (v: any) => ({ label: v.y }), defaultItem: { y: 'a' } }, fields: [{ type: 'string', name: 'y', required: true }] }";
+    const first = await run(
+      withFields(`[{ type: 'array', name: 'l', of: ${item} }]`)
+    );
+    expect(first.out).toContain(MOVE);
+
+    const followed = (await config())
+      .replace(
+        `of: ${item}`,
+        "validators: [required()], itemLabel: (v) => String(v.y), defaultItem: { y: 'a' }, fields: [{ type: 'string', name: 'y', required: true }]"
+      )
+      .replace('import { ', 'import { required, ');
+    await write('tina/config.ts', followed);
+    const next = await rerun();
+
+    expect(await config()).toContain(
+      "fields: [{ type: 'string', name: 'y', validators: [required()] }]"
+    );
+    expect(next.out).not.toContain(IN_OF);
+    expect(typeErrors('tina/config.ts')).toEqual([]);
+    await expect(compiled()).resolves.toBeUndefined();
+  }, 120_000);
 
   it.each([
     ['[item, list]', "{ type: 'array', name: 'l', of: item }", true],
@@ -2988,14 +3267,19 @@ export default defineConfig({ schema: { collections: [Post] } });
       expect(await config()).toContain(item);
       expect(count(first.out, IN_OF)).toBe(1);
 
-      // The item: a copy as the `of`, and `description` and `hidden` on the
-      // array.
+      expect(first.out).toContain(COPY);
+      expect(first.out).toContain(COPY_TYPE);
       const followed = (await config())
         .replace(
-          'of: item',
-          "of: { type: 'string', name: 'i', validators: [required()] }, description: 'd', hidden: true"
+          'export default',
+          "const copy = { type: 'string', name: 'i', validators: [required()] } satisfies FieldDefinition;\nexport default"
         )
-        .replace('import { t }', 'import { required, t }');
+        .replace('of: item', "of: copy, description: 'd', hidden: true")
+        .replace('import { t }', 'import { required, t }')
+        .replace(
+          'import type { TinaField }',
+          "import type { FieldDefinition } from '@tinacms/tinacms';\nimport type { TinaField }"
+        );
       await write('tina/config.ts', followed);
       const next = await rerun();
 
@@ -3004,11 +3288,7 @@ export default defineConfig({ schema: { collections: [Post] } });
       );
       expect(next.out).not.toContain(IN_OF);
       expect(typeErrors('tina/config.ts')).toEqual([]);
-      const { configs } = await evaluate('tina/config.ts', { required, t });
-      const { schema } = configs[0] as { schema: TinaSchema };
-      expect(() =>
-        compileSchema(defineConfig({ plugins: [localContentPlugin()], schema }))
-      ).not.toThrow();
+      await expect(compiled()).resolves.toBeUndefined();
     },
     120_000
   );
@@ -3120,7 +3400,7 @@ export default defineConfig({ schema: { collections: [Post] } });
   const SELECT = "{ type: 'select', name: 'mood', options: [{ value: 'a' }] }";
 
   // `mood` stands for the field. A run lists it under this heading.
-  const UNKNOWN = 'unknown type: v4 makes this field a `select`.';
+  const UNKNOWN = 'unknown type: v4 needs other settings here.';
 
   const inConfig = (schema: string, above: string) => ({
     'tina/config.ts': configWith(
@@ -3251,6 +3531,52 @@ export default defineConfig({ schema: { collections: [Post] } });
       'on the first of two places',
       inCollection('[g, f]', `${V3}\nconst f = MOOD;\nconst g: any = f;`),
     ],
+    [
+      'on the schema',
+      inConfig(
+        'schema',
+        "type SiteSchema = any;\nconst schema: SiteSchema = { collections: [{ name: 'a', path: 'a', format: 'md', fields: [MOOD] }] };"
+      ),
+    ],
+    [
+      'on the schema behind `defineSchema`',
+      inConfig(
+        'defineSchema(schema)',
+        "import { defineSchema } from 'tinacms';\nconst schema: any = { collections: [{ name: 'a', path: 'a', format: 'md', fields: [MOOD] }] };"
+      ),
+    ],
+    [
+      'on the `defineSchema` call',
+      inConfig(
+        "defineSchema({ collections: [{ name: 'a', path: 'a', format: 'md', fields: [MOOD] }] }) as any",
+        "import { defineSchema } from 'tinacms';"
+      ),
+    ],
+    [
+      'on the config object',
+      {
+        'tina/config.ts': `import { defineConfig } from 'tinacms';\nconst config: any = { schema: { collections: [{ name: 'a', path: 'a', format: 'md', fields: [${MOOD}] }] } };\nexport default defineConfig(config);\n`,
+      },
+    ],
+    [
+      'on the default export',
+      {
+        'tina/config.ts': `import { defineConfig } from 'tinacms';\nexport default defineConfig({ schema: { collections: [{ name: 'a', path: 'a', format: 'md', fields: [${MOOD}] }] } }) as any;\n`,
+      },
+    ],
+    [
+      'on the `const` that the config exports',
+      {
+        'tina/config.ts': `import { defineConfig } from 'tinacms';\nconst config: any = defineConfig({ schema: { collections: [{ name: 'a', path: 'a', format: 'md', fields: [${MOOD}] }] } });\nexport default config;\n`,
+      },
+    ],
+    [
+      'the v3 `Schema` type',
+      inConfig(
+        'schema',
+        "import type { Schema } from 'tinacms';\nconst schema: Schema = { collections: [{ name: 'a', path: 'a', format: 'md', fields: [MOOD] }] };"
+      ),
+    ],
   ])('leaves a string with options whole: %s', async (_, files) => {
     const { out } = await run(files);
 
@@ -3259,18 +3585,54 @@ export default defineConfig({ schema: { collections: [Post] } });
     expect(count(out, 'field "mood"')).toBe(1);
   });
 
-  it('converts other fields and settings under an unknown type', async () => {
-    await run(
+  it.each([
+    ['required', "{ type: 'number', name: 'n', required: true }"],
+    ['list', "{ type: 'number', name: 'n', list: false }"],
+    [
+      'textarea',
+      "{ type: 'string', name: 'n', ui: { component: 'textarea' } }",
+    ],
+    ['hidden', "{ type: 'number', name: 'n', ui: { component: 'hidden' } }"],
+  ])(
+    'leaves a field with `%s` whole under an unknown type',
+    async (_, field) => {
+      const { out } = await run(
+        inCollection('l', `const l: any[] = [${field}];`)
+      );
+
+      expect(await config()).toContain(field);
+      expect(await config()).not.toMatch(/import \{[^}]*required/);
+      expect(count(out, UNKNOWN)).toBe(1);
+      expect(count(out, 'field "n"')).toBe(1);
+    }
+  );
+
+  it('keeps the items of a field that needs no edit under an unknown type', async () => {
+    const { out } = await run(
       inCollection(
         'l',
-        "const l: any[] = [MOOD, { type: 'number', name: 'n', list: false }];"
+        "const l: any[] = [{ type: 'string', name: 'a', isTitle: true }, { type: 'string', name: 'b' }];"
       )
     );
 
-    expect(squash(await config())).toContain(
-      squash("{ type: 'number', name: 'n' }")
-    );
+    expect(out).toContain('isTitle: Delete it.');
+    expect(out).not.toContain(UNKNOWN);
   });
+
+  it.each(['TinaSchema', 'TinaConfig'])(
+    'converts under v4 `%s`',
+    async (type) => {
+      const schema = `{ collections: [{ name: 'a', path: 'a', format: 'md', fields: [${MOOD}] }] }`;
+      const value = type === 'TinaSchema' ? schema : `{ schema: ${schema} }`;
+      const use = type === 'TinaSchema' ? '{ schema: typed }' : 'typed';
+
+      await run({
+        'tina/config.ts': `import { defineConfig } from 'tinacms';\nimport type { ${type} } from '@tinacms/tinacms';\nconst typed: ${type} = ${value};\nexport default defineConfig(${use});\n`,
+      });
+
+      expect(await config()).toContain(SELECT);
+    }
+  );
 
   it('converts after a person writes the v4 type in each place', async () => {
     await run(
@@ -3637,8 +3999,8 @@ export const untouched = { type: 'string', name: 'u' };
         'Other code can read this. Find the files that import this file. Check how they use its default export.\n  tina/two.ts:1  default export'
       );
     }
-    expect(dry.out).not.toContain('A later run does not name these again.');
-    expect(real.out).toContain('A later run does not name these again.');
+    expect(dry.out).not.toContain('A later run can leave these out.');
+    expect(real.out).toContain('A later run can leave these out.');
     expect((await rerun()).out).not.toContain('Other code can read this');
   });
 

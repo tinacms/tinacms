@@ -55,17 +55,18 @@ The exit code is 1 when the command cannot run or does not finish.
 
 ### After a run that stops
 
-A save or a failed write during the run stops it. The message says what to do.
+A save or a failed write during the run stops it. The message says what to do. A save in any file that the config reaches counts.
 
-- If the command writes files before it stops, look at them with `git diff`.
+- If the command writes files before it stops, check them with `git diff`. An editor can save over them.
+- Search for each `const` that changed. The next list can leave it out.
 - If a write fails, open that file. It can be half-written. Check it. Then commit. `git show HEAD:./<path>` prints its text from the last commit.
 - With `--root` and another folder, the message prints `git -C <root>`. The command works from your folder.
 - If a save stops the run before the first write, check the file.
-- Commit your work. Then run the same command again. It converts the rest. It lists each v3 setting that is left.
+- Commit your work. Then run the same command again. It converts what still has v3 settings, and lists the rest.
 
 A save can also come after all the writes. The command then prints the list and exits with 1. Check the file that the message names. Commit your work. Then run the same command again for a new list.
 
-A later run repeats the whole list, except the changed objects.
+A later run can leave out the changed objects.
 
 ## What it handles
 
@@ -93,7 +94,7 @@ After:
 { type: 'select', name: 'mood', validators: [required()], options: [{ value: 'happy' }], label: 'Mood' }
 ```
 
-The command reads each field that the schema reaches, also in a `const`, in a template and inside a `t.*` call. It never changes an `of`. See [The `of` of an array](#the-of-of-an-array). The `fields` of each template convert, also of a rich-text embed.
+The command reads each field that the schema reaches, also in a `const`, in a template and inside a `t.*` call. It never changes what an `of` names. See [The `of` of an array](#the-of-of-an-array). The `fields` of each template convert, also of a rich-text embed.
 
 ### Settings that convert
 
@@ -131,7 +132,7 @@ Each run lists these until they are gone. It lists only the names from v3's fiel
 | `ui.component` of `'textarea'` or hidden, beside `multiline` or `hidden` | v4 reads the top-level one. Check it. Then delete this. |
 | `label` or `ui.label` of `true` or `false` | Write a string. |
 | `isTitle` | Delete it. |
-| `isBody` on a field that is not `rich-text` | Keep it. v4 reads it. Only the type for rich-text has it: use `type: 'rich-text'`, or a cast to `FieldDefinition`. |
+| `isBody` on a field that is not `rich-text` | Keep it. v4 reads it. Only the type for rich-text has it. Use `type: 'rich-text'`, or a cast to `FieldDefinition`. |
 | `ui.validate` | Use a validator in `validators`. |
 | Another `ui.component` | Register a field plugin. Use its type. |
 | `ui.parse`, `ui.format` | On a field plugin, `parse` turns the stored value into the form value. `serialize` turns the form value into the stored one. Declare the one that you need, or use a collection hook. |
@@ -144,10 +145,10 @@ Each run lists these until they are gone. It lists only the names from v3's fiel
 
 These rows are for a field with a single value. A list stays whole. In v4, each kind of array takes different settings:
 
-- Each array takes `min()` and `max()` in `validators`, and `defaultItem`.
-- An array of objects also takes `itemLabel`.
-- An array of templates also takes `picker`. Each template takes `itemLabel` and `previewImage`.
-- An array of single values takes neither `itemLabel` nor `picker`.
+- Each array takes `min()` and `max()` in `validators`.
+- An array of objects also takes `defaultItem` and `itemLabel`.
+- An array of templates also takes `picker`. Each template takes `defaultItem`, `itemLabel` and `previewImage`.
+- An array of single values also takes `defaultItem`. It takes neither `itemLabel` nor `picker`.
 
 ### Fields that stay whole
 
@@ -159,8 +160,8 @@ A field stays as written, with all that is inside it, in these cases. The list n
 | The same name twice | Keep one. Then run again. |
 | `type` or `list` that is not a literal, or no `type` | Write them as plain values. Then run again. |
 | `type` of a string with `options` with a cast other than `as const` | Write `type` as a plain value. Then run again. |
-| A string with `options` with a type around it that is not known. See [Known types](#known-types). | v4 makes this field a `select`. The command does not know if each type around it takes one. Look at the field and its list. Look at each object, template and collection that holds it. Look also at a cast where one of them is used. Write the v4 type there, from `@tinacms/tinacms`. It is `FieldDefinition` for a field and `CollectionSchema` for a collection. For a list, add `[]` to the type of its entries. For a template, write `TemplateSchema` in a collection. Write `RichTextTemplate` in rich-text, or `ArrayTemplateSchema` in an array. Write the v4 type in place of a cast to `any` or `unknown`. An embed also needs `key` and `label`. Then run again. |
-| An object in an `of`. See [The `of` of an array](#the-of-of-an-array). | The command does not change the `of` of an array. If a list of fields uses this object too, first write a copy of it as the `of`. Change only the copy. Then run again. The command then converts the field. In the `of`, write the v4 settings by hand. This guide has them. v4 takes no `description` or `hidden` there. Write those on the array. Give a `const` that is an `of` no type. End it with `satisfies FieldDefinition`. Do not write `FieldDefinition` as its type, also when the list says so for the import. If the `of` has no v3 setting, no `description` and no type `TinaField`, leave this. |
+| A field that would change, with a type around it that is not known. See [Known types](#known-types). | v4 needs other settings here. The command does not know if each type around this field takes them. Write the v4 type in each place, as [Known types](#known-types) says. Then run again. |
+| An object that an `of` names. See [The `of` of an array](#the-of-of-an-array). | Follow that section. |
 | `list: true` | Write the field with `type: 'array'`. |
 | An object with `templates` | Write it with `type: 'array'`, or use `fields`. |
 | `password`, `displayOnly` | Register a field plugin, or remove the field. |
@@ -172,26 +173,43 @@ A computed key in `ui` leaves the whole field.
 
 ### Known types
 
-A string with `options` becomes a `select` only when each type around it is known. That means each annotation, `as`, `<T>` and `satisfies` on the field, its `const`s and aliases, its lists, and each object, template and collection that holds it. A known type is one of these, or `[]` of one:
+A field changes only when each type around it is known. The command looks at each annotation, `as`, `<T>` and `satisfies` from the default export of the config file to the field. That means the config, the schema, each list and each collection, template, parent object, alias and field. A type on a call, such as `defineConfig` or `defineSchema`, counts too. A known type is one of these, or `[]` of one:
 
 - `TinaField`, `Template` or `Collection`, imported by name from `tinacms`.
-- `FieldDefinition`, `CollectionSchema`, `TemplateSchema`, `ArrayTemplateSchema` or `RichTextTemplate`, imported by name from `@tinacms/tinacms`.
+- `FieldDefinition`, `CollectionSchema`, `TemplateSchema`, `ArrayTemplateSchema`, `RichTextTemplate`, `TinaSchema` or `TinaConfig`, imported by name from `@tinacms/tinacms`.
 - `const`, as in `as const`.
 
-The command does not read what another type takes. This is true for `any`, `Array<TinaField>`, `Extract<…>` or a type of your project. It leaves the field whole. To convert it, write the v4 type in each place:
+The command does not read what another type takes. This is true for `any`, `Array<TinaField>`, `Extract<…>`, the v3 types `Schema` and `Config`, or a type of your project. Each field under such a type that would change stays whole. A field that needs no change has no item for the type. To convert a field, write the v4 type in each place:
 
 - `FieldDefinition` for a field, and `CollectionSchema` for a collection.
+- `TinaSchema` for the schema, and `TinaConfig` for the config.
 - For a list, add `[]` to the type of its entries.
 - For a template, `TemplateSchema` in a collection, `RichTextTemplate` in rich-text, or `ArrayTemplateSchema` in an array.
 - The v4 type in place of a cast to `any` or `unknown`.
 
-An embed also needs `key` and `label`. Then run again.
+Check the casts at each use. An embed also needs `key` and `label`. Then run again.
 
 ### The `of` of an array
 
-The command never changes an object in an `of`. It lists it once when it has a v3 setting, a `description` or the type `TinaField`. If it has none of these, leave it.
+The command never changes an object that an `of` names, or anything inside it. This is true for an `of` in any file that the config reaches. It also protects what a name in an `of` stands for. An `of` that takes its value from a parameter or a destructured `const` protects nothing.
 
-If a list of fields uses the same object, first write a copy of it as the `of`. Change only the copy. Then run again: the command converts the field.
+The list names such an object once when it has one of these:
+
+- A v3 setting or a `description`.
+- A `hidden`, `templates` or another name that v4 does not take in an `of`.
+- A spread.
+- The type `object` or `array`.
+- The type `TinaField`.
+
+A single value with only names that v4 takes there has no item. A `t.*` call or a custom type has none either.
+
+v4 takes only a single value in an `of`. For an object, do these in order:
+
+1. Copy its other settings to the array. Write `required()` in `validators`. Write `ui.itemProps` as `itemLabel`, a function that returns the label text. Write `ui.defaultItem` as `defaultItem`.
+2. Delete the `of`. Write `fields` on the array, with the fields of the object. For blocks, write `templates` on the array.
+3. Run again. The command then converts those fields.
+
+A list of fields can use the same single value. Then first write a copy in its own `const`. Use the copy as the `of`. Change only the copy. Then run again. The command then converts the field.
 
 In the `of`, write the v4 settings by hand:
 
@@ -204,7 +222,7 @@ In the `of`, write the v4 settings by hand:
 | `ui.component: 'textarea'` | `multiline: true` |
 | `description`, `ui.description`, `ui.hidden`, a hidden `ui.component` | Write `description` or `hidden` on the array. An `of` takes neither. |
 
-Give a `const` that is an `of` no type. End it with `satisfies FieldDefinition`. Do not write `FieldDefinition` as its type.
+Give a `const` that is an `of` no type. End it with `satisfies FieldDefinition`. Do not write `FieldDefinition` as its type, also when the list says so for the import. If the `of` reads only one value from an object, such as its name, write that value there.
 
 ### Types
 

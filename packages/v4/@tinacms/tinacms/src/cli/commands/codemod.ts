@@ -121,7 +121,9 @@ export const runCodemod = async (options: CodemodOptions): Promise<void> => {
 
   const pass = walkProject(openProject(root, files, configPath), configPath);
   const changed = rewrites(pass);
-  const originals = await Promise.all(changed.map(readOriginal));
+  const originals = await Promise.all(
+    changed.map((rewrite) => readOriginal(rewrite, readText, options.dryRun))
+  );
   const written = changed.map((rewrite, index) => ({
     ...rewrite,
     ...originals[index]!,
@@ -143,7 +145,8 @@ export const runCodemod = async (options: CodemodOptions): Promise<void> => {
       const text = scanned.get(file);
       return text === undefined ? [] : [[file, text] as const];
     }),
-    ...[...pass.files, ...pass.barrels].map(
+    ...pass.reached.texts,
+    ...[...pass.files].map(
       (source) =>
         [
           pass.project.editable.get(source) ?? source.fileName,
@@ -181,9 +184,7 @@ export const runCodemod = async (options: CodemodOptions): Promise<void> => {
   // The lines and the advice in the list are wrong for a new text.
   const saved = [...expected].filter(([file, text]) => readText(file) !== text);
   if (saved.length && !wrote) {
-    throw new Error(
-      `${saved[0]![0]} changes during the run. Run the same command again, with the same options, to get the list.`
-    );
+    throw new Error(savedInDryRun(saved[0]![0]));
   }
   // A later run does not name the changed objects again. So the list comes from
   // the texts that the command expects, also after a later save.
@@ -201,17 +202,29 @@ export const runCodemod = async (options: CodemodOptions): Promise<void> => {
   }
 };
 
-const readOriginal = async ({ file, source }: Rewrite) => {
+const savedInDryRun = (file: string): string =>
+  `${file} changes during the run. Run the same command again, with the same options, to get the list.`;
+
+// For a save that stops a real run before its first write.
+const savedBeforeWrite = (file: string): string =>
+  `${file} changes during the run. The command writes no file. Check the file. Commit your work. Then run the same command again.`;
+
+const readOriginal = async (
+  { file, source }: Rewrite,
+  readText: (file: string) => string | undefined,
+  dryRun: boolean
+) => {
   const bytes = await readFile(file);
   const raw = bytes.toString('utf8');
   const bom = raw.startsWith(BOM) ? BOM : '';
+  if (readText(file) !== source.text) {
+    throw new Error(dryRun ? savedInDryRun(file) : savedBeforeWrite(file));
+  }
   if (
     !Buffer.from(raw).equals(bytes) ||
     raw.slice(bom.length) !== source.text
   ) {
-    throw new Error(
-      `${file} is not UTF-8, or it changes during the run. The command writes no file.`
-    );
+    throw new Error(`${file} is not UTF-8. The command writes no file.`);
   }
   return { raw, bom };
 };
@@ -241,7 +254,7 @@ const gitCommands = ({ cwd, root }: Folders) => {
 
 // For a run that stops after a write. No text says to restore a file.
 const AGAIN =
-  'Commit your work. Then run the same command again. It converts the rest. It lists what is left.';
+  'Commit your work. Then run the same command again. It converts what still has v3 settings, and lists the rest.';
 
 const write = async (
   written: Written[],
@@ -260,29 +273,27 @@ const write = async (
   const done: string[] = [];
   const listWritten = () =>
     done.length
-      ? `These files now hold the new text:\n  ${done.join('\n  ')}\nLook at them with \`${commands.diff}\`. The next list does not name the changed objects.\n`
+      ? `The command wrote these files:\n  ${done.join('\n  ')}\nAn editor can save over them. Check them with \`${commands.diff}\`. Search now for each \`const\` that changed: the next list can leave it out.\n`
       : '';
-  const stopped = (problem: string, beforeWrites = '', cause?: unknown) =>
+  const stopped = (problem: string, cause?: unknown) =>
     new Error(
       done.length
         ? `${problem}\n${listWritten()}${AGAIN}`
-        : `${problem} The command writes no file.${beforeWrites}`,
+        : `${problem} The command writes no file.`,
       { cause }
     );
   for (const { file, raw, bom, text } of written) {
     // The check above is old by now: an editor can save a later file.
     const current = await readFile(file, 'utf8').catch((cause) => {
-      throw stopped(`Cannot read ${file}. ${messageOf(cause)}`, '', cause);
+      throw stopped(`Cannot read ${file}. ${messageOf(cause)}`, cause);
     });
     if (current !== raw) {
-      throw stopped(
-        `${file} changes during the run.`,
-        ' Check the file. Commit your work. Then run the same command again.'
-      );
+      if (!done.length) throw new Error(savedBeforeWrite(file));
+      throw stopped(`${file} changes during the run.`);
     }
     await writeFile(file, bom + text).catch((cause) => {
       throw new Error(
-        `The write of ${file} failed: ${messageOf(cause)}\n${file} can be half-written. Open it. Check it. Then commit. \`${commands.show(file)}\` prints its text from the last commit.\n${listWritten()}${AGAIN}`,
+        `Cannot write ${file}. ${messageOf(cause)}\n${file} can be half-written. Open it. Check it. Then commit. \`${commands.show(file)}\` prints its text from the last commit.\n${listWritten()}${AGAIN}`,
         { cause }
       );
     });
@@ -324,7 +335,7 @@ const INCOMPLETE =
 const IMAGES =
   'A v4 media path has no `/` at the start. It is not a full URL. It does not include the media root. The command changes no document.';
 
-const ONCE = 'A later run does not name these again.';
+const ONCE = 'A later run can leave these out.';
 
 const logReport = async (
   { items, objects, images }: Pass,

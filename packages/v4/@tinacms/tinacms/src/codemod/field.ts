@@ -1,4 +1,13 @@
 import ts from 'typescript';
+import type { BaseFieldSchema } from '../core/schema/types';
+import type { BooleanFieldSchema } from '../plugins/fields/boolean/boolean-field.schema';
+import type { DatetimeFieldSchema } from '../plugins/fields/datetime/datetime-field.schema';
+import type { ImageFieldSchema } from '../plugins/fields/image/image-field.schema';
+import type { NumberFieldSchema } from '../plugins/fields/number/number-field.schema';
+import type { ReferenceFieldSchema } from '../plugins/fields/reference/reference-field.schema';
+import type { RichTextFieldSchema } from '../plugins/fields/rich-text/rich-text-field.schema';
+import type { SelectFieldSchema } from '../plugins/fields/select/select-field.schema';
+import type { StringFieldSchema } from '../plugins/fields/string/string-field.schema';
 import { type Edit, removeSetting, renameSetting } from './edits';
 import { addImport } from './imports';
 import {
@@ -29,7 +38,7 @@ import {
   REASONS,
 } from './report';
 import { convertUi } from './ui';
-import { V3_OPTIONS } from './v3-options';
+import { V3_FIELD_TYPES, V3_OPTIONS } from './v3-options';
 
 // The name that v3 uses for the component of a field that names none.
 const DEFAULT_COMPONENTS: Record<string, string> = {
@@ -122,13 +131,9 @@ const uiProblem = (field: ts.ObjectLiteralExpression): Whole | undefined => {
   return hasNameTwice(ui) ? TWICE : undefined;
 };
 
-/**
- * Why the field must stay as written, with everything inside it.
- * `unknownType` says that a type around it is not on the list of known types.
- */
+/** Why the field must stay as written, with everything inside it. */
 export const leftWhole = (
-  field: ts.ObjectLiteralExpression,
-  unknownType = false
+  field: ts.ObjectLiteralExpression
 ): Whole | undefined => {
   if (hasSpreadOrComputed(field)) {
     return { title: 'spread or computed key', action: REASONS.spreadField };
@@ -153,9 +158,6 @@ export const leftWhole = (
     return { title: 'options', action: REASONS.options };
   }
   if (options && !typeLiteral(field)) return PLAIN_VALUES;
-  if (options && unknownType) {
-    return { title: 'unknown type', action: REASONS.unknownType };
-  }
   const problem = uiProblem(field);
   if (problem) return problem;
   const required =
@@ -166,21 +168,62 @@ export const leftWhole = (
     : undefined;
 };
 
-const isValidInBoth = (key: string, type: string): boolean =>
-  key === 'type' || key === 'name' || !!ONLY_FOR[key]?.includes(type);
+// An array refuses these in the field of its `of`.
+type NotInOf = 'hidden' | 'description' | 'fields' | 'templates' | 'of';
+type NamesInOf<Schema> = Record<Exclude<keyof Schema, NotInOf> | 'type', true>;
 
-// An `of` with one of these needs work by hand. v4 takes no `description` there.
+const BASE: NamesInOf<BaseFieldSchema> = {
+  type: true,
+  name: true,
+  label: true,
+  defaultValue: true,
+  disabled: true,
+  disabledNote: true,
+  readOnly: true,
+  validators: true,
+};
+
+// The names that v4 takes in an `of`, for each single-value type.
+const OF_NAMES = new Map(
+  Object.entries({
+    string: { ...BASE, multiline: true, mono: true, placeholder: true },
+    number: { ...BASE, step: true },
+    boolean: BASE,
+    datetime: { ...BASE, placeholder: true },
+    image: { ...BASE, cover: true },
+    reference: { ...BASE, collections: true },
+    'rich-text': { ...BASE, isBody: true, overrides: true, codec: true },
+    select: { ...BASE, options: true },
+  } satisfies {
+    string: NamesInOf<StringFieldSchema>;
+    number: NamesInOf<NumberFieldSchema>;
+    boolean: NamesInOf<BooleanFieldSchema>;
+    datetime: NamesInOf<DatetimeFieldSchema>;
+    image: NamesInOf<ImageFieldSchema>;
+    reference: NamesInOf<ReferenceFieldSchema>;
+    'rich-text': NamesInOf<RichTextFieldSchema>;
+    select: NamesInOf<SelectFieldSchema>;
+  })
+);
+
+// v4 code already: the type is not of v3, and not of v4's own objects or lists.
+const isCustomType = (type: string): boolean =>
+  !V3_FIELD_TYPES.has(type) && !OF_NAMES.has(type) && type !== 'array';
+
+// An object that an `of` names needs no work only when v4 takes all of it there.
 const needsWorkInOf = (field: ts.ObjectLiteralExpression): boolean => {
-  const type = stringOf(field, 'type')!;
-  return field.properties.some((property) => {
-    const key = propertyName(property)!;
-    if (key === 'description') return true;
-    if (key === 'label') {
-      const value = literalValue(field, key);
-      return !!value && isBooleanLiteral(value);
-    }
-    return V3_OPTIONS.field.has(key) && !isValidInBoth(key, type);
-  });
+  const type = stringOf(field, 'type');
+  if (type !== undefined && isCustomType(type)) return false;
+  const names = type === undefined ? undefined : OF_NAMES.get(type);
+  const label = literalValue(field, 'label');
+  return (
+    !names ||
+    !!leftWhole(field) ||
+    !!(label && isBooleanLiteral(label)) ||
+    field.properties.some(
+      (property) => !Object.hasOwn(names, propertyName(property)!)
+    )
+  );
 };
 
 const namesTinaField = (pass: Pass, node: ts.Node): boolean => {
@@ -292,37 +335,13 @@ const selectEdits = (
   return edits;
 };
 
-/**
- * Changes the settings of one field that differ in v4, and lists each v3
- * setting that stays. Returns `false` for a field that it leaves whole.
- */
-const convertField = (
-  pass: Pass,
-  field: ts.ObjectLiteralExpression,
-  { inOf, known, types }: FieldUse
-): boolean => {
-  const type = stringOf(field, 'type');
-  if (type === 'image') pass.images = true;
-  const whole = leftWhole(field, !known);
+// The edits of one field. It also adds the imports and items of `pass`.
+const fieldEdits = (pass: Pass, field: ts.ObjectLiteralExpression): Edit[] => {
   const name = stringOf(field, 'name');
-  if (inOf) {
-    if (
-      whole ||
-      needsWorkInOf(field) ||
-      types.some((written) => namesTinaField(pass, written))
-    ) {
-      const item = { title: 'in an `of`', action: REASONS.inOf };
-      report(pass, field, { kind: 'field', name, ...item });
-    }
-    return false;
-  }
-  if (whole) {
-    report(pass, field, { kind: 'field', name, ...whole });
-    return false;
-  }
+  const type = stringOf(field, 'type')!;
   const options = type === 'string' ? readOptions(field) : undefined;
-  const kind = options ? 'select' : type!;
-  const edits = [
+  const kind = options ? 'select' : type;
+  return [
     ...convertSettings(pass, field, kind),
     ...convertUi(pass, field, {
       name,
@@ -331,6 +350,47 @@ const convertField = (
     }),
     ...(options ? selectEdits(field, options) : []),
   ];
+};
+
+// A copy that takes the imports and the items until the field is decided.
+const draftOf = (pass: Pass): Pass => ({
+  ...pass,
+  items: [],
+  additions: new Map(
+    [...pass.additions].map(([source, names]) => [source, new Map(names)])
+  ),
+});
+
+/**
+ * Changes the settings of one field that differ in v4, and lists each v3
+ * setting that stays. Returns `false` for a field that it leaves whole.
+ */
+const convertField = (
+  pass: Pass,
+  field: ts.ObjectLiteralExpression,
+  { known, types }: FieldUse
+): boolean => {
+  if (stringOf(field, 'type') === 'image') pass.images = true;
+  const name = stringOf(field, 'name');
+  const stays = (why: Whole) => {
+    report(pass, field, { kind: 'field', name, ...why });
+    return false;
+  };
+  if (pass.inOf.has(field)) {
+    const listed =
+      needsWorkInOf(field) ||
+      types.some((written) => namesTinaField(pass, written));
+    return listed && stays({ title: 'in an `of`', action: REASONS.inOf });
+  }
+  const whole = leftWhole(field);
+  if (whole) return stays(whole);
+  const draft = draftOf(pass);
+  const edits = fieldEdits(draft, field);
+  if (edits.length && !known) {
+    return stays({ title: 'unknown type', action: REASONS.unknownType });
+  }
+  pass.items.push(...draft.items);
+  pass.additions = draft.additions;
   if (edits.length) {
     addEdits(pass, field.getSourceFile(), ...edits);
     recordObject(pass, field);
