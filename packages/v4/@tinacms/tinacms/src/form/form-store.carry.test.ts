@@ -481,6 +481,18 @@ describe('moveForm after a failed move', () => {
     expect(readDraft(postC)?.values.title).toBe(open ? 'More' : 'Kept');
   });
 
+  it('moves an open form that is no longer new, though its kept draft says so', () => {
+    writeDraft(postA, { values: { title: 'Kept' }, baseline: {}, new: true });
+    store.getState().registerForm(postA, { [title]: 'Hello' });
+    store.getState().setFieldValue(postA, title, 'Newer');
+    failWrites(() => true);
+    store.getState().moveForm(postA, postB);
+
+    expect(store.getState().forms[postA]).toBeUndefined();
+    expect(store.getState().forms[postB]?.values[title]).toBe('Newer');
+    expect(store.getState().failures[postB]).toBeGreaterThan(0);
+  });
+
   it('still warns when the later move cannot store the edits', () => {
     const stop = syncDrafts();
     store.getState().registerForm(postA, { [title]: 'Hello' });

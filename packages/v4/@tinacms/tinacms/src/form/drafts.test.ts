@@ -698,3 +698,85 @@ describe('form drafts', () => {
     expect(store.getState().waiting[postA]).toHaveLength(1);
   });
 });
+
+describe('listStoredDraftIds with @@ in a name', () => {
+  const copy = { values: { title: 'Edited' }, baseline: { title: 'Hello' } };
+
+  it.each([
+    [
+      'tina-drafts:posts/post@@2025.mdx',
+      undefined,
+      '2025.mdx',
+      'posts/post@@2025.mdx',
+      undefined,
+    ],
+    [
+      'tina-drafts:posts/post@@2025.mdx#waiting',
+      undefined,
+      '2025.mdx',
+      'posts/post@@2025.mdx',
+      undefined,
+    ],
+    [
+      'tina-drafts@ada:posts/post@@2025.mdx',
+      ada,
+      '2025.mdx',
+      'posts/post@@2025.mdx',
+      undefined,
+    ],
+    [
+      'tina-drafts:posts/x@@y/post.mdx',
+      undefined,
+      'y/post.mdx',
+      'posts/x@@y/post.mdx',
+      undefined,
+    ],
+    [
+      'tina-drafts:posts/p.mdx@@y/post.mdx',
+      undefined,
+      'y/post.mdx',
+      'posts/p.mdx@@y/post.mdx',
+      undefined,
+    ],
+    [
+      'tina-drafts:posts/post.mdx@@feature',
+      undefined,
+      'feature',
+      undefined,
+      'posts/post.mdx',
+    ],
+    [
+      'tina-drafts:posts/post.mdx@@2025.mdx',
+      undefined,
+      '2025.mdx',
+      undefined,
+      'posts/post.mdx',
+    ],
+    [
+      'tina-drafts:posts/post.mdx@@fix%2Fa.md',
+      undefined,
+      'fix/a.md',
+      undefined,
+      'posts/post.mdx',
+    ],
+    [
+      'tina-drafts:posts/post@@2025.mdx@@feature',
+      undefined,
+      'feature',
+      undefined,
+      'posts/post@@2025.mdx',
+    ],
+  ])('lists the stored key %s', (key, user, branch, onDefault, onBranch) => {
+    const text = JSON.stringify({
+      version: 3,
+      ...(key.endsWith('#waiting') ? { copies: [copy] } : copy),
+    });
+    localStorage.setItem(key, text);
+
+    expect(listStoredDraftIds(user)).toEqual(onDefault ? [onDefault] : []);
+    expect(listStoredDraftIds(user, branch)).toEqual(
+      onBranch ? [onBranch] : []
+    );
+    expect(localStorage.getItem(key)).toBe(text);
+  });
+});

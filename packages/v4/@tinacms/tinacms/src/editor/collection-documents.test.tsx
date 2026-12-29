@@ -646,6 +646,40 @@ describe('useCollectionActions', () => {
   });
 
   it.each([
+    ['cannot be moved', true],
+    ['can be moved', false],
+  ])(
+    'keeps an open new document with its draft when the draft %s',
+    async (_, full) => {
+      const { wrapper } = setup(provider());
+      const from = toFormId('content/posts/a/fresh.mdx');
+      const to = toFormId('content/posts/b/fresh.mdx');
+      const [kept, gone] = full ? [from, to] : [to, from];
+      readFormStore().seedNewDocument(from, toFormValues({ title: 'Fresh' }));
+      readFormStore().storeNewDocumentDraft(from, { title: 'Fresh' });
+      readFormStore().setActive(from, 'title' as never);
+      const { result } = renderHook(() => useCollectionActions('post'), {
+        wrapper,
+      });
+      if (full) refuseWrites((key) => key.includes('content/posts/b/'));
+      await act(() => result.current.renameFolder('a', 'b'));
+
+      const state = readFormStore();
+      expect(state.forms[kept]?.values).toMatchObject({ title: 'Fresh' });
+      expect(state.forms[gone]).toBeUndefined();
+      expect(state.active?.formId).toBe(kept);
+      expect(state.failures[to]).toBeUndefined();
+      expect(state.unstored[to]).toBeUndefined();
+      expect(Boolean(state.failures[from])).toBe(full);
+      expect(draftOf(kept)?.new).toBe(true);
+      expect(draftOf(gone)).toBeUndefined();
+
+      act(() => state.setFieldValue(kept, 'title' as never, 'Typed'));
+      expect(draftOf(kept)?.values).toMatchObject({ title: 'Typed' });
+    }
+  );
+
+  it.each([
     'New after a folder rename',
     'New after the kept draft is discarded',
     'Duplicate after an unopened delete',
@@ -1120,6 +1154,27 @@ describe('rename guards', () => {
       expect(content.renameFolder).toHaveBeenCalled();
     }
   );
+
+  it('refuses a folder rename onto a kept draft with @@ in its file name', async () => {
+    const content = provider();
+    const { actions } = actionsFor(content);
+    const id = toFormId('content/posts/g/post@@2025.mdx');
+    writeDraft(id, {
+      values: { title: 'Kept' },
+      baseline: { title: 'Hello' },
+    });
+    const before = readDraft(id);
+
+    await expect(
+      act(() => actions.current.renameFolder('f', 'g'))
+    ).rejects.toMatchObject({ code: 'name-taken' });
+    expect(content.renameFolder).not.toHaveBeenCalled();
+    expect(readDraft(id)).toEqual(before);
+
+    act(() => readFormStore().discardStoredDraft(id));
+    await act(() => actions.current.renameFolder('f', 'g'));
+    expect(content.renameFolder).toHaveBeenCalled();
+  });
 
   it('renames a folder to the name of a removed folder whose open form was saved', async () => {
     const content = provider();

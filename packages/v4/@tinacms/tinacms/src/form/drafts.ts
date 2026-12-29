@@ -1,5 +1,5 @@
 import type { UserId } from '../core/auth/contract';
-import type { TinaDocument } from '../core/schema/types';
+import { formatForPath, type TinaDocument } from '../core/schema/types';
 import { isRecord } from '../utils/is-record';
 import type { FormId } from './form-store';
 
@@ -185,6 +185,17 @@ export const removeAllDrafts = (
   writeWaitingDrafts(formId, [], userId, branch);
 };
 
+// A file name and a branch suffix can both hold `@@`. A branch name is stored
+// encoded, so it never holds `/`.
+const isDefaultBranchName = (name: string) => {
+  const at = name.lastIndexOf('@@');
+  if (at < 0) return true;
+  return (
+    formatForPath(name) !== undefined &&
+    (formatForPath(name.slice(0, at)) === undefined || name.includes('/', at))
+  );
+};
+
 /** The forms with a valid stored copy, live or waiting, for this editor on this branch. */
 export const listStoredDraftIds = (
   userId?: DraftUserScope,
@@ -205,8 +216,11 @@ export const listStoredDraftIds = (
       ? stored.slice(0, -WAITING_SUFFIX.length)
       : stored;
     if (!key?.startsWith(prefix) || !key.endsWith(suffix)) continue;
-    const id = key.slice(prefix.length, key.length - suffix.length);
-    if (id.length === 0 || (!branch && id.includes('@@'))) continue;
+    const name = key.slice(prefix.length);
+    // A named branch skips the files of the default branch.
+    if (isDefaultBranchName(name) === Boolean(branch)) continue;
+    const id = name.slice(0, name.length - suffix.length);
+    if (id.length === 0) continue;
     const formId = id as FormId;
     if (
       readDraft(formId, userId, branch) ||
