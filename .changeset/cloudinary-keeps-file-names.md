@@ -7,9 +7,11 @@ Uploads to Cloudinary keep the file's own name instead of getting a random one. 
 
 Deleting a video or a raw file on Cloudinary now removes that file. Before, only images were removed.
 
-Deleting a social, fetched or other special file on Cloudinary now asks for that delivery type, so an uploaded file with the same id stays.
+Only uploaded files can be deleted on Cloudinary. Deleting a social, fetched, private or authenticated file removes nothing and shows an alert.
 
-Browse and upload on Cloudinary accounts in dynamic folder mode, the default since June 2024. The handler asks Cloudinary for the account's folder mode once per server process.
+When thousands of files share a taken name, the upload stops with a message to rename the file.
+
+Browse and upload on Cloudinary accounts in dynamic folder mode, the default since June 2024. The handler asks Cloudinary for the account's folder mode and remembers the answer.
 
 Cloudinary uploads ask for the finished file, even when the upload preset is set to upload in the background.
 

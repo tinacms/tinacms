@@ -259,32 +259,16 @@ describe('the Cloudinary store behind the manager', () => {
       'https://res.cloudinary.com/demo/image/fetch/https://x.test/video/upload/a.jpg',
       '?resource_type=image&type=fetch',
     ],
-    ...[
-      'upload',
-      'private',
-      'authenticated',
-      'list',
-      'fetch',
-      'facebook',
-      'twitter',
-      'twitter_name',
-      'gravatar',
-      'youtube',
-      'hulu',
-      'vimeo',
-      'animoto',
-      'worldstarhiphop',
-      'dailymotion',
-      'multi',
-      'text',
-      'url2png',
-      'asset',
-      'instagram',
-    ].map((type) => [
-      `https://res.cloudinary.com/demo/image/${type}/v1/clip.jpg`,
-      `?resource_type=image&type=${type}`,
+    ...['upload', 'private', 'authenticated', 'facebook', 'unknown'].map(
+      (type) => [
+        `https://res.cloudinary.com/demo/image/${type}/v1/clip.jpg`,
+        `?resource_type=image&type=${type}`,
+      ]
+    ),
+    ...['raw', 'image', 'video'].map((cloud) => [
+      `https://res.cloudinary.com/${cloud}/image/private/v1/clip.jpg`,
+      '?resource_type=image&type=private',
     ]),
-    ['https://res.cloudinary.com/demo/image/unknown/v1/clip.jpg', ''],
     [undefined, ''],
   ])('deletes a listed item at %s', async (src, query) => {
     const store = new CloudinaryMediaStore();
@@ -304,6 +288,82 @@ describe('the Cloudinary store behind the manager', () => {
       { method: 'DELETE' }
     );
   });
+
+  it('reports a refused delete as failed, with the reason', async () => {
+    const store = new CloudinaryMediaStore();
+    store.fetchFunction = async () =>
+      Response.json(
+        { message: 'Only uploaded files can be deleted.' },
+        { status: 400 }
+      );
+    const events = new EventBus();
+    const seen: string[] = [];
+    events.subscribe(
+      ['media:delete:success', 'media:delete:failure'],
+      ({ type }) => seen.push(type)
+    );
+
+    await expect(
+      new MediaManager(store, events).delete({
+        type: 'file',
+        id: 'clip',
+        filename: 'clip',
+        directory: '',
+        src: 'https://res.cloudinary.com/demo/image/facebook/v1/clip.jpg',
+      })
+    ).rejects.toThrow('Only uploaded files can be deleted.');
+
+    expect(seen).toEqual(['media:delete:failure']);
+  });
+
+  it.each([
+    [['photo.jpg', 'photo-1.jpg'], {}, ['photo-1', 'photo-1-1']],
+    [['photo-1.jpg', 'photo.jpg'], {}, ['photo-2']],
+    [
+      ['photo.jpg', 'photo-1.png', 'photo-1-1.webp'],
+      {},
+      ['photo-1', 'photo-1-1', 'photo-1-1-1'],
+    ],
+    [['photo.jpg', 'photo-1.mp4'], {}, ['photo-1']],
+    [
+      ['photo.jpg', 'photo-1.jpg', "bob's.jpg"],
+      { "bob's.jpg": 'bob_s' },
+      ['photo-1', 'photo-1-1', 'bob_s'],
+    ],
+    [
+      ['photo.jpg', 'photo-1.jpg', 'x.jpg.jpg'],
+      { 'x.jpg.jpg': 'x.jpg' },
+      ['photo-1', 'photo-1-1'],
+    ],
+    [
+      ['a+b.jpg', 'a_b.jpg'],
+      { 'a+b.jpg': 'a_b', 'a_b.jpg': 'a_b-1' },
+      ['a_b', 'a_b-1'],
+    ],
+  ])(
+    'lists every new name of %j saved by position',
+    async (names, ids: Record<string, string>, listed) => {
+      // Cloudinary holds `photo` and numbers what is taken, video apart.
+      const taken = new Set(['photo']);
+      const answers = names.map((name) => {
+        const video = name.endsWith('.mp4');
+        const base = ids[name] ?? name.replace(/\.[^.]+$/, '');
+        let id = base;
+        for (let n = 1; !video && taken.has(id); n++) id = `${base}-${n}`;
+        if (!video) taken.add(id);
+        return [name, id];
+      });
+      // With nothing held, `a_b` is free for the first of the two.
+      const { store } = cloudinary({}, { ids: Object.fromEntries(answers) });
+
+      const { messages } = await drop(store, names);
+
+      const quoted = listed.map((name) => `"${name}"`).join(', ');
+      expect(messages.map(([text]) => text)).toEqual([
+        `Saved under a new name: ${quoted}.`,
+      ]);
+    }
+  );
 
   it('uploads and browses on a dynamic folder account', async () => {
     const store = new CloudinaryMediaStore();

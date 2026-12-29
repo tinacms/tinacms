@@ -259,11 +259,11 @@ export class MediaManager implements MediaStore {
   async persist(files: MediaUploadOptions[]): Promise<Media[]> {
     // The caller keeps its array and may change it while we wait.
     // A field with no folder to give passes `undefined` or `null`.
-    const uploads = files.map((upload) => ({
-      ...upload,
-      // Read by name, as a spread leaves out a getter.
-      file: upload.file,
-      directory: upload.directory ?? '',
+    // Each field is read once, and by name, as a spread leaves out a getter.
+    const uploads = files.map(({ file, directory, ...rest }) => ({
+      ...rest,
+      file,
+      directory: directory ?? '',
     }));
     try {
       this.events.dispatch({ type: 'media:upload:start', uploaded: files });

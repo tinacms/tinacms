@@ -165,7 +165,7 @@ const defaultListError = new MediaListError({
 
 /** The kind and delivery type a Cloudinary address names, if it is one. */
 const assetKind = (src?: string) =>
-  src?.match(/\/(image|video|raw)\/[a-z0-9_]+\//)?.[0];
+  src?.match(/\/(image|video|raw)\/(?!(?:image|video|raw)\/)[a-z0-9_]+\//)?.[0];
 
 export function MediaPicker({
   allowDelete,

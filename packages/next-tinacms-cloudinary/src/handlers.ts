@@ -18,7 +18,6 @@ import { resolveKey, resolveDirectory, MediaKeyError } from './media-key';
 import { escapeSearchValue } from './search-expression';
 import { safeUploadName } from './upload-filename';
 import { isDisallowedUploadType } from './upload-type';
-import { DELIVERY_TYPES } from './delivery-types';
 
 export interface CloudinaryConfig {
   cloud_name: string;
@@ -169,6 +168,10 @@ async function uploadUnderFreeNumber(
   const base = name.slice(0, name.length - ext.length);
   const idFolder = public_id.slice(0, nameStart);
   const taken = await idsStartingWith(`${idFolder}${base}-`, resource_type);
+  if (!taken) {
+    const message = `Too many files have names like "${base}-1", so no free number was found. Rename the file and upload it again.`;
+    throw Object.assign(new Error(message), { http_code: 409 });
+  }
 
   let attempts = 0;
   for (let n = 1; attempts < 5; n++) {
@@ -183,10 +186,14 @@ async function uploadUnderFreeNumber(
   }
 }
 
+/** Each page is a call against the Admin API's hourly limit. */
+const MAX_ID_PAGES = 10;
+
+/** Resolves with nothing when there are more ids than `MAX_ID_PAGES` hold. */
 async function idsStartingWith(prefix: string, resource_type: string) {
   const ids = new Set<string>();
   let next_cursor: string | undefined;
-  do {
+  for (let pages = 0; pages < MAX_ID_PAGES; pages++) {
     const page = await cloudinary.api.resources({
       type: 'upload',
       resource_type,
@@ -196,9 +203,13 @@ async function idsStartingWith(prefix: string, resource_type: string) {
     });
     for (const { public_id } of page.resources) ids.add(public_id);
     next_cursor = page.next_cursor;
-  } while (next_cursor);
-  return ids;
+    if (!next_cursor) return ids;
+  }
 }
+
+// Cloudinary's own text, which this repo can't enforce. Fixed folder accounts
+// are still told apart by it.
+const MISSING_FOLDER_MESSAGE = "Can't find folder with path";
 
 const folderModes = new Map<string, 'dynamic' | 'fixed'>();
 
@@ -322,7 +333,7 @@ async function listMedia(
       // If the folder doesn't exist, just return an empty array
       // By `asset_folder`, any 404 means the folder isn't there yet.
       if (
-        e.error?.message.startsWith("Can't find folder with path") ||
+        e.error?.message.startsWith(MISSING_FOLDER_MESSAGE) ||
         (byAssetFolder && e.error?.http_code === 404)
       ) {
         // ignore
@@ -376,20 +387,20 @@ const findErrorMessage = (e: any) => {
 const RESOURCE_TYPES = ['image', 'video', 'raw'];
 
 /**
- * Which of the files sharing an id to destroy. The SDK puts `resource_type` in
- * the address it calls, so only known values pass.
+ * Which of the files sharing an id to destroy, or nothing for a request that
+ * must be refused: only uploaded files may go. With no kind named, Cloudinary
+ * takes the uploaded image. The SDK puts `resource_type` in the address it
+ * calls, so only known values pass.
  */
-function destroyOptions(req: NextApiRequest) {
-  const { resource_type, type } = req.query;
+function destroyOptions({ resource_type, type }: NextApiRequest['query']) {
+  if (resource_type === undefined && type === undefined) return {};
   if (
-    typeof resource_type !== 'string' ||
-    typeof type !== 'string' ||
-    !RESOURCE_TYPES.includes(resource_type) ||
-    !DELIVERY_TYPES.includes(type)
+    typeof resource_type === 'string' &&
+    RESOURCE_TYPES.includes(resource_type) &&
+    type === 'upload'
   ) {
-    return {};
+    return { resource_type, type };
   }
-  return { resource_type, type };
 }
 
 async function deleteAsset(req: NextApiRequest, res: NextApiResponse) {
@@ -408,7 +419,14 @@ async function deleteAsset(req: NextApiRequest, res: NextApiResponse) {
     throw e;
   }
 
-  cloudinary.uploader.destroy(public_id, destroyOptions(req), (err: any) => {
+  const options = destroyOptions(req.query);
+  if (!options) {
+    return res
+      .status(400)
+      .json({ message: 'Only uploaded files can be deleted.' });
+  }
+
+  cloudinary.uploader.destroy(public_id, options, (err: any) => {
     if (err) res.status(500);
     res.json({
       err,

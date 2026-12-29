@@ -490,6 +490,28 @@ describe('MediaManager.persist and what it was given', () => {
     ]);
   });
 
+  it('reads an entry getter once, so the first file is sent', async () => {
+    const persist = vi.fn(async () => []);
+    const { manager } = buildManager(
+      buildStore({ list: async () => ({ items: [] }), persist })
+    );
+    const queue = [file('first.jpg'), file('second.jpg')];
+    const entry = {
+      directory: '',
+      get file() {
+        return queue.shift()!;
+      },
+    };
+
+    await manager.persist([entry]);
+
+    expect(persist).toHaveBeenCalledWith([
+      expect.objectContaining({
+        file: expect.objectContaining({ name: 'first.jpg' }),
+      }),
+    ]);
+  });
+
   it.each([
     ['keeps its name', 'b.png', ''],
     ['gets a number', 'a.png', ''],

@@ -149,12 +149,17 @@ describe('MediaPicker highlighted tile', () => {
 });
 
 describe('MediaPicker selection on a later page', () => {
-  it.each(['Grid view', 'List view'])(
-    'never highlights the file of another kind that shares its id (%s)',
-    async (view) => {
-      const of = (kind: string): Media => ({
+  it.each([
+    ['Grid view', 'demo', 'video/upload'],
+    ['List view', 'demo', 'video/upload'],
+    ['Grid view', 'raw', 'image/private'],
+    ['List view', 'raw', 'image/private'],
+  ])(
+    'never highlights another kind or type of file with its id (%s, %s, %s)',
+    async (view, cloud, other) => {
+      const of = (path: string): Media => ({
         ...file('clip'),
-        src: `https://res.cloudinary.com/demo/${kind}/upload/v1/clip`,
+        src: `https://res.cloudinary.com/${cloud}/${path}/v1/clip`,
         thumbnails: undefined,
       });
       const remove = vi.fn(async () => {});
@@ -162,8 +167,8 @@ describe('MediaPicker selection on a later page', () => {
         delete: remove,
         async list({ offset }) {
           return offset
-            ? { items: [of('video')], nextOffset: undefined }
-            : { items: [of('image')], nextOffset: 'next' };
+            ? { items: [of(other)], nextOffset: undefined }
+            : { items: [of('image/upload')], nextOffset: 'next' };
         },
       });
       vi.stubGlobal(
@@ -206,7 +211,7 @@ describe('MediaPicker selection on a later page', () => {
       await act(async () => {
         fireEvent.click(modal().getByText('Delete').closest('button'));
       });
-      expect(remove).toHaveBeenCalledWith(of('video'));
+      expect(remove).toHaveBeenCalledWith(of(other));
       vi.unstubAllGlobals();
     }
   );

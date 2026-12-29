@@ -226,6 +226,40 @@ describe('next-tinacms-cloudinary upload', () => {
     expect(written).toEqual([]);
   });
 
+  const endlessPages = (last = Number.POSITIVE_INFINITY) => {
+    api.resources.mockImplementation(async ({ next_cursor }) => {
+      const page = Number(next_cursor ?? 1);
+      return {
+        resources: [{ public_id: `photo-${page}` }],
+        next_cursor: page < last ? String(page + 1) : undefined,
+      };
+    });
+  };
+
+  it('stops at the tenth page of ids when there are more', async () => {
+    assets = new Set(['photo']);
+    endlessPages();
+
+    const res = await upload('photo.jpg');
+
+    expect(res.statusCode).toBe(409);
+    expect(res.body).toEqual({
+      message:
+        'Too many files have names like "photo-1", so no free number was found. Rename the file and upload it again.',
+    });
+    expect(api.resources).toHaveBeenCalledTimes(10);
+    expect(uploader.upload).toHaveBeenCalledTimes(1);
+  });
+
+  it('numbers a file when the ids fill exactly ten pages', async () => {
+    assets = new Set(['photo']);
+    endlessPages(10);
+
+    const res = await upload('photo.jpg');
+
+    expect(res.body.public_id).toBe('photo-11');
+  });
+
   it('uses a separate temp folder per upload', async () => {
     const before = tempFolders();
 
@@ -291,9 +325,7 @@ describe('next-tinacms-cloudinary delete', () => {
     ['image/upload/clip', 'video/upload/clip'],
     ['raw/upload/a.csv', 'image/upload/a.csv'],
     ['image/upload/a.csv', 'raw/upload/a.csv'],
-    ['image/authenticated/clip', 'image/upload/clip'],
     ['image/upload/clip', 'image/authenticated/clip'],
-    ['image/facebook/clip', 'image/upload/clip'],
     ['image/upload/clip', 'image/facebook/clip'],
   ])('removes %s and leaves %s', async (picked, other) => {
     held = new Set([picked, other]);
@@ -304,16 +336,10 @@ describe('next-tinacms-cloudinary delete', () => {
     expect([...held]).toEqual([other]);
   });
 
-  it.each([
-    ['no kind', {}],
-    ['only a resource type', { resource_type: 'video' }],
-    ['a repeated value', { resource_type: ['video', 'video'], type: 'upload' }],
-    ['an unknown resource type', { resource_type: '../x', type: 'upload' }],
-    ['an unknown delivery type', { resource_type: 'video', type: 'unknown' }],
-  ])('removes the uploaded image with %s', async (_case, query) => {
+  it('removes the uploaded image with no kind', async () => {
     held = new Set(['image/upload/clip', 'video/upload/clip']);
 
-    const res = await remove('clip', query);
+    const res = await remove('clip');
 
     expect([...held]).toEqual(['video/upload/clip']);
     expect(uploader.destroy.mock.calls[0][1]).toEqual({});
@@ -324,35 +350,27 @@ describe('next-tinacms-cloudinary delete', () => {
   });
 
   it.each([
-    'upload',
-    'private',
-    'authenticated',
-    'list',
-    'fetch',
-    'facebook',
-    'twitter',
-    'twitter_name',
-    'gravatar',
-    'youtube',
-    'hulu',
-    'vimeo',
-    'animoto',
-    'worldstarhiphop',
-    'dailymotion',
-    'multi',
-    'text',
-    'url2png',
-    'asset',
-    'instagram',
-  ])('passes the %s delivery type to Cloudinary', async (type) => {
-    held = new Set();
+    ['private', { resource_type: 'image', type: 'private' }],
+    ['authenticated', { resource_type: 'image', type: 'authenticated' }],
+    ['facebook', { resource_type: 'image', type: 'facebook' }],
+    ['fetch', { resource_type: 'image', type: 'fetch' }],
+    ['an unknown delivery type', { resource_type: 'image', type: 'unknown' }],
+    ['only a resource type', { resource_type: 'video' }],
+    ['only a delivery type', { type: 'upload' }],
+    ['a repeated value', { resource_type: ['video', 'video'], type: 'upload' }],
+    ['a repeated type', { resource_type: 'video', type: ['upload', 'upload'] }],
+    ['an unknown resource type', { resource_type: '../x', type: 'upload' }],
+  ])('removes nothing and answers 400 for %s', async (_case, query) => {
+    held = new Set(['image/upload/clip', 'video/upload/clip']);
 
-    await remove('clip', { resource_type: 'image', type });
+    const res = await remove('clip', query);
 
-    expect(uploader.destroy.mock.calls[0][1]).toEqual({
-      resource_type: 'image',
-      type,
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith({
+      message: 'Only uploaded files can be deleted.',
     });
+    expect(uploader.destroy).not.toHaveBeenCalled();
+    expect(held.size).toBe(2);
   });
 
   it('refuses a path it refused before, whatever the kind', async () => {

@@ -6,12 +6,14 @@ import type {
   MediaUploadOptions,
 } from 'tinacms';
 import { DEFAULT_MEDIA_UPLOAD_TYPES, sanitizeFilename } from 'tinacms';
-import { DELIVERY_TYPES } from './delivery-types';
 import { E_UNAUTHORIZED, E_BAD_ROUTE, interpretErrorMessage } from './errors';
 
-const ASSET_ADDRESS = new RegExp(
-  `/(image|video|raw)/(${DELIVERY_TYPES.join('|')})/`
-);
+/**
+ * The kind of file and delivery type in a Cloudinary address. A cloud may
+ * itself be named `raw`, `image` or `video`, so a kind never follows the slash.
+ */
+const ASSET_ADDRESS =
+  /\/(image|video|raw)\/(?!(?:image|video|raw)\/)([a-z0-9_]+)\//;
 
 export type CloudinaryMediaStoreOptions = {
   baseUrl?: string;
@@ -114,12 +116,16 @@ export class CloudinaryMediaStore implements MediaStore {
     const query = resourceType
       ? `?${new URLSearchParams({ resource_type: resourceType, type: deliveryType })}`
       : '';
-    await this.fetchFunction(
+    const res = await this.fetchFunction(
       `${this.baseUrl}/${encodeURIComponent(media.id)}${query}`,
       {
         method: 'DELETE',
       }
     );
+    if (res.status === 400) {
+      const { message } = await res.json();
+      throw new Error(message);
+    }
   }
   async list(options: MediaListOptions): Promise<MediaList> {
     const query = this.buildQuery(options);

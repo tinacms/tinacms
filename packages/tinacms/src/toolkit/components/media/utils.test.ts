@@ -304,6 +304,19 @@ describe('announceNewNames', () => {
     ).toEqual([]);
   });
 
+  it.each([
+    [
+      ['a.jpg', 'b.jpg'],
+      ['b.jpg', 'a.jpg'],
+    ],
+    [
+      ['photo-(1).jpg', 'photo_1.jpg'],
+      ['photo_1.jpg', 'photo-(1).jpg'],
+    ],
+  ])('is silent for %j answered in the other order', (dropped, saved) => {
+    expect(announce(dropped, saved)).toEqual([]);
+  });
+
   it('lists several new names in a dialog', () => {
     expect(announce(['a.jpg', 'b.jpg'], ['b-1.jpg', 'a-1.jpg'])).toEqual([
       ['Saved under a new name: "b-1.jpg", "a-1.jpg".', dialog],
