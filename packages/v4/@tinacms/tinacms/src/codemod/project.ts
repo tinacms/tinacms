@@ -1,13 +1,34 @@
 import { execFile } from 'node:child_process';
-import { lstat, realpath } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { access, lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import ts from 'typescript';
 
 const run = promisify(execFile);
 
+// The full path of git, from an absolute PATH entry that leads outside `cwd`.
+const gitPath = async (cwd: string): Promise<string> => {
+  const name = process.platform === 'win32' ? 'git.exe' : 'git';
+  for (const entry of (process.env.PATH ?? '').split(path.delimiter)) {
+    const folder = entry.replaceAll('"', '');
+    if (!path.isAbsolute(folder)) continue;
+    const file = path.join(folder, name);
+    try {
+      const [real] = await Promise.all([
+        realpath(file),
+        access(file, constants.X_OK),
+      ]);
+      const inside = path.relative(cwd, real);
+      if (inside.startsWith('..') || path.isAbsolute(inside)) return file;
+    } catch {}
+  }
+  throw Object.assign(new Error('git is not on PATH'), { code: 'ENOENT' });
+};
+
 export const git = async (cwd: string, ...args: string[]): Promise<string> => {
-  const { stdout } = await run('git', ['--literal-pathspecs', ...args], {
+  const file = await gitPath(cwd);
+  const { stdout } = await run(file, ['--literal-pathspecs', ...args], {
     cwd,
     maxBuffer: 1 << 28,
   });

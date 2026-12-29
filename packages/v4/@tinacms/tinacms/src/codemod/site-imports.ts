@@ -41,7 +41,7 @@ const TINACMS_NAMES = new Map([
   ['defineStaticConfig', schemaName('`defineConfig`')],
   ['defineSchema', 'Replace the call with its argument.'],
   ['Collection', schemaName('`CollectionSchema`')],
-  ['TinaField', schemaName('`FieldSchema`')],
+  ['TinaField', schemaName('`FieldDefinition`')],
   [
     'Template',
     'From `@tinacms/tinacms`, use `ArrayTemplateSchema` for a block, `RichTextTemplate` for an embed, and `TemplateSchema` for a collection template.',

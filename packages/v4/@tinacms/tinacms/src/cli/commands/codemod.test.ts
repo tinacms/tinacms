@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import {
   chmod,
   mkdir,
@@ -845,6 +845,24 @@ export default defineConfig({
     }
   });
 
+  it('leaves a `defineSchema` call with a second argument as it is', async () => {
+    const config = `import { defineConfig, defineSchema } from 'tinacms';
+const collections = [];
+const post = { name: 'post', path: 'posts', fields: [] };
+export default defineConfig({
+  schema: defineSchema({ collections }, collections.push(post)),
+});
+`;
+    await project({ 'tina/config.js': config });
+
+    const { code, err } = await codemod();
+
+    expect(code).toBe(1);
+    expect(err).toContain('tinacms codemod cannot read `schema`.');
+    expect(err).toContain('tina/config.js:5');
+    expect(await read('tina/config.js')).toBe(config);
+  });
+
   it('keeps a default import beside the named ones it removes', async () => {
     const { out } = await run({
       'tina/config.ts': `import tina, { defineConfig } from 'tinacms';
@@ -1193,6 +1211,30 @@ export default defineConfig({ ...base });
   });
 
   it.each([
+    ['a dry run', ['--dry-run']],
+    ['a real run', []],
+  ])('runs the git that PATH names in %s', async (_, args) => {
+    await project(SMALL);
+    const ran = path.join(root, 'ran');
+    if (process.platform === 'win32') {
+      // Node refuses the arguments of git, so a run of this copy fails.
+      copyFileSync(process.execPath, path.join(root, 'git.exe'));
+    } else {
+      writeFileSync(path.join(root, 'git'), `#!/bin/sh\n: > '${ran}'\n`, {
+        mode: 0o755,
+      });
+      vi.stubEnv('PATH', `.${path.delimiter}${process.env.PATH}`);
+    }
+
+    const { code, err } = await codemod(...args);
+    vi.unstubAllEnvs();
+
+    expect(err).toBe('');
+    expect(code).toBe(0);
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  it.each([
     ['git is not installed', { PATH: '' }, 'git is not on your PATH.'],
     [
       'git refuses the folder',
@@ -1314,6 +1356,9 @@ export default defineConfig(options);
     });
 
     expect(out).toContain('process.env.STATIC: v4 also loads the config');
+    expect(out).toContain(
+      'Only expose public values in the browser. Keep tokens and other secrets on the server.'
+    );
   });
 
   it('keeps a comment inside a type argument that goes', async () => {
@@ -1901,6 +1946,16 @@ const prose = 'tinacms is great';
       expect(await read(name)).toBe(content);
     }
     clean();
+  });
+
+  it('names the v4 types that an author writes for `TinaField` and `Collection`', async () => {
+    const out = await listed({
+      'site/a.ts': "import type { Collection, TinaField } from 'tinacms';\n",
+    });
+
+    const headings = Object.keys(siteSection(out)).join('\n');
+    expect(headings).toContain('tinacms: Use `FieldDefinition` from');
+    expect(headings).toContain('tinacms: Use `CollectionSchema` from');
   });
 
   it('says how the v4 calls differ', async () => {
