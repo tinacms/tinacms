@@ -134,7 +134,20 @@ const replaceUi = (
     ...comments(ui.end, end),
   ];
   if (!parts.length) return removeRange(source, start, end);
-  return { start, end, text: joinParts(source, parts, end, indent, multiline) };
+  const text = joinParts(source, parts, end, indent, multiline);
+  // Read from the source: the first comment can stand on its own line there,
+  // while `ui` shares its line with another setting.
+  const written = property.getText(source);
+  const first = written.slice(0, written.indexOf(parts[0]!.text));
+  const alone =
+    parts[0]!.text.startsWith('/') &&
+    /\n[ \t]*$/.test(first) &&
+    !!source.text.slice(lineStartOf(source.text, start), start).trim();
+  return {
+    start,
+    end,
+    text: alone ? `${eolOf(source)}${indent}${text}` : text,
+  };
 };
 
 // The moved settings leave `ui` and go straight behind it.

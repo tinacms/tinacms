@@ -2921,12 +2921,17 @@ export default defineConfig({ schema: { collections: [Post] } });
     [
       'a comment alone in a `ui` that goes',
       "{ type: 'string', name: 'a', ui: {\n      /* a */\n    } // b\n    }",
-      "{ type: 'string', name: 'a', /* a */\n     // b\n    }",
+      "{ type: 'string', name: 'a', \n    /* a */",
     ],
     [
       'a comment above the end of a `ui` on a shared line',
       "{ type: 'string', name: 'a', ui: {\n      component: null,\n      // c\n    } }",
       "{ type: 'string', name: 'a', hidden: true\n    // c\n     }",
+    ],
+    [
+      'a comment first in a `ui` on a shared line',
+      "{ type: 'string', name: 'a', ui: {\n      // c\n      description: 'd',\n    } }",
+      "{ type: 'string', name: 'a', \n    // c\n    description: 'd' }",
     ],
   ])('keeps each comment off the code with %s', async (_, field, expected) => {
     await run(withFields(`[\n    ${field},\n  ]`));
