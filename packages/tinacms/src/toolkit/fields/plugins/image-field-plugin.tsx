@@ -67,11 +67,18 @@ export const ImageField = wrapFieldsWithMeta<InputProps, ImageProps>(
     const uploadDir = props.field.uploadDir || (() => '');
 
     // A site may write `uploadDir` URL-encoded; the local store takes real names.
-    const uploadDirectory = () => {
+    // Its static listing matches folders literally, so opening that stays as is.
+    const uploadDirectory = ({ toOpen = false } = {}) => {
       const directory = uploadDir(props.form.getState().values);
-      const isLocal =
-        cms.media.store instanceof TinaMediaStore && cms.api.tina.isLocalMode;
-      if (!isLocal || !directory) return directory;
+      const { store } = cms.media;
+      if (
+        !directory ||
+        !(store instanceof TinaMediaStore) ||
+        !cms.api.tina.isLocalMode ||
+        (toOpen && store.isStatic)
+      ) {
+        return directory;
+      }
       try {
         return decodeURIComponent(directory);
       } catch {
@@ -89,7 +96,7 @@ export const ImageField = wrapFieldsWithMeta<InputProps, ImageProps>(
         onClick={() => {
           cms.media.open({
             allowDelete: true,
-            directory: uploadDirectory(),
+            directory: uploadDirectory({ toOpen: true }),
             onSelect: onChange,
             accept: props.field.accept,
           });
