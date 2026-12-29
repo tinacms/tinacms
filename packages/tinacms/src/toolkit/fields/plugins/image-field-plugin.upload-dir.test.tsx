@@ -1,20 +1,45 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { TinaMediaStore } from '@toolkit/core/media-store.default';
 import { CMSContext } from '@toolkit/react-core/use-cms';
 import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { ImageField } from './image-field-plugin';
 
+const api = (options: object) => ({
+  isLocalMode: false,
+  contentApiUrl: 'https://content.tinajs.io/content/1/github/main',
+  options: {},
+  ...options,
+});
+
+const tinaStore = (tina: object, isStatic = false, Store = TinaMediaStore) =>
+  new Store(
+    { api: { tina }, events: { subscribe: () => () => {} } } as any,
+    isStatic ? { '0': [] } : undefined
+  );
+
+class Subclass extends TinaMediaStore {}
+
+const local = api({ isLocalMode: true });
+const cloud = api({ clientId: 'id' });
+const selfHosted = api({ isCustomContentApi: true });
+
 const foldersFor = async (
   uploadDir: string | undefined,
-  { isTinaStore = true, isLocalMode = true } = {}
+  store: object = tinaStore(local),
+  tina: object = local
 ) => {
   const open = vi.fn();
   const persist = vi.fn().mockResolvedValue([]);
-  const store = isTinaStore ? Object.create(TinaMediaStore.prototype) : {};
   const cms = {
     media: { open, persist, accept: '*', store },
-    api: { tina: { isLocalMode } },
+    api: { tina },
     alerts: { error: vi.fn() },
     events: { subscribe: () => () => {}, dispatch: vi.fn() },
   };
@@ -51,10 +76,8 @@ const foldersFor = async (
 
 describe('image field uploadDir', () => {
   it.each([
-    ['album%20one', 'album one'],
     ['C%23%20notes', 'C# notes'],
     ['posts%2Fcats', 'posts/cats'],
-    ['100%', '100%'],
     ['posts', 'posts'],
     ['', ''],
     [undefined, undefined],
@@ -62,13 +85,48 @@ describe('image field uploadDir', () => {
     expect(await foldersFor(dir)).toEqual([folder, folder]);
   });
 
-  it.each([{ isTinaStore: false }, { isLocalMode: false }])(
-    'is passed on untouched with %o',
-    async (setup) => {
-      expect(await foldersFor('album%20one', setup)).toEqual([
-        'album%20one',
-        'album%20one',
+  const custom = {};
+  it.each<[string, object, object, 'both' | 'drop' | 'none']>([
+    ['local', tinaStore(local), local, 'both'],
+    ['a local subclass', tinaStore(local, false, Subclass), local, 'both'],
+    ['static local', tinaStore(local, true), local, 'drop'],
+    ['static TinaCloud', tinaStore(cloud, true), cloud, 'none'],
+    ['TinaCloud', tinaStore(cloud), cloud, 'none'],
+    ['self-hosted', tinaStore(selfHosted), selfHosted, 'none'],
+    ['S3', custom, local, 'none'],
+    ['DigitalOcean', custom, local, 'none'],
+    ['Azure', custom, local, 'none'],
+    ['Cloudinary', custom, local, 'none'],
+    ['a custom store', custom, local, 'none'],
+  ])('decodes where %s needs it', async (_name, store, tina, decodes) => {
+    for (const [dir, decoded] of [
+      ['album%20one', 'album one'],
+      ['album one', 'album one'],
+      ['100%', '100%'],
+    ]) {
+      expect(await foldersFor(dir, store, tina)).toEqual([
+        decodes === 'both' ? decoded : dir,
+        decodes === 'none' ? dir : decoded,
       ]);
+      cleanup();
     }
-  );
+  });
+
+  it('opens the static folder of that exact name', async () => {
+    const file = (filename: string) =>
+      ({ type: 'file', filename, id: filename }) as any;
+    const folder = (filename: string, name: string) => ({
+      ...file(filename),
+      type: 'dir',
+      children: { '0': [file(name)] },
+    });
+    const store = new TinaMediaStore({ api: { tina: local } } as any, {
+      '0': [folder('album%20one', 'a.png'), folder('album one', 'b.png')],
+    });
+
+    const [directory] = await foldersFor('album%20one', store);
+    const { items } = await store.list({ directory, thumbnailSizes: [] });
+
+    expect(items.map((item) => item.filename)).toEqual(['a.png']);
+  });
 });
