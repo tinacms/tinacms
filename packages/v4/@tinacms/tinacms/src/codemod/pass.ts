@@ -246,3 +246,17 @@ export const constValue = (
     ? declaration.initializer
     : undefined;
 };
+
+/** What an expression holds, through every `const` that a name stands for. */
+export const heldBy = (
+  checker: ts.TypeChecker,
+  expression: ts.Expression,
+  seen: Set<ts.Declaration> = new Set()
+): ts.Expression => {
+  const node = unwrap(expression);
+  const id = nameOf(checker, node);
+  const declaration = id && declarationOf(checker, id);
+  const held = declaration && constValue(declaration);
+  if (!held || seen.has(declaration)) return node;
+  return heldBy(checker, held, seen.add(declaration));
+};

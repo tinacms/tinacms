@@ -371,7 +371,8 @@ export default defineStaticConfig({ schema: { collections: [] } });
 
   it.each([
     ["media: { tina: { mediaRoot: '/uploads/' } }", "{ mediaRoot: 'uploads' }"],
-    ["media: { tina: { mediaRoot: '//up//' } }", "{ mediaRoot: '/up/' }"],
+    ["media: { tina: { mediaRoot: '//up//' } }", "{ mediaRoot: 'up' }"],
+    ["media: { tina: { mediaRoot: '//' } }", ''],
     ['media: { tina: { mediaRoot: "/img/" } }', '{ mediaRoot: "img" }'],
     ['media: { tina: { mediaRoot: `img` } }', "{ mediaRoot: 'img' }"],
     ["media: { tina: { mediaRoot: '\\/img\\/' } }", "{ mediaRoot: 'img' }"],
@@ -497,6 +498,26 @@ export default defineConfig({
     });
 
     expect((await codemod()).out).toBe(NOTHING);
+  });
+
+  it.each([
+    ["const FORMAT = 'yaml';", 'format: FORMAT'],
+    ["const format = 'yaml';", 'format'],
+    ["const BASE: string = 'yaml';\nconst FORMAT = BASE;", 'format: FORMAT'],
+  ])('reads the `format` that `%s` holds', async (constants, property) => {
+    await project({
+      'tina/config.ts': `import { defineConfig } from '@tinacms/tinacms';
+${constants}
+export default defineConfig({
+  plugins: [],
+  schema: { collections: [{ name: 'a', path: 'a', ${property}, fields: [] }] },
+});
+`,
+    });
+
+    expect((await codemod()).out).toContain(
+      'format: The local content plugin reads md, mdx and json.'
+    );
   });
 
   it('lists a v3 setting of a v4 collection only when v3 had the name', async () => {
