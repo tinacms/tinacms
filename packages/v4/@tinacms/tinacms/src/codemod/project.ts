@@ -7,7 +7,7 @@ import ts from 'typescript';
 
 const run = promisify(execFile);
 
-// The full path of git. A bare name can resolve to a file inside `cwd`.
+// The full path of git, from an absolute PATH entry that leads outside `cwd`.
 const gitPath = async (cwd: string): Promise<string> => {
   const name = process.platform === 'win32' ? 'git.exe' : 'git';
   for (const entry of (process.env.PATH ?? '').split(path.delimiter)) {
