@@ -322,6 +322,8 @@ These options sit at the top level of a field. v4 has no `ui` wrapper
   is markdown:
 
 ```ts
+import type { FieldDefinition } from '@tinacms/tinacms';
+
 const body: FieldDefinition = {
   type: 'rich-text',
   name: 'body',
@@ -403,6 +405,8 @@ plugin registers (`plugins/validators/`). A collection attaches them like any
 other:
 
 ```ts
+import { type FieldDefinition, max, min, required } from '@tinacms/tinacms';
+
 const title: FieldDefinition = {
   type: 'string',
   name: 'title',
@@ -459,6 +463,9 @@ JSON, so it cannot be an argument. The logic of a rule stays in the factory,
 in the plugin; the collection supplies only the data that configures it.
 
 ```ts
+import type { FieldDefinition } from '@tinacms/tinacms';
+import { minLength } from './validators';
+
 // Wrong. A function is not JSON, and this does not compile.
 const wrong: FieldDefinition = {
   type: 'string',

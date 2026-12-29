@@ -72,6 +72,8 @@ A rich-text `defaultValue` is written in stored form, which is the codec's sourc
 string. With the default codec, that is markdown:
 
 ```ts
+import type { FieldDefinition } from '@tinacms/tinacms';
+
 const body: FieldDefinition = {
   type: 'rich-text',
   name: 'body',
@@ -116,6 +118,9 @@ the same parser v3 used, so a v3 content folder opens unchanged. A field can
 override it:
 
 ```ts
+import type { FieldDefinition } from '@tinacms/tinacms';
+import { myCodec } from './my-codec';
+
 const body: FieldDefinition = {
   type: 'rich-text',
   name: 'body',

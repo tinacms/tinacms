@@ -70,6 +70,8 @@ checker.
 A list of images is an array field whose `of` is an image field:
 
 ```ts
+import type { FieldDefinition } from '@tinacms/tinacms';
+
 const gallery: FieldDefinition = {
   type: 'array',
   name: 'gallery',

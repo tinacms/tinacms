@@ -100,6 +100,8 @@ import { after } from './validator-factories';
 export default defineServerPlugin({ validators: { after } });
 
 // in a collection
+import type { FieldDefinition } from '@tinacms/tinacms';
+
 const endDate: FieldDefinition = {
   type: 'datetime',
   name: 'endDate',
