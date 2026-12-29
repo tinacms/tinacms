@@ -1,7 +1,7 @@
 import { parseMDX, serializeMDX } from '@tinacms/mdx';
 import { INVALID_MARKDOWN_TYPE } from '@tinacms/rich-text';
 import { fieldsOf, scalarItemOf } from '../../../core/schema/children';
-import type { FieldSchema } from '../../../core/schema/types';
+import type { FieldSchema, TemplateSchema } from '../../../core/schema/types';
 import { ARRAY_FIELD_TYPE } from '../array/array-field.schema';
 import { OBJECT_FIELD_TYPE } from '../object/object-field.schema';
 import { SELECT_FIELD_TYPE } from '../select/select-field.schema';
@@ -18,7 +18,14 @@ export type MdxField = Parameters<typeof parseMDX>[1];
 // It cannot write a list of templates or of rich text back, at any depth, so on the
 // write path a field that holds one stays an `array`, which the codec refuses to write.
 // Reading keeps the plain shape, so such an embed still opens.
-type V3Field = FieldSchema & { list?: boolean };
+interface V3Field extends Omit<FieldSchema, 'templates'> {
+  list?: boolean;
+  templates?: V3Template[];
+}
+
+interface V3Template extends Omit<TemplateSchema, 'fields'> {
+  fields: V3Field[];
+}
 
 const declaresUnwritableList = (node: FieldSchema): boolean =>
   (node.type === ARRAY_FIELD_TYPE &&
