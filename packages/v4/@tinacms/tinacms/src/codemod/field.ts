@@ -1,16 +1,10 @@
 import ts from 'typescript';
-import {
-  commentsIn,
-  eolOf,
-  indentAt,
-  keptComments,
-  lineStartOf,
-  removeProperties,
-} from './edits';
+import { type Edit, removeSetting, renameSetting } from './edits';
 import { addImport } from './imports';
 import {
   addEdits,
   findProperty,
+  hasNameTwice,
   hasSpreadOrComputed,
   isBooleanLiteral,
   isObject,
@@ -21,14 +15,16 @@ import {
   report,
   reportSetting,
   stringOf,
-  unwrap,
+  unparenthesized,
+  valueOf,
 } from './pass';
 import {
   FIELD_ACTIONS,
   NO_SUCH_SETTING,
+  OBJECT_HEADINGS,
   REASONS,
-  UNKNOWN_SETTING,
 } from './report';
+import { convertUi } from './ui';
 import { V3_OPTIONS } from './v3-options';
 
 // The name that v3 uses for the component of a field that names none.
@@ -44,40 +40,36 @@ const DEFAULT_COMPONENTS: Record<string, string> = {
   object: 'group',
 };
 
-const BUILDERS: Record<string, string> = { 'rich-text': 'richText' };
-
-// Settings that stay on a converted field with no item: a person wrote the
-// last five for v4.
-const KEPT = [
-  'name',
-  'description',
-  'fields',
-  'ui',
-  'validators',
-  'multiline',
-  'hidden',
-  'defaultValue',
-  'defaultItem',
-];
-
-const RICH_TEXT_ONLY = ['isBody', 'overrides', 'templates'];
+// The v3 names that are valid in v4 only for some types.
+const ONLY_FOR: Record<string, string[]> = {
+  fields: ['object'],
+  options: ['select'],
+  collections: ['reference'],
+  isBody: ['rich-text'],
+  overrides: ['rich-text'],
+  templates: ['rich-text'],
+};
 
 const isReadableOption = (element: ts.Expression): boolean => {
-  const option = unwrap(element);
+  const option = unparenthesized(element);
   if (ts.isStringLiteralLike(option)) return true;
   return (
     isObject(option) &&
     !hasSpreadOrComputed(option) &&
+    !hasNameTwice(option) &&
     option.properties.every((property) =>
       ['value', 'label'].includes(propertyName(property)!)
     )
   );
 };
 
+// The options of a string that the command can write as a select.
 const readOptions = (
   field: ts.ObjectLiteralExpression
 ): ts.NodeArray<ts.Expression> | undefined => {
-  const options = literalValue(field, 'options');
+  const property = findProperty(field, 'options');
+  const value = property && valueOf(property);
+  const options = value && unparenthesized(value);
   return options &&
     ts.isArrayLiteralExpression(options) &&
     options.elements.length &&
@@ -86,71 +78,81 @@ const readOptions = (
     : undefined;
 };
 
-// Why the field must stay as written, with everything inside it.
-const leftWhole = (
+const isConstAssertion = (
+  node: ts.Node
+): node is ts.AsExpression | ts.TypeAssertion =>
+  (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) &&
+  node.type.getText() === 'const';
+
+const isReadOnly = (node: ts.Node): boolean =>
+  !!node.parent && (isConstAssertion(node.parent) || isReadOnly(node.parent));
+
+// The type literal that takes the text `select`. Any other cast hides it.
+const typeLiteral = (
   field: ts.ObjectLiteralExpression
-): { title: string; action: string } | undefined => {
+): ts.StringLiteralLike | undefined => {
+  const property = findProperty(field, 'type');
+  const value = property && valueOf(property);
+  if (!value) return undefined;
+  const written = unparenthesized(value);
+  const inner = isConstAssertion(written)
+    ? unparenthesized(written.expression)
+    : written;
+  return ts.isStringLiteralLike(inner) ? inner : undefined;
+};
+
+interface Whole {
+  title: string;
+  action: string;
+}
+
+const TWICE: Whole = { title: 'a name twice', action: REASONS.twice };
+const PLAIN_VALUES: Whole = { title: 'field', action: REASONS.plainValues };
+
+const uiProblem = (field: ts.ObjectLiteralExpression): Whole | undefined => {
+  if (!findProperty(field, 'ui')) return undefined;
+  const ui = literalValue(field, 'ui');
+  if (!isObject(ui)) return { title: 'ui', action: REASONS.plainObject };
+  if (hasSpreadOrComputed(ui)) return { title: 'ui', action: REASONS.spread };
+  return hasNameTwice(ui) ? TWICE : undefined;
+};
+
+// Why the field must stay as written, with everything inside it.
+const leftWhole = (field: ts.ObjectLiteralExpression): Whole | undefined => {
   if (hasSpreadOrComputed(field)) {
     return { title: 'spread or computed key', action: REASONS.spreadField };
   }
+  if (hasNameTwice(field)) return TWICE;
   const type = stringOf(field, 'type');
-  if (type === undefined) return { title: 'field', action: REASONS.builder };
+  if (type === undefined) return PLAIN_VALUES;
   if (type === 'password' || type === 'displayOnly') {
     return { title: type, action: REASONS.missingType };
   }
   const written = findProperty(field, 'list');
   const list = literalValue(field, 'list');
-  if (written && !(list && isBooleanLiteral(list))) {
-    return { title: 'field', action: REASONS.builder };
-  }
+  if (written && !(list && isBooleanLiteral(list))) return PLAIN_VALUES;
   if (list?.kind === ts.SyntaxKind.TrueKeyword) {
     return { title: 'list', action: REASONS.list };
   }
-  if (type === 'object' && !written && findProperty(field, 'templates')) {
+  if (type === 'object' && findProperty(field, 'templates')) {
     return { title: 'templates', action: REASONS.objectTemplates };
   }
-  if (
-    type === 'string' &&
-    findProperty(field, 'options') &&
-    !readOptions(field)
-  ) {
+  const options = type === 'string' && !!findProperty(field, 'options');
+  if (options && !readOptions(field)) {
     return { title: 'options', action: REASONS.options };
   }
-  if (findProperty(field, 'ui')) {
-    const ui = literalValue(field, 'ui');
-    if (!isObject(ui)) return { title: 'ui', action: REASONS.plainObject };
-    if (hasSpreadOrComputed(ui)) return { title: 'ui', action: REASONS.spread };
-  }
-  return undefined;
+  if (options && !typeLiteral(field)) return PLAIN_VALUES;
+  const problem = uiProblem(field);
+  if (problem) return problem;
+  const required =
+    literalValue(field, 'required')?.kind === ts.SyntaxKind.TrueKeyword &&
+    !findProperty(field, 'validators');
+  return (required || options) && isReadOnly(field)
+    ? { title: 'read-only', action: REASONS.readOnly }
+    : undefined;
 };
 
-// TypeScript refuses `as const` on a call.
-const removeConstAssertions = (pass: Pass, node: ts.Expression) => {
-  const source = node.getSourceFile();
-  let inner: ts.Node = node;
-  let outer = node.parent;
-  while (
-    ts.isParenthesizedExpression(outer) ||
-    ts.isAsExpression(outer) ||
-    ts.isSatisfiesExpression(outer)
-  ) {
-    if (ts.isAsExpression(outer) && outer.type.getText(source) === 'const') {
-      addEdits(pass, source, {
-        start: inner.end,
-        end: outer.end,
-        text: keptComments(
-          source,
-          commentsIn(source, inner.end, outer.end),
-          indentAt(source.text, inner.getStart(source))
-        ),
-      });
-    }
-    inner = outer;
-    outer = outer.parent;
-  }
-};
-
-// The nearest `const` or default export around a converted field.
+// The nearest `const` or default export around a changed field.
 const recordObject = (pass: Pass, field: ts.Node) => {
   for (let node = field.parent; node; node = node.parent) {
     const name =
@@ -160,199 +162,127 @@ const recordObject = (pass: Pass, field: ts.Node) => {
         ? node.name.text
         : undefined;
     if (name === undefined && !ts.isExportAssignment(node)) continue;
+    const kind = name === undefined ? 'default export' : 'const';
     pass.objects.push(
       itemAt(pass, node, {
-        kind: name === undefined ? 'default export' : 'const',
+        kind,
         name,
-        title: 'Other code can read this',
-        action: 'search for its name.',
+        title: OBJECT_HEADINGS[kind],
+        action: '',
       })
     );
     return;
   }
 };
 
-interface Plan {
-  removed: Set<ts.ObjectLiteralElementLike>;
-  replaced: Map<ts.ObjectLiteralElementLike, string>;
-}
-
-// Moves the `ui` settings that have a v4 form out of `ui`.
-const convertUi = (
+// `required`, `list` and every other name, in the order of the field.
+const convertSettings = (
   pass: Pass,
   field: ts.ObjectLiteralExpression,
-  kind: string,
-  plan: Plan
-) => {
-  const property = findProperty(field, 'ui');
-  const ui = literalValue(field, 'ui');
-  if (!property || !isObject(ui)) return;
+  kind: string
+): Edit[] => {
   const source = field.getSourceFile();
   const name = stringOf(field, 'name');
-  const moved = new Map<ts.ObjectLiteralElementLike, string>();
-  const gone = new Set<ts.ObjectLiteralElementLike>();
-
-  for (const setting of ui.properties) {
-    const key = propertyName(setting)!;
-    const title = `ui.${key}`;
-    const value = literalValue(ui, key);
-    const list = (action = FIELD_ACTIONS[title] ?? NO_SUCH_SETTING) =>
-      reportSetting(pass, setting, 'field', name, title, action);
-    const move = (to: string, text: string) => {
-      if (findProperty(field, to)) return list(REASONS.v4Name);
-      moved.set(setting, text);
-      gone.add(setting);
-    };
-
-    if (key === 'description') move(key, setting.getText(source));
-    else if (key === 'label') {
-      if (value && isBooleanLiteral(value)) list(REASONS.label);
-      else move(key, setting.getText(source));
-    } else if (key === 'component' && value) {
-      const component = ts.isStringLiteralLike(value) ? value.text : undefined;
-      if (component === 'textarea' && kind === 'string') {
-        move('multiline', 'multiline: true');
-      } else if (
-        component === 'hidden' ||
-        value.kind === ts.SyntaxKind.NullKeyword
-      ) {
-        move('hidden', 'hidden: true');
-      } else if (
-        component !== undefined &&
-        component === DEFAULT_COMPONENTS[kind]
-      ) {
-        gone.add(setting);
-      } else list();
-    } else list();
-  }
-
-  const whole = gone.size === ui.properties.length;
-  if (whole && !moved.size) {
-    plan.removed.add(property);
-    return;
-  }
-  const start = property.getStart(source);
-  const indent = indentAt(source.text, start);
-  const ownLine = !source.text
-    .slice(lineStartOf(source.text, start), start)
-    .trim();
-  const separator = ownLine ? `,${eolOf(source)}${indent}` : ', ';
-
-  if (!whole) {
-    addEdits(pass, source, ...removeProperties(source, ui, gone));
-    if (moved.size) {
-      const text = `${[...moved.values()].join(separator)}${separator}`;
-      addEdits(pass, source, { start, end: start, text });
-    }
-    return;
-  }
-  // The moved settings take the place of `ui`, with each comment of `ui`.
-  const entries: string[] = [];
-  let comments: string[] = [];
-  let from = start;
-  for (const setting of ui.properties) {
-    const at = setting.getStart(source);
-    comments.push(...commentsIn(source, from, at));
-    const text = moved.get(setting);
-    if (text === undefined) {
-      comments.push(...commentsIn(source, at, setting.end));
-    } else {
-      entries.push(keptComments(source, comments, indent) + text);
-      comments = [];
-    }
-    from = setting.end;
-  }
-  comments.push(...commentsIn(source, from, property.end));
-  const last = entries.length - 1;
-  entries[last] = keptComments(source, comments, indent) + entries[last];
-  plan.replaced.set(property, entries.join(separator));
-};
-
-/**
- * Rewrites one v3 field to its `t.*` call, and lists each setting that stays.
- * Returns `false` for a field that it leaves whole.
- */
-export const convertField = (
-  pass: Pass,
-  field: ts.ObjectLiteralExpression
-): boolean => {
-  const name = stringOf(field, 'name');
-  const whole = leftWhole(field);
-  if (whole) {
-    report(pass, field, { kind: 'field', name, ...whole });
-    return false;
-  }
-  pass.converted.add(field);
-  const source = field.getSourceFile();
   const type = stringOf(field, 'type')!;
-  const options = type === 'string' ? readOptions(field) : undefined;
-  const kind = options ? 'select' : type;
-  const plan: Plan = { removed: new Set(), replaced: new Map() };
-
+  const edits: Edit[] = [];
   for (const property of field.properties) {
     const key = propertyName(property)!;
     const value = literalValue(field, key);
     const list = (action: string) =>
       reportSetting(pass, property, 'field', name, key, action);
 
-    if (key === 'type' || key === 'list') plan.removed.add(property);
+    if (key === 'list') edits.push(removeSetting(source, property));
     else if (key === 'required') {
       if (value?.kind === ts.SyntaxKind.FalseKeyword) {
-        plan.removed.add(property);
+        edits.push(removeSetting(source, property));
       } else if (value?.kind !== ts.SyntaxKind.TrueKeyword) {
         list(REASONS.required);
       } else if (findProperty(field, 'validators')) {
         list(REASONS.requiredBeside);
       } else {
         const required = addImport(pass, source, 'required');
-        plan.replaced.set(property, `validators: [${required}()]`);
+        edits.push(
+          ...renameSetting(
+            source,
+            property as ts.PropertyAssignment,
+            'validators',
+            `[${required}()]`
+          )
+        );
       }
     } else if (key === 'label') {
       if (value && isBooleanLiteral(value)) list(REASONS.label);
     } else if (key === 'isBody' && type === 'string') {
       list(REASONS.isBodyString);
     } else if (
-      !(
-        KEPT.includes(key) ||
-        (key === 'options' && options) ||
-        (key === 'collections' && type === 'reference') ||
-        (RICH_TEXT_ONLY.includes(key) && type === 'rich-text')
-      )
+      !['type', 'name', 'description', 'ui'].includes(key) &&
+      V3_OPTIONS.field.has(key) &&
+      !ONLY_FOR[key]?.includes(kind)
     ) {
-      list(
-        FIELD_ACTIONS[key] ??
-          (V3_OPTIONS.field.has(key) ? NO_SUCH_SETTING : UNKNOWN_SETTING)
-      );
+      list(FIELD_ACTIONS.get(key) ?? NO_SUCH_SETTING);
     }
   }
-  convertUi(pass, field, kind, plan);
+  return edits;
+};
 
-  const start = field.getStart(source);
-  const builder = addImport(pass, source, 't');
-  addEdits(
-    pass,
-    source,
-    { start, end: start, text: `${builder}.${BUILDERS[kind] ?? kind}(` },
-    ...removeProperties(source, field, plan.removed),
-    ...[...plan.replaced].map(([property, text]) => ({
-      start: property.getStart(source),
-      end: property.end,
-      text,
-    })),
-    { start: field.end, end: field.end, text: ')' }
-  );
-  for (const option of options ?? []) {
-    if (!ts.isStringLiteralLike(unwrap(option))) continue;
-    const from = option.getStart(source);
-    addEdits(
-      pass,
-      source,
-      { start: from, end: from, text: '{ value: ' },
+const selectEdits = (
+  field: ts.ObjectLiteralExpression,
+  options: ts.NodeArray<ts.Expression>
+): Edit[] => {
+  const source = field.getSourceFile();
+  const type = typeLiteral(field)!;
+  const quote = type.getText(source)[0];
+  const edits = [
+    {
+      start: type.getStart(source),
+      end: type.end,
+      text: `${quote}select${quote}`,
+    },
+  ];
+  for (const option of options) {
+    if (!ts.isStringLiteralLike(unparenthesized(option))) continue;
+    const start = option.getStart(source);
+    edits.push(
+      { start, end: start, text: '{ value: ' },
       { start: option.end, end: option.end, text: ' }' }
     );
   }
-  removeConstAssertions(pass, field);
+  return edits;
+};
+
+/**
+ * Changes the settings of one field that differ in v4, and lists each v3
+ * setting that stays. Returns `false` for a field that it leaves whole.
+ */
+export const convertField = (
+  pass: Pass,
+  field: ts.ObjectLiteralExpression,
+  inArray: boolean
+): boolean => {
+  const type = stringOf(field, 'type');
   if (type === 'image') pass.images = true;
-  recordObject(pass, field);
+  const whole = leftWhole(field);
+  if (whole) {
+    const name = stringOf(field, 'name');
+    report(pass, field, { kind: 'field', name, ...whole });
+    return false;
+  }
+  pass.converted.add(field);
+  const options = type === 'string' ? readOptions(field) : undefined;
+  const kind = options ? 'select' : type!;
+  const edits = [
+    ...convertSettings(pass, field, kind),
+    ...convertUi(pass, field, {
+      name: stringOf(field, 'name'),
+      component: DEFAULT_COMPONENTS[kind]!,
+      takesMultiline: kind === 'string',
+      inArray,
+    }),
+    ...(options ? selectEdits(field, options) : []),
+  ];
+  if (edits.length) {
+    addEdits(pass, field.getSourceFile(), ...edits);
+    recordObject(pass, field);
+  }
   return true;
 };

@@ -169,6 +169,191 @@ export const removeProperties = (
   return edits;
 };
 
+const commaEnd = (source: ts.SourceFile, pos: number): number | undefined => {
+  const length = commaAfter(source, pos);
+  return length === undefined ? undefined : pos + length;
+};
+
+/** A comment, or one setting as code. `sameLine` joins it to the part before. */
+export interface Part {
+  text: string;
+  sameLine?: boolean;
+}
+
+// All comments between `pos` and the next token. It reads no code.
+const triviaAt = (source: ts.SourceFile, pos: number): ts.CommentRange[] => [
+  ...(ts.getTrailingCommentRanges(source.text, pos) ?? []),
+  ...(ts.getLeadingCommentRanges(source.text, pos) ?? []),
+];
+
+const partsOf = (
+  source: ts.SourceFile,
+  comments: ts.CommentRange[],
+  sameLine?: boolean
+): Part[] =>
+  comments.map(({ pos, end }) => ({
+    text: source.text.slice(pos, end),
+    sameLine,
+  }));
+
+/** One setting of an object, with the comments around it. */
+export interface Setting {
+  node: ts.ObjectLiteralElementLike;
+  /** Comments above that don't belong to the setting. */
+  loose: Part[];
+  /** Comments on the lines straight above, and in front of it. */
+  above: Part[];
+  /** Comments behind it. For the last setting, all that follow it. */
+  behind: Part[];
+  comma?: number;
+  /** The range of `above`, the setting, its comma and `behind`. */
+  start: number;
+  end: number;
+}
+
+const BLANK_LINE = /\n[ \t]*\r?\n/;
+
+/** Reads only the text between settings, never the text of a value. */
+export const settingsOf = (
+  source: ts.SourceFile,
+  object: ts.ObjectLiteralExpression
+): Setting[] => {
+  const { text } = source;
+  let boundary = object.getStart(source) + 1;
+  let taken = boundary;
+  return object.properties.map((node, index) => {
+    const from = node.getStart(source);
+    const next = object.properties[index + 1]?.getStart(source);
+    const leading = triviaAt(source, boundary).filter((c) => c.pos >= taken);
+    // A comment behind `{` belongs to the object, not to the first setting.
+    const opening =
+      index === 0 && text.slice(boundary, from).includes('\n')
+        ? (ts.getTrailingCommentRanges(text, boundary) ?? []).length
+        : 0;
+    let attached = leading.length;
+    let reach = from;
+    while (
+      attached > opening &&
+      !BLANK_LINE.test(text.slice(leading[attached - 1]!.end, reach))
+    ) {
+      attached -= 1;
+      reach = leading[attached]!.pos;
+    }
+    const comma = commaEnd(source, node.end);
+    let behind: ts.CommentRange[];
+    if (next === undefined) {
+      behind = [
+        ...(comma === undefined ? [] : triviaAt(source, node.end)),
+        ...triviaAt(source, comma ?? node.end),
+      ];
+    } else {
+      behind = [
+        ...triviaAt(source, node.end),
+        ...(text.slice(comma, next).includes('\n')
+          ? (ts.getTrailingCommentRanges(text, comma!) ?? [])
+          : []),
+      ];
+    }
+    boundary = comma ?? node.end;
+    taken = Math.max(boundary, behind.at(-1)?.end ?? 0);
+    return {
+      node,
+      loose: partsOf(source, leading.slice(0, attached)),
+      above: partsOf(source, leading.slice(attached)),
+      behind: behind.map((comment) => ({
+        text: text.slice(comment.pos, comment.end),
+        sameLine: !text.slice(node.end, comment.pos).includes('\n'),
+      })),
+      comma,
+      start: leading[attached]?.pos ?? from,
+      end: taken,
+    };
+  });
+};
+
+const isLineComment = (part: Part | undefined) => !!part?.text.startsWith('//');
+
+/**
+ * Joins parts in front of the text at `next`. Each part takes its own line in a
+ * multiline object. A line comment never hides code.
+ */
+export const joinParts = (
+  source: ts.SourceFile,
+  parts: Part[],
+  next: number,
+  indent: string,
+  multiline: boolean
+): string => {
+  const newLine = `${eolOf(source)}${indent}`;
+  let result = '';
+  for (const [index, part] of parts.entries()) {
+    const previous = parts[index - 1];
+    if (previous) {
+      const sameLine = part.sameLine || !multiline;
+      result += sameLine && !isLineComment(previous) ? ' ' : newLine;
+    }
+    result += part.text;
+  }
+  const rest = /^[^\r\n]*/.exec(source.text.slice(next))![0];
+  return isLineComment(parts.at(-1)) && rest.trim()
+    ? `${result}${newLine}`
+    : result;
+};
+
+/** Removes a range, and its line when nothing else is on it. `keep` stays. */
+export const removeRange = (
+  source: ts.SourceFile,
+  start: number,
+  end: number,
+  keep = ''
+): Edit => {
+  const { text } = source;
+  const lineStart = lineStartOf(text, start);
+  const rest = /^[ \t]*(\r?\n|$)/.exec(text.slice(end));
+  if (!keep && rest && !text.slice(lineStart, start).trim()) {
+    return { start: lineStart, end: end + rest[0].length, text: '' };
+  }
+  const space = /^[ \t]*/.exec(text.slice(end))![0].length;
+  return { start, end: end + space, text: keep };
+};
+
+/** Removes a setting whose value is a literal. Its comments stay. */
+export const removeSetting = (
+  source: ts.SourceFile,
+  node: ts.ObjectLiteralElementLike
+): Edit => {
+  const start = node.getStart(source);
+  const end = commaEnd(source, node.end) ?? node.end;
+  const comments = commentsIn(source, start, end);
+  const indent = indentAt(source.text, start);
+  return removeRange(
+    source,
+    start,
+    end,
+    keptComments(source, comments, indent)
+  );
+};
+
+/** Writes a new name and a new literal value. Each comment stays. */
+export const renameSetting = (
+  source: ts.SourceFile,
+  { name, initializer }: ts.PropertyAssignment,
+  to: string,
+  value: string
+): Edit[] => {
+  const start = initializer.getStart(source);
+  const comments = commentsIn(source, start, initializer.end);
+  const indent = indentAt(source.text, start);
+  return [
+    { start: name.getStart(source), end: name.end, text: to },
+    {
+      start,
+      end: initializer.end,
+      text: `${keptComments(source, comments, indent)}${value}`,
+    },
+  ];
+};
+
 const ordered = (edits: Edit[]): Edit[] =>
   [...edits].sort((a, b) => a.start - b.start || a.end - b.end);
 

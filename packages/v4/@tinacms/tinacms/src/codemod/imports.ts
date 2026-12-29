@@ -13,7 +13,7 @@ interface Wanted {
   local: string;
 }
 
-const TYPE_NAMES = new Set(['CollectionSchema', 'FieldSchema']);
+const TYPE_NAMES = new Set(['CollectionSchema', 'FieldDefinition']);
 
 const declaredNames = (source: ts.SourceFile): Set<string> => {
   const names = new Set<string>();

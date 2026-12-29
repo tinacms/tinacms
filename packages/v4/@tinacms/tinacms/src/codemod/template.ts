@@ -8,7 +8,7 @@ import {
   propertyName,
   reportSetting,
 } from './pass';
-import { REASONS, TEMPLATE_ACTIONS } from './report';
+import { NO_SUCH_SETTING, REASONS, TEMPLATE_ACTIONS } from './report';
 
 /** Lists the settings of a template that only v3 has. Edits nothing. */
 export const reportTemplate = (
@@ -21,7 +21,7 @@ export const reportTemplate = (
     const list = (
       node: ts.Node,
       title: string,
-      action = TEMPLATE_ACTIONS[title]
+      action = TEMPLATE_ACTIONS.get(title) ?? NO_SUCH_SETTING
     ) => reportSetting(pass, node, 'template', name, title, action);
 
     if (key === 'match' || key === 'nameOverride') list(property, key);

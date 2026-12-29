@@ -202,7 +202,7 @@ const walkChild = (pass: Pass, property: ts.ObjectLiteralElementLike) => {
   if (!value) byHand(pass, property, key);
   else if (key === 'fields') walkList(pass, value, 'fields');
   else if (key === 'templates') walkList(pass, value, 'templates');
-  else walkField(pass, value);
+  else walkField(pass, value, true);
 };
 
 // A field that is v4 code already. Only the fields inside it can be v3 ones.
@@ -219,7 +219,7 @@ const walkV4Field = (
   for (const property of object?.properties ?? []) walkChild(pass, property);
 };
 
-const walkField = (pass: Pass, expression: ts.Expression) => {
+const walkField = (pass: Pass, expression: ts.Expression, inArray = false) => {
   const found = follow(pass, expression, 'field');
   if (!found) return;
   const { node } = found;
@@ -229,6 +229,7 @@ const walkField = (pass: Pass, expression: ts.Expression) => {
       byHand(pass, node, 'field');
       return;
     }
+    rewriteType(pass, found.types, 'TinaField');
     const [options] = node.arguments;
     const argument = options && follow(pass, options, 'field');
     if (argument) {
@@ -242,12 +243,16 @@ const walkField = (pass: Pass, expression: ts.Expression) => {
     return;
   }
   const type = stringOf(node, 'type');
-  if (type !== undefined && !V3_FIELD_TYPES.has(type)) {
+  if (type !== undefined && type !== 'select' && !V3_FIELD_TYPES.has(type)) {
+    rewriteType(pass, found.types, 'TinaField');
     walkV4Field(pass, node, type === 'array');
     return;
   }
-  if (!pass.converted.has(node) && !convertField(pass, node)) return;
+  if (!pass.converted.has(node) && !convertField(pass, node, inArray)) return;
   rewriteType(pass, found.types, 'TinaField');
+  if (type === 'object' && !hasChildren(node)) {
+    reportUnseen(pass, node, 'field', stringOf(node, 'name'));
+  }
   for (const property of node.properties) walkChild(pass, property);
 };
 

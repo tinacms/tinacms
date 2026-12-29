@@ -27,11 +27,11 @@ export interface Pass {
   /** v4 imports a file needs, as imported name to local name. */
   additions: Map<ts.SourceFile, Map<string, string>>;
   items: Item[];
-  /** The v3 fields that the run converts. */
+  /** The v3 fields that the run has read. */
   converted: Set<ts.Node>;
-  /** Each `const` or default export that holds a converted field. */
+  /** Each `const` or default export that holds a changed value. */
   objects: Item[];
-  /** The run converts an image field. */
+  /** The schema has a plain image field. */
   images: boolean;
   files: Set<ts.SourceFile>;
 }
@@ -97,6 +97,9 @@ export const reportSetting = (
   action = ACTIONS[title] ?? NO_SUCH_SETTING
 ) => report(pass, node, { kind, name, title, action });
 
+export const unparenthesized = (node: ts.Expression): ts.Expression =>
+  ts.isParenthesizedExpression(node) ? unparenthesized(node.expression) : node;
+
 export const unwrap = (
   expression: ts.Expression,
   types: ts.TypeNode[] = []
@@ -104,7 +107,11 @@ export const unwrap = (
   if (ts.isParenthesizedExpression(expression)) {
     return unwrap(expression.expression, types);
   }
-  if (ts.isAsExpression(expression) || ts.isSatisfiesExpression(expression)) {
+  if (
+    ts.isAsExpression(expression) ||
+    ts.isSatisfiesExpression(expression) ||
+    ts.isTypeAssertionExpression(expression)
+  ) {
     types.push(expression.type);
     return unwrap(expression.expression, types);
   }
@@ -127,6 +134,11 @@ export const hasSpreadOrComputed = (
     (property) =>
       ts.isSpreadAssignment(property) || propertyName(property) === undefined
   );
+
+export const hasNameTwice = ({
+  properties,
+}: ts.ObjectLiteralExpression): boolean =>
+  new Set(properties.map(propertyName)).size < properties.length;
 
 export const findProperty = (
   object: ts.ObjectLiteralExpression,
@@ -214,7 +226,7 @@ export const importDeclarationOf = (
 
 const TYPE_RENAMES = {
   Collection: 'CollectionSchema',
-  TinaField: 'FieldSchema',
+  TinaField: 'FieldDefinition',
 };
 
 export const rewriteType = (
