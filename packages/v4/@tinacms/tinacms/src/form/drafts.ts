@@ -185,8 +185,8 @@ export const removeAllDrafts = (
   writeWaitingDrafts(formId, [], userId, branch);
 };
 
-// A file name and a branch suffix can both hold `@@`. A branch name is stored
-// encoded, so it never holds `/`.
+// A file name and a branch suffix can both hold `@@`. `draftKey` encodes a
+// branch name. An encoded name never holds `/`.
 const isDefaultBranchName = (name: string) => {
   const at = name.lastIndexOf('@@');
   if (at < 0) return true;

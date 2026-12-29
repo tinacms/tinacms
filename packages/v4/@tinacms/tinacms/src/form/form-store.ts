@@ -1147,8 +1147,8 @@ export const useFormStore = create<FormStore>()(
           const failed = moveDrafts(from, to, userId, branch) === 'failed';
           const keptNew = failed && readDraft(from, userId, branch)?.new;
           const scope = readFormStore().forms[from];
-          // A new document has no file under `to`, so its open form stays with
-          // its draft.
+          // A new document has no file under `to`. Its open form stays with its
+          // draft.
           if (keptNew && isEdited(scope) && scope.isNew) {
             apply(
               (state) => ({

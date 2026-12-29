@@ -18,6 +18,7 @@ import {
   type DocumentEntry,
   type DocumentReferrer,
 } from '../core/content/contract';
+import { toFieldAddress } from '../core/field/address';
 import type { FieldRegistry } from '../core/field/registry';
 import type { TinaStoreState } from '../core/plugin';
 import type { CollectionSchema, FieldDefinition } from '../core/schema/types';
@@ -657,7 +658,7 @@ describe('useCollectionActions', () => {
       const [kept, gone] = full ? [from, to] : [to, from];
       readFormStore().seedNewDocument(from, toFormValues({ title: 'Fresh' }));
       readFormStore().storeNewDocumentDraft(from, { title: 'Fresh' });
-      readFormStore().setActive(from, 'title' as never);
+      readFormStore().setActive(from, toFieldAddress('title'));
       const { result } = renderHook(() => useCollectionActions('post'), {
         wrapper,
       });
@@ -674,7 +675,7 @@ describe('useCollectionActions', () => {
       expect(draftOf(kept)?.new).toBe(true);
       expect(draftOf(gone)).toBeUndefined();
 
-      act(() => state.setFieldValue(kept, 'title' as never, 'Typed'));
+      act(() => state.setFieldValue(kept, toFieldAddress('title'), 'Typed'));
       expect(draftOf(kept)?.values).toMatchObject({ title: 'Typed' });
     }
   );

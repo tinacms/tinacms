@@ -482,9 +482,9 @@ describe('moveForm after a failed move', () => {
   });
 
   it('moves an open form that is no longer new, though its kept draft says so', () => {
-    writeDraft(postA, { values: { title: 'Kept' }, baseline: {}, new: true });
     store.getState().registerForm(postA, { [title]: 'Hello' });
     store.getState().setFieldValue(postA, title, 'Newer');
+    writeDraft(postA, { values: { title: 'Kept' }, baseline: {}, new: true });
     failWrites(() => true);
     store.getState().moveForm(postA, postB);
 
