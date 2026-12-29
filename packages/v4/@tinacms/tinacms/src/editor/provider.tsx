@@ -42,6 +42,9 @@ import type { DraftUserScope, StoredDraft } from '../form/drafts';
 import {
   type FieldErrors,
   type FormId,
+  type FormValues,
+  baseOf,
+  formStatus,
   isEdited,
   offeredCopies,
   readFormStore,
@@ -51,6 +54,7 @@ import {
   toFormId,
   toFormValues,
   useFormStore,
+  useHoldsDocument,
   valuesEqual,
 } from '../form/form-store';
 import { MediaPickerHost } from '../plugins/media-manager/media-picker-host';
@@ -237,80 +241,63 @@ export function TinaProvider({
   );
 }
 
-const seedSignatureOf = (
-  formId: FormId,
-  userId: DraftUserScope,
-  seedValues: TinaDocument
-) =>
-  JSON.stringify([
-    formId,
-    userId === undefined ? 'unscoped' : userId,
-    seedValues,
-  ]);
+// The document the mounted fields were seeded on. It decides only when the fields
+// mount again. Their values always come from the store, so it can never bring text back.
+interface SeededOn {
+  formId: FormId;
+  base: FormValues;
+}
 
-const readKeptSeed = (
+const receiveDocument = (
+  seededOn: { current: SeededOn | null },
   formId: FormId,
-  ingested: TinaDocument,
-  equal: ReturnType<typeof fieldEqualityFor>
-) => {
-  const scope = readOpeningScope(formId, toFormValues(ingested));
-  if (!scope) return { seed: null, errors: {} };
-  return {
-    seed: toDocument(scope.values),
-    errors: nestFieldErrors(scope.errors),
-  };
-};
-
-const syncSeededForm = (
-  seededSignature: { current: string | null },
-  seededFormId: { current: FormId },
-  formId: FormId,
-  userId: DraftUserScope,
   ingested: TinaDocument,
   equal: ReturnType<typeof fieldEqualityFor>,
-  seedValues: TinaDocument,
-  keptSeed: TinaDocument | null,
-  resetForm: (values: TinaDocument, options?: { keepErrors?: boolean }) => void,
-  advanceSeedKey: (formId: FormId) => void,
-  dropFieldTargets: () => void,
   collectionName: string,
-  rememberSaved: (values: TinaDocument) => void
+  passed: boolean,
+  seedFields: (values: TinaDocument, from: 'opened' | 'taken' | 'saved') => void
 ) => {
-  const incoming = toFormValues(ingested);
-  const before = useFormStore.getState().forms[formId];
-  const savedHere =
-    seededFormId.current === formId &&
-    isEdited(before) &&
-    valuesEqual(incoming, before.baseline, equal);
-  // The document this form just saved, read back with other keys: the parser's
-  // own keys in place of keys the editor minted (rich-text anchors, ADR-009 §5).
-  // The form already holds it; a reset would put the form and the store on
-  // different keys.
-  const holdsIncoming =
-    savedHere &&
-    seedValues === ingested &&
-    valuesEqual(incoming, before.values, equal) &&
-    JSON.stringify(incoming) !== JSON.stringify(before.values);
-  seededFormId.current = formId;
-  useFormStore.getState().registerForm(formId, incoming, equal);
-  useFormStore.getState().registerCollection(formId, collectionName);
-  const signature = seedSignatureOf(formId, userId, seedValues);
-  if (seededSignature.current === null) {
-    seededSignature.current = signature;
+  const store = readFormStore();
+  const before = store.forms[formId];
+  const seeded = seededOn.current;
+  const opened = seeded?.formId !== formId || !before;
+  store.registerForm(formId, toFormValues(ingested), equal, {
+    opening: opened,
+    passed,
+  });
+  store.registerCollection(formId, collectionName);
+  const after = readFormStore().forms[formId];
+  if (!after) return;
+  const base = baseOf(after);
+  if (!seeded) {
+    seededOn.current = { formId, base };
     return;
   }
-  if (seededSignature.current !== signature) {
-    seededSignature.current = signature;
-    if (holdsIncoming) return;
-    if (savedHere) rememberSaved(toDocument(before.values));
-    resetForm(seedValues, { keepErrors: seedValues === keptSeed });
-    advanceSeedKey(formId);
-    if (!savedHere) dropFieldTargets();
+  // Errors stay only on a form the store still held.
+  if (opened) {
+    return seedFields(toDocument(after.values), before ? 'opened' : 'taken');
   }
+  if (after.values !== before.values) {
+    return seedFields(toDocument(after.values), 'taken');
+  }
+  // The host passed back the document this form saved.
+  const { received } = after;
+  if (!received || !valuesEqual(received, base, equal)) return;
+  if (valuesEqual(base, seeded.base, equal)) return;
+  // The editor types already, or the parser gave the document other keys than the
+  // editor did (rich-text anchors, ADR-009 §5). The fields stay mounted.
+  const staysMounted =
+    formStatus(after) === 'dirty' ||
+    JSON.stringify(received) !== JSON.stringify(after.values);
+  if (staysMounted) seededOn.current = { formId, base };
+  else seedFields(toDocument(after.values), 'saved');
 };
 
 const discardFormEdits = (
   formId: FormId,
+  ingested: TinaDocument,
+  passed: boolean,
+  equal: ReturnType<typeof fieldEqualityFor>,
   resetForm: (values: TinaDocument) => void,
   advanceSeedKey: (formId: FormId) => void,
   dropFieldTargets: () => void
@@ -323,9 +310,12 @@ const discardFormEdits = (
   toast.dismiss(saveFailedToastId(formId));
   unofferKeptAfterSave(formId);
   forgetServerErrors(formId);
-  const baseline = toDocument(scope.baseline);
   store.discardEdits(formId);
-  resetForm(baseline);
+  store.registerForm(formId, toFormValues(ingested), equal, {
+    opening: false,
+    passed,
+  });
+  resetForm(toDocument(readFormStore().forms[formId]?.values ?? {}));
   advanceSeedKey(formId);
   dropFieldTargets();
 };
@@ -457,15 +447,6 @@ const notifyWatchedFieldChange = (
   if (dependents.length > 0) void trigger(dependents);
 };
 
-const resolveSeedValues = (
-  keepsIncoming: boolean,
-  keptSeed: TinaDocument | null,
-  ingested: TinaDocument
-): TinaDocument => {
-  if (!keepsIncoming || keptSeed === null) return ingested;
-  return keptSeed;
-};
-
 function useDocumentIngestion(
   path: string,
   document: TinaDocument | undefined,
@@ -497,14 +478,14 @@ function useSeededFormSync(
   userId: DraftUserScope,
   ingested: TinaDocument,
   equal: ReturnType<typeof fieldEqualityFor>,
-  seedValues: TinaDocument,
-  keptSeed: TinaDocument | null,
   resetForm: (values: TinaDocument, options?: { keepErrors?: boolean }) => void,
   dropUploadTargets: () => void,
   collectionName: string,
-  rememberSaved: (values: TinaDocument) => void
+  passed: boolean,
+  followSaved: (values: TinaDocument | null) => void
 ) {
   const reseeds = useRef(0);
+  const seededOn = useRef<SeededOn | null>(null);
   const [seedKey, setSeedKey] = useState(() => `${formId}#${reseeds.current}`);
   const view = useFormViewStore(formId);
   const dropFieldTargets = useCallback(() => {
@@ -513,6 +494,10 @@ function useSeededFormSync(
   }, [dropUploadTargets, view]);
   const advanceSeedKey = useCallback(
     (seededFormId: FormId) => {
+      const scope = readFormStore().forms[seededFormId];
+      if (scope) {
+        seededOn.current = { formId: seededFormId, base: baseOf(scope) };
+      }
       reseeds.current += 1;
       view.getState().reset();
       setSeedKey(`${seededFormId}#${reseeds.current}`);
@@ -520,44 +505,57 @@ function useSeededFormSync(
     [view]
   );
 
-  const seededSignature = useRef<string | null>(null);
-  const seededFormId = useRef(formId);
-  useEffect(() => {
-    syncSeededForm(
-      seededSignature,
-      seededFormId,
+  const holds = useHoldsDocument(formId);
+  const base = useFormStore((state) => {
+    const scope = state.forms[formId];
+    return scope && baseOf(scope);
+  });
+  const receive = useEffectEvent(() =>
+    receiveDocument(
+      seededOn,
       formId,
-      userId,
       ingested,
       equal,
-      seedValues,
-      keptSeed,
-      resetForm,
-      advanceSeedKey,
-      dropFieldTargets,
       collectionName,
-      rememberSaved
-    );
-  }, [
-    formId,
-    userId,
-    ingested,
-    seedValues,
-    keptSeed,
-    resetForm,
-    equal,
-    advanceSeedKey,
-    dropFieldTargets,
-    collectionName,
-    rememberSaved,
-  ]);
+      passed,
+      (values, from) => {
+        followSaved(from === 'saved' ? values : null);
+        resetForm(values, { keepErrors: from === 'opened' });
+        advanceSeedKey(formId);
+        if (from !== 'saved') dropFieldTargets();
+      }
+    )
+  );
+  useEffect(() => receive(), [formId, userId, ingested, equal, collectionName]);
+  // The form is free to take a document that waited, or a save moved its baseline. A
+  // form the store dropped (a branch change) waits for its own document.
+  useEffect(() => {
+    if (readFormStore().forms[formId]) receive();
+  }, [formId, holds, base]);
 
   const discardEdits = useCallback(() => {
     const { showLevels, resetReveal } = view.getState();
     showLevels([]);
     resetReveal();
-    discardFormEdits(formId, resetForm, advanceSeedKey, dropFieldTargets);
-  }, [formId, resetForm, advanceSeedKey, dropFieldTargets, view]);
+    discardFormEdits(
+      formId,
+      ingested,
+      passed,
+      equal,
+      resetForm,
+      advanceSeedKey,
+      dropFieldTargets
+    );
+  }, [
+    formId,
+    ingested,
+    passed,
+    equal,
+    resetForm,
+    advanceSeedKey,
+    dropFieldTargets,
+    view,
+  ]);
 
   return { seedKey, advanceSeedKey, discardEdits, dropFieldTargets, view };
 }
@@ -641,22 +639,17 @@ export function FormProvider({
   // What a fresh form instance adopts from the store. It samples the store one time,
   // because RHF replaces its full error state each time the `errors` option changes
   // identity — a rebuild on each document would overwrite the live errors of the user.
-  const kept = useMemo(
-    () => readKeptSeed(formId, ingested, equal),
-    [formId, userId]
-  );
-  // Whether the scope still keeps its values against the document of this render. A
-  // clean scope stops keeping them when another writer changes the file, so the test
-  // must follow the document, not only the form id.
-  const keepsIncoming = useMemo(
-    () => readOpeningScope(formId, toFormValues(ingested)) !== undefined,
-    [formId, userId, ingested, equal]
-  );
-  const seedValues = resolveSeedValues(keepsIncoming, kept.seed, ingested);
+  const opening = useMemo(() => {
+    const scope = readOpeningScope(formId, toFormValues(ingested));
+    return {
+      values: scope ? toDocument(scope.values) : ingested,
+      errors: nestFieldErrors(scope?.errors ?? {}),
+    };
+  }, [formId, userId]);
   const resolver = buildFormResolver(collection, registry, validators, formId);
   const methods = useForm<TinaDocument>({
-    defaultValues: seedValues,
-    errors: kept.errors,
+    defaultValues: opening.values,
+    errors: opening.errors,
     resolver,
     mode: 'onChange',
     shouldFocusError: false,
@@ -675,27 +668,33 @@ export function FormProvider({
   const rememberSaved = useCallback((values: TinaDocument) => {
     savedOver.current ??= values;
   }, []);
+  const followSaved = useCallback((values: TinaDocument | null) => {
+    savedOver.current = values && (savedOver.current ?? values);
+  }, []);
   const { seedKey, advanceSeedKey, discardEdits, dropFieldTargets, view } =
     useSeededFormSync(
       formId,
       userId,
       ingested,
       equal,
-      seedValues,
-      kept.seed,
       methods.reset,
       dropUploadTargets,
       collection.name,
-      rememberSaved
+      document !== undefined,
+      followSaved
     );
 
   const waiting = useFormStore((state) => offeredCopies(state, formId));
+  const base = useFormStore((state) => {
+    const scope = state.forms[formId];
+    return scope ? baseOf(scope) : undefined;
+  });
   const staleDraftActions = useMemo(
     () =>
       buildStaleDraftActions(
         waiting,
         formId,
-        ingested,
+        base ? toDocument(base) : ingested,
         collection,
         equal,
         methods.reset,
@@ -705,6 +704,7 @@ export function FormProvider({
     [
       waiting,
       formId,
+      base,
       ingested,
       collection,
       equal,

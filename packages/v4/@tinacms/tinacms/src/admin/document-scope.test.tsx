@@ -1,8 +1,17 @@
 import { QueryClient } from '@tanstack/react-query';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Toaster } from '@tinacms/ui/components/sonner';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { use } from 'react';
+import { useFormContext } from 'react-hook-form';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { asResolvedConfig } from '../config';
 import type { ContentProvider, DocumentEntry } from '../core/content/contract';
 import {
@@ -11,14 +20,45 @@ import {
   defineServerHook,
 } from '../core/form/hooks';
 import { definePlugin } from '../core/plugin';
-import type { CollectionSchema } from '../core/schema/types';
+import type { CollectionSchema, TinaDocument } from '../core/schema/types';
 import { contentKeys, useDocument } from '../editor/content-queries';
+import { FormScopeContext } from '../editor/context';
+import { readFormBindings } from '../editor/form-bindings';
 import { TinaProvider } from '../editor/index';
-import { toFormId, useFormStatus } from '../form/form-store';
+import { writeDraft, readDraft } from '../form/drafts';
+import {
+  readFormStore,
+  toFormId,
+  toFormValues,
+  useFormStatus,
+  useFormStore,
+} from '../form/form-store';
+import { required } from '../plugins/fields';
+import arrayFieldPlugin from '../plugins/fields/array/array-field.plugin';
+import booleanFieldPlugin from '../plugins/fields/boolean/boolean-field.plugin';
+import objectFieldPlugin from '../plugins/fields/object/object-field.plugin';
+import richTextFieldPlugin from '../plugins/fields/rich-text/rich-text-field.plugin';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
+import coreValidatorsPlugin from '../plugins/validators/core-validators.plugin';
+import { toUserId } from '../core/auth/contract';
+import {
+  SyncProbes,
+  deferred,
+  fill,
+  press,
+  saveTag,
+  seedKey,
+  settle,
+  slowHook,
+  syncCollection,
+  tagInput,
+  titleInput,
+} from '../test/sync-form';
 import { DocumentForm } from './document-form';
 import { DocumentScope } from './document-scope';
+import { t } from '../index';
 import { connectionOf } from '../test/connection';
+import { simulateReload } from '../test/simulate-reload';
 
 const path = 'content/posts/hello.mdx';
 
@@ -256,5 +296,702 @@ describe('DocumentScope on a collection with a server hook', () => {
     ).toContain(message);
     expect(screen.getByTestId('status')).toHaveTextContent('dirty');
     expect(update).not.toHaveBeenCalled();
+  });
+});
+
+describe('DocumentScope keeps the fields and the document together', () => {
+  const PAGE = 'content/posts/a.mdx';
+  const NEW = 'content/posts/n.mdx';
+  let files: Record<string, TinaDocument>;
+  let writing: Promise<void> | undefined;
+  let reading: Promise<void> | undefined;
+  let queryClient: QueryClient;
+
+  const write = async (_: string, target: string, value: TinaDocument) => {
+    await writing;
+    files[target] = structuredClone(value);
+    return { path: target, document: structuredClone(value) };
+  };
+  const inMemory = definePlugin({
+    name: 'test:content',
+    provides: ['content'],
+    client: async () => ({
+      default: {
+        slice: () => ({
+          list: async () => connectionOf([]),
+          get: async (_: string, target: string) => {
+            const found = files[target]
+              ? { path: target, document: structuredClone(files[target]) }
+              : null;
+            await reading;
+            return found;
+          },
+          update: write,
+          create: write,
+          templateSaves: true,
+        }),
+      },
+    }),
+  });
+  const slow = slowHook();
+  const configFor = (shape: CollectionSchema) =>
+    asResolvedConfig({
+      plugins: [
+        inMemory,
+        slow.plugin,
+        stringFieldPlugin,
+        objectFieldPlugin,
+        arrayFieldPlugin,
+        booleanFieldPlugin,
+        richTextFieldPlugin,
+        coreValidatorsPlugin,
+      ],
+      schema: { collections: [shape] },
+    });
+
+  const Gate = () => (use(FormScopeContext) ? <SyncProbes /> : null);
+  const admin = (
+    target: string | undefined = PAGE,
+    shape: CollectionSchema = syncCollection,
+    children = <Gate />
+  ) => (
+    <TinaProvider config={configFor(shape)} queryClient={queryClient}>
+      <DocumentScope collection={shape} path={target || undefined}>
+        {target ? children : null}
+      </DocumentScope>
+    </TinaProvider>
+  );
+
+  const refetch = async () => {
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: contentKeys.all() });
+    });
+    await settle();
+  };
+  const teammateSaves = async (document: TinaDocument, target = PAGE) => {
+    files[target] = document;
+    await refetch();
+  };
+  const leaveAndReturn = async (view: ReturnType<typeof render>) => {
+    view.rerender(admin(''));
+    await settle();
+    view.rerender(admin());
+    await settle();
+  };
+  /** Saves and leaves the write running until `finish`. */
+  const slowSave = async () => {
+    const write = deferred();
+    writing = write.promise;
+    await press('save');
+    return {
+      finish: async () => {
+        writing = undefined;
+        write.release();
+        await settle();
+      },
+      fail: async () => {
+        writing = undefined;
+        write.fail(new Error('the disk is full'));
+        await settle();
+      },
+    };
+  };
+
+  beforeEach(() => {
+    queryClient = makeQueryClient();
+    writing = undefined;
+    reading = undefined;
+    slow.gate.after = undefined;
+    files = { [PAGE]: { title: 'A', tag: 't' } };
+  });
+
+  it('shows a teammate save that equals the text the editor just undid', async () => {
+    const view = render(admin());
+    await fill(await titleInput(), 'B');
+    await leaveAndReturn(view);
+    await fill(await titleInput(), 'A');
+    await teammateSaves({ title: 'B', tag: 't' });
+
+    expect(await titleInput()).toHaveValue('B');
+    await saveTag();
+    expect(files[PAGE]).toEqual({ title: 'B', tag: 't2' });
+  });
+
+  it('takes that save when the edits are undone after it arrived', async () => {
+    const view = render(admin());
+    await fill(await titleInput(), 'B');
+    await leaveAndReturn(view);
+    await teammateSaves({ title: 'B', tag: 'x' });
+    expect(await titleInput()).toHaveValue('B');
+    await fill(await titleInput(), 'A');
+
+    await saveTag();
+    expect(files[PAGE]).toEqual({ title: 'B', tag: 't2' });
+  });
+
+  describe.each(['undo', 'discard'])('typing during a save, then %s', (how) => {
+    it.each(['before', 'after'])('a revert that arrives %s', async (when) => {
+      render(admin());
+      await fill(await titleInput(), 'X');
+      const save = await slowSave();
+      await fill(await titleInput(), 'XY');
+      await save.finish();
+      const revert = () => teammateSaves({ title: 'A', tag: 't' });
+      const giveUp = async () =>
+        how === 'undo' ? fill(await titleInput(), 'X') : press('discard');
+
+      if (when === 'before') {
+        await revert();
+        expect(await titleInput()).toHaveValue('XY');
+        await giveUp();
+      } else {
+        await giveUp();
+        expect(await titleInput()).toHaveValue('X');
+        await revert();
+      }
+
+      expect(await titleInput()).toHaveValue('A');
+      await saveTag();
+      expect(files[PAGE]).toEqual({ title: 'A', tag: 't2' });
+    });
+  });
+
+  it.each(['before', 'after'])(
+    'shows a teammate save of the discarded text, saved %s Discard',
+    async (when) => {
+      const view = render(admin());
+      await fill(await titleInput(), 'M');
+      await leaveAndReturn(view);
+      const teammate = () => teammateSaves({ title: 'M', tag: 't' });
+
+      if (when === 'before') {
+        await teammate();
+        await press('discard');
+      } else {
+        await press('discard');
+        expect(await titleInput()).toHaveValue('A');
+        await teammate();
+      }
+
+      expect(await titleInput()).toHaveValue('M');
+      await saveTag();
+      expect(files[PAGE]).toEqual({ title: 'M', tag: 't2' });
+    }
+  );
+
+  it('shows a revert of edits saved after leaving and returning', async () => {
+    const view = render(admin());
+    await fill(await titleInput(), 'M');
+    await leaveAndReturn(view);
+    await press('save');
+    expect(await titleInput()).toHaveValue('M');
+    await teammateSaves({ title: 'A', tag: 't' });
+
+    expect(await titleInput()).toHaveValue('A');
+    await saveTag();
+    expect(files[PAGE]).toEqual({ title: 'A', tag: 't2' });
+  });
+
+  it('discards to a document that changed while the editor was away', async () => {
+    const view = render(admin());
+    await fill(await titleInput(), 'M');
+    view.rerender(admin(''));
+    await settle();
+    files[PAGE] = { title: 'T', tag: 't' };
+    await act(async () => queryClient.clear());
+    view.rerender(admin());
+    await settle();
+    expect(await titleInput()).toHaveValue('M');
+    await press('discard');
+
+    expect(await titleInput()).toHaveValue('T');
+    await saveTag();
+    expect(files[PAGE]).toEqual({ title: 'T', tag: 't2' });
+  });
+
+  it('keeps text typed, then deleted, during the first save of a new document', async () => {
+    writeDraft(toFormId(NEW), {
+      values: { title: 'N1', tag: null },
+      baseline: {},
+      new: true,
+    });
+    render(admin(NEW));
+    expect(await titleInput()).toHaveValue('N1');
+    const save = await slowSave();
+    await fill(await titleInput(), 'N12');
+    await save.finish();
+    expect(await titleInput()).toHaveValue('N12');
+    await fill(await titleInput(), 'N1');
+    await teammateSaves({ tag: null, title: 'N1' }, NEW);
+
+    expect(await titleInput()).toHaveValue('N1');
+    await saveTag();
+    expect(files[NEW]).toEqual({ title: 'N1', tag: 't2' });
+  });
+
+  it('writes the text typed during the first save of a new document', async () => {
+    writeDraft(toFormId(NEW), {
+      values: { title: 'N1', tag: null },
+      baseline: {},
+      new: true,
+    });
+    render(admin(NEW));
+    await titleInput();
+    const save = await slowSave();
+    await fill(await titleInput(), 'N12');
+    await save.finish();
+    await refetch();
+
+    await saveTag();
+    expect(files[NEW]).toEqual({ title: 'N12', tag: 't2' });
+  });
+
+  it('keeps the input mounted through a rewrite with the same values', async () => {
+    render(admin());
+    const input = await titleInput();
+    const first = seedKey();
+    input.focus();
+    await teammateSaves({ tag: 't', title: 'A' });
+    await fill(input, 'M');
+
+    expect(seedKey()).toBe(first);
+    expect(input).toHaveFocus();
+    await press('save');
+    const afterSave = seedKey();
+    await teammateSaves({ tag: 't', title: 'M' });
+    expect(seedKey()).toBe(afterSave);
+  });
+
+  it('keeps the input mounted when text typed during a save is undone', async () => {
+    render(admin());
+    await fill(await titleInput(), 'X');
+    const save = await slowSave();
+    await fill(await titleInput(), 'XY');
+    await save.finish();
+    const mounted = seedKey();
+    await fill(await titleInput(), 'X');
+
+    expect(seedKey()).toBe(mounted);
+    await saveTag();
+    expect(files[PAGE]).toEqual({ title: 'X', tag: 't2' });
+  });
+
+  it('waits for the write before it takes a newer document', async () => {
+    render(admin());
+    await fill(await titleInput(), 'X');
+    const save = await slowSave();
+    await teammateSaves({ title: 'T', tag: 't' });
+    await fill(await titleInput(), 'A');
+    expect(await titleInput()).toHaveValue('A');
+    await save.finish();
+
+    expect(await titleInput()).toHaveValue('A');
+    await press('discard');
+    expect(await titleInput()).toHaveValue('X');
+  });
+
+  it.each([true, false])(
+    'keeps the newer document when the save fails, typing undone: %s',
+    async (undone) => {
+      render(admin());
+      await fill(await titleInput(), 'X');
+      const save = await slowSave();
+      await teammateSaves({ title: 'T', tag: 't' });
+      if (undone) await fill(await titleInput(), 'A');
+      await save.fail();
+      if (!undone) {
+        expect(await titleInput()).toHaveValue('X');
+        await press('discard');
+      }
+
+      expect(await titleInput()).toHaveValue('T');
+      await press('save');
+      await saveTag();
+      expect(files[PAGE]).toEqual({ title: 'T', tag: 't2' });
+    }
+  );
+
+  /** Holds a read of the file as it is now, to end it later. */
+  const slowRead = async () => {
+    const read = deferred();
+    reading = read.promise;
+    void queryClient.invalidateQueries({ queryKey: contentKeys.all() });
+    await settle();
+    reading = undefined;
+    return async () => {
+      read.release();
+      await settle();
+    };
+  };
+
+  it('ignores an older read that ends after a save', async () => {
+    render(admin());
+    await fill(await titleInput(), 'X');
+    const endRead = await slowRead();
+    await press('save');
+    await endRead();
+
+    expect(await titleInput()).toHaveValue('X');
+    await saveTag();
+    expect(files[PAGE]).toEqual({ title: 'X', tag: 't2' });
+  });
+
+  it('ignores an older read that ends after a save with typing during it', async () => {
+    render(admin());
+    await fill(await titleInput(), 'X');
+    const endRead = await slowRead();
+    const save = await slowSave();
+    await fill(await titleInput(), 'XY');
+    await save.finish();
+    await endRead();
+    await press('discard');
+
+    expect(await titleInput()).toHaveValue('X');
+    await saveTag();
+    expect(files[PAGE]).toEqual({ title: 'X', tag: 't2' });
+  });
+
+  it('records the document a set-aside save read, and the resumed edits', async () => {
+    render(admin());
+    await fill(await titleInput(), 'M');
+    const theirs = { title: 'A', tag: 'theirs' };
+    files[PAGE] = theirs;
+    await act(async () => {
+      queryClient.setQueryData(contentKeys.document('post', PAGE), {
+        path: PAGE,
+        document: theirs,
+      });
+      readFormStore().setAsideForConflict(toFormId(PAGE), toFormValues(theirs));
+      readFormBindings(toFormId(PAGE))?.reset(theirs);
+    });
+    await settle();
+    expect(await titleInput()).toHaveValue('A');
+    await press('resume');
+    expect(await titleInput()).toHaveValue('M');
+    await press('save');
+    expect(files[PAGE]).toEqual({ title: 'M', tag: 'theirs' });
+    await fill(await titleInput(), 'M2');
+    await press('save');
+    expect(files[PAGE]).toEqual({ title: 'M2', tag: 'theirs' });
+    await teammateSaves({ title: 'M', tag: 'theirs' });
+
+    expect(await titleInput()).toHaveValue('M');
+    await saveTag();
+    expect(files[PAGE]).toEqual({ title: 'M', tag: 't2' });
+  });
+
+  it('keeps the Resume prompt words while a newer document waits', async () => {
+    writeDraft(toFormId(PAGE), {
+      values: { title: 'Kept', tag: 't' },
+      baseline: { title: 'A', tag: 't' },
+    });
+    render(admin());
+    await titleInput();
+    await settle();
+    expect(screen.getByTestId('cause')).toHaveTextContent('kept');
+    await fill(await titleInput(), 'M');
+    await teammateSaves({ title: 'T', tag: 't' });
+
+    expect(screen.getByTestId('cause')).toHaveTextContent('kept');
+  });
+
+  it('keeps the edits through a rename and discards to the later document', async () => {
+    const TO = 'content/posts/b.mdx';
+    const view = render(admin());
+    await fill(await titleInput(), 'M');
+    files[TO] = files[PAGE];
+    delete files[PAGE];
+    await act(async () => {
+      readFormStore().moveForm(toFormId(PAGE), toFormId(TO));
+    });
+    view.rerender(admin(TO));
+    await settle();
+    expect(await titleInput()).toHaveValue('M');
+    await teammateSaves({ title: 'T', tag: 't' }, TO);
+    expect(await titleInput()).toHaveValue('M');
+    await press('discard');
+
+    expect(await titleInput()).toHaveValue('T');
+    await saveTag();
+    expect(files[TO]).toEqual({ title: 'T', tag: 't2' });
+  });
+
+  it('shows the document, not the other user text, when the user changes', async () => {
+    render(admin());
+    await fill(await titleInput(), 'M');
+    await act(async () => readFormStore().setUserId(toUserId('u2')));
+    await settle();
+
+    expect(await titleInput()).toHaveValue('A');
+    await saveTag();
+    expect(files[PAGE]).toEqual({ title: 'A', tag: 't2' });
+  });
+
+  it('keeps the edits on their template and discards to the new one', async () => {
+    const templated: CollectionSchema = {
+      name: 'post',
+      path: 'content/posts',
+      format: 'mdx',
+      templates: [
+        { name: 'one', fields: syncCollection.fields },
+        { name: 'two', fields: syncCollection.fields },
+      ],
+    };
+    files[PAGE] = { _template: 'one', title: 'A', tag: 't' };
+    render(admin(PAGE, templated));
+    await fill(await titleInput(), 'M');
+    await teammateSaves({ _template: 'two', title: 'T', tag: 't' });
+    expect(await titleInput()).toHaveValue('M');
+    await press('discard');
+
+    expect(await titleInput()).toHaveValue('T');
+    await saveTag();
+    expect(files[PAGE]).toEqual({ _template: 'two', title: 'T', tag: 't2' });
+  });
+
+  it('never registers the old branch document on a new branch', async () => {
+    render(admin());
+    await fill(await titleInput(), 'M');
+    await act(async () => readFormStore().setBranch('b2'));
+    await settle();
+    expect(useFormStore.getState().forms[toFormId(PAGE)]).toBeUndefined();
+    await act(async () => {
+      queryClient.setQueryData(contentKeys.document('post', PAGE), {
+        path: PAGE,
+        document: { title: 'Z', tag: 't' },
+      });
+    });
+    await settle();
+
+    expect(await titleInput()).toHaveValue('Z');
+    expect(useFormStore.getState().forms[toFormId(PAGE)]?.values).toEqual({
+      title: 'Z',
+      tag: 't',
+    });
+  });
+
+  const requiredTitle: CollectionSchema = {
+    ...syncCollection,
+    fields: [
+      {
+        name: 'title',
+        type: 'string',
+        label: 'Title',
+        validators: [required()],
+      },
+      { name: 'tag', type: 'string', label: 'Tag' },
+    ],
+  };
+  const emptyTheTitle = async () => {
+    await fill(await titleInput(), '');
+    fireEvent.blur(await titleInput());
+    await settle();
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+  };
+
+  it('keeps a live error until the form takes the newer document', async () => {
+    render(admin(PAGE, requiredTitle));
+    await emptyTheTitle();
+    await teammateSaves({ title: 'T', tag: 't' });
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    expect(await titleInput()).toHaveValue('');
+    await press('discard');
+
+    expect(await titleInput()).toHaveValue('T');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('drops an old error when the branch goes', async () => {
+    render(admin(PAGE, requiredTitle));
+    await emptyTheTitle();
+    await act(async () => readFormStore().setBranch('b2'));
+    await act(async () => {
+      queryClient.setQueryData(contentKeys.document('post', PAGE), {
+        path: PAGE,
+        document: { title: 'Z', tag: 't' },
+      });
+    });
+    await settle();
+
+    expect(await titleInput()).toHaveValue('Z');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  describe('values inside other values', () => {
+    const paragraph = (text: string) => ({
+      type: 'root',
+      children: [{ type: 'p', children: [{ type: 'text', text }] }],
+    });
+    const nested: CollectionSchema = {
+      ...syncCollection,
+      fields: [
+        ...syncCollection.fields,
+        t.object({
+          name: 'seo',
+          label: 'Seo',
+          fields: [t.string({ name: 'desc', label: 'Desc' })],
+        }),
+        t.array({
+          name: 'links',
+          label: 'Links',
+          fields: [t.string({ name: 'desc', label: 'Desc' })],
+        }),
+        { name: 'on', type: 'boolean', label: 'On' },
+        { name: 'body', type: 'rich-text', label: 'Body' },
+      ],
+    };
+    const cases = [
+      { address: 'seo.desc', before: 'a', after: 'b' },
+      { address: 'links.0.desc', before: 'a', after: 'b' },
+      { address: 'on', before: false, after: true },
+      { address: 'body', before: 'a', after: 'b' },
+    ];
+
+    it.each(cases)(
+      'shows a teammate save of $address that equals the undone value',
+      async ({ address, before, after }) => {
+        // The file holds rich text as markdown, and the field holds a tree.
+        const typed = (value: unknown) =>
+          address === 'body' ? paragraph(String(value)) : value;
+        const holding = (value: unknown, tag = 't'): TinaDocument => {
+          const [name] = address.split('.');
+          if (address === 'seo.desc') {
+            return { title: 'A', tag, seo: { desc: value } };
+          }
+          if (name === 'links') {
+            return { title: 'A', tag, links: [{ desc: value }] };
+          }
+          return { title: 'A', tag, [name]: value };
+        };
+        function ValueProbe() {
+          const methods = useFormContext();
+          const set = (value: unknown) =>
+            methods.setValue(address, value, { shouldDirty: true });
+          return (
+            <>
+              <SyncProbes />
+              <button type='button' onClick={() => set(typed(after))}>
+                change
+              </button>
+              <button type='button' onClick={() => set(typed(before))}>
+                undo
+              </button>
+              <span data-testid='value'>
+                {JSON.stringify(methods.watch(address))}
+              </span>
+            </>
+          );
+        }
+        const Probe = () => (use(FormScopeContext) ? <ValueProbe /> : null);
+        files[PAGE] = holding(before);
+        const view = render(admin(PAGE, nested, <Probe />));
+        await titleInput();
+        await press('change');
+        view.rerender(admin('', nested, <Probe />));
+        await settle();
+        view.rerender(admin(PAGE, nested, <Probe />));
+        await settle();
+        await press('undo');
+        await teammateSaves(holding(after));
+
+        expect(screen.getByTestId('value')).toHaveTextContent(
+          address === 'body' ? '"b"' : JSON.stringify(after)
+        );
+        await saveTag();
+        const saved = address === 'body' ? expect.stringContaining('b') : after;
+        expect(files[PAGE]).toMatchObject(holding(saved, 't2'));
+      }
+    );
+  });
+
+  describe('while a slow afterSave runs', () => {
+    const hooked = () => admin(PAGE, slow.collection);
+    const phase = () => useFormStore.getState().saves[toFormId(PAGE)]?.phase;
+
+    it('mounts the fields again at the write, not when the hook ends', async () => {
+      const hook = deferred();
+      slow.gate.after = hook.promise;
+      render(hooked());
+      await fill(await titleInput(), 'X');
+      const first = seedKey();
+      await press('save');
+      expect(phase()).toBe('saving');
+      const atWrite = seedKey();
+      expect(atWrite).not.toBe(first);
+      hook.release();
+      await settle();
+
+      expect(seedKey()).toBe(atWrite);
+      await saveTag();
+      expect(files[PAGE]).toEqual({ title: 'X', tag: 't2' });
+    });
+
+    it.each([true, false])(
+      'shows each newer document at once, typing after it: %s',
+      async (typed) => {
+        const hook = deferred();
+        slow.gate.after = hook.promise;
+        render(hooked());
+        await fill(await titleInput(), 'X');
+        await press('save');
+        expect(phase()).toBe('saving');
+        for (const title of ['T1', 'T']) {
+          await teammateSaves({ title, tag: 't' });
+          expect(await titleInput()).toHaveValue(title);
+        }
+        if (typed) await fill(await tagInput(), 't2');
+        hook.release();
+        await settle();
+
+        await saveTag(typed ? 't3' : 't2');
+        expect(files[PAGE]).toEqual({
+          title: 'T',
+          tag: typed ? 't3' : 't2',
+        });
+      }
+    );
+  });
+
+  describe('two tabs with unsaved edits', () => {
+    const otherTabStores = () =>
+      writeDraft(toFormId(PAGE), {
+        values: { title: 'M2', tag: 't' },
+        baseline: { title: 'A', tag: 't' },
+      });
+    const stored = () => readDraft(toFormId(PAGE))?.values.title;
+
+    it('leaves the other tab draft alone on leave and return', async () => {
+      const view = render(admin());
+      await fill(await titleInput(), 'M1');
+      expect(stored()).toBe('M1');
+      otherTabStores();
+      await leaveAndReturn(view);
+
+      expect(await titleInput()).toHaveValue('M1');
+      expect(stored()).toBe('M2');
+      await fill(await titleInput(), 'M3');
+      expect(stored()).toBe('M3');
+    });
+
+    it('brings the other tab text back after a teammate save and a reload', async () => {
+      const view = render(admin());
+      await fill(await titleInput(), 'M1');
+      otherTabStores();
+      await teammateSaves({ title: 'T', tag: 't' });
+      expect(await titleInput()).toHaveValue('M1');
+      expect(stored()).toBe('M2');
+      view.unmount();
+      await act(async () => simulateReload());
+      queryClient = makeQueryClient();
+      expect(stored()).toBe('M2');
+      render(admin());
+      await settle();
+      expect(await titleInput()).toHaveValue('T');
+      await press('resume');
+
+      expect(await titleInput()).toHaveValue('M2');
+      await press('save');
+      expect(files[PAGE]).toEqual({ title: 'M2', tag: 't' });
+    });
   });
 });

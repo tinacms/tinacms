@@ -6,15 +6,18 @@ import {
   waitFor,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useReducer, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { asResolvedConfig } from '../config';
 import { toFieldAddress } from '../core/field/address';
 import type { CollectionSchema, TinaDocument } from '../core/schema/types';
+import { toUserId } from '../core/auth/contract';
 import { readDraft, readWaitingDrafts } from '../form/drafts';
 import {
   type FormId,
   type FormStore,
   isEdited,
+  readFormStore,
   toFormId,
   useFormErrors,
   useFormStore,
@@ -24,6 +27,18 @@ import { t } from '../index';
 import { max, min, required } from '../plugins/fields';
 import coreValidatorsPlugin from '../plugins/validators/core-validators.plugin';
 import { LabelledFields } from '../test/labelled-fields';
+import {
+  SyncProbes,
+  deferred,
+  fill,
+  press,
+  saveTag,
+  seedKey,
+  settle,
+  slowHook,
+  syncCollection,
+  titleInput,
+} from '../test/sync-form';
 import { simulateReload } from '../test/simulate-reload';
 
 const errorsOf = (forms: FormStore['forms'], formId: FormId) => {
@@ -42,6 +57,7 @@ import {
   useFormStatus,
   useStaleDraft,
 } from './index';
+import { currentToastScope, retryAfterSave } from './save-pipeline';
 
 const NO_COLLECTIONS = { collections: [] };
 
@@ -655,5 +671,304 @@ describe('form drafts across a reload', () => {
     expect(screen.queryByText('resume')).toBeNull();
     expect(readWaitingDrafts(toFormId(pathA))).toEqual([]);
     expect(readDraft(toFormId(pathA))).toBeUndefined();
+  });
+});
+
+describe('a page around FormProvider', () => {
+  const page = 'content/posts/a.mdx';
+  const start: TinaDocument = { title: 'A', tag: 't' };
+  const theirs: TinaDocument = { title: 'T', tag: 't' };
+  const config = asResolvedConfig({
+    plugins: [stringFieldPlugin, coreValidatorsPlugin],
+    schema: NO_COLLECTIONS,
+  });
+
+  /** How the page passes `document`, and what it does with it after a save. */
+  type Passes = 'stable' | 'inline' | 'updates';
+  type Returns = 'nothing' | 'the entry';
+
+  const openPage = (passes: Passes, returns: Returns) => {
+    const saved: TinaDocument[] = [];
+    let writing: Promise<void> | undefined;
+    let pass = (_: TinaDocument) => {};
+    let rerender = () => {};
+    let show = (_: boolean) => {};
+
+    function Page() {
+      const [document, setDocument] = useState(start);
+      const [, bump] = useReducer((count: number) => count + 1, 0);
+      const [shown, setShown] = useState(true);
+      pass = setDocument;
+      rerender = bump;
+      show = setShown;
+      const onSave: SaveHandler = async (value) => {
+        await writing;
+        saved.push(value);
+        bump();
+        if (passes === 'updates') setDocument(value);
+        return returns === 'the entry' ? { document: value } : undefined;
+      };
+      if (!shown) return null;
+      return (
+        <FormProvider
+          collection={syncCollection}
+          path={page}
+          document={passes === 'inline' ? { ...document } : document}
+          onSave={onSave}
+        >
+          <SyncProbes />
+        </FormProvider>
+      );
+    }
+    render(
+      <TinaProvider config={config}>
+        <Page />
+      </TinaProvider>
+    );
+
+    const settled = async (run: () => void) => {
+      await act(async () => run());
+      await settle();
+    };
+    return {
+      saved,
+      rerender: () => settled(() => rerender()),
+      passes: (document: TinaDocument) => settled(() => pass(document)),
+      leaveAndReturn: async () => {
+        await settled(() => show(false));
+        await settled(() => show(true));
+      },
+      slowSave: async () => {
+        const write = deferred();
+        writing = write.promise;
+        await press('save');
+        return async () => {
+          writing = undefined;
+          write.release();
+          await settle();
+        };
+      },
+    };
+  };
+
+  const pages = (['stable', 'inline', 'updates'] as const).flatMap((passes) =>
+    (['nothing', 'the entry'] as const).map((returns) => ({ passes, returns }))
+  );
+
+  describe.each(pages)(
+    'document $passes, onSave returns $returns',
+    ({ passes, returns }) => {
+      it('discards to the saved text', async () => {
+        const host = openPage(passes, returns);
+        await fill(await titleInput(), 'X');
+        await press('save');
+        await host.rerender();
+        expect(await titleInput()).toHaveValue('X');
+        await fill(await titleInput(), 'XY');
+        await host.rerender();
+        await press('discard');
+        await host.rerender();
+
+        expect(await titleInput()).toHaveValue('X');
+        await saveTag();
+        expect(host.saved.at(-1)).toEqual({ title: 'X', tag: 't2' });
+      });
+
+      it('discards to the saved text after leaving before the save', async () => {
+        const host = openPage(passes, returns);
+        await fill(await titleInput(), 'X');
+        await host.leaveAndReturn();
+        await press('save');
+        await host.rerender();
+        await fill(await titleInput(), 'XY');
+        await press('discard');
+        await host.rerender();
+
+        expect(await titleInput()).toHaveValue('X');
+        await saveTag();
+        expect(host.saved.at(-1)).toEqual({ title: 'X', tag: 't2' });
+      });
+
+      it('discards to the saved text after leaving before the Discard', async () => {
+        const host = openPage(passes, returns);
+        await fill(await titleInput(), 'X');
+        await press('save');
+        await fill(await titleInput(), 'XY');
+        await host.leaveAndReturn();
+        await press('discard');
+        await host.rerender();
+
+        expect(await titleInput()).toHaveValue('X');
+        await saveTag();
+        expect(host.saved.at(-1)).toEqual({ title: 'X', tag: 't2' });
+      });
+
+      it('shows a newer document that arrives later', async () => {
+        const host = openPage(passes, returns);
+        await fill(await titleInput(), 'X');
+        await press('save');
+        await host.passes(theirs);
+
+        expect(await titleInput()).toHaveValue('T');
+        await saveTag();
+        expect(host.saved.at(-1)).toEqual({ title: 'T', tag: 't2' });
+      });
+
+      it.each(['undo', 'discard'])(
+        'holds a newer document under edits until %s',
+        async (how) => {
+          const host = openPage(passes, returns);
+          await fill(await titleInput(), 'X');
+          await host.passes(theirs);
+          expect(await titleInput()).toHaveValue('X');
+          if (how === 'undo') await fill(await titleInput(), 'A');
+          else await press('discard');
+
+          expect(await titleInput()).toHaveValue('T');
+          await saveTag();
+          expect(host.saved.at(-1)).toEqual({ title: 'T', tag: 't2' });
+        }
+      );
+
+      it('keeps the text typed during a save until it is undone', async () => {
+        const host = openPage(passes, returns);
+        await fill(await titleInput(), 'X');
+        const finish = await host.slowSave();
+        await fill(await titleInput(), 'XY');
+        await finish();
+        await host.rerender();
+        expect(await titleInput()).toHaveValue('XY');
+        await fill(await titleInput(), 'X');
+        await host.rerender();
+
+        expect(await titleInput()).toHaveValue('X');
+        await saveTag();
+        expect(host.saved.at(-1)).toEqual({ title: 'X', tag: 't2' });
+      });
+    }
+  );
+
+  it('takes a revert that arrived while the editor typed', async () => {
+    const host = openPage('updates', 'the entry');
+    await fill(await titleInput(), 'X');
+    const finish = await host.slowSave();
+    await fill(await titleInput(), 'XY');
+    await finish();
+    await host.passes(start);
+    await fill(await titleInput(), 'X');
+
+    expect(await titleInput()).toHaveValue('A');
+    await saveTag();
+    expect(host.saved.at(-1)).toEqual({ title: 'A', tag: 't2' });
+  });
+
+  it('shows the document when the user changes', async () => {
+    openPage('stable', 'nothing');
+    await fill(await titleInput(), 'X');
+    await act(async () => readFormStore().setUserId(toUserId('u2')));
+    await settle();
+
+    expect(await titleInput()).toHaveValue('A');
+  });
+
+  describe('with a slow afterSave', () => {
+    const slow = slowHook();
+    const hooked = asResolvedConfig({
+      plugins: [slow.plugin, stringFieldPlugin, coreValidatorsPlugin],
+      schema: NO_COLLECTIONS,
+    });
+    const view = (document: TinaDocument | undefined, shown = true) => (
+      <TinaProvider config={hooked}>
+        {shown ? (
+          <FormProvider
+            collection={slow.collection}
+            path={page}
+            document={document}
+            onSave={() => {}}
+          >
+            <SyncProbes />
+          </FormProvider>
+        ) : null}
+      </TinaProvider>
+    );
+    const phase = () => useFormStore.getState().saves[toFormId(page)]?.phase;
+    const stored = () =>
+      useFormStore.getState().forms[toFormId(page)]?.values[title];
+
+    it('opens the fields and the store on the same document', async () => {
+      const hook = deferred();
+      slow.gate.after = hook.promise;
+      const provider = render(view(start));
+      await fill(await titleInput(), 'X');
+      await press('save');
+      provider.rerender(view(start, false));
+      await settle();
+      provider.rerender(view(start));
+      await settle();
+      expect(await titleInput()).toHaveValue(String(stored()));
+      hook.release();
+      await settle();
+
+      expect(await titleInput()).toHaveValue(String(stored()));
+    });
+
+    it('mounts the fields again when the write lands', async () => {
+      const hook = deferred();
+      slow.gate.after = hook.promise;
+      const provider = render(view(start));
+      await fill(await titleInput(), 'X');
+      const first = seedKey();
+      await press('save');
+      provider.rerender(view({ title: 'X', tag: 't' }));
+      await settle();
+      const atWrite = seedKey();
+      expect(atWrite).not.toBe(first);
+      expect(phase()).toBe('saving');
+      hook.release();
+      await settle();
+
+      expect(phase()).toBe('saved');
+      expect(seedKey()).toBe(atWrite);
+    });
+
+    it('shows a newer document that arrives during a Retry', async () => {
+      const failing = deferred();
+      slow.gate.after = failing.promise;
+      const provider = render(view(start));
+      await fill(await titleInput(), 'X');
+      await press('save');
+      provider.rerender(view({ title: 'X', tag: 't' }));
+      failing.fail(new Error('the hook failed'));
+      await settle();
+      expect(phase()).toBe('failed');
+      const retry = deferred();
+      slow.gate.after = retry.promise;
+      await act(async () => {
+        void retryAfterSave(toFormId(page), currentToastScope());
+      });
+      await settle();
+      expect(phase()).toBe('saving');
+      provider.rerender(view(theirs));
+      await settle();
+      expect(await titleInput()).toHaveValue('T');
+      retry.release();
+      await settle();
+
+      expect(await titleInput()).toHaveValue('T');
+    });
+
+    it('keeps the text while the page has no document, and takes the next one', async () => {
+      const provider = render(view(start));
+      await fill(await titleInput(), 'X');
+      provider.rerender(view(undefined));
+      await settle();
+      expect(await titleInput()).toHaveValue('X');
+      await press('discard');
+      expect(await titleInput()).toHaveValue('A');
+      provider.rerender(view(theirs));
+      await settle();
+
+      expect(await titleInput()).toHaveValue('T');
+    });
   });
 });

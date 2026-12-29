@@ -20,13 +20,13 @@ import { useContentSlice } from '../editor/hooks';
 import { FormProvider } from '../editor/provider';
 import { readDraft } from '../form/drafts';
 import {
-  formStatus,
   offeredCopies,
   readFormStore,
   toFormId,
   toFormValues,
   useFormStore,
   useHasNewDocument,
+  useHoldsDocument,
 } from '../form/form-store';
 import {
   awaitsFirstView,
@@ -73,12 +73,14 @@ const usePinnedDocument = (
   path: string | undefined,
   cached: DocumentEntry | undefined
 ): DocumentEntry | undefined => {
-  const dirty = useFormStore((state) =>
-    path ? formStatus(state.forms[toFormId(path)]) === 'dirty' : false
-  );
+  const holds = useHoldsDocument(path ? toFormId(path) : undefined);
   const pinned = useRef<{ path: string; entry: DocumentEntry } | null>(null);
   const newerContent =
-    !dirty && cached !== undefined && pinned.current?.entry !== cached;
+    cached !== undefined &&
+    pinned.current?.entry !== cached &&
+    (!holds ||
+      pinned.current?.entry.document[TEMPLATE_KEY] ===
+        cached.document[TEMPLATE_KEY]);
   if (pinned.current?.path !== path || newerContent) {
     pinned.current = path && cached ? { path, entry: cached } : null;
   }

@@ -45,6 +45,23 @@ The form then:
 - `useForm({ defaultValues, resolver, mode: 'onChange' })` holds the values. If
   you open a different document, `reset` seeds the form again.
 
+The text in the fields and the document behind it always come from the same
+document. The store keeps the last document that the page passed
+(`receiveDocument` in `editor/provider.tsx`, `registerForm` in
+`form/form-store.ts`).
+
+- A document is newer when it differs from the last document that the page
+  passed. The text in the form does not count.
+- A form with no unsaved edits takes a newer document.
+- A form with unsaved edits keeps them. The newer document waits. The form
+  takes it when the editor undoes or discards the edits.
+- While the write of a save runs, the form also keeps its values. While only
+  `afterSave` runs, it does not.
+- After a save, a page must pass the saved document, or must not change
+  `document`.
+- A page that opens a form must pass the current document. A form with no
+  unsaved edits opens on it.
+
 The context supplies the document shape and the active-field state to the
 components below it. React-hook-form supplies its own `FormProvider`.
 

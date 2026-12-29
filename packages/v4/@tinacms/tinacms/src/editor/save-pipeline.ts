@@ -268,6 +268,7 @@ export function retryAfterSave(
     },
     toNewBranch,
     {
+      written: true,
       saved: () => settleRetry(formId, found),
       // A newer save that failed before its write keeps its words.
       failed: () =>
@@ -312,16 +313,17 @@ async function recordSavePhase(
   ticket: ScopeTicket,
   run: (report: (adopted: Adopted) => void) => Promise<void>,
   toNewBranch: boolean,
-  settle: Settle = {}
+  { written, ...settle }: Settle & { written?: true } = {}
 ): Promise<void> {
   const { setSavePhase, restoreSavePhase, saves, beginSave, endSave } =
     useFormStore.getState();
   const previous = saves[formId];
-  setSavePhase(
-    formId,
-    toNewBranch ? { phase: 'saving', toNewBranch } : { phase: 'saving' }
-  );
-  const own = useFormStore.getState().saves[formId];
+  setSavePhase(formId, {
+    phase: 'saving',
+    ...(toNewBranch ? { toNewBranch } : {}),
+    ...(written ? { written } : {}),
+  });
+  const own = useFormStore.getState().saves[formId]?.at;
   beginSave();
   let adopted: Adopted | undefined;
   try {
@@ -332,7 +334,7 @@ async function recordSavePhase(
     endSave();
     if (cause instanceof StaleSaveError || isStaleTicket(ticket)) {
       // Only the operation's own phase goes; a newer operation's stays.
-      if (useFormStore.getState().saves[formId] === own) {
+      if (useFormStore.getState().saves[formId]?.at === own) {
         useFormStore.getState().clearSavePhase(formId);
       }
       if (cause instanceof StaleSaveError) throw cause;
