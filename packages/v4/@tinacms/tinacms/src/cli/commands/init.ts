@@ -120,7 +120,7 @@ export const runInit = async (options: InitOptions): Promise<InitResult> => {
   invariant(
     !(await firstExisting([lockPath], lstat)),
     'lock-without-config',
-    `${lockPath} exists, but init found no config that codegen looks for under ${TINA_DIRECTORY}/. To keep your config, run \`tinacms codegen --config <path>\`. To start a new site, delete the lock and run \`tinacms init\` again.`
+    `${lockPath} exists, but init finds no supported config under ${TINA_DIRECTORY}/. If your init command has \`--root\`, add the same \`--root\` to these commands. To keep your config, run \`tinacms codegen --config <path to your config>\`. To start a new site, delete that lock file. Then run \`tinacms init\`.`
   );
   // This call fails on a broken tina/ link. Thus init adds no document to a project
   // whose config it cannot see.

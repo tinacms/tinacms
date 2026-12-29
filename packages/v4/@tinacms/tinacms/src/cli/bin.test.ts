@@ -87,4 +87,42 @@ describe('the tinacms bin', () => {
       access(path.join(rootDir, 'tina', 'config.ts'))
     ).rejects.toThrow('ENOENT');
   }, 60_000);
+
+  it('keeps both ways on of init --root inside that project', async () => {
+    const parentLock = path.join(rootDir, 'tina', 'tina-lock.json');
+    const site = path.join(rootDir, 'site');
+    const siteLock = path.join(site, 'tina', 'tina-lock.json');
+    const siteConfig = path.join(site, 'app', 'config.tsx');
+    const configured = (name: string) =>
+      INIT_FILES[0].content.replace("name: 'post'", `name: '${name}'`);
+    const codegen = [
+      'codegen',
+      '--root',
+      'site',
+      '--config',
+      'site/app/config.tsx',
+    ];
+    await runBin('init');
+    await runBin('codegen');
+    const committed = await readFile(parentLock, 'utf8');
+    await mkdir(path.join(site, 'app'), { recursive: true });
+    await writeFile(siteConfig, configured('product'));
+    await runBin(...codegen);
+    await writeFile(siteConfig, configured('article'));
+
+    await expect(runBin('init', '--root', 'site')).rejects.toThrow(
+      'add the same `--root`'
+    );
+    await runBin(...codegen);
+    await runBin(...codegen, '--check');
+    expect(await readFile(siteLock, 'utf8')).toContain('article');
+
+    await rm(siteLock);
+    await runBin('init', '--root', 'site');
+    await expect(
+      access(path.join(site, 'tina', 'config.ts'))
+    ).resolves.toBeUndefined();
+
+    expect(await readFile(parentLock, 'utf8')).toBe(committed);
+  }, 60_000);
 });

@@ -232,7 +232,7 @@ describe('runCli', () => {
       expect(await runCli(['init'], context)).toBe(1);
       expect(out).toEqual([]);
       expect(err).toEqual([
-        `lock-without-config: ${lock} exists, but init found no config that codegen looks for under tina/. To keep your config, run \`tinacms codegen --config <path>\`. To start a new site, delete the lock and run \`tinacms init\` again.`,
+        `lock-without-config: ${lock} exists, but init finds no supported config under tina/. If your init command has \`--root\`, add the same \`--root\` to these commands. To keep your config, run \`tinacms codegen --config <path to your config>\`. To start a new site, delete that lock file. Then run \`tinacms init\`.`,
       ]);
       expect(await readdir(path.join(rootDir, 'tina'))).toEqual([
         'tina-lock.json',
