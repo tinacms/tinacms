@@ -3912,6 +3912,24 @@ it('filters stored bodies the same way sorted and unsorted', async () => {
   ).toEqual(['a']);
 });
 
+it('filters a body containing the index separator', async () => {
+  const separator = INDEX_KEY_FIELD_SEPARATOR;
+  const { run } = await indexBodies({
+    b: `Pear${encodeURIComponent(separator)}pie\n`,
+    a: `Pear${separator}pie\n`,
+  });
+  const query =
+    'query($sort:String,$filter:PostFilter){postConnection(sort:$sort,filter:$filter){edges{node{_sys{filename}}}}}';
+  for (const sort of [undefined, 'body'])
+    for (const body of [
+      { eq: `Pear${separator}pie\n` },
+      { startsWith: `Pear${separator}` },
+    ])
+      expect(
+        filenames(await run(query, { sort, filter: { body } }))
+      ).toEqual(['a']);
+});
+
 it('moves and removes a single body sort key', async () => {
   const { database, run, path } = await indexBodies({
     b: 'Pear\n',
