@@ -841,49 +841,71 @@ describe('DocumentScope keeps the fields and the document together', () => {
       ],
     };
     const cases = [
-      { address: 'seo.desc', before: 'a', after: 'b' },
-      { address: 'links.0.desc', before: 'a', after: 'b' },
-      { address: 'on', before: false, after: true },
-      { address: 'body', before: 'a', after: 'b' },
+      { address: 'seo.desc', before: 'a', after: 'b', typedOver: 'c' },
+      { address: 'links.0.desc', before: 'a', after: 'b', typedOver: 'c' },
+      { address: 'on', before: false, after: true, typedOver: false },
+      { address: 'body', before: 'a', after: 'b', typedOver: 'c' },
     ];
+
+    type Case = (typeof cases)[number];
+
+    // The file holds rich text as markdown, and the field holds a tree.
+    const typed = (address: string, value: unknown) =>
+      address === 'body' ? paragraph(String(value)) : value;
+
+    const holding = (address: string, value: unknown, tag = 't') => {
+      const [name] = address.split('.');
+      if (name === 'seo') return { title: 'A', tag, seo: { desc: value } };
+      if (name === 'links') {
+        return { title: 'A', tag, links: [{ desc: value }] };
+      }
+      return { title: 'A', tag, [name]: value };
+    };
+
+    const probeFor = ({ address, before, after, typedOver }: Case) => {
+      function ValueProbe() {
+        const methods = useFormContext();
+        const set = (value: unknown) =>
+          methods.setValue(address, typed(address, value), {
+            shouldDirty: true,
+          });
+        return (
+          <>
+            <SyncProbes />
+            <button type='button' onClick={() => set(after)}>
+              change
+            </button>
+            <button type='button' onClick={() => set(before)}>
+              undo
+            </button>
+            <button type='button' onClick={() => set(typedOver)}>
+              type over
+            </button>
+            <span data-testid='value'>
+              {JSON.stringify(methods.watch(address))}
+            </span>
+          </>
+        );
+      }
+      return () => (use(FormScopeContext) ? <ValueProbe /> : null);
+    };
+
+    const expectSaved = async (address: string, value: unknown) => {
+      expect(screen.getByTestId('value')).toHaveTextContent(
+        address === 'body' ? `"${value}"` : JSON.stringify(value)
+      );
+      await saveTag();
+      const stored =
+        address === 'body' ? expect.stringContaining(String(value)) : value;
+      expect(files[PAGE]).toMatchObject(holding(address, stored, 't2'));
+    };
 
     it.each(cases)(
       'shows a teammate save of $address that equals the undone value',
-      async ({ address, before, after }) => {
-        // The file holds rich text as markdown, and the field holds a tree.
-        const typed = (value: unknown) =>
-          address === 'body' ? paragraph(String(value)) : value;
-        const holding = (value: unknown, tag = 't'): TinaDocument => {
-          const [name] = address.split('.');
-          if (address === 'seo.desc') {
-            return { title: 'A', tag, seo: { desc: value } };
-          }
-          if (name === 'links') {
-            return { title: 'A', tag, links: [{ desc: value }] };
-          }
-          return { title: 'A', tag, [name]: value };
-        };
-        function ValueProbe() {
-          const methods = useFormContext();
-          const set = (value: unknown) =>
-            methods.setValue(address, value, { shouldDirty: true });
-          return (
-            <>
-              <SyncProbes />
-              <button type='button' onClick={() => set(typed(after))}>
-                change
-              </button>
-              <button type='button' onClick={() => set(typed(before))}>
-                undo
-              </button>
-              <span data-testid='value'>
-                {JSON.stringify(methods.watch(address))}
-              </span>
-            </>
-          );
-        }
-        const Probe = () => (use(FormScopeContext) ? <ValueProbe /> : null);
-        files[PAGE] = holding(before);
+      async (entry) => {
+        const { address, before, after } = entry;
+        const Probe = probeFor(entry);
+        files[PAGE] = holding(address, before);
         const view = render(admin(PAGE, nested, <Probe />));
         await titleInput();
         await press('change');
@@ -892,14 +914,28 @@ describe('DocumentScope keeps the fields and the document together', () => {
         view.rerender(admin(PAGE, nested, <Probe />));
         await settle();
         await press('undo');
-        await teammateSaves(holding(after));
+        await teammateSaves(holding(address, after));
 
-        expect(screen.getByTestId('value')).toHaveTextContent(
-          address === 'body' ? '"b"' : JSON.stringify(after)
-        );
-        await saveTag();
-        const saved = address === 'body' ? expect.stringContaining('b') : after;
-        expect(files[PAGE]).toMatchObject(holding(saved, 't2'));
+        await expectSaved(address, after);
+      }
+    );
+
+    it.each(cases)(
+      'shows a revert of $address after typing during a save',
+      async (entry) => {
+        const { address, before } = entry;
+        const Probe = probeFor(entry);
+        files[PAGE] = holding(address, before);
+        render(admin(PAGE, nested, <Probe />));
+        await titleInput();
+        await press('change');
+        const save = await slowSave();
+        await press('type over');
+        await save.finish();
+        await teammateSaves(holding(address, before));
+        await press('discard');
+
+        await expectSaved(address, before);
       }
     );
   });
