@@ -25,6 +25,7 @@ import {
   MediaStore,
   MediaUploadOptions,
 } from './media';
+import { MediaBranchChangedError } from './media-branch-changed-error';
 import { MediaUploadUnconfirmedError } from './media-upload-unconfirmed-error';
 
 interface MediaBranchContext {
@@ -544,9 +545,18 @@ export class TinaMediaStore implements MediaStore {
       return [];
     }
 
+    // The branch the manager just checked, as it calls `persist` right after.
+    const checkedBranch = this.currentBranch();
+    const assertSameBranch = () => {
+      if (this.currentBranch() !== checkedBranch) {
+        throw new MediaBranchChangedError();
+      }
+    };
+
     if (!(await this.isAuthenticated())) {
       return [];
     }
+    assertSameBranch();
 
     const firstItem = media[0];
     const decision = await this.prepareProtectedMediaBranch(
@@ -560,6 +570,7 @@ export class TinaMediaStore implements MediaStore {
       return this.persistCloudViaWorkflow(media, decision.context);
     }
 
+    assertSameBranch();
     const branchQuery = this.branchQueryParam();
     const sentAs = this.sentNames(media);
     for (const item of media) {

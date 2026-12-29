@@ -3371,9 +3371,12 @@ describe('TinaMediaStore behind the manager — a taken name', () => {
     });
 
   /** A manager over the cloud store; `held` gives a branch's files. */
-  const behindManager = (held: (url: string) => string[]) => {
-    const built = buildStore({ usingProtectedBranch: true });
-    const { store, fetchWithToken, api, events } = built;
+  const behindManager = (
+    held: (url: string) => string[],
+    options?: Parameters<typeof buildStore>[0]
+  ) => {
+    const built = buildStore({ usingProtectedBranch: true, ...options });
+    const { store, fetchWithToken, api, events, authProvider } = built;
     api.usingProtectedBranch.mockImplementation(() => api.branch === 'main');
     // No branch in the answer, so the store uses the one it asked for.
     api.waitForEditorialWorkflowStatus.mockResolvedValue({});
@@ -3393,7 +3396,7 @@ describe('TinaMediaStore behind the manager — a taken name', () => {
         .map(([url]) => url as string)
         .filter((url) => url.includes('/upload_url/'))
         .map((url) => url.split('/upload_url/')[1].split('?')[0]);
-    return { persist, sent, api, events, fetchWithToken };
+    return { persist, sent, api, events, fetchWithToken, authProvider };
   };
 
   /** Moves to `other` while the upload's first listing is still unanswered. */
@@ -3486,5 +3489,128 @@ describe('TinaMediaStore behind the manager — a taken name', () => {
 
     expect(result).toBeInstanceOf(Error);
     expect(sent()).toEqual([]);
+  });
+
+  /** Lets `main` be listed, then holds the store's session check. */
+  const holdSession = (built: ReturnType<typeof behindManager>) => {
+    let release = () => {};
+    built.authProvider.isAuthenticated.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve(true);
+        })
+    );
+    return () => release();
+  };
+
+  const listed = (fetchWithToken: FetchWithTokenMock) =>
+    fetchWithToken.mock.calls
+      .map(([url]) => url as string)
+      .filter((url) => !url.includes('/upload_url/'))
+      .map((url) => new URL(url).searchParams.get('branch'));
+
+  const uploadedTo = (fetchWithToken: FetchWithTokenMock) =>
+    fetchWithToken.mock.calls
+      .map(([url]) => url as string)
+      .filter((url) => url.includes('/upload_url/'))
+      .map((url) => new URL(url).searchParams.get('branch'));
+
+  const onOther = (url: string) =>
+    url.includes('branch=other') ? ['photo.jpg'] : [];
+
+  const switchDuringSession = async (
+    built: ReturnType<typeof behindManager>
+  ) => {
+    const release = holdSession(built);
+    const done = built.persist('photo.jpg').catch((error: Error) => error);
+    await vi.advanceTimersByTimeAsync(0);
+    built.api.branch = 'other';
+    release();
+    await vi.runAllTimersAsync();
+    return done;
+  };
+
+  it('checks the new branch when it changes while the session is confirmed', async () => {
+    const built = behindManager(onOther);
+    built.api.usingProtectedBranch.mockReturnValue(false);
+
+    await switchDuringSession(built);
+
+    expect(listed(built.fetchWithToken)).toContain('other');
+    expect(built.sent()).toEqual(['photo-1.jpg']);
+    expect(uploadedTo(built.fetchWithToken)).toEqual(['other']);
+  });
+
+  it('sends nothing when that branch cannot be checked', async () => {
+    const built = behindManager(() => []);
+    built.api.usingProtectedBranch.mockReturnValue(false);
+    const answer = built.fetchWithToken.getMockImplementation()!;
+    built.fetchWithToken.mockImplementation(async (url: string) =>
+      url.includes('branch=other') ? makeJsonResponse(500, {}) : answer(url)
+    );
+
+    const result = await switchDuringSession(built);
+
+    expect((result as Error).message).toBe(
+      "Couldn't check the folder for files with the same name, so nothing was uploaded."
+    );
+    expect(built.sent()).toEqual([]);
+  });
+
+  it('asks once, about the new branch, when that one is protected too', async () => {
+    const built = behindManager(onOther);
+    built.api.usingProtectedBranch.mockReturnValue(true);
+    const prompts: string[] = [];
+    built.events.subscribe('media:workflow:confirm-branch', (event) => {
+      prompts.push(`${event.baseBranch} ${event.branchName}`);
+    });
+
+    await switchDuringSession(built);
+
+    expect(prompts).toEqual([expect.stringMatching(/^other .*photo-1-jpg/)]);
+    expect(built.sent()).toEqual(['photo-1.jpg']);
+  });
+
+  /** Moves to the unprotected `other` while the prompt for `main` is open. */
+  const switchDuringPrompt = async (
+    answer: (event: MediaWorkflowConfirmBranchEvent) => void
+  ) => {
+    const built = behindManager(onOther, {
+      autoConfirmMediaBranchPrompt: false,
+    });
+    const prompts: MediaWorkflowConfirmBranchEvent[] = [];
+    built.events.subscribe('media:workflow:confirm-branch', (event) => {
+      prompts.push(event);
+    });
+
+    const done = built.persist('photo.jpg');
+    await vi.advanceTimersByTimeAsync(0);
+    built.api.branch = 'other';
+    answer(prompts[0]);
+    await vi.runAllTimersAsync();
+    await done;
+    return { ...built, prompts };
+  };
+
+  it('checks again when the upload is then saved to the protected branch', async () => {
+    const { sent, fetchWithToken } = await switchDuringPrompt((prompt) =>
+      prompt.onSaveToProtectedBranch()
+    );
+
+    expect(sent()).toEqual(['photo-1.jpg']);
+    expect(uploadedTo(fetchWithToken)).toEqual(['other']);
+  });
+
+  it('keeps the name for the media branch cut from the one checked', async () => {
+    const { sent, fetchWithToken, api, prompts } = await switchDuringPrompt(
+      (prompt) => prompt.onConfirm('tina/media')
+    );
+
+    expect(sent()).toEqual(['photo.jpg']);
+    expect(uploadedTo(fetchWithToken)).toEqual(['tina/media']);
+    expect(api.startMediaEditorialWorkflow.mock.calls[0][0].baseBranch).toBe(
+      'main'
+    );
+    expect(prompts).toHaveLength(1);
   });
 });

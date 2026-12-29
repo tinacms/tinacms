@@ -6,6 +6,7 @@ import {
   lastSegment,
 } from '../components/media/utils';
 import { EventBus } from './event';
+import { MediaBranchChangedError } from './media-branch-changed-error';
 import { DummyMediaStore } from './media-store.default';
 
 const encodeUrlIfNeeded = (url: string) => {
@@ -319,6 +320,9 @@ export class MediaManager implements MediaStore {
     try {
       return await this.store.persist(named);
     } catch (error) {
+      if (error instanceof MediaBranchChangedError) {
+        return this.persistUnderFreeNames(uploads);
+      }
       if (uploads.length === 1 || !renamed.length) throw error;
       throw withNewNames(error, renamed);
     }
