@@ -93,3 +93,6 @@ export const FieldLockContext = createContext<FieldLock>({
 
 /** True while the field frame's address is the form's active field. */
 export const FieldActiveContext = createContext(false);
+
+/** The document that the admin reads for the path of the form. It is never the last path's. */
+export const OwnDocumentContext = createContext<TinaDocument | null>(null);

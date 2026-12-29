@@ -16,7 +16,7 @@ import { authSliceOf } from '../core/auth/slice';
 import { currentBranchOf } from '../core/branch/contract';
 import { toFieldAddress } from '../core/field/address';
 import { createFieldRegistry } from '../core/field/registry';
-import { fieldEqualityFor } from '../core/form/compare';
+import { fieldEqualityFor, sameValue } from '../core/form/compare';
 import {
   createFormHookRegistry,
   resolveFormHooks,
@@ -63,6 +63,7 @@ import { createTinaStore } from '../store/create-store';
 import { blockOnFormErrors } from './block-errors';
 import {
   FormScopeContext,
+  OwnDocumentContext,
   type SaveHandler,
   type StaleDraftActions,
   type TinaRuntime,
@@ -240,7 +241,7 @@ export function TinaProvider({
   );
 }
 
-// What the fields last mounted on. It decides only when they mount again.
+// The form and the document that the fields are on.
 interface Seeded {
   formId: FormId;
   base: FormValues;
@@ -423,15 +424,18 @@ function useSeededFormSync(
   userId: DraftUserScope,
   ingested: TinaDocument,
   equal: ReturnType<typeof fieldEqualityFor>,
-  passed: boolean,
+  document: TinaDocument | undefined,
   resetForm: (values: TinaDocument, options?: { keepErrors?: boolean }) => void,
   dropUploadTargets: () => void,
   collectionName: string,
   rememberSaved: (values: TinaDocument) => void
 ) {
+  const own = use(OwnDocumentContext);
   const reseeds = useRef(0);
   const seeded = useRef<Seeded | null>(null);
-  const openedEmpty = useRef<FormId | null>(null);
+  const openedEarly = useRef<FormId | null>(null);
+  // The document that a path opens with, while it can be the document of another path.
+  const unsureOf = useRef<TinaDocument | undefined>(undefined);
   const [seedKey, setSeedKey] = useState(() => `${formId}#${reseeds.current}`);
   const view = useFormViewStore(formId);
   const dropFieldTargets = useCallback(() => {
@@ -451,7 +455,7 @@ function useSeededFormSync(
     [view]
   );
 
-  // Puts the store's values in the fields when the store went to another document.
+  // Puts the store's values in the fields when the store is on another document.
   const followStore = useEffectEvent(() => {
     const scope = readFormStore().forms[formId];
     if (!scope) return;
@@ -471,7 +475,7 @@ function useSeededFormSync(
       dropFieldTargets();
       return;
     }
-    // The page passed the document that this form saved.
+    // The page passes the document that this form saved.
     const { received } = scope;
     if (!received || base === last.base) return;
     if (!valuesEqual(received, base, equal)) return;
@@ -491,11 +495,24 @@ function useSeededFormSync(
   const receive = useEffectEvent(() => {
     const store = readFormStore();
     const values = toFormValues(ingested);
-    // The first document replaces text typed on an empty form. Its draft waits for Resume.
+    if (seeded.current?.formId !== formId) {
+      const unsure =
+        document !== own &&
+        Object.keys(store.forms).some((id) => id !== formId);
+      unsureOf.current = unsure ? document : undefined;
+    } else if (document && !sameValue(unsureOf.current, document)) {
+      unsureOf.current = undefined;
+    }
+    const passed = document !== undefined && !unsureOf.current;
+    const open = store.forms[formId];
+    // The first document of this path replaces text typed before it. The draft of that
+    // text waits for Resume.
     if (
       passed &&
-      openedEmpty.current === formId &&
-      !store.forms[formId]?.received
+      openedEarly.current === formId &&
+      open &&
+      !open.received &&
+      !valuesEqual(baseOf(open), values, equal)
     ) {
       store.removeForm(formId);
     }
@@ -505,12 +522,12 @@ function useSeededFormSync(
     store.registerCollection(formId, collectionName);
     if (opening || passed) {
       const scope = readFormStore().forms[formId];
-      const empty =
+      const early =
         !passed &&
         scope &&
         !isEdited(scope) &&
         valuesEqual(baseOf(scope), values, equal);
-      openedEmpty.current = empty ? formId : null;
+      openedEarly.current = early ? formId : null;
     }
     followStore();
   });
@@ -662,7 +679,7 @@ export function FormProvider({
     userId,
     ingested,
     equal,
-    document !== undefined,
+    document,
     methods.reset,
     dropUploadTargets,
     collection.name,

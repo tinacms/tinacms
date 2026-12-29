@@ -15,7 +15,7 @@ import { fieldEqualityFor } from '../core/form/compare';
 import { documentShapeOf, TEMPLATE_KEY } from '../core/schema/children';
 import type { CollectionSchema, TinaDocument } from '../core/schema/types';
 import { useDocument, useSaveDocument } from '../editor/content-queries';
-import { TinaRuntimeContext } from '../editor/context';
+import { OwnDocumentContext, TinaRuntimeContext } from '../editor/context';
 import { useContentSlice } from '../editor/hooks';
 import { FormProvider } from '../editor/provider';
 import { readDraft } from '../form/drafts';
@@ -268,17 +268,19 @@ export function DocumentScope({
   if (!shape || (!entry && !opensNewDocument)) return children;
 
   return (
-    <FormProvider
-      collection={shape}
-      path={path}
-      document={entry?.document}
-      onSave={save}
-      onDiscardNew={isNew ? onDiscardNew : undefined}
-    >
-      <p role='status' data-created-status='' className='sr-only'>
-        {announcement}
-      </p>
-      {children}
-    </FormProvider>
+    <OwnDocumentContext value={entry?.document ?? null}>
+      <FormProvider
+        collection={shape}
+        path={path}
+        document={entry?.document}
+        onSave={save}
+        onDiscardNew={isNew ? onDiscardNew : undefined}
+      >
+        <p role='status' data-created-status='' className='sr-only'>
+          {announcement}
+        </p>
+        {children}
+      </FormProvider>
+    </OwnDocumentContext>
   );
 }

@@ -322,8 +322,8 @@ const settled = (scope: OpenForm): OpenForm =>
     ? onDocument(scope.received, scope.equal, scope.received)
     : scope;
 
-// A document is newer when it differs from the last one that the page passed, not from
-// the typed text: a page can pass the document from before a save again.
+// A newer document differs from the last one that the page passed and from the one that
+// the form is on. The typed text does not count.
 const withReceived = (
   scope: OpenForm,
   received: FormValues | undefined

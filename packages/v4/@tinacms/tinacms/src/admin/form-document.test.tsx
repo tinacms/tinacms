@@ -1,5 +1,11 @@
 import { QueryClient } from '@tanstack/react-query';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from '@testing-library/react';
 import { Toaster } from '@tinacms/ui/components/sonner';
 import { type ReactNode, use, useReducer, useState } from 'react';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -92,7 +98,7 @@ const gate = () => {
 };
 
 interface OpenForm {
-  passes: (document: TinaDocument | undefined) => Promise<void>;
+  passes: (document: TinaDocument | undefined, path?: string) => Promise<void>;
   leaveAndReturn: (meanwhile?: () => Promise<void>) => Promise<void>;
   written: () => TinaDocument | undefined;
 }
@@ -211,8 +217,9 @@ const openPage = async (
   start: { document?: TinaDocument } = { document: doc('A') }
 ): Promise<OpenForm> => {
   let written: TinaDocument | undefined;
-  let now: { document?: TinaDocument; shown: boolean } = {
+  let now: { document?: TinaDocument; path: string; shown: boolean } = {
     ...start,
+    path: PAGE,
     shown: true,
   };
   let set = (_: typeof now) => {};
@@ -222,14 +229,14 @@ const openPage = async (
     await settle();
   };
   function Page() {
-    const [{ document, shown }, setPage] = useState(now);
+    const [{ document, path, shown }, setPage] = useState(now);
     const [, rerender] = useReducer((count: number) => count + 1, 0);
     set = setPage;
     if (!shown) return null;
     return (
       <FormProvider
         collection={collection}
-        path={PAGE}
+        path={path}
         document={passes === 'inline' && document ? { ...document } : document}
         onSave={async (value) => {
           await writing;
@@ -250,7 +257,7 @@ const openPage = async (
   );
   await opened();
   return {
-    passes: (document) => change({ document }),
+    passes: (document, path = now.path) => change({ document, path }),
     leaveAndReturn: async (meanwhile = async () => {}) => {
       await change({ shown: false });
       await meanwhile();
@@ -479,6 +486,27 @@ describe('the form on a page', () => {
     await expectNextSave(form, 'M');
   });
 
+  it.each([
+    ['the last document', 'fixed', 'A'],
+    ['a copy of the last document', 'inline', 'A'],
+    ['the last document, saved in the same step', 'fixed', 'X'],
+  ] as const)(
+    'takes the first document of a path over text typed on %s',
+    async (_name, passes, title) => {
+      const last = doc('A');
+      const form = await openPage(passes, false, { document: last });
+      const kept = title === 'A' ? last : doc(title);
+      await form.passes(kept, 'content/posts/b.mdx');
+      await type('M');
+      await form.passes(doc('B', 'theirs'));
+      await press('save');
+      expect(form.written()).toEqual(doc('B', 'theirs'));
+      await press('resume');
+      await press('save');
+      expect(form.written()).toEqual(doc('M', 'theirs'));
+    }
+  );
+
   const providers = (documents: (TinaDocument | undefined)[], path = PAGE) => (
     <TinaProvider config={pageConfig()}>
       {documents.map((document, index) => (
@@ -493,7 +521,8 @@ describe('the form on a page', () => {
       ))}
     </TinaProvider>
   );
-  const boxes = () => screen.getAllByRole<HTMLInputElement>('textbox');
+  const boxes = () =>
+    screen.getAllByRole<HTMLInputElement>('textbox', { name: /Title/ });
   const titles = () => boxes().map((el) => el.value);
   const open = async (documents: (TinaDocument | undefined)[]) => {
     const view = render(providers(documents));
@@ -668,6 +697,16 @@ describe('the form in the admin', () => {
     await type('N');
     await form.passes(doc('N'));
     await expectNextSave(form, 'N');
+  });
+
+  it('keeps typed text in a file that equals the document of the last path', async () => {
+    const page = await openPage();
+    await page.passes(doc('B'), 'content/posts/b.mdx');
+    cleanup();
+    const form = await openAdmin(doc('B'));
+    await type('M');
+    await form.passes(doc('T'));
+    await expectNextSave(form, 'M');
   });
 
   it('keeps the edits through a rename, and the document that waits', async () => {

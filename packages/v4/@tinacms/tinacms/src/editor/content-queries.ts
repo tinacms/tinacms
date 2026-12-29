@@ -292,7 +292,7 @@ export const useSaveDocument = (): DocumentSave => {
     ) => {
       if (ticket.user !== useFormStore.getState().userEpoch) return;
       const queryKey = contentKeys.document(collection, summary.path, branch);
-      // A read that runs now can bring the text from before the save.
+      // A read that runs now can bring the document from before the save.
       const overlaps = queryClient.isFetching({ queryKey, exact: true }) > 0;
       await queryClient.cancelQueries({ queryKey, exact: true });
       queryClient.setQueryData<DocumentSummary[]>(
@@ -304,7 +304,7 @@ export const useSaveDocument = (): DocumentSave => {
         document,
       });
       if (overlaps) {
-        // The form gets the saved document first, so a revert reads as newer.
+        // The form gets the saved document first. Then it can take a revert.
         notifyManager.schedule(
           () => void queryClient.invalidateQueries({ queryKey, exact: true })
         );
