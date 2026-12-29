@@ -233,4 +233,17 @@ describe('image field accept guard', () => {
     await jpg.onSelect(item);
     expect(jpg.onChange).not.toHaveBeenCalled();
   });
+
+  it.each([undefined, 'png'])(
+    'takes an item with a null src (accept: %s)',
+    async (accept) => {
+      const store = { parse: (item: Media) => `/by-id/${item.id}` };
+      const { onSelect, onChange, error } = renderField(accept, store);
+
+      await onSelect({ ...media('photo.png'), src: null });
+
+      expect(onChange).toHaveBeenCalledWith('/by-id/photo.png');
+      expect(error).not.toHaveBeenCalled();
+    }
+  );
 });
