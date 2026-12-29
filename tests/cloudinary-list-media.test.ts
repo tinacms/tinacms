@@ -213,6 +213,30 @@ describe('listMedia by folder mode', () => {
     expect(res.json).toHaveBeenCalledWith({ items: [], offset: undefined });
   });
 
+  it('takes a 404 with no message on a dynamic account as none', async () => {
+    const list = account('bare 404', 'dynamic');
+    api.sub_folders.mockRejectedValue({ error: { http_code: 404 } });
+
+    const res = await list({ directory: 'new' });
+
+    expect(res.status).not.toHaveBeenCalled();
+    expect(res.json).toHaveBeenCalledWith({ items: [], offset: undefined });
+  });
+
+  it('goes by the status over the message on a dynamic account', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const list = account('403 with the text', 'dynamic');
+    api.sub_folders.mockRejectedValue({
+      error: { http_code: 403, message: "Can't find folder with path trips" },
+    });
+
+    const res = await list({ directory: 'trips' });
+
+    expect(res.status).toHaveBeenCalledWith(500);
+    vi.restoreAllMocks();
+  });
+
   it.each([
     ['dynamic', 403],
     ['fixed', 404],

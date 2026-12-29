@@ -112,6 +112,41 @@ describe('image field accept guard', () => {
     expect(onChange).toHaveBeenCalledWith(src);
   });
 
+  // Cloudinary saves `photo.jpg.png` as `photo.jpg`: the address is the file.
+  it.each([
+    ['png', 'photo.jpg', 'photo.jpg.png'],
+    ['jpg', 'invoice.pdf', 'invoice.pdf.jpg'],
+  ])(
+    'takes a %s whose name ends in another file type',
+    async (accept, filename, file) => {
+      const { onSelect, onChange, error } = renderField(accept);
+      const src = `https://res.cloudinary.com/demo/image/upload/v1/${file}`;
+
+      await onSelect({ ...media(filename), src });
+
+      expect(error).not.toHaveBeenCalled();
+      expect(onChange).toHaveBeenCalledWith(src);
+    }
+  );
+
+  it.each([
+    ['png', 'intro.png', 'intro.png.mp4'],
+    ['jpg', 'photo.jpg', 'photo.jpg.png'],
+  ])(
+    'refuses another file under a name ending in %s',
+    async (accept, filename, file) => {
+      const { onSelect, onChange, error } = renderField(accept);
+
+      await onSelect({
+        ...media(filename),
+        src: `https://res.cloudinary.com/demo/image/upload/v1/${file}`,
+      });
+
+      expect(onChange).not.toHaveBeenCalled();
+      expect(error).toHaveBeenCalledWith(expect.stringContaining(filename));
+    }
+  );
+
   it('still refuses an extension-less filename whose src does not match', async () => {
     const { onSelect, onChange, error } = renderField('png');
 

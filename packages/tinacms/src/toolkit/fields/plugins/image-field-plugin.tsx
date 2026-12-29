@@ -47,11 +47,11 @@ export const ImageField = wrapFieldsWithMeta<InputProps, ImageProps>(
         const allowed: readonly string[] = resolveMediaAccept(
           props.field.accept
         );
-        // Some stores carry the extension only on `src`: Cloudinary's
-        // public id drops it, and can keep an inner dot (`photo.jpg-1`).
-        const named = extensionOf(item.filename);
+        // The address says what the file is: Cloudinary's name drops the
+        // extension and can keep an inner one (`photo.jpg` for a PNG).
+        const linked = extensionOf(item.src ?? '');
         const ext =
-          named in MEDIA_MIME_TYPES ? named : extensionOf(item.src ?? '');
+          linked in MEDIA_MIME_TYPES ? linked : extensionOf(item.filename);
         if (allowed.length && !allowed.includes(ext)) {
           cms.alerts.error(
             `${item.filename} is not an accepted file type. This field accepts ${allowed.join(', ')}.`
