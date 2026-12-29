@@ -13,7 +13,7 @@ interface Wanted {
   local: string;
 }
 
-const TYPE_NAMES = new Set(['CollectionSchema']);
+const TYPE_NAMES = new Set(['CollectionSchema', 'FieldSchema']);
 
 const declaredNames = (source: ts.SourceFile): Set<string> => {
   const names = new Set<string>();
@@ -329,17 +329,41 @@ const migrateFile = (pass: Pass, source: ts.SourceFile) => {
     }
   }
 
-  // A file that needs a v4 import always has an import: the one for
-  // `defineConfig`, or the v3 one.
-  if (pending.length) {
-    const last = declarations.at(-1)!;
-    const at = afterComments(source, last.end);
-    addEdits(pass, source, {
-      start: at,
-      end: at,
-      text: `${eolOf(source)}${declarationText(pending, last, source)}`,
-    });
+  if (!pending.length) return;
+  const last = declarations.at(-1);
+  const added = declarationText(pending, last, source);
+  const at = last ? afterComments(source, last.end) : topOf(source);
+  addEdits(pass, source, {
+    start: at,
+    end: at,
+    text: last ? `${eolOf(source)}${added}` : `${added}${eolOf(source)}`,
+  });
+};
+
+// Below the directives and the comments at the top, and above a JSDoc block that
+// stands on the first statement. TypeScript skips a `#!` line by itself.
+const topOf = (source: ts.SourceFile): number => {
+  const { statements, text } = source;
+  let after = 0;
+  let first: ts.Statement | undefined;
+  for (const statement of statements) {
+    const directive =
+      ts.isExpressionStatement(statement) &&
+      ts.isStringLiteral(statement.expression);
+    if (!directive) {
+      first = statement;
+      break;
+    }
+    after = statement.end;
   }
+  if (!first) return after;
+  const comment = ts.getLeadingCommentRanges(text, after)?.at(-1);
+  const start = first.getStart(source);
+  const documents =
+    comment &&
+    text.startsWith('/**', comment.pos) &&
+    /^[ \t]*(\r?\n)?[ \t]*$/.test(text.slice(comment.end, start));
+  return documents ? comment.pos : start;
 };
 
 export const migrateImports = (pass: Pass) => {

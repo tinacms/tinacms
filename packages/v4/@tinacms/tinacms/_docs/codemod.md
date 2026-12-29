@@ -4,16 +4,20 @@
 
 ## The one rule for edits
 
-The command never adds, changes or removes a setting of a collection or a field. It never changes a value of yours. It makes only these changes:
+Only fields change values. The command never changes a setting of the config, a collection or a template. It makes only these changes:
 
 - It changes a v3 import name to the v4 name.
 - It changes the type `Collection` to `CollectionSchema`.
+- It changes the type `TinaField` to `FieldSchema` on the way to a field that converts or to a list of fields.
 - It takes `defineSchema(...)` off the object that it returns.
 - It adds `plugins` to a config that has none, when its object is inside the `defineConfig` call.
+- It writes a v3 field as its `t.*` call, as [Fields](#fields) says.
 
 It adds no `plugins` to an object that has a name, such as a `const` or an import. Another config can read that object. The list says what to write.
 
-Code that reads your collections gets the same values as before. Some things change for code that reads the config or its types:
+Other code can read a converted object. `required`, `list`, `ui`, `options` and `type` can be different for that code. The command does not look for that code. It lists each `const` and default export that holds a converted value. Search your project for each name. `git diff` shows the converted objects too.
+
+Some things also change for code that reads the config or its types:
 
 - `defineConfig` from v4 returns only `plugins`, `schema`, `build`, `rpcUrl` and `projectName`. Code that reads another setting from the result must get it from another place.
 - A config that spreads this result also gets its `plugins`. Write that config's own `plugins` after the spread.
@@ -56,6 +60,87 @@ The exit code is 1 only when the command cannot run.
 - A `media.tina.mediaRoot` that is a string in place. It also goes to the `localMediaPlugin` that the command adds.
 - The type `Collection`.
 
+## Fields
+
+The command converts each single-value and object field that the schema reaches. It also converts fields in a `const`, in a template and inside a `t.*` call. A field with `list: true` stays.
+
+| v3 | v4 |
+|---|---|
+| `type: 'string'`, `'number'`, `'boolean'`, `'datetime'`, `'image'`, `'reference'`, `'rich-text'`, `'object'` | `t.string` to `t.richText` and `t.object`. `type` goes. |
+| A string with `options` | `t.select`. A string `'a'` becomes `{ value: 'a' }`. |
+| `required: true` | `validators: [required()]` |
+| `required: false`, `list: false` | Removed. |
+| `ui.label`, `ui.description` | `label`, `description` |
+| `ui.component: 'textarea'` on a string without `options` | `multiline: true` |
+| `ui.component: 'hidden'` or `null` | `hidden: true` |
+| `ui.component` with the name that v3 uses for that field | Removed. |
+
+`ui` goes when it is empty. `name`, `description`, `fields`, a text `label`, `collections` of a reference, and `isBody`, `overrides` and `templates` of a rich-text field stay as they are. `validators`, `multiline`, `hidden`, `defaultValue` and `defaultItem` also stay.
+
+The command can read `options` when the array is written in place and has at least one entry. Each entry must be a string, or an object with only `value` and `label`.
+
+The command never writes a name that the object has already. For example, a field has `label` and `ui.label`. Both stay, and the list names `ui.label`.
+
+### Settings that stay
+
+The run that converts a field lists each other setting of that field. A later run does not list it again. Keep the first list.
+
+| Setting | Action |
+|---|---|
+| `ui.defaultValue`, `ui.defaultItem` | Move it to the top level as a plain value in the form that v4 stores. |
+| `required` that is not `true` or `false` | Use `required()` in `validators`. Then delete it. |
+| `required: true` beside `validators` | Add `required()` to `validators`. Then delete it. |
+| A v3 setting whose v4 name is on the field | Keep the v4 one. Delete this one. |
+| `label` of `true` or `false` | Write a string. |
+| `isTitle` | Delete it. |
+| `isBody` on a string | Keep it. Use `t.richText`, or a cast. |
+| `ui.validate` | Use a validator in `validators`. |
+| Another `ui.component` | Register a field plugin. Use its type. |
+| `ui.parse`, `ui.format` | Declare it on a field plugin, or use a collection hook. |
+| `toolbarOverride` | Use `overrides: { toolbar: [ … ] }`. |
+| `searchable` | Use `defineSearchPlugin` or `tinaCloud({ search })`. |
+| `ui.dateFormat`, `ui.timeFormat`, `ui.collectionFilter`, `ui.optionComponent`, `ui.colorFormat`, `ui.widget`, `ui.width`, `ui.colors`, `uploadDir`, `accept`, `parser`, `uid`, `nameOverride` | Not in v4 yet. |
+| `indexed`, `ui.visualSelector`, `ui.itemProps`, `ui.previewSrc`, `ui.min`, `ui.max` | Delete it. |
+| `templateKey` | v4 stores the name of a block under `_template`. |
+| Another v3 name | v4 has no such setting. |
+| A name that v3 does not have | The type checker names it if v4 does not take it. |
+
+### Fields that stay whole
+
+A field stays as written, with all that is inside it, in these cases. The list names it on each run.
+
+| Field | Action |
+|---|---|
+| A spread or computed key | Write the settings out. Then run again. |
+| `type` or `list` that is not a literal, or no `type` | Write it with the `t.*` builder that fits. |
+| `list: true` | Write the list with `t.array`. |
+| An object with `templates` and no `list` | Write it with `t.array` or `t.object`. |
+| `password`, `displayOnly` | Register a field plugin, or remove the field. |
+| `options` that the command cannot read | Write it with `t.select`. |
+| `ui` that is not a plain object, or has a spread | Write `ui` out. Then run again. |
+
+### Templates
+
+The fields of a template convert. The other settings of the template stay. The list names these settings on each run:
+
+| Setting | Action |
+|---|---|
+| `ui.defaultItem` | Move it to the top level of the template. |
+| `ui.previewSrc` | On a block, set `previewImage`. Else delete it. |
+| `ui.itemProps` | On a block, write `itemLabel`. Else delete it. |
+| Another name in `ui` | v4 has no such setting. |
+| `ui` that is empty | Delete it. |
+| `match`, `nameOverride` | Not in v4 yet. |
+| `label` of `true` or `false` | Write a string. |
+
+### Images
+
+A v4 media path has no `/` at the start, is not a full URL and does not include the media root. The command changes no document.
+
+### Client components
+
+A schema in a component file now imports `t`. Move schemas out of `'use client'` files.
+
 ## The site section
 
 The second part of the list shows where your project still names v3 packages. The command changes nothing that this part lists.
@@ -95,7 +180,8 @@ Change these calls by hand. A new module path alone breaks the page.
 
 ## What you do by hand
 
-- Fields, templates, blocks and embeds. Write them with the `t.*` builders.
+- Lists, blocks and embeds. Write them with `t.array` and the other `t.*` builders.
+- Default values of fields.
 - All settings in the list. Each group says what to do.
 - A missing `plugins` that the command does not add.
 - A collection with no `format`. v4 requires a format. The v3 default is `md`. The command adds no `format`, because it can change another collection. For example, another collection is `{ format: 'mdx', ...Post }`. A `format` on `Post` wins over `mdx`. First, give that other collection its own `format` after `...Post`. Then write `format: 'md'` on `Post`.
@@ -110,7 +196,8 @@ Other code can read an object that you change. Search your project for its name 
 
 The command does not check these:
 
-- Settings inside `t.*` calls, or beside them in a template.
+- Settings inside a `t.*` call that is there before the run.
+- Settings of a template that v3 did not have.
 - A module name that your code builds from parts.
 - Other file types, such as `.mdx`, `.css` and `.json`. It reads only `package.json` of the JSON files.
 

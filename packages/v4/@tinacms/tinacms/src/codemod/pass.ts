@@ -27,6 +27,12 @@ export interface Pass {
   /** v4 imports a file needs, as imported name to local name. */
   additions: Map<ts.SourceFile, Map<string, string>>;
   items: Item[];
+  /** The v3 fields that the run converts. */
+  converted: Set<ts.Node>;
+  /** Each `const` or default export that holds a converted field. */
+  objects: Item[];
+  /** The run converts an image field. */
+  images: boolean;
   files: Set<ts.SourceFile>;
 }
 
@@ -37,6 +43,9 @@ export const newPass = (project: Project, v4: boolean): Pass => ({
   replaced: new Map(),
   additions: new Map(),
   items: [],
+  converted: new Set(),
+  objects: [],
+  images: false,
   files: new Set(),
 });
 
@@ -59,19 +68,25 @@ export const addEdits = (
   pass.edits.set(source, [...existing, ...added]);
 };
 
+export const itemAt = (
+  pass: Pass,
+  node: ts.Node,
+  item: Omit<Item, 'file' | 'pos'>
+): Item => {
+  const source = node.getSourceFile();
+  pass.files.add(source);
+  return {
+    ...item,
+    file: pass.project.editable.get(source) ?? source.fileName,
+    pos: node.getStart(source),
+  };
+};
+
 export const report = (
   pass: Pass,
   node: ts.Node,
   item: Omit<Item, 'file' | 'pos'>
-) => {
-  const source = node.getSourceFile();
-  pass.files.add(source);
-  pass.items.push({
-    ...item,
-    file: pass.project.editable.get(source) ?? source.fileName,
-    pos: node.getStart(source),
-  });
-};
+) => pass.items.push(itemAt(pass, node, item));
 
 export const reportSetting = (
   pass: Pass,
@@ -145,6 +160,11 @@ export const stringOf = (
   return value && ts.isStringLiteralLike(value) ? value.text : undefined;
 };
 
+export const isObject = (
+  node: ts.Node | undefined
+): node is ts.ObjectLiteralExpression =>
+  !!node && ts.isObjectLiteralExpression(node);
+
 export const isBooleanLiteral = (node: ts.Node): boolean =>
   node.kind === ts.SyntaxKind.TrueKeyword ||
   node.kind === ts.SyntaxKind.FalseKeyword;
@@ -192,13 +212,22 @@ export const importDeclarationOf = (
   return node as ts.ImportDeclaration | undefined;
 };
 
-export const rewriteCollectionType = (pass: Pass, types: ts.TypeNode[]) => {
+const TYPE_RENAMES = {
+  Collection: 'CollectionSchema',
+  TinaField: 'FieldSchema',
+};
+
+export const rewriteType = (
+  pass: Pass,
+  types: ts.TypeNode[],
+  v3Name: keyof typeof TYPE_RENAMES
+) => {
   const visit = (node: ts.Node) => {
     if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName)) {
       const from = importOf(pass.project.checker, node.typeName);
-      if (from?.module === V3_PACKAGE && from.imported === 'Collection') {
+      if (from?.module === V3_PACKAGE && from.imported === v3Name) {
         const source = node.getSourceFile();
-        pass.replaced.set(node.typeName, 'CollectionSchema');
+        pass.replaced.set(node.typeName, TYPE_RENAMES[v3Name]);
         if (node.typeArguments) {
           const start = node.typeName.end;
           addEdits(pass, source, {

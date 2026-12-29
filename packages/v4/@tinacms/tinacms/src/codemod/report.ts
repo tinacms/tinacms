@@ -56,13 +56,80 @@ export const ACTIONS: Record<string, string> = {
   media: MEDIA,
 };
 
+const PLUGIN_HOOKS = 'Declare it on a field plugin, or use a collection hook.';
+const DEFAULT_VALUE =
+  'Move it to the top level as a plain value in the form v4 stores: markdown text for rich-text, a path in the media root for an image, an object for an item of an object list. v4 takes no function here.';
+
+export const UNKNOWN_SETTING =
+  "This command doesn't know this setting. Your type checker names it if v4 doesn't take it.";
+
+/** The action for a setting that stays on a converted field. */
+export const FIELD_ACTIONS: Record<string, string> = {
+  isTitle: 'Delete it. v4 titles a document by its field named `title`.',
+  toolbarOverride: 'Use `overrides: { toolbar: [ … ] }`.',
+  searchable: SEARCH,
+  uploadDir: NOT_YET,
+  accept: NOT_YET,
+  parser: NOT_YET,
+  uid: NOT_YET,
+  nameOverride: NOT_YET,
+  indexed: DELETE,
+  templateKey:
+    "v4 always stores the block's name under `_template`, so existing blocks need that key.",
+  'ui.defaultValue': DEFAULT_VALUE,
+  'ui.defaultItem': DEFAULT_VALUE,
+  'ui.validate':
+    'Use `required`, `min`, `max`, `pattern` or a custom validator in `validators`.',
+  'ui.component': 'Register a field plugin and use its type.',
+  'ui.parse': PLUGIN_HOOKS,
+  'ui.format': PLUGIN_HOOKS,
+  'ui.dateFormat': NOT_YET,
+  'ui.timeFormat': NOT_YET,
+  'ui.collectionFilter': NOT_YET,
+  'ui.optionComponent': NOT_YET,
+  'ui.colorFormat': NOT_YET,
+  'ui.widget': NOT_YET,
+  'ui.width': NOT_YET,
+  'ui.colors': NOT_YET,
+  'ui.visualSelector': DELETE,
+  'ui.itemProps': DELETE,
+  'ui.previewSrc': DELETE,
+  'ui.min': DELETE,
+  'ui.max': DELETE,
+};
+
+/** The action for a setting of a template that only v3 has. */
+export const TEMPLATE_ACTIONS: Record<string, string> = {
+  match: NOT_YET,
+  nameOverride: NOT_YET,
+  'ui.defaultItem':
+    'Move it to the top level of the template, in the form v4 stores. v4 fills a new document or block from it.',
+  'ui.previewSrc':
+    'On a block, move the image into the media root and set `previewImage` to its path there. On any other template, delete it.',
+  'ui.itemProps':
+    'On a block, write `itemLabel`, a function that returns the label. On any other template, delete it.',
+};
+
 export const REASONS = {
   spread: 'Write the settings out. Then run again.',
   unresolved: 'The command cannot resolve the name. Check the import.',
   outside:
     'The command does not edit this code. Move it into a file of the project that the command edits. You can also ask its package for a v4 version.',
   missingType: 'Register a field plugin with that type, or remove the field.',
-  builders: 'Write it with the `t.*` builders.',
+  builder: 'Write the field with the `t.*` builder that fits.',
+  spreadField:
+    'Write the settings out. Then run again. If the object you spread is a `t.*` call already, you can write this field with the same builder and keep the spread. If the type checker then misses `of` or `fields`, remove the type annotation from that object.',
+  options:
+    'Write the field with `t.select` and options of the form `{ value, label }`. v4 has no icon here.',
+  list: 'v4 reads this as a single value. Write the list with `t.array`.',
+  objectTemplates:
+    'v4 has blocks only in a list. Write it with `t.array` or `t.object`.',
+  required:
+    'Use the `required()` validator in `validators` when it applies. Then delete this.',
+  requiredBeside: 'Add `required()` to `validators`, then delete this.',
+  v4Name: 'Keep the v4 one at the top level, and delete this.',
+  isBodyString:
+    "Keep it. v4 reads it, but the `t.string` type doesn't list it: use `t.richText`, or a cast.",
   byHand: 'This command cannot read this code.',
   unseen:
     'This command cannot read the fields of this one. Check that they use the `t.*` builders.',

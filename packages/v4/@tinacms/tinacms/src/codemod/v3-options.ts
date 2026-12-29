@@ -11,6 +11,12 @@ export const V3_OPTIONS = {
       ' '
     )
   ),
+  // Each top-level name of v3's field types.
+  field: new Set(
+    'accept addItemBehavior collections description fields indexed isBody isTitle label list maxSearchIndexFieldLength name nameOverride openFormOnCreate options overrides parser required searchable templateKey templates toolbarOverride type ui uid uploadDir width'.split(
+      ' '
+    )
+  ),
 };
 
 export const V3_FIELD_TYPES = new Set(

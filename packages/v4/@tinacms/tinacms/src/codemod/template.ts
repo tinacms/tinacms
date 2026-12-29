@@ -1,0 +1,45 @@
+import type ts from 'typescript';
+import {
+  hasSpreadOrComputed,
+  isBooleanLiteral,
+  isObject,
+  literalValue,
+  type Pass,
+  propertyName,
+  reportSetting,
+} from './pass';
+import { REASONS, TEMPLATE_ACTIONS } from './report';
+
+/** Lists the settings of a template that only v3 has. Edits nothing. */
+export const reportTemplate = (
+  pass: Pass,
+  template: ts.ObjectLiteralExpression,
+  name: string | undefined
+) => {
+  for (const property of template.properties) {
+    const key = propertyName(property);
+    const list = (
+      node: ts.Node,
+      title: string,
+      action = TEMPLATE_ACTIONS[title]
+    ) => reportSetting(pass, node, 'template', name, title, action);
+
+    if (key === 'match' || key === 'nameOverride') list(property, key);
+    else if (key === 'label') {
+      const value = literalValue(template, key);
+      if (value && isBooleanLiteral(value)) {
+        list(property, key, REASONS.label);
+      }
+    } else if (key === 'ui') {
+      const ui = literalValue(template, key);
+      if (!isObject(ui)) list(property, key, REASONS.plainObject);
+      else if (hasSpreadOrComputed(ui)) list(property, key, REASONS.spread);
+      else if (!ui.properties.length) list(property, key, REASONS.delete);
+      else {
+        for (const inner of ui.properties) {
+          list(inner, `ui.${propertyName(inner)}`);
+        }
+      }
+    }
+  }
+};

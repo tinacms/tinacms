@@ -1,25 +1,26 @@
 import ts from 'typescript';
 import { convertCollection } from './collection';
+import { convertField } from './field';
 import {
   constValue,
   declarationOf,
   findProperty,
   importDeclarationOf,
   importOf,
-  literalValue,
   nameOf,
   type Pass,
   propertyName,
   report,
-  rewriteCollectionType,
+  rewriteType,
   type Role,
   stringOf,
   unwrap,
   valueOf,
   V4_PACKAGE,
 } from './pass';
-import { type Project, resolveModule } from './project';
+import { resolveModule } from './project';
 import { REASONS } from './report';
+import { reportTemplate } from './template';
 import { V3_FIELD_TYPES } from './v3-options';
 
 const byHand = (pass: Pass, node: ts.Node, kind: string) =>
@@ -138,7 +139,8 @@ export const walkList = (
     byHand(pass, node, role);
     return false;
   }
-  if (role === 'collections') rewriteCollectionType(pass, types);
+  if (role === 'collections') rewriteType(pass, types, 'Collection');
+  if (role === 'fields') rewriteType(pass, types, 'TinaField');
   for (const element of node.elements) {
     if (ts.isSpreadElement(element)) {
       walkList(pass, element.expression, role);
@@ -244,48 +246,9 @@ const walkField = (pass: Pass, expression: ts.Expression) => {
     walkV4Field(pass, node, type === 'array');
     return;
   }
-  const missing = type === 'password' || type === 'displayOnly';
-  report(pass, node, {
-    kind: 'field',
-    name: stringOf(node, 'name'),
-    title: missing ? type : 'field',
-    action: missing ? REASONS.missingType : REASONS.builders,
-  });
-};
-
-// Only a v3 field that the command can read, in a file that it edits, counts.
-// The walk reports every other name at its import.
-const holdsV3Fields = (
-  project: Project,
-  expression: ts.Expression,
-  seen: Set<ts.Node> = new Set()
-): boolean => {
-  const { checker, editable } = project;
-  const node = unwrap(expression);
-  const id = nameOf(checker, node);
-  if (id) {
-    const declaration = declarationOf(checker, id);
-    const value = declaration && constValue(declaration);
-    return (
-      !!value &&
-      editable.has(declaration.getSourceFile()) &&
-      holdsV3Fields(project, value, seen)
-    );
-  }
-  if (seen.has(node)) return false;
-  seen.add(node);
-  if (ts.isArrayLiteralExpression(node)) {
-    return node.elements.some((element) =>
-      holdsV3Fields(
-        project,
-        ts.isSpreadElement(element) ? element.expression : element,
-        seen
-      )
-    );
-  }
-  if (!ts.isObjectLiteralExpression(node)) return false;
-  const type = stringOf(node, 'type');
-  return type === undefined || V3_FIELD_TYPES.has(type);
+  if (!pass.converted.has(node) && !convertField(pass, node)) return;
+  rewriteType(pass, found.types, 'TinaField');
+  for (const property of node.properties) walkChild(pass, property);
 };
 
 const walkTemplate = (pass: Pass, expression: ts.Expression) => {
@@ -297,18 +260,9 @@ const walkTemplate = (pass: Pass, expression: ts.Expression) => {
     return;
   }
   const name = stringOf(node, 'name');
+  reportTemplate(pass, node, name);
   if (!hasChildren(node)) {
     reportUnseen(pass, node, 'template', name);
-    return;
-  }
-  const fields = literalValue(node, 'fields');
-  if (fields && holdsV3Fields(pass.project, fields)) {
-    report(pass, node, {
-      kind: 'template',
-      name,
-      title: 'field',
-      action: REASONS.builders,
-    });
     return;
   }
   for (const property of node.properties) walkChild(pass, property);

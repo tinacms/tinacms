@@ -1,6 +1,7 @@
 import { constants } from 'node:fs';
 import { access, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import type { Pass } from '../../codemod/pass';
 import type { Item } from '../../codemod/report';
 import type { Rewrite } from '../../codemod/run';
 import { findConfigPath } from './codegen';
@@ -146,6 +147,9 @@ export const runCodemod = async (options: CodemodOptions): Promise<void> => {
         [file, pass.project.program.getSourceFile(file)!.text] as const
     ),
   ]);
+  for (const { file } of pass.objects) {
+    expected.set(file, pass.project.program.getSourceFile(file)!.text);
+  }
   if (!options.dryRun) {
     for (const { file, text } of changed) expected.set(file, text);
   }
@@ -170,20 +174,35 @@ export const runCodemod = async (options: CodemodOptions): Promise<void> => {
       options.log
     );
   }
-  const texts = new Map<string, string>();
-  for (const [file, text] of expected) {
-    // The lines and the advice in the list are wrong for a new text.
-    if (readText(file) !== text) {
-      // A second run finds nothing to write. It prints no steps.
-      if (changed.length && !options.dryRun) logNextSteps(options);
-      throw new Error(
-        `${file} changes during the run. Run the same command again, with the same options, to get the list.`
-      );
-    }
-    texts.set(file, text);
+  const wrote = !options.dryRun && changed.length > 0;
+  // The lines and the advice in the list are wrong for a new text.
+  const saved = [...expected].filter(([file, text]) => readText(file) !== text);
+  if (saved.length && !wrote) {
+    // A second run finds nothing to write. It prints no steps.
+    if (changed.length && !options.dryRun) logNextSteps(pass, options);
+    throw new Error(
+      `${saved[0]![0]} changes during the run. Run the same command again, with the same options, to get the list.`
+    );
   }
-  await logReport(pass.items, found, changed, texts, cwd, options);
-  if (changed.length) logNextSteps(options);
+  // After a write, a second run cannot give the list again. It comes from the
+  // texts that the command wrote.
+  const texts = new Map(
+    [...expected].flatMap(([file, text]) =>
+      text === undefined ? [] : [[file, text] as const]
+    )
+  );
+  await logReport(pass, found, changed, texts, cwd, options);
+  if (changed.length) logNextSteps(pass, options);
+  if (saved.length) {
+    throw new Error(
+      saved
+        .map(
+          ([file]) =>
+            `${file} changed during the run. Its lines in the list can be wrong.`
+        )
+        .join('\n')
+    );
+  }
 };
 
 const readOriginal = async ({ file, source }: Rewrite) => {
@@ -216,18 +235,35 @@ const write = async (
     );
   }
   const done: string[] = [];
+  const restore = (files: string[]) =>
+    `Restore them with git before you run again, or the next list misses what this run left in them:\n  ${files.join('\n  ')}`;
+  const stopped = (problem: string, cause?: unknown) =>
+    new Error(
+      done.length
+        ? `${problem}\nThe command wrote these files. ${restore(done)}`
+        : `${problem} The command writes no file.`,
+      { cause }
+    );
   for (const { file, raw, bom, text } of written) {
     // The check above is old by now: an editor can save a later file.
-    if ((await readFile(file, 'utf8')) !== raw) {
-      const already = done.length
-        ? `\nThese files have new text. Git can restore them:\n  ${done.join('\n  ')}`
-        : ' The command writes no file.';
-      throw new Error(`${file} changes during the run.${already}`);
-    }
-    await writeFile(file, bom + text);
+    const current = await readFile(file, 'utf8').catch((cause) => {
+      throw stopped(`Cannot read ${file}. ${messageOf(cause)}`, cause);
+    });
+    if (current !== raw) throw stopped(`${file} changes during the run.`);
+    await writeFile(file, bom + text).catch((cause) => {
+      throw new Error(
+        `The write of ${file} failed: ${messageOf(cause)}\nThat file can be half-written. ${restore([...done, file])}`,
+        { cause }
+      );
+    });
     done.push(file);
     log(`Wrote ${file}`);
   }
+};
+
+const messageOf = (cause: unknown): string => {
+  if (cause instanceof Error) return cause.message;
+  return String(cause);
 };
 
 const logDiffs = async (
@@ -253,17 +289,20 @@ const logDiffs = async (
 };
 
 const INCOMPLETE =
-  'This list is not complete. It does not cover settings inside `t.*` calls or beside them in a template. It lists v3 module names in quotes in .ts, .tsx, .js, .jsx, .mjs, .mts, .cts, .cjs, .astro, .vue and .svelte files. It also lists v3 scripts and dependencies in `package.json`. `tinacms codegen` and your type checker name most of what is left. `git grep tinacms` finds every other use of the package.';
+  'This list is not complete. It lists settings inside a `t.*` call only in the run that writes the call. In a template, it lists only the settings that v3 had. It lists v3 module names in quotes in .ts, .tsx, .js, .jsx, .mjs, .mts, .cts, .cjs, .astro, .vue and .svelte files. It also lists v3 scripts and dependencies in `package.json`. `tinacms codegen` and your type checker name most of what is left. `git grep tinacms` finds every other use of the package.';
+
+const IMAGES =
+  'A v4 media path has no `/` at the start, is not a full URL and does not include the media root. The command changes no document.';
 
 const logReport = async (
-  items: Item[],
+  { items, objects, images }: Pass,
   site: Item[],
   changed: Rewrite[],
   texts: Map<string, string>,
   cwd: string,
   { dryRun, log }: CodemodOptions
 ) => {
-  if (!items.length && !site.length) {
+  if (!items.length && !site.length && !objects.length) {
     if (!changed.length) log('Found nothing to change or list.');
     log(`\n${INCOMPLETE}`);
     return;
@@ -289,6 +328,8 @@ const logReport = async (
     );
     log(format(items));
   }
+  if (images) log(`\n${IMAGES}`);
+  if (objects.length) log(`\n${format(objects)}`);
   if (site.length) {
     log(
       '\nSite code and `package.json`:\nThe command does not change what this part lists.\n'
@@ -299,7 +340,14 @@ const logReport = async (
   log(`\n${INCOMPLETE}`);
 };
 
-const logNextSteps = ({ sameFlags, dryRun, log }: CodemodOptions) => {
+const KEEP =
+  'Keep this list. A later run does not repeat the settings that this run left inside `t.*` calls, or the objects that it changed.';
+
+const logNextSteps = (
+  { converted }: Pass,
+  { sameFlags, dryRun, log }: CodemodOptions
+) => {
+  const keep = converted.size ? `\n${KEEP}` : '';
   const preview = dryRun
     ? '\nDry run: the command writes nothing. These steps apply after a real run, without `--dry-run`.'
     : '';
@@ -307,7 +355,7 @@ const logNextSteps = ({ sameFlags, dryRun, log }: CodemodOptions) => {
     ? `, with the same ${sameFlags.map((flag) => `\`${flag}\``).join(' and ')}`
     : '';
   log(`
-Next steps:${preview}
+Next steps:${preview}${keep}
   1. Format the changed files.
   2. Run \`tinacms codegen\` until it passes. Run the type checker until it passes. Start \`codegen\` the way you start this command${same}. The type checker reads a JavaScript file only with \`// @ts-check\` or \`checkJs\`. Give each \`const\` with a field, a template or a collection its v4 type. Without the type, the checker misses v3 settings.
   3. \`codegen\` keeps an \`index.html\` that is already in the admin folder (\`<publicFolder>/<outputFolder>\` in \`build\`). If that file is v3's admin, delete that one file. Then run \`codegen\` again. The v4 file loads \`/tina/admin.tsx\`. The v3 file does not.
