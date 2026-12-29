@@ -23,6 +23,7 @@ Code that reads your collections gets the same values as before. Some things cha
 
 - Install `vite` and TypeScript 5 or 6 in your project. TypeScript 7 has no compiler API.
 - Commit your work. The command writes only files that git can give back.
+- Do not edit the config while the command runs.
 - The v3 package `@tinacms/cli` owns the `tinacms` command. While you have that package, use this command:
 
   ```sh
