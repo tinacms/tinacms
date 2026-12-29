@@ -742,7 +742,7 @@ describe('listStoredDraftIds', () => {
     expect(listStoredDraftIds(undefined, '2025.mdx')).toEqual([]);
   });
 
-  // Text without a path that fits its key is read by the key alone.
+  // The list reads only the key when the text holds no path that fits it.
   it.each([
     [
       'tina-drafts:posts/post@@2025.mdx',

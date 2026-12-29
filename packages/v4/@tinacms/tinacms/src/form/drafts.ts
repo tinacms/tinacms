@@ -188,12 +188,15 @@ export const removeAllDrafts = (
   writeWaitingDrafts(formId, [], userId, branch);
 };
 
-// A file name and a branch suffix can both hold `@@`, so a key alone does not
-// say where its branch part starts. Each stored text holds the document's path.
-// A path that does not fit the key counts as none, and then only a default
-// branch name with no `@@` is a document.
+// A file name and a branch suffix can both hold `@@`.
+// So a key alone does not show where its branch part starts.
+// A stored draft can hold the path of its document.
+// Older drafts hold no path.
+// The path decides only when it fits the key.
+// Without such a path, a named branch accepts each key that has its suffix.
+// Without such a path, the default branch accepts only a key with no `@@`.
 const belongsTo = (
-  id: string,
+  id: FormId,
   name: string,
   key: string,
   branch: string | undefined
@@ -229,9 +232,8 @@ export const listStoredDraftIds = (
       : stored;
     if (!key?.startsWith(prefix) || !key.endsWith(suffix)) continue;
     const name = key.slice(prefix.length);
-    const id = name.slice(0, name.length - suffix.length);
-    if (id.length === 0 || !belongsTo(id, name, key, branch)) continue;
-    const formId = id as FormId;
+    const formId = name.slice(0, name.length - suffix.length) as FormId;
+    if (formId.length === 0 || !belongsTo(formId, name, key, branch)) continue;
     if (
       readDraft(formId, userId, branch) ||
       readWaitingDrafts(formId, userId, branch).length > 0
@@ -327,7 +329,7 @@ export const moveDraftsToBranch = (
  * The copies of `to` stay.
  * A moved live copy waits behind a live copy of `to`.
  * A failed write puts the keys of `to` back.
- * A failed write leaves `from` as it was.
+ * A failed write does not change `from`.
  */
 export const moveDrafts = (
   from: FormId,

@@ -961,7 +961,6 @@ describe('branches', () => {
       delete DATA[name];
     });
   };
-  // Loads the admin again, as a browser reload does.
   const loadOn = (branch: string | undefined, hash: string) => {
     simulateReload();
     localStorage.setItem(
