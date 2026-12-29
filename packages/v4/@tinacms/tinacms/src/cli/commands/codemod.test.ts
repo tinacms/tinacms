@@ -2560,6 +2560,36 @@ export default defineConfig({ schema: { collections: [Post] } });
     expect(out).not.toMatch(/field "|Other code can read this/);
   });
 
+  it('converts a plain field inside a `t.*` call', async () => {
+    await run(
+      withFields(
+        "[t.array({ name: 'b', templates: [{ name: 'x', fields: [{ type: 'string', name: 'h', list: false, required: true }] }] })]",
+        "import { t } from '@tinacms/tinacms';"
+      )
+    );
+
+    expect(squash(await config())).toContain(
+      "{ type: 'string', name: 'h', validators: [required()]}"
+    );
+  });
+
+  it('writes no file and no import for fields that are valid in both', async () => {
+    const fields = `export const fields = [
+  { type: 'string', name: 's' },
+  { type: 'object', name: 'o', fields: [{ type: 'image', name: 'i' }] },
+];
+`;
+    await run({
+      'tina/config.ts': configWith(
+        "import { fields } from './fields';",
+        "{ collections: [{ name: 'a', path: 'a', format: 'md', fields }] }"
+      ),
+      'tina/fields.ts': fields,
+    });
+
+    expect(await read('tina/fields.ts')).toBe(fields);
+  });
+
   it.each([
     [
       'a spread',
