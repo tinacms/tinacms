@@ -5,9 +5,14 @@ vi.mock('../packages/next-tinacms-s3/node_modules/tinacms', () => ({
   sanitizeFilename: (name: string) => name,
 }));
 
-import { S3Client } from '../packages/next-tinacms-s3/node_modules/@aws-sdk/client-s3';
 import { createMediaHandler } from '../packages/next-tinacms-s3/src/handlers';
 import { S3MediaStore } from '../packages/next-tinacms-s3/src/s3-media-store';
+import {
+  DeleteObjectCommand,
+  HeadObjectCommand,
+  ListObjectsCommand,
+  S3Client,
+} from '../packages/next-tinacms-s3/test-fixtures/aws-sdk';
 
 const jsonResponse = (status: number, body: unknown) =>
   ({
@@ -108,32 +113,27 @@ describe('S3MediaStore.persist', () => {
 /** A real store and handler over an in-memory bucket holding `keys`. */
 const bucketStore = (keys: string[], mediaRoot = '') => {
   const bucket = new Set(keys);
-  // The SDK's inherited `send` does not type-resolve from outside the package.
-  const client = S3Client.prototype as unknown as {
-    send(command: {
-      constructor: { name: string };
-      input: { Key?: string; Prefix?: string };
-    }): Promise<unknown>;
-  };
-  vi.spyOn(client, 'send').mockImplementation(async (command) => {
-    const { Key = '', Prefix = '' } = command.input;
-    switch (command.constructor.name) {
-      case 'HeadObjectCommand':
-        if (!bucket.has(Key)) throw { $metadata: { httpStatusCode: 404 } };
-        return { $metadata: { httpStatusCode: 200 } };
-      case 'DeleteObjectCommand':
-        bucket.delete(Key);
-        return {};
-      case 'ListObjectsCommand':
-        return {
-          Contents: [...bucket]
-            .filter((key) => key.startsWith(Prefix))
-            .filter((key) => !key.slice(Prefix.length).includes('/'))
-            .map((Key) => ({ Key })),
-        };
-      default:
-        throw new Error(`unexpected ${command.constructor.name}`);
+  vi.spyOn(S3Client.prototype, 'send').mockImplementation(async (command) => {
+    if (command instanceof HeadObjectCommand) {
+      if (!bucket.has(command.input.Key)) {
+        throw { $metadata: { httpStatusCode: 404 } };
+      }
+      return { $metadata: { httpStatusCode: 200 } };
     }
+    if (command instanceof DeleteObjectCommand) {
+      bucket.delete(command.input.Key);
+      return {};
+    }
+    if (command instanceof ListObjectsCommand) {
+      const { Prefix = '' } = command.input;
+      return {
+        Contents: [...bucket]
+          .filter((key) => key.startsWith(Prefix))
+          .filter((key) => !key.slice(Prefix.length).includes('/'))
+          .map((Key) => ({ Key })),
+      };
+    }
+    throw new Error('unexpected S3 command');
   });
   putFetch.mockImplementation(async (signedUrl: string) => {
     const { pathname } = new URL(signedUrl);
