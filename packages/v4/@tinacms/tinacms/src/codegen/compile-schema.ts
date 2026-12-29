@@ -6,7 +6,7 @@ import { capabilityProvider } from '../core/mount';
 import { composeOverridableRegistry } from '../core/overridable-registry';
 import { SEARCH_INDEX_HOOK } from '../core/search/index-contract';
 import { isRecord } from '../utils/is-record';
-import { fieldsetsOf, scalarItemOf } from '../core/schema/children';
+import { fieldsOf, fieldsetsOf, scalarItemOf } from '../core/schema/children';
 import type { FieldProvision, PluginManifest } from '../core/plugin';
 import {
   ALLOWED_ACTION_NAMES,
@@ -85,6 +85,7 @@ const ofAsList = (field: FieldSchema): FieldSchema[] => {
 const fieldTypesIn = (fields: FieldSchema[]): string[] =>
   fields.flatMap((field) => [
     field.type,
+    ...fieldTypesIn(fieldsOf(field) ?? []),
     ...templateFieldTypesIn(field.templates),
     ...fieldTypesIn(ofAsList(field)),
   ]);
