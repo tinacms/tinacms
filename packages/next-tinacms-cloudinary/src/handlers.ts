@@ -35,7 +35,9 @@ export const createMediaHandler = (
   config: CloudinaryConfig,
   options?: CloudinaryOptions
 ) => {
-  cloudinary.config(Object.assign({ secure: true }, config));
+  cloudinary.config(
+    Object.assign({ secure: true }, config, { hide_sensitive: true })
+  );
 
   return async (req: NextApiRequest, res: NextApiResponse) => {
     const isAuthorized = await config.authorized(req, res);
