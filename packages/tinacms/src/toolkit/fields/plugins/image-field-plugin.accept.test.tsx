@@ -165,7 +165,6 @@ describe('image field accept guard', () => {
 
   const cloudinary = 'https://res.cloudinary.com/demo/image/upload/v1/';
 
-  // `name` at `address` counts as `type`.
   it.each([
     ['photo.png', 'photo.png.tiff', 'tiff'],
     ['photo.png', 'photo.png.heic', 'heic'],

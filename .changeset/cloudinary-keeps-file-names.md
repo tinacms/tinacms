@@ -17,7 +17,7 @@ Browse and upload on Cloudinary accounts in dynamic folder mode, the default sin
 
 Cloudinary uploads ask for the finished file, even when the upload preset is set to upload in the background.
 
-An image field with `accept` reads the file type from a Cloudinary address, so a saved name such as `photo.jpg-1` is accepted.
+An image field with `accept` reads the file type from a Cloudinary address, so a saved name such as `photo.jpg-1` is accepted. A file whose address shows another type is now refused, such as `photo.png` stored as `photo.png.tiff` in a PNG field.
 
 Browse Cloudinary folders whose name has `&`, `+` or `#`.
 
