@@ -126,8 +126,7 @@ const adoptSavedValues = (
       setValue(write.address, write.value);
     }
   };
-  // Before the loop: each setValue writes to the store, which could take a waiting
-  // document half way through.
+  // Before the loop: a setValue must not make the store take a waiting document.
   store.dropWaiting(formId);
   let rewritten = false;
   for (const address of Object.keys(saved).map(toFieldAddress)) {
@@ -607,8 +606,7 @@ export function saveDocument(
       const savedDocument = saved ? saved.document : digested;
       const received = receivedOf(formId);
       const during = received === before ? undefined : received;
-      // Without a returned document, one that the page passed during the write is the
-      // stored one.
+      // With nothing returned, a document passed during the write is the stored one.
       const stored =
         !saved && during
           ? during

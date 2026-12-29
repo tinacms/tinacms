@@ -32,7 +32,6 @@ import { DocumentScope } from './document-scope';
 const PAGE = 'content/posts/a.mdx';
 const FORM = toFormId(PAGE);
 const doc = (title: string, tag = 't'): TinaDocument => ({ title, tag });
-
 const fields = [
   { name: 'title', type: 'string', label: 'Title', validators: [required()] },
   { name: 'tag', type: 'string', label: 'Tag' },
@@ -65,7 +64,6 @@ function Probes() {
     </>
   );
 }
-/** Waits until the admin has the document. */
 const Gate = ({ children }: { children: ReactNode }) =>
   use(FormScopeContext) ? children : null;
 
@@ -93,7 +91,6 @@ const gate = () => {
   return { wait, open };
 };
 
-/** One open form, in the admin or on a page, and what its last save wrote. */
 interface OpenForm {
   passes: (document: TinaDocument | undefined) => Promise<void>;
   leaveAndReturn: (meanwhile?: () => Promise<void>) => Promise<void>;
@@ -122,7 +119,6 @@ const saveTyping = async (value: string, during = async () => {}) => {
 };
 
 const openAdmin = async (
-  /** Null for a document with no file. */
   start: TinaDocument | null = doc('A'),
   shape: CollectionSchema = collection,
   children = <Probes />
@@ -203,9 +199,14 @@ const openAdmin = async (
   };
 };
 
-type Passes = 'fixed' | 'inline' | 'updates';
+const pageConfig = () =>
+  asResolvedConfig({
+    plugins: [stringFieldPlugin, coreValidatorsPlugin],
+    schema: { collections: [] },
+  });
+
 const openPage = async (
-  passes: Passes = 'fixed',
+  passes: 'fixed' | 'inline' | 'updates' = 'fixed',
   returnsEntry = false,
   start: { document?: TinaDocument } = { document: doc('A') }
 ): Promise<OpenForm> => {
@@ -243,12 +244,7 @@ const openPage = async (
     );
   }
   render(
-    <TinaProvider
-      config={asResolvedConfig({
-        plugins: [stringFieldPlugin, coreValidatorsPlugin],
-        schema: { collections: [] },
-      })}
-    >
+    <TinaProvider config={pageConfig()}>
       <Page />
     </TinaProvider>
   );
@@ -330,17 +326,6 @@ const theirSaves: Case[] = [
   ],
 ];
 
-const revertAfterSave: Case = [
-  'a revert after leaving, returning and saving',
-  async (form) => {
-    await type('M');
-    await form.leaveAndReturn();
-    await press('save');
-    await form.passes(doc('A'));
-  },
-  'A',
-];
-
 const reverts: Case[] = ['undo', 'discard'].flatMap((how) => {
   const back = () => (how === 'undo' ? type('X') : press('discard'));
   return [
@@ -367,6 +352,16 @@ const reverts: Case[] = ['undo', 'discard'].flatMap((how) => {
     ],
   ] satisfies Case[];
 });
+reverts.push([
+  'a revert after leaving, returning and saving',
+  async (form) => {
+    await type('M');
+    await form.leaveAndReturn();
+    await press('save');
+    await form.passes(doc('A'));
+  },
+  'A',
+]);
 
 const ownSaves: Case[] = [
   [
@@ -417,7 +412,7 @@ describe.each([
   ['a page that updates', () => openPage('updates')],
   ['a page that updates, with the entry', () => openPage('updates', true)],
 ])('the form in %s', (_, open) => {
-  it.each([...theirSaves, revertAfterSave, ...reverts, ...ownSaves])(
+  it.each([...theirSaves, ...reverts, ...ownSaves])(
     'shows and keeps %s',
     async (_name, steps, title) => {
       const form = await open();
@@ -484,35 +479,48 @@ describe('the form on a page', () => {
     await expectNextSave(form, 'M');
   });
 
-  it('shows one document in two providers on one path', async () => {
-    const config = asResolvedConfig({
-      plugins: [stringFieldPlugin, coreValidatorsPlugin],
-      schema: { collections: [] },
-    });
-    const both = (first: TinaDocument, second: TinaDocument) => (
-      <TinaProvider config={config}>
-        {[first, second].map((document, index) => (
-          <FormProvider
-            key={index === 0 ? 'first' : 'second'}
-            collection={collection}
-            path={PAGE}
-            document={document}
-          >
-            <Field address={toFieldAddress('title')} />
-          </FormProvider>
-        ))}
-      </TinaProvider>
-    );
-    const [a, b, newer] = [doc('A'), doc('B'), doc('T')];
-    const titles = () =>
-      screen.getAllByRole<HTMLInputElement>('textbox').map((el) => el.value);
-    const view = render(both(a, b));
+  const providers = (documents: (TinaDocument | undefined)[], path = PAGE) => (
+    <TinaProvider config={pageConfig()}>
+      {documents.map((document, index) => (
+        <FormProvider
+          key={index === 0 ? 'first' : 'second'}
+          collection={collection}
+          path={path}
+          document={document}
+        >
+          <Field address={toFieldAddress('title')} />
+        </FormProvider>
+      ))}
+    </TinaProvider>
+  );
+  const boxes = () => screen.getAllByRole<HTMLInputElement>('textbox');
+  const titles = () => boxes().map((el) => el.value);
+  const open = async (documents: (TinaDocument | undefined)[]) => {
+    const view = render(providers(documents));
     await opened();
     await settle();
+    return async (...next: Parameters<typeof providers>) => {
+      view.rerender(providers(...next));
+      await settle();
+    };
+  };
+
+  it('shows one document in two providers on one path', async () => {
+    const b = doc('B');
+    const shows = await open([doc('A'), b]);
     expect(titles()).toEqual(['B', 'B']);
-    view.rerender(both(newer, b));
-    await settle();
+    await shows([doc('T'), b]);
     expect(titles()).toEqual(['T', 'T']);
+  });
+
+  it('keeps typed text through another path and a later second provider', async () => {
+    const shows = await open([doc('A'), undefined]);
+    fireEvent.change(boxes()[0], { target: { value: 'typed' } });
+    await settle();
+    await shows([undefined], 'content/posts/b.mdx');
+    await shows([doc('A'), undefined]);
+    await shows([doc('A'), doc('A')]);
+    expect(titles()).toEqual(['typed', 'typed']);
   });
 });
 
@@ -559,20 +567,19 @@ describe('the form in the admin', () => {
         <Toaster />
       </>
     );
-    const save = () => press('Save');
     await type('M');
     refusal = doc('A', 'theirs');
-    await save();
+    await press('Save');
     expect(input('Title')).toHaveValue('A');
     await press('Resume');
-    await save();
+    await press('Save');
     expect(form.written()).toEqual(doc('M', 'theirs'));
     await type('M2');
-    await save();
+    await press('Save');
     await form.passes(doc('M', 'theirs'));
     expect(input('Title')).toHaveValue('M');
     await type('t2', 'Tag');
-    await save();
+    await press('Save');
     expect(form.written()).toEqual(doc('M', 't2'));
   });
 

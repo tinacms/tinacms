@@ -240,8 +240,7 @@ export function TinaProvider({
   );
 }
 
-// The form and the document that the fields were last mounted on. It decides only when
-// the fields mount again. Their values come from the store.
+// What the fields last mounted on. It decides only when they mount again.
 interface Seeded {
   formId: FormId;
   base: FormValues;
@@ -432,7 +431,7 @@ function useSeededFormSync(
 ) {
   const reseeds = useRef(0);
   const seeded = useRef<Seeded | null>(null);
-  const openedEmpty = useRef(false);
+  const openedEmpty = useRef<FormId | null>(null);
   const [seedKey, setSeedKey] = useState(() => `${formId}#${reseeds.current}`);
   const view = useFormViewStore(formId);
   const dropFieldTargets = useCallback(() => {
@@ -491,18 +490,27 @@ function useSeededFormSync(
 
   const receive = useEffectEvent(() => {
     const store = readFormStore();
-    // The first document replaces text that was typed on an empty form. Its draft waits
-    // for Resume.
-    if (passed && openedEmpty.current) store.removeForm(formId);
+    const values = toFormValues(ingested);
+    // The first document replaces text typed on an empty form. Its draft waits for Resume.
+    if (
+      passed &&
+      openedEmpty.current === formId &&
+      !store.forms[formId]?.received
+    ) {
+      store.removeForm(formId);
+    }
     const opening =
       seeded.current?.formId !== formId || !readFormStore().forms[formId];
-    store.registerForm(formId, toFormValues(ingested), equal, {
-      opening,
-      passed,
-    });
+    store.registerForm(formId, values, equal, { opening, passed });
     store.registerCollection(formId, collectionName);
     if (opening || passed) {
-      openedEmpty.current = !passed && !isEdited(readFormStore().forms[formId]);
+      const scope = readFormStore().forms[formId];
+      const empty =
+        !passed &&
+        scope &&
+        !isEdited(scope) &&
+        valuesEqual(baseOf(scope), values, equal);
+      openedEmpty.current = empty ? formId : null;
     }
     followStore();
   });
