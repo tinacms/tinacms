@@ -5,10 +5,13 @@ import type { Item } from './report';
 
 const ADAPTER = '`@tinacms/tinacms/adapters/react`';
 const NOT_YET = 'No v4 replacement yet.';
+const TINACMS_PACKAGE =
+  'Replace it with `@tinacms/tinacms` when no import needs it.';
+const OTHER_NAMES = 'Another name of this module has no v4 replacement yet.';
 const GENERAL =
   'v4 has no `tinacms` package. Replace this. Admin code, such as a custom field, becomes a v4 plugin (`_docs/plugins.md`).';
-const USE_TINA = `\`useTina\` from ${ADAPTER} takes \`{ data, document }\`. v3 takes \`{ query, variables, data }\`. It returns \`data\`, \`isEditing\` and \`tinaField\`, and no \`isClient\`.`;
-const TINA_FIELD = `\`tinaField\` from ${ADAPTER} takes \`(address, document)\`. v3 takes \`(object, property)\`. It returns attributes, not a string. Spread them on the element.`;
+const USE_TINA = `\`useTina\` from ${ADAPTER} takes \`{ data, document }\`. v3 takes \`{ query, variables, data }\`. v4 returns \`data\`, \`isEditing\` and \`tinaField\`, and no \`isClient\`.`;
+const TINA_FIELD = `\`tinaField\` from ${ADAPTER} takes \`(address, document)\`. v3 takes \`(object, property)\`. v4 returns attributes, not a string. Spread them on the element.`;
 const RICH_TEXT = `${ADAPTER} has the names of this module. \`TinaMarkdown\` does not take \`null\` or \`undefined\` as \`content\`. A \`table\` component gets its rows as \`children\`, not as \`tableRows\`.`;
 
 type Entry = (name?: string) => string;
@@ -21,14 +24,14 @@ const same =
 const reactModule: Entry = (name) => {
   if (name === 'useTina') return USE_TINA;
   if (name === 'tinaField') return TINA_FIELD;
-  const rest = 'Another name of this module has no v4 replacement yet.';
-  return name === undefined ? `${USE_TINA} ${TINA_FIELD} ${rest}` : rest;
+  return name === undefined
+    ? `${USE_TINA} ${TINA_FIELD} ${OTHER_NAMES}`
+    : NOT_YET;
 };
 
 const fieldModule: Entry = (name) => {
   if (name === 'tinaField') return TINA_FIELD;
-  const rest = 'Another name of this module has no v4 replacement yet.';
-  return name === undefined ? `${TINA_FIELD} ${rest}` : rest;
+  return name === undefined ? `${TINA_FIELD} ${OTHER_NAMES}` : NOT_YET;
 };
 
 const schemaName = (v4: string) => `Use ${v4} from \`@tinacms/tinacms\`.`;
@@ -36,7 +39,7 @@ const schemaName = (v4: string) => `Use ${v4} from \`@tinacms/tinacms\`.`;
 const TINACMS_NAMES = new Map([
   ['defineConfig', schemaName('`defineConfig`')],
   ['defineStaticConfig', schemaName('`defineConfig`')],
-  ['defineSchema', 'Delete the call and keep its argument.'],
+  ['defineSchema', 'Replace the call with its argument.'],
   ['Collection', schemaName('`CollectionSchema`')],
   ['TinaField', schemaName('`FieldSchema`')],
   [
@@ -47,7 +50,7 @@ const TINACMS_NAMES = new Map([
 
 const tinacms: Entry = (name) => TINACMS_NAMES.get(name ?? '') ?? GENERAL;
 
-// The rows of `DEPRECATIONS.md` and `INTEGRATIONS.md`, and the v3 entry points.
+// The rows of `DEPRECATIONS.md` and `INTEGRATIONS.md`.
 const INTERNAL = 'Remove it. v4 has this inside `@tinacms/tinacms`.';
 const planned = (name: string) =>
   `No v4 package yet. The plan names it \`${name}\`.`;
@@ -57,9 +60,10 @@ const PACKAGES: Record<string, string> = {
   '@tinacms/datalayer':
     'Use the Level adapter for your database and the local content plugin in `@tinacms/tinacms`.',
   '@tinacms/metrics': INTERNAL,
-  '@tinacms/schema-tools': 'Use the same export from `@tinacms/tinacms`.',
+  '@tinacms/schema-tools':
+    '`@tinacms/tinacms` has the v4 schema types. Some names differ.',
   '@tinacms/scripts': 'No action. It is internal tooling.',
-  '@tinacms/vercel-previews': 'Use the preview helpers in `@tinacms/bridge`.',
+  '@tinacms/vercel-previews': NOT_YET,
   '@tinacms/cli':
     'Install `@tinacms/tinacms` in its place. The `tinacms` command moves with it.',
   '@tinacms/react-modals': 'Use the Headless UI or Radix primitives.',
@@ -129,7 +133,8 @@ const moduleOf = (
 /** A file that the search reads, with what the run replaces in it. */
 export interface SiteFile {
   file: string;
-  text: string;
+  /** `undefined` when the command cannot read the file. */
+  text: string | undefined;
   edits: Edit[];
 }
 
@@ -188,10 +193,12 @@ const importedNames = (file: string, text: string): Map<number, Imported[]> => {
   return found;
 };
 
-// The same quote directly before and after, with no space between: a path.
-const QUOTED = /(['"`])(?=((?:(?!\1)\S)+)\1)/g;
+const QUOTED =
+  /(['"`])(?=((?:(?:\.{0,2}|[~@#])\/(?:(?!\1).)+|(?:(?!\1)\S)+))\1)/g;
 
-const sourceItems = ({ file, text, edits }: SiteFile): Item[] => {
+type ReadFile = SiteFile & { text: string };
+
+const sourceItems = ({ file, text, edits }: ReadFile): Item[] => {
   const found = [...text.matchAll(QUOTED)].flatMap((match) => {
     const specifier = match[2]!;
     const module = moduleOf(specifier, file);
@@ -220,28 +227,42 @@ const sourceItems = ({ file, text, edits }: SiteFile): Item[] => {
   });
 };
 
-const SCRIPT =
-  'v4 has no `dev` or `build`. Run `tinacms codegen` when the schema changes. Start and build the site with its own command (`packages/v4/README.md`, "The CLI stays out of the pipeline").';
+const V4_COMMANDS = ['init', 'codegen', 'codemod', 'search'];
+const DEV_OR_BUILD =
+  'v4 has only the `init`, `codegen`, `codemod` and `search` commands. It has no `dev` or `build`. Run `tinacms codegen` when the schema changes. Start the site with its own command. Build it with its own command too.';
+const INIT_BACKEND = 'v4 has no `init backend`.';
+const SEARCH_INDEX = 'For `search-index`, run `tinacms search reindex`.';
 const DEPENDENCY_LISTS = [
   'dependencies',
   'devDependencies',
   'peerDependencies',
   'optionalDependencies',
 ];
-const COMMAND = /(?<=^|[\s'"`/])tinacms(?=[\s'"`]|$)/g;
-const V4_COMMAND = /^\s+(init|codegen|codemod|search)(?=[\s'"`]|$)/;
+// A shell operator ends a word, as a space does.
+const COMMAND = /(?<=^|[\s'"`/&|;()<>])tinacms(?=[\s'"`&|;()<>]|$)/g;
+const NEXT_WORDS = /^\s+([^\s'"`&|;()<>]+)(?:\s+([^\s'"`&|;()<>]+))?/;
 
-const namesV3Command = (script: string): boolean =>
-  [...script.matchAll(COMMAND)].some(
-    (match) => !V4_COMMAND.test(script.slice(match.index + match[0].length))
-  );
+const commandAction = (word?: string, then?: string): string | undefined => {
+  if (word === 'init' && then === 'backend') return INIT_BACKEND;
+  if (word === 'search-index') return SEARCH_INDEX;
+  return word && V4_COMMANDS.includes(word) ? undefined : DEV_OR_BUILD;
+};
+
+/** Empty when the script needs no change. */
+const scriptAction = (script: string): string => {
+  const actions = [...script.matchAll(COMMAND)].map((match) => {
+    const next = NEXT_WORDS.exec(script.slice(match.index + match[0].length));
+    return commandAction(next?.[1], next?.[2]);
+  });
+  return [...new Set(actions.filter(Boolean))].join(' ');
+};
 
 const propertiesOf = (node: ts.Node | undefined) =>
   node && ts.isObjectLiteralExpression(node)
     ? node.properties.filter(ts.isPropertyAssignment)
     : [];
 
-const packageItems = ({ file, text }: SiteFile): Item[] => {
+const packageItems = ({ file, text }: ReadFile): Item[] => {
   try {
     JSON.parse(text);
   } catch {
@@ -264,20 +285,15 @@ const packageItems = ({ file, text }: SiteFile): Item[] => {
       if (!ts.isStringLiteral(name)) return [];
       const at = { file, pos: name.getStart(source), name: name.text };
       if (list === 'scripts') {
-        return ts.isStringLiteral(initializer) &&
-          namesV3Command(initializer.text)
-          ? [
-              {
-                ...at,
-                kind: 'script',
-                title: 'script that names `tinacms`',
-                action: SCRIPT,
-              },
-            ]
-          : [];
+        const action = ts.isStringLiteral(initializer)
+          ? scriptAction(initializer.text)
+          : '';
+        const title = 'script that names `tinacms`';
+        return action ? [{ ...at, kind: 'script', title, action }] : [];
       }
       if (!DEPENDENCY_LISTS.includes(list)) return [];
-      const action = name.text === 'tinacms' ? GENERAL : PACKAGES[name.text];
+      const action =
+        name.text === 'tinacms' ? TINACMS_PACKAGE : PACKAGES[name.text];
       return action
         ? [{ ...at, kind: 'dependency', title: name.text, action }]
         : [];
@@ -285,10 +301,19 @@ const packageItems = ({ file, text }: SiteFile): Item[] => {
   });
 };
 
-/** Each v3 module name in quotes, and each v3 script and dependency. */
+const unreadable = (file: string): Item => ({
+  file,
+  pos: 0,
+  kind: 'file',
+  title: 'unreadable file',
+  action:
+    'The command cannot read it. Restore read access. Then run the same command again.',
+});
+
 export const siteItems = (files: SiteFile[]): Item[] =>
-  files.flatMap((file) =>
-    path.posix.basename(file.file) === 'package.json'
-      ? packageItems(file)
-      : sourceItems(file)
-  );
+  files.flatMap(({ file, text, edits }) => {
+    if (text === undefined) return [unreadable(file)];
+    const items =
+      path.posix.basename(file) === 'package.json' ? packageItems : sourceItems;
+    return items({ file, text, edits });
+  });

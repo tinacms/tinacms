@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import {
+  chmod,
   mkdir,
   mkdtemp,
   readFile,
@@ -20,7 +21,7 @@ import { runCli } from '../index';
 let root: string;
 
 const NOTE =
-  'This list is not complete. It does not cover settings inside `t.*` calls or beside them in a template. It lists v3 module names in quotes in .ts, .tsx, .js, .jsx, .mjs, .mts, .cts, .cjs, .astro, .vue and .svelte files, and v3 scripts and dependencies in `package.json`. `tinacms codegen` and your type checker name most of what is left. `git grep tinacms` finds every other use of the package.';
+  'This list is not complete. It does not cover settings inside `t.*` calls or beside them in a template. It lists v3 module names in quotes in .ts, .tsx, .js, .jsx, .mjs, .mts, .cts, .cjs, .astro, .vue and .svelte files. It also lists v3 scripts and dependencies in `package.json`. `tinacms codegen` and your type checker name most of what is left. `git grep tinacms` finds every other use of the package.';
 const NOTHING = `Found nothing to change or list.\n\n${NOTE}`;
 const MEDIA = 'media: v4 sets media on its plugins. Do these in order.';
 
@@ -1921,11 +1922,17 @@ import { tinaField as other, helper } from 'tinacms/dist/tina-field';
     expect(entry('site/a.tsx:1  import "tinaField"')).toContain(
       'takes `(address, document)`. v3 takes `(object, property)`'
     );
-    expect(entry('site/a.tsx:1  import "useEditState"')).toContain(
-      'no v4 replacement yet'
+    expect(entry('site/a.tsx:1  import "useEditState"')).toBe(
+      'tinacms/dist/react: No v4 replacement yet.'
     );
-    expect(entry('site/a.tsx:4  import "helper"')).toContain(
-      'no v4 replacement yet'
+    expect(entry('site/a.tsx:4  import "helper"')).toBe(
+      'tinacms/dist/tina-field: No v4 replacement yet.'
+    );
+    expect(entry('site/a.tsx:1  import "useTina"')).toContain(
+      'v4 returns `data`'
+    );
+    expect(entry('site/a.tsx:1  import "tinaField"')).toContain(
+      'v4 returns attributes'
     );
     for (const place of [
       'site/a.tsx:2  import "TinaMarkdown"',
@@ -1940,6 +1947,8 @@ import { tinaField as other, helper } from 'tinacms/dist/tina-field';
   it('lists the generated folder from the path of the file, and v3 packages', async () => {
     const out = await listed({
       'tina/pages/a.ts': "import client from '../__generated__/client';\n",
+      'site/c.ts':
+        "import client from './my site/tina/__generated__/client';\n",
       'site/b.ts': `import q from '@/tina/__generated__/types';
 import s from '@tinacms/schema-tools/dist/x';
 import c from 'next-tinacms-cloudinary';
@@ -1950,13 +1959,16 @@ import u from './__generated__/client';
     expect(placesOf(out)).toEqual(
       [
         'tina/pages/a.ts:1  import "default"',
+        'site/c.ts:1  import "default"',
         'site/b.ts:1  import "default"',
         'site/b.ts:2  import "default"',
         'site/b.ts:3  import "default"',
       ].sort()
     );
     expect(out).toContain('tina/__generated__: No v4 replacement yet.');
-    expect(out).toContain('Use the same export from `@tinacms/tinacms`.');
+    expect(out).toContain(
+      '@tinacms/schema-tools: `@tinacms/tinacms` has the v4 schema types. Some names differ.'
+    );
     expect(out).toContain(
       'No v4 package yet. The plan names it `@tinacms/cloudinary`.'
     );
@@ -2124,7 +2136,155 @@ export const Post: Collection = { name: 'post', path: 'posts', format: 'md', fie
         ].map(dependency),
       ].sort()
     );
-    expect(out).toContain('v4 has no `dev` or `build`. Run `tinacms codegen`');
+    expect(out).toContain(
+      'It has no `dev` or `build`. Run `tinacms codegen` when the schema changes.'
+    );
+    expect(out).toContain(
+      'tinacms: Replace it with `@tinacms/tinacms` when no import needs it.'
+    );
+    expect(out).not.toContain('README');
     expect(await read('package.json')).toBe(manifest);
+  });
+});
+
+describe('runCli codemod and the site report, round 2', () => {
+  const posts = (dir: string) => ({
+    'tina/config.ts': configWith(
+      `import { Post } from '${dir}';`,
+      '{ collections: [Post] }'
+    ),
+  });
+  const typedPost = `import type { Collection } from 'tinacms';
+export const Post: Collection = { name: 'post', path: 'posts', format: 'md', fields: [] };
+`;
+  const converted = 'export const Post: CollectionSchema =';
+
+  it.each([
+    ['without an extension', './post', 'tina/post.ts'],
+    ['of a folder', './post', 'tina/post/index.ts'],
+    ['through a `paths` alias', '@tina/post', 'tina/post.ts'],
+  ])('follows an import %s in a NodeNext project', async (_, from, file) => {
+    await project({
+      ...posts(from),
+      'package.json': '{ "type": "module" }\n',
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: {
+          module: 'NodeNext',
+          moduleResolution: 'NodeNext',
+          paths: { '@tina/*': ['./tina/*'] },
+        },
+      }),
+      [file]: typedPost,
+    });
+
+    const { err } = await codemod();
+
+    expect(err).toBe('');
+    expect(await read(file)).toContain(converted);
+  });
+
+  it('edits the `import` file of a mapping under `module: commonjs`', async () => {
+    const mapping = { import: './lib/esm.ts', require: './lib/cjs.ts' };
+    await project({
+      ...posts('#post'),
+      'package.json': JSON.stringify({ imports: { '#post': mapping } }),
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { module: 'commonjs', moduleResolution: 'bundler' },
+      }),
+      'lib/esm.ts': typedPost,
+      'lib/cjs.ts': typedPost,
+    });
+
+    await codemod();
+
+    expect(await read('lib/esm.ts')).toContain(converted);
+    expect(await read('lib/cjs.ts')).toBe(typedPost);
+  });
+
+  it('names each v4 schema helper and the packages with no replacement', async () => {
+    const out = await listed({
+      'site/a.ts': `import { defineSchema } from 'tinacms';
+import '@tinacms/vercel-previews';
+`,
+    });
+
+    expect(out).toContain('tinacms: Replace the call with its argument.');
+    expect(out).toContain('@tinacms/vercel-previews: No v4 replacement yet.');
+  });
+
+  it.each([
+    ['next build&&tinacms build', ['dev or build']],
+    ['(tinacms dev)', ['dev or build']],
+    ['tinacms&& next dev', ['dev or build']],
+    ['tinacms codegen; next dev', []],
+    ['x&&tinacms codegen&&y', []],
+    ['TINA=1 tinacms codegen|cat', []],
+    ['tinacms init;next dev', []],
+    ['tinacms init backend', ['init backend']],
+    ['tinacms search-index', ['search reindex']],
+    [
+      'tinacms search-index && tinacms build',
+      ['search reindex', 'dev or build'],
+    ],
+  ])('reads the script `%s`', async (script, expected) => {
+    const out = await listed({
+      'package.json': JSON.stringify({ scripts: { a: script } }),
+    });
+
+    const [heading = ''] = Object.keys(siteSection(out));
+    const said = {
+      'dev or build': 'It has no `dev` or `build`.',
+      'init backend': 'v4 has no `init backend`.',
+      'search reindex': 'run `tinacms search reindex`',
+    };
+    for (const [key, text] of Object.entries(said)) {
+      expect(heading.includes(text)).toBe(expected.includes(key));
+    }
+    expect(placesOf(out)).toHaveLength(expected.length ? 1 : 0);
+  });
+
+  // Windows and root ignore these permissions.
+  const canDeny = process.platform !== 'win32' && process.getuid?.() !== 0;
+
+  it.skipIf(!canDeny).each([['--dry-run'], []])(
+    'names a file that it cannot read %s',
+    async (...args) => {
+      await project({
+        'tina/config.ts': V4_CONFIG,
+        'site/a.vue': "import 'tinacms';\n",
+        'closed/b.ts': '',
+        'closed/package.json': '{}\n',
+        'gone.ts': "import 'tinacms';\n",
+      });
+      await rm(path.join(root, 'gone.ts'));
+      await chmod(path.join(root, 'site/a.vue'), 0o000);
+      await chmod(path.join(root, 'closed'), 0o000);
+      try {
+        const { code, out, err } = await codemod(...args);
+
+        expect({ code, err }).toEqual({ code: 0, err: '' });
+        expect(siteSection(out)).toEqual({
+          'unreadable file: The command cannot read it. Restore read access. Then run the same command again.':
+            [
+              'closed/b.ts:1  file',
+              'closed/package.json:1  file',
+              'site/a.vue:1  file',
+            ],
+        });
+        expect(out).not.toContain('Found nothing to change or list.');
+      } finally {
+        await chmod(path.join(root, 'closed'), 0o755);
+      }
+    }
+  );
+
+  it.skipIf(!canDeny)('stops on a config that it cannot read', async () => {
+    await project({ 'tina/config.ts': V4_CONFIG });
+    await chmod(path.join(root, 'tina/config.ts'), 0o000);
+
+    const { code, err } = await codemod();
+
+    expect(code).toBe(1);
+    expect(err).toContain('config.ts');
   });
 });

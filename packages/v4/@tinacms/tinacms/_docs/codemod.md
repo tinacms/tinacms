@@ -70,13 +70,19 @@ It lists each line that holds one of these names in quotes:
 - A package in [`DEPRECATIONS.md`](../../../DEPRECATIONS.md) or [`INTEGRATIONS.md`](../../../INTEGRATIONS.md), or a path inside one.
 - A path with `tina/__generated__` in it. The command reads a path that starts with `.` from the folder of its file.
 
-A listed line is not always an import. It can be a comment or a bundler option. A static `import` or `export … from` also shows its imported names. An `.astro`, `.vue` or `.svelte` file shows no imported names.
+A listed line is not always an import. It can be a comment or a bundler option. The command also shows each name of a default import, of `import { … }` and of `export { … } from`. An `.astro`, `.vue` or `.svelte` file shows no imported names.
 
 ### `package.json`
 
 The command lists each script with the word `tinacms`. It does not list the script when `init`, `codegen`, `codemod` or `search` follows each such word. It also lists each v3 package in the dependencies.
 
-v4 has no `dev` or `build` command. Run `tinacms codegen` when the schema changes. Start and build the site with its own command.
+`init backend` is not v4's `init`. The command lists it, because v4 has no `init backend`.
+
+v4 has no `dev` or `build` command. Run `tinacms codegen` when the schema changes. Start the site with its own command. Build it with its own command too. In place of `tinacms search-index`, run `tinacms search reindex`.
+
+### Files that the command cannot read
+
+The site section lists a source file or a `package.json` that the command cannot read. Restore read access. Then run the same command again. An unreadable config file stops the run.
 
 ### How the v4 calls differ
 

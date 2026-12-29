@@ -20,7 +20,6 @@ export const readText = (file: string): string | undefined =>
 
 export const EDITABLE = /\.(ts|tsx|js|jsx|mjs)$/;
 
-/** What the site report searches. Its `package.json` files come too. */
 const SEARCHED =
   /(\.([cm]?[jt]s|tsx|jsx|astro|vue|svelte)|(^|\/)package\.json)$/;
 
@@ -46,8 +45,14 @@ export const listProjectFiles = async (root: string): Promise<string[]> => {
       try {
         const regular = (await lstat(full)).isFile();
         return regular && (await realpath(full)) === full ? full : undefined;
-      } catch {
-        return undefined;
+      } catch (cause) {
+        // Any other error: the report names the file that it cannot read.
+        if (cause instanceof Error && 'code' in cause) {
+          if (cause.code === 'ENOENT' || cause.code === 'ENOTDIR') {
+            return undefined;
+          }
+        }
+        return full;
       }
     })
   );
@@ -119,22 +124,26 @@ const compilerOptions = (
   };
 };
 
-// The mode picks the `import` or `require` condition of a package mapping.
+// esbuild takes the `import` condition of a package mapping for an `import`.
+// That mode finds no path without an extension in a NodeNext project.
 const resolveLiteral = (
   literal: ts.StringLiteralLike,
   source: ts.SourceFile,
   optionsFor: OptionsFor
 ) => {
   const options = optionsFor(source.fileName);
-  return ts.resolveModuleName(
-    literal.text,
-    source.fileName,
-    options,
-    ts.sys,
-    undefined,
-    undefined,
-    ts.getModeForUsageLocation(source, literal, options)
-  );
+  const resolve = (mode?: ts.ResolutionMode) =>
+    ts.resolveModuleName(
+      literal.text,
+      source.fileName,
+      options,
+      ts.sys,
+      undefined,
+      undefined,
+      mode
+    );
+  const imported = resolve(ts.ModuleKind.ESNext);
+  return imported.resolvedModule ? imported : resolve();
 };
 
 export const resolveModule = (

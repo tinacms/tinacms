@@ -126,19 +126,21 @@ export const runCodemod = async (options: CodemodOptions): Promise<void> => {
     ...originals[index]!,
   }));
 
-  const site = searched.flatMap((full) => {
+  const site = searched.map((full) => {
     const source = pass.project.program.getSourceFile(full);
     const text = source?.text ?? readText(full);
-    if (text === undefined) return [];
     const file = full.replaceAll('\\', '/');
-    return [{ file, text, edits: (source && pass.edits.get(source)) ?? [] }];
+    return { file, text, edits: (source && pass.edits.get(source)) ?? [] };
   });
   const found = siteItems(site);
   const scanned = new Map(site.map(({ file, text }) => [file, text]));
 
   // What each file in the list holds, if nobody saves it during the run.
   const expected = new Map([
-    ...found.map(({ file }) => [file, scanned.get(file)!] as const),
+    ...found.flatMap(({ file }) => {
+      const text = scanned.get(file);
+      return text === undefined ? [] : [[file, text] as const];
+    }),
     ...pass.items.map(
       ({ file }) =>
         [file, pass.project.program.getSourceFile(file)!.text] as const
@@ -251,7 +253,7 @@ const logDiffs = async (
 };
 
 const INCOMPLETE =
-  'This list is not complete. It does not cover settings inside `t.*` calls or beside them in a template. It lists v3 module names in quotes in .ts, .tsx, .js, .jsx, .mjs, .mts, .cts, .cjs, .astro, .vue and .svelte files, and v3 scripts and dependencies in `package.json`. `tinacms codegen` and your type checker name most of what is left. `git grep tinacms` finds every other use of the package.';
+  'This list is not complete. It does not cover settings inside `t.*` calls or beside them in a template. It lists v3 module names in quotes in .ts, .tsx, .js, .jsx, .mjs, .mts, .cts, .cjs, .astro, .vue and .svelte files. It also lists v3 scripts and dependencies in `package.json`. `tinacms codegen` and your type checker name most of what is left. `git grep tinacms` finds every other use of the package.';
 
 const logReport = async (
   items: Item[],
@@ -273,7 +275,8 @@ const logReport = async (
     formatReport(list, ({ file, pos }) => {
       const rewrite = dryRun ? undefined : rewritten.get(file);
       const at = rewrite ? movedPosition(pos, rewrite.edits) : pos;
-      const lines = texts.get(file)!.slice(0, at).split('\n');
+      // A file that the command cannot read has no text.
+      const lines = (texts.get(file) ?? '').slice(0, at).split('\n');
       return {
         path: path.relative(cwd, file).replaceAll('\\', '/'),
         line: lines.length,
