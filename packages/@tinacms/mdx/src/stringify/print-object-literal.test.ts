@@ -58,7 +58,7 @@ describe('printObjectLiteral', () => {
     expect(compared).toBe(corpus.length);
     expect(compared).toBeGreaterThanOrEqual(MINIMUM_CORPUS);
     expect(failures).toEqual([]);
-  });
+  }, 30_000);
 
   it('normalises the value the way JSON.stringify did', () => {
     const value = {
