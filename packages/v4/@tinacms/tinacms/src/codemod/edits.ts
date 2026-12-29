@@ -295,7 +295,10 @@ export const joinParts = (
     result += part.text;
   }
   const rest = /^[^\r\n]*/.exec(source.text.slice(next))![0];
-  return isLineComment(parts.at(-1)) && rest.trim()
+  const last = parts.at(-1);
+  // A comment on its own line stays alone on it.
+  const alone = multiline && !last?.sameLine && !!last?.text.startsWith('/');
+  return rest.trim() && (isLineComment(last) || alone)
     ? `${result}${newLine}`
     : result;
 };

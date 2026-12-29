@@ -3,6 +3,7 @@ import {
   applyEdits,
   commentsIn,
   type Edit,
+  eolOf,
   indentAt,
   joinParts,
   lineStartOf,
@@ -130,7 +131,7 @@ const replaceUi = (
     ...(settings.length
       ? inner
       : comments(ui.getStart(source) + 1, ui.end - 1)),
-    ...comments(ui.end, property.end),
+    ...comments(ui.end, end),
   ];
   if (!parts.length) return removeRange(source, start, end);
   return { start, end, text: joinParts(source, parts, end, indent, multiline) };
@@ -159,14 +160,15 @@ const splitUi = (
     ];
   });
   // A comment on the last line of `ui` stays with `ui`.
+  let behind = false;
   let at = outer.comma ?? property.end;
   const trailing = ts.getTrailingCommentRanges(source.text, at)?.at(-1)?.end;
   if (trailing && /^[ \t]*\r?\n/.test(source.text.slice(trailing))) {
     at = trailing;
+    behind = true;
   }
-  const gap = multiline
-    ? `${source.text.includes('\r\n') ? '\r\n' : '\n'}${indent}`
-    : ' ';
+  // Code behind a `//` comment would be part of it.
+  const gap = multiline || behind ? `${eolOf(source)}${indent}` : ' ';
   const text = `${gap}${joinParts(source, parts, at, indent, multiline)}`;
   if (outer.comma !== undefined) edits.push({ start: at, end: at, text });
   else if (at === property.end) {
@@ -195,9 +197,10 @@ export const convertUi = (
   const { moved, dropped } = sortUi(pass, field, ui, target);
   const start = property.getStart(source);
   const indent = indentAt(source.text, start);
-  const multiline = !source.text
-    .slice(lineStartOf(source.text, start), start)
-    .trim();
+  // A comment keeps its own line also when `ui` shares its first one.
+  const multiline =
+    !source.text.slice(lineStartOf(source.text, start), start).trim() ||
+    property.getText(source).includes('\n');
   const outer = settingsOf(source, field).find(
     ({ node }) => node === property
   )!;

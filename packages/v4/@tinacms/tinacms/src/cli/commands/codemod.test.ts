@@ -2902,6 +2902,38 @@ export default defineConfig({ schema: { collections: [Post] } });
     }
   });
 
+  it.each([
+    [
+      'a `ui` that stays on a shared line',
+      "{ type: 'string', name: 'a', ui: { validate: v, description: 'd' }, // n\n    }",
+      "{ type: 'string', name: 'a', ui: { validate: v, }, // n\n    description: 'd',\n    }",
+    ],
+    [
+      'the same without a comma',
+      "{ type: 'string', name: 'a', ui: { validate: v, component: 'textarea' } // n\n    }",
+      "{ type: 'string', name: 'a', ui: { validate: v, }, // n\n    multiline: true\n    }",
+    ],
+    [
+      'a comment between `ui` and its comma',
+      "{ type: 'string', name: 'a', ui: { description: 'd' } /* k */, }",
+      "{ type: 'string', name: 'a', description: 'd', /* k */ }",
+    ],
+    [
+      'a comment alone in a `ui` that goes',
+      "{ type: 'string', name: 'a', ui: {\n      /* a */\n    } // b\n    }",
+      "{ type: 'string', name: 'a', /* a */\n     // b\n    }",
+    ],
+    [
+      'a comment above the end of a `ui` on a shared line',
+      "{ type: 'string', name: 'a', ui: {\n      component: null,\n      // c\n    } }",
+      "{ type: 'string', name: 'a', hidden: true\n    // c\n     }",
+    ],
+  ])('keeps each comment off the code with %s', async (_, field, expected) => {
+    await run(withFields(`[\n    ${field},\n  ]`));
+
+    expect(await config()).toContain(expected);
+  });
+
   it('keeps each comment with its setting when `ui` stays', async () => {
     await run(
       withFields(`[
