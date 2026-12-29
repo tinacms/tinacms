@@ -63,6 +63,29 @@ const reportName = (
   });
 };
 
+// A barrel passes a name on with `export … from`, or with an import that it
+// exports again.
+const readBarrel = (pass: Pass, specifier: ts.Expression | undefined) => {
+  if (!specifier || !ts.isStringLiteral(specifier)) return;
+  const { program, editable, optionsFor } = pass.project;
+  const target = resolveModule(specifier, optionsFor);
+  const source = target ? program.getSourceFile(target) : undefined;
+  if (!source || !editable.has(source) || pass.barrels.has(source)) return;
+  pass.barrels.add(source);
+  const onlyPasses = source.statements.every(
+    (statement) =>
+      ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)
+  );
+  for (const statement of source.statements) {
+    if (
+      ts.isExportDeclaration(statement) ||
+      (onlyPasses && ts.isImportDeclaration(statement))
+    ) {
+      readBarrel(pass, statement.moduleSpecifier);
+    }
+  }
+};
+
 export interface Followed {
   node: ts.Expression;
   /** Every type written on the way to the node. */
@@ -96,6 +119,7 @@ export const follow = (
   }
   seen.add(declaration);
   pass.files.add(declaration.getSourceFile());
+  readBarrel(pass, importDeclarationOf(checker, id)?.moduleSpecifier);
   if (ts.isVariableDeclaration(declaration) && declaration.type) {
     types.push(declaration.type);
   }

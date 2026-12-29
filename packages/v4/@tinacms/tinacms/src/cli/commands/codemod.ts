@@ -143,7 +143,7 @@ export const runCodemod = async (options: CodemodOptions): Promise<void> => {
       const text = scanned.get(file);
       return text === undefined ? [] : [[file, text] as const];
     }),
-    ...[...pass.files].map(
+    ...[...pass.files, ...pass.barrels].map(
       (source) =>
         [
           pass.project.editable.get(source) ?? source.fileName,

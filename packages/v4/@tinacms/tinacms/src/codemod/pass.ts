@@ -34,6 +34,8 @@ export interface Pass {
   /** The schema has a plain image field. */
   images: boolean;
   files: Set<ts.SourceFile>;
+  /** Files that a name passes through. The command reads them and edits none. */
+  barrels: Set<ts.SourceFile>;
 }
 
 /** What all the places that reach one field say about it. */
@@ -57,6 +59,7 @@ export const newPass = (project: Project, v4: boolean): Pass => ({
   objects: [],
   images: false,
   files: new Set(),
+  barrels: new Set(),
 });
 
 export const addEdits = (

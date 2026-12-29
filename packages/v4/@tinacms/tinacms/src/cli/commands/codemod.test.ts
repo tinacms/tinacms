@@ -1852,6 +1852,43 @@ describe('runCli codemod and what else it reads', () => {
     }
   );
 
+  it.each([
+    ['exports from', "export { Post } from './post';\n"],
+    ['exports all of', "export * from './post';\n"],
+    [
+      'imports and exports',
+      "import { Post } from './post';\nexport { Post };\n",
+    ],
+  ])(
+    'asks for a new dry run after a save of a barrel that %s',
+    async (_, barrel) => {
+      await project({
+        'tina/config.ts': configWith(
+          "import { Post } from './collections';",
+          '{ collections: [Post] }'
+        ),
+        'tina/collections/index.ts': barrel,
+        'tina/collections/post.ts': collection(),
+      });
+      const err: string[] = [];
+
+      const code = await runCli(['codemod', '--dry-run'], {
+        cwd: root,
+        log: (message) => {
+          if (message.startsWith('--- ')) {
+            writeFileSync(path.join(root, 'tina/collections/index.ts'), '\n');
+          }
+        },
+        logError: (line) => err.push(line),
+      });
+
+      expect(code).toBe(1);
+      expect(err.join('\n')).toContain(
+        'tina/collections/index.ts changes during the run.'
+      );
+    }
+  );
+
   it('does not take the name of a namespace for a plugin', async () => {
     await project({
       'tina/config.ts': configWith(
