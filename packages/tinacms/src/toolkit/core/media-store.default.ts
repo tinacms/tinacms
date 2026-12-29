@@ -135,6 +135,12 @@ export interface StaticMedia {
 const encodePathSegments = (path: string) =>
   path.split('/').map(encodeURIComponent).join('/');
 
+// The folder as the server receives it: fetch resolves `.` and `..` segments.
+const requestedFolder = (directory: string) =>
+  decodeURIComponent(
+    new URL(encodePathSegments(directory), 'http://localhost/').pathname
+  );
+
 // Encodes the folders of a local `src` below the media root. TinaCloud's save
 // looks for the root exactly as configured. `below` is the end of `src` after it.
 const encodeFolderInSrc = (src: string, below: string) => {
@@ -1228,7 +1234,11 @@ export class TinaMediaStore implements MediaStore {
       });
     }
 
-    const directory = this.stripDirectorySlashes(options.directory || '');
+    const directory = this.stripDirectorySlashes(
+      this.isLocal
+        ? requestedFolder(options.directory || '')
+        : options.directory
+    );
     for (const file of files) {
       const src = this.isLocal
         ? encodeFolderInSrc(

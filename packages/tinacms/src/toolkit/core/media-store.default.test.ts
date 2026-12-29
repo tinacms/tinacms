@@ -2917,6 +2917,25 @@ describe('TinaMediaStore — local folder names', () => {
     }
   );
 
+  it.each([
+    ['./posts', 'posts/'],
+    ['posts/.', 'posts/'],
+    ['.', ''],
+  ])('lists "%s" with the address the server gave', async (directory, path) => {
+    const { store } = localStore(
+      new Response(
+        JSON.stringify({
+          files: [{ filename: 'a.png', src: `/C#/${path}a.png` }],
+          directories: [],
+        })
+      )
+    );
+
+    const { items } = await store.list({ directory, thumbnailSizes: [] });
+
+    expect(items[0].src).toBe(`/C#/${path}a.png`);
+  });
+
   it('encodes the folders of a search hit but not its file name', async () => {
     const { store } = localStore(
       new Response(
