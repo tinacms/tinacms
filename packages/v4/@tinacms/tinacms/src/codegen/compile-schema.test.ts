@@ -51,6 +51,18 @@ describe('compileSchema', () => {
     });
   });
 
+  it('pins a numeric plugin used only inside nested fields', () => {
+    const review = {
+      name: 'review',
+      type: 'object',
+      fields: [{ name: 'score', type: 'rating', storageType: 'number' }],
+    };
+    const lock = compileSchema(
+      configWith([review], [fieldPlugin('object', 1), fieldPlugin('rating', 1)])
+    );
+    expect(lock.primitives).toEqual({ object: 1, rating: 1 });
+  });
+
   it('stamps schema.version with the package version, in the v3 shape', () => {
     const lock = compileSchema(configWith([{ name: 'title', type: 'string' }]));
     const { fullVersion, major, minor, patch } = lock.schema.version;

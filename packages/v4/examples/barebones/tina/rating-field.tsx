@@ -15,6 +15,7 @@ export const rating = (config: {
 }) => ({
   ...config,
   type: 'rating' as const,
+  storageType: 'number' as const,
 });
 
 export const ratingFieldPlugin = definePlugin({

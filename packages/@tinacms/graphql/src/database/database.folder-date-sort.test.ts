@@ -4,6 +4,7 @@ import { buildSchema, createDatabaseInternal } from '..';
 import { InMemoryBridge } from './in-memory-bridge';
 import type { Schema } from '@tinacms/schema-tools';
 import { makeFilterChain } from './datalayer';
+import { buildV4GraphQL } from '../build-v4-graphql';
 import {
   FOLDER_KEY_PREFIX,
   INDEX_KEY_FIELD_SEPARATOR,
@@ -336,6 +337,80 @@ describe('date sort in the folder view', () => {
     expect(filtered.rows).toEqual(['root-tie', 'root-new']);
   });
 
+  it('gives a query filtered by template no folder date order', async () => {
+    const [post] = testSchema.collections;
+    const { database } = await setup(
+      {
+        'a/1': JSON.stringify({ _template: 'note', when: year(2030) }),
+        loose: JSON.stringify({ _template: 'note', when: year(2010) }),
+      },
+      {
+        collections: [
+          {
+            name: 'post',
+            label: 'Post',
+            path: post.path,
+            format: 'json',
+            templates: [{ name: 'note', label: 'Note', fields: post.fields }],
+          },
+        ],
+      }
+    );
+
+    const { edges } = await database.query(
+      {
+        collection: 'post',
+        folder: '~',
+        sort: 'when',
+        filterChain: [],
+        templateFilters: [['note', []]],
+      },
+      async (path: string) => path
+    );
+
+    expect(edges.map((edge) => edge.node)).toEqual([at('loose')]);
+    expect(Buffer.from(edges[0].cursor, 'base64').toString()).toBe(
+      `${year(2010)}${INDEX_KEY_FIELD_SEPARATOR}${at('loose')}`
+    );
+  });
+
+  it('orders folders by the date field of a v4 lock', async () => {
+    const { graphQLSchema, tinaSchema, lookup } = await buildV4GraphQL([
+      {
+        name: 'post',
+        path: 'content/posts',
+        format: 'json',
+        fields: [{ name: 'when', type: 'datetime' }],
+      },
+    ]);
+    const bridge = new InMemoryBridge();
+    bridge.seed(at('a/1'), doc(year(2030)));
+    bridge.seed(at('b/1'), doc(year(2000)));
+    bridge.seed(at('loose'), doc(year(2010)));
+    const database = createDatabaseInternal({
+      bridge,
+      level: new MemoryLevel({ valueEncoding: 'json' }),
+      tinaDirectory: 'tina',
+    });
+    await database.indexContent({ graphQLSchema, tinaSchema, lookup });
+
+    const { edges } = await database.query(
+      {
+        collection: 'post',
+        folder: '~',
+        sort: 'when',
+        filterChain: [],
+      },
+      async (path: string) => path
+    );
+
+    expect(edges.map((edge) => edge.node)).toEqual([
+      expect.stringMatching(/[0-9a-f]{40}\.json$/),
+      at('loose'),
+      expect.stringMatching(/[0-9a-f]{40}\.json$/),
+    ]);
+  });
+
   it('follows the date in a multi-field index that starts with one', async () => {
     const { query } = await setup({
       ...DOCS,
@@ -352,6 +427,7 @@ describe('date sort in the folder view', () => {
       ...OLDEST_FIRST.slice(1),
       'empty-second',
       'line-break',
+      'root-empty-second',
     ];
 
     expect((await query({ sort: 'whenTitle' })).rows).toEqual(oldestFirst);
