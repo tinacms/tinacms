@@ -1099,10 +1099,11 @@ describe('a page around FormProvider', () => {
   });
 
   it('ends a save that a test awaits inside act', async () => {
+    const saved: TinaDocument[] = [];
     let save = async () => {};
     function Grab() {
       save = useFormSave();
-      return null;
+      return <SyncProbes />;
     }
     render(
       <TinaProvider config={config}>
@@ -1110,7 +1111,9 @@ describe('a page around FormProvider', () => {
           collection={syncCollection}
           path={pagePath}
           document={start}
-          onSave={() => {}}
+          onSave={(value) => {
+            saved.push(value);
+          }}
         >
           <Grab />
         </FormProvider>
@@ -1120,6 +1123,8 @@ describe('a page around FormProvider', () => {
 
     await act(async () => save());
     expect(statusOfPage()).toBe('clean');
+    await saveTag();
+    expect(saved.at(-1)).toEqual({ title: 'A', tag: 't2' });
   });
 
   // Outside `act`, React renders the page later, as it does in a browser.
@@ -1659,12 +1664,17 @@ describe('text typed before a page has its document', () => {
       await page.loads();
       if (reloads) page = await reload(page, full);
       await press('resume');
+      await fill(await titleInput(), 'Z');
       await press('save');
 
       expect(page.saved.at(-1)).toEqual(
         what === 'heading'
-          ? { ...full, meta: { heading: 'M', summary: 'S', extra: 'E' } }
-          : { ...full, tag: '' }
+          ? {
+              ...full,
+              meta: { heading: 'M', summary: 'S', extra: 'E' },
+              title: 'Z',
+            }
+          : { ...full, tag: '', title: 'Z' }
       );
     }
   );
