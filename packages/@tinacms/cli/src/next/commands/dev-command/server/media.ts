@@ -1,6 +1,8 @@
 import { randomUUID } from 'crypto';
 import type { ServerResponse } from 'http';
+import os from 'os';
 import path, { join } from 'path';
+import { finished, pipeline } from 'stream/promises';
 import busboy from 'busboy';
 import fs from 'fs-extra';
 import type { Connect } from 'vite';
@@ -114,7 +116,16 @@ export const createMediaRouter = (config: PathConfig) => {
     // Tina sends one file per request.
     const bb = busboy({ headers: req.headers, limits: { files: 1 } });
     let responded = false;
-    let upload: { saveTo: string; chunks: Buffer[] } | undefined;
+    let upload:
+      | {
+          saveTo: string;
+          folder: string;
+          temp: string;
+          stream?: fs.WriteStream;
+          closed?: Promise<void>;
+        }
+      | undefined;
+    let written = Promise.resolve();
 
     const respond = (statusCode: number, body: object) => {
       if (responded) return;
@@ -122,95 +133,134 @@ export const createMediaRouter = (config: PathConfig) => {
       res.statusCode = statusCode;
       res.end(JSON.stringify(body));
     };
-    const failWrite = (error: unknown) => {
-      console.error(error);
-      respond(500, { message: 'Failed to write upload' });
-    };
 
-    // Runs without yielding, so no other request sees an unfinished file.
-    const save = (saveTo: string, chunks: Buffer[]) => {
-      // An unknown or absent extension passes the name check but is served with
-      // no content-type, so a body that reads as HTML would still run. Sniff the
-      // leading bytes of only those uploads and refuse that case.
-      if (shouldInspectBody(saveTo)) {
-        const size = chunks.reduce((total, chunk) => total + chunk.length, 0);
-        if (looksLikeHtml(Buffer.concat(chunks, Math.min(size, 512)))) {
+    const received = new Promise<void>((resolve, reject) => {
+      bb.on('file', (_name, file, _info) => {
+        // busboy errors the part of a form that ends early; bb answers for it.
+        file.on('error', () => {});
+        // @security User-controlled path — decoded here, validated immediately
+        // below via resolveStrictlyWithinBase.
+        const fullPath = decodeURIComponent(
+          req.url?.slice('/media/upload/'.length)
+        );
+        let saveTo: string;
+        try {
+          saveTo = resolveStrictlyWithinBase(fullPath, mediaFolder);
+        } catch {
+          file.resume(); // drain the stream to avoid hanging
+          respond(403, { error: `Path traversal detected: ${fullPath}` });
+          return;
+        }
+        // Check the resolved path that gets written, never the raw request path.
+        if (isDisallowedUploadType(saveTo)) {
+          file.resume(); // drain the stream to avoid hanging
           respond(415, { error: 'Unsupported file type' });
           return;
         }
-      }
-      try {
-        fs.ensureDirSync(path.dirname(saveTo));
-      } catch (error) {
-        failWrite(error);
-        return;
-      }
-      let fd: number;
-      try {
-        // 'wx' never replaces what is already there.
-        fd = fs.openSync(saveTo, 'wx');
-      } catch (error) {
-        if (error.code === 'EEXIST') {
-          respond(409, {
-            message: `File already exists: '${path.basename(saveTo)}'`,
-          });
-        } else {
-          failWrite(error);
-        }
-        return;
-      }
-      try {
         try {
-          // Unlike writeSync, writeFileSync writes the whole chunk.
-          for (const chunk of chunks) fs.writeFileSync(fd, chunk);
-        } finally {
-          fs.closeSync(fd);
+          const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'tina-upload-'));
+          upload = { saveTo, folder, temp: path.join(folder, 'file') };
+          const stream = fs.createWriteStream(upload.temp);
+          upload.stream = stream;
+          upload.closed = new Promise<void>((done) =>
+            stream.once('close', () => done())
+          );
+          written = pipeline(file, stream);
+          written.catch(reject);
+        } catch (error) {
+          file.resume();
+          reject(error);
         }
-      } catch (error) {
-        fs.rmSync(saveTo, { force: true });
-        failWrite(error);
-        return;
-      }
-      respond(200, { success: true });
-    };
-
-    bb.on('file', (_name, file, _info) => {
-      // busboy errors the part of a form that ends early; bb answers for it.
-      file.on('error', () => {});
-      // @security User-controlled path — decoded here, validated immediately
-      // below via resolveStrictlyWithinBase.
-      const fullPath = decodeURIComponent(
-        req.url?.slice('/media/upload/'.length)
-      );
-      let saveTo: string;
-      try {
-        saveTo = resolveStrictlyWithinBase(fullPath, mediaFolder);
-      } catch {
-        file.resume(); // drain the stream to avoid hanging
-        respond(403, { error: `Path traversal detected: ${fullPath}` });
-        return;
-      }
-      // Check the resolved path that gets written, never the raw request path.
-      if (isDisallowedUploadType(saveTo)) {
-        file.resume(); // drain the stream to avoid hanging
-        respond(415, { error: 'Unsupported file type' });
-        return;
-      }
-      const chunks: Buffer[] = [];
-      upload = { saveTo, chunks };
-      file.on('data', (chunk: Buffer) => chunks.push(chunk));
+      });
+      finished(bb).then(resolve, reject);
     });
-    bb.on('error', failWrite);
-    // Not reached when the connection drops, so nothing is written.
-    bb.on('close', () => {
-      if (responded) return;
-      if (upload) save(upload.saveTo, upload.chunks);
-      else respond(200, { success: true });
+
+    let dropped = false;
+    req.once('close', () => {
+      if (req.readableEnded) return;
+      dropped = true;
+      bb.destroy();
     });
     req.pipe(bb);
+
+    let reply: Reply;
+    try {
+      await received;
+      await written;
+      reply = upload
+        ? publish(upload.temp, upload.saveTo)
+        : [200, { success: true }];
+    } catch (error) {
+      // busboy stalls after a failed write, so the rest is dropped here.
+      req.unpipe(bb);
+      bb.destroy();
+      req.resume();
+      if (!dropped) console.error(error);
+      reply = [500, { message: 'Failed to write upload' }];
+    }
+
+    if (upload) {
+      // Windows can't remove an open file.
+      upload.stream?.destroy();
+      await upload.closed;
+      try {
+        await fs.rm(upload.folder, {
+          recursive: true,
+          force: true,
+          maxRetries: 3,
+        });
+      } catch (error) {
+        console.error(error);
+      }
+    }
+    respond(...reply);
   };
 
   return { handleList, handleDelete, handlePost, handleRename };
+};
+
+type Reply = [statusCode: number, body: object];
+
+/**
+ * Copies a finished upload into the media folder. It never yields, so no other
+ * request sees an unfinished file, and what a failed copy leaves is its own.
+ */
+const publish = (temp: string, saveTo: string): Reply => {
+  // An unknown or absent extension passes the name check but is served with
+  // no content-type, so a body that reads as HTML would still run. Sniff the
+  // leading bytes of only those uploads and refuse that case.
+  if (shouldInspectBody(saveTo)) {
+    const head = Buffer.alloc(512);
+    const fd = fs.openSync(temp, 'r');
+    let size: number;
+    try {
+      size = fs.readSync(fd, head, 0, head.length, 0);
+    } finally {
+      fs.closeSync(fd);
+    }
+    if (looksLikeHtml(head.subarray(0, size))) {
+      return [415, { error: 'Unsupported file type' }];
+    }
+  }
+  const taken: Reply = [
+    409,
+    { message: `File already exists: '${path.basename(saveTo)}'` },
+  ];
+  // Some systems report a folder in the way as something other than EEXIST.
+  if (fs.lstatSync(saveTo, { throwIfNoEntry: false })) return taken;
+  fs.ensureDirSync(path.dirname(saveTo));
+  try {
+    fs.copyFileSync(temp, saveTo, fs.constants.COPYFILE_EXCL);
+  } catch (error) {
+    if (error.code === 'EEXIST') return taken;
+    try {
+      fs.unlinkSync(saveTo);
+    } catch (cleanupError) {
+      if (cleanupError.code !== 'ENOENT') console.error(cleanupError);
+    }
+    throw error;
+  }
+  return [200, { success: true }];
 };
 
 export const parseMediaFolder = (str: string) => {

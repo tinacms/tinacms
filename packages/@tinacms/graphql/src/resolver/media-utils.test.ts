@@ -476,3 +476,29 @@ describe('resolveMedia', () => {
     );
   });
 });
+
+describe('local addresses of a media root with #, ? or %', () => {
+  it.each([
+    ['C#', '/C#/photo-1.jpg'],
+    ['C#', '/C#/upload%232024/a.png'],
+    ['C#', '/C#/C%23/a.png'],
+    ['a?b', '/a?b/a%3Fb/a.png'],
+    ['my%20m', '/my%20m/100%25/a.png'],
+    ['x/C#', '/x/C#/C%23/a.png'],
+  ])('keeps root "%s" in %s through a cloud round trip', (mediaRoot, src) => {
+    const schema = {
+      config: { media: { tina: { publicFolder: 'public', mediaRoot } } },
+    } as unknown as Schema<true>;
+    const config = {
+      useRelativeMedia: false,
+      assetsHost: 'assets.tina.io',
+      clientId: 'id',
+    };
+
+    for (const value of [src, [src, src]]) {
+      const cloud = resolveMediaRelativeToCloud(value, config, schema);
+      expect(cloud).not.toEqual(value);
+      expect(resolveMediaCloudToRelative(cloud, config, schema)).toEqual(value);
+    }
+  });
+});

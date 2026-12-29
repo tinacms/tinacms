@@ -9,7 +9,7 @@ import type { MediaProvider } from '../../core/media/contract';
 import { definePlugin, type PluginManifest } from '../../core/plugin';
 import type {
   CollectionSchema,
-  FieldSchema,
+  FieldDefinition,
   TinaDocument,
 } from '../../core/schema/types';
 import { FormProvider, TinaProvider } from '../../editor';
@@ -48,7 +48,7 @@ const media: MediaProvider = {
   resolveUrl: (path: string) => `/uploads/${path}`,
 };
 
-const FIELDS: FieldSchema[] = [
+const FIELDS: FieldDefinition[] = [
   t.string({ name: 'field', label: 'Field' }),
   t.boolean({ name: 'field', label: 'Field' }),
   t.number({ name: 'field', label: 'Field' }),
@@ -144,7 +144,7 @@ describe('Clear on a stored value of the wrong shape', () => {
       fields: [t.string({ name: 'name', label: 'Name' })],
       ...state,
     });
-  const inside = (child: FieldSchema, state: object) =>
+  const inside = (child: FieldDefinition, state: object) =>
     t.object({
       name: 'field',
       label: 'Field',
@@ -152,7 +152,7 @@ describe('Clear on a stored value of the wrong shape', () => {
       ...state,
     });
 
-  const CLEAR_CASES: [string, FieldSchema, unknown][] = [
+  const CLEAR_CASES: [string, FieldDefinition, unknown][] = [
     ['an array', list({}), 'bad'],
     ['an object', group({}), 'bad'],
     ['a rich-text field', t.richText({ name: 'field', label: 'Field' }), [1]],
@@ -254,7 +254,7 @@ describe('Validation of an editable number field holding a non-number', () => {
 describe('Ingest then digest of an untouched document', () => {
   const positions: [
     string,
-    (field: FieldSchema) => FieldSchema[],
+    (field: FieldDefinition) => FieldDefinition[],
     (value: unknown) => TinaDocument,
   ][] = [
     ['at the top', (field) => [field], (value) => ({ field: value })],
@@ -291,7 +291,7 @@ describe('Ingest then digest of an untouched document', () => {
 
   // The other field types read a stored `null` as an absent value.
   const NULL_RICH_TEXT = {
-    type: 'rich-text',
+    type: 'rich-text' as const,
     field: t.richText({ name: 'field', label: 'Field' }),
     kind: 'null',
     value: null,
