@@ -36,7 +36,8 @@ export const corePlugins = [
   homePlugin,
 ];
 
-// TODO: build `t` from the configured plugin set when defineConfig arrives
+// Each helper returns the plain field object an author can also write by hand.
+// A custom field has no helper: it adds its type to `FieldTypes`.
 export const t = {
   string,
   boolean,
