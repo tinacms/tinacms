@@ -135,10 +135,24 @@ export interface StaticMedia {
 const encodePathSegments = (path: string) =>
   path.split('/').map(encodeURIComponent).join('/');
 
-const encodeFolderInSrc = (src: string) => {
+// The folder as the server receives it: fetch resolves `.` and `..` segments.
+// Joined by hand, because a leading `//` in a relative URL names a host.
+const requestedFolder = (directory: string) =>
+  decodeURIComponent(
+    new URL(`http://localhost/${encodePathSegments(directory)}`).pathname.slice(
+      1
+    )
+  );
+
+// Encodes the folders of a local `src` below the media root. TinaCloud's save
+// looks for the root exactly as configured. `below` is the end of `src` after it.
+const encodeFolderInSrc = (src: string, below: string) => {
+  const rootEnd = src.length - below.length;
   const nameStart = src.lastIndexOf('/') + 1;
-  const folder = src.slice(0, nameStart).replace(/[%#?]/g, encodeURIComponent);
-  return folder + src.slice(nameStart);
+  const folders = src
+    .slice(rootEnd, nameStart)
+    .replace(/[%#?]/g, encodeURIComponent);
+  return src.slice(0, rootEnd) + folders + src.slice(nameStart);
 };
 
 export class TinaMediaStore implements MediaStore {
@@ -758,11 +772,10 @@ export class TinaMediaStore implements MediaStore {
   private buildLocalMedia(directory: string, filename: string): Media {
     const folder = this.localMediaFolder();
     const strippedDirectory = this.stripDirectorySlashes(directory);
-    const src = encodeFolderInSrc(
-      strippedDirectory
-        ? `${folder}${strippedDirectory}/${filename}`
-        : `${folder}${filename}`
-    );
+    const below = strippedDirectory
+      ? `${strippedDirectory}/${filename}`
+      : filename;
+    const src = encodeFolderInSrc(`${folder}${below}`, below);
 
     return {
       type: 'file',
@@ -1224,8 +1237,18 @@ export class TinaMediaStore implements MediaStore {
       });
     }
 
+    const directory = this.stripDirectorySlashes(
+      this.isLocal
+        ? requestedFolder(options.directory || '')
+        : options.directory
+    );
     for (const file of files) {
-      const src = this.isLocal ? encodeFolderInSrc(file.src) : file.src;
+      const src = this.isLocal
+        ? encodeFolderInSrc(
+            file.src,
+            directory ? `${directory}/${file.filename}` : file.filename
+          )
+        : file.src;
       items.push({
         directory: options.directory || '',
         type: 'file',

@@ -2865,6 +2865,79 @@ describe('TinaMediaStore — local folder names', () => {
     }
   );
 
+  it.each(['C#', 'a?b', 'my%20m', 'x/C#', 'uploads', ''])(
+    'writes the media root "%s" as configured',
+    async (mediaRoot) => {
+      const root = mediaRoot ? `/${mediaRoot}` : '';
+      const rootName = mediaRoot.split('/').pop()!;
+      for (const directory of ['', 'upload#2024', 'posts/cats', rootName]) {
+        const prefix = directory ? `${directory}/` : '';
+        const folder = prefix.replace(/[%#?]/g, encodeURIComponent);
+        const { store, fetchFunction } = localStore(
+          new Response(JSON.stringify({ success: true }))
+        );
+        (store as any).cms.api.tina.schema = {
+          schema: {
+            config: {
+              media: { tina: { mediaRoot, publicFolder: 'public' } },
+            },
+          },
+        };
+        const [uploaded] = await store.persist([
+          { directory, file: new File(['x'], 'a.png', { type: 'image/png' }) },
+        ]);
+        fetchFunction.mockResolvedValue(
+          new Response(JSON.stringify({ success: true }))
+        );
+        const renamed = await store.rename!(`${prefix}b.png`, `${prefix}a.png`);
+        const listing = async (filename: string, search?: string) => {
+          fetchFunction.mockResolvedValue(
+            new Response(
+              JSON.stringify({
+                files: [{ filename, src: `${root}/${prefix}a.png` }],
+                directories: [],
+              })
+            )
+          );
+          const { items } = await store.list({
+            directory: search ? '' : directory,
+            search,
+            thumbnailSizes: [],
+          });
+          return items[0].src;
+        };
+
+        expect([
+          uploaded.src,
+          renamed.src,
+          await listing('a.png'),
+          await listing(`${prefix}a.png`, 'a'),
+        ]).toEqual(Array(4).fill(`${root}/${folder}a.png`));
+      }
+    }
+  );
+
+  it.each([
+    ['./posts', 'posts/'],
+    ['posts/.', 'posts/'],
+    ['.', ''],
+    ['//', ''],
+    ['//posts', 'posts/'],
+  ])('lists "%s" with the address the server gave', async (directory, path) => {
+    const { store } = localStore(
+      new Response(
+        JSON.stringify({
+          files: [{ filename: 'a.png', src: `/C#/${path}a.png` }],
+          directories: [],
+        })
+      )
+    );
+
+    const { items } = await store.list({ directory, thumbnailSizes: [] });
+
+    expect(items[0].src).toBe(`/C#/${path}a.png`);
+  });
+
   it('encodes the folders of a search hit but not its file name', async () => {
     const { store } = localStore(
       new Response(

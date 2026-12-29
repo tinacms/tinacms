@@ -1,6 +1,7 @@
+import os from 'os';
 import path from 'path';
 import fs from 'fs-extra';
-import { PassThrough, Readable } from 'stream';
+import { PassThrough, Readable, Writable } from 'stream';
 import { PathTraversalError } from '../../../../utils/path';
 import { MediaModel, PathConfig, createMediaRouter } from './media';
 
@@ -1059,6 +1060,13 @@ describe('createMediaRouter', () => {
     };
 
     describe('a name that is taken or cannot be written', () => {
+      let scratch: string;
+      beforeEach(async () => {
+        scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'tina-scratch-'));
+        jest.spyOn(os, 'tmpdir').mockReturnValue(scratch);
+      });
+      const temps = () => fs.readdir(scratch);
+
       const uploads = () => path.join(tmpDir, 'public', 'uploads');
 
       const startUnfinishedUpload = async (name: string) => {
@@ -1093,7 +1101,10 @@ describe('createMediaRouter', () => {
 
       const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
 
-      afterEach(() => jest.restoreAllMocks());
+      afterEach(async () => {
+        jest.restoreAllMocks();
+        await fs.remove(scratch);
+      });
 
       it('returns 409 and keeps the existing file', async () => {
         await fs.writeFile(path.join(uploads(), 'a.txt'), 'original');
@@ -1169,6 +1180,7 @@ describe('createMediaRouter', () => {
         breakOff(req);
         await settle();
         expect(await fs.readdir(uploads())).toEqual([]);
+        expect(await temps()).toEqual([]);
         expect((await postUpload('/media/upload/big.txt')).statusCode).toBe(
           200
         );
@@ -1209,32 +1221,180 @@ describe('createMediaRouter', () => {
         expect((await fs.stat(path.join(uploads(), 'e.txt'))).size).toBe(0);
       });
 
-      it('leaves no file and frees the name when a write fails', async () => {
+      const silenceErrors = () =>
         jest.spyOn(console, 'error').mockImplementation(() => {});
-        const write = fs.writeFileSync;
-        jest.spyOn(fs, 'writeFileSync').mockImplementationOnce((fd) => {
-          write(fd, 'part');
-          throw new Error('disk full');
+      const failure = (code: string) =>
+        Object.assign(new Error(code), { code });
+      const read = (name: string) =>
+        fs.readFile(path.join(uploads(), name), 'utf8');
+
+      const sendChunked = async (name: string, content: string, size = 7) => {
+        const boundary = 'tina-test-boundary';
+        const req = Object.assign(new PassThrough(), {
+          url: `/media/upload/${name}`,
+          headers: {
+            'content-type': `multipart/form-data; boundary=${boundary}`,
+          },
+        });
+        let statusCode = 0;
+        const done = new Promise<void>((resolve) => {
+          createMediaRouter(config).handlePost(
+            req as any,
+            {
+              set statusCode(code: number) {
+                statusCode = code;
+              },
+              end: () => resolve(),
+            } as any
+          );
+        });
+        const payload = [
+          `--${boundary}`,
+          `Content-Disposition: form-data; name="file"; filename="${name}"`,
+          '',
+          content,
+          `--${boundary}--`,
+          '',
+        ].join('\r\n');
+        for (let i = 0; i < payload.length; i += size) {
+          req.write(payload.slice(i, i + size));
+        }
+        req.end();
+        await done;
+        return statusCode;
+      };
+
+      it('keeps the bytes of an upload sent in tiny chunks', async () => {
+        const content = 'abcdefghij'.repeat(500);
+        expect(await sendChunked('t.txt', content)).toBe(200);
+        expect(await read('t.txt')).toBe(content);
+        expect(await temps()).toEqual([]);
+      });
+
+      it('refuses HTML sent in small chunks', async () => {
+        const html = '<!doctype html><script>alert(1)</script>';
+        expect(await sendChunked('noext', html)).toBe(415);
+        expect(await fs.readdir(uploads())).toEqual([]);
+        expect(await temps()).toEqual([]);
+      });
+
+      it('saves nothing when the connection drops before the form ends', async () => {
+        const { req } = await startUnfinishedUpload('a.txt');
+        req.write('\r\n--tina-test-boundary\r\n');
+        await settle();
+        req.destroy();
+        await settle();
+        expect(await fs.readdir(uploads())).toEqual([]);
+        expect(await temps()).toEqual([]);
+      });
+
+      it('leaves nothing when the connection drops as the file begins', async () => {
+        const req = Object.assign(new PassThrough(), {
+          url: '/media/upload/a.txt',
+          headers: { 'content-type': 'multipart/form-data; boundary=b' },
+        });
+        const upload = createMediaRouter(config).handlePost(
+          req as any,
+          { end: () => {} } as any
+        );
+        req.write(
+          '--b\r\nContent-Disposition: form-data; name="f"; filename="a.txt"\r\n\r\nx'
+        );
+        req.destroy();
+        await upload;
+        expect(await fs.readdir(uploads())).toEqual([]);
+        expect(await temps()).toEqual([]);
+      });
+
+      it('leaves no file and frees the name when the disk fills up', async () => {
+        silenceErrors();
+        jest.spyOn(fs, 'copyFileSync').mockImplementationOnce((_from, to) => {
+          fs.writeFileSync(to as string, 'part');
+          throw failure('ENOSPC');
         });
         const { statusCode, body } = await postUpload('/media/upload/d.txt');
         expect(statusCode).toBe(500);
         expect(body).toEqual({ message: 'Failed to write upload' });
         expect(await fs.readdir(uploads())).toEqual([]);
+        expect(await temps()).toEqual([]);
         expect((await postUpload('/media/upload/d.txt')).statusCode).toBe(200);
       });
 
-      it('keeps the existing file when it cannot be opened for another reason', async () => {
-        jest.spyOn(console, 'error').mockImplementation(() => {});
-        await fs.writeFile(path.join(uploads(), 'a.txt'), 'original');
-        jest.spyOn(fs, 'openSync').mockImplementationOnce(() => {
-          throw Object.assign(new Error('no access'), { code: 'EACCES' });
+      it('keeps a folder of that name whatever the copy would report', async () => {
+        await fs.outputFile(path.join(uploads(), 'a.txt', 'in.txt'), 'kept');
+        jest.spyOn(fs, 'copyFileSync').mockImplementation(() => {
+          throw failure('EPERM');
+        });
+        expect((await postUpload('/media/upload/a.txt')).statusCode).toBe(409);
+        expect(await read('a.txt/in.txt')).toBe('kept');
+      });
+
+      it('answers 500 when the copy fails on a free name', async () => {
+        silenceErrors();
+        jest.spyOn(fs, 'copyFileSync').mockImplementationOnce(() => {
+          throw failure('EPERM');
+        });
+        expect((await postUpload('/media/upload/a.txt')).statusCode).toBe(500);
+      });
+
+      it('still answers when the cut file cannot be removed either', async () => {
+        silenceErrors();
+        jest.spyOn(fs, 'copyFileSync').mockImplementationOnce(() => {
+          throw failure('ENOSPC');
+        });
+        jest.spyOn(fs, 'unlinkSync').mockImplementationOnce(() => {
+          throw failure('EPERM');
+        });
+        expect((await postUpload('/media/upload/a.txt')).statusCode).toBe(500);
+        expect(await temps()).toEqual([]);
+      });
+
+      it('answers while the browser is still sending when a write fails', async () => {
+        silenceErrors();
+        jest.spyOn(fs, 'createWriteStream').mockReturnValueOnce(
+          new Writable({
+            write: (_chunk, _encoding, done) => done(failure('ENOSPC')),
+          }) as any
+        );
+        const { req } = await startUnfinishedUpload('a.txt');
+        req.write('x'.repeat(1_000_000));
+        await settle();
+        expect(req.readableLength).toBe(0);
+        expect(await temps()).toEqual([]);
+        expect((await postUpload('/media/upload/a.txt')).statusCode).toBe(200);
+      });
+
+      it('answers 500 when no temp folder can be made', async () => {
+        silenceErrors();
+        jest.spyOn(fs, 'mkdtempSync').mockImplementationOnce(() => {
+          throw failure('ENOSPC');
         });
         const { statusCode, body } = await postUpload('/media/upload/a.txt');
         expect(statusCode).toBe(500);
         expect(body).toEqual({ message: 'Failed to write upload' });
-        expect(await fs.readFile(path.join(uploads(), 'a.txt'), 'utf8')).toBe(
-          'original'
-        );
+        expect((await postUpload('/media/upload/a.txt')).statusCode).toBe(200);
+      });
+
+      it('gives the same answer when the temp folder cannot be removed', async () => {
+        silenceErrors();
+        jest.spyOn(fs, 'rm').mockImplementation(async () => {
+          throw failure('EPERM');
+        });
+        expect((await postUpload('/media/upload/a.txt')).statusCode).toBe(200);
+        expect((await postUpload('/media/upload/a.txt')).statusCode).toBe(409);
+        expect((await postUpload('/media/upload/b.txt')).statusCode).toBe(200);
+      });
+
+      it('keeps the existing file when its name cannot be looked up', async () => {
+        silenceErrors();
+        await fs.writeFile(path.join(uploads(), 'a.txt'), 'original');
+        jest.spyOn(fs, 'lstatSync').mockImplementation(() => {
+          throw failure('EACCES');
+        });
+        const { statusCode, body } = await postUpload('/media/upload/a.txt');
+        expect(statusCode).toBe(500);
+        expect(body).toEqual({ message: 'Failed to write upload' });
+        expect(await read('a.txt')).toBe('original');
       });
     });
 

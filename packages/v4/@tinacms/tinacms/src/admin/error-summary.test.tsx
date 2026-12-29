@@ -14,7 +14,7 @@ import { defineClientPlugin } from '../client';
 import { asResolvedConfig } from '../config';
 import type { DocumentEntry } from '../core/content/contract';
 import { definePlugin } from '../core/plugin';
-import type { TinaDocument } from '../core/schema/types';
+import type { TinaDocument, FieldDefinition } from '../core/schema/types';
 import { draftKey } from '../form/drafts';
 import { toFormId, useFormStore } from '../form/form-store';
 import { t } from '../index';
@@ -235,7 +235,11 @@ const config = asResolvedConfig({
             label: 'Quiet',
             validators: [required(' ')],
           }),
-          { name: 'place', label: 'Place', type: 'place' },
+          {
+            name: 'place',
+            label: 'Place',
+            type: 'place',
+          } as unknown as FieldDefinition,
         ],
       },
     ],

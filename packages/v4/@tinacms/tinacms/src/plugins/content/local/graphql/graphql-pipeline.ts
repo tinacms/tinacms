@@ -1,33 +1,35 @@
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import {
-  buildDotTinaFiles,
+  buildV4GraphQL,
   createDatabaseInternal,
   FilesystemBridge,
   type GraphQLResult,
   type Level,
   resolve,
+  type TinaSchema,
 } from '@tinacms/graphql';
+import { parseMDX } from '@tinacms/mdx';
 import { SqliteLevel } from 'sqlite-level';
 import {
   documentShapeOf,
-  fieldsOf,
-  scalarItemOf,
   TEMPLATE_KEY,
 } from '../../../../core/schema/children';
-import {
-  type CollectionSchema,
-  type FieldSchema,
-  hasValidator,
-  type TemplateSchema,
-} from '../../../../core/schema/types';
+import type { CollectionSchema } from '../../../../core/schema/types';
 import { isRecord } from '../../../../utils/is-record';
-import { ARRAY_FIELD_TYPE } from '../../../fields/array/array-field.schema';
 import {
   type CollectionFormat,
   collectionFormats,
   type FormatAdapter,
   formatAdapterFor,
 } from '../adapters/format-adapters';
+import {
+  bodyForIndex,
+  bodyUnderBlock,
+  EMPTY_BLOCK,
+  markdownForIndex,
+  readForIndex,
+} from '../adapters/markdown.adapter';
 
 export type { GraphQLResult } from '@tinacms/graphql';
 export type GraphQLVariables = Record<string, unknown>;
@@ -46,72 +48,6 @@ export interface GraphQLPipeline {
   removePaths(paths: string[]): Promise<void>;
   close(): Promise<void>;
 }
-
-interface V3Field {
-  type: string;
-  name: string;
-  label?: string;
-  required: boolean;
-  list?: boolean;
-  isBody?: boolean;
-  fields?: V3Field[];
-  templates?: Array<Omit<TemplateSchema, 'fields'> & { fields: V3Field[] }>;
-  collections?: string[];
-}
-
-// v3 has no `array` type. A v3 list is its item type with `list: true`. So an
-// array of objects or templates becomes a list `object`, and an `of` array
-// becomes a list of its scalar type. This bridge is the one place outside the
-// array plugin that names the array type.
-const toV3Field = (field: FieldSchema): V3Field => {
-  const required = hasValidator(field, 'required');
-  const of = scalarItemOf(field);
-  if (of) {
-    return {
-      ...toV3Field(of),
-      name: field.name,
-      label: field.label,
-      required,
-      list: true,
-    };
-  }
-  const fields = fieldsOf(field);
-  const isArray = field.type === ARRAY_FIELD_TYPE;
-  return {
-    type: isArray ? 'object' : field.type,
-    name: field.name,
-    label: field.label,
-    required,
-    isBody: field.isBody,
-    ...(isArray ? { list: true } : {}),
-    ...(fields ? { fields: fields.map(toV3Field) } : {}),
-    ...(field.templates
-      ? {
-          templates: field.templates.map((template) => ({
-            ...template,
-            fields: template.fields.map(toV3Field),
-          })),
-        }
-      : {}),
-    ...(field.collections ? { collections: field.collections } : {}),
-  };
-};
-
-const toV3Collection = (collection: CollectionSchema) => ({
-  name: collection.name,
-  label: collection.label,
-  path: collection.path,
-  format: collectionFormats(collection.format)[0],
-  ...(collection.templates
-    ? {
-        templates: collection.templates.map((template) => ({
-          name: template.name,
-          label: template.label,
-          fields: template.fields.map(toV3Field),
-        })),
-      }
-    : { fields: collection.fields.map(toV3Field) }),
-});
 
 const warnUnindexedFormats = (collections: CollectionSchema[]) => {
   for (const collection of collections) {
@@ -145,7 +81,13 @@ interface IndexedCollection {
   path: string;
   primaryFormat: CollectionFormat;
   adapter?: FormatAdapter;
+  usesBuiltIn: boolean;
 }
+
+const usesBuiltInAdapter = (
+  format: string,
+  overrides: GraphQLPipelineOptions['formatAdapters']
+): boolean => (format === 'md' || format === 'mdx') && !overrides?.[format];
 
 const indexedCollectionsOf = (
   collections: CollectionSchema[],
@@ -163,6 +105,7 @@ const indexedCollectionsOf = (
       adapter: schema.templates
         ? formatAdapterFor(primaryFormat, overrides)
         : undefined,
+      usesBuiltIn: usesBuiltInAdapter(primaryFormat, overrides),
     });
   }
   return indexed;
@@ -188,7 +131,7 @@ const ownerForPath = (
 // v3 throws during index seeding when a file names a retired template. Filter
 // unindexable templated documents here so valid documents remain queryable.
 const hasKnownTemplate = async (
-  bridge: FilesystemBridge,
+  bridge: SeedingFilesystemBridge,
   collection: IndexedCollection,
   filepath: string
 ): Promise<boolean> => {
@@ -196,7 +139,7 @@ const hasKnownTemplate = async (
   if (isPlaceholderPath(filepath)) return false;
   let raw: string;
   try {
-    raw = await bridge.get(filepath);
+    raw = await bridge.readFile(filepath);
   } catch (cause) {
     console.warn(
       `Skipping "${filepath}" from GraphQL index: it could not be read.`,
@@ -206,7 +149,14 @@ const hasKnownTemplate = async (
   }
   let parsed: unknown;
   try {
-    parsed = collection.adapter.parse(raw);
+    // The editor can read or refuse a file differently, so read it as v3 does.
+    if (collection.usesBuiltIn) {
+      parsed = readForIndex(raw).data;
+      // v3 indexes this data as JSON, which rejects a self-referencing anchor.
+      JSON.stringify(parsed);
+    } else {
+      parsed = collection.adapter.parse(raw);
+    }
   } catch (cause) {
     console.warn(
       `Skipping "${filepath}" from GraphQL index: it does not parse.`,
@@ -228,12 +178,86 @@ const hasKnownTemplate = async (
   return false;
 };
 
+const warnBlockLeftOut = (filepath: string) =>
+  console.warn(
+    `Serving "${filepath}" from GraphQL index without the leading "---" text of its body: with that text, the body does not parse correctly.`
+  );
+
 class SeedingFilesystemBridge extends FilesystemBridge {
   constructor(
     rootDir: string,
-    private readonly indexed: IndexedCollection[]
+    private readonly indexed: IndexedCollection[],
+    private readonly overrides: GraphQLPipelineOptions['formatAdapters'],
+    private readonly tinaSchema: TinaSchema
   ) {
     super(rootDir);
+  }
+
+  /** The file as it is on disk. */
+  readFile(filepath: string): Promise<string> {
+    return super.get(filepath);
+  }
+
+  /** v3 reads each content file through here before it parses it. */
+  override async get(filepath: string): Promise<string> {
+    const raw = await super.get(filepath);
+    const format = path.posix.extname(filepath).slice(1).toLowerCase();
+    // A custom adapter may not split a file the way the built-in one does.
+    if (!usesBuiltInAdapter(format, this.overrides)) return raw;
+    // Read as body, the block names no template, and v3 needs one.
+    const owner = ownerForPath(this.indexed, filepath);
+    const text = owner?.schema.templates ? raw : markdownForIndex(raw);
+    if (text === raw) return this.withReadableBody(filepath, raw);
+    // Serve the whole body only if it keeps every node that the raw file gives.
+    const before = this.bodyNodes(filepath, raw);
+    const after = this.bodyNodes(filepath, text);
+    const keepsPage =
+      !before ||
+      (after &&
+        isDeepStrictEqual(after.slice(after.length - before.length), before));
+    if (keepsPage) return text;
+    warnBlockLeftOut(filepath);
+    return raw;
+  }
+
+  /**
+   * A save puts a leading block that v3 cannot parse under the fields. Leave it
+   * out, as v3 does before the save, so that the page keeps the text under it.
+   */
+  private withReadableBody(filepath: string, text: string): string {
+    const body = bodyForIndex(text);
+    const under = body && bodyUnderBlock(body);
+    if (!body || under === undefined) return text;
+    const head =
+      text.slice(0, -body.length).replace(/^\uFEFF/, '') || EMPTY_BLOCK;
+    const readable = `${head}${under}`;
+    if (this.bodyNodes(filepath, text) || !this.bodyNodes(filepath, readable)) {
+      return text;
+    }
+    warnBlockLeftOut(filepath);
+    return readable;
+  }
+
+  /** The nodes v3 serves for this text, or undefined if it serves none. */
+  private bodyNodes(filepath: string, text: string) {
+    const owner = ownerForPath(this.indexed, filepath);
+    if (!owner) return undefined;
+    let file: ReturnType<typeof readForIndex>;
+    try {
+      file = readForIndex(text);
+    } catch {
+      return undefined;
+    }
+    const { fields, templates } = this.tinaSchema.getCollection(
+      owner.schema.name
+    );
+    const shape =
+      fields ??
+      templates?.find(({ name }) => name === file.data?.[TEMPLATE_KEY])?.fields;
+    const field = shape?.find((candidate) => candidate.isBody);
+    if (field?.type !== 'rich-text') return undefined;
+    const { children } = parseMDX(file.content, field, (url) => url);
+    return children[0]?.type === 'invalid_markdown' ? undefined : children;
   }
 
   override async glob(pattern: string, extension: string): Promise<string[]> {
@@ -265,22 +289,25 @@ export const createGraphQLPipeline = async (
     options.collections,
     options.formatAdapters
   );
-  const bridge = new SeedingFilesystemBridge(options.rootDir, indexed);
   const level =
     options.level ??
     new SqliteLevel<string, IndexedDocument>({
       filename: ':memory:',
       valueEncoding: 'json',
     });
+  const { graphQLSchema, tinaSchema, lookup } = await buildV4GraphQL(
+    options.collections
+  );
+  const bridge = new SeedingFilesystemBridge(
+    options.rootDir,
+    indexed,
+    options.formatAdapters,
+    tinaSchema
+  );
   const database = createDatabaseInternal({
     bridge,
     level,
     tinaDirectory: 'tina',
-  });
-  const schema = { collections: options.collections.map(toV3Collection) };
-  const { graphQLSchema, tinaSchema, lookup } = await buildDotTinaFiles({
-    config: { schema },
-    buildSDK: false,
   });
   await database.indexContent({ graphQLSchema, tinaSchema, lookup });
   let indexing: Promise<void> = Promise.resolve();
@@ -293,7 +320,7 @@ export const createGraphQLPipeline = async (
         .then(async () => {
           const indexable: string[] = [];
           const skipped: string[] = [];
-          for (const filepath of paths) {
+          for (const filepath of new Set(paths)) {
             const owner = ownerForPath(indexed, filepath);
             if (
               !owner?.schema.templates ||
