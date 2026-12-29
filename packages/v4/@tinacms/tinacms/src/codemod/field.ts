@@ -28,6 +28,7 @@ import {
   rewriteType,
   stringOf,
   unparenthesized,
+  unwrap,
   V3_PACKAGE,
   valueOf,
 } from './pass';
@@ -74,6 +75,21 @@ const isReadableOption = (element: ts.Expression): boolean => {
     option.properties.every((property) =>
       ['value', 'label'].includes(propertyName(property)!)
     )
+  );
+};
+
+// A v4 select reads `''` as no value. This check reads only a literal that is
+// written in the array.
+const hasEmptyOption = (field: ts.ObjectLiteralExpression): boolean => {
+  const options = literalValue(field, 'options');
+  return (
+    !!options &&
+    ts.isArrayLiteralExpression(options) &&
+    options.elements.some((element) => {
+      const option = unwrap(element);
+      const value = isObject(option) ? literalValue(option, 'value') : option;
+      return !!value && ts.isStringLiteralLike(value) && !value.text;
+    })
   );
 };
 
@@ -154,6 +170,9 @@ export const leftWhole = (
     return { title: 'templates', action: REASONS.objectTemplates };
   }
   const options = type === 'string' && !!findProperty(field, 'options');
+  if (options && hasEmptyOption(field)) {
+    return { title: 'empty option value', action: REASONS.emptyOption };
+  }
   if (options && !readOptions(field)) {
     return { title: 'options', action: REASONS.options };
   }
@@ -352,7 +371,7 @@ const fieldEdits = (pass: Pass, field: ts.ObjectLiteralExpression): Edit[] => {
   ];
 };
 
-// A copy that takes the imports and the items until the field is decided.
+// A copy holds the imports and the items until the command accepts the edits.
 const draftOf = (pass: Pass): Pass => ({
   ...pass,
   items: [],

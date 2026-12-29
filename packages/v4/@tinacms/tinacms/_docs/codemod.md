@@ -58,7 +58,7 @@ The exit code is 1 when the command cannot run or does not finish.
 A save or a failed write during the run stops it. The message says what to do. A save in any file that the config reaches counts.
 
 - If the command writes files before it stops, check them with `git diff`. An editor can save over them.
-- Search for each `const` that changed. The next list can leave it out.
+- Search for each changed `const`. The next list can leave it out.
 - If a write fails, open that file. It can be half-written. Check it. Then commit. `git show HEAD:./<path>` prints its text from the last commit.
 - With `--root` and another folder, the message prints `git -C <root>`. The command works from your folder.
 - If a save stops the run before the first write, check the file.
@@ -124,7 +124,7 @@ Each run lists these until they are gone. It lists only the names from v3's fiel
 
 | Setting | Action |
 |---|---|
-| `ui.defaultValue`, `ui.defaultItem` | Write it as `defaultValue` at the top level, as a plain value in the form that v4 stores. |
+| `ui.defaultValue`, `ui.defaultItem` | Write it as `defaultValue` at the top level, as a plain value in the form that v4 stores. v4 does not call a function. Write the value that it returns. Leave out a value that is new each time, such as the date. |
 | `ui.hidden` | Write it as `hidden` at the top level. Then delete it. |
 | `required` that is not `true` or `false` | Use `required()` in `validators`. Then delete it. |
 | `required: true` beside `validators` | Check that `validators` has `required()`. Then delete it. |
@@ -160,12 +160,13 @@ A field stays as written, with all that is inside it, in these cases. The list n
 | The same name twice | Keep one. Then run again. |
 | `type` or `list` that is not a literal, or no `type` | Write them as plain values. Then run again. |
 | `type` of a string with `options` with a cast other than `as const` | Write `type` as a plain value. Then run again. |
-| A field that would change, with a type around it that is not known. See [Known types](#known-types). | v4 needs other settings here. The command does not know if each type around this field takes them. Look at the field and its list. Look at each object, template and collection that holds it. Look at the schema and the config too. Check the casts at each use. Write the v4 type there, from `@tinacms/tinacms`. Use `FieldDefinition` for a field and `CollectionSchema` for a collection. Use `TinaSchema` for the schema and `TinaConfig` for the config. For a list, add `[]` to the type of its entries. For a template, write `TemplateSchema` in a collection. Write `RichTextTemplate` in rich-text, or `ArrayTemplateSchema` in an array. Write the v4 type in place of a cast to `any` or `unknown`. An embed also needs `key` and `label`. Then run again. |
-| An object that an `of` names. See [The `of` of an array](#the-of-of-an-array). | An `of` names this object, or an object that holds it. The command does not change what an `of` names. v4 takes only a single value in an `of`. For an object, first copy its other settings to the array. Write `required()` in `validators`. Write `ui.itemProps` as `itemLabel`, a function that returns the label text. Write `ui.defaultItem` as `defaultItem`. Then delete the `of`. Write `fields` on the array, with the fields of the object. For blocks, write `templates` on the array. A list of fields can use the same single value. Then first write a copy in its own `const`. Use the copy as the `of`. Change only the copy. Then run again. The command then converts the field. In the `of`, write the v4 settings by hand. This guide has them. v4 takes no `description`, `hidden` or `templates` there. Write `description` and `hidden` on the array. Give a `const` that is an `of` no type. End it with `satisfies FieldDefinition`. Do not write `FieldDefinition` as its type, also when the list says so for the import. Leave this if the `of` is a single value with no type `TinaField` and only settings that v4 takes there. If the `of` reads only one value from this object, write that value there. |
+| A field that would change, with a type around it that the command does not know. See [Known types](#known-types). | v4 needs other settings here. The command does not know if each type around this field takes them. Look at the field and its list. Look at each object, template and collection that holds it. Look at the schema and the config too. Check the casts at each use. Write the v4 type there, from `@tinacms/tinacms`. Use `FieldDefinition` for a field and `CollectionSchema` for a collection. Use `TinaSchema` for the schema and `TinaConfig` for the config. For a list, add `[]` to the type of its entries. For a template, write `TemplateSchema` in a collection. Write `RichTextTemplate` in rich-text, or `ArrayTemplateSchema` in an array. Write the v4 type in place of a cast to `any` or `unknown`. An embed also needs `key` and `label`. Then run again. |
+| An object that an `of` names. See [The `of` of an array](#the-of-of-an-array). | An `of` names this object, or an object that holds it. The command does not change what an `of` names. v4 takes only a single value in an `of`. For an object, first copy its other settings to the array. Write `required()` in `validators`. Write `ui.itemProps` as `itemLabel`, a function that returns the label text. Write `ui.defaultItem` as `defaultItem`, a plain object. v4 does not call a function. Write the object that it returns. Then delete the `of`. Write `fields` on the array, with the fields of the object. For blocks, write `templates` on the array. A list of fields can use the same single value. Then first write a copy in its own `const`. Use the copy as the `of`. Change only the copy. Then run again. The command then converts the field. In the `of`, write the v4 settings by hand. This guide has them. v4 takes no `description`, `hidden` or `templates` there. Write `description` and `hidden` on the array. Give a `const` that is an `of` no type. End it with `satisfies FieldDefinition`. Do not write `FieldDefinition` as its type, also when the list says so for the import. Leave this if the `of` is a single value with no type `TinaField` and only settings that v4 takes there. If the `of` reads only one value from this object, write that value there. |
 | `list: true` | Write the field with `type: 'array'`. |
 | An object with `templates` | Write it with `type: 'array'`, or use `fields`. |
 | `password`, `displayOnly` | Register a field plugin, or remove the field. |
-| `options` that the command cannot read | Write `type: 'select'` and options of the form `{ value, label }`. |
+| `options` that the command cannot read | Write `type: 'select'` and options of the form `{ value, label }`. v4 takes no empty value. |
+| A string option with an empty value: `''` or `{ value: '' }` | v4 reads an empty value as no value. An optional select has its own "None". If this option means "no choice", delete it. If not, give it another value. Then change that value in your documents. Check your site code. Then run again. |
 | `ui` that is not a plain object, or has a spread or a computed key | Write `ui` out. Then run again. |
 | `required: true` or string `options` inside `as const` | Write `satisfies FieldDefinition` in place of `as const`. On a list, write `satisfies FieldDefinition[]`. Then run again. |
 
@@ -173,7 +174,7 @@ A computed key in `ui` leaves the whole field.
 
 ### Known types
 
-A field changes only when each type around it is known. The command looks at each annotation, `as`, `<T>` and `satisfies` from the default export of the config file to the field. That means the config, the schema, each list and each collection, template, parent object, alias and field. A type on a call, such as `defineConfig` or `defineSchema`, counts too. A known type is one of these, or `[]` of one:
+A field changes only when the command knows each type around it. The command looks at each annotation, `as`, `<T>` and `satisfies` from the default export of the config file to the field. That means the config, the schema, each list and each collection, template, parent object, alias and field. A type on a call, such as `defineConfig` or `defineSchema`, counts too. A known type is one of these, or `[]` of one:
 
 - `TinaField`, `Template` or `Collection`, imported by name from `tinacms`.
 - `FieldDefinition`, `CollectionSchema`, `TemplateSchema`, `ArrayTemplateSchema`, `RichTextTemplate`, `TinaSchema` or `TinaConfig`, imported by name from `@tinacms/tinacms`.
@@ -205,7 +206,7 @@ A single value with only names that v4 takes there has no item. A `t.*` call or 
 
 v4 takes only a single value in an `of`. For an object, do these in order:
 
-1. Copy its other settings to the array. Write `required()` in `validators`. Write `ui.itemProps` as `itemLabel`, a function that returns the label text. Write `ui.defaultItem` as `defaultItem`.
+1. Copy its other settings to the array. Write `required()` in `validators`. Write `ui.itemProps` as `itemLabel`, a function that returns the label text. Write `ui.defaultItem` as `defaultItem`, a plain object. v4 does not call a function. Write the object that it returns.
 2. Delete the `of`. Write `fields` on the array, with the fields of the object. For blocks, write `templates` on the array.
 3. Run again. The command then converts those fields.
 
@@ -215,7 +216,7 @@ In the `of`, write the v4 settings by hand:
 
 | v3 | v4 |
 |---|---|
-| `options` on a string | `type: 'select'` and options of the form `{ value, label }` |
+| `options` on a string | `type: 'select'` and options of the form `{ value, label }`. No option takes an empty value. |
 | `required: true` | `validators: [required()]` |
 | `list: false`, `required: false` | Delete it. |
 | `ui.label` | `label` |
@@ -236,13 +237,16 @@ The fields of a template convert. The command changes no other setting of the te
 
 | Setting | Action |
 |---|---|
-| `ui.defaultItem` | Move it to the top level of the template. |
+| `ui.defaultItem` | Move it to the top level of the template, as a plain object in the form that v4 stores. v4 does not call a function. Write the object that it returns. Leave out a value that is new each time, such as the date. |
 | `ui.previewSrc` | On a block, set `previewImage`. Else delete it. |
 | `ui.itemProps` | On a block, write `itemLabel`. Else delete it. |
 | Another name in `ui` | v4 has no such setting. |
 | `ui` that is empty | Delete it. |
 | `match`, `nameOverride` | Not in v4 yet. |
 | `label` of `true` or `false` | Write a string. |
+| A spread or a computed key in the template | This command does not read a spread. The object that it spreads can change too. Write the settings out and run again. If all of them are v4 settings, leave this. |
+
+The list names a template with a spread on each run, because the spread can hide a `ui.defaultItem`. Its `fields` still convert.
 
 ### Images
 

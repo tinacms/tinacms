@@ -115,7 +115,7 @@ const KNOWN_TYPES: Record<string, string[]> = {
   ],
 };
 
-// Each of these takes a `select` where the field was a string. The command
+// Each of these takes a `select` where the field has the type `string`. The command
 // checks only the module and the exported name.
 const isKnownType = (pass: Pass, type: ts.TypeNode): boolean => {
   if (ts.isArrayTypeNode(type)) return isKnownType(pass, type.elementType);

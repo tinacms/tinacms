@@ -5,9 +5,8 @@ import { type Project, readText, resolveModule } from './project';
 
 /** The files that the config reaches through the module names in its code. */
 export interface Reached {
-  /** Each file and its text. */
   texts: Map<string, string>;
-  /** The ones that TypeScript parsed. */
+  /** The files among them that TypeScript parses. */
   sources: Set<ts.SourceFile>;
 }
 
@@ -39,11 +38,30 @@ const moduleNames = (source: ts.SourceFile): ts.StringLiteralLike[] => {
   return names;
 };
 
-// TypeScript resolves no name of a `.vue` or a `.css` file. Its path is enough.
-const fileAt = (from: ts.SourceFile, name: string): string | undefined => {
-  if (!name.startsWith('.')) return undefined;
-  const file = path.resolve(path.dirname(from.fileName), name);
-  return ts.sys.fileExists(file) ? file : undefined;
+// TypeScript resolves no name of a `.vue` or a `.css` file. A relative name is
+// a path. For an alias, TypeScript probes `<path>.ts`, so the probes show it.
+const fileAt = (
+  from: ts.SourceFile,
+  name: string,
+  optionsFor: Project['optionsFor']
+): string | undefined => {
+  if (name.startsWith('.')) {
+    const file = path.resolve(path.dirname(from.fileName), name);
+    return ts.sys.fileExists(file) ? file : undefined;
+  }
+  const probed: string[] = [];
+  ts.resolveModuleName(name, from.fileName, optionsFor(from.fileName), {
+    ...ts.sys,
+    fileExists: (file) => {
+      probed.push(file);
+      return ts.sys.fileExists(file);
+    },
+  });
+  const file = probed
+    .filter((probe) => probe.endsWith('.ts'))
+    .map((probe) => probe.slice(0, -'.ts'.length))
+    .find((candidate) => ts.sys.fileExists(candidate));
+  return file && path.resolve(file);
 };
 
 export const reachedFrom = (
@@ -64,7 +82,8 @@ export const reachedFrom = (
     reached.sources.add(source);
     for (const name of moduleNames(source)) {
       const target =
-        resolveModule(name, optionsFor) ?? fileAt(source, name.text);
+        resolveModule(name, optionsFor) ??
+        fileAt(source, name.text, optionsFor);
       if (target) queue.push(target);
     }
   }
@@ -72,8 +91,9 @@ export const reachedFrom = (
 };
 
 /**
- * Each object that an `of` names: all that is written in the value of an `of`,
- * and all that is written in what a name there stands for, and so on.
+ * Each object that an `of` names. That is each object in the value of an `of`.
+ * The walk follows each name there to its declaration, also through an import.
+ * In `all.post`, it follows `post`. It repeats this in each declaration.
  */
 export const namedByOf = (
   checker: ts.TypeChecker,

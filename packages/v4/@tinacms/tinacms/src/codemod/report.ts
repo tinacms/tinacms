@@ -59,7 +59,7 @@ export const ACTIONS: Record<string, string> = {
 const PLUGIN_HOOKS =
   'On a field plugin, `parse` turns the stored value into the form value. `serialize` turns the form value into the stored one. Declare the one that you need, or use a collection hook.';
 const DEFAULT_VALUE =
-  'Write it as `defaultValue` at the top level. Use a plain value in the form v4 stores. That is markdown text for rich-text. It is a path in the media root for an image. It is an object for an object field. v4 takes no function here.';
+  'Write it as `defaultValue` at the top level. Use a plain value in the form v4 stores. That is markdown text for rich-text. It is a path in the media root for an image. It is an object for an object field. v4 does not call a function. Write the value that it returns. Leave out a value that is new each time, such as the date.';
 
 export const FIELD_ACTIONS = new Map(
   Object.entries({
@@ -103,7 +103,7 @@ export const TEMPLATE_ACTIONS = new Map(
     match: NOT_YET,
     nameOverride: NOT_YET,
     'ui.defaultItem':
-      'Move it to the top level of the template, in the form v4 stores. v4 fills a new document or block from it.',
+      'Move it to the top level of the template, as a plain object in the form v4 stores. v4 fills a new document or block from it. v4 does not call a function. Write the object that it returns. Leave out a value that is new each time, such as the date.',
     'ui.previewSrc':
       'On a block, move the image into the media root. Set `previewImage` to its path there. On any other template, delete it.',
     'ui.itemProps':
@@ -129,7 +129,9 @@ export const REASONS = {
     'This command does not read a spread. The object that it spreads can change too. Write the settings out. Then run again. If all of them are v4 settings, leave this.',
   twice: 'Keep one. Then run again.',
   options:
-    "Write `type: 'select'` and options of the form `{ value, label }`. v4 has no icon here.",
+    "Write `type: 'select'` and options of the form `{ value, label }`. v4 has no icon here. It takes no empty value.",
+  emptyOption:
+    'v4 reads an empty value as no value. An optional select has its own "None". If this option means "no choice", delete it. If not, give it another value. Then change that value in your documents. Check your site code. Then run again.',
   list: "v4 has no `list` setting. It reads this as a single value. Write the field with `type: 'array'`.",
   objectTemplates:
     "v4 has blocks only in a list. Write it with `type: 'array'`, or use `fields`.",
@@ -141,7 +143,7 @@ export const REASONS = {
   v4Text:
     'v3 shows this text, not the one at the top level. Put the text that editors must see at the top level. Then delete this.',
   v4Flag: 'v4 reads the one at the top level. Check it. Then delete this.',
-  inOf: 'An `of` names this object, or an object that holds it. The command does not change what an `of` names. v4 takes only a single value in an `of`. For an object, first copy its other settings to the array. Write `required()` in `validators`. Write `ui.itemProps` as `itemLabel`, a function that returns the label text. Write `ui.defaultItem` as `defaultItem`. Then delete the `of`. Write `fields` on the array, with the fields of the object. For blocks, write `templates` on the array. A list of fields can use the same single value. Then first write a copy in its own `const`. Use the copy as the `of`. Change only the copy. Then run again. The command then converts the field. In the `of`, write the v4 settings by hand. `_docs/codemod.md` has them. v4 takes no `description`, `hidden` or `templates` there. Write `description` and `hidden` on the array. Give a `const` that is an `of` no type. End it with `satisfies FieldDefinition`. Do not write `FieldDefinition` as its type, also when the list says so for the import. Leave this if the `of` is a single value with no type `TinaField` and only settings that v4 takes there. If the `of` reads only one value from this object, write that value there.',
+  inOf: 'An `of` names this object, or an object that holds it. The command does not change what an `of` names. v4 takes only a single value in an `of`. For an object, first copy its other settings to the array. Write `required()` in `validators`. Write `ui.itemProps` as `itemLabel`, a function that returns the label text. Write `ui.defaultItem` as `defaultItem`, a plain object. v4 does not call a function. Write the object that it returns. Then delete the `of`. Write `fields` on the array, with the fields of the object. For blocks, write `templates` on the array. A list of fields can use the same single value. Then first write a copy in its own `const`. Use the copy as the `of`. Change only the copy. Then run again. The command then converts the field. In the `of`, write the v4 settings by hand. `_docs/codemod.md` has them. v4 takes no `description`, `hidden` or `templates` there. Write `description` and `hidden` on the array. Give a `const` that is an `of` no type. End it with `satisfies FieldDefinition`. Do not write `FieldDefinition` as its type, also when the list says so for the import. Leave this if the `of` is a single value with no type `TinaField` and only settings that v4 takes there. If the `of` reads only one value from this object, write that value there.',
   isBody:
     "Keep it. v4 reads it. Only the type for rich-text has it. Use `type: 'rich-text'`, or a cast to `FieldDefinition`.",
   unknownType:

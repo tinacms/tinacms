@@ -16,6 +16,17 @@ export const reportTemplate = (
   template: ts.ObjectLiteralExpression,
   name: string | undefined
 ) => {
+  // The spread can hide a setting, such as `ui.defaultItem`.
+  if (hasSpreadOrComputed(template)) {
+    reportSetting(
+      pass,
+      template,
+      'template',
+      name,
+      'spread or computed key',
+      REASONS.spreadField
+    );
+  }
   for (const property of template.properties) {
     const key = propertyName(property);
     const list = (

@@ -205,7 +205,6 @@ export const runCodemod = async (options: CodemodOptions): Promise<void> => {
 const savedInDryRun = (file: string): string =>
   `${file} changes during the run. Run the same command again, with the same options, to get the list.`;
 
-// For a save that stops a real run before its first write.
 const savedBeforeWrite = (file: string): string =>
   `${file} changes during the run. The command writes no file. Check the file. Commit your work. Then run the same command again.`;
 
@@ -273,7 +272,7 @@ const write = async (
   const done: string[] = [];
   const listWritten = () =>
     done.length
-      ? `The command wrote these files:\n  ${done.join('\n  ')}\nAn editor can save over them. Check them with \`${commands.diff}\`. Search now for each \`const\` that changed: the next list can leave it out.\n`
+      ? `Before it stops, the command writes these files:\n  ${done.join('\n  ')}\nAn editor can save over them. Check them with \`${commands.diff}\`. Search now for each changed \`const\`. The next list can leave it out.\n`
       : '';
   const stopped = (problem: string, cause?: unknown) =>
     new Error(

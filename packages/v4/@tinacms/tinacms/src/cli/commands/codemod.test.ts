@@ -581,7 +581,10 @@ export default defineConfig({
     ]) {
       expect(first.out).toContain(`tina/config.ts${place}`);
     }
-    expect(first.out).not.toMatch(/"five"|"seven"|spread or computed/);
+    expect(first.out).not.toMatch(/"five"|"seven"/);
+    expect(first.out).toMatch(
+      /spread or computed key: This command does not read a spread.*\n {2}tina\/config\.ts:10 {2}template "six"/
+    );
     expect(await read('tina/config.ts')).toContain(
       "fields: [{ type: 'string', name: 'inner' }]"
     );
@@ -1228,7 +1231,7 @@ export default defineConfig({ ...base });
     expect(code).toBe(1);
     expect(err.join('\n')).toContain('changes during the run.');
     expect(err.join('\n')).toContain(
-      `The command wrote these files:\n  ${first}\nAn editor can save over them. Check them with \`git diff\`. Search now for each \`const\` that changed: the next list can leave it out.`
+      `Before it stops, the command writes these files:\n  ${first}\nAn editor can save over them. Check them with \`git diff\`. Search now for each changed \`const\`. The next list can leave it out.`
     );
     expect(err.join('\n')).toContain('Commit your work. Then run the same');
     expect(err.join('\n')).not.toMatch(/restore|revert|discard|checkout/i);
@@ -1743,8 +1746,8 @@ describe('runCli codemod and what else it reads', () => {
     expect(err).toMatch(
       /Cannot write .*tina\/(post|config)\.ts\. ENOSPC[\s\S]*can be half-written\. Open it\. Check it\. Then commit\. `git show HEAD:\.\/tina\/(post|config)\.ts` prints/
     );
-    expect(err.includes('The command wrote these files:')).toBe(nth === 2);
-    expect(err.includes('the next list can leave it out')).toBe(nth === 2);
+    expect(err.includes('the command writes these files:')).toBe(nth === 2);
+    expect(err.includes('The next list can leave it out')).toBe(nth === 2);
     expect(err.includes('git diff')).toBe(nth === 2);
     expect(err).toContain('Commit your work.');
     expect(err).not.toMatch(/restore|revert|discard|checkout/i);
@@ -1959,6 +1962,36 @@ describe('runCli codemod and what else it reads', () => {
       { 'tina/collections/index.mts': FROM_POST },
       'tina/collections/index.mts',
     ],
+    ...(
+      [
+        ['theme.css', undefined],
+        ['Hero.vue', 'bundler'],
+        ['logo.svg', 'nodenext'],
+      ] as const
+    ).map(
+      ([name, moduleResolution]): [
+        string,
+        string,
+        string,
+        Record<string, string>,
+        string,
+      ] => [
+        `a \`paths\` alias to \`${name}\``,
+        `import { Post } from './collections/post';\nimport asset from '@/${name}';`,
+        '[Post]',
+        {
+          'tsconfig.json': JSON.stringify({
+            compilerOptions: {
+              moduleResolution,
+              module: moduleResolution === 'nodenext' ? 'nodenext' : 'esnext',
+              paths: { '@/*': ['./tina/alias/*'] },
+            },
+          }),
+          [`tina/alias/${name}`]: 'a\n',
+        },
+        `tina/alias/${name}`,
+      ]
+    ),
   ])(
     'asks for a new dry run after a save behind %s',
     async (_, imports, collections, files, file) => {
@@ -2946,6 +2979,22 @@ export default defineConfig({ schema: { collections: [Post] } });
       'templates: v4 has blocks only in a list.',
     ],
     ['empty options', '{ type: "string", name: "f", options: [] }', 'options:'],
+    ...[
+      ['an empty string option', '["", "a"]'],
+      [
+        'an option with an empty value',
+        '[{ value: "", label: "Inherit" }, "a"]',
+      ],
+      ['only an empty option behind a cast', '["" as const] as string[]'],
+      [
+        'an empty option beside one with an icon',
+        '[{ value: "a", icon: base }, ``]',
+      ],
+    ].map(([name, options]): [string, string, string] => [
+      name!,
+      `{ type: "string", name: "f", options: ${options} }`,
+      'empty option value: v4 reads an empty value as no value. An optional select has its own "None". If this option means "no choice", delete it. If not, give it another value. Then change that value in your documents. Check your site code. Then run again.',
+    ]),
     [
       'options in a const',
       '{ type: "string", name: "f", options: base }',
@@ -3207,13 +3256,12 @@ export default defineConfig({ schema: { collections: [Post] } });
     expect(out).not.toContain('field "y"');
   });
 
-  // The sentences of the item that the next two tests follow.
   const COPY =
     'A list of fields can use the same single value. Then first write a copy in its own `const`. Use the copy as the `of`. Change only the copy.';
   const COPY_TYPE =
     'Give a `const` that is an `of` no type. End it with `satisfies FieldDefinition`. Do not write `FieldDefinition` as its type';
   const MOVE =
-    'For an object, first copy its other settings to the array. Write `required()` in `validators`. Write `ui.itemProps` as `itemLabel`, a function that returns the label text. Write `ui.defaultItem` as `defaultItem`. Then delete the `of`. Write `fields` on the array, with the fields of the object.';
+    'For an object, first copy its other settings to the array. Write `required()` in `validators`. Write `ui.itemProps` as `itemLabel`, a function that returns the label text. Write `ui.defaultItem` as `defaultItem`, a plain object. v4 does not call a function. Write the object that it returns. Then delete the `of`. Write `fields` on the array, with the fields of the object.';
 
   // Also reads each array as the editor does.
   const compiled = async () => {
@@ -3400,7 +3448,6 @@ export default defineConfig({ schema: { collections: [Post] } });
   const MOOD = "{ type: 'string', name: 'mood', options: ['a'] }";
   const SELECT = "{ type: 'select', name: 'mood', options: [{ value: 'a' }] }";
 
-  // `mood` stands for the field. A run lists it under this heading.
   const UNKNOWN = 'unknown type: v4 needs other settings here.';
 
   const inConfig = (schema: string, above: string) => ({
@@ -3672,6 +3719,9 @@ export default defineConfig({ schema: { collections: [Post] } });
     );
     expect(out).toContain('ui.defaultValue: Write it as `defaultValue`');
     expect(out).toContain('ui.defaultItem: Write it as `defaultValue`');
+    expect(out).toContain(
+      'v4 does not call a function. Write the value that it returns.'
+    );
     await write(
       'tina/check.ts',
       "import type { FieldDefinition } from '@tinacms/tinacms';\nexport const o: FieldDefinition = { type: 'object', name: 'o', defaultValue: { t: 'x' }, fields: [] };\n"
@@ -3903,6 +3953,80 @@ export const hero: Template = {
       expect(second.out).toContain(item);
     }
     expect(first.out).not.toMatch(/^other:/m);
+  });
+
+  const SPREAD = 'spread or computed key: This command does not read a spread.';
+  const DEFAULT =
+    'ui.defaultItem: Move it to the top level of the template, as a plain object in the form v4 stores. v4 fills a new document or block from it. v4 does not call a function. Write the object that it returns.';
+  const HERO =
+    "name: 'hero', label: 'Hero', fields: [{ type: 'string', name: 'x', required: true }] }";
+
+  it.each([
+    ['a collection', `templates: [{ ...base, ${HERO}]`],
+    [
+      'rich-text',
+      `fields: [{ type: 'rich-text', name: 'body', templates: [{ ...base, key: 'hero', ${HERO}] }]`,
+    ],
+  ])(
+    'lists a template with a spread in %s on every run',
+    async (_, place) => {
+      const files = {
+        'tina/config.ts': configWith(
+          "const base = { ui: { defaultItem: () => ({ x: 'Draft' }) } };",
+          `{ collections: [{ name: 'a', path: 'a', format: 'md', ${place} }] }`
+        ).replace("'tinacms'", "'@tinacms/tinacms'"),
+      };
+
+      const first = await run(files);
+
+      expect(await config()).toContain("name: 'x', validators: [required()]");
+      const second = await rerun();
+      for (const { out } of [first, second]) {
+        expect(count(out, SPREAD)).toBe(1);
+      }
+
+      await write(
+        'tina/config.ts',
+        (await config()).replace('...base', 'ui: base.ui')
+      );
+      await write(
+        'tina/config.ts',
+        (await config()).replace(
+          'ui: base.ui',
+          "ui: { defaultItem: () => ({ x: 'Draft' }) }"
+        )
+      );
+      const third = await rerun();
+      expect(third.out).toContain(DEFAULT);
+      expect(third.out).not.toContain(SPREAD);
+
+      await write(
+        'tina/config.ts',
+        (await config()).replace(
+          "ui: { defaultItem: () => ({ x: 'Draft' }) }, ",
+          "defaultItem: { x: 'Draft' }, "
+        )
+      );
+      expect((await rerun()).out).not.toContain('template "hero"');
+      expect(typeErrors('tina/config.ts')).toEqual([]);
+      const { configs } = await evaluate('tina/config.ts', { required });
+      expect(JSON.stringify(configs[0])).toContain(
+        '"defaultItem":{"x":"Draft"}'
+      );
+    },
+    120_000
+  );
+
+  it('converts after a person deletes or renames an empty option', async () => {
+    await run(
+      withFields("[{ type: 'string', name: 'f', options: ['', 'a'] }]")
+    );
+    await write('tina/config.ts', (await config()).replace("'', ", ''));
+    await rerun();
+
+    expect(await config()).toContain(
+      "{ type: 'select', name: 'f', options: [{ value: 'a' }] }"
+    );
   });
 
   it('changes only what the field rules name', async () => {
