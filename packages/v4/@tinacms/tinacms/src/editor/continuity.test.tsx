@@ -1098,6 +1098,30 @@ describe('a page around FormProvider', () => {
     expect(page.saved.at(-1)).toEqual({ title: 'xyz', tag: 't2' });
   });
 
+  it('ends a save that a test awaits inside act', async () => {
+    let save = async () => {};
+    function Grab() {
+      save = useFormSave();
+      return null;
+    }
+    render(
+      <TinaProvider config={config}>
+        <FormProvider
+          collection={syncCollection}
+          path={pagePath}
+          document={start}
+          onSave={() => {}}
+        >
+          <Grab />
+        </FormProvider>
+      </TinaProvider>
+    );
+    await settle();
+
+    await act(async () => save());
+    expect(statusOfPage()).toBe('clean');
+  });
+
   // Outside `act`, React renders the page later, as it does in a browser.
   it('takes a stored document passed just before onSave resolves', async () => {
     const write = deferred();

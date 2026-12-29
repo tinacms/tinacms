@@ -632,20 +632,19 @@ export interface FormProviderProps {
 }
 
 // A page's state update and this one render together, and the effects that receive
-// the document run before the one that resolves.
+// the document run before the one that resolves. The timer ends the wait when no
+// render comes: the form unmounts, or a test's `act` holds the render back.
 function useNextRender() {
   const waiting = useRef<(() => void)[]>([]);
   const [, render] = useReducer((count: number) => count + 1, 0);
-  const resolveAll = () => {
+  useEffect(() => {
     for (const resolve of waiting.current.splice(0)) resolve();
-  };
-  useEffect(resolveAll);
-  // An unmounted form has no next render.
-  useEffect(() => resolveAll, []);
+  });
   return useCallback(
     () =>
       new Promise<void>((resolve) => {
         waiting.current.push(resolve);
+        setTimeout(resolve, 100);
         render();
       }),
     []
