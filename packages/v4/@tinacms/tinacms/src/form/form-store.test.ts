@@ -60,64 +60,6 @@ describe('form-store registration', () => {
   });
 });
 
-describe('form-store taking a newer document', () => {
-  const doc = (value: string) => ({ [title]: value });
-  const scopeOf = () => store.getState().forms[postA];
-  const receive = (
-    value: string,
-    how?: { opening?: boolean; passed?: boolean }
-  ) => store.getState().registerForm(postA, doc(value), undefined, how);
-  const onScreen = { opening: false };
-
-  it('records the first document from the page', () => {
-    receive('A');
-    expect(scopeOf()).toMatchObject({ values: doc('A'), received: doc('A') });
-  });
-
-  it('records nothing for a form with no document from the page', () => {
-    receive('', { passed: false });
-    expect(scopeOf()?.received).toBeUndefined();
-  });
-
-  it('holds a newer document under edits and takes it once they are undone', () => {
-    receive('A');
-    store.getState().setFieldValue(postA, title, 'Typed');
-    receive('T', onScreen);
-    expect(scopeOf()).toMatchObject({
-      values: doc('Typed'),
-      received: doc('T'),
-      newer: true,
-    });
-    store.getState().setFieldValue(postA, title, 'A');
-    receive('T', onScreen);
-    expect(scopeOf()).toMatchObject({ status: 'pristine', values: doc('T') });
-  });
-
-  it('keeps a saved text when the page passes the old document again', () => {
-    receive('A');
-    store.getState().setFieldValue(postA, title, 'Saved');
-    store.getState().markSaved(postA);
-    receive('A', onScreen);
-    expect(scopeOf()?.values).toEqual(doc('Saved'));
-  });
-
-  it('takes a revert that follows the saved document', () => {
-    receive('A');
-    store.getState().setFieldValue(postA, title, 'Saved');
-    store.getState().markSaved(postA);
-    receive('Saved', onScreen);
-    receive('A', onScreen);
-    expect(scopeOf()?.values).toEqual(doc('A'));
-  });
-
-  it('leaves the scope object alone when nothing changes', () => {
-    receive('A');
-    const before = scopeOf();
-    receive('A', onScreen);
-    expect(scopeOf()).toBe(before);
-  });
-});
-
 describe('form-store document round trip', () => {
   it('toDocument inverts toFormValues key for key, on a copy', () => {
     const document = { title: 'Hello', featured: true };

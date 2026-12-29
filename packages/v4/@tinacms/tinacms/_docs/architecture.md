@@ -45,31 +45,17 @@ The form then:
 - `useForm({ defaultValues, resolver, mode: 'onChange' })` holds the values. If
   you open a different document, `reset` seeds the form again.
 
-The text in the fields and the document behind it always come from the same
-document. The store keeps the last document from the page (`receiveDocument` in
-`editor/provider.tsx`, `registerForm` in `form/form-store.ts`).
+The fields and the document behind them always come from the same document.
 
-- A document is newer when it differs from the last document from the page, and
-  from the document that the form is on. The typed text does not count.
-- A form with no unsaved edits takes a newer document.
-- A form with unsaved edits keeps them. The newer document waits, also while the
-  page passes no document. The form takes it when the editor undoes or discards
-  the edits.
-- While the write of a save runs, the form also keeps its values. While only
-  `afterSave` runs, it does not.
-- A form on screen keeps its text while its page passes no document.
-- A form that opens before its page has a document takes the first one, also
-  over typed text.
+- A form with no unsaved edits takes a newer document at once.
+- A form with unsaved edits keeps them. The newer document waits. The form takes
+  it when you undo or discard the edits. A save writes over it.
 
-A page that uses `FormProvider` must do these things:
+A page that uses `<FormProvider>` must obey these rules:
 
-- Pass `undefined`, not an empty object, until the page has its document.
+- Pass `undefined`, not `{}` or a part, until you have the whole document.
 - After a save, pass the saved document, or do not change `document`.
-- If `onSave` returns nothing and the server can change the document, pass the
-  stored document while the write runs. The save then uses it as the stored
-  document.
-- When the page opens a form, pass the current document. A form with no unsaved
-  edits opens on it.
+- If the server can change the document, return `{ document }` from `onSave`.
 
 The context supplies the document shape and the active-field state to the
 components below it. React-hook-form supplies its own `FormProvider`.

@@ -20,13 +20,13 @@ import { useContentSlice } from '../editor/hooks';
 import { FormProvider } from '../editor/provider';
 import { readDraft } from '../form/drafts';
 import {
+  formStatus,
   offeredCopies,
   readFormStore,
   toFormId,
   toFormValues,
   useFormStore,
   useHasNewDocument,
-  useHoldsDocument,
 } from '../form/form-store';
 import {
   awaitsFirstView,
@@ -65,19 +65,20 @@ export interface DocumentScopeProps {
   children: ReactNode;
 }
 
-// The pin passes each newer entry to the form, and the form keeps unsaved edits
-// itself. While the form holds back, an entry on another template waits here,
-// because it changes the fields under the edits.
+// The form gets each newer document and keeps unsaved edits itself. A dirty form keeps
+// its pin only against a document on another template, which has other fields.
 const usePinnedDocument = (
   path: string | undefined,
   cached: DocumentEntry | undefined
 ): DocumentEntry | undefined => {
-  const holds = useHoldsDocument(path ? toFormId(path) : undefined);
+  const dirty = useFormStore((state) =>
+    path ? formStatus(state.forms[toFormId(path)]) === 'dirty' : false
+  );
   const pinned = useRef<{ path: string; entry: DocumentEntry } | null>(null);
   const newerContent =
     cached !== undefined &&
     pinned.current?.entry !== cached &&
-    (!holds ||
+    (!dirty ||
       pinned.current?.entry.document[TEMPLATE_KEY] ===
         cached.document[TEMPLATE_KEY]);
   if (pinned.current?.path !== path || newerContent) {

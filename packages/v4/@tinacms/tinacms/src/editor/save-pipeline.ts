@@ -80,6 +80,9 @@ export class AfterSaveHookWarning extends AfterSaveHookError {
   }
 }
 
+const receivedOf = (formId: FormId) =>
+  useFormStore.getState().forms[formId]?.received;
+
 // What the write left in the form: whether the editor had changed a value the
 // save did not send, and the form's values once the saved ones were in.
 interface Adopted {
@@ -96,6 +99,7 @@ const adoptSavedValues = (
   positions: ReturnType<typeof captureListItems>,
   live: TinaDocument | undefined,
   saved: FormValues,
+  during: FormValues | undefined,
   setValue: (address: FieldAddress, value: unknown) => void
 ): (Adopted & { rewritten: boolean }) | null => {
   const store = useFormStore.getState();
@@ -122,6 +126,9 @@ const adoptSavedValues = (
       setValue(write.address, write.value);
     }
   };
+  // Before the loop: each setValue writes to the store, which could take a waiting
+  // document half way through.
+  store.dropWaiting(formId);
   let rewritten = false;
   for (const address of Object.keys(saved).map(toFieldAddress)) {
     if (typed.has(address)) {
@@ -154,7 +161,7 @@ const adoptSavedValues = (
       stored[address] = saved[address];
     }
   }
-  store.markSaved(formId, saved, stored);
+  store.markSaved(formId, saved, stored, during);
   return {
     typed: typed.size > 0,
     values: useFormStore.getState().forms[formId]?.values ?? saved,
@@ -268,7 +275,6 @@ export function retryAfterSave(
     },
     toNewBranch,
     {
-      written: true,
       saved: () => settleRetry(formId, found),
       // A newer save that failed before its write keeps its words.
       failed: () =>
@@ -308,25 +314,21 @@ const applySettled = (
   else store.setSavePhase(formId, settled ?? fallback);
 };
 
-const receivedOf = (formId: FormId) =>
-  useFormStore.getState().forms[formId]?.received;
-
 async function recordSavePhase(
   formId: FormId,
   ticket: ScopeTicket,
   run: (report: (adopted: Adopted) => void) => Promise<void>,
   toNewBranch: boolean,
-  { written, ...settle }: Settle & { written?: true } = {}
+  settle: Settle = {}
 ): Promise<void> {
   const { setSavePhase, restoreSavePhase, saves, beginSave, endSave } =
     useFormStore.getState();
   const previous = saves[formId];
-  setSavePhase(formId, {
-    phase: 'saving',
-    ...(toNewBranch ? { toNewBranch } : {}),
-    ...(written ? { written } : {}),
-  });
-  const own = useFormStore.getState().saves[formId]?.at;
+  setSavePhase(
+    formId,
+    toNewBranch ? { phase: 'saving', toNewBranch } : { phase: 'saving' }
+  );
+  const own = useFormStore.getState().saves[formId];
   beginSave();
   let adopted: Adopted | undefined;
   try {
@@ -337,7 +339,7 @@ async function recordSavePhase(
     endSave();
     if (cause instanceof StaleSaveError || isStaleTicket(ticket)) {
       // Only the operation's own phase goes; a newer operation's stays.
-      if (useFormStore.getState().saves[formId]?.at === own) {
+      if (useFormStore.getState().saves[formId] === own) {
         useFormStore.getState().clearSavePhase(formId);
       }
       if (cause instanceof StaleSaveError) throw cause;
@@ -601,19 +603,16 @@ export function saveDocument(
         showServerFieldErrors(target, bindings(), cause, sent);
         throw cause;
       }
-      // The page can set the stored document as `write` resolves.
-      if (!saved) await bindings()?.rendered();
       stopIfStale();
+      const savedDocument = saved ? saved.document : digested;
       const received = receivedOf(formId);
-      const passedNow =
-        received !== undefined &&
-        !(before && open && valuesEqual(received, before, open.equal));
-      // Without a returned document, one that the page passes during the write is
-      // the stored one.
-      const passed = passedNow
-        ? digestShape(toDocument(received), shape, context)
-        : digested;
-      const savedDocument = saved ? saved.document : passed;
+      const during = received === before ? undefined : received;
+      // Without a returned document, one that the page passed during the write is the
+      // stored one.
+      const stored =
+        !saved && during
+          ? during
+          : toFormValues(ingestShape(savedDocument, shape, context));
       const adopted: (Adopted & { rewritten: boolean }) | null =
         adoptSavedValues(
           formId,
@@ -621,7 +620,8 @@ export function saveDocument(
           mirrored,
           positions,
           bindings()?.getValues(),
-          toFormValues(ingestShape(savedDocument, shape, context)),
+          stored,
+          during,
           (address, value) => bindings()?.setValue(address, value)
         );
       if (adopted) report(adopted);
