@@ -2921,6 +2921,8 @@ describe('TinaMediaStore — local folder names', () => {
     ['./posts', 'posts/'],
     ['posts/.', 'posts/'],
     ['.', ''],
+    ['//', ''],
+    ['//posts', 'posts/'],
   ])('lists "%s" with the address the server gave', async (directory, path) => {
     const { store } = localStore(
       new Response(

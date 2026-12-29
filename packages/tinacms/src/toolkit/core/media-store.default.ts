@@ -136,9 +136,12 @@ const encodePathSegments = (path: string) =>
   path.split('/').map(encodeURIComponent).join('/');
 
 // The folder as the server receives it: fetch resolves `.` and `..` segments.
+// Joined by hand, because a leading `//` in a relative URL names a host.
 const requestedFolder = (directory: string) =>
   decodeURIComponent(
-    new URL(encodePathSegments(directory), 'http://localhost/').pathname
+    new URL(`http://localhost/${encodePathSegments(directory)}`).pathname.slice(
+      1
+    )
   );
 
 // Encodes the folders of a local `src` below the media root. TinaCloud's save
