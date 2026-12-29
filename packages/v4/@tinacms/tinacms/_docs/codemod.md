@@ -76,7 +76,7 @@ A later run repeats the whole list, except the changed objects.
 
 ## Fields
 
-v4 takes the same plain field object as v3. The command leaves the object where it is and changes only the settings that differ. The command does not change or list a field that is valid in both versions.
+v4 takes the same plain field object as v3. The command leaves the object where it is and changes only the settings that differ. The command does not change a field that is valid in both versions. It does not list it.
 
 Before:
 
