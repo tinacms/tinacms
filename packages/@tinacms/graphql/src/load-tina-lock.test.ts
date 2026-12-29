@@ -3925,9 +3925,9 @@ it('filters a body containing the index separator', async () => {
       { eq: `Pear${separator}pie\n` },
       { startsWith: `Pear${separator}` },
     ])
-      expect(
-        filenames(await run(query, { sort, filter: { body } }))
-      ).toEqual(['a']);
+      expect(filenames(await run(query, { sort, filter: { body } }))).toEqual([
+        'a',
+      ]);
 });
 
 it('moves and removes a single body sort key', async () => {
