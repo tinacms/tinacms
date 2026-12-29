@@ -176,7 +176,8 @@ const walkSchema = (pass: Pass, expression: ts.Expression | undefined) => {
     if (
       from?.module === V3_PACKAGE &&
       from.imported === 'defineSchema' &&
-      argument
+      // Another argument can change the schema, so that call stays.
+      node.arguments.length === 1
     ) {
       const source = node.getSourceFile();
       pass.replaced.set(node.expression, null);

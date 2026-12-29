@@ -51,7 +51,7 @@ The exit code is 1 only when the command cannot run.
 
 - The config that the default export of the config file leads to.
 - `defineConfig` and `defineStaticConfig` from `tinacms`.
-- `defineSchema(...)`.
+- `defineSchema(...)` with one argument.
 - A config with no `plugins`, when its object is inside the `defineConfig` call. It gets `localContentPlugin()` and `localMediaPlugin()`.
 - A `media.tina.mediaRoot` that is a string in place. It also goes to the `localMediaPlugin` that the command adds.
 - The type `Collection`.
