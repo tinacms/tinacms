@@ -181,7 +181,7 @@ export const filenameKey = (filename: string): string =>
 
 /**
  * The name a file is saved under: cleaned, and numbered when `taken` has it. A
- * number never lands on a name in `inDrop`, the keys of the other files sent.
+ * number never lands on a name in `inDrop`, the keys of all the files sent.
  */
 export const freeFilename = (
   filename: string,

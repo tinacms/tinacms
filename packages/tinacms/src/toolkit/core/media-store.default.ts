@@ -260,8 +260,10 @@ export class TinaMediaStore implements MediaStore {
    */
   private currentBranch(): string {
     if (this.workflowBranchOverride) return this.workflowBranchOverride;
-    if (!this.api.branch) return '';
-    const decoded = decodeURIComponent(this.api.branch);
+    // A new store has no `api` until its first call runs `setup()`.
+    const branch = (this.api ?? this.cms?.api?.tina)?.branch;
+    if (!branch) return '';
+    const decoded = decodeURIComponent(branch);
     return decoded === 'undefined' ? '' : decoded;
   }
 

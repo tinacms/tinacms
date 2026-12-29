@@ -7,7 +7,7 @@ import {
 } from '../components/media/utils';
 import { EventBus } from './event';
 import { MediaBranchChangedError } from './media-branch-changed-error';
-import { DummyMediaStore } from './media-store.default';
+import { DummyMediaStore, TinaMediaStore } from './media-store.default';
 
 const encodeUrlIfNeeded = (url: string) => {
   if (url) {
@@ -27,6 +27,10 @@ const folderOf = (directory: string): string =>
     .split('/')
     .filter((part) => part && part !== '.')
     .join('/');
+
+// Read at the moment of the call. Only a TinaCloud store says which branch it uses.
+const branchOf = (store: MediaStore) =>
+  store instanceof TinaMediaStore ? store['currentBranch']() : undefined;
 
 // The store's error object may be shared between uploads, so it is left alone.
 const withNewNames = (
@@ -291,12 +295,19 @@ export class MediaManager implements MediaStore {
   private async persistUnderFreeNames(
     uploads: MediaUploadOptions[]
   ): Promise<Media[]> {
+    const { store } = this;
     // A static store is read-only, so there is nothing to overwrite.
-    if (!uploads.length || this.store.isStatic) {
-      return this.store.persist(uploads);
+    if (!uploads.length || store.isStatic) {
+      return store.persist(uploads);
     }
 
-    const takenByFolder = await this.takenNamesByFolder(uploads);
+    const branch = branchOf(store);
+    const takenByFolder = await this.takenNamesByFolder(store, uploads);
+    // Nothing may wait from here to `store.persist`, so the upload goes where
+    // the folders were listed. `Client.setBranch` sends no event.
+    if (this.store !== store || branchOf(store) !== branch) {
+      return this.persistUnderFreeNames(uploads);
+    }
 
     const inDrop = new Set(
       uploads.map(({ file }) => filenameKey(cleanFilename(file.name)))
@@ -318,7 +329,7 @@ export class MediaManager implements MediaStore {
     });
 
     try {
-      return await this.store.persist(named);
+      return await store.persist(named);
     } catch (error) {
       if (error instanceof MediaBranchChangedError) {
         return this.persistUnderFreeNames(uploads);
@@ -329,38 +340,30 @@ export class MediaManager implements MediaStore {
   }
 
   private async takenNamesByFolder(
+    store: MediaStore,
     uploads: MediaUploadOptions[]
   ): Promise<Map<string, Set<string>>> {
     const takenByFolder = new Map<string, Set<string>>();
-    let branchChanged = false;
-    const unsubscribe = this.events.subscribe('branch:change', () => {
-      branchChanged = true;
-    });
-    try {
-      do {
-        branchChanged = false;
-        takenByFolder.clear();
-        for (const { directory } of uploads) {
-          const folder = folderOf(directory);
-          if (!takenByFolder.has(folder)) {
-            takenByFolder.set(folder, await this.takenNames(folder));
-          }
-        }
-      } while (branchChanged);
-    } finally {
-      unsubscribe();
+    for (const { directory } of uploads) {
+      const folder = folderOf(directory);
+      if (!takenByFolder.has(folder)) {
+        takenByFolder.set(folder, await this.takenNames(store, folder));
+      }
     }
     return takenByFolder;
   }
 
   /** Asks the store directly, so that no `media:list:*` event is sent. */
-  private async takenNames(directory: string): Promise<Set<string>> {
+  private async takenNames(
+    store: MediaStore,
+    directory: string
+  ): Promise<Set<string>> {
     const taken = new Set<string>();
     const seen = new Set<MediaListOffset>();
     let offset: MediaListOffset | undefined;
     try {
       do {
-        const { items, nextOffset } = await this.store.list({
+        const { items, nextOffset } = await store.list({
           directory,
           limit: 500,
           offset,
