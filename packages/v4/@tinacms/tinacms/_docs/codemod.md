@@ -148,7 +148,7 @@ These rows are for a field with a single value. A list stays whole. In v4, each 
 - Each array takes `min()` and `max()` in `validators`.
 - An array of objects also takes `defaultItem` and `itemLabel`.
 - An array of templates also takes `picker`. Each template takes `defaultItem`, `itemLabel` and `previewImage`.
-- An array of single values also takes `defaultItem`. It takes neither `itemLabel` nor `picker`.
+- An array of single values also takes `defaultItem`, but no `itemLabel` or `picker`.
 
 ### Fields that stay whole
 
@@ -160,8 +160,8 @@ A field stays as written, with all that is inside it, in these cases. The list n
 | The same name twice | Keep one. Then run again. |
 | `type` or `list` that is not a literal, or no `type` | Write them as plain values. Then run again. |
 | `type` of a string with `options` with a cast other than `as const` | Write `type` as a plain value. Then run again. |
-| A field that would change, with a type around it that is not known. See [Known types](#known-types). | v4 needs other settings here. The command does not know if each type around this field takes them. Write the v4 type in each place, as [Known types](#known-types) says. Then run again. |
-| An object that an `of` names. See [The `of` of an array](#the-of-of-an-array). | Follow that section. |
+| A field that would change, with a type around it that is not known. See [Known types](#known-types). | v4 needs other settings here. The command does not know if each type around this field takes them. Look at the field and its list. Look at each object, template and collection that holds it. Look at the schema and the config too. Check the casts at each use. Write the v4 type there, from `@tinacms/tinacms`. Use `FieldDefinition` for a field and `CollectionSchema` for a collection. Use `TinaSchema` for the schema and `TinaConfig` for the config. For a list, add `[]` to the type of its entries. For a template, write `TemplateSchema` in a collection. Write `RichTextTemplate` in rich-text, or `ArrayTemplateSchema` in an array. Write the v4 type in place of a cast to `any` or `unknown`. An embed also needs `key` and `label`. Then run again. |
+| An object that an `of` names. See [The `of` of an array](#the-of-of-an-array). | An `of` names this object, or an object that holds it. The command does not change what an `of` names. v4 takes only a single value in an `of`. For an object, first copy its other settings to the array. Write `required()` in `validators`. Write `ui.itemProps` as `itemLabel`, a function that returns the label text. Write `ui.defaultItem` as `defaultItem`. Then delete the `of`. Write `fields` on the array, with the fields of the object. For blocks, write `templates` on the array. A list of fields can use the same single value. Then first write a copy in its own `const`. Use the copy as the `of`. Change only the copy. Then run again. The command then converts the field. In the `of`, write the v4 settings by hand. This guide has them. v4 takes no `description`, `hidden` or `templates` there. Write `description` and `hidden` on the array. Give a `const` that is an `of` no type. End it with `satisfies FieldDefinition`. Do not write `FieldDefinition` as its type, also when the list says so for the import. Leave this if the `of` is a single value with no type `TinaField` and only settings that v4 takes there. If the `of` reads only one value from this object, write that value there. |
 | `list: true` | Write the field with `type: 'array'`. |
 | An object with `templates` | Write it with `type: 'array'`, or use `fields`. |
 | `password`, `displayOnly` | Register a field plugin, or remove the field. |
