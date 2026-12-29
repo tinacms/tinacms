@@ -1080,7 +1080,8 @@ describe('createMediaRouter', () => {
         });
         const answer = { statusCode: 0 };
         const res = Object.assign(answer, { end: () => {} });
-        router.handlePost(req as any, res as any);
+        // Resolves once the temp folder is gone and the answer is sent.
+        const handled = router.handlePost(req as any, res as any);
         req.write(
           [
             `--${boundary}`,
@@ -1093,10 +1094,10 @@ describe('createMediaRouter', () => {
         await settle();
         const finish = async () => {
           req.end(`\r\n--${boundary}--\r\n`);
-          await settle();
+          await handled;
           return answer.statusCode;
         };
-        return { req, finish };
+        return { req, finish, handled };
       };
 
       const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
@@ -1175,10 +1176,10 @@ describe('createMediaRouter', () => {
         ['the connection drops', (req: PassThrough) => req.destroy()],
         ['the form ends early', (req: PassThrough) => req.end()],
       ])('writes nothing when %s', async (_case, breakOff) => {
-        const { req } = await startUnfinishedUpload('big.txt');
+        const { req, handled } = await startUnfinishedUpload('big.txt');
         expect(await fs.readdir(uploads())).toEqual([]);
         breakOff(req);
-        await settle();
+        await handled;
         expect(await fs.readdir(uploads())).toEqual([]);
         expect(await temps()).toEqual([]);
         expect((await postUpload('/media/upload/big.txt')).statusCode).toBe(
@@ -1192,12 +1193,12 @@ describe('createMediaRouter', () => {
       ])(
         'keeps another upload of the name when %s',
         async (_case, breakOff) => {
-          const { req } = await startUnfinishedUpload('big.txt');
+          const { req, handled } = await startUnfinishedUpload('big.txt');
           expect(
             (await postUpload('/media/upload/big.txt', 'second')).statusCode
           ).toBe(200);
           breakOff(req);
-          await settle();
+          await handled;
           expect(
             await fs.readFile(path.join(uploads(), 'big.txt'), 'utf8')
           ).toBe('second');
@@ -1279,11 +1280,11 @@ describe('createMediaRouter', () => {
       });
 
       it('saves nothing when the connection drops before the form ends', async () => {
-        const { req } = await startUnfinishedUpload('a.txt');
+        const { req, handled } = await startUnfinishedUpload('a.txt');
         req.write('\r\n--tina-test-boundary\r\n');
         await settle();
         req.destroy();
-        await settle();
+        await handled;
         expect(await fs.readdir(uploads())).toEqual([]);
         expect(await temps()).toEqual([]);
       });
@@ -1356,8 +1357,10 @@ describe('createMediaRouter', () => {
             write: (_chunk, _encoding, done) => done(failure('ENOSPC')),
           }) as any
         );
-        const { req } = await startUnfinishedUpload('a.txt');
+        const { req, handled } = await startUnfinishedUpload('a.txt');
         req.write('x'.repeat(1_000_000));
+        await handled;
+        // The rest of the request drains after the answer.
         await settle();
         expect(req.readableLength).toBe(0);
         expect(await temps()).toEqual([]);
