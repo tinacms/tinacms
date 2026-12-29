@@ -12,6 +12,7 @@ Only fields change values. The command never changes a setting of the config, a 
 - It takes `defineSchema(...)` off the object that it returns.
 - It adds `plugins` to a config that has none, when its object is inside the `defineConfig` call.
 - It changes the v3 settings of a field, as [Fields](#fields) says.
+- It adds the v4 imports that these changes need, such as `required`.
 
 It adds no `plugins` to an object that has a name, such as a `const` or an import. Another config can read that object. The list says what to write.
 
@@ -57,7 +58,9 @@ The exit code is 1 when the command cannot run or does not finish.
 A save or a failed write during the run stops it. The message says what to do.
 
 - If the command writes files before it stops, look at them with `git diff`.
-- If a write fails, open that file. It can be half-written. `git show HEAD:./<path>` prints its text from the last commit.
+- If a write fails, open that file. It can be half-written. Check it. Then commit. `git show HEAD:./<path>` prints its text from the last commit.
+- With `--root` and another folder, the message prints `git -C <root>`. The command works from your folder.
+- If a save stops the run before the first write, check the file.
 - Commit your work. Then run the same command again. It converts the rest. It lists each v3 setting that is left.
 
 A save can also come after all the writes. The command then prints the list and exits with 1. Check the file that the message names. Commit your work. Then run the same command again for a new list.
@@ -90,7 +93,7 @@ After:
 { type: 'select', name: 'mood', validators: [required()], options: [{ value: 'happy' }], label: 'Mood' }
 ```
 
-The command reads each field that the schema reaches, also in a `const`, in a template and inside a `t.*` call. The `fields` of each template convert, also of a rich-text embed.
+The command reads each field that the schema reaches, also in a `const`, in a template and inside a `t.*` call. It never changes an `of`. See [The `of` of an array](#the-of-of-an-array). The `fields` of each template convert, also of a rich-text embed.
 
 ### Settings that convert
 
@@ -116,7 +119,7 @@ The command never writes a name that the object has already. For example, a fiel
 
 ### Settings that stay
 
-Each run lists these until they are gone. It lists only the names that v3 had, and each name under `ui`.
+Each run lists these until they are gone. It lists only the names from v3's field types, and each name under `ui`.
 
 | Setting | Action |
 |---|---|
@@ -126,10 +129,9 @@ Each run lists these until they are gone. It lists only the names that v3 had, a
 | `required: true` beside `validators` | Check that `validators` has `required()`. Then delete it. |
 | `ui.label` or `ui.description` beside the top-level one | v3 shows the `ui` text. Put the text that editors must see at the top level. Then delete it. |
 | `ui.component` of `'textarea'` or hidden, beside `multiline` or `hidden` | v4 reads the top-level one. Check it. Then delete this. |
-| `ui.description`, `ui.hidden` or a hidden `ui.component` in an `of` | Set `description` or `hidden` on the array. Then delete it. |
 | `label` or `ui.label` of `true` or `false` | Write a string. |
 | `isTitle` | Delete it. |
-| `isBody` on a string | Keep it. Use `type: 'rich-text'`, or a cast. |
+| `isBody` on a field that is not `rich-text` | Keep it. v4 reads it. Only the type for rich-text has it: use `type: 'rich-text'`, or a cast to `FieldDefinition`. |
 | `ui.validate` | Use a validator in `validators`. |
 | Another `ui.component` | Register a field plugin. Use its type. |
 | `ui.parse`, `ui.format` | On a field plugin, `parse` turns the stored value into the form value. `serialize` turns the form value into the stored one. Declare the one that you need, or use a collection hook. |
@@ -140,7 +142,12 @@ Each run lists these until they are gone. It lists only the names that v3 had, a
 | `templateKey` | v4 always stores the name of a block under `_template`. Existing blocks need that key. |
 | Another v3 name, or another name under `ui` | v4 has no such setting. |
 
-These rows are for a field with a single value. A list stays whole. On a list, use `min()` and `max()` in `validators`, `itemLabel` and `picker`. On a block template, use `previewImage`.
+These rows are for a field with a single value. A list stays whole. In v4, each kind of array takes different settings:
+
+- Each array takes `min()` and `max()` in `validators`, and `defaultItem`.
+- An array of objects also takes `itemLabel`.
+- An array of templates also takes `picker`. Each template takes `itemLabel` and `previewImage`.
+- An array of single values takes neither `itemLabel` nor `picker`.
 
 ### Fields that stay whole
 
@@ -152,7 +159,7 @@ A field stays as written, with all that is inside it, in these cases. The list n
 | The same name twice | Keep one. Then run again. |
 | `type` or `list` that is not a literal, or no `type` | Write them as plain values. Then run again. |
 | `type` of a string with `options` with a cast other than `as const` | Write `type` as a plain value. Then run again. |
-| A string with `options` whose type can refuse a `select`, such as `Extract<TinaField, { type: 'string' }>` | Write `FieldDefinition` as its type. Do the same on each `const` that holds it. Then run again. |
+| A string with `options` under a type that is not known | See [Known types](#known-types). |
 | `list: true` | Write the field with `type: 'array'`. |
 | An object with `templates` | Write it with `type: 'array'`, or use `fields`. |
 | `password`, `displayOnly` | Register a field plugin, or remove the field. |
@@ -160,9 +167,47 @@ A field stays as written, with all that is inside it, in these cases. The list n
 | `ui` that is not a plain object, or has a spread or a computed key | Write `ui` out. Then run again. |
 | `required: true` or string `options` inside `as const` | Write `satisfies FieldDefinition` in place of `as const`. On a list, write `satisfies FieldDefinition[]`. Then run again. |
 
+A computed key in `ui` leaves the whole field.
+
+### Known types
+
+A string with `options` becomes a `select` only when each type around it is known. That means each annotation, `as`, `<T>` and `satisfies` on the field, its `const`s and aliases, its lists, and each object, template and collection that holds it. A known type is one of these, or `[]` of one:
+
+- `TinaField`, `Template` or `Collection`, imported by name from `tinacms`.
+- `FieldDefinition`, `CollectionSchema`, `TemplateSchema`, `ArrayTemplateSchema` or `RichTextTemplate`, imported by name from `@tinacms/tinacms`.
+- `const`, as in `as const`.
+
+The command judges no other type, such as `any`, `Array<TinaField>`, `Extract<…>` or a type of your project. It leaves the field whole. To convert it, write the v4 type in each place:
+
+- `FieldDefinition` for a field, and `CollectionSchema` for a collection.
+- For a list, add `[]` to the type of its entries.
+- For a template, `TemplateSchema` in a collection, `RichTextTemplate` in rich-text, or `ArrayTemplateSchema` in an array.
+- The v4 type in place of a cast to `any` or `unknown`.
+
+An embed also needs `key` and `label`. Then run again.
+
+### The `of` of an array
+
+The command never changes an object in an `of`. It lists it once when it has a v3 setting, a `description` or the type `TinaField`. If it has none of these, leave it.
+
+If a list of fields uses the same object, first write a copy of it as the `of`. Change only the copy. Then run again: the command converts the field.
+
+In the `of`, write the v4 settings by hand:
+
+| v3 | v4 |
+|---|---|
+| `options` on a string | `type: 'select'` and options of the form `{ value, label }` |
+| `required: true` | `validators: [required()]` |
+| `list: false`, `required: false` | Delete it. |
+| `ui.label` | `label` |
+| `ui.component: 'textarea'` | `multiline: true` |
+| `description`, `ui.description`, `ui.hidden`, a hidden `ui.component` | Write `description` or `hidden` on the array. An `of` takes neither. |
+
+Give a `const` that is an `of` no type. End it with `satisfies FieldDefinition`. Do not write `FieldDefinition` as its type.
+
 ### Types
 
-Give a `const` with a field the type `FieldDefinition`. Give one with a list of fields `FieldDefinition[]`. End a collection with `satisfies CollectionSchema`. Without a type, the type checker misses v3 settings in it.
+Give a `const` with a field the type `FieldDefinition`. Give one with a list of fields `FieldDefinition[]`. End a collection with `satisfies CollectionSchema`. A `const` that is the `of` of an array takes no type. End it with `satisfies FieldDefinition`. Without a type, the type checker misses v3 settings in it.
 
 An embed needs `key` and `label`.
 
@@ -245,7 +290,7 @@ Other code can read an object that you change. Search your project for its name 
 The command does not check these:
 
 - Settings inside a `t.*` call.
-- Settings of a template that v3 did not have.
+- Settings of a template that are not in v3's types.
 - A module name that your code builds from parts.
 - Other file types, such as `.mdx`, `.css` and `.json`. It reads only `package.json` of the JSON files.
 

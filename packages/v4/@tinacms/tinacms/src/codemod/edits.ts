@@ -158,7 +158,7 @@ const partsOf = (
 /** One setting of an object, with the comments around it. */
 export interface Setting {
   node: ts.ObjectLiteralElementLike;
-  /** Comments above that don't belong to the setting. */
+  /** Comments above that do not belong to the setting. */
   loose: Part[];
   /** Comments on the lines straight above, and in front of it. */
   above: Part[];
@@ -233,8 +233,9 @@ export const settingsOf = (
 const isLineComment = (part: Part | undefined) => !!part?.text.startsWith('//');
 
 /**
- * Joins parts in front of the text at `next`. Each part takes its own line in a
- * multiline object. A line comment never hides code.
+ * Joins parts in front of the text at `next`. In a multiline object, each part
+ * takes its own line, unless it is a `sameLine` part. A line comment never
+ * hides code.
  */
 export const joinParts = (
   source: ts.SourceFile,

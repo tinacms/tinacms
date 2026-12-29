@@ -31,8 +31,6 @@ interface Target {
   component: string;
   /** A string without options. */
   takesMultiline: boolean;
-  /** The field is the `of` of an array. v4 refuses two settings there. */
-  inArray: boolean;
 }
 
 /** What each `ui` setting becomes: new text, removed, or listed and kept. */
@@ -40,7 +38,7 @@ const sortUi = (
   pass: Pass,
   field: ts.ObjectLiteralExpression,
   ui: ts.ObjectLiteralExpression,
-  { name, component, takesMultiline, inArray }: Target
+  { name, component, takesMultiline }: Target
 ) => {
   const source = field.getSourceFile();
   const moved = new Map<ts.ObjectLiteralElementLike, string>();
@@ -53,9 +51,7 @@ const sortUi = (
       reportSetting(pass, setting, 'field', name, title, action);
     const text = () => setting.getText(source);
     const move = (to: string, clash: string, written = text()) => {
-      if (inArray && (to === 'description' || to === 'hidden')) {
-        list(REASONS.inArray);
-      } else if (findProperty(field, to)) list(clash);
+      if (findProperty(field, to)) list(clash);
       else moved.set(setting, written);
     };
     const flag = (to: string) => {
@@ -73,8 +69,11 @@ const sortUi = (
     else if (key === 'label') {
       if (value && isBooleanLiteral(value)) list(REASONS.label);
       else move(key, REASONS.v4Text);
-    } else if (key === 'hidden' && inArray) list(REASONS.inArray);
-    else if (key === 'component' && value && ts.isPropertyAssignment(setting)) {
+    } else if (
+      key === 'component' &&
+      value &&
+      ts.isPropertyAssignment(setting)
+    ) {
       const written = ts.isStringLiteralLike(value) ? value.text : undefined;
       if (written === 'textarea' && takesMultiline) flag('multiline');
       else if (
@@ -178,7 +177,7 @@ const splitUi = (
     at = trailing;
     behind = true;
   }
-  // Code behind a `//` comment would be part of it.
+  // A `//` comment takes in the code behind it on the same line.
   const gap = multiline || behind ? `${eolOf(source)}${indent}` : ' ';
   const text = `${gap}${joinParts(source, parts, at, indent, multiline)}`;
   if (outer.comma !== undefined) edits.push({ start: at, end: at, text });

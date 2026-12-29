@@ -141,11 +141,11 @@ export const REASONS = {
   v4Text:
     'v3 shows this text, not the one at the top level. Put the text that editors must see at the top level. Then delete this.',
   v4Flag: 'v4 reads the one at the top level. Check it. Then delete this.',
-  inArray: 'Set `description` or `hidden` on the array. Then delete this.',
-  isBodyString:
-    "Keep it. v4 reads it. Its type for a string does not have it. Use `type: 'rich-text'`, or a cast.",
-  narrowType:
-    'v4 makes this field a `select`. The type written for it can refuse that. Write `FieldDefinition` as its type. Do the same on each `const` that holds it. Then run again.',
+  inOf: 'The command does not change the `of` of an array. If a list of fields uses this object too, first write a copy of it as the `of`. Change only the copy. Then run again. The command then converts the field. In the `of`, write the v4 settings by hand. `_docs/codemod.md` has them. v4 takes no `description` or `hidden` there. Write those on the array. Give a `const` that is an `of` no type. End it with `satisfies FieldDefinition`. Do not write `FieldDefinition` as its type, also when the list says so for the import. If the `of` has no v3 setting, no `description` and no type `TinaField`, leave this.',
+  isBody:
+    "Keep it. v4 reads it. Only the type for rich-text has it. Use `type: 'rich-text'`, or a cast to `FieldDefinition`.",
+  unknownType:
+    'v4 makes this field a `select`. The command does not know if each type around it takes one. Look at the field and its list. Look at each object, template and collection that holds it. Look also at a cast where one of them is used. Write the v4 type there, from `@tinacms/tinacms`. It is `FieldDefinition` for a field and `CollectionSchema` for a collection. For a list, add `[]` to the type of its entries. For a template, write `TemplateSchema` in a collection. Write `RichTextTemplate` in rich-text, or `ArrayTemplateSchema` in an array. Write the v4 type in place of a cast to `any` or `unknown`. An embed also needs `key` and `label`. Then run again.',
   byHand: 'This command cannot read this code.',
   unseen:
     'This command cannot read the fields of this one. Check that they have only v4 settings.',

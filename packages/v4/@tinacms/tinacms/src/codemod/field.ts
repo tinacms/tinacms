@@ -61,6 +61,7 @@ const isReadableOption = (element: ts.Expression): boolean => {
     isObject(option) &&
     !hasSpreadOrComputed(option) &&
     !hasNameTwice(option) &&
+    !!findProperty(option, 'value') &&
     option.properties.every((property) =>
       ['value', 'label'].includes(propertyName(property)!)
     )
@@ -121,24 +122,13 @@ const uiProblem = (field: ts.ObjectLiteralExpression): Whole | undefined => {
   return hasNameTwice(ui) ? TWICE : undefined;
 };
 
-// A type that accepts a `select` also where the field was a string.
-const takesSelect = (pass: Pass, type: ts.TypeNode): boolean => {
-  if (!ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) {
-    return false;
-  }
-  const { text } = type.typeName;
-  if (text === 'const' || text === 'FieldDefinition') return true;
-  const from = importOf(pass.project.checker, type.typeName);
-  return from?.module === V3_PACKAGE && from.imported === 'TinaField';
-};
-
 /**
- * Why the field must stay as written, with everything inside it. `narrowType`
- * says that one of the types on the way can refuse a `select`.
+ * Why the field must stay as written, with everything inside it.
+ * `unknownType` says that a type around it is not on the list of known types.
  */
 export const leftWhole = (
   field: ts.ObjectLiteralExpression,
-  narrowType = false
+  unknownType = false
 ): Whole | undefined => {
   if (hasSpreadOrComputed(field)) {
     return { title: 'spread or computed key', action: REASONS.spreadField };
@@ -163,8 +153,8 @@ export const leftWhole = (
     return { title: 'options', action: REASONS.options };
   }
   if (options && !typeLiteral(field)) return PLAIN_VALUES;
-  if (options && narrowType) {
-    return { title: 'narrow type', action: REASONS.narrowType };
+  if (options && unknownType) {
+    return { title: 'unknown type', action: REASONS.unknownType };
   }
   const problem = uiProblem(field);
   if (problem) return problem;
@@ -174,6 +164,36 @@ export const leftWhole = (
   return (required || options) && isReadOnly(field)
     ? { title: 'read-only', action: REASONS.readOnly }
     : undefined;
+};
+
+const isValidInBoth = (key: string, type: string): boolean =>
+  key === 'type' || key === 'name' || !!ONLY_FOR[key]?.includes(type);
+
+// An `of` with one of these needs work by hand. v4 takes no `description` there.
+const needsWorkInOf = (field: ts.ObjectLiteralExpression): boolean => {
+  const type = stringOf(field, 'type')!;
+  return field.properties.some((property) => {
+    const key = propertyName(property)!;
+    if (key === 'description') return true;
+    if (key === 'label') {
+      const value = literalValue(field, key);
+      return !!value && isBooleanLiteral(value);
+    }
+    return V3_OPTIONS.field.has(key) && !isValidInBoth(key, type);
+  });
+};
+
+const namesTinaField = (pass: Pass, node: ts.Node): boolean => {
+  if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName)) {
+    const from = importOf(pass.project.checker, node.typeName);
+    if (from?.module === V3_PACKAGE && from.imported === 'TinaField') {
+      return true;
+    }
+  }
+  return !!ts.forEachChild(
+    node,
+    (child) => namesTinaField(pass, child) || undefined
+  );
 };
 
 const recordObject = (pass: Pass, field: ts.Node) => {
@@ -234,8 +254,8 @@ const convertSettings = (
       }
     } else if (key === 'label') {
       if (value && isBooleanLiteral(value)) list(REASONS.label);
-    } else if (key === 'isBody' && type === 'string') {
-      list(REASONS.isBodyString);
+    } else if (key === 'isBody' && type !== 'rich-text') {
+      list(REASONS.isBody);
     } else if (
       !['type', 'name', 'description', 'ui'].includes(key) &&
       V3_OPTIONS.field.has(key) &&
@@ -279,14 +299,24 @@ const selectEdits = (
 const convertField = (
   pass: Pass,
   field: ts.ObjectLiteralExpression,
-  { inArray, types }: FieldUse
+  { inOf, known, types }: FieldUse
 ): boolean => {
   const type = stringOf(field, 'type');
   if (type === 'image') pass.images = true;
-  const narrowType = types.some((written) => !takesSelect(pass, written));
-  const whole = leftWhole(field, narrowType);
+  const whole = leftWhole(field, !known);
+  const name = stringOf(field, 'name');
+  if (inOf) {
+    if (
+      whole ||
+      needsWorkInOf(field) ||
+      types.some((written) => namesTinaField(pass, written))
+    ) {
+      const item = { title: 'in an `of`', action: REASONS.inOf };
+      report(pass, field, { kind: 'field', name, ...item });
+    }
+    return false;
+  }
   if (whole) {
-    const name = stringOf(field, 'name');
     report(pass, field, { kind: 'field', name, ...whole });
     return false;
   }
@@ -295,10 +325,9 @@ const convertField = (
   const edits = [
     ...convertSettings(pass, field, kind),
     ...convertUi(pass, field, {
-      name: stringOf(field, 'name'),
+      name,
       component: DEFAULT_COMPONENTS[kind]!,
       takesMultiline: kind === 'string',
-      inArray,
     }),
     ...(options ? selectEdits(field, options) : []),
   ];
@@ -309,7 +338,7 @@ const convertField = (
   return true;
 };
 
-/** Converts each field once, after the walk has found all its places. */
+/** Converts each field once, after the walk finds all its places. */
 export const convertFields = (pass: Pass) => {
   for (const [field, use] of pass.fields) {
     // A field that stays whole keeps its types too.

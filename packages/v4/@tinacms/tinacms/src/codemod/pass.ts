@@ -39,8 +39,10 @@ export interface Pass {
 /** What all the places that reach one field say about it. */
 export interface FieldUse {
   /** One of the places is the `of` of an array. */
-  inArray: boolean;
-  /** The types written on the way to the field, from every place. */
+  inOf: boolean;
+  /** Each type around each place is on the list of known types. */
+  known: boolean;
+  /** The types written on the field, its `const`s and aliases, from every place. */
   types: ts.TypeNode[];
 }
 
