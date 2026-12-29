@@ -322,7 +322,11 @@ These options sit at the top level of a field. v4 has no `ui` wrapper
   is markdown:
 
 ```ts
-{ type: 'rich-text', name: 'body', defaultValue: 'Write something here.\n\n- First point' }
+const body: FieldDefinition = {
+  type: 'rich-text',
+  name: 'body',
+  defaultValue: 'Write something here.\n\n- First point',
+};
 ```
 
 ### `hidden`
@@ -399,8 +403,17 @@ plugin registers (`plugins/validators/`). A collection attaches them like any
 other:
 
 ```ts
-{ type: 'string', name: 'title', validators: [required(), min(3)] }
-{ type: 'array', name: 'tags', fields: [...], validators: [max(5)] }
+const title: FieldDefinition = {
+  type: 'string',
+  name: 'title',
+  validators: [required(), min(3)],
+};
+const tags: FieldDefinition = {
+  type: 'array',
+  name: 'tags',
+  of: { type: 'string', name: 'tag' },
+  validators: [max(5)],
+};
 ```
 
 Two descriptor hooks let a field type answer them:
