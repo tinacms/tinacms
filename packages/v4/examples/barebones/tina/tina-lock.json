@@ -72,6 +72,7 @@
           },
           {
             "type": "rating",
+            "storageType": "number",
             "name": "stars",
             "label": "Stars",
             "validators": [

@@ -9,6 +9,7 @@ import {
 
 interface RatingFieldSchema extends BaseFieldSchema {
   type: 'rating';
+  storageType: 'number';
 }
 
 // Lets a collection hold `{ type: 'rating', ... }`.

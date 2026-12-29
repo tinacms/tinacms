@@ -92,6 +92,7 @@ export const visitReferences = (
 
     if (field.type === 'reference') {
       if (field.list && Array.isArray(value)) {
+        const removed = new Set<number>();
         for (const [index, item] of value.entries()) {
           if (typeof item !== 'string' || item.length === 0) {
             continue;
@@ -101,10 +102,22 @@ export const visitReferences = (
             collections: field.collections ?? [],
             locator: [...at, index],
             replace: (next) => {
-              value[index] = next;
+              if (next === null && field.partialUpdates) removed.add(index);
+              else value[index] = next;
               replaced = true;
             },
           });
+        }
+        if (removed.size) {
+          const remaining = value.filter((_, index) => !removed.has(index));
+          if (field.required && !remaining.length)
+            throw new Error(`Required list: ${field.name}`);
+          if (
+            field.itemRequired &&
+            remaining.some((item) => item == null || item === '')
+          )
+            throw new Error(`Expected a value for each item in ${field.name}`);
+          parent[key] = remaining;
         }
         return replaced;
       } else if (typeof value !== 'string' || value.length === 0) {
@@ -115,6 +128,8 @@ export const visitReferences = (
         collections: field.collections ?? [],
         locator: at,
         replace: (next) => {
+          if (next === null && field.partialUpdates && field.required)
+            throw new Error(`Required reference: ${field.name}`);
           parent[field.name] = next;
           replaced = true;
         },
@@ -131,18 +146,28 @@ export const visitReferences = (
       }
       return visitCollectable(field as Collectable, value, at);
     } else if (field.type === 'rich-text') {
-      return visitRichText(field, parent, key, at);
+      if (field.list && Array.isArray(value)) {
+        for (const [index, item] of value.entries()) {
+          replaced =
+            visitRichText(field, item, [...at, index], (next) => {
+              value[index] = next;
+            }) || replaced;
+        }
+        return replaced;
+      }
+      return visitRichText(field, value, at, (next) => {
+        parent[key] = next;
+      });
     }
     return false;
   };
 
   const visitRichText = (
     field: RichTextField<true>,
-    parent: Record<string, unknown>,
-    key: string,
-    at: LocatorSegment[]
+    stored: unknown,
+    at: LocatorSegment[],
+    write: (next: ReturnType<typeof serializeMDX>) => void
   ): boolean => {
-    const stored = parent[key];
     // A `slatejson` parser stores the tree itself; the others store text.
     const storedIsText = typeof stored === 'string';
     if (!storedIsText && !isRecord(stored)) {
@@ -165,7 +190,7 @@ export const visitReferences = (
     // Reserialize only a field a replacement reached: the MDX writer normalizes as it writes. A
     // nested field is not text and is written out as part of this one.
     if (replaced && storedIsText) {
-      parent[key] = serializeMDX(tree, field, (value) => value);
+      write(serializeMDX(tree, field, (value) => value));
     }
     return replaced;
   };

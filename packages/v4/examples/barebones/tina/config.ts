@@ -64,6 +64,7 @@ export const postCollection = {
     // The custom field of this project. tina/rating-field.tsx is the whole plugin.
     {
       type: 'rating',
+      storageType: 'number',
       name: 'stars',
       label: 'Stars',
       // A sibling rule: `stars` is top level, so `siblings` is the document root.

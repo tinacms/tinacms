@@ -85,6 +85,16 @@ number the codegen lock file records for that type
 `field-plugin-no-provision` (`core/field/registry.ts`) as soon as the client
 segment resolves a descriptor.
 
+If a custom field stores a number, put `storageType: 'number'` on the field.
+For example, the barebones rating field is
+`{ type: 'rating', name: 'stars', storageType: 'number' }`. Its schema interface
+requires `storageType`, so TypeScript reports a field that omits it. Keep
+`field: { type: 'rating', contractVersion: 1 }` on the plugin manifest. Codegen
+records the contract version in the lock, and the GraphQL builder uses the
+storage type to index the value as a number without loading the editor plugin.
+The lock reader rejects a custom numeric field without a matching version 1
+contract.
+
 ### 2. The client segment and the descriptor (`.client.tsx`)
 
 The `field` property of the segment is a `FieldDescriptor`
