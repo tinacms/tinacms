@@ -1,6 +1,6 @@
 # Migration Guide
 
-> **Important:** v4 is a **rewrite**, not an incremental upgrade. There is no automatic codemod that turns v2 code into v4 code. This guide is a translation of v2 concepts to their v4 counterparts so projects can plan the move; details will firm up as implementation lands.
+> **Important:** v4 is a **rewrite**, not an incremental upgrade. `tinacms codemod` moves the imports, types and plugins of a v3 config and its collections to v4 and lists what else it sees is left, but you do the rest by hand, including fields. This guide is a translation of v2 concepts to their v4 counterparts so projects can plan the move; details will firm up as implementation lands.
 
 ## Mental-model changes
 
