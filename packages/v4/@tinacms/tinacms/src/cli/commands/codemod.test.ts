@@ -4534,6 +4534,40 @@ export const body = { type: 'rich-text', name: 'body', required: true };
       expect(out).toContain(item);
     });
 
+    it('keeps `itemProps` on a list with `templates`', async () => {
+      const setting = 'itemProps: (item) => ({ label: item })';
+
+      const { out } = await convert(
+        `[{ type: 'object', name: 'o', list: true, ui: { ${setting} }, ${BLOCKS} }]`
+      );
+
+      expect(await config()).toContain(`ui: { ${setting} }`);
+      expect(out).toContain('ui.itemProps: Write `itemLabel` on each template');
+    });
+
+    it('has no embed item for a template of a collection', async () => {
+      const { out } = await run({
+        'tina/config.ts': configWith(
+          '',
+          "{ collections: [{ name: 'a', path: 'a', format: 'md', templates: [{ name: 't', fields: [] }] }] }"
+        ),
+      });
+
+      expect(out).not.toContain(NO_KEY);
+    });
+
+    it('keeps a list whole under an unknown type around it', async () => {
+      const field = "{ type: 'string', name: 'f', list: true }";
+
+      const { out } = await convert(
+        '[o]',
+        `const o: any = { type: 'object', name: 'o', fields: [${field}] };`
+      );
+
+      expect(await config()).toContain(field);
+      expect(out).toContain('unknown type:');
+    });
+
     it.each([
       [
         'fields',
