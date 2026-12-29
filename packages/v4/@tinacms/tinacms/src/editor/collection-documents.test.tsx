@@ -1156,26 +1156,34 @@ describe('rename guards', () => {
     }
   );
 
-  it('refuses a folder rename onto a kept draft with @@ in its file name', async () => {
-    const content = provider();
-    const { actions } = actionsFor(content);
-    const id = toFormId('content/posts/g/post@@2025.mdx');
-    writeDraft(id, {
-      values: { title: 'Kept' },
-      baseline: { title: 'Hello' },
-    });
-    const before = readDraft(id);
+  it.each([
+    ['post@@2025.mdx', 'a live copy'],
+    ['post@@2025.mdx', 'a waiting copy'],
+    ['post@@2025.yml', 'a live copy'],
+    ['post@@2025.yml', 'a waiting copy'],
+  ])(
+    'refuses a folder rename onto a folder that keeps %s as %s',
+    async (name, kept) => {
+      const content = provider();
+      const { actions } = actionsFor(content);
+      const id = toFormId(`content/posts/g/${name}`);
+      const copy = { values: { title: 'Kept' }, baseline: { title: 'Hello' } };
+      if (kept === 'a live copy') writeDraft(id, copy);
+      else writeWaitingDrafts(id, [copy]);
+      const stored = () => [readDraft(id), readWaitingDrafts(id)];
+      const before = stored();
 
-    await expect(
-      act(() => actions.current.renameFolder('f', 'g'))
-    ).rejects.toMatchObject({ code: 'name-taken' });
-    expect(content.renameFolder).not.toHaveBeenCalled();
-    expect(readDraft(id)).toEqual(before);
+      await expect(
+        act(() => actions.current.renameFolder('f', 'g'))
+      ).rejects.toMatchObject({ code: 'name-taken' });
+      expect(content.renameFolder).not.toHaveBeenCalled();
+      expect(stored()).toEqual(before);
 
-    act(() => readFormStore().discardStoredDraft(id));
-    await act(() => actions.current.renameFolder('f', 'g'));
-    expect(content.renameFolder).toHaveBeenCalled();
-  });
+      act(() => readFormStore().discardStoredDraft(id));
+      await act(() => actions.current.renameFolder('f', 'g'));
+      expect(content.renameFolder).toHaveBeenCalled();
+    }
+  );
 
   it('renames a folder to the name of a removed folder whose open form was saved', async () => {
     const content = provider();

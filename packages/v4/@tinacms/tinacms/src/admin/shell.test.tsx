@@ -42,7 +42,13 @@ import {
   forgetKeptAfterSaves,
   hasKeptAfterSave,
 } from '../editor/save-pipeline';
-import { draftKey, readDraft, readWaitingDrafts } from '../form/drafts';
+import {
+  draftKey,
+  listStoredDraftIds,
+  readDraft,
+  readWaitingDrafts,
+  writeDraft,
+} from '../form/drafts';
 import { readAnyFormDirty, toFormId, useFormStore } from '../form/form-store';
 import { required } from '../plugins/fields';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
@@ -50,6 +56,7 @@ import homePlugin from '../plugins/home/home.plugin';
 import coreValidatorsPlugin from '../plugins/validators/core-validators.plugin';
 import { returnToTree } from '../test/collection-tree';
 import { connectionOf } from '../test/connection';
+import { simulateReload } from '../test/simulate-reload';
 import { TinaAdmin } from './admin';
 import { resetToastClocks } from './document-form';
 
@@ -944,6 +951,102 @@ describe('branches', () => {
     );
     renderAdmin();
     expect(await screen.findByLabelText(/^Title\b/)).toHaveValue('Hello');
+  });
+
+  const addBranch = (name: string, paths: string[]) => {
+    BRANCHES.push({ name });
+    DATA[name] = paths.map((path) => ({ path, document: { title: 'Post' } }));
+    onTestFinished(() => {
+      BRANCHES.pop();
+      delete DATA[name];
+    });
+  };
+  // Loads the admin again, as a browser reload does.
+  const loadOn = (branch: string | undefined, hash: string) => {
+    simulateReload();
+    localStorage.setItem(
+      'tina-store',
+      JSON.stringify({ state: { branch: { current: branch } }, version: 0 })
+    );
+    window.location.hash = hash;
+    return renderAdmin();
+  };
+  const gone = () =>
+    screen.findByRole('list', { name: 'Edits for documents that are gone' });
+  const keepEditsTo = (path: string, branch?: string) =>
+    writeDraft(
+      toFormId(path),
+      { values: { title: 'Kept' }, baseline: { title: 'Post' } },
+      undefined,
+      branch
+    );
+  const branchRow = async (
+    user: ReturnType<typeof userEvent.setup>,
+    name: RegExp
+  ) => {
+    await user.click(await screen.findByRole('button', { name: /^Branch:/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Branches' });
+    return within(dialog).findByRole('button', { name });
+  };
+
+  it('counts and discards a draft of a .yml file only on its branch named like a file', async () => {
+    const release = 'docs/release.md';
+    const post = 'content/posts/post.yml';
+    const postHash = `#/collections/post/${encodeURIComponent(post)}`;
+    addBranch(release, [post]);
+    const user = userEvent.setup();
+    const first = loadOn(release, postHash);
+    await user.type(await screen.findByLabelText(/^Title\b/), '!');
+    await waitFor(() =>
+      expect(readDraft(toFormId(post), undefined, release)).toBeDefined()
+    );
+    first.unmount();
+
+    keepEditsTo('content/posts/control.mdx');
+    const onMain = loadOn(undefined, '#/collections?unsaved');
+    const list = await gone();
+    expect(within(list).getByText('control.mdx')).toBeVisible();
+    expect(within(list).queryByText(/^post\.yml/)).toBeNull();
+    expect(await branchRow(user, /^main/)).toHaveTextContent('1 unsaved');
+    onMain.unmount();
+
+    loadOn(release, postHash);
+    await screen.findByText('Resume your unsaved edits?');
+    await user.click(screen.getByRole('button', { name: 'Resume' }));
+    expect(await branchRow(user, /^docs\/release\.md/)).toHaveTextContent(
+      '1 unsaved'
+    );
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Document actions' }));
+    await user.click(
+      await screen.findByRole('menuitem', { name: 'Discard unsaved edits' })
+    );
+    await user.click(await screen.findByRole('button', { name: 'Discard' }));
+    await waitFor(() =>
+      expect(listStoredDraftIds(undefined, release)).toEqual([])
+    );
+  });
+
+  it('discards a kept draft of a file with @@ in its name on the default branch only', async () => {
+    const lost = 'content/posts/gone@@2025.yml';
+    addBranch('2025.yml', []);
+    keepEditsTo(lost);
+    keepEditsTo('content/posts/control.mdx', '2025.yml');
+    const user = userEvent.setup();
+    const other = loadOn('2025.yml', '#/collections?unsaved');
+    const list = await gone();
+    expect(within(list).getByText('control.mdx')).toBeVisible();
+    expect(within(list).queryByText(/^gone/)).toBeNull();
+    other.unmount();
+
+    loadOn(undefined, '#/collections?unsaved');
+    await user.click(
+      within(await gone()).getByRole('button', {
+        name: 'Discard edits to gone@@2025.yml',
+      })
+    );
+    await user.click(await screen.findByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(readDraft(toFormId(lost))).toBeUndefined());
   });
 });
 
@@ -4527,6 +4630,13 @@ describe('branch switcher rows and creating a branch', () => {
   });
 
   it("reads no other branch's drafts while the switcher is closed", async () => {
+    localStorage.setItem(
+      'tina-store',
+      JSON.stringify({
+        state: { branch: { current: 'feature/news' } },
+        version: 0,
+      })
+    );
     localStorage.setItem(
       draftKey(toFormId('content/posts/hello.mdx'), undefined, 'other'),
       JSON.stringify({

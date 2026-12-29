@@ -2,6 +2,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { toFieldAddress } from '../core/field/address';
 import {
   draftKey,
+  listStoredDraftIds,
   readDraft,
   readWaitingDrafts,
   writeDraft,
@@ -517,5 +518,45 @@ describe('moveForm after a failed move', () => {
 
     expect(store.getState().failures[postC]).toBe(1);
     expect(store.getState().unstored[postC]).toBe(true);
+  });
+});
+
+describe('drafts listed after a move or a carry', () => {
+  const from = toFormId('posts/post.yml');
+  const to = toFormId('posts/post@@2025.yml');
+  const copy = { values: { title: 'Kept' }, baseline: { title: 'Hello' } };
+
+  const storeBoth = () => {
+    writeDraft(from, copy);
+    writeWaitingDrafts(from, [copy]);
+  };
+
+  it('lists a moved draft under its new path only', () => {
+    storeBoth();
+    store.getState().moveForm(from, to);
+
+    expect(listStoredDraftIds()).toEqual([to]);
+    expect(listStoredDraftIds(undefined, '2025.yml')).toEqual([]);
+  });
+
+  it('lists a draft under its old path only after a failed move', () => {
+    storeBoth();
+    failWrites((key) => key === draftKey(to));
+    store.getState().moveForm(from, to);
+
+    expect(listStoredDraftIds()).toEqual([from]);
+    expect(listStoredDraftIds(undefined, '2025.yml')).toEqual([]);
+  });
+
+  it('lists a carried draft on its new branch only', () => {
+    const release = 'docs/release.md';
+    store.getState().setBranch(undefined);
+    store.getState().registerForm(from, { [title]: 'Hello' });
+    store.getState().setFieldValue(from, title, 'Kept');
+    storeBoth();
+    store.getState().setBranch(release, [from]);
+
+    expect(listStoredDraftIds(undefined, release)).toEqual([from]);
+    expect(listStoredDraftIds()).toEqual([]);
   });
 });

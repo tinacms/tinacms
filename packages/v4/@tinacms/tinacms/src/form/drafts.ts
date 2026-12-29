@@ -1,5 +1,5 @@
 import type { UserId } from '../core/auth/contract';
-import { formatForPath, type TinaDocument } from '../core/schema/types';
+import type { TinaDocument } from '../core/schema/types';
 import { isRecord } from '../utils/is-record';
 import type { FormId } from './form-store';
 
@@ -129,7 +129,7 @@ export const writeDraft = (
 ): StoreResult =>
   userId === null
     ? 'off'
-    : writeJson(draftKey(formId, userId, branch), { ...draft });
+    : writeJson(draftKey(formId, userId, branch), { ...draft, path: formId });
 
 export const removeDraft = (
   formId: FormId,
@@ -152,7 +152,10 @@ export const writeWaitingDrafts = (
     storage()?.removeItem(waitingKey(formId, userId, branch));
     return storage() ? 'ok' : 'off';
   }
-  return writeJson(waitingKey(formId, userId, branch), { copies });
+  return writeJson(waitingKey(formId, userId, branch), {
+    copies,
+    path: formId,
+  });
 };
 
 /**
@@ -185,15 +188,24 @@ export const removeAllDrafts = (
   writeWaitingDrafts(formId, [], userId, branch);
 };
 
-// A file name and a branch suffix can both hold `@@`. `draftKey` encodes a
-// branch name. An encoded name never holds `/`.
-const isDefaultBranchName = (name: string) => {
-  const at = name.lastIndexOf('@@');
-  if (at < 0) return true;
-  return (
-    formatForPath(name) !== undefined &&
-    (formatForPath(name.slice(0, at)) === undefined || name.includes('/', at))
-  );
+// A file name and a branch suffix can both hold `@@`, so a key alone does not
+// say where its branch part starts. Each stored text holds the document's path.
+// A path that does not fit the key counts as none, and then only a default
+// branch name with no `@@` is a document.
+const belongsTo = (
+  id: string,
+  name: string,
+  key: string,
+  branch: string | undefined
+) => {
+  const path = readJson(key)?.path ?? readJson(`${key}${WAITING_SUFFIX}`)?.path;
+  if (
+    typeof path === 'string' &&
+    (name === path || name.startsWith(`${path}@@`))
+  ) {
+    return path === id;
+  }
+  return Boolean(branch) || !id.includes('@@');
 };
 
 /** The forms with a valid stored copy, live or waiting, for this editor on this branch. */
@@ -217,10 +229,8 @@ export const listStoredDraftIds = (
       : stored;
     if (!key?.startsWith(prefix) || !key.endsWith(suffix)) continue;
     const name = key.slice(prefix.length);
-    // A named branch skips the files of the default branch.
-    if (isDefaultBranchName(name) === Boolean(branch)) continue;
     const id = name.slice(0, name.length - suffix.length);
-    if (id.length === 0) continue;
+    if (id.length === 0 || !belongsTo(id, name, key, branch)) continue;
     const formId = id as FormId;
     if (
       readDraft(formId, userId, branch) ||

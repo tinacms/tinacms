@@ -10,6 +10,7 @@ import {
   readWaitingDrafts,
   removeDraft,
   writeDraft,
+  writeWaitingDrafts,
 } from './drafts';
 import {
   type FormId,
@@ -699,43 +700,83 @@ describe('form drafts', () => {
   });
 });
 
-describe('listStoredDraftIds with @@ in a name', () => {
+describe('listStoredDraftIds', () => {
   const copy = { values: { title: 'Edited' }, baseline: { title: 'Hello' } };
 
+  it.each([
+    ['posts/post.yml', 'docs/release.md', undefined],
+    ['posts/post@@2025.yml', undefined, '2025.yml'],
+    ['posts/post@@2025.mdx', undefined, '2025.mdx'],
+    ['posts/x@@y/post.mdx', undefined, 'y/post.mdx'],
+    ['posts/post@@2025.mdx', 'a@@b', undefined],
+    ['posts/post.mdx', 'fix/a.md', undefined],
+  ])(
+    'lists a stored draft of %s on branch %s only, under its own path',
+    (path, branch, other) => {
+      const formId = toFormId(path);
+      for (const user of [undefined, ada]) {
+        for (const write of [
+          () => writeDraft(formId, copy, user, branch),
+          () => writeWaitingDrafts(formId, [copy], user, branch),
+        ]) {
+          localStorage.clear();
+          write();
+
+          expect(listStoredDraftIds(user, branch)).toEqual([path]);
+          expect(listStoredDraftIds(user, other)).toEqual([]);
+          if (branch) expect(listStoredDraftIds(user)).toEqual([]);
+        }
+      }
+    }
+  );
+
+  it('lists a key once when only its waiting copies hold a path', () => {
+    const formId = toFormId('posts/post@@2025.mdx');
+    localStorage.setItem(
+      draftKey(formId),
+      JSON.stringify({ version: 3, ...copy })
+    );
+    writeWaitingDrafts(formId, [copy]);
+
+    expect(listStoredDraftIds()).toEqual([formId]);
+    expect(listStoredDraftIds(undefined, '2025.mdx')).toEqual([]);
+  });
+
+  // Text without a path that fits its key is read by the key alone.
   it.each([
     [
       'tina-drafts:posts/post@@2025.mdx',
       undefined,
       '2025.mdx',
-      'posts/post@@2025.mdx',
       undefined,
+      'posts/post',
     ],
     [
       'tina-drafts:posts/post@@2025.mdx#waiting',
       undefined,
       '2025.mdx',
-      'posts/post@@2025.mdx',
       undefined,
+      'posts/post',
     ],
     [
       'tina-drafts@ada:posts/post@@2025.mdx',
       ada,
       '2025.mdx',
-      'posts/post@@2025.mdx',
       undefined,
+      'posts/post',
     ],
     [
       'tina-drafts:posts/x@@y/post.mdx',
       undefined,
       'y/post.mdx',
-      'posts/x@@y/post.mdx',
+      undefined,
       undefined,
     ],
     [
       'tina-drafts:posts/p.mdx@@y/post.mdx',
       undefined,
       'y/post.mdx',
-      'posts/p.mdx@@y/post.mdx',
+      undefined,
       undefined,
     ],
     [
@@ -766,17 +807,31 @@ describe('listStoredDraftIds with @@ in a name', () => {
       undefined,
       'posts/post@@2025.mdx',
     ],
-  ])('lists the stored key %s', (key, user, branch, onDefault, onBranch) => {
-    const text = JSON.stringify({
-      version: 3,
-      ...(key.endsWith('#waiting') ? { copies: [copy] } : copy),
-    });
-    localStorage.setItem(key, text);
+    [
+      'tina-drafts:posts/post.yml@@docs%2Frelease.md',
+      undefined,
+      'docs/release.md',
+      undefined,
+      'posts/post.yml',
+    ],
+  ])(
+    'lists the stored key %s as before',
+    (key, user, branch, onDefault, onBranch) => {
+      for (const path of [undefined, 'posts/other.mdx', 7]) {
+        const body = { version: 3, path };
+        const text = JSON.stringify(
+          key.endsWith('#waiting')
+            ? { ...body, copies: [copy] }
+            : { ...body, ...copy }
+        );
+        localStorage.setItem(key, text);
 
-    expect(listStoredDraftIds(user)).toEqual(onDefault ? [onDefault] : []);
-    expect(listStoredDraftIds(user, branch)).toEqual(
-      onBranch ? [onBranch] : []
-    );
-    expect(localStorage.getItem(key)).toBe(text);
-  });
+        expect(listStoredDraftIds(user)).toEqual(onDefault ? [onDefault] : []);
+        expect(listStoredDraftIds(user, branch)).toEqual(
+          onBranch ? [onBranch] : []
+        );
+        expect(localStorage.getItem(key)).toBe(text);
+      }
+    }
+  );
 });
