@@ -417,7 +417,7 @@ describe('DocumentScope keeps the fields and the document together', () => {
     files = { [PAGE]: { title: 'A', tag: 't' } };
   });
 
-  it('shows a teammate save that equals the text the editor just undid', async () => {
+  it('shows a teammate save that equals the text that the editor undoes', async () => {
     const view = render(admin());
     await fill(await titleInput(), 'B');
     await leaveAndReturn(view);

@@ -601,7 +601,7 @@ export function saveDocument(
         showServerFieldErrors(target, bindings(), cause, sent);
         throw cause;
       }
-      // The page can set the stored document just before `write` resolves.
+      // The page can set the stored document as `write` resolves.
       if (!saved) await bindings()?.rendered();
       stopIfStale();
       const received = receivedOf(formId);

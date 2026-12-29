@@ -1128,7 +1128,7 @@ describe('a page around FormProvider', () => {
   });
 
   // Outside `act`, React renders the page later, as it does in a browser.
-  it('takes a stored document passed just before onSave resolves', async () => {
+  it('takes a stored document that the page sets as onSave resolves', async () => {
     const write = deferred();
     let first = true;
     const page = openCustomPage(start, async (value, pass) => {
@@ -1404,7 +1404,7 @@ describe('a page around FormProvider', () => {
       }
     );
 
-    it('gives afterSave the stored document that the page passed', async () => {
+    it('gives afterSave the stored document from the page', async () => {
       const lowered = { title: 'xyz', tag: 't' };
       const write = deferred();
       const provider = render(view(start, true, () => write.promise));
