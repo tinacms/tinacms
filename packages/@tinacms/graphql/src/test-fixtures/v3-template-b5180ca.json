@@ -1,0 +1,81 @@
+{
+  "schema": {
+    "version": {
+      "fullVersion": "4.1.2",
+      "major": "4",
+      "minor": "1",
+      "patch": "2"
+    },
+    "meta": {
+      "flags": [
+        "experimentalData"
+      ]
+    },
+    "collections": [
+      {
+        "name": "post",
+        "path": "posts",
+        "templates": [
+          {
+            "name": "article",
+            "label": "Article",
+            "fields": [
+              {
+                "name": "title",
+                "type": "string",
+                "namespace": [
+                  "post",
+                  "article",
+                  "title"
+                ],
+                "searchable": true,
+                "uid": false
+              }
+            ],
+            "namespace": [
+              "post",
+              "article"
+            ]
+          }
+        ],
+        "namespace": [
+          "post"
+        ]
+      }
+    ],
+    "config": {}
+  },
+  "graphql": "\"References another document, used as a foreign key\"\nscalar Reference\n\n\"\"\nscalar JSON\n\n\"A rich-text document, renderable by TinaMarkdown\"\nscalar RichText\n\ntype SystemInfo {\n  filename: String!\n  title: String\n  basename: String!\n  hasReferences: Boolean\n  breadcrumbs(excludeExtension: Boolean): [String!]!\n  path: String!\n  relativePath: String!\n  extension: String!\n  template: String!\n  collection: Collection!\n}\n\ntype Folder {\n  name: String!\n  path: String!\n}\n\ntype PageInfo {\n  hasPreviousPage: Boolean!\n  hasNextPage: Boolean!\n  startCursor: String!\n  endCursor: String!\n}\n\n\"\"\ninterface Node {\n  id: ID!\n}\n\n\"\"\ninterface Document {\n  id: ID!\n  _sys: SystemInfo\n  _values: JSON!\n}\n\n\"A relay-compliant pagination connection\"\ninterface Connection {\n  totalCount: Float!\n  pageInfo: PageInfo!\n}\n\ntype Query {\n  getOptimizedQuery(queryString: String!): String\n  collection(collection: String): Collection!\n  collections: [Collection!]!\n  node(id: String): Node!\n  document(collection: String, relativePath: String): DocumentNode!\n  post(relativePath: String): Post!\n  postConnection(before: String, after: String, first: Float, last: Float, sort: String, filter: PostFilter): PostConnection!\n}\n\ninput DocumentFilter {\n  post: PostFilter\n}\n\ntype DocumentConnectionEdges {\n  cursor: String!\n  node: DocumentNode\n}\n\ntype DocumentConnection implements Connection {\n  pageInfo: PageInfo!\n  totalCount: Float!\n  edges: [DocumentConnectionEdges]\n}\n\ntype Collection {\n  name: String!\n  slug: String!\n  label: String\n  path: String!\n  format: String\n  matches: String\n  templates: [JSON]\n  fields: [JSON]\n  documents(before: String, after: String, first: Float, last: Float, sort: String, filter: DocumentFilter, folder: String): DocumentConnection!\n}\n\nunion DocumentNode = PostArticle | Folder\n\ntype PostArticle implements Node & Document {\n  title: String\n  id: ID!\n  _sys: SystemInfo!\n  _values: JSON!\n}\n\nunion Post = PostArticle\n\ninput StringFilter {\n  startsWith: String\n  eq: String\n  exists: Boolean\n  in: [String]\n}\n\ninput PostArticleFilter {\n  title: StringFilter\n}\n\ninput PostFilter {\n  article: PostArticleFilter\n}\n\ntype PostConnectionEdges {\n  cursor: String!\n  node: Post\n}\n\ntype PostConnection implements Connection {\n  pageInfo: PageInfo!\n  totalCount: Float!\n  edges: [PostConnectionEdges]\n}\n\ntype Mutation {\n  addPendingDocument(collection: String!, relativePath: String!, template: String): DocumentNode!\n  updateDocument(collection: String, relativePath: String!, params: DocumentUpdateMutation!): DocumentNode!\n  deleteDocument(collection: String, relativePath: String!): DocumentNode!\n  createDocument(collection: String, relativePath: String!, params: DocumentMutation!): DocumentNode!\n  createFolder(collection: String, relativePath: String!): DocumentNode!\n  updatePost(relativePath: String!, params: PostMutation!): Post!\n  createPost(relativePath: String!, params: PostMutation!): Post!\n}\n\ninput DocumentUpdateMutation {\n  post: PostMutation\n  relativePath: String\n}\n\ninput DocumentMutation {\n  post: PostMutation\n}\n\ninput PostArticleMutation {\n  title: String\n}\n\ninput PostMutation {\n  article: PostArticleMutation\n}\n",
+  "lookup": {
+    "DocumentConnection": {
+      "type": "DocumentConnection",
+      "resolveType": "multiCollectionDocumentList",
+      "collections": [
+        "post"
+      ]
+    },
+    "Node": {
+      "type": "Node",
+      "resolveType": "nodeDocument"
+    },
+    "DocumentNode": {
+      "type": "DocumentNode",
+      "resolveType": "multiCollectionDocument",
+      "createDocument": "create",
+      "updateDocument": "update"
+    },
+    "Post": {
+      "type": "Post",
+      "resolveType": "unionData",
+      "collection": "post",
+      "typeMap": {
+        "article": "PostArticle"
+      }
+    },
+    "PostConnection": {
+      "type": "PostConnection",
+      "resolveType": "collectionDocumentList",
+      "collection": "post"
+    }
+  }
+}

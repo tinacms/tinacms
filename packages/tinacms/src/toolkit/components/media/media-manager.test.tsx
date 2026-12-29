@@ -811,12 +811,12 @@ describe('MediaPicker after a failed upload of several files', () => {
   });
 });
 
-describe('MediaPicker list view after paging', () => {
-  afterEach(() => vi.unstubAllGlobals());
+describe.each(['Grid view', 'List view'])(
+  'MediaPicker %s after paging',
+  (view) => {
+    afterEach(() => vi.unstubAllGlobals());
 
-  it.each(['List view', 'Grid view'])(
-    'leaves no rows behind when the upload and its listed copy share an id (%s)',
-    async (view) => {
+    it('leaves nothing behind when the upload and its listed copy share an id', async () => {
       const scrollToBottom = withInfiniteScroll();
       const uploaded = { ...file('z.png', 'posts'), id: 'posts/z.png' };
       const folder: Media = {
@@ -827,7 +827,7 @@ describe('MediaPicker list view after paging', () => {
       };
       const list = vi.fn(async ({ offset }) =>
         offset
-          ? { items: [uploaded], nextOffset: undefined }
+          ? { items: [uploaded, file('y.png', 'posts')], nextOffset: undefined }
           : {
               items: [folder, file('a.png', 'posts')],
               nextOffset: 'page-2',
@@ -842,7 +842,7 @@ describe('MediaPicker list view after paging', () => {
         screen
           .getAllByRole('listitem')
           .map((row) =>
-            ['2024', 'a.png', 'z.png'].find((name) =>
+            ['2024', 'a.png', 'y.png', 'z.png'].find((name) =>
               row.textContent.includes(name)
             )
           )
@@ -857,7 +857,7 @@ describe('MediaPicker list view after paging', () => {
       );
       await waitFor(() => expect(rows()).toContain('z.png'));
       act(() => scrollToBottom());
-      const all = ['2024', 'a.png', 'z.png', 'z.png'];
+      const all = ['2024', 'a.png', 'y.png', 'z.png', 'z.png'];
       await waitFor(() => expect(rows()).toEqual(all));
       expect(highlighted()).toHaveLength(1);
 
@@ -868,12 +868,19 @@ describe('MediaPicker list view after paging', () => {
         expect(rows()).toEqual(all);
         expect(highlighted()).toHaveLength(1);
       }
+      const shown = screen.getByText('a.png').closest('li');
+      await user.click(screen.getByRole('button', { name: 'Files' }));
+      expect(rows()).toEqual(all.filter((name) => name !== '2024'));
+      expect(screen.getByText('a.png').closest('li')).toBe(shown);
+      await user.click(screen.getByRole('button', { name: 'All' }));
+      expect(screen.getByText('a.png').closest('li')).toBe(shown);
+      expect(highlighted()).toHaveLength(1);
       expect(consoleError).not.toHaveBeenCalledWith(
         expect.stringContaining('same key'),
         expect.anything(),
         expect.anything()
       );
       consoleError.mockRestore();
-    }
-  );
-});
+    });
+  }
+);

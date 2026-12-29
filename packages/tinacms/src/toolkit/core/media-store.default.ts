@@ -25,6 +25,7 @@ import {
   MediaStore,
   MediaUploadOptions,
 } from './media';
+import { MediaBranchChangedError } from './media-branch-changed-error';
 import { MediaUploadUnconfirmedError } from './media-upload-unconfirmed-error';
 
 interface MediaBranchContext {
@@ -139,10 +140,24 @@ export interface StaticMedia {
 const encodePathSegments = (path: string) =>
   path.split('/').map(encodeURIComponent).join('/');
 
-const encodeFolderInSrc = (src: string) => {
+// The folder as the server receives it: fetch resolves `.` and `..` segments.
+// Joined by hand, because a leading `//` in a relative URL names a host.
+const requestedFolder = (directory: string) =>
+  decodeURIComponent(
+    new URL(`http://localhost/${encodePathSegments(directory)}`).pathname.slice(
+      1
+    )
+  );
+
+// Encodes the folders of a local `src` below the media root. TinaCloud's save
+// looks for the root exactly as configured. `below` is the end of `src` after it.
+const encodeFolderInSrc = (src: string, below: string) => {
+  const rootEnd = src.length - below.length;
   const nameStart = src.lastIndexOf('/') + 1;
-  const folder = src.slice(0, nameStart).replace(/[%#?]/g, encodeURIComponent);
-  return folder + src.slice(nameStart);
+  const folders = src
+    .slice(rootEnd, nameStart)
+    .replace(/[%#?]/g, encodeURIComponent);
+  return src.slice(0, rootEnd) + folders + src.slice(nameStart);
 };
 
 export class TinaMediaStore implements MediaStore {
@@ -259,8 +274,10 @@ export class TinaMediaStore implements MediaStore {
    */
   private currentBranch(): string {
     if (this.workflowBranchOverride) return this.workflowBranchOverride;
-    if (!this.api.branch) return '';
-    const decoded = decodeURIComponent(this.api.branch);
+    // A new store has no `api` until its first call runs `setup()`.
+    const branch = (this.api ?? this.cms?.api?.tina)?.branch;
+    if (!branch) return '';
+    const decoded = decodeURIComponent(branch);
     return decoded === 'undefined' ? '' : decoded;
   }
 
@@ -544,9 +561,18 @@ export class TinaMediaStore implements MediaStore {
       return [];
     }
 
+    // The branch the manager just checked, as it calls `persist` right after.
+    const checkedBranch = this.currentBranch();
+    const assertSameBranch = () => {
+      if (this.currentBranch() !== checkedBranch) {
+        throw new MediaBranchChangedError();
+      }
+    };
+
     if (!(await this.isAuthenticated())) {
       return [];
     }
+    assertSameBranch();
 
     const firstItem = media[0];
     const decision = await this.prepareProtectedMediaBranch(
@@ -560,6 +586,7 @@ export class TinaMediaStore implements MediaStore {
       return this.persistCloudViaWorkflow(media, decision.context);
     }
 
+    assertSameBranch();
     const branchQuery = this.branchQueryParam();
     const sentAs = this.sentNames(media);
     for (const item of media) {
@@ -825,11 +852,10 @@ export class TinaMediaStore implements MediaStore {
   private buildLocalMedia(directory: string, filename: string): Media {
     const folder = this.localMediaFolder();
     const strippedDirectory = this.stripDirectorySlashes(directory);
-    const src = encodeFolderInSrc(
-      strippedDirectory
-        ? `${folder}${strippedDirectory}/${filename}`
-        : `${folder}${filename}`
-    );
+    const below = strippedDirectory
+      ? `${strippedDirectory}/${filename}`
+      : filename;
+    const src = encodeFolderInSrc(`${folder}${below}`, below);
 
     return {
       type: 'file',
@@ -1291,8 +1317,18 @@ export class TinaMediaStore implements MediaStore {
       });
     }
 
+    const directory = this.stripDirectorySlashes(
+      this.isLocal
+        ? requestedFolder(options.directory || '')
+        : options.directory
+    );
     for (const file of files) {
-      const src = this.isLocal ? encodeFolderInSrc(file.src) : file.src;
+      const src = this.isLocal
+        ? encodeFolderInSrc(
+            file.src,
+            directory ? `${directory}/${file.filename}` : file.filename
+          )
+        : file.src;
       items.push({
         directory: options.directory || '',
         type: 'file',

@@ -1,5 +1,5 @@
 ---
-"tinacms": patch
+"tinacms": minor
 ---
 
 Uploading a file whose name is taken in the media manager or on an image field now keeps both: the new file is saved with a number on the end (`photo-1.jpg`, then `photo-2.jpg`), and a message gives the new name (if TinaCloud cannot show the saved file yet, its own warning appears instead). Names are compared ignoring letter case and Unicode form. To replace a file, delete it first. If listing the folder before the upload fails, the upload fails. Only the local server and Azure always refuse a name taken between that check and the upload.

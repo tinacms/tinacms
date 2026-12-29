@@ -155,6 +155,29 @@ describe('MediaManager.persist', () => {
     expect(names()).toEqual([[saved]]);
   });
 
+  it('checks and uploads through a store that replaced the first one', async () => {
+    const replacement = buildStore({
+      list: vi.fn(async () => ({ items: [media('photo.jpg')] })),
+      persist: vi.fn(async () => []),
+    });
+    const first = buildStore({
+      list: vi.fn(async () => {
+        manager.store = replacement;
+        return { items: [] };
+      }),
+      persist: vi.fn(async () => []),
+    });
+    const { manager } = buildManager(first);
+
+    await manager.persist([upload('photo.jpg')]);
+
+    expect(replacement.list).toHaveBeenCalledOnce();
+    expect(vi.mocked(replacement.persist).mock.calls[0][0][0].file.name).toBe(
+      'photo-1.jpg'
+    );
+    expect(first.persist).not.toHaveBeenCalled();
+  });
+
   it('reads every page, past an empty one, and takes the first free number', async () => {
     const { store, names, list } = folderStore(
       ['other.png'],

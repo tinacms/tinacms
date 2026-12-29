@@ -769,9 +769,9 @@ export function MediaPicker({
 
                 {viewMode === 'list' ? (
                   <ul className='w-full flex flex-col -mb-px'>
-                    {visibleItems.map((item: Media, index) => (
+                    {withKeys(visibleItems).map(([key, item]) => (
                       <ListMediaItem
-                        key={`${index}-${item.id}`}
+                        key={key}
                         item={item}
                         onClick={onClickMediaItem}
                         active={item === activeFile}
@@ -786,9 +786,9 @@ export function MediaPicker({
                           FOLDERS
                         </h3>
                         <ul className='grid grid-cols-2 gap-4 @md:grid-cols-3 @2xl:grid-cols-4 @4xl:grid-cols-5'>
-                          {folders.map((item: Media) => (
+                          {withKeys(folders).map(([key, item]) => (
                             <GridFolderItem
-                              key={item.id}
+                              key={key}
                               item={item}
                               onClick={onClickMediaItem}
                             />
@@ -802,9 +802,9 @@ export function MediaPicker({
                           FILES
                         </h3>
                         <ul className='grid grid-cols-2 gap-4 @sm:grid-cols-3 @lg:grid-cols-4 @2xl:grid-cols-6 @4xl:grid-cols-8'>
-                          {files.map((item: Media, index) => (
+                          {withKeys(files).map(([key, item]) => (
                             <GridMediaItem
-                              key={`${index}-${item.id}`}
+                              key={key}
                               item={item}
                               onClick={onClickMediaItem}
                               active={item === activeFile}
@@ -839,6 +839,15 @@ export function MediaPicker({
     </>
   );
 }
+
+const withKeys = (items: Media[]) => {
+  const seen = new Map<string, number>();
+  return items.map((item) => {
+    const nth = seen.get(item.id) ?? 0;
+    seen.set(item.id, nth + 1);
+    return [`${nth}-${item.id}`, item] as const;
+  });
+};
 
 const ActiveItemPreview = ({
   activeItem,
