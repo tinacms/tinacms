@@ -70,7 +70,12 @@ checker.
 A list of images is an array field whose `of` is an image field:
 
 ```ts
-{ type: 'array', name: 'gallery', label: 'Gallery', of: { type: 'image', name: 'image' } }
+const gallery: FieldDefinition = {
+  type: 'array',
+  name: 'gallery',
+  label: 'Gallery',
+  of: { type: 'image', name: 'image' },
+};
 ```
 
 > `required` is not a config key. It is a validator that a core plugin

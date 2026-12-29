@@ -71,4 +71,4 @@ V4 rich-text templates preserve Markdown shortcode delimiters and aliases locall
 
 Reindex Markdown and MDX collections to sort by a string body. Sorted numeric filters compare stored values and may scan the index. V4 reads missing required lists as empty arrays and preserves body spacing on partial edits.
 
-Generated collection unions distinguish creates from updates. Markdown and MDX edits retain body separators and use a blank line for replacement bodies with front matter. Only string bodies use the stored body sort key. Datetime list filters parse year strings consistently with saves.
+Generated collection unions distinguish creates from updates. Markdown and MDX edits retain body separators and use a blank line for replacement bodies with front matter. Only string bodies use the stored body sort key. V4 datetime list filters parse year strings consistently with saves.
