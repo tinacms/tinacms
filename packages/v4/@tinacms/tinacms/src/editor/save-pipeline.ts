@@ -20,6 +20,7 @@ import {
   fieldErrorsBefore,
   keepUnchangedFields,
   markNewItems,
+  markOwnItems,
   movePlaces,
   placesAfterSave,
   withoutHiddenMarks,
@@ -547,13 +548,13 @@ export const isServerFieldRefusal = (cause: unknown): cause is ContentError => {
 const refusalInForm = (
   cause: unknown,
   written: TinaDocument,
-  sent: TinaDocument
+  unhooked: TinaDocument
 ): unknown => {
   if (!isServerFieldRefusal(cause) || !cause.fieldErrors) return cause;
   const { fieldErrors, message } = fieldErrorsBefore(
     cause.fieldErrors,
     written,
-    sent
+    unhooked
   );
   return message !== undefined
     ? new ContentError('write-refused', message)
@@ -643,12 +644,14 @@ export function saveDocument(
       const context = { documentPath: path, registry };
       const hookScope = { formId, path, collection: shape };
       stage('beforeSave');
-      const document = digestShape(values, shape, context);
+      const baseRef = open?.revision;
+      const digest = digestShape(values, shape, context);
+      const document =
+        baseRef === undefined ? markOwnItems(digest, shape.fields) : digest;
       const unhooked = copyWithMarks(document);
       const hooked = await runBeforeSave(hooks, document, hookScope);
       const placed = keepUnchangedFields(pinTemplate(hooked, shape), unhooked);
       const digested = withoutHiddenMarks(placed);
-      const baseRef = open?.revision;
       const origin =
         baseRef === undefined
           ? undefined
@@ -668,7 +671,7 @@ export function saveDocument(
         saved = await (origin ? write?.(digested, origin) : write?.(digested));
       } catch (cause) {
         stopIfStale();
-        const refusal = refusalInForm(cause, placed, sent);
+        const refusal = refusalInForm(cause, placed, unhooked);
         showServerFieldErrors(target, bindings(), refusal, sent);
         throw refusal;
       }
@@ -679,7 +682,13 @@ export function saveDocument(
       const places =
         revision === undefined
           ? undefined
-          : placesAfterSave(placed, shape.fields, revision, itemMoves);
+          : placesAfterSave(
+              placed,
+              shape.fields,
+              revision,
+              savedDocument,
+              itemMoves
+            );
       const adopted: (Adopted & { rewritten: boolean }) | null =
         adoptSavedValues(
           formId,

@@ -1,18 +1,37 @@
 import { z } from 'zod';
 import type { Session } from '../auth/contract';
 import {
-  type ContentSaveInput,
-  ContentWriteError,
-  DocumentValidationError,
-  type ContentSaveResult,
   CONTENT_ERROR_MESSAGES,
+  type ContentSaveInput,
+  type ContentSaveResult,
+  ContentWriteError,
   type DocumentEntry,
+  DocumentValidationError,
   InvalidSaveInputError,
   isDocumentValidationError,
   ProviderRefusalError,
 } from '../content/contract';
 import { invariant } from '../invariant';
+import type { PluginManifest, ResolvedServerSegment } from '../plugin';
+import {
+  documentShapeOf,
+  omitTemplate,
+  TEMPLATE_KEY,
+} from '../schema/children';
+import type { CollectionSchema, HookRef } from '../schema/types';
+import type { ServerValidatorRegistry } from '../validator/server-registry';
 import { jsonEqual } from './deep-equal';
+import {
+  hookProvidersOf,
+  runBeforeSave,
+  type ServerFormHooks,
+  type ServerHookFactory,
+  type ServerHookScope,
+} from './hooks';
+import {
+  type StoredValidationConfig,
+  validateStoredDocument,
+} from './server-validation';
 import {
   blockOriginsOf,
   composeOrigins,
@@ -22,25 +41,6 @@ import {
   markOwnItems,
   withoutHiddenMarks,
 } from './stored-items';
-import type { ServerValidatorRegistry } from '../validator/server-registry';
-import type { PluginManifest, ResolvedServerSegment } from '../plugin';
-import {
-  documentShapeOf,
-  omitTemplate,
-  TEMPLATE_KEY,
-} from '../schema/children';
-import type { CollectionSchema, HookRef } from '../schema/types';
-import {
-  type StoredValidationConfig,
-  validateStoredDocument,
-} from './server-validation';
-import {
-  type ServerFormHooks,
-  type ServerHookFactory,
-  type ServerHookScope,
-  hookProvidersOf,
-  runBeforeSave,
-} from './hooks';
 
 export type ServerHookRegistry = ReadonlyMap<string, ServerHookFactory>;
 
@@ -236,6 +236,7 @@ export const createServerSave =
           : new DocumentValidationError(fieldErrors);
       }
     };
+    const fields = shape?.fields ?? [];
     const places = shape
       ? blockOriginsOf(placed, shape.fields, '', unhooked)
       : {};
@@ -253,7 +254,7 @@ export const createServerSave =
         ...(blockOrigins
           ? {
               blockOrigins: moves
-                ? composeOrigins(moves, blockOrigins)
+                ? composeOrigins(moves, blockOrigins, unhooked, fields)
                 : blockOrigins,
             }
           : {}),

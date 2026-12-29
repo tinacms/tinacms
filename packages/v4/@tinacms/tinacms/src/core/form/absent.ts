@@ -4,6 +4,7 @@ import { toFieldAddress } from '../field/address';
 import type { FieldRegistry } from '../field/registry';
 import {
   ABSENT_OBJECT_KEY,
+  isItemMark,
   STORED_ITEM_KEY,
   TEMPLATE_KEY,
 } from '../schema/children';
@@ -176,7 +177,9 @@ const collectWrites = (
     const removed = Object.keys(current).filter((key) => !(key in next));
     if (
       removed.some(
-        (key) => key !== ABSENT_OBJECT_KEY && key !== STORED_ITEM_KEY
+        (key) =>
+          key !== ABSENT_OBJECT_KEY &&
+          !(key === STORED_ITEM_KEY && isItemMark(current[key]))
       )
     ) {
       writes.push({ address, value: next });

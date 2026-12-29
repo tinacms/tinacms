@@ -1,6 +1,11 @@
 import { type FieldAddress, toFieldAddress } from '../field/address';
 import type { FieldTransformContext } from '../field/contract';
-import { fieldsOf, scalarItemOf, STORED_ITEM_KEY } from '../schema/children';
+import {
+  fieldsOf,
+  isItemMark,
+  STORED_ITEM_KEY,
+  scalarItemOf,
+} from '../schema/children';
 import type { FieldSchema } from '../schema/types';
 import { ABSENT_OBJECT_KEY, isAbsentObject } from './absent';
 import { jsonEqual } from './deep-equal';
@@ -14,7 +19,7 @@ const stripEditedSentinels = function (
   key: string,
   value: unknown
 ): unknown {
-  if (key === STORED_ITEM_KEY) return undefined;
+  if (key === STORED_ITEM_KEY && isItemMark(value)) return undefined;
   if (key === ABSENT_OBJECT_KEY && !isAbsentObject(this)) {
     return undefined;
   }

@@ -260,12 +260,21 @@ keep the fields that the schema does not declare on the right item.
   the list loses the marks. The list then has no origins when an item in it, or
   a nested item, holds undeclared fields. The same applies when a hook builds an
   item again from its declared fields: the document before the hook shows what
-  the item held.
+  the item held. A server hook does not add origins to a list that arrived
+  with none.
 - The field errors of a refused save name the document that the hooks returned.
-  They go back to the item that the editor has. When none of them has such an
-  item, the document shows the messages as one error.
+  They go back to the item that the editor has. A plain value goes back only to
+  an equal value. When any message has no such item, the document shows all the
+  messages as one error.
 - A list with an item of an unknown template has no origins. TinaCloud refuses a
   change to such a list.
+- When server hooks move one list, the server cannot tell the positions of a list
+  with no origins. Its items get their new positions only when the saved list
+  holds the same items in the same order.
+- A file can hold its own `__tina_stored__` key. A save keeps that content
+  unless the value matches the reserved mark format, a string beginning with
+  `\u0000tina:` followed by a revision, `#` and an item path such as `/blocks/0`.
+  An item with its own key gets no mark, and its list has no origins.
 - After Resume on a document that changed, an item keeps its place when one item
   of the document clearly matches it: the same content, or the only one with the
   same declared content or the same undeclared fields. The save then keeps the

@@ -5,6 +5,8 @@ import {
   ABSENT_OBJECT_KEY,
   fieldsetOf,
   fieldsOf,
+  ITEM_MARK_PREFIX,
+  isItemMark,
   STORED_ITEM_KEY,
   TEMPLATE_KEY,
 } from '../schema/children';
@@ -51,6 +53,28 @@ const listsOf = (value: unknown, fields: Fields): ItemList[] => {
   });
 };
 
+// Every object list of a document, with the lists inside its items.
+const allListsOf = (
+  value: unknown,
+  fields: Fields,
+  at = '',
+  found = new Map<string, unknown[]>()
+): Map<string, unknown[]> => {
+  for (const { node, items, ...list } of listsOf(value, fields)) {
+    const pointer = `${at}${list.pointer}`;
+    found.set(pointer, items);
+    items.forEach((item, index) => {
+      allListsOf(
+        item,
+        fieldsetOf(node, item) ?? [],
+        `${pointer}/${index}`,
+        found
+      );
+    });
+  }
+  return found;
+};
+
 const mapLists = (
   value: TinaDocument,
   fields: Fields,
@@ -77,12 +101,22 @@ const placeOf = (item: unknown): string | undefined => {
   if (!isRecord(item)) return undefined;
   const place =
     PLACE in item ? Reflect.get(item, PLACE) : item[STORED_ITEM_KEY];
-  return typeof place === 'string' ? place : undefined;
+  return isItemMark(place) ? place : undefined;
 };
 
-const placeAt = (revision: string, pointer: string) => `${revision}#${pointer}`;
+const placeAt = (revision: string, pointer: string) =>
+  `${ITEM_MARK_PREFIX}${revision}#${pointer}`;
 
-/** Marks each list item with the place it has in the stored document at `revision`. */
+// Whether the file itself holds the key in this item. A mark must not replace it.
+const holdsKeyAsContent = (item: Record<string, unknown>): boolean => {
+  const held = item[STORED_ITEM_KEY];
+  return held !== undefined && !isItemMark(held);
+};
+
+/**
+ * Marks each list item with the place it has in the stored document at `revision`.
+ * An item where the file holds the key itself gets no mark.
+ */
 export const markStoredItems = (
   values: TinaDocument,
   fields: Fields,
@@ -92,10 +126,10 @@ export const markStoredItems = (
     return items.map((item, index) => {
       if (!isPlainObject(item)) return item;
       const at = `${pointer}/${index}`;
-      return {
-        ...mapLists(item, fieldsetOf(node, item) ?? [], mark, at),
-        [STORED_ITEM_KEY]: placeAt(revision, at),
-      };
+      const marked = mapLists(item, fieldsetOf(node, item) ?? [], mark, at);
+      return holdsKeyAsContent(item)
+        ? marked
+        : { ...marked, [STORED_ITEM_KEY]: placeAt(revision, at) };
     });
   });
 
@@ -128,7 +162,7 @@ const mapDocument = (
 };
 
 const withoutMark = (item: Record<string, unknown>) => {
-  if (!(STORED_ITEM_KEY in item)) return item;
+  if (!(STORED_ITEM_KEY in item) || holdsKeyAsContent(item)) return item;
   const { [STORED_ITEM_KEY]: _place, ...rest } = item;
   return rest;
 };
@@ -144,10 +178,9 @@ export const withoutStoredItemMarks = (value: unknown): unknown =>
 /** Moves the marks of a digested document out of its keys, so no write holds them. */
 export const hideStoredItemMarks = (document: TinaDocument): TinaDocument =>
   mapDocument(document, (item) => {
-    if (!(STORED_ITEM_KEY in item)) return item;
     const place = item[STORED_ITEM_KEY];
     const rest = withoutMark(item);
-    return place === undefined ? rest : { ...rest, [PLACE]: place };
+    return isItemMark(place) ? { ...rest, [PLACE]: place } : rest;
   });
 
 /** The document that a write sends: no marks, visible or hidden. */
@@ -156,11 +189,22 @@ export const withoutHiddenMarks = (document: TinaDocument): TinaDocument =>
     PLACE in item ? Object.fromEntries(Object.entries(item)) : item
   );
 
-/** Gives a document that has no marks hidden ones that name its own places. */
+/** Gives each item that has no mark a hidden one that names its place in `document`. */
 export const markOwnItems = (
   document: TinaDocument,
-  fields: Fields
-): TinaDocument => hideStoredItemMarks(markStoredItems(document, fields, ''));
+  fields: Fields,
+  revision = ''
+): TinaDocument =>
+  mapLists(document, fields, function mark(items, node, pointer): unknown[] {
+    return items.map((item, index) => {
+      if (!isPlainObject(item)) return item;
+      const at = `${pointer}/${index}`;
+      return {
+        ...mapLists(item, fieldsetOf(node, item) ?? [], mark, at),
+        [PLACE]: placeOf(item) ?? placeAt(revision, at),
+      };
+    });
+  });
 
 // An item that is new in this save. Only the save that is running reads the
 // pointer, so each save names its new items again.
@@ -192,10 +236,13 @@ export const markNewItems = (
           place.startsWith(placeAt(revision, '')) &&
           !seen.has(place);
         if (isStored) seen.add(place);
-        return {
-          ...mapLists(item, fieldsetOf(node, item) ?? [], mark, at),
-          [STORED_ITEM_KEY]: isStored ? place : placeAt(NEW_ITEM, at),
-        };
+        const marked = mapLists(item, fieldsetOf(node, item) ?? [], mark, at);
+        return holdsKeyAsContent(item)
+          ? marked
+          : {
+              ...marked,
+              [STORED_ITEM_KEY]: isStored ? place : placeAt(NEW_ITEM, at),
+            };
       });
     }
   );
@@ -261,7 +308,7 @@ const undeclaredKeysOf = (
   return Object.keys(value).filter(
     (key) =>
       !declared.has(key) &&
-      key !== STORED_ITEM_KEY &&
+      (key !== STORED_ITEM_KEY || holdsKeyAsContent(value)) &&
       key !== ABSENT_OBJECT_KEY &&
       !(hasTemplate && key === TEMPLATE_KEY)
   );
@@ -361,8 +408,7 @@ export const blockOriginsOf = (
       const dropped = (lists.get(list.pointer) ?? []).filter((old) => {
         const place = placeOf(old);
         return (
-          place !== undefined &&
-          !kept.has(place) &&
+          (place === undefined || !kept.has(place)) &&
           holdsUndeclaredAtAnyDepth(old, node)
         );
       });
@@ -433,14 +479,13 @@ const indexBefore = (
     const found = before.findIndex((old) => placeOf(old) === place);
     return isCopy || found === -1 ? undefined : found;
   }
-  if (before.some((old) => placeOf(old) !== undefined)) return undefined;
-  // Nothing marks a list of plain values, so only the values can tell.
+  // Nothing marks a plain value or a deep copy, so only the content can tell. More
+  // copies than before mean that a hook changed another item into this one.
   const same = [...before.keys()].filter((at) => jsonEqual(before[at], item));
+  const copies = items.filter((other) => jsonEqual(other, item)).length;
+  if (copies > same.length) return undefined;
   if (same.includes(index)) return index;
-  if (same.length === 1) return same[0];
-  return same.length === 0 && items.length === before.length
-    ? index
-    : undefined;
+  return same.length === 1 ? same[0] : undefined;
 };
 
 /**
@@ -521,13 +566,28 @@ const tracedLists = (moves: BlockOrigins) => {
   });
 };
 
-/** The stored positions of a document that server hooks changed after the editor sent `sent`. */
+/**
+ * The stored positions of a document that server hooks changed. `received` is
+ * the document before those hooks, and `sent` holds its positions. A list of
+ * `received` that `sent` leaves out stays out, with the lists inside it.
+ */
 export const composeOrigins = (
   moves: BlockOrigins,
-  sent: BlockOrigins
+  sent: BlockOrigins,
+  received: TinaDocument,
+  fields: Fields
 ): BlockOrigins => {
   const origins: BlockOrigins = {};
+  const known = allListsOf(received, fields);
+  const omitted: string[] = [];
   for (const { at, from, indexes } of tracedLists(moves)) {
+    const isOmitted =
+      omitted.some((list) => at.startsWith(`${list}/`)) ||
+      (from !== undefined && known.has(from) && !sent[from]);
+    if (isOmitted) {
+      omitted.push(at);
+      continue;
+    }
     const stored = from === undefined ? undefined : sent[from];
     if (stored) {
       origins[at] = indexes.map((index) =>
@@ -542,38 +602,53 @@ export const composeOrigins = (
 
 /**
  * The new place of each stored item after a save. `document` is what the editor
- * sent, and `moves` says how the server's hooks moved its items.
+ * sent, and `moves` says how the server's hooks moved its items. A list that
+ * `moves` leaves out keeps its order only when `saved` holds the same items.
  */
 export const placesAfterSave = (
   document: TinaDocument,
   fields: Fields,
   revision: string,
+  saved: TinaDocument,
   moves?: BlockOrigins
 ): Map<string, string> => {
-  const movedTo = moves
-    ? new Map(
-        tracedLists(moves).flatMap(({ items }) =>
-          items.flatMap(({ at, from }) =>
-            from === undefined ? [] : [[from, at] as const]
-          )
-        )
+  const traced = moves ? tracedLists(moves) : [];
+  const tracedFrom = new Set(traced.map(({ from }) => from));
+  const movedTo = new Map(
+    traced.flatMap(({ items }) =>
+      items.flatMap(({ at, from }) =>
+        from === undefined ? [] : [[from, at] as const]
       )
-    : undefined;
+    )
+  );
+  const savedLists = allListsOf(saved, fields);
   const places = new Map<string, string>();
-  const visit = (value: unknown, nodes: Fields, pointer: string) => {
+  const visit = (
+    value: unknown,
+    nodes: Fields,
+    pointer: string,
+    savedAt: string | undefined
+  ) => {
     for (const { node, items, ...list } of listsOf(value, nodes)) {
+      const from = `${pointer}${list.pointer}`;
+      const to =
+        savedAt === undefined ? undefined : `${savedAt}${list.pointer}`;
+      const isTraced = tracedFrom.has(from);
+      const keepsOrder =
+        to !== undefined && (!moves || jsonEqual(items, savedLists.get(to)));
       items.forEach((item, index) => {
-        const sent = `${pointer}${list.pointer}/${index}`;
-        const at = movedTo ? movedTo.get(sent) : sent;
+        const sent = `${from}/${index}`;
+        const inPlace = keepsOrder ? `${to}/${index}` : undefined;
+        const at = isTraced ? movedTo.get(sent) : inPlace;
         const place = placeOf(item);
         if (place !== undefined && at !== undefined && !places.has(place)) {
           places.set(place, placeAt(revision, at));
         }
-        visit(item, fieldsetOf(node, item) ?? [], sent);
+        visit(item, fieldsetOf(node, item) ?? [], sent, at);
       });
     }
   };
-  visit(document, fields, '');
+  visit(document, fields, '', '');
   return places;
 };
 
@@ -827,7 +902,7 @@ const withUndeclaredOf = (
 // gets one, and so does the item of `value` that is clearly the same. `doubts`
 // holds the other items of `value`, with the places that each of them can have.
 const markOldDraft = (value: unknown, was: TinaDocument, fields: Fields) => {
-  const marked = markStoredItems(was, fields, 'draft');
+  const marked = markOwnItems(was, fields, 'draft');
   const places = new Map<unknown, string>();
   const doubts = new Map<unknown, string[]>();
   const visit = (draft: unknown, before: unknown, nodes: Fields) => {
@@ -893,6 +968,8 @@ export const rebaseItems = (
         const to = placeOf(current);
         if (from !== undefined && to !== undefined) {
           places.set(from, { to, current });
+        } else if (from !== undefined) {
+          unclear.add(from);
         }
         pair(old, current, fieldsetOf(list.node, old) ?? []);
       }

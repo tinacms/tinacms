@@ -494,6 +494,72 @@ describe('The origins of a save through server hooks', () => {
     expect(sent).toHaveProperty('blockOrigins', {});
   });
 
+  const rebuilt = (document: TinaDocument): TinaDocument => ({
+    ...document,
+    blocks: (document.blocks as TinaDocument[]).map(({ label, items }) =>
+      cta(`${label}!`, {
+        items: ((items ?? []) as TinaDocument[]).map(({ text }) => ({ text })),
+      })
+    ),
+  });
+
+  it('stay out when a client hook lost them and a server hook builds the list again', async () => {
+    useFormStore.getState().setFieldValue(formId, title, 'New');
+    const { document, origin } = await save([{ beforeSave: rebuilt }]);
+    expect(origin?.blockOrigins).toEqual({});
+    const { sent } = await serverSave(
+      rebuilt,
+      document,
+      origin?.blockOrigins ?? {}
+    );
+    expect(sent).toMatchObject({
+      value: { blocks: [{ label: 'A!!' }, {}, {}] },
+    });
+    expect(sent).toHaveProperty('blockOrigins', {});
+  });
+
+  it('stay out for a nested list alone when only that has none', async () => {
+    const { sent } = await serverSave(
+      (document) => {
+        const [first, second] = document.blocks as TinaDocument[];
+        return {
+          ...document,
+          blocks: [
+            cta('Hook', { items: [{ text: 'new' }] }),
+            second,
+            { ...first, items: [{ text: '1' }, { text: '2' }, { text: '3' }] },
+          ],
+        };
+      },
+      {
+        blocks: [cta('B', { items: [{ text: '1' }, { text: '2' }] }), cta('A')],
+      },
+      { '/blocks': [1, 0] }
+    );
+    expect(sent).toHaveProperty('blockOrigins', {
+      '/blocks': [null, 0, 1],
+      '/blocks/0/items': [null],
+    });
+  });
+
+  it('call the items new of a list that only the server hook adds', async () => {
+    const { sent } = await serverSave(
+      (document) => ({
+        ...document,
+        blocks: (document.blocks as TinaDocument[]).map((item) => ({
+          ...item,
+          items: [{ text: 'new' }],
+        })),
+      }),
+      { blocks: [cta('A')] },
+      { '/blocks': [0] }
+    );
+    expect(sent).toHaveProperty('blockOrigins', {
+      '/blocks': [0],
+      '/blocks/0/items': [null],
+    });
+  });
+
   it('keep the editor right on the save after one', async () => {
     let round = 0;
     const target = {
@@ -684,6 +750,312 @@ describe('The field errors of a refused save', () => {
     });
     expect(errors).toEqual({});
     expect(phase).toMatchObject({ phase: 'failed', message: 'Too short.' });
+  });
+});
+
+describe('A document with more than one list', () => {
+  const wide: CollectionSchema = {
+    name: 'post',
+    format: 'mdx',
+    fields: [
+      ...collection.fields,
+      { ...blocksField, name: 'asides' },
+      t.array({ name: 'tags', of: t.string({ name: 'tag' }) }),
+    ],
+  };
+  const wideShape = documentShapeOf(wide);
+  if (!wideShape) throw new Error('The collection has fields.');
+  const asides = toFieldAddress('asides');
+
+  const openWide = async (document: TinaDocument, revision?: string) => {
+    useFormStore.getState().removeForm(formId);
+    useFormStore
+      .getState()
+      .registerForm(
+        formId,
+        toFormValues(
+          ingestShape(document, wideShape, await context(), revision)
+        ),
+        undefined,
+        revision
+      );
+  };
+  const saveWide = async (
+    write: SaveHandler,
+    hooks: readonly FormHooks[] = []
+  ) =>
+    saveDocument(
+      {
+        formId,
+        path: PATH,
+        collection: wide,
+        hooks,
+        registry: (await context()).registry,
+        validators: new Map(),
+      },
+      () => undefined,
+      { write }
+    );
+  const throughServer =
+    (
+      beforeSave: (document: TinaDocument) => TinaDocument,
+      stored: (document: TinaDocument) => TinaDocument = (document) => document
+    ): SaveHandler =>
+    async (value, origin) => {
+      const run = createServerSave({
+        hooks: new Map([['hook', () => ({ beforeSave })]]),
+        validators: new Map(),
+        stored: new Map(),
+        collections: [{ ...wide, hooks: [{ name: 'hook' }] }],
+        write: async (input) => ({
+          path: PATH,
+          document: stored(input.value),
+          revision: 'r2',
+        }),
+      });
+      const { entry, itemMoves } = await run(
+        { collection: 'post', path: PATH, value, ...origin },
+        null
+      );
+      return { ...entry, itemMoves };
+    };
+  const reverse = (document: TinaDocument, name: string): TinaDocument => ({
+    ...document,
+    [name]: [...(document[name] as unknown[])].reverse(),
+  });
+  const gone = { _template: 'gone', x: 1 };
+
+  describe('refused for a value of a plain list', () => {
+    const refusal = async (
+      tags: string[],
+      beforeSave: (tags: string[]) => string[],
+      address: string,
+      side: 'client' | 'server'
+    ) => {
+      await openWide({ title: 'Hello', tags }, 'r1');
+      useFormStore.getState().setFieldValue(formId, title, 'New');
+      const hook = (document: TinaDocument) => ({
+        ...document,
+        tags: beforeSave(document.tags as string[]),
+      });
+      const refuse = () => {
+        throw new DocumentValidationError(
+          parseFieldErrors({ [address]: ['Not allowed.'] }) ?? {}
+        );
+      };
+      const write: SaveHandler = async (value, origin) => {
+        try {
+          return side === 'server'
+            ? await throughServer(hook, refuse)(value, origin)
+            : refuse();
+        } catch (cause) {
+          if (cause instanceof DocumentValidationError) {
+            throw new ContentError('validation', undefined, cause.fieldErrors);
+          }
+          if (cause instanceof ContentWriteError) {
+            throw new ContentError('write-refused', cause.message);
+          }
+          throw cause;
+        }
+      };
+      await expect(
+        saveWide(write, side === 'client' ? [{ beforeSave: hook }] : [])
+      ).rejects.toBeInstanceOf(ContentError);
+      const { forms, saves } = useFormStore.getState();
+      const scope = forms[formId];
+      return {
+        errors: scope?.status === 'edited' ? scope.errors : undefined,
+        phase: saves[formId],
+      };
+    };
+    const trimAndSort = (tags: string[]) =>
+      tags.map((tag) => tag.trim()).sort();
+
+    describe.each(['client', 'server'] as const)('after a %s hook', (side) => {
+      it.each([
+        ['was trimmed and sorted', [' b', 'a'], 'tags.1'],
+        ['became equal to another', [' a', 'a'], 'tags.0'],
+      ])('shows one message when the value %s', async (_name, tags, at) => {
+        const { errors, phase } = await refusal(tags, trimAndSort, at, side);
+        expect(errors).toEqual({});
+        expect(phase).toMatchObject({
+          phase: 'failed',
+          message: 'Not allowed.',
+        });
+      });
+
+      it('names the row of a value that only moved', async () => {
+        const { errors } = await refusal(
+          ['c', ' b', 'a'],
+          trimAndSort,
+          'tags.2',
+          side
+        );
+        expect(errors).toEqual({ 'tags.0': ['Not allowed.'] });
+      });
+    });
+  });
+
+  it('shows a refusal on the changed item of a provider that gives no revision', async () => {
+    await openWide(STORED);
+    useFormStore.getState().setFieldValue(formId, title, 'New');
+    const slug = (document: TinaDocument) => ({
+      ...document,
+      blocks: (document.blocks as TinaDocument[])
+        .map((item) => ({ ...item, label: `${item.label}!` }))
+        .reverse(),
+    });
+    await expect(
+      saveWide(() => {
+        throw new ContentError(
+          'validation',
+          undefined,
+          parseFieldErrors({ 'blocks.0.label': ['Bad.'] })
+        );
+      }, [{ beforeSave: slug }])
+    ).rejects.toBeInstanceOf(ContentError);
+    expect(useFormStore.getState().forms[formId]).toMatchObject({
+      errors: { 'blocks.2.label': ['Bad.'] },
+    });
+  });
+
+  // The server moves `blocks`, so its answer says nothing about `asides`.
+  const saveWhileMoving = async (
+    items: unknown[],
+    stored: (document: TinaDocument) => TinaDocument
+  ) => {
+    await openWide({ blocks: [cta('A'), cta('B')], asides: items }, 'r1');
+    useFormStore.getState().setFieldValue(formId, title, 'New');
+    const run = throughServer(
+      (document) => reverse(document, 'blocks'),
+      stored
+    );
+    await saveWide((document, origin) => {
+      expect(origin?.blockOrigins).not.toHaveProperty('/asides');
+      const [first, ...rest] = listAt(asides);
+      useFormStore
+        .getState()
+        .setFieldValue(formId, asides, [{ ...first, label: 'typed' }, ...rest]);
+      return run(document, origin);
+    });
+    useFormStore.getState().setFieldValue(
+      formId,
+      asides,
+      listAt(asides).filter(({ _template }) => _template !== 'gone')
+    );
+    const next: (SaveOrigin | undefined)[] = [];
+    await saveWide((document, origin) => {
+      next.push(origin);
+      return { document, revision: 'r3' };
+    });
+    return next[0];
+  };
+  const one = cta('One', { id: '1', items: [{ text: 'x', id: 'x' }] });
+  const two = cta('Two', { id: '2' });
+
+  it('places a list the server could not follow, once its unknown block is gone', async () => {
+    const origin = await saveWhileMoving([one, gone, two], (saved) => saved);
+    expect(origin).toMatchObject({
+      baseRef: 'r2',
+      blockOrigins: {
+        '/blocks': [0, 1],
+        '/asides': [0, 2],
+        '/asides/0/items': [0],
+      },
+    });
+  });
+
+  it('does not place that list when the saved one is in another order', async () => {
+    const origin = await saveWhileMoving([one, gone, two], (saved) =>
+      reverse(saved, 'asides')
+    );
+    expect(origin?.blockOrigins).toMatchObject({ '/blocks': [0, 1] });
+    expect(origin?.blockOrigins).not.toHaveProperty('/asides');
+  });
+});
+
+describe('A file that holds the key of the marks as content', () => {
+  const own = {
+    title: 'Hello',
+    blocks: [
+      cta('A', {
+        __tina_stored__: 'mine',
+        link: { url: '/a', __tina_stored__: '\u0000tina:nested' },
+        items: [{ text: 'x', __tina_stored__: { any: 1 } }],
+      }),
+      cta('B', { tracking: 'b' }),
+    ],
+  };
+
+  it.each([undefined, 'r1'])(
+    'keeps it through a save at revision %s',
+    async (revision) => {
+      useFormStore.getState().removeForm(formId);
+      await open(own, revision);
+      useFormStore.getState().setFieldValue(formId, title, 'New');
+      const { document, origin } = await save();
+      expect(document).toEqual({ ...own, title: 'New' });
+      expect(origin?.blockOrigins['/blocks']).toBeUndefined();
+    }
+  );
+
+  it('gives a list no origins when a hook drops it', async () => {
+    useFormStore.getState().removeForm(formId);
+    await open(own, 'r1');
+    useFormStore.getState().setFieldValue(formId, title, 'New');
+    const { origin } = await save([
+      {
+        beforeSave: (document) => ({
+          ...document,
+          blocks: (document.blocks as TinaDocument[]).map(({ label }) =>
+            cta(`${label}`)
+          ),
+        }),
+      },
+    ]);
+    expect(origin?.blockOrigins).toEqual({});
+  });
+
+  it('keeps it through a server hook', async () => {
+    const write = vi.fn(async (input: { value: TinaDocument }) => ({
+      path: PATH,
+      document: input.value,
+    }));
+    const run = createServerSave({
+      hooks: new Map([
+        [
+          'order',
+          () => ({
+            beforeSave: (document: TinaDocument) => ({
+              ...document,
+              blocks: [...(document.blocks as TinaDocument[])].reverse(),
+            }),
+          }),
+        ],
+      ]),
+      validators: new Map(),
+      stored: new Map(),
+      collections: [{ ...collection, hooks: [{ name: 'order' }] }],
+      write,
+    });
+    await run({ collection: 'post', path: PATH, value: own }, null);
+    expect(write.mock.calls[0][0].value).toEqual({
+      ...own,
+      blocks: [...own.blocks].reverse(),
+    });
+  });
+
+  it('refuses Resume when the draft would drop it', async () => {
+    useFormStore.getState().removeForm(formId);
+    await open({ blocks: [cta('A')] }, 'r1');
+    const stop = syncDrafts();
+    edit(([first]) => [{ ...first, label: 'mine' }]);
+    stop();
+    useFormStore.getState().removeForm(formId);
+    await open({ blocks: [cta('A', { __tina_stored__: 'mine' })] }, 'r9');
+    expect(() =>
+      useFormStore.getState().resumeWaiting(formId, shape.fields)
+    ).toThrow(AmbiguousItemsError);
   });
 });
 
