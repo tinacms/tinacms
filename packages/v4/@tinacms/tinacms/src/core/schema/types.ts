@@ -1,4 +1,5 @@
 import type { JsonValue } from '../json';
+import type { FieldTypes } from './field-types';
 
 /**
  * A rule attached to one field, by the name a plugin registered it under.
@@ -51,10 +52,34 @@ export interface BaseFieldSchema {
 export interface TemplateSchema {
   name: string;
   label?: string;
-  fields: FieldSchema[];
+  fields: FieldDefinition[];
   defaultItem?: TinaDocument;
 }
 
+/**
+ * A field as an author writes it: `{ type: 'string', name: 'title' }`. The
+ * `type` decides which options the field takes.
+ */
+export type FieldDefinition = {
+  // The key wins over a plugin that types its own `type` as any string.
+  [Type in keyof FieldTypes]: FieldTypes[Type] & { type: Type };
+}[keyof FieldTypes];
+
+/**
+ * A `t` helper for a single-value field. An array's `of` refuses `hidden` and
+ * `description`, so the result keeps whether the author set them.
+ */
+export type ValueFieldHelper<Schema extends BaseFieldSchema> = <
+  Hidden extends boolean | undefined = undefined,
+  Description extends string | undefined = undefined,
+>(
+  config: Omit<Schema, 'type' | 'hidden' | 'description'> & {
+    hidden?: Hidden;
+    description?: Description;
+  }
+) => Schema & { hidden?: Hidden; description?: Description };
+
+/** A field of any type, as the runtime reads it from a config or the lock. */
 export interface FieldSchema extends BaseFieldSchema {
   type: string;
   isBody?: boolean;
@@ -148,12 +173,12 @@ export interface CollectionBase {
 
 export type CollectionSchema = CollectionBase &
   (
-    | { fields: FieldSchema[]; templates?: undefined }
+    | { fields: FieldDefinition[]; templates?: undefined }
     | { templates: TemplateSchema[]; fields?: undefined }
   );
 
 export type DocumentShape = CollectionBase & {
-  fields: FieldSchema[];
+  fields: FieldDefinition[];
   template?: string;
   templates?: undefined;
 };

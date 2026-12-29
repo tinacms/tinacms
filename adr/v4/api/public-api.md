@@ -2,12 +2,12 @@
 
 > **Canonical sources:** [Architecture Overview](../architecture/overview.md); [ADR-001](../001-single-package-architecture.md), [ADR-007](../007-full-stack-plugins-client-backend-segments.md), [ADR-002](../002-plugin-first-architecture.md).
 
-The public API of `tinacms` for application developers. Plugin authors should also read [Internal APIs](./internal-apis.md).
+The public API of `@tinacms/tinacms` for application developers. Plugin authors should also read [Internal APIs](./internal-apis.md).
 
 ## Installation
 
 ```bash
-npm install tinacms
+npm install @tinacms/tinacms
 ```
 
 Single package per [ADR-001](../001-single-package-architecture.md). Per-framework adapters and the server-side surface are subpath exports — they ship inside the same package but are *not* imported by the client entry. ([ADR-007 amendment](../007-full-stack-plugins-client-backend-segments.md))
@@ -16,18 +16,18 @@ Single package per [ADR-001](../001-single-package-architecture.md). Per-framewo
 
 | Import path | Where it runs | Contains |
 |---|---|---|
-| `tinacms` | universal (config + types) | `defineConfig`, `defineCollection`, `definePlugin`, `t` schema helpers, `Permission` type, `mcpPlugin` |
-| `tinacms/react` | browser | `TinaProvider`, `useTinaStore`, address-keyed hooks (`useFieldValue`, `useFieldAddress`, `useFieldActivation`, `useFieldErrors`, `useFieldFrame`, `useChildKeys`, `useSiblingValue`, `useFormActions`, `useHasPermission`) |
-| `tinacms/client` | browser | client-segment authoring (`defineClientPlugin`), the `server` RPC proxy |
-| `tinacms/server` | server only | `defineServerPlugin`, `protectedOp`, `publicOp`, `publicRoute`, `RouteHandler`, `RouteContext`, `RouteCaller`, `RouteAuth`, `use(...)`, `requestContext()`, `mountHandler`, `defineServerHook`, `reject`, `HookRejectedError`, `ServerHookScope`, `ServerFormHooks`, `ServerHookFactory` |
-| `tinacms/next`, `tinacms/express`, … | server only | per-framework adapters that mount the RPC handler |
+| `@tinacms/tinacms` | universal (config + types) | `defineConfig`, `defineCollection`, `definePlugin`, `FieldDefinition` type, `t` schema helpers, `Permission` type, `mcpPlugin` |
+| `@tinacms/tinacms/react` | browser | `TinaProvider`, `useTinaStore`, address-keyed hooks (`useFieldValue`, `useFieldAddress`, `useFieldActivation`, `useFieldErrors`, `useFieldFrame`, `useChildKeys`, `useSiblingValue`, `useFormActions`, `useHasPermission`) |
+| `@tinacms/tinacms/client` | browser | client-segment authoring (`defineClientPlugin`), the `server` RPC proxy |
+| `@tinacms/tinacms/server` | server only | `defineServerPlugin`, `protectedOp`, `publicOp`, `publicRoute`, `RouteHandler`, `RouteContext`, `RouteCaller`, `RouteAuth`, `use(...)`, `requestContext()`, `mountHandler`, `defineServerHook`, `reject`, `HookRejectedError`, `ServerHookScope`, `ServerFormHooks`, `ServerHookFactory` |
+| `@tinacms/tinacms/next`, `@tinacms/tinacms/express`, … | server only | per-framework adapters that mount the RPC handler |
 
 The client entry never imports backend code; the `server`/adapter entries never end up in the browser bundle. Type-only crossings between segments use `import type`.
 
 ## `defineConfig`
 
 ```ts
-import { defineConfig, defineCollection, t } from 'tinacms'
+import { defineConfig, defineCollection, required } from '@tinacms/tinacms'
 import { tinaCloud }       from '@tinacms/cloud'
 import { s3Media }         from '@tinacms/s3-media'
 import { algoliaSearch }   from '@tinacms/algolia-search'
@@ -49,8 +49,8 @@ export default defineConfig({
         path: 'content/posts',
         format: 'mdx',
         fields: [
-          t.string({ name: 'title', label: 'Title', required: true }),
-          t.richText({ name: 'body', label: 'Body' }),
+          { type: 'string', name: 'title', label: 'Title', validators: [required()] },
+          { type: 'rich-text', name: 'body', label: 'Body' },
         ],
       }),
     ],
@@ -79,7 +79,7 @@ Notes:
 The single plugin manifest. See [Plugin System](../architecture/plugin-system.md) and [Custom Plugins](../plugins/custom-plugins.md).
 
 ```ts
-import { definePlugin } from 'tinacms'
+import { definePlugin } from '@tinacms/tinacms'
 
 definePlugin({
   name: 'my-plugin',
@@ -102,7 +102,7 @@ There is **no** `defineFieldPlugin` / `defineMediaPlugin` / `defineAuthPlugin` /
 ## `mcpPlugin`
 
 ```ts
-import { defineConfig, mcpPlugin } from 'tinacms'
+import { defineConfig, mcpPlugin } from '@tinacms/tinacms'
 
 export default defineConfig({
   plugins: [tinaCloud(), mcpPlugin()],
@@ -112,35 +112,35 @@ export default defineConfig({
 
 `mcpPlugin()` takes no options. Its manifest name is `tina-mcp`. It lists the route `mcp`, so the site answers MCP at `<rpcUrl>/mcp` (`/api/tina/mcp` by default). It depends on `content` and has no client segment.
 
-## `defineCollection` and `t.*`
+## `defineCollection` and fields
 
-Schema-side helpers (unchanged in spirit from v2, but evaluated against the new plugin model):
+A field is a plain object, as in v3. Its `type` decides which options it takes:
 
 ```ts
 defineCollection({
   name, label, path, format,           // 'md' | 'mdx' | 'json' | 'yaml'
   fields: [
-    t.string({ name, label, description, defaultValue, hidden, validators: [required(), min(3), max(80), pattern(/^[a-z]+$/)] }),
-    t.richText({ name, label }),
-    t.number({ name, label, validators: [min(0), max(10)], step }),
-    t.boolean({ name, label }),
-    t.datetime({ name, label }),
-    t.object({ name, label, fields: [...] }),
-    t.list({ name, label, itemField: t.string({ name: 'item' }) }),
-    t.reference({ name, label, collections: ['post'] }),
+    { type: 'string', name, label, description, defaultValue, hidden, validators: [required(), min(3), max(80), pattern(/^[a-z]+$/)] },
+    { type: 'rich-text', name, label },
+    { type: 'number', name, label, validators: [min(0), max(10)], step },
+    { type: 'boolean', name, label },
+    { type: 'datetime', name, label },
+    { type: 'object', name, label, fields: [...] },
+    { type: 'array', name, label, of: { type: 'string', name: 'item' } },
+    { type: 'reference', name, label, collections: ['post'] },
     // … and custom field types registered via field plugins
   ],
 })
 ```
 
-The field builder (`t.string`, `t.richText`, …) names the **`field` capability key** to render. Field options sit at the top level of the field; there is no `ui` wrapper ([ADR-029](../029-field-ui-options.md)). Custom field types are added by registering a `field` plugin at that key — see [Field Plugins](../plugins/field-plugins.md).
+The field's `type` names the **`field` capability key** to render. The `t.*` helpers (`t.string`, `t.richText`, …) return the same objects. Field options sit at the top level of the field; there is no `ui` wrapper ([ADR-029](../029-field-ui-options.md)). Custom field types are added by registering a `field` plugin at that key and adding its schema to the `FieldTypes` interface — see [Field Plugins](../plugins/field-plugins.md).
 
-## React API (`tinacms/react`)
+## React API (`@tinacms/tinacms/react`)
 
 ### Provider
 
 ```tsx
-import { TinaProvider } from 'tinacms/react'
+import { TinaProvider } from '@tinacms/tinacms/react'
 
 <TinaProvider config={tinaConfig}>
   {/* … */}
@@ -150,7 +150,7 @@ import { TinaProvider } from 'tinacms/react'
 ### Store hook
 
 ```ts
-import { useTinaStore } from 'tinacms/react'
+import { useTinaStore } from '@tinacms/tinacms/react'
 
 const user = useTinaStore((s) => s.auth.user)
 const current = useTinaStore((s) => s.branch.current)
@@ -174,17 +174,17 @@ See [Field Plugins](../plugins/field-plugins.md) for usage.
 ### Permission UX hook
 
 ```ts
-import { useHasPermission } from 'tinacms/react'
+import { useHasPermission } from '@tinacms/tinacms/react'
 
 const canDelete = useHasPermission('media:delete')   // UX only — server is enforcement
 ```
 
-## Server API (`tinacms/server`)
+## Server API (`@tinacms/tinacms/server`)
 
 For plugin authors writing server segments:
 
 ```ts
-import { defineServerPlugin, protectedOp, publicOp, use } from 'tinacms/server'
+import { defineServerPlugin, protectedOp, publicOp, use } from '@tinacms/tinacms/server'
 ```
 
 | Symbol | Role |
@@ -209,7 +209,7 @@ import { defineServerPlugin, protectedOp, publicOp, use } from 'tinacms/server'
 
 ```ts
 // app/api/tina/[...slug]/route.ts (Next.js App Router)
-import { mountHandler } from 'tinacms/next'
+import { mountHandler } from '@tinacms/tinacms/next'
 import config from '../../../../tina.config'
 
 export const { GET, POST } = mountHandler(config)
@@ -219,10 +219,10 @@ The adapter mounts the runtime-composed server-segment handler (all server segme
 
 ## Stability
 
-All `tinacms` exports follow semver. Anything documented under `tinacms/server` is part of the public plugin-author contract; anything under a future `tinacms/internal` (if introduced) is not.
+All `@tinacms/tinacms` exports follow semver. Anything documented under `@tinacms/tinacms/server` is part of the public plugin-author contract; anything under a future `@tinacms/tinacms/internal` (if introduced) is not.
 
 ## Related
 
 - [Internal APIs](./internal-apis.md) — plugin-author contracts in depth
 - [Plugin System](../architecture/plugin-system.md)
-- [Field Plugins](../plugins/field-plugins.md) — `tinacms/react` hooks in context
+- [Field Plugins](../plugins/field-plugins.md) — `@tinacms/tinacms/react` hooks in context
