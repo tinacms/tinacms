@@ -1,7 +1,7 @@
 import { act, fireEvent, screen } from '@testing-library/react';
 import { toFieldAddress } from '../core/field/address';
 import { definePlugin } from '../core/plugin';
-import type { CollectionSchema } from '../core/schema/types';
+import type { CollectionSchema, TinaDocument } from '../core/schema/types';
 import {
   Field,
   useDiscardEdits,
@@ -84,15 +84,31 @@ export const deferred = () => {
   return { promise, release, fail };
 };
 
-/** An `afterSave` hook that waits for `gate.after`. */
 export const slowHook = () => {
-  const gate: { after?: Promise<void> } = {};
+  const gate: {
+    before?: Promise<void>;
+    after?: Promise<void>;
+    afterSaved: TinaDocument[];
+  } = { afterSaved: [] };
   const plugin = definePlugin({
     name: 'test:slow',
     provides: ['hooks'],
     hooks: ['slow'],
     client: async () => ({
-      default: { hooks: { slow: () => ({ afterSave: () => gate.after }) } },
+      default: {
+        hooks: {
+          slow: () => ({
+            beforeSave: async (document: TinaDocument) => {
+              await gate.before;
+              return document;
+            },
+            afterSave: (document: TinaDocument) => {
+              gate.afterSaved.push(document);
+              return gate.after;
+            },
+          }),
+        },
+      },
     }),
   });
   return {

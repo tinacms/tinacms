@@ -273,7 +273,7 @@ const receiveDocument = (
     seededOn.current = { formId, base };
     return;
   }
-  // A form that the store dropped loses its errors.
+  // A form that is not in the store loses its errors.
   if (opened) {
     return seedFields(toDocument(after.values), before ? 'opened' : 'taken');
   }
@@ -657,11 +657,7 @@ export function FormProvider({
   // because RHF replaces its full error state each time the `errors` option changes
   // identity — a rebuild on each document would overwrite the live errors of the user.
   const opening = useMemo(() => {
-    const scope = readOpeningScope(
-      formId,
-      toFormValues(ingested),
-      document !== undefined
-    );
+    const scope = readOpeningScope(formId, toFormValues(ingested));
     return {
       values: scope ? toDocument(scope.values) : ingested,
       errors: nestFieldErrors(scope?.errors ?? {}),

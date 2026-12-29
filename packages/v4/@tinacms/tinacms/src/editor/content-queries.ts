@@ -1,5 +1,6 @@
 import {
   hashKey,
+  notifyManager,
   skipToken,
   useMutation,
   useQueries,
@@ -292,7 +293,7 @@ export const useSaveDocument = (): DocumentSave => {
       if (ticket.user !== useFormStore.getState().userEpoch) return;
       const queryKey = contentKeys.document(collection, summary.path, branch);
       const read = { queryKey, exact: true };
-      // A read that ran across the write can hold older or newer text. It ends here,
+      // A read that runs across the write can hold older or newer text. It ends here,
       // and a new read replaces it.
       const overlapped = queryClient.isFetching(read) > 0;
       await queryClient.cancelQueries(read);
@@ -305,7 +306,9 @@ export const useSaveDocument = (): DocumentSave => {
         document,
       });
       if (overlapped) {
-        void queryClient.invalidateQueries(read);
+        // The form gets the saved document first. A revert to the text from before the
+        // save then reads as a newer document.
+        notifyManager.schedule(() => void queryClient.invalidateQueries(read));
       }
       void queryClient.invalidateQueries({
         queryKey: [...contentKeys.list(collection, branch), PAGE_KEY_PART],

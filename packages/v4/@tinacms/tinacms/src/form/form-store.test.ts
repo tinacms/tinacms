@@ -69,12 +69,12 @@ describe('form-store taking a newer document', () => {
   ) => store.getState().registerForm(postA, doc(value), undefined, how);
   const onScreen = { opening: false };
 
-  it('records the first document the host passes', () => {
+  it('records the first document from the page', () => {
     receive('A');
     expect(scopeOf()).toMatchObject({ values: doc('A'), received: doc('A') });
   });
 
-  it('records nothing for a form the host passed no document', () => {
+  it('records nothing for a form with no document from the page', () => {
     receive('', { passed: false });
     expect(scopeOf()?.received).toBeUndefined();
   });
@@ -93,7 +93,7 @@ describe('form-store taking a newer document', () => {
     expect(scopeOf()).toMatchObject({ status: 'pristine', values: doc('T') });
   });
 
-  it('keeps a saved text when the host passes the old document again', () => {
+  it('keeps a saved text when the page passes the old document again', () => {
     receive('A');
     store.getState().setFieldValue(postA, title, 'Saved');
     store.getState().markSaved(postA);

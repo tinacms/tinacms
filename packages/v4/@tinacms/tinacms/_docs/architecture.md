@@ -46,26 +46,30 @@ The form then:
   you open a different document, `reset` seeds the form again.
 
 The text in the fields and the document behind it always come from the same
-document. The store keeps the last document that the page passed
-(`receiveDocument` in `editor/provider.tsx`, `registerForm` in
-`form/form-store.ts`).
+document. The store keeps the last document from the page (`receiveDocument` in
+`editor/provider.tsx`, `registerForm` in `form/form-store.ts`).
 
-- A document is newer when it differs from the last document that the page
-  passed, and from the document that the form is on. The typed text does not
-  count.
+- A document is newer when it differs from the last document from the page, and
+  from the document that the form is on. The typed text does not count.
 - A form with no unsaved edits takes a newer document.
 - A form with unsaved edits keeps them. The newer document waits, also while the
   page passes no document. The form takes it when the editor undoes or discards
   the edits.
 - While the write of a save runs, the form also keeps its values. While only
   `afterSave` runs, it does not.
+- A form on screen keeps its text while its page passes no document.
 - A form that opens before its page has a document takes the first one, also
   over typed text.
-- After a save, a page must pass the saved document, or must not change
-  `document`. A page whose `onSave` returns nothing can pass the stored document
-  while the write runs.
-- A page that opens a form must pass the current document. A form with no
-  unsaved edits opens on it.
+
+A page that uses `FormProvider` must do these things:
+
+- Pass `undefined`, not an empty object, until the page has its document.
+- After a save, pass the saved document, or do not change `document`.
+- If `onSave` returns nothing and the server can change the document, pass the
+  stored document while the write runs. The save then uses it as the stored
+  document.
+- When the page opens a form, pass the current document. A form with no unsaved
+  edits opens on it.
 
 The context supplies the document shape and the active-field state to the
 components below it. React-hook-form supplies its own `FormProvider`.

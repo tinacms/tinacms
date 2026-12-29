@@ -7,12 +7,13 @@ import {
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useReducer, useState } from 'react';
+import { useFormContext } from 'react-hook-form';
 import { describe, expect, it, vi } from 'vitest';
 import { asResolvedConfig } from '../config';
 import { toFieldAddress } from '../core/field/address';
 import type { CollectionSchema, TinaDocument } from '../core/schema/types';
 import { toUserId } from '../core/auth/contract';
-import { readDraft, readWaitingDrafts } from '../form/drafts';
+import { readDraft, readWaitingDrafts, writeDraft } from '../form/drafts';
 import {
   type FormId,
   type FormStore,
@@ -27,6 +28,8 @@ import {
 import { t } from '../index';
 import { max, min, required } from '../plugins/fields';
 import coreValidatorsPlugin from '../plugins/validators/core-validators.plugin';
+import arrayFieldPlugin from '../plugins/fields/array/array-field.plugin';
+import objectFieldPlugin from '../plugins/fields/object/object-field.plugin';
 import { LabelledFields } from '../test/labelled-fields';
 import {
   SyncProbes,
@@ -49,6 +52,7 @@ const errorsOf = (forms: FormStore['forms'], formId: FormId) => {
 };
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import {
+  Field,
   FormProvider,
   type SaveHandler,
   TinaProvider,
@@ -120,7 +124,11 @@ function SeedKeyProbe() {
   return <span data-testid='seed'>{useFormSeedKey()}</span>;
 }
 
-const host = (path: string, document: TinaDocument, onSave?: SaveHandler) => (
+const providerFor = (
+  path: string,
+  document: TinaDocument,
+  onSave?: SaveHandler
+) => (
   <TinaProvider
     config={asResolvedConfig({
       plugins: [stringFieldPlugin, coreValidatorsPlugin],
@@ -146,12 +154,12 @@ const host = (path: string, document: TinaDocument, onSave?: SaveHandler) => (
 
 describe('form continuity across mounts', () => {
   it('re-adopts kept edits into a fresh RHF instance, still dirty', async () => {
-    const { unmount } = render(host(pathA, { title: 'Hello' }));
+    const { unmount } = render(providerFor(pathA, { title: 'Hello' }));
     const input = await screen.findByLabelText(/^Title\b/);
     await userEvent.type(input, '!');
     unmount();
 
-    render(host(pathA, { title: 'Hello' }));
+    render(providerFor(pathA, { title: 'Hello' }));
     const revisited = await screen.findByLabelText(/^Title\b/);
     expect(revisited).toHaveValue('Hello!');
     expect(screen.getByTestId('status')).toHaveTextContent('dirty');
@@ -162,7 +170,7 @@ describe('form continuity across mounts', () => {
     const onSave: SaveHandler = (document) => {
       stored = document;
     };
-    const { unmount } = render(host(pathA, stored, onSave));
+    const { unmount } = render(providerFor(pathA, stored, onSave));
     const input = await screen.findByLabelText(/^Title\b/);
     await userEvent.type(input, '!');
     await userEvent.click(screen.getByText('save'));
@@ -171,23 +179,23 @@ describe('form continuity across mounts', () => {
     );
     unmount();
 
-    render(host(pathA, stored, onSave));
+    render(providerFor(pathA, stored, onSave));
     const revisited = await screen.findByLabelText(/^Title\b/);
     expect(revisited).toHaveValue('Hello!');
     expect(screen.getByTestId('status')).toHaveTextContent('clean');
   });
 
   it('switching A → B → A keeps A’s edits while B stays pristine', async () => {
-    const { rerender } = render(host(pathA, { title: 'Doc A' }));
+    const { rerender } = render(providerFor(pathA, { title: 'Doc A' }));
     const inputA = await screen.findByLabelText(/^Title\b/);
     await userEvent.type(inputA, ' edited');
 
-    rerender(host(pathB, { title: 'Doc B' }));
+    rerender(providerFor(pathB, { title: 'Doc B' }));
     const inputB = await screen.findByLabelText(/^Title\b/);
     await waitFor(() => expect(inputB).toHaveValue('Doc B'));
     expect(screen.getByTestId('status')).toHaveTextContent('pristine');
 
-    rerender(host(pathA, { title: 'Doc A' }));
+    rerender(providerFor(pathA, { title: 'Doc A' }));
     const backOnA = await screen.findByLabelText(/^Title\b/);
     await waitFor(() => expect(backOnA).toHaveValue('Doc A edited'));
     expect(screen.getByTestId('status')).toHaveTextContent('dirty');
@@ -195,14 +203,14 @@ describe('form continuity across mounts', () => {
 
   it('saving B is never blocked by A’s invalid kept edits — and A re-derives its error', async () => {
     const onSave = vi.fn();
-    const { rerender } = render(host(pathA, { title: 'Doc A' }, onSave));
+    const { rerender } = render(providerFor(pathA, { title: 'Doc A' }, onSave));
     const inputA = await screen.findByLabelText(/^Title\b/);
     await userEvent.clear(inputA);
     await userEvent.type(inputA, 'x');
     await userEvent.tab();
     await screen.findByText('Title must be at least 3 characters');
 
-    rerender(host(pathB, { title: 'Doc B' }, onSave));
+    rerender(providerFor(pathB, { title: 'Doc B' }, onSave));
     const inputB = await screen.findByLabelText(/^Title\b/);
     await waitFor(() => expect(inputB).toHaveValue('Doc B'));
     await userEvent.type(inputB, ' two');
@@ -210,7 +218,7 @@ describe('form continuity across mounts', () => {
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
     expect(onSave).toHaveBeenCalledWith({ title: 'Doc B two' });
 
-    rerender(host(pathA, { title: 'Doc A' }, onSave));
+    rerender(providerFor(pathA, { title: 'Doc A' }, onSave));
     const backOnA = await screen.findByLabelText(/^Title\b/);
     await waitFor(() => expect(backOnA).toHaveValue('x'));
     await waitFor(() =>
@@ -222,19 +230,21 @@ describe('form continuity across mounts', () => {
   });
 
   it('a pristine kept scope never shadows changed document content', async () => {
-    const { unmount } = render(host(pathA, { title: 'Old content' }));
+    const { unmount } = render(providerFor(pathA, { title: 'Old content' }));
     const input = await screen.findByLabelText(/^Title\b/);
     expect(input).toHaveValue('Old content');
     unmount();
 
-    render(host(pathA, { title: 'New content' }));
+    render(providerFor(pathA, { title: 'New content' }));
     const revisited = await screen.findByLabelText(/^Title\b/);
     await waitFor(() => expect(revisited).toHaveValue('New content'));
     expect(screen.getByTestId('status')).toHaveTextContent('pristine');
   });
 
   it('a clean kept scope never shadows changed document content', async () => {
-    const { unmount } = render(host(pathA, { title: 'Old content' }, () => {}));
+    const { unmount } = render(
+      providerFor(pathA, { title: 'Old content' }, () => {})
+    );
     const input = await screen.findByLabelText(/^Title\b/);
     await userEvent.type(input, '!');
     await userEvent.click(screen.getByText('save'));
@@ -243,14 +253,16 @@ describe('form continuity across mounts', () => {
     );
     unmount();
 
-    render(host(pathA, { title: 'New content' }, () => {}));
+    render(providerFor(pathA, { title: 'New content' }, () => {}));
     const revisited = await screen.findByLabelText(/^Title\b/);
     await waitFor(() => expect(revisited).toHaveValue('New content'));
     expect(screen.getByTestId('status')).toHaveTextContent('pristine');
   });
 
   it('a clean re-mount takes content that changes after the re-mount', async () => {
-    const { unmount } = render(host(pathA, { title: 'Hello' }, () => {}));
+    const { unmount } = render(
+      providerFor(pathA, { title: 'Hello' }, () => {})
+    );
     await userEvent.type(await screen.findByLabelText(/^Title\b/), '!');
     await userEvent.click(screen.getByText('save'));
     await waitFor(() =>
@@ -258,13 +270,15 @@ describe('form continuity across mounts', () => {
     );
     unmount();
 
-    const { rerender } = render(host(pathA, { title: 'Hello!' }, () => {}));
+    const { rerender } = render(
+      providerFor(pathA, { title: 'Hello!' }, () => {})
+    );
     await waitFor(() =>
       expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Hello!')
     );
     expect(screen.getByTestId('status')).toHaveTextContent('clean');
 
-    rerender(host(pathA, { title: 'Changed on disk' }, () => {}));
+    rerender(providerFor(pathA, { title: 'Changed on disk' }, () => {}));
     await waitFor(() =>
       expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Changed on disk')
     );
@@ -272,21 +286,21 @@ describe('form continuity across mounts', () => {
   });
 
   it('a document swap under kept edits keeps the edits', async () => {
-    const { unmount } = render(host(pathA, { title: 'Doc A' }));
+    const { unmount } = render(providerFor(pathA, { title: 'Doc A' }));
     await userEvent.type(await screen.findByLabelText(/^Title\b/), ' edited');
     unmount();
 
-    const { rerender } = render(host(pathA, { title: 'Doc A' }));
+    const { rerender } = render(providerFor(pathA, { title: 'Doc A' }));
     const revisited = await screen.findByLabelText(/^Title\b/);
     await waitFor(() => expect(revisited).toHaveValue('Doc A edited'));
-    rerender(host(pathA, { title: 'Reloaded from disk' }));
+    rerender(providerFor(pathA, { title: 'Reloaded from disk' }));
     expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Doc A edited');
     expect(screen.getByTestId('status')).toHaveTextContent('dirty');
   });
 
   it('re-adoption never clobbers kept errors, not even pre-derivation', async () => {
     const formIdA = toFormId(pathA);
-    const { unmount } = render(host(pathA, { title: 'Doc A' }));
+    const { unmount } = render(providerFor(pathA, { title: 'Doc A' }));
     const inputA = await screen.findByLabelText(/^Title\b/);
     await userEvent.clear(inputA);
     await userEvent.type(inputA, 'x');
@@ -302,7 +316,7 @@ describe('form continuity across mounts', () => {
       const errors = errorsOf(state.forms, formIdA);
       if (errors !== errorsOf(previous.forms, formIdA)) seen.push(errors);
     });
-    render(host(pathA, { title: 'Doc A' }));
+    render(providerFor(pathA, { title: 'Doc A' }));
     await waitFor(() =>
       expect(errorsOf(useFormStore.getState().forms, formIdA)?.[title]).toEqual(
         ['Title must be at least 3 characters']
@@ -319,7 +333,7 @@ describe('form continuity across mounts', () => {
 
   it('mirrored errors survive the unmount and report from anywhere', async () => {
     const formIdA = toFormId(pathA);
-    const { rerender } = render(host(pathA, { title: 'Doc A' }));
+    const { rerender } = render(providerFor(pathA, { title: 'Doc A' }));
     const inputA = await screen.findByLabelText(/^Title\b/);
     await userEvent.clear(inputA);
     await userEvent.type(inputA, 'x');
@@ -343,7 +357,7 @@ describe('form continuity across mounts', () => {
       )
     );
 
-    rerender(host(pathB, { title: 'Doc B' }));
+    rerender(providerFor(pathB, { title: 'Doc B' }));
     await waitFor(() =>
       expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Doc B')
     );
@@ -474,7 +488,7 @@ describe('useFormValues', () => {
 
 describe('discarding edits', () => {
   it('puts RHF and the store back on the loaded content, under a new seed', async () => {
-    render(host(pathA, { title: 'Hello' }));
+    render(providerFor(pathA, { title: 'Hello' }));
     const input = await screen.findByLabelText(/^Title\b/);
     await userEvent.type(input, '!');
     expect(screen.getByTestId('status')).toHaveTextContent('dirty');
@@ -488,7 +502,7 @@ describe('discarding edits', () => {
   });
 
   it('returns a saved form to what was saved, and not to what was loaded', async () => {
-    render(host(pathA, { title: 'Hello' }, () => {}));
+    render(providerFor(pathA, { title: 'Hello' }, () => {}));
     const input = await screen.findByLabelText(/^Title\b/);
     await userEvent.type(input, ' one');
     await userEvent.click(screen.getByText('save'));
@@ -503,7 +517,7 @@ describe('discarding edits', () => {
   });
 
   it('takes the validation errors of the discarded edits with them', async () => {
-    render(host(pathA, { title: 'Hello' }));
+    render(providerFor(pathA, { title: 'Hello' }));
     const input = await screen.findByLabelText(/^Title\b/);
     await userEvent.clear(input);
     await userEvent.type(input, 'x');
@@ -521,7 +535,7 @@ describe('discarding edits', () => {
   });
 
   it('does nothing to a form with no edits, and reseeds no editor', async () => {
-    render(host(pathA, { title: 'Hello' }));
+    render(providerFor(pathA, { title: 'Hello' }));
     const input = await screen.findByLabelText(/^Title\b/);
     const seed = screen.getByTestId('seed').textContent;
 
@@ -533,10 +547,10 @@ describe('discarding edits', () => {
   });
 
   it('keeps the discarded form out of the way of another open form', async () => {
-    const { rerender } = render(host(pathA, { title: 'Doc A' }));
+    const { rerender } = render(providerFor(pathA, { title: 'Doc A' }));
     await userEvent.type(await screen.findByLabelText(/^Title\b/), ' edited');
 
-    rerender(host(pathB, { title: 'Doc B' }));
+    rerender(providerFor(pathB, { title: 'Doc B' }));
     await waitFor(() =>
       expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Doc B')
     );
@@ -546,7 +560,7 @@ describe('discarding edits', () => {
       expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Doc B')
     );
 
-    rerender(host(pathA, { title: 'Doc A' }));
+    rerender(providerFor(pathA, { title: 'Doc A' }));
     await waitFor(() =>
       expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Doc A edited')
     );
@@ -589,7 +603,7 @@ describe('useFormErrors', () => {
 
 describe('form drafts across a reload', () => {
   const typeAndReload = async () => {
-    const { unmount } = render(host(pathA, { title: 'Hello' }));
+    const { unmount } = render(providerFor(pathA, { title: 'Hello' }));
     await userEvent.type(await screen.findByLabelText(/^Title\b/), '!');
     unmount();
     act(simulateReload);
@@ -597,7 +611,7 @@ describe('form drafts across a reload', () => {
 
   it('opens on the file after a reload and waits for Resume, never applying the draft', async () => {
     await typeAndReload();
-    render(host(pathA, { title: 'Hello' }));
+    render(providerFor(pathA, { title: 'Hello' }));
     expect(await screen.findByLabelText(/^Title\b/)).toHaveValue('Hello');
     expect(screen.getByTestId('status')).toHaveTextContent('pristine');
     expect(screen.getByText('resume')).toBeVisible();
@@ -611,7 +625,7 @@ describe('form drafts across a reload', () => {
     const onSave: SaveHandler = (document) => {
       stored = document;
     };
-    render(host(pathA, stored, onSave));
+    render(providerFor(pathA, stored, onSave));
     expect(await screen.findByLabelText(/^Title\b/)).toHaveValue('Changed');
     expect(screen.getByTestId('status')).toHaveTextContent('pristine');
 
@@ -626,7 +640,7 @@ describe('form drafts across a reload', () => {
 
   it('removes every waiting copy when the editor discards, and keeps what was typed since', async () => {
     await typeAndReload();
-    render(host(pathA, { title: 'Changed' }));
+    render(providerFor(pathA, { title: 'Changed' }));
     await userEvent.type(await screen.findByLabelText(/^Title\b/), '?');
     await userEvent.click(await screen.findByText('dismiss'));
     expect(screen.queryByText('resume')).toBeNull();
@@ -638,7 +652,7 @@ describe('form drafts across a reload', () => {
   it('keeps the waiting copy and its prompt while the editor types', async () => {
     await typeAndReload();
     const waiting = readDraft(toFormId(pathA));
-    render(host(pathA, { title: 'Changed' }));
+    render(providerFor(pathA, { title: 'Changed' }));
     await screen.findByText('resume');
     await userEvent.type(screen.getByLabelText(/^Title\b/), '?');
     expect(screen.getByText('resume')).toBeVisible();
@@ -651,7 +665,7 @@ describe('form drafts across a reload', () => {
 
   it('keeps what was typed under the prompt and stores the draft value as a leftover copy', async () => {
     await typeAndReload();
-    render(host(pathA, { title: 'Changed' }));
+    render(providerFor(pathA, { title: 'Changed' }));
     await screen.findByText('resume');
     await userEvent.type(screen.getByLabelText(/^Title\b/), '?');
     await userEvent.click(screen.getByText('resume'));
@@ -668,7 +682,7 @@ describe('form drafts across a reload', () => {
 
   it('removes a copy that equals the file, with no prompt', async () => {
     await typeAndReload();
-    render(host(pathA, { title: 'Hello!' }));
+    render(providerFor(pathA, { title: 'Hello!' }));
     await screen.findByLabelText(/^Title\b/);
     expect(screen.queryByText('resume')).toBeNull();
     expect(readWaitingDrafts(toFormId(pathA))).toEqual([]);
@@ -677,7 +691,7 @@ describe('form drafts across a reload', () => {
 });
 
 describe('a page around FormProvider', () => {
-  const page = 'content/posts/a.mdx';
+  const pagePath = 'content/posts/a.mdx';
   const start: TinaDocument = { title: 'A', tag: 't' };
   const theirs: TinaDocument = { title: 'T', tag: 't' };
   const config = asResolvedConfig({
@@ -713,7 +727,7 @@ describe('a page around FormProvider', () => {
       return (
         <FormProvider
           collection={syncCollection}
-          path={page}
+          path={pagePath}
           document={passes === 'inline' ? { ...document } : document}
           onSave={onSave}
         >
@@ -760,116 +774,144 @@ describe('a page around FormProvider', () => {
     'document $passes, onSave returns $returns',
     ({ passes, returns }) => {
       it('discards to the saved text', async () => {
-        const host = openPage(passes, returns);
+        const page = openPage(passes, returns);
         await fill(await titleInput(), 'X');
         await press('save');
-        await host.rerender();
+        await page.rerender();
         expect(await titleInput()).toHaveValue('X');
         await fill(await titleInput(), 'XY');
-        await host.rerender();
+        await page.rerender();
         await press('discard');
-        await host.rerender();
+        await page.rerender();
 
         expect(await titleInput()).toHaveValue('X');
         await saveTag();
-        expect(host.saved.at(-1)).toEqual({ title: 'X', tag: 't2' });
+        expect(page.saved.at(-1)).toEqual({ title: 'X', tag: 't2' });
       });
 
       it('discards to the saved text after leaving before the save', async () => {
-        const host = openPage(passes, returns);
+        const page = openPage(passes, returns);
         await fill(await titleInput(), 'X');
-        await host.leaveAndReturn();
+        await page.leaveAndReturn();
         await press('save');
-        await host.rerender();
+        await page.rerender();
         await fill(await titleInput(), 'XY');
         await press('discard');
-        await host.rerender();
+        await page.rerender();
 
         expect(await titleInput()).toHaveValue('X');
         await saveTag();
-        expect(host.saved.at(-1)).toEqual({ title: 'X', tag: 't2' });
+        expect(page.saved.at(-1)).toEqual({ title: 'X', tag: 't2' });
       });
 
       it('discards to the saved text after leaving before the Discard', async () => {
-        const host = openPage(passes, returns);
+        const page = openPage(passes, returns);
         await fill(await titleInput(), 'X');
         await press('save');
         await fill(await titleInput(), 'XY');
-        await host.leaveAndReturn();
+        await page.leaveAndReturn();
         await press('discard');
-        await host.rerender();
+        await page.rerender();
 
         expect(await titleInput()).toHaveValue('X');
         await saveTag();
-        expect(host.saved.at(-1)).toEqual({ title: 'X', tag: 't2' });
+        expect(page.saved.at(-1)).toEqual({ title: 'X', tag: 't2' });
       });
 
       it('shows a newer document that arrives later', async () => {
-        const host = openPage(passes, returns);
+        const page = openPage(passes, returns);
         await fill(await titleInput(), 'X');
         await press('save');
-        await host.passes(theirs);
+        await page.passes(theirs);
 
         expect(await titleInput()).toHaveValue('T');
         await saveTag();
-        expect(host.saved.at(-1)).toEqual({ title: 'T', tag: 't2' });
+        expect(page.saved.at(-1)).toEqual({ title: 'T', tag: 't2' });
       });
 
       it.each(['undo', 'discard'])(
         'holds a newer document under edits until %s',
         async (how) => {
-          const host = openPage(passes, returns);
+          const page = openPage(passes, returns);
           await fill(await titleInput(), 'X');
-          await host.passes(theirs);
+          await page.passes(theirs);
           expect(await titleInput()).toHaveValue('X');
           if (how === 'undo') await fill(await titleInput(), 'A');
           else await press('discard');
 
           expect(await titleInput()).toHaveValue('T');
           await saveTag();
-          expect(host.saved.at(-1)).toEqual({ title: 'T', tag: 't2' });
+          expect(page.saved.at(-1)).toEqual({ title: 'T', tag: 't2' });
         }
       );
 
       it('keeps the text typed during a save until it is undone', async () => {
-        const host = openPage(passes, returns);
+        const page = openPage(passes, returns);
         await fill(await titleInput(), 'X');
-        const finish = await host.slowSave();
+        const finish = await page.slowSave();
         await fill(await titleInput(), 'XY');
         await finish();
-        await host.rerender();
+        await page.rerender();
         expect(await titleInput()).toHaveValue('XY');
         await fill(await titleInput(), 'X');
-        await host.rerender();
+        await page.rerender();
 
         expect(await titleInput()).toHaveValue('X');
         await saveTag();
-        expect(host.saved.at(-1)).toEqual({ title: 'X', tag: 't2' });
+        expect(page.saved.at(-1)).toEqual({ title: 'X', tag: 't2' });
       });
     }
   );
 
+  it.each(
+    (['nothing', 'the entry'] as const).flatMap((returns) =>
+      ['A', 'T'].flatMap((title) =>
+        [true, false].map((loading) => ({ returns, title, loading }))
+      )
+    )
+  )(
+    "shows a teammate's $title after a return (onSave returns $returns, page loading: $loading)",
+    async ({ returns, title, loading }) => {
+      const page = openCustomPage(start, (value) =>
+        returns === 'the entry' ? { document: value } : undefined
+      );
+      await fill(await titleInput(), 'X');
+      await press('save');
+      await page.leave();
+      const teammate = { title, tag: 't' };
+      await page.passes(loading ? undefined : teammate);
+      await page.comeBack();
+      if (loading) await page.passes(teammate);
+
+      expect(await titleInput()).toHaveValue(title);
+      await saveTag();
+      expect(page.saved.at(-1)).toEqual({ title, tag: 't2' });
+    }
+  );
+
   it('takes a revert that arrived while the editor typed', async () => {
-    const host = openPage('updates', 'the entry');
+    const page = openPage('updates', 'the entry');
     await fill(await titleInput(), 'X');
-    const finish = await host.slowSave();
+    const finish = await page.slowSave();
     await fill(await titleInput(), 'XY');
     await finish();
-    await host.passes(start);
+    await page.passes(start);
     await fill(await titleInput(), 'X');
 
     expect(await titleInput()).toHaveValue('A');
     await saveTag();
-    expect(host.saved.at(-1)).toEqual({ title: 'A', tag: 't2' });
+    expect(page.saved.at(-1)).toEqual({ title: 'A', tag: 't2' });
   });
 
   it('shows the document when the user changes', async () => {
-    openPage('stable', 'nothing');
+    const page = openPage('stable', 'nothing');
     await fill(await titleInput(), 'X');
     await act(async () => readFormStore().setUserId(toUserId('u2')));
     await settle();
 
     expect(await titleInput()).toHaveValue('A');
+    await saveTag();
+    expect(page.saved.at(-1)).toEqual({ title: 'A', tag: 't2' });
   });
 
   /** A page with its own `onSave`, which can pass a document itself. */
@@ -892,7 +934,7 @@ describe('a page around FormProvider', () => {
       return (
         <FormProvider
           collection={syncCollection}
-          path={page}
+          path={pagePath}
           document={document}
           onSave={(value) => {
             saved.push(value);
@@ -921,75 +963,106 @@ describe('a page around FormProvider', () => {
     };
   };
   const statusOfPage = () =>
-    formStatus(useFormStore.getState().forms[toFormId(page)]);
+    formStatus(useFormStore.getState().forms[toFormId(pagePath)]);
 
-  it.each(['stays', 'leaves before it loads', 'leaves and returns first'])(
-    'keeps the other fields of a document that loads after typing: the editor %s',
-    async (how) => {
-      const host = openCustomPage(undefined);
-      await act(async () => readFormStore().setUserId(toUserId('u1')));
-      await settle();
+  const fullStorage = () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+  };
+
+  it('shows the first document over text typed before it, on screen', async () => {
+    const page = openCustomPage(undefined);
+    await fill(await titleInput(), 'M');
+    await page.passes(start);
+
+    expect(await titleInput()).toHaveValue('A');
+    expect(await tagInput()).toHaveValue('t');
+    // Does nothing when no copy is offered.
+    await press('resume');
+    await saveTag();
+    expect(page.saved.at(-1)).toEqual({ title: 'A', tag: 't2' });
+  });
+
+  it.each(
+    (['before', 'after'] as const).flatMap((arrives) =>
+      (['discard', 'undo'] as const).flatMap((how) =>
+        [false, true].map((full) => ({ arrives, how, full }))
+      )
+    )
+  )(
+    'keeps early text after a return $arrives the document, until $how (storage full: $full)',
+    async ({ arrives, how, full }) => {
+      if (full) fullStorage();
+      const page = openCustomPage(undefined);
       await fill(await titleInput(), 'M');
-      if (how === 'leaves before it loads') {
-        await host.leave();
-        await host.passes(start);
-        await host.comeBack();
-      } else {
-        if (how === 'leaves and returns first') {
-          await host.leave();
-          await host.comeBack();
-        }
-        await host.passes(start);
-      }
-      expect(await titleInput()).toHaveValue('A');
-      expect(await tagInput()).toHaveValue('t');
-      await press('resume');
+      await page.leave();
+      if (arrives === 'before') await page.passes(start);
+      await page.comeBack();
+      if (arrives === 'after') await page.passes(start);
       expect(await titleInput()).toHaveValue('M');
+      expect(statusOfPage()).toBe('dirty');
+      if (how === 'undo') await fill(await titleInput(), '');
+      else await press('discard');
+
+      expect(await titleInput()).toHaveValue('A');
+      await saveTag();
+      expect(page.saved.at(-1)).toEqual({ title: 'A', tag: 't2' });
+      vi.restoreAllMocks();
+    }
+  );
+
+  it.each(['stays', 'leaves'])(
+    'takes the first document after a save that fails: the editor %s',
+    async (how) => {
+      const write = deferred();
+      let fails = true;
+      const page = openCustomPage(undefined, async () => {
+        if (fails) await write.promise;
+      });
+      await fill(await titleInput(), 'M');
+      await press('save');
+      if (how === 'leaves') {
+        await page.leave();
+        await page.comeBack();
+      }
+      await page.passes(start);
+      expect(await titleInput()).toHaveValue('M');
+      fails = false;
+      write.fail(new Error('the disk is full'));
+      await settle();
+      expect(
+        useFormStore.getState().saves[toFormId(pagePath)]?.phase ?? 'failed'
+      ).toBe('failed');
+      if (how === 'leaves') await press('discard');
+      expect(await titleInput()).toHaveValue('A');
       await saveTag();
 
-      expect(host.saved.at(-1)).toEqual({ title: 'M', tag: 't2' });
+      expect(page.saved.at(-1)).toEqual({ title: 'A', tag: 't2' });
     }
   );
 
   it('takes the first document over text typed again after a Discard', async () => {
-    const host = openCustomPage(undefined);
+    const page = openCustomPage(undefined);
     await fill(await titleInput(), 'M');
     await press('discard');
     await fill(await titleInput(), 'N');
-    await host.passes(start);
+    await page.passes(start);
     await saveTag();
 
-    expect(host.saved.at(-1)).toEqual({ title: 'A', tag: 't2' });
-  });
-
-  it('takes the first document after a save that fails', async () => {
-    const write = deferred();
-    let fails = true;
-    const host = openCustomPage(undefined, async () => {
-      if (fails) await write.promise;
-    });
-    await fill(await titleInput(), 'M');
-    await press('save');
-    await host.passes(start);
-    expect(await titleInput()).toHaveValue('M');
-    fails = false;
-    write.fail(new Error('the disk is full'));
-    await settle();
-    expect(await titleInput()).toHaveValue('A');
-    await saveTag();
-
-    expect(host.saved.at(-1)).toEqual({ title: 'A', tag: 't2' });
+    expect(page.saved.at(-1)).toEqual({ title: 'A', tag: 't2' });
   });
 
   it('keeps the typed text after a return while the page has no document', async () => {
-    const host = openCustomPage(undefined);
+    const page = openCustomPage(undefined);
     await fill(await titleInput(), 'M');
-    await host.leave();
-    await host.comeBack();
+    await page.leave();
+    await page.comeBack();
     expect(await titleInput()).toHaveValue('M');
     await saveTag();
 
-    expect(host.saved.at(-1)).toEqual({ title: 'M', tag: 't2' });
+    expect(page.saved.at(-1)).toEqual({ title: 'M', tag: 't2' });
   });
 
   /** An `onSave` that passes a document, then resolves with nothing. */
@@ -1006,36 +1079,71 @@ describe('a page around FormProvider', () => {
     });
   };
 
-  it.each([false, true])(
-    'shows the stored document passed during the save, typing elsewhere: %s',
-    async (typing) => {
+  const lowerTitle = (value: TinaDocument) => ({
+    ...value,
+    title: String(value.title).toLowerCase(),
+  });
+
+  it('shows and sends the stored document passed during the save', async () => {
+    const write = deferred();
+    const page = passingPage(lowerTitle, write.promise);
+    await fill(await titleInput(), 'XYZ');
+    await press('save');
+    expect(await titleInput()).toHaveValue('XYZ');
+    write.release();
+    await settle();
+
+    expect(await titleInput()).toHaveValue('xyz');
+    await saveTag();
+    expect(page.saved.at(-1)).toEqual({ title: 'xyz', tag: 't2' });
+  });
+
+  it.each(['save', 'discard'])(
+    'keeps text typed in another field during that save, then %s',
+    async (then) => {
       const write = deferred();
-      const host = passingPage(
-        (value) => ({ ...value, title: String(value.title).toLowerCase() }),
-        write.promise
-      );
+      const page = passingPage(lowerTitle, write.promise);
       await fill(await titleInput(), 'XYZ');
       await press('save');
-      expect(await titleInput()).toHaveValue('XYZ');
-      if (typing) await fill(await tagInput(), 'typed');
+      await fill(await tagInput(), 'typed');
       write.release();
       await settle();
-      if (typing) {
-        expect(await tagInput()).toHaveValue('typed');
-        await press('discard');
-      }
       expect(await titleInput()).toHaveValue('xyz');
+      expect(await tagInput()).toHaveValue('typed');
+      if (then === 'save') {
+        await press('save');
+        expect(page.saved.at(-1)).toEqual({ title: 'xyz', tag: 'typed' });
+      } else {
+        await press('discard');
+        expect(await tagInput()).toHaveValue('t');
+      }
       await saveTag();
 
-      expect(host.saved.at(-1)).toEqual({ title: 'xyz', tag: 't2' });
+      expect(page.saved.at(-1)).toEqual({ title: 'xyz', tag: 't2' });
     }
   );
+
+  it('keeps text typed over the same field during that save', async () => {
+    const write = deferred();
+    const page = passingPage(lowerTitle, write.promise);
+    await fill(await titleInput(), 'XYZ');
+    await press('save');
+    await fill(await titleInput(), 'XYZW');
+    write.release();
+    await settle();
+    expect(await titleInput()).toHaveValue('XYZW');
+    await press('discard');
+
+    expect(await titleInput()).toHaveValue('xyz');
+    await saveTag();
+    expect(page.saved.at(-1)).toEqual({ title: 'xyz', tag: 't2' });
+  });
 
   it.each(['sent', 'old'])(
     'keeps the sent text when the page passes the %s document during the save',
     async (which) => {
       const write = deferred();
-      const host = passingPage(
+      const page = passingPage(
         (value) => (which === 'sent' ? { ...value } : { ...start }),
         write.promise
       );
@@ -1046,66 +1154,70 @@ describe('a page around FormProvider', () => {
       expect(await titleInput()).toHaveValue('X');
       await saveTag();
 
-      expect(host.saved.at(-1)).toEqual({ title: 'X', tag: 't2' });
+      expect(page.saved.at(-1)).toEqual({ title: 'X', tag: 't2' });
     }
   );
 
   it('drops a document that waits from before the save', async () => {
-    const host = openCustomPage(start);
+    const page = openCustomPage(start);
     await fill(await titleInput(), 'X');
-    await host.passes(theirs);
+    await page.passes(theirs);
     await press('save');
     expect(await titleInput()).toHaveValue('X');
     expect(statusOfPage()).toBe('clean');
     await saveTag();
 
-    expect(host.saved.at(-1)).toEqual({ title: 'X', tag: 't2' });
+    expect(page.saved.at(-1)).toEqual({ title: 'X', tag: 't2' });
   });
 
   it.each(['undo', 'discard'])(
     'takes a document that waits on %s, while the page has none',
     async (how) => {
-      const host = openCustomPage(start);
+      const page = openCustomPage(start);
       await fill(await titleInput(), 'M');
-      await host.passes(theirs);
-      await host.passes(undefined);
+      await page.passes(theirs);
+      await page.passes(undefined);
       expect(await titleInput()).toHaveValue('M');
       if (how === 'undo') await fill(await titleInput(), 'A');
       else await press('discard');
       expect(await titleInput()).toHaveValue('T');
       await saveTag();
 
-      expect(host.saved.at(-1)).toEqual({ title: 'T', tag: 't2' });
+      expect(page.saved.at(-1)).toEqual({ title: 'T', tag: 't2' });
     }
   );
 
   it('keeps the saved text of a page that then has no document', async () => {
-    const host = openCustomPage(start);
+    const page = openCustomPage(start);
     await fill(await titleInput(), 'X');
     await press('save');
-    await host.passes(undefined);
+    await page.passes(undefined);
     await fill(await titleInput(), 'XY');
     await press('discard');
     expect(await titleInput()).toHaveValue('X');
     await saveTag();
 
-    expect(host.saved.at(-1)).toEqual({ title: 'X', tag: 't2' });
+    expect(page.saved.at(-1)).toEqual({ title: 'X', tag: 't2' });
   });
 
-  it.each(['lands', 'fails'])(
-    'does not switch on a Discard while the write runs, then the write %s',
-    async (end) => {
+  it.each(
+    (['lands', 'fails'] as const).flatMap((end) =>
+      (['nothing', 'the entry'] as const).map((returns) => ({ end, returns }))
+    )
+  )(
+    'does not switch on a Discard while the write runs, then the write $end and onSave returns $returns',
+    async ({ end, returns }) => {
       const write = deferred();
       let first = true;
-      const host = openCustomPage(start, async (value) => {
+      const page = openCustomPage(start, async (value) => {
         if (!first) return;
         first = false;
         await write.promise;
-        return { document: value };
+        return returns === 'the entry' ? { document: value } : undefined;
       });
       await fill(await titleInput(), 'X');
       await press('save');
-      await host.passes(theirs);
+      await page.passes(theirs);
       await press('discard');
       expect(await titleInput()).toHaveValue('A');
       if (end === 'lands') write.release();
@@ -1116,11 +1228,11 @@ describe('a page around FormProvider', () => {
         expect(statusOfPage()).toBe('dirty');
         await press('discard');
       }
-      const title = end === 'lands' ? 'X' : 'T';
+      const title = end === 'lands' && returns === 'the entry' ? 'X' : 'T';
       expect(await titleInput()).toHaveValue(title);
       await saveTag();
 
-      expect(host.saved.at(-1)).toEqual({ title, tag: 't2' });
+      expect(page.saved.at(-1)).toEqual({ title, tag: 't2' });
     }
   );
 
@@ -1129,12 +1241,16 @@ describe('a page around FormProvider', () => {
     const other: TinaDocument = { title: 'B', tag: 't' };
     const two = (first: TinaDocument, second: TinaDocument) => (
       <TinaProvider config={config}>
-        <FormProvider collection={syncCollection} path={page} document={first}>
+        <FormProvider
+          collection={syncCollection}
+          path={pagePath}
+          document={first}
+        >
           <p>read only</p>
         </FormProvider>
         <FormProvider
           collection={syncCollection}
-          path={page}
+          path={pagePath}
           document={second}
           onSave={(value) => {
             saved.push(value);
@@ -1160,9 +1276,12 @@ describe('a page around FormProvider', () => {
       expect(saved.at(-1)).toEqual({ title: 'X', tag: 't2' });
     });
 
-    it.each(['first', 'second'])(
-      'does not loop when the %s one gets a newer document',
-      async (which) => {
+    it.each([
+      { which: 'first', title: 'A' },
+      { which: 'second', title: 'T' },
+    ])(
+      'does not loop when the $which one gets a newer document',
+      async ({ which, title }) => {
         const view = render(two(start, start));
         await settle();
         view.rerender(
@@ -1171,8 +1290,7 @@ describe('a page around FormProvider', () => {
         await settle();
         await saveTag();
 
-        // Which title the second one holds is main's rule, and not this test's.
-        expect(saved.at(-1)?.tag).toBe('t2');
+        expect(saved.at(-1)).toEqual({ title, tag: 't2' });
       }
     );
   });
@@ -1184,15 +1302,20 @@ describe('a page around FormProvider', () => {
       schema: NO_COLLECTIONS,
     });
     const saved: TinaDocument[] = [];
-    const view = (document: TinaDocument | undefined, shown = true) => (
+    const view = (
+      document: TinaDocument | undefined,
+      shown = true,
+      written?: () => Promise<void>
+    ) => (
       <TinaProvider config={hooked}>
         {shown ? (
           <FormProvider
             collection={slow.collection}
-            path={page}
+            path={pagePath}
             document={document}
             onSave={(value) => {
               saved.push(value);
+              return written?.();
             }}
           >
             <SyncProbes />
@@ -1200,9 +1323,50 @@ describe('a page around FormProvider', () => {
         ) : null}
       </TinaProvider>
     );
-    const phase = () => useFormStore.getState().saves[toFormId(page)]?.phase;
+    const phase = () =>
+      useFormStore.getState().saves[toFormId(pagePath)]?.phase;
     const stored = () =>
-      useFormStore.getState().forms[toFormId(page)]?.values[title];
+      useFormStore.getState().forms[toFormId(pagePath)]?.values[title];
+
+    it.each(['lands', 'rejects'])(
+      'keeps the sent text over a document that arrives in beforeSave, which %s',
+      async (end) => {
+        const hook = deferred();
+        slow.gate.before = hook.promise;
+        const provider = render(view(start));
+        await fill(await titleInput(), 'XYZ');
+        await press('save');
+        provider.rerender(view(theirs));
+        await settle();
+        slow.gate.before = undefined;
+        if (end === 'lands') hook.release();
+        else hook.fail(new Error('the hook failed'));
+        await settle();
+        expect(await titleInput()).toHaveValue('XYZ');
+        if (end === 'rejects') await press('discard');
+        const title = end === 'lands' ? 'XYZ' : 'T';
+        expect(await titleInput()).toHaveValue(title);
+        await saveTag();
+
+        expect(saved.at(-1)).toEqual({ title, tag: 't2' });
+      }
+    );
+
+    it('gives afterSave the stored document that the page passed', async () => {
+      const lowered = { title: 'xyz', tag: 't' };
+      const write = deferred();
+      const provider = render(view(start, true, () => write.promise));
+      await fill(await titleInput(), 'XYZ');
+      await press('save');
+      provider.rerender(view(lowered, true, () => write.promise));
+      await settle();
+      write.release();
+      await settle();
+
+      expect(slow.gate.afterSaved.at(-1)).toEqual(lowered);
+      await saveTag();
+      expect(saved.at(-1)).toEqual({ title: 'xyz', tag: 't2' });
+    });
 
     it('opens the fields and the store on the same document', async () => {
       const hook = deferred();
@@ -1260,7 +1424,7 @@ describe('a page around FormProvider', () => {
       const retry = deferred();
       slow.gate.after = retry.promise;
       await act(async () => {
-        void retryAfterSave(toFormId(page), currentToastScope());
+        void retryAfterSave(toFormId(pagePath), currentToastScope());
       });
       await settle();
       expect(phase()).toBe('saving');
@@ -1293,4 +1457,168 @@ describe('a page around FormProvider', () => {
       expect(saved.at(-1)).toEqual({ title: 'T', tag: 't2' });
     });
   });
+});
+
+describe('text typed before a page has its document', () => {
+  const pagePath = 'content/posts/a.mdx';
+  const nested = {
+    name: 'post',
+    path: 'content/posts',
+    format: 'mdx',
+    fields: [
+      t.object({
+        name: 'meta',
+        label: 'Meta',
+        fields: [
+          t.string({ name: 'heading', label: 'Heading' }),
+          t.string({ name: 'summary', label: 'Summary' }),
+        ],
+      }),
+      t.array({
+        name: 'links',
+        label: 'Links',
+        fields: [t.string({ name: 'desc', label: 'Desc' })],
+      }),
+      { name: 'title', type: 'string', label: 'Title' },
+      { name: 'tag', type: 'string', label: 'Tag' },
+    ],
+  } satisfies CollectionSchema;
+  const full: TinaDocument = {
+    meta: { heading: 'H', summary: 'S', extra: 'E' },
+    links: [{ desc: 'one' }, { desc: 'two' }],
+    title: 'A',
+    tag: 't',
+  };
+  const config = asResolvedConfig({
+    plugins: [
+      stringFieldPlugin,
+      objectFieldPlugin,
+      arrayFieldPlugin,
+      coreValidatorsPlugin,
+    ],
+    schema: NO_COLLECTIONS,
+  });
+
+  function Typing() {
+    const methods = useFormContext();
+    const type = (address: string, value: unknown) =>
+      methods.setValue(address, value, { shouldDirty: true });
+    return (
+      <>
+        <Field address={toFieldAddress('meta')} />
+        <Field address={toFieldAddress('links')} />
+        <SyncProbes />
+        <button type='button' onClick={() => type('meta.heading', 'M')}>
+          heading
+        </button>
+        <button type='button' onClick={() => type('links', [{ desc: 'M' }])}>
+          list
+        </button>
+        <button type='button' onClick={() => type('tag', '')}>
+          empty tag
+        </button>
+      </>
+    );
+  }
+
+  const open = async (first: TinaDocument | undefined) => {
+    const saved: TinaDocument[] = [];
+    let pass = (_: TinaDocument) => {};
+    function Page() {
+      const [document, setDocument] = useState(first);
+      pass = setDocument;
+      return (
+        <FormProvider
+          collection={nested}
+          path={pagePath}
+          document={document}
+          onSave={(value) => {
+            saved.push(value);
+          }}
+        >
+          <Typing />
+        </FormProvider>
+      );
+    }
+    const view = render(
+      <TinaProvider config={config}>
+        <Page />
+      </TinaProvider>
+    );
+    await settle();
+    return {
+      saved,
+      view,
+      loads: async () => {
+        await act(async () => pass(full));
+        await settle();
+      },
+    };
+  };
+
+  const reload = async (
+    page: Awaited<ReturnType<typeof open>>,
+    first: TinaDocument | undefined
+  ) => {
+    page.view.unmount();
+    await act(async () => simulateReload());
+    return open(first);
+  };
+
+  it.each(
+    ['heading', 'list'].flatMap((what) =>
+      [false, true].map((reloads) => ({ what, reloads }))
+    )
+  )(
+    'takes the whole first document over a typed $what (reload: $reloads)',
+    async ({ what, reloads }) => {
+      let page = await open(undefined);
+      await press(what);
+      await page.loads();
+      if (reloads) page = await reload(page, full);
+
+      // Does nothing when no copy is offered.
+      await press('resume');
+      await saveTag();
+      expect(page.saved.at(-1)).toEqual({ ...full, tag: 't2' });
+    }
+  );
+
+  it("still offers another tab's copy", async () => {
+    const page = await open(undefined);
+    await press('heading');
+    writeDraft(toFormId(pagePath), {
+      values: { title: 'Other' },
+      baseline: { title: 'A' },
+    });
+    await page.loads();
+
+    await press('resume');
+    await saveTag();
+    expect(page.saved.at(-1)).toEqual({ ...full, title: 'Other', tag: 't2' });
+  });
+
+  it.each(
+    ['heading', 'empty tag'].flatMap((what) =>
+      [false, true].map((reloads) => ({ what, reloads }))
+    )
+  )(
+    'offers a copy resumed before the document again: $what (reload: $reloads)',
+    async ({ what, reloads }) => {
+      let page = await open(full);
+      await press(what);
+      page = await reload(page, undefined);
+      await press('resume');
+      await page.loads();
+      if (reloads) page = await reload(page, full);
+      await press('resume');
+      await press('save');
+
+      expect(page.saved.at(-1)).toEqual(
+        what === 'heading'
+          ? { ...full, meta: { heading: 'M', summary: 'S', extra: 'E' } }
+          : { ...full, tag: '' }
+      );
+    }
+  );
 });

@@ -639,7 +639,7 @@ describe('DocumentScope keeps the fields and the document together', () => {
     };
   };
 
-  // 0 is the same turn, and the other counts put one answer just before the other.
+  // 0 is the same turn, and the other counts put one answer shortly before the other.
   it.each([-2, -1, 0, 1, 2, 3])(
     'never shows the old text again when the read answers %s ticks after the write',
     async (ticks) => {
@@ -682,23 +682,27 @@ describe('DocumentScope keeps the fields and the document together', () => {
     }
   );
 
-  it('keeps a later text that a read still brings when the slow save answers', async () => {
-    render(admin());
-    await fill(await titleInput(), 'X');
-    const reply = deferred();
-    replying = reply.promise;
-    await press('save');
-    files[PAGE] = { title: 'T', tag: 't' };
-    const endRead = await slowRead();
-    replying = undefined;
-    reply.release();
-    await settle();
-    await endRead();
+  // 'A' is a revert, and the read that replaces the slow one answers at once.
+  it.each(['T', 'A'])(
+    'keeps the later text %s that a read still brings when the slow save answers',
+    async (title) => {
+      render(admin());
+      await fill(await titleInput(), 'X');
+      const reply = deferred();
+      replying = reply.promise;
+      await press('save');
+      files[PAGE] = { title, tag: 't' };
+      const endRead = await slowRead();
+      replying = undefined;
+      reply.release();
+      await settle();
+      await endRead();
 
-    expect(await titleInput()).toHaveValue('T');
-    await saveTag();
-    expect(files[PAGE]).toEqual({ title: 'T', tag: 't2' });
-  });
+      expect(await titleInput()).toHaveValue(title);
+      await saveTag();
+      expect(files[PAGE]).toEqual({ title, tag: 't2' });
+    }
+  );
 
   it('shows a later text, read before the slow save answers, on the next read', async () => {
     render(admin());
@@ -1196,6 +1200,8 @@ describe('DocumentScope keeps the fields and the document together', () => {
       expect(stored()).toBe('M2');
       await fill(await titleInput(), 'M3');
       expect(stored()).toBe('M3');
+      await saveTag();
+      expect(files[PAGE]).toEqual({ title: 'M3', tag: 't2' });
     });
 
     it('brings the other tab text back after a teammate save and a reload', async () => {
