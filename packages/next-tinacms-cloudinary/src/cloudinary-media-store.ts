@@ -122,9 +122,10 @@ export class CloudinaryMediaStore implements MediaStore {
         method: 'DELETE',
       }
     );
-    if (res.status === 400) {
-      const { message } = await res.json();
-      throw new Error(message);
+    if (!res.ok) {
+      // A proxy's error page isn't JSON.
+      const body = await res.json().catch(() => null);
+      throw new Error(body?.message || 'Failed to delete file');
     }
   }
   async list(options: MediaListOptions): Promise<MediaList> {

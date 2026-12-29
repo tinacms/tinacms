@@ -223,13 +223,49 @@ describe('listMedia by folder mode', () => {
     expect(res.json).toHaveBeenCalledWith({ items: [], offset: undefined });
   });
 
-  it('goes by the status over the message on a dynamic account', async () => {
+  it.each([
+    [
+      'dynamic',
+      () => Promise.resolve({ settings: { folder_mode: 'dynamic' } }),
+    ],
+    ['fixed', () => Promise.resolve({ settings: { folder_mode: 'fixed' } })],
+    ['unreadable', () => Promise.reject({ error: { http_code: 420 } })],
+  ])(
+    'goes by the status over the message on a %s account',
+    async (mode, config) => {
+      vi.spyOn(console, 'log').mockImplementation(() => {});
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const list = account(`403 with the text, ${mode}`, mode);
+      api.config.mockImplementationOnce(config);
+      api.sub_folders.mockRejectedValue({
+        error: { http_code: 403, message: "Can't find folder with path trips" },
+      });
+
+      const res = await list({ directory: 'trips' });
+
+      expect(res.status).toHaveBeenCalledWith(500);
+      vi.restoreAllMocks();
+    }
+  );
+
+  it('takes a 404 with the text on a fixed account as none', async () => {
+    const list = account('fixed 404 with the text', 'fixed');
+    api.sub_folders.mockRejectedValue({
+      error: { http_code: 404, message: "Can't find folder with path new" },
+    });
+
+    const res = await list({ directory: 'new' });
+
+    expect(res.status).not.toHaveBeenCalled();
+    expect(res.json).toHaveBeenCalledWith({ items: [], offset: undefined });
+  });
+
+  // The SDK's shape for a status it has no case for.
+  it('fails on a status the SDK gives no message body for', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    const list = account('403 with the text', 'dynamic');
-    api.sub_folders.mockRejectedValue({
-      error: { http_code: 403, message: "Can't find folder with path trips" },
-    });
+    const list = account('502', 'fixed');
+    api.sub_folders.mockRejectedValue({ http_code: 502, message: 'Bad' });
 
     const res = await list({ directory: 'trips' });
 

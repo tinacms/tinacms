@@ -107,3 +107,24 @@ describe('TinaCloudCloudinaryMediaStore.delete', () => {
     );
   });
 });
+
+describe('TinaCloudCloudinaryMediaStore.delete', () => {
+  it.each([
+    [400, '{"message":"Only uploaded files can be deleted."}', 'Only uploaded'],
+    [401, '{"message":"Unauthorized"}', 'Unauthorized'],
+    [500, '{}', 'Failed to delete file'],
+    [502, '<html>Bad gateway</html>', 'Failed to delete file'],
+  ])('rejects a delete answered %i', async (status, body, message) => {
+    const Store = createTinaCloudCloudinaryMediaStore();
+    const store = new Store({
+      clientId: 'abc',
+      authProvider: {
+        fetchWithToken: async () => new Response(body, { status }),
+      },
+    } as never);
+
+    await expect(
+      store.delete({ type: 'file', id: 'clip' } as never)
+    ).rejects.toThrow(message);
+  });
+});

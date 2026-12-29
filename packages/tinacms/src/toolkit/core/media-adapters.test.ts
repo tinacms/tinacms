@@ -289,31 +289,52 @@ describe('the Cloudinary store behind the manager', () => {
     );
   });
 
-  it('reports a refused delete as failed, with the reason', async () => {
+  const deleteThroughManager = async (answer: Response) => {
     const store = new CloudinaryMediaStore();
-    store.fetchFunction = async () =>
-      Response.json(
-        { message: 'Only uploaded files can be deleted.' },
-        { status: 400 }
-      );
+    store.fetchFunction = async () => answer;
     const events = new EventBus();
     const seen: string[] = [];
     events.subscribe(
       ['media:delete:success', 'media:delete:failure'],
       ({ type }) => seen.push(type)
     );
+    const result = await new MediaManager(store, events)
+      .delete({ type: 'file', id: 'clip', filename: 'clip', directory: '' })
+      .then(
+        () => 'done',
+        (error: Error) => error.message
+      );
+    return { result, seen };
+  };
 
-    await expect(
-      new MediaManager(store, events).delete({
-        type: 'file',
-        id: 'clip',
-        filename: 'clip',
-        directory: '',
-        src: 'https://res.cloudinary.com/demo/image/facebook/v1/clip.jpg',
-      })
-    ).rejects.toThrow('Only uploaded files can be deleted.');
+  it.each([
+    [400, '{"message":"Only uploaded files can be deleted."}'],
+    [401, '{"message":"Unauthorized"}'],
+    [404, '{"message":"Not found"}'],
+    [500, '{"message":"Cloudinary failed"}'],
+    [500, '{"e":"not for the editor"}'],
+    [500, 'null'],
+    [502, '<html>Bad gateway</html>'],
+  ])('reports a delete answered %i %s as failed', async (status, body) => {
+    const { result, seen } = await deleteThroughManager(
+      new Response(body, { status })
+    );
 
+    expect(result).toBe(
+      body.startsWith('{"message"')
+        ? JSON.parse(body).message
+        : 'Failed to delete file'
+    );
     expect(seen).toEqual(['media:delete:failure']);
+  });
+
+  it('reports a delete answered 200 as done, also for a file already gone', async () => {
+    const { result, seen } = await deleteThroughManager(
+      Response.json({ result: 'not found' })
+    );
+
+    expect(result).toBe('done');
+    expect(seen).toEqual(['media:delete:success']);
   });
 
   it.each([

@@ -331,13 +331,12 @@ async function listMedia(
       folderRes = await cloudinary.api.folders(mediaListOptions.directory);
     } catch (e) {
       // If the folder doesn't exist, just return an empty array
-      // By `asset_folder`, the status decides: any 404 means the folder isn't
-      // there yet. The text is read only where there is no status to go by.
-      const status = byAssetFolder ? e.error?.http_code : undefined;
+      // Only a 404 or an error with no status can mean that. A 404 by
+      // `asset_folder` always does; otherwise the text has to say so.
+      const status = e.error?.http_code;
+      const saysMissing = e.error?.message?.startsWith(MISSING_FOLDER_MESSAGE);
       if (
-        status
-          ? status === 404
-          : e.error?.message?.startsWith(MISSING_FOLDER_MESSAGE)
+        status === 404 ? byAssetFolder || saysMissing : !status && saysMissing
       ) {
         // ignore
       } else {
