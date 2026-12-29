@@ -159,7 +159,8 @@ A field stays as written, with all that is inside it, in these cases. The list n
 | The same name twice | Keep one. Then run again. |
 | `type` or `list` that is not a literal, or no `type` | Write them as plain values. Then run again. |
 | `type` of a string with `options` with a cast other than `as const` | Write `type` as a plain value. Then run again. |
-| A string with `options` under a type that is not known | See [Known types](#known-types). |
+| A string with `options` with a type around it that is not known. See [Known types](#known-types). | v4 makes this field a `select`. The command does not know if each type around it takes one. Look at the field and its list. Look at each object, template and collection that holds it. Look also at a cast where one of them is used. Write the v4 type there, from `@tinacms/tinacms`. It is `FieldDefinition` for a field and `CollectionSchema` for a collection. For a list, add `[]` to the type of its entries. For a template, write `TemplateSchema` in a collection. Write `RichTextTemplate` in rich-text, or `ArrayTemplateSchema` in an array. Write the v4 type in place of a cast to `any` or `unknown`. An embed also needs `key` and `label`. Then run again. |
+| An object in an `of`. See [The `of` of an array](#the-of-of-an-array). | The command does not change the `of` of an array. If a list of fields uses this object too, first write a copy of it as the `of`. Change only the copy. Then run again. The command then converts the field. In the `of`, write the v4 settings by hand. This guide has them. v4 takes no `description` or `hidden` there. Write those on the array. Give a `const` that is an `of` no type. End it with `satisfies FieldDefinition`. Do not write `FieldDefinition` as its type, also when the list says so for the import. If the `of` has no v3 setting, no `description` and no type `TinaField`, leave this. |
 | `list: true` | Write the field with `type: 'array'`. |
 | An object with `templates` | Write it with `type: 'array'`, or use `fields`. |
 | `password`, `displayOnly` | Register a field plugin, or remove the field. |
@@ -177,7 +178,7 @@ A string with `options` becomes a `select` only when each type around it is know
 - `FieldDefinition`, `CollectionSchema`, `TemplateSchema`, `ArrayTemplateSchema` or `RichTextTemplate`, imported by name from `@tinacms/tinacms`.
 - `const`, as in `as const`.
 
-The command judges no other type, such as `any`, `Array<TinaField>`, `Extract<…>` or a type of your project. It leaves the field whole. To convert it, write the v4 type in each place:
+The command does not read what another type takes. This is true for `any`, `Array<TinaField>`, `Extract<…>` or a type of your project. It leaves the field whole. To convert it, write the v4 type in each place:
 
 - `FieldDefinition` for a field, and `CollectionSchema` for a collection.
 - For a list, add `[]` to the type of its entries.
