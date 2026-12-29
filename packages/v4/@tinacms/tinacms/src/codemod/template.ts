@@ -1,5 +1,6 @@
 import type ts from 'typescript';
 import {
+  findProperty,
   hasSpreadOrComputed,
   isBooleanLiteral,
   isObject,
@@ -14,7 +15,8 @@ import { NO_SUCH_SETTING, REASONS, TEMPLATE_ACTIONS } from './report';
 export const reportTemplate = (
   pass: Pass,
   template: ts.ObjectLiteralExpression,
-  name: string | undefined
+  name: string | undefined,
+  embed: boolean
 ) => {
   // The spread can hide a setting, such as `ui.defaultItem`.
   if (hasSpreadOrComputed(template)) {
@@ -25,6 +27,18 @@ export const reportTemplate = (
       name,
       'spread or computed key',
       REASONS.spreadField
+    );
+  } else if (
+    embed &&
+    !(findProperty(template, 'key') && findProperty(template, 'label'))
+  ) {
+    reportSetting(
+      pass,
+      template,
+      'template',
+      name,
+      'no `key` or `label`',
+      REASONS.embed
     );
   }
   for (const property of template.properties) {

@@ -160,7 +160,9 @@ export const walkList = (
   pass: Pass,
   expression: ts.Expression,
   role: 'collections' | 'fields' | 'templates',
-  knownAbove: boolean
+  knownAbove: boolean,
+  /** The list holds the embeds of a rich-text field. */
+  embeds = false
 ): boolean => {
   const found = follow(pass, expression, role);
   if (!found) return false;
@@ -174,13 +176,13 @@ export const walkList = (
   if (role === 'fields') rewriteType(pass, types, 'TinaField');
   for (const element of node.elements) {
     if (ts.isSpreadElement(element)) {
-      walkList(pass, element.expression, role, known);
+      walkList(pass, element.expression, role, known, embeds);
     } else if (role === 'collections') {
       walkCollection(pass, element, known);
     } else if (role === 'fields') {
       walkField(pass, element, known);
     } else {
-      walkTemplate(pass, element, known);
+      walkTemplate(pass, element, known, embeds);
     }
   }
   return true;
@@ -234,14 +236,18 @@ const reportUnseen = (
 const walkChild = (
   pass: Pass,
   property: ts.ObjectLiteralElementLike,
-  known: boolean
+  known: boolean,
+  embeds = false
 ) => {
   const key = propertyName(property);
   if (!key || !CHILD_KEYS.includes(key)) return;
   const value = valueOf(property);
   if (!value) byHand(pass, property, key);
   else if (key === 'of') walkField(pass, value, known);
-  else walkList(pass, value, key as 'fields' | 'templates', known);
+  else {
+    const role = key as 'fields' | 'templates';
+    walkList(pass, value, role, known, embeds && role === 'templates');
+  }
 };
 
 // A field that is v4 code already. Only the fields inside it can be v3 ones.
@@ -292,11 +298,15 @@ const walkField = (
   }
   const type = stringOf(node, 'type');
   const inOf = pass.inOf.has(node);
+  // A plain `array` can hold v3 settings, so the command reads it as a field.
   const v4Type =
-    type !== undefined && type !== 'select' && !V3_FIELD_TYPES.has(type);
+    type !== undefined &&
+    type !== 'select' &&
+    type !== 'array' &&
+    !V3_FIELD_TYPES.has(type);
   if (v4Type && !inOf) {
     rewriteType(pass, found.types, 'TinaField');
-    walkV4Field(pass, node, type === 'array', known);
+    walkV4Field(pass, node, false, known);
     return;
   }
   // A field can have more places. `convertFields` decides after all of them.
@@ -305,16 +315,19 @@ const walkField = (
   use.types.push(...found.types);
   pass.fields.set(node, use);
   if (inOf || leftWhole(node)) return;
-  if (type === 'object' && !hasChildren(node)) {
+  if ((type === 'object' || type === 'array') && !hasChildren(node)) {
     reportUnseen(pass, node, 'field', stringOf(node, 'name'));
   }
-  for (const property of node.properties) walkChild(pass, property, known);
+  for (const property of node.properties) {
+    walkChild(pass, property, known, type === 'rich-text');
+  }
 };
 
 const walkTemplate = (
   pass: Pass,
   expression: ts.Expression,
-  knownAbove: boolean
+  knownAbove: boolean,
+  embed: boolean
 ) => {
   const found = follow(pass, expression, 'template');
   if (!found) return;
@@ -325,7 +338,7 @@ const walkTemplate = (
     return;
   }
   const name = stringOf(node, 'name');
-  reportTemplate(pass, node, name);
+  reportTemplate(pass, node, name, embed);
   if (!hasChildren(node)) {
     reportUnseen(pass, node, 'template', name);
     return;

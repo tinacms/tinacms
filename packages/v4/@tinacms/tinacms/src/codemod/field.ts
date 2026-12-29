@@ -33,6 +33,7 @@ import {
   valueOf,
 } from './pass';
 import {
+  type ArrayChildren,
   FIELD_ACTIONS,
   NO_SUCH_SETTING,
   OBJECT_HEADINGS,
@@ -56,12 +57,61 @@ const DEFAULT_COMPONENTS: Record<string, string> = {
 
 // The v3 names that are valid in v4 only for some types.
 const ONLY_FOR: Record<string, string[]> = {
-  fields: ['object'],
+  fields: ['object', 'array'],
   options: ['select'],
   collections: ['reference'],
   isBody: ['rich-text'],
   overrides: ['rich-text'],
-  templates: ['rich-text'],
+  templates: ['rich-text', 'array'],
+};
+
+// The types of a list of single values that the command converts.
+const LIST_TYPES = new Set([
+  'string',
+  'number',
+  'boolean',
+  'datetime',
+  'image',
+]);
+
+// Another setting can mean something else on the `of`, and v4 does not say so.
+const LIST_NAMES = new Set([
+  'type',
+  'name',
+  'label',
+  'description',
+  'required',
+  'list',
+]);
+
+// v3's component for a list of objects that names none.
+const LIST_COMPONENTS: Partial<Record<ArrayChildren, string>> = {
+  fields: 'group-list',
+  templates: 'blocks',
+};
+
+const isList = (field: ts.ObjectLiteralExpression): boolean =>
+  literalValue(field, 'list')?.kind === ts.SyntaxKind.TrueKeyword &&
+  stringOf(field, 'type') !== 'array';
+
+const isEverydayList = (
+  field: ts.ObjectLiteralExpression,
+  type: string
+): boolean => {
+  if (type === 'object') {
+    return (
+      !!findProperty(field, 'fields') !== !!findProperty(field, 'templates')
+    );
+  }
+  const name = literalValue(field, 'name');
+  return (
+    LIST_TYPES.has(type) &&
+    !!name &&
+    ts.isStringLiteralLike(name) &&
+    field.properties.every((property) =>
+      LIST_NAMES.has(propertyName(property)!)
+    )
+  );
 };
 
 const isReadableOption = (element: ts.Expression): boolean => {
@@ -163,10 +213,12 @@ export const leftWhole = (
   const written = findProperty(field, 'list');
   const list = literalValue(field, 'list');
   if (written && !(list && isBooleanLiteral(list))) return PLAIN_VALUES;
-  if (list?.kind === ts.SyntaxKind.TrueKeyword) {
-    return { title: 'list', action: REASONS.list };
-  }
-  if (type === 'object' && findProperty(field, 'templates')) {
+  if (isList(field)) {
+    if (!isEverydayList(field, type)) {
+      return { title: 'list', action: REASONS.list };
+    }
+    if (!typeLiteral(field)) return PLAIN_VALUES;
+  } else if (type === 'object' && findProperty(field, 'templates')) {
     return { title: 'templates', action: REASONS.objectTemplates };
   }
   const options = type === 'string' && !!findProperty(field, 'options');
@@ -280,6 +332,14 @@ const recordObject = (pass: Pass, field: ts.Node) => {
   }
 };
 
+// The `of` of a list of single values. v3 has no other name for it.
+const ofOf = (field: ts.ObjectLiteralExpression): string => {
+  const written = valueOf(findProperty(field, 'type')!)!;
+  const asConst = isConstAssertion(unparenthesized(written)) ? ' as const' : '';
+  const type = `${typeLiteral(field)!.getText()}${asConst}`;
+  return `{ type: ${type}, name: ${literalValue(field, 'name')!.getText()} }`;
+};
+
 const convertSettings = (
   pass: Pass,
   field: ts.ObjectLiteralExpression,
@@ -295,8 +355,18 @@ const convertSettings = (
     const list = (action: string) =>
       reportSetting(pass, property, 'field', name, key, action);
 
-    if (key === 'list') edits.push(removeSetting(source, property));
-    else if (key === 'required') {
+    if (key === 'list') {
+      if (isList(field) && type !== 'object') {
+        edits.push(
+          ...renameSetting(
+            source,
+            property as ts.PropertyAssignment,
+            'of',
+            ofOf(field)
+          )
+        );
+      } else edits.push(removeSetting(source, property));
+    } else if (key === 'required') {
       if (value?.kind === ts.SyntaxKind.FalseKeyword) {
         edits.push(removeSetting(source, property));
       } else if (value?.kind !== ts.SyntaxKind.TrueKeyword) {
@@ -329,20 +399,24 @@ const convertSettings = (
   return edits;
 };
 
+// Writes a new text in the quotes of the `type` literal.
+const typeEdit = (field: ts.ObjectLiteralExpression, to: string): Edit => {
+  const source = field.getSourceFile();
+  const type = typeLiteral(field)!;
+  const quote = type.getText(source)[0];
+  return {
+    start: type.getStart(source),
+    end: type.end,
+    text: `${quote}${to}${quote}`,
+  };
+};
+
 const selectEdits = (
   field: ts.ObjectLiteralExpression,
   options: ts.NodeArray<ts.Expression>
 ): Edit[] => {
   const source = field.getSourceFile();
-  const type = typeLiteral(field)!;
-  const quote = type.getText(source)[0];
-  const edits = [
-    {
-      start: type.getStart(source),
-      end: type.end,
-      text: `${quote}select${quote}`,
-    },
-  ];
+  const edits = [typeEdit(field, 'select')];
   for (const option of options) {
     if (!ts.isStringLiteralLike(unparenthesized(option))) continue;
     const start = option.getStart(source);
@@ -354,20 +428,31 @@ const selectEdits = (
   return edits;
 };
 
+const childrenOf = (field: ts.ObjectLiteralExpression): ArrayChildren => {
+  if (findProperty(field, 'fields')) return 'fields';
+  if (findProperty(field, 'templates')) return 'templates';
+  // A list of single values gets its `of` from this run.
+  return findProperty(field, 'of') || isList(field) ? 'of' : 'none';
+};
+
 // The edits of one field. It also adds the imports and items of `pass`.
 const fieldEdits = (pass: Pass, field: ts.ObjectLiteralExpression): Edit[] => {
   const name = stringOf(field, 'name');
   const type = stringOf(field, 'type')!;
-  const options = type === 'string' ? readOptions(field) : undefined;
-  const kind = options ? 'select' : type;
+  const list = isList(field);
+  const options = type === 'string' && !list ? readOptions(field) : undefined;
+  const kind = list || type === 'array' ? 'array' : options ? 'select' : type;
+  const array = kind === 'array' ? childrenOf(field) : undefined;
   return [
     ...convertSettings(pass, field, kind),
     ...convertUi(pass, field, {
       name,
-      component: DEFAULT_COMPONENTS[kind]!,
+      component: array ? LIST_COMPONENTS[array] : DEFAULT_COMPONENTS[kind],
       takesMultiline: kind === 'string',
+      array,
     }),
     ...(options ? selectEdits(field, options) : []),
+    ...(list ? [typeEdit(field, 'array')] : []),
   ];
 };
 

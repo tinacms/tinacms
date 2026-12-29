@@ -98,6 +98,63 @@ export const FIELD_ACTIONS = new Map(
   })
 );
 
+const NEW_EACH_TIME =
+  'Leave out a value that is new each time, such as the date.';
+const DEFAULT_ITEM = `v4 does not call a function. Write the object that it returns. ${NEW_EACH_TIME} Then delete this.`;
+const LIMIT = (name: string) =>
+  `Use \`${name}(n)\` in \`validators\`. Then delete this.`;
+
+// Each kind of array takes these.
+const ANY_ARRAY: [string, string][] = [
+  [
+    'ui.defaultValue',
+    `Write it as \`defaultValue\` at the top level, a plain list in the form v4 stores. v4 does not call a function. Write the value that it returns. ${NEW_EACH_TIME} Then delete this.`,
+  ],
+  ['ui.min', LIMIT('min')],
+  ['ui.max', LIMIT('max')],
+];
+
+/** What an array holds. `none` shows no children. */
+export type ArrayChildren = 'fields' | 'templates' | 'of' | 'none';
+
+/** The actions for the `ui` of an array. They differ from `FIELD_ACTIONS`. */
+export const ARRAY_ACTIONS: Record<ArrayChildren, Map<string, string>> = {
+  fields: new Map([
+    ...ANY_ARRAY,
+    [
+      'ui.itemProps',
+      'Write `itemLabel` at the top level, a function that returns the label text. Give its parameter no type. Then delete this.',
+    ],
+    [
+      'ui.defaultItem',
+      `Write it as \`defaultItem\` at the top level, a plain object in the form v4 stores. ${DEFAULT_ITEM}`,
+    ],
+  ]),
+  templates: new Map([
+    ...ANY_ARRAY,
+    [
+      'ui.itemProps',
+      'Write `itemLabel` on each template, a function that returns the label text. Then delete this.',
+    ],
+    [
+      'ui.visualSelector',
+      "Write `picker: 'grid'` or `picker: 'list'` at the top level. Then delete this.",
+    ],
+    [
+      'ui.defaultItem',
+      `Write it as \`defaultItem\` on the block template that it fills, a plain object in the form v4 stores. ${DEFAULT_ITEM}`,
+    ],
+  ]),
+  of: new Map([
+    ...ANY_ARRAY,
+    [
+      'ui.defaultItem',
+      `Write it as \`defaultItem\` at the top level of the array, one plain value. v4 gives it to each new item. v4 does not call a function. Write the value that it returns. ${NEW_EACH_TIME} Then delete this.`,
+    ],
+  ]),
+  none: new Map(ANY_ARRAY),
+};
+
 export const TEMPLATE_ACTIONS = new Map(
   Object.entries({
     match: NOT_YET,
@@ -132,18 +189,20 @@ export const REASONS = {
     "Write `type: 'select'` and options of the form `{ value, label }`. v4 has no icon here. It takes no empty value.",
   emptyOption:
     'v4 reads an empty value as no value. An optional select has its own "None". If this option means "no choice", delete it. If not, give it another value. Then change that value in your documents. Check your site code. Then run again.',
-  list: "v4 has no `list` setting. It reads this as a single value. Write the field with `type: 'array'`.",
+  list: "v4 has no `list` setting. It reads this as a single value. The command converts a list of single values only in one case. It has no settings beside `type`, `name`, `label`, `description`, `required` and `list`. Write `type: 'array'`. For single values, write `of` with the type and a name. Write `options`, `collections`, `overrides` and `multiline` in the `of`. A string with `options` has `type: 'select'` there. Write the other settings on the array. For objects, write `fields` or `templates` on the array. Then delete `list`. `_docs/codemod.md` has an example.",
+  embed:
+    "v4 needs both on an embed. v3 used the name for both. Write `key: '<name>'` and `label: '<name>'` when they are missing. Each embed of a field needs its own `key`.",
   objectTemplates:
     "v4 has blocks only in a list. Write it with `type: 'array'`, or use `fields`.",
   readOnly:
-    'v4 takes no read-only array. Write `satisfies FieldDefinition` in place of `as const`. On a list, write `satisfies FieldDefinition[]`. Then run again.',
+    'v4 takes no read-only array. Write `satisfies FieldDefinition` in place of `as const`. On a list of fields, write `satisfies FieldDefinition[]`. Then run again.',
   required:
     'Use the `required()` validator in `validators` when it applies. Then delete this.',
   requiredBeside: 'Check that `validators` has `required()`. Then delete this.',
   v4Text:
     'v3 shows this text, not the one at the top level. Put the text that editors must see at the top level. Then delete this.',
   v4Flag: 'v4 reads the one at the top level. Check it. Then delete this.',
-  inOf: 'An `of` names this object, or an object that holds it. The command does not change what an `of` names. v4 takes only a single value in an `of`. For an object, first copy its other settings to the array. Write `required()` in `validators`. Write `ui.itemProps` as `itemLabel`, a function that returns the label text. Write `ui.defaultItem` as `defaultItem`, a plain object. v4 does not call a function. Write the object that it returns. Then delete the `of`. Write `fields` on the array, with the fields of the object. For blocks, write `templates` on the array. A list of fields can use the same single value. Then first write a copy in its own `const`. Use the copy as the `of`. Change only the copy. Then run again. The command then converts the field. In the `of`, write the v4 settings by hand. `_docs/codemod.md` has them. v4 takes no `description`, `hidden` or `templates` there. Write `description` and `hidden` on the array. Give a `const` that is an `of` no type. End it with `satisfies FieldDefinition`. Do not write `FieldDefinition` as its type, also when the list says so for the import. Leave this if the `of` is a single value with no type `TinaField` and only settings that v4 takes there. If the `of` reads only one value from this object, write that value there.',
+  inOf: 'An `of` names this object, or an object that holds it. The command does not change what an `of` names. v4 takes only a single value in an `of`. For an object, first copy its other settings to the array. Write `required()` in `validators`. Write `ui.itemProps` as `itemLabel`, a function that returns the label text. Write `ui.defaultItem` as `defaultItem`, a plain object. v4 does not call a function. Write the object that it returns. With `fields`, write `itemLabel` and `defaultItem` on the array. With `templates`, write them on each block template, never on the array. Then delete the `of`. Write `fields` on the array, with the fields of the object. For blocks, write `templates` on the array. A list of fields can use the same single value. Then first write a copy in its own `const`. Use the copy as the `of`. Change only the copy. Then run again. The command then converts the field. In the `of`, write the v4 settings by hand. `_docs/codemod.md` has them. v4 takes no `description`, `hidden` or `templates` there. Write `description` and `hidden` on the array. Give a `const` that is an `of` no type. End it with `satisfies FieldDefinition`. Do not write `FieldDefinition` as its type, also when the list says so for the import. Leave this if the `of` is a single value with no type `TinaField` and only settings that v4 takes there. If the `of` reads only one value from this object, write that value there.',
   isBody:
     "Keep it. v4 reads it. Only the type for rich-text has it. Use `type: 'rich-text'`, or a cast to `FieldDefinition`.",
   unknownType:
