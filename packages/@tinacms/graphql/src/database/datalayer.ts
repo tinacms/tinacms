@@ -99,6 +99,17 @@ const indexDate = (value: string) =>
     ? `${value}Z`
     : value;
 
+// `/[\r\n]+$/` takes seconds on a long run of line breaks inside a body.
+const trimLineBreaks = (value: string) => {
+  const isBreak = (index: number) =>
+    value[index] === '\r' || value[index] === '\n';
+  let start = 0;
+  let end = value.length;
+  while (start < end && isBreak(start)) start++;
+  while (end > start && isBreak(end - 1)) end--;
+  return value.slice(start, end);
+};
+
 // `useISO` picks how a date without a zone is read. `numericStrings` reads "1704067200000" as milliseconds.
 const parseDatetimeUTC = (
   value: unknown,
@@ -221,11 +232,11 @@ export const makeKeyForField = <T extends object>(
         }
       }
       // A save and a reindex can read the same body with different outer line breaks.
-      const isBody = key === '$_body' && typeof rawValue === 'string';
-      if (isBody) resolvedValue = resolvedValue.replace(/^[\r\n]+/, '');
-      resolvedValue = resolvedValue.substring(0, maxStringLength);
-      if (isBody) resolvedValue = resolvedValue.replace(/[\r\n]+$/, '');
-      valueParts.push(applyPadding(resolvedValue, field.pad));
+      if (key === '$_body' && typeof rawValue === 'string')
+        resolvedValue = trimLineBreaks(resolvedValue);
+      valueParts.push(
+        applyPadding(resolvedValue.substring(0, maxStringLength), field.pad)
+      );
     } else {
       return null; // tell caller that one of the fields is missing and we can't index
     }
@@ -233,6 +244,13 @@ export const makeKeyForField = <T extends object>(
 
   return valueParts.join(INDEX_KEY_FIELD_SEPARATOR);
 };
+
+// A query operand and the stored value it is compared with must parse the same way.
+const parseFilterDate = (
+  value: unknown,
+  isList: boolean,
+  legacyScalars: boolean
+) => parseDatetimeUTC(value, isList || !legacyScalars, legacyScalars);
 
 export const coerceFilterChainOperands = (
   filterChain: (BinaryFilter | TernaryFilter)[],
@@ -254,11 +272,7 @@ export const coerceFilterChainOperands = (
             throw new Error(
               'Expected a non-null datetime. Use exists to check presence.'
             );
-          return parseDatetimeUTC(
-            value,
-            filter.list || !legacyScalars,
-            legacyScalars
-          );
+          return parseFilterDate(value, filter.list, legacyScalars);
         };
         const { rightOperand } = filter;
         result.push({
@@ -406,7 +420,7 @@ export const makeFilter = ({
         operands = resolvedValues.map(Number);
       } else if (dataType === 'datetime') {
         operands = resolvedValues.map((value) =>
-          parseDatetimeUTC(value, isList || !legacyScalars, legacyScalars)
+          parseFilterDate(value, isList, legacyScalars)
         );
       } else if (dataType === 'boolean') {
         operands = resolvedValues.map(

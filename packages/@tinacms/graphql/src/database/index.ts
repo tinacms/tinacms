@@ -1206,10 +1206,9 @@ export class Database {
       query.gte = filterSuffixes?.left ? filterSuffixes.left : '';
     }
 
-    if (!query.lt && !query.lte) {
-      query.lte = filterSuffixes?.right
-        ? `${filterSuffixes.right}\uFFFF`
-        : '\uFFFF';
+    // With no default end, keys starting above U+FFFF (emoji) stay in range.
+    if (!query.lt && !query.lte && filterSuffixes?.right) {
+      query.lte = `${filterSuffixes.right}\uFFFF`;
     }
 
     let edges: { cursor: string; path: string; value?: Record<string, any> }[] =

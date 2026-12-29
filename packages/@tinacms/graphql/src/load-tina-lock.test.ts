@@ -3634,6 +3634,7 @@ it.each([
   ['a stored millisecond string', [newYearMs], newYear],
   ['a stored number', [Number(newYearMs)], newYearMs],
   ['a later list item', ['2023-05-05T00:00:00.000Z', newYear], newYearMs],
+  ['GMT date text', ['Mon, 01 Jan 2024 00:00:00 GMT'], newYear],
 ])('matches v3 date lists holding %s', async (_, dates, eq) => {
   const { run } = await indexV3(
     [{ name: 'post', path: 'posts', format: 'json', fields: [datetimeList] }],
@@ -3988,4 +3989,102 @@ it('keeps the templated body sort place after a save and reindex', async () => {
   expect(await order()).toEqual(['b', 'c', 'a']);
   await database.indexContentByPaths(['pages/c.md']);
   expect(await order()).toEqual(['b', 'c', 'a']);
+});
+
+const x98 = 'x'.repeat(98);
+
+it.each([
+  ['z.md', 'z'],
+  ['a.md', 'a'],
+])(
+  'keeps a paragraph break at the body key cut after saving %s',
+  async (saved, other) => {
+    const bodies = { z: `${x98}\n\nZ\n`, a: `${x98}\nA\n` };
+    const { database, run, path } = await indexBodies({
+      [saved.slice(0, -3)]: bodies[saved.slice(0, -3)],
+      [other === 'z' ? 'a' : 'z']: bodies[other === 'z' ? 'a' : 'z'],
+    });
+    expect(filenames(await run(orderQuery))).toEqual(['z', 'a']);
+    const current = await run(read, { path: saved });
+    await run(update, {
+      path: saved,
+      params: { title: 'b', body: current.post.body },
+    });
+    expect(filenames(await run(orderQuery))).toEqual(['z', 'a']);
+    await database.indexContentByPaths([path]);
+    expect(filenames(await run(orderQuery))).toEqual(['z', 'a']);
+  }
+);
+
+it('keeps a body starting with an emoji in every sorted list', async () => {
+  const { database, run, path } = await indexBodies({
+    a: '\n🎉 Party\n',
+    b: 'Apple\n',
+    c: 'Zebra\n',
+  });
+  const page =
+    'query($sort:String,$filter:PostFilter,$first:Float,$last:Float,$after:String){postConnection(sort:$sort,filter:$filter,first:$first,last:$last,after:$after){pageInfo{hasNextPage endCursor} edges{node{_sys{filename}}}}}';
+  const check = async () => {
+    expect(filenames(await run(orderQuery))).toEqual(['b', 'c', 'a']);
+    expect(filenames(await run(page, { sort: 'byBody' }))).toEqual([
+      'b',
+      'c',
+      'a',
+    ]);
+    const folder = await run(
+      '{collection(collection:"post"){documents(folder:"~",sort:"body"){edges{node{...on Document{_sys{filename}}}}}}}'
+    );
+    expect(filenames({ postConnection: folder.collection.documents })).toEqual([
+      'b',
+      'c',
+      'a',
+    ]);
+    const first = await run(page, { sort: 'body', first: 2 });
+    expect(filenames(first)).toEqual(['b', 'c']);
+    expect(first.postConnection.pageInfo.hasNextPage).toBe(true);
+    const next = await run(page, {
+      sort: 'body',
+      after: first.postConnection.pageInfo.endCursor,
+    });
+    expect(filenames(next)).toEqual(['a']);
+    expect(filenames(await run(page, { sort: 'body', last: 1 }))).toEqual([
+      'a',
+    ]);
+    const { body } = (await run(read, { path: 'a.md' })).post;
+    for (const sort of [undefined, 'body'])
+      for (const filter of [
+        { eq: body },
+        { in: [body] },
+        { startsWith: body.slice(0, body.indexOf('🎉') + '🎉'.length) },
+      ])
+        expect(
+          filenames(await run(page, { sort, filter: { body: filter } }))
+        ).toEqual(['a']);
+  };
+  await check();
+  const current = await run(read, { path: 'a.md' });
+  await run(update, {
+    path: 'a.md',
+    params: { title: 'b', body: current.post.body },
+  });
+  await check();
+  await database.indexContentByPaths([path]);
+  await check();
+});
+
+it('lists titles starting with an emoji when sorted by title', async () => {
+  const { run } = await indexV3(
+    [{ name: 'post', path: 'posts', format: 'json', fields: [title] }],
+    'posts/b.json',
+    JSON.stringify({ title: '🎉x' }),
+    { 'posts/a.json': JSON.stringify({ title: 'a' }) }
+  );
+  const query =
+    'query($sort:String,$filter:PostFilter){postConnection(sort:$sort,filter:$filter){edges{node{_sys{filename}}}}}';
+  expect(filenames(await run(query, { sort: 'title' }))).toEqual(['a', 'b']);
+  for (const sort of [undefined, 'title'])
+    for (const filter of [{ eq: '🎉x' }, { startsWith: '🎉' }])
+      expect(
+        filenames(await run(query, { sort, filter: { title: filter } }))
+      ).toEqual(['b']);
 });
