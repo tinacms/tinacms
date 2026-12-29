@@ -2147,7 +2147,7 @@ export const Post: Collection = { name: 'post', path: 'posts', format: 'md', fie
   });
 });
 
-describe('runCli codemod and the site report, round 2', () => {
+describe('runCli codemod, import resolution and unreadable files', () => {
   const posts = (dir: string) => ({
     'tina/config.ts': configWith(
       `import { Post } from '${dir}';`,
@@ -2246,37 +2246,37 @@ import '@tinacms/vercel-previews';
   // Windows and root ignore these permissions.
   const canDeny = process.platform !== 'win32' && process.getuid?.() !== 0;
 
-  it.skipIf(!canDeny).each([['--dry-run'], []])(
-    'names a file that it cannot read %s',
-    async (...args) => {
-      await project({
-        'tina/config.ts': V4_CONFIG,
-        'site/a.vue': "import 'tinacms';\n",
-        'closed/b.ts': '',
-        'closed/package.json': '{}\n',
-        'gone.ts': "import 'tinacms';\n",
-      });
-      await rm(path.join(root, 'gone.ts'));
-      await chmod(path.join(root, 'site/a.vue'), 0o000);
-      await chmod(path.join(root, 'closed'), 0o000);
-      try {
-        const { code, out, err } = await codemod(...args);
+  it.skipIf(!canDeny).each([
+    ['in a dry run', ['--dry-run']],
+    ['in a real run', []],
+  ])('names a file that it cannot read %s', async (_, args) => {
+    await project({
+      'tina/config.ts': V4_CONFIG,
+      'site/a.vue': "import 'tinacms';\n",
+      'closed/b.ts': '',
+      'closed/package.json': '{}\n',
+      'gone.ts': "import 'tinacms';\n",
+    });
+    await rm(path.join(root, 'gone.ts'));
+    await chmod(path.join(root, 'site/a.vue'), 0o000);
+    await chmod(path.join(root, 'closed'), 0o000);
+    try {
+      const { code, out, err } = await codemod(...args);
 
-        expect({ code, err }).toEqual({ code: 0, err: '' });
-        expect(siteSection(out)).toEqual({
-          'unreadable file: The command cannot read it. Restore read access. Then run the same command again.':
-            [
-              'closed/b.ts:1  file',
-              'closed/package.json:1  file',
-              'site/a.vue:1  file',
-            ],
-        });
-        expect(out).not.toContain('Found nothing to change or list.');
-      } finally {
-        await chmod(path.join(root, 'closed'), 0o755);
-      }
+      expect({ code, err }).toEqual({ code: 0, err: '' });
+      expect(siteSection(out)).toEqual({
+        'unreadable file: The command cannot read it. Restore read access. Then run the same command again.':
+          [
+            'closed/b.ts:1  file',
+            'closed/package.json:1  file',
+            'site/a.vue:1  file',
+          ],
+      });
+      expect(out).not.toContain('Found nothing to change or list.');
+    } finally {
+      await chmod(path.join(root, 'closed'), 0o755);
     }
-  );
+  });
 
   it.skipIf(!canDeny)('stops on a config that it cannot read', async () => {
     await project({ 'tina/config.ts': V4_CONFIG });

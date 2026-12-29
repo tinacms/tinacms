@@ -130,7 +130,6 @@ const moduleOf = (
     : undefined;
 };
 
-/** A file that the search reads, with what the run replaces in it. */
 export interface SiteFile {
   file: string;
   /** `undefined` when the command cannot read the file. */
