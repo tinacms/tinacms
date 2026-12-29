@@ -2247,7 +2247,7 @@ import '@tinacms/vercel-previews';
   const canDeny = process.platform !== 'win32' && process.getuid?.() !== 0;
 
   it.skipIf(!canDeny).each([
-    ['in a dry run', ['--dry-run']],
+    ['with --dry-run', ['--dry-run']],
     ['in a real run', []],
   ])('names a file that it cannot read %s', async (_, args) => {
     await project({
