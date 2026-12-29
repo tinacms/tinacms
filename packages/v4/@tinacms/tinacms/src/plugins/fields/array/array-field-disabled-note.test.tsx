@@ -1,7 +1,11 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { asResolvedConfig } from '../../../config';
-import type { CollectionSchema, FieldSchema } from '../../../core/schema/types';
+import type {
+  BaseFieldSchema,
+  CollectionSchema,
+  FieldDefinition,
+} from '../../../core/schema/types';
 import { FormProvider, TinaProvider } from '../../../editor';
 import { t } from '../../../index';
 import coreValidatorsPlugin from '../../../plugins/validators/core-validators.plugin';
@@ -13,7 +17,7 @@ import { ArrayDrillInView } from './array-field.view';
 
 const NOTE = "Can't be edited in an embed: Notes can't be saved here";
 
-const list = (extra: Partial<FieldSchema> = {}): FieldSchema => ({
+const list = (extra: Partial<BaseFieldSchema> = {}): FieldDefinition => ({
   ...t.array({
     name: 'notes',
     label: 'Notes',
@@ -24,7 +28,7 @@ const list = (extra: Partial<FieldSchema> = {}): FieldSchema => ({
   ...extra,
 });
 
-const renderFields = (fields: FieldSchema[]) => {
+const renderFields = (fields: FieldDefinition[]) => {
   const collection: CollectionSchema = {
     name: 'post',
     label: 'Posts',

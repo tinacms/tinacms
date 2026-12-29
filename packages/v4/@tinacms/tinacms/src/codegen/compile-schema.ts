@@ -6,7 +6,7 @@ import { capabilityProvider } from '../core/mount';
 import { composeOverridableRegistry } from '../core/overridable-registry';
 import { SEARCH_INDEX_HOOK } from '../core/search/index-contract';
 import { isRecord } from '../utils/is-record';
-import { fieldsetsOf, scalarItemOf } from '../core/schema/children';
+import { fieldsOf, fieldsetsOf, scalarItemOf } from '../core/schema/children';
 import type { FieldProvision, PluginManifest } from '../core/plugin';
 import {
   ALLOWED_ACTION_NAMES,
@@ -85,6 +85,7 @@ const ofAsList = (field: FieldSchema): FieldSchema[] => {
 const fieldTypesIn = (fields: FieldSchema[]): string[] =>
   fields.flatMap((field) => [
     field.type,
+    ...fieldTypesIn(fieldsOf(field) ?? []),
     ...templateFieldTypesIn(field.templates),
     ...fieldTypesIn(ofAsList(field)),
   ]);
@@ -298,7 +299,7 @@ const assertTemplatesArrayOptions = (collections: CollectionSchema[]): void => {
       const where = `The array "${String(node.name)}" in collection "${collection.name}"`;
       if ('display' in node && node.display !== undefined) {
         invariant(
-          !('of' in node) && isListDisplay(node.display),
+          node.of === undefined && isListDisplay(node.display),
           'schema-array-display-invalid',
           `${where} sets "display" to ${JSON.stringify(node.display)}. "display" takes ${LIST_DISPLAYS.map((display) => `"${display}"`).join(' or ')} and only applies to an array with "fields" or "templates".`
         );
