@@ -56,11 +56,13 @@ The exit code is 1 when the command cannot run or does not finish.
 
 A save or a failed write during the run stops it. The message says what to do.
 
-- If the command wrote files, look at them with `git diff`.
-- If a write failed, open that file. It can be half-written. `git show HEAD:./<path>` prints its text from the last commit.
-- Commit your work. Then run the same command again. It converts the rest and lists each v3 setting that is left.
+- If the command writes files before it stops, look at them with `git diff`.
+- If a write fails, open that file. It can be half-written. `git show HEAD:./<path>` prints its text from the last commit.
+- Commit your work. Then run the same command again. It converts the rest. It lists each v3 setting that is left.
 
-Only the changed objects are not listed again by a later run.
+A save can also come after all the writes. The command then prints the list and exits with 1. Check the file that the message names. Commit your work. Then run the same command again for a new list.
+
+A later run repeats the whole list, except the changed objects.
 
 ## What it handles
 
@@ -69,11 +71,12 @@ Only the changed objects are not listed again by a later run.
 - `defineSchema(...)` with one argument.
 - A config with no `plugins`, when its object is inside the `defineConfig` call. It gets `localContentPlugin()` and `localMediaPlugin()`.
 - A `media.tina.mediaRoot` that is a string in place. It also goes to the `localMediaPlugin` that the command adds.
-- The type `Collection`.
+- The types `Collection` and `TinaField`.
+- The fields of collections and templates. See [Fields](#fields).
 
 ## Fields
 
-v4 takes the same plain field object as v3. The command leaves the object where it is and changes only the settings that differ. A field that is valid in both versions is not touched and not listed.
+v4 takes the same plain field object as v3. The command leaves the object where it is and changes only the settings that differ. The command does not change or list a field that is valid in both versions.
 
 Before:
 
@@ -95,15 +98,19 @@ The command reads each field that the schema reaches, also in a `const`, in a te
 |---|---|
 | `type: 'string'` with `options` | `type: 'select'`. A string `'a'` becomes `{ value: 'a' }`. |
 | `required: true` | `validators: [required()]` |
-| `required: false`, `list: false` | Removed. |
+| `required: false`, `list: false` | The command removes it. |
 | `ui.label`, `ui.description` | `label`, `description` |
 | `ui.component: 'textarea'` on a string without `options` | `multiline: true` |
 | `ui.component: 'hidden'` or `null` | `hidden: true` |
-| `ui.component` with the name that v3 uses for that field | Removed. |
+| `ui.component` with the name that v3 uses for that field | The command removes it. |
 
-`ui` goes when it is empty. `type`, `name`, `description`, a text `label`, `fields` of an object, `options` of a select, `collections` of a reference, and `isBody`, `overrides` and `templates` of a rich-text field stay as they are.
+The command removes `ui` when it is empty. It leaves these as they are:
 
-The command can read `options` when the array is written in place with at least one entry and no cast. Each entry must be a string, or an object with only `value` and `label`.
+- `type`, `name`, `description` and a text `label`.
+- `fields` of an object, `options` of a select and `collections` of a reference.
+- `isBody`, `overrides` and `templates` of a rich-text field.
+
+The command reads an `options` array that you write in place. It needs at least one entry and no cast. Each entry must be a string, or an object with only `value` and `label`.
 
 The command never writes a name that the object has already. For example, a field has `label` and `ui.label`. Both stay, and the list names `ui.label`.
 
@@ -125,13 +132,15 @@ Each run lists these until they are gone. It lists only the names that v3 had, a
 | `isBody` on a string | Keep it. Use `type: 'rich-text'`, or a cast. |
 | `ui.validate` | Use a validator in `validators`. |
 | Another `ui.component` | Register a field plugin. Use its type. |
-| `ui.parse`, `ui.format` | Declare it on a field plugin, or use a collection hook. |
+| `ui.parse`, `ui.format` | On a field plugin, `parse` turns the stored value into the form value. `serialize` turns the form value into the stored one. Declare the one that you need, or use a collection hook. |
 | `toolbarOverride` | Use `overrides: { toolbar: [ … ] }`. |
 | `searchable` | Use `defineSearchPlugin` or `tinaCloud({ search })`. |
 | `ui.dateFormat`, `ui.timeFormat`, `ui.collectionFilter`, `ui.optionComponent`, `ui.colorFormat`, `ui.widget`, `ui.width`, `ui.colors`, `uploadDir`, `accept`, `parser`, `uid`, `nameOverride` | Not in v4 yet. |
 | `indexed`, `ui.visualSelector`, `ui.itemProps`, `ui.previewSrc`, `ui.min`, `ui.max` | Delete it. |
-| `templateKey` | v4 stores the name of a block under `_template`. |
+| `templateKey` | v4 always stores the name of a block under `_template`. Existing blocks need that key. |
 | Another v3 name, or another name under `ui` | v4 has no such setting. |
+
+These rows are for a field with a single value. A list stays whole. On a list, use `min()` and `max()` in `validators`, `itemLabel` and `picker`. On a block template, use `previewImage`.
 
 ### Fields that stay whole
 
@@ -142,12 +151,14 @@ A field stays as written, with all that is inside it, in these cases. The list n
 | A spread or computed key | Write the settings out. Then run again. If all of them are v4 settings, leave it. |
 | The same name twice | Keep one. Then run again. |
 | `type` or `list` that is not a literal, or no `type` | Write them as plain values. Then run again. |
+| `type` of a string with `options` with a cast other than `as const` | Write `type` as a plain value. Then run again. |
+| A string with `options` whose type can refuse a `select`, such as `Extract<TinaField, { type: 'string' }>` | Write `FieldDefinition` as its type. Do the same on each `const` that holds it. Then run again. |
 | `list: true` | Write the field with `type: 'array'`. |
 | An object with `templates` | Write it with `type: 'array'`, or use `fields`. |
 | `password`, `displayOnly` | Register a field plugin, or remove the field. |
 | `options` that the command cannot read | Write `type: 'select'` and options of the form `{ value, label }`. |
 | `ui` that is not a plain object, or has a spread or a computed key | Write `ui` out. Then run again. |
-| `required: true` or string `options` inside `as const` | Write `satisfies FieldDefinition` in place of `as const`. Then run again. |
+| `required: true` or string `options` inside `as const` | Write `satisfies FieldDefinition` in place of `as const`. On a list, write `satisfies FieldDefinition[]`. Then run again. |
 
 ### Types
 
@@ -171,7 +182,7 @@ The fields of a template convert. The command changes no other setting of the te
 
 ### Images
 
-A v4 media path has no `/` at the start, is not a full URL and does not include the media root. The command changes no document.
+A v4 media path has no `/` at the start. It is not a full URL. It does not include the media root. The command changes no document.
 
 ### Client components
 
@@ -179,7 +190,7 @@ A schema in a component file can now import `required`. Move schemas out of `'us
 
 ## The site section
 
-The second part of the list shows where your project still names v3 packages. The command changes nothing that this part lists.
+The part "Site code and `package.json`" shows where your project still names v3 packages. The command changes nothing that this part lists.
 
 ### Source files
 

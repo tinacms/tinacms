@@ -9,13 +9,17 @@ import {
   isBooleanLiteral,
   isObject,
   itemAt,
+  importOf,
   literalValue,
+  type FieldUse,
   type Pass,
   propertyName,
   report,
   reportSetting,
+  rewriteType,
   stringOf,
   unparenthesized,
+  V3_PACKAGE,
   valueOf,
 } from './pass';
 import {
@@ -117,8 +121,25 @@ const uiProblem = (field: ts.ObjectLiteralExpression): Whole | undefined => {
   return hasNameTwice(ui) ? TWICE : undefined;
 };
 
-// Why the field must stay as written, with everything inside it.
-const leftWhole = (field: ts.ObjectLiteralExpression): Whole | undefined => {
+// A type that accepts a `select` also where the field was a string.
+const takesSelect = (pass: Pass, type: ts.TypeNode): boolean => {
+  if (!ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) {
+    return false;
+  }
+  const { text } = type.typeName;
+  if (text === 'const' || text === 'FieldDefinition') return true;
+  const from = importOf(pass.project.checker, type.typeName);
+  return from?.module === V3_PACKAGE && from.imported === 'TinaField';
+};
+
+/**
+ * Why the field must stay as written, with everything inside it. `narrowType`
+ * says that one of the types on the way can refuse a `select`.
+ */
+export const leftWhole = (
+  field: ts.ObjectLiteralExpression,
+  narrowType = false
+): Whole | undefined => {
   if (hasSpreadOrComputed(field)) {
     return { title: 'spread or computed key', action: REASONS.spreadField };
   }
@@ -142,6 +163,9 @@ const leftWhole = (field: ts.ObjectLiteralExpression): Whole | undefined => {
     return { title: 'options', action: REASONS.options };
   }
   if (options && !typeLiteral(field)) return PLAIN_VALUES;
+  if (options && narrowType) {
+    return { title: 'narrow type', action: REASONS.narrowType };
+  }
   const problem = uiProblem(field);
   if (problem) return problem;
   const required =
@@ -152,7 +176,6 @@ const leftWhole = (field: ts.ObjectLiteralExpression): Whole | undefined => {
     : undefined;
 };
 
-// The nearest `const` or default export around a changed field.
 const recordObject = (pass: Pass, field: ts.Node) => {
   for (let node = field.parent; node; node = node.parent) {
     const name =
@@ -175,7 +198,6 @@ const recordObject = (pass: Pass, field: ts.Node) => {
   }
 };
 
-// `required`, `list` and every other name, in the order of the field.
 const convertSettings = (
   pass: Pass,
   field: ts.ObjectLiteralExpression,
@@ -254,20 +276,20 @@ const selectEdits = (
  * Changes the settings of one field that differ in v4, and lists each v3
  * setting that stays. Returns `false` for a field that it leaves whole.
  */
-export const convertField = (
+const convertField = (
   pass: Pass,
   field: ts.ObjectLiteralExpression,
-  inArray: boolean
+  { inArray, types }: FieldUse
 ): boolean => {
   const type = stringOf(field, 'type');
   if (type === 'image') pass.images = true;
-  const whole = leftWhole(field);
+  const narrowType = types.some((written) => !takesSelect(pass, written));
+  const whole = leftWhole(field, narrowType);
   if (whole) {
     const name = stringOf(field, 'name');
     report(pass, field, { kind: 'field', name, ...whole });
     return false;
   }
-  pass.converted.add(field);
   const options = type === 'string' ? readOptions(field) : undefined;
   const kind = options ? 'select' : type!;
   const edits = [
@@ -285,4 +307,14 @@ export const convertField = (
     recordObject(pass, field);
   }
   return true;
+};
+
+/** Converts each field once, after the walk has found all its places. */
+export const convertFields = (pass: Pass) => {
+  for (const [field, use] of pass.fields) {
+    // A field that stays whole keeps its types too.
+    if (convertField(pass, field, use)) {
+      rewriteType(pass, use.types, 'TinaField');
+    }
+  }
 };

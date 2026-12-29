@@ -154,7 +154,6 @@ export const runCodemod = async (options: CodemodOptions): Promise<void> => {
     for (const { file, text } of changed) expected.set(file, text);
   }
 
-  // A path that works from the folder of the command.
   const place = (base: string, file: string) =>
     path.relative(cwd, path.resolve(base, file)).replaceAll('\\', '/');
   if (options.dryRun) {
@@ -198,7 +197,7 @@ export const runCodemod = async (options: CodemodOptions): Promise<void> => {
       saved
         .map(
           ([file]) =>
-            `${file} changed during the run. Its lines in the list can be wrong. Run the same command again for a new list.`
+            `${file} changes during the run. Its lines in the list can be wrong. Check the file. Commit your work. Then run the same command again for a new list.`
         )
         .join('\n')
     );
@@ -226,7 +225,7 @@ type Written = Rewrite & { raw: string; bom: string };
 const LOOK =
   'Look at them with `git diff`. The next list does not name the objects that this run changed.';
 const AGAIN =
-  'Commit your work. Then run the same command again. It converts the rest and lists what is left.';
+  'Commit your work. Then run the same command again. It converts the rest. It lists what is left.';
 
 const listWritten = (done: string[]) =>
   done.length
@@ -312,7 +311,7 @@ const INCOMPLETE =
   'This list is not complete. It does not list settings inside a `t.*` call. In a template, it lists only the settings that v3 had. It lists v3 module names in quotes in .ts, .tsx, .js, .jsx, .mjs, .mts, .cts, .cjs, .astro, .vue and .svelte files. It also lists v3 scripts and dependencies in `package.json`. `tinacms codegen` and your type checker name most of what is left. `git grep tinacms` finds every other use of the package.';
 
 const IMAGES =
-  'A v4 media path has no `/` at the start, is not a full URL and does not include the media root. The command changes no document.';
+  'A v4 media path has no `/` at the start. It is not a full URL. It does not include the media root. The command changes no document.';
 
 const ONCE = 'A later run does not name these again.';
 
@@ -352,7 +351,10 @@ const logReport = async (
     log(format(items));
   }
   if (images) log(`\n${IMAGES}`);
-  if (objects.length) log(`\n${format(objects)}\n${ONCE}`);
+  if (objects.length) {
+    // A dry run writes nothing, so the real run names them all again.
+    log(`\n${format(objects)}${dryRun ? '' : `\n${ONCE}`}`);
+  }
   if (site.length) {
     log(
       '\nSite code and `package.json`:\nThe command does not change what this part lists.\n'

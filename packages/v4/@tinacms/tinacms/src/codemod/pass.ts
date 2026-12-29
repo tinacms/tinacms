@@ -27,13 +27,21 @@ export interface Pass {
   /** v4 imports a file needs, as imported name to local name. */
   additions: Map<ts.SourceFile, Map<string, string>>;
   items: Item[];
-  /** The v3 fields that the run has read. */
-  converted: Set<ts.Node>;
+  /** Each v3 field that the schema reaches, with every place that reaches it. */
+  fields: Map<ts.ObjectLiteralExpression, FieldUse>;
   /** Each `const` or default export that holds a changed value. */
   objects: Item[];
   /** The schema has a plain image field. */
   images: boolean;
   files: Set<ts.SourceFile>;
+}
+
+/** What all the places that reach one field say about it. */
+export interface FieldUse {
+  /** One of the places is the `of` of an array. */
+  inArray: boolean;
+  /** The types written on the way to the field, from every place. */
+  types: ts.TypeNode[];
 }
 
 export const newPass = (project: Project, v4: boolean): Pass => ({
@@ -43,7 +51,7 @@ export const newPass = (project: Project, v4: boolean): Pass => ({
   replaced: new Map(),
   additions: new Map(),
   items: [],
-  converted: new Set(),
+  fields: new Map(),
   objects: [],
   images: false,
   files: new Set(),

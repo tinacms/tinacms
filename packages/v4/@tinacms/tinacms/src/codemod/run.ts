@@ -1,6 +1,7 @@
 import ts from 'typescript';
 import { findDefineConfig, walkConfig } from './config';
 import { applyEdits, type Edit } from './edits';
+import { convertFields } from './field';
 import { migrateImports } from './imports';
 import { newPass, type Pass } from './pass';
 import type { Project } from './project';
@@ -10,6 +11,7 @@ export const walkProject = (project: Project, configPath: string): Pass => {
   const { call, v4 } = findDefineConfig(project, source);
   const pass = newPass(project, v4);
   walkConfig(pass, source, call);
+  convertFields(pass);
   migrateImports(pass);
   return pass;
 };

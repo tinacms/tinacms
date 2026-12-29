@@ -94,7 +94,6 @@ const codeParts = (setting: Setting, code: string, comma: boolean): Part[] => [
   ...setting.behind,
 ];
 
-// The moved settings and the other comments take the place of `ui`.
 const replaceUi = (
   source: ts.SourceFile,
   property: ts.PropertyAssignment,
@@ -150,7 +149,6 @@ const replaceUi = (
   };
 };
 
-// The moved settings leave `ui` and go straight behind it.
 const splitUi = (
   source: ts.SourceFile,
   property: ts.PropertyAssignment,
@@ -195,7 +193,6 @@ const splitUi = (
   return edits;
 };
 
-/** Moves the `ui` settings that have a v4 form out of `ui`. */
 export const convertUi = (
   pass: Pass,
   field: ts.ObjectLiteralExpression,

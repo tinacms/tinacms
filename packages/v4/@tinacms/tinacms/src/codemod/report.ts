@@ -56,11 +56,11 @@ export const ACTIONS: Record<string, string> = {
   media: MEDIA,
 };
 
-const PLUGIN_HOOKS = 'Declare it on a field plugin, or use a collection hook.';
+const PLUGIN_HOOKS =
+  'On a field plugin, `parse` turns the stored value into the form value. `serialize` turns the form value into the stored one. Declare the one that you need, or use a collection hook.';
 const DEFAULT_VALUE =
   'Write it as `defaultValue` at the top level. Use a plain value in the form v4 stores. That is markdown text for rich-text. It is a path in the media root for an image. It is an object for an object field. v4 takes no function here.';
 
-/** The action for a `ui` setting or a top-level one that stays on a field. */
 export const FIELD_ACTIONS = new Map(
   Object.entries({
     isTitle: 'Delete it. v4 titles a document by its field named `title`.',
@@ -73,13 +73,13 @@ export const FIELD_ACTIONS = new Map(
     nameOverride: NOT_YET,
     indexed: DELETE,
     templateKey:
-      "v4 always stores the block's name under `_template`, so existing blocks need that key.",
+      "v4 always stores the block's name under `_template`. Existing blocks need that key.",
     'ui.defaultValue': DEFAULT_VALUE,
     'ui.defaultItem': DEFAULT_VALUE,
     'ui.hidden': 'Write it as `hidden` at the top level. Then delete this.',
     'ui.validate':
       'Use `required`, `min`, `max`, `pattern` or a custom validator in `validators`.',
-    'ui.component': 'Register a field plugin and use its type.',
+    'ui.component': 'Register a field plugin. Use its type.',
     'ui.parse': PLUGIN_HOOKS,
     'ui.format': PLUGIN_HOOKS,
     'ui.dateFormat': NOT_YET,
@@ -98,7 +98,6 @@ export const FIELD_ACTIONS = new Map(
   })
 );
 
-/** The action for a setting of a template that only v3 has. */
 export const TEMPLATE_ACTIONS = new Map(
   Object.entries({
     match: NOT_YET,
@@ -114,10 +113,9 @@ export const TEMPLATE_ACTIONS = new Map(
 
 const OTHER_CODE = 'Other code can read this.';
 
-/** The headings of the part that names each changed object. */
 export const OBJECT_HEADINGS = {
   const: `${OTHER_CODE} Search for its name. Then search for the name of each object that holds it.`,
-  'default export': `${OTHER_CODE} Find the files that import this file, and check how they use its default export.`,
+  'default export': `${OTHER_CODE} Find the files that import this file. Check how they use its default export.`,
 };
 
 export const REASONS = {
@@ -145,7 +143,9 @@ export const REASONS = {
   v4Flag: 'v4 reads the one at the top level. Check it. Then delete this.',
   inArray: 'Set `description` or `hidden` on the array. Then delete this.',
   isBodyString:
-    "Keep it. v4 reads it, but its type for a string doesn't have it. Use `type: 'rich-text'`, or a cast.",
+    "Keep it. v4 reads it. Its type for a string does not have it. Use `type: 'rich-text'`, or a cast.",
+  narrowType:
+    'v4 makes this field a `select`. The type written for it can refuse that. Write `FieldDefinition` as its type. Do the same on each `const` that holds it. Then run again.',
   byHand: 'This command cannot read this code.',
   unseen:
     'This command cannot read the fields of this one. Check that they have only v4 settings.',

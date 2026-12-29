@@ -15,8 +15,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import ts from 'typescript';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { compileSchema } from '../../codegen/compile-schema';
 import { openProject } from '../../codemod/project';
 import { rewrites, walkProject } from '../../codemod/run';
+import { defineConfig, type TinaSchema } from '../../config';
+import { localContentPlugin } from '../../plugins/content/local/local-content.plugin';
 import { createLocalDataLayer } from '../../plugins/content/local/server/local-data-layer';
 import { runCli } from '../index';
 
@@ -1212,7 +1215,6 @@ export default defineConfig({ ...base });
           ? ['tina/config.ts', `${CONFIG}// saved by an editor\n`]
           : ['tina/collections/post.ts', `${POST}// saved by an editor\n`];
         writeFileSync(path.join(root, other[0]!), other[1]!);
-        // The file that the run wrote gets a save too.
         writeFileSync(written, `${readFileSync(written, 'utf8')}// also\n`);
       },
       logError: (line) => err.push(line),
@@ -1674,7 +1676,8 @@ describe('runCli codemod and what else it reads', () => {
       cwd: root,
       log: (message) => {
         out.push(message);
-        if (!saved && /^(Wrote |--- )/.test(message)) {
+        // `post.ts` is the last file that a run writes.
+        if (!saved && /^(Wrote .*post\.ts$|--- )/.test(message)) {
           saved = true;
           writeFileSync(path.join(root, 'tina/post.ts'), `// new\n${post}`);
         }
@@ -1691,12 +1694,19 @@ describe('runCli codemod and what else it reads', () => {
 
     expect(code).toBe(1);
     expect(err).toContain(
-      'tina/post.ts changed during the run. Its lines in the list can be wrong. Run the same command again for a new list.'
+      'tina/post.ts changes during the run. Its lines in the list can be wrong. Check the file. Commit your work. Then run the same command again for a new list.'
     );
     for (const part of ['ui.validate:', 'Next steps:', 'const "Post"']) {
       expect(out).toContain(part);
     }
     expect(await read('tina/post.ts')).toBe(`// new\n${fieldPost}`);
+
+    await commitAll();
+    const next = await codemod();
+    expect([next.code, next.err]).toEqual([0, '']);
+    expect(next.out).toContain('ui.validate:');
+    expect(await read('tina/post.ts')).toMatch(/^\/\/ new\n/);
+    expect(await read('tina/post.ts')).not.toContain('required');
   });
 
   it('asks for a new run when a file is saved during a dry run', async () => {
@@ -2542,7 +2552,7 @@ export default defineConfig({ schema: { collections: [Post] } });
       '',
       `{ collections: [{ name: 'a', path: 'a', format: 'md', fields: [
     { type: 'string', name: 's', label: 'S', description: 'd' },
-    { type: 'select', name: 'o', options: ['a'] },
+    { type: 'select', name: 'o', options: [{ value: 'a' }] },
     { type: 'number', name: 'n' },
     { type: 'boolean', name: 'b' },
     { type: 'datetime', name: 'd' },
@@ -2785,15 +2795,15 @@ export default defineConfig({ schema: { collections: [Post] } });
       'uploadDir: Not in v4 yet.',
       'accept: Not in v4 yet.',
       'parser: Not in v4 yet.',
-      'templateKey: v4 always stores',
+      "templateKey: v4 always stores the block's name under `_template`. Existing blocks need that key.",
       'width: v4 has no such setting.',
       'collections: v4 has no such setting.',
       'label: v4 takes a string here.',
       'toolbarOverride: Use `overrides: { toolbar: [ … ] }`.',
-      "isBody: Keep it. v4 reads it, but its type for a string doesn't have it.",
+      'isBody: Keep it. v4 reads it. Its type for a string does not have it.',
       'ui.validate: Use `required`',
-      'ui.parse: Declare it',
-      'ui.format: Declare it',
+      'ui.parse: On a field plugin, `parse` turns the stored value into the form value. `serialize` turns',
+      'ui.format: On a field plugin, `parse`',
       'ui.dateFormat: Not in v4 yet.',
       'ui.colors: Not in v4 yet.',
       'ui.min: Delete it.',
@@ -2808,6 +2818,130 @@ export default defineConfig({ schema: { collections: [Post] } });
     );
     expect(out).not.toContain('native code');
   });
+
+  it('names the two hooks of a field plugin, and no `format`', async () => {
+    const contract = path.resolve(__dirname, '../../core/field/contract');
+    const hooks = (names: string) =>
+      `import type { FieldDescriptor } from ${JSON.stringify(contract)};\nexport const hooks: Pick<FieldDescriptor, 'parse' | 'serialize'> = { ${names} };\n`;
+    await project({
+      'tina/right.ts': hooks('parse: (stored) => stored, serialize: (v) => v'),
+      'tina/wrong.ts': hooks('format: (v: unknown) => v'),
+    });
+
+    expect(typeErrors('tina/right.ts')).toEqual([]);
+    expect(typeErrors('tina/wrong.ts').join()).toContain("'format'");
+  }, 120_000);
+
+  it('lists the v3 names that only its GraphQL build writes, on every run', async () => {
+    const fields = `[
+    { type: 'rich-text', name: 'r', filterable: false, itemRequired: true },
+    { type: 'reference', name: 'f', collections: ['a'], sortable: false, partialUpdates: true },
+    { type: 'string', name: 's', isSelect: true },
+  ]`;
+
+    const first = await run(withFields(fields));
+    const second = await rerun();
+
+    for (const { out } of [first, second]) {
+      for (const name of [
+        'filterable',
+        'itemRequired',
+        'sortable',
+        'partialUpdates',
+        'isSelect',
+      ]) {
+        expect(out).toContain(`${name}: v4 has no such setting.`);
+      }
+    }
+  });
+
+  it.each([
+    ['fields: [item, list]', "[item, { type: 'array', name: 'l', of: item }]"],
+    ['fields: [list, item]', "[{ type: 'array', name: 'l', of: item }, item]"],
+  ])(
+    'treats a `const` that is also an `of` as one, with %s',
+    async (_, list) => {
+      const above =
+        "const item = { type: 'string', name: 'i', ui: { component: 'hidden', description: 'd', label: 'L' } };";
+
+      const { out } = await run(withFields(list, above));
+
+      expect(squash(await config())).toContain(
+        squash(
+          "const item = { type: 'string', name: 'i', ui: { component: 'hidden', description: 'd' }, label: 'L' };"
+        )
+      );
+      for (const name of ['component', 'description']) {
+        expect(out).toContain(`ui.${name}: Set \`description\` or \`hidden\``);
+      }
+
+      // What the item says: a copy as the `of`, and the settings on the array.
+      const followed = (await config())
+        .replace(/ui: \{ component: 'hidden', description: 'd',? \}, /, '')
+        .replace('of: item', 'of: { ...item }');
+      expect(followed).not.toContain('component:');
+      await write('tina/config.ts', followed);
+      await rerun();
+      const { configs } = await evaluate('tina/config.ts');
+      const { schema } = configs[0] as { schema: TinaSchema };
+      expect(() =>
+        compileSchema(defineConfig({ plugins: [localContentPlugin()], schema }))
+      ).not.toThrow();
+    }
+  );
+
+  it.each([
+    [
+      'on its `const`',
+      "const mood: Extract<TinaField, { type: 'string' }> = { type: 'string', name: 'mood', options: ['a'] };",
+      '[mood]',
+    ],
+    [
+      'on an alias of it',
+      "const mood = { type: 'string', name: 'mood', options: ['a'] };\nconst alias: Extract<TinaField, { type: 'string' }> = mood;",
+      '[alias]',
+    ],
+    [
+      'as a cast',
+      '',
+      "[{ type: 'string', name: 'mood', options: ['a'] } as Extract<TinaField, { type: 'string' }>]",
+    ],
+  ])(
+    'leaves a string with options whole for a narrow type %s',
+    async (_, above, fields) => {
+      const imports = "import type { TinaField } from 'tinacms';\n";
+
+      const { out } = await run(withFields(fields, `${imports}${above}`));
+
+      const written = await config();
+      expect(written).toContain(
+        "{ type: 'string', name: 'mood', options: ['a'] }"
+      );
+      expect(written).toContain("Extract<TinaField, { type: 'string' }>");
+      expect(out).toContain(
+        'narrow type: v4 makes this field a `select`. The type written for it can refuse that. Write `FieldDefinition` as its type.'
+      );
+
+      await write(
+        'tina/config.ts',
+        written
+          .replace(
+            imports,
+            "import type { FieldDefinition } from '@tinacms/tinacms';\n"
+          )
+          .replace("Extract<TinaField, { type: 'string' }>", 'FieldDefinition')
+          // The item asks for the type on each `const` that holds the field.
+          .replace('const mood = ', 'const mood: FieldDefinition = ')
+      );
+      await rerun();
+
+      expect(await config()).toContain(
+        "{ type: 'select', name: 'mood', options: [{ value: 'a' }] }"
+      );
+      expect(typeErrors('tina/config.ts')).toEqual([]);
+    },
+    120_000
+  );
 
   it('lists default values, and the advice for an object type-checks', async () => {
     const { out } = await run(
@@ -3086,8 +3220,12 @@ export const Post = {
     expect((await codemod()).code).toBe(0);
 
     const after = await load();
+    interface Fields {
+      fields: [{ ui: { validate: () => boolean } }];
+    }
     const template = (loaded: typeof before) =>
-      (loaded.post as { templates: Record<string, unknown>[] }).templates[0]!;
+      (loaded.post as { templates: Fields[] }).templates[0]!;
+    const [first] = template(before).fields;
     const plain = (value: unknown) =>
       JSON.stringify(value, (_, inner) =>
         typeof inner === 'function' ? `${inner}` : inner
@@ -3100,7 +3238,7 @@ export const Post = {
           label: 'S',
           validators: ['required'],
           searchable: false,
-          ui: { validate: (template(before).fields as any)[0].ui.validate },
+          ui: { validate: first.ui.validate },
           description: 'D y',
         },
         {
@@ -3145,10 +3283,11 @@ export const untouched = { type: 'string', name: 'u' };
     for (const { out } of [dry, real]) {
       expect(listed(out)).toBe(at);
       expect(out).toContain(
-        'Other code can read this. Find the files that import this file, and check how they use its default export.\n  tina/two.ts:1  default export'
+        'Other code can read this. Find the files that import this file. Check how they use its default export.\n  tina/two.ts:1  default export'
       );
-      expect(out).toContain('A later run does not name these again.');
     }
+    expect(dry.out).not.toContain('A later run does not name these again.');
+    expect(real.out).toContain('A later run does not name these again.');
     expect((await rerun()).out).not.toContain('Other code can read this');
   });
 

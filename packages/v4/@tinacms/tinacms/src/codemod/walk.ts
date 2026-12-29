@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { convertCollection } from './collection';
-import { convertField } from './field';
+import { leftWhole } from './field';
 import {
   constValue,
   declarationOf,
@@ -248,8 +248,12 @@ const walkField = (pass: Pass, expression: ts.Expression, inArray = false) => {
     walkV4Field(pass, node, type === 'array');
     return;
   }
-  if (!pass.converted.has(node) && !convertField(pass, node, inArray)) return;
-  rewriteType(pass, found.types, 'TinaField');
+  // A field can have more places. `convertFields` decides after all of them.
+  const use = pass.fields.get(node) ?? { inArray: false, types: [] };
+  use.inArray ||= inArray;
+  use.types.push(...found.types);
+  pass.fields.set(node, use);
+  if (leftWhole(node)) return;
   if (type === 'object' && !hasChildren(node)) {
     reportUnseen(pass, node, 'field', stringOf(node, 'name'));
   }

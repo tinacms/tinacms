@@ -128,47 +128,6 @@ export const insertProperty = (
   return edits;
 };
 
-/** Removes properties of one object. Their comments stay. */
-export const removeProperties = (
-  source: ts.SourceFile,
-  { properties }: ts.ObjectLiteralExpression,
-  removed: Set<ts.ObjectLiteralElementLike>
-): Edit[] => {
-  const { text } = source;
-  const edits: Edit[] = [];
-  for (let first = 0; first < properties.length; first += 1) {
-    if (!removed.has(properties[first]!)) continue;
-    let last = first;
-    while (removed.has(properties[last + 1]!)) last += 1;
-    const next = properties[last + 1];
-    const from = properties[first]!.getStart(source);
-    const indent = indentAt(text, from);
-    let start = from;
-    let end = next?.getStart(source) ?? properties[last]!.end;
-    let ownLines = false;
-    if (!next) {
-      end += commaAfter(source, end) ?? 0;
-      const rest = /^[ \t]*\r?\n/.exec(text.slice(end));
-      const lineStart = lineStartOf(text, from);
-      ownLines = !!rest && !text.slice(lineStart, from).trim();
-      if (ownLines) {
-        start = lineStart;
-        end += rest![0].length;
-      } else start = properties[first - 1]?.end ?? from;
-    }
-    const comments = commentsIn(source, start, end);
-    edits.push({
-      start,
-      end,
-      text: ownLines
-        ? comments.map((one) => `${indent}${one}${eolOf(source)}`).join('')
-        : keptComments(source, comments, indent),
-    });
-    first = last;
-  }
-  return edits;
-};
-
 const commaEnd = (source: ts.SourceFile, pos: number): number | undefined => {
   const length = commaAfter(source, pos);
   return length === undefined ? undefined : pos + length;
