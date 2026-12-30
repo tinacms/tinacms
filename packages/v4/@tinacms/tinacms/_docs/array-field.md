@@ -99,6 +99,8 @@ A template of a templates array has `name`, `label?`, `fields`, `defaultItem?`,
   replaces the v3 `previewSrc`.
 
 ```ts
+import type { FieldDefinition } from '@tinacms/tinacms';
+
 const blocks: FieldDefinition = {
   type: 'array',
   name: 'blocks',
