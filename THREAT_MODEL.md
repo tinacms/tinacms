@@ -294,7 +294,16 @@ These rules apply to every assessment.
 
 Treat this document as a description of intended security boundaries. Verify that its assumptions hold for the behaviour under review. A documented exclusion does not justify dismissing a finding when those assumptions fail.
 
-When you assess a possible finding, state the principle or boundary that applies, the expected behaviour, the observed behaviour, the security impact, your classification, and what you are unsure about. When you are unsure, escalate in private. Do not dismiss the finding.
+When you assess a possible finding, state all six of these:
+
+1. The principle or boundary that applies, by identifier.
+2. The expected behaviour.
+3. The observed behaviour.
+4. The security impact.
+5. Your [classification](#how-to-read-the-classifications).
+6. What you assumed and what you are unsure about.
+
+When you are unsure, escalate in private. Do not dismiss the finding. Only a maintainer on the security team can dismiss a finding or accept a risk.
 
 ## Maintaining this threat model
 

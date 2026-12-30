@@ -32,16 +32,7 @@ This repo has a public security policy at [`SECURITY.md`](SECURITY.md). Read it 
 
 **Scope of the above rules:** every surface an agent might modify — source files, test files, inline comments, commit messages, PR descriptions, linked issue drafts, README snippets.
 
-**Assess a possible finding against the threat model.** [`THREAT_MODEL.md`](THREAT_MODEL.md) defines the security principles (`SEC-NNN`) and trust boundaries (`TB-NN`). Before you recommend a security advisory, or tell the user that a behaviour is intended, give the user this assessment in private:
-
-1. The principle or boundary that applies, by identifier.
-2. The expected behaviour.
-3. The observed behaviour.
-4. The security impact.
-5. Your classification: by design, misconfiguration, developer's responsibility, reportable or hardening.
-6. What you assumed and what you are unsure about.
-
-Treat the threat model as a description of intended boundaries. Verify that its assumptions hold for the behaviour under review. A documented exclusion does not justify dismissing a finding when those assumptions fail. When you are unsure, escalate to the user in private. Only a maintainer on the security team can dismiss a finding or accept a risk.
+**Assess a possible finding against the threat model.** Before you recommend a security advisory, or tell the user that a behaviour is intended, follow [For AI agents and automated reviewers](THREAT_MODEL.md#for-ai-agents-and-automated-reviewers) and give the user that assessment in private.
 
 **Keep the threat model current.** When a change adds or changes a security boundary, a permission, a trust assumption or a security-sensitive default, update `THREAT_MODEL.md` in the same PR. Never describe an unfixed vulnerability in it.
 
