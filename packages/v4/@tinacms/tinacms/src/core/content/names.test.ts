@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   folderPartsInside,
   isUnder,
+  repoPathOf,
   isValidFileName,
   isValidName,
   trimSlashes,
@@ -89,6 +90,13 @@ describe('isUnder', () => {
     './',
   ])('finds a file the provider lists under %j', (directory) => {
     expect(isUnder('content/posts/a.mdx', directory)).toBe(true);
+  });
+
+  it('keeps a folder outside the project apart from one inside', () => {
+    expect(repoPathOf('../shared/posts')).toBe('../shared/posts');
+    expect(repoPathOf('a/../../../b')).toBe('../../b');
+    expect(isUnder('shared/posts/a.mdx', '../shared/posts')).toBe(false);
+    expect(isUnder('../shared/posts/a.mdx', '.././shared/posts')).toBe(true);
   });
 
   it('keeps a folder whose name starts the same apart', () => {

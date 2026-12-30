@@ -779,6 +779,18 @@ describe('useCollectionActions', () => {
     });
   });
 
+  it('creates a document in a collection outside the project root', async () => {
+    const { wrapper } = setup(provider(), {
+      collection: { ...POST, path: '../shared/posts' },
+    });
+    const { result } = renderHook(() => useCollectionActions('post'), {
+      wrapper,
+    });
+    const path = '../shared/posts/fresh.mdx';
+    await act(() => result.current.createDocument(path));
+    expect(draftOf(path)?.new).toBe(true);
+  });
+
   describe.each(['./content/posts', 'content//posts'])(
     'in a collection whose path is spelled %s',
     (path) => {
