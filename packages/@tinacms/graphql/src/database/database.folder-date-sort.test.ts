@@ -1477,4 +1477,63 @@ describe('date sort in the folder view', () => {
       expect(await pageThrough('last', 1)).toEqual([...oldestFirst].reverse());
     }
   );
+
+  const ZONE = '2024-06-30T12:00-0500';
+  const HALF = '2024-06-30T12:00:30.000Z';
+  it.each([
+    ['bytes', ZONE, HALF, MemoryLevel, ['zone', 'half']],
+    ['percent-encoded keys', ZONE, HALF, EncodedKeyLevel, ['half', 'zone']],
+    ['bytes', HALF, ZONE, MemoryLevel, ['half', 'zone']],
+    ['percent-encoded keys', HALF, ZONE, EncodedKeyLevel, ['zone', 'half']],
+    ...BOTH_STORES.flatMap(([store, Level]) => [
+      [
+        store,
+        `${ZONE.slice(0, 16)}-04`,
+        `${ZONE.slice(0, 16)}-05`,
+        Level,
+        ['zone', 'half'],
+      ] as const,
+      [
+        store,
+        `${ZONE.slice(0, 16)}-05`,
+        `${ZONE.slice(0, 16)}-04`,
+        Level,
+        ['half', 'zone'],
+      ] as const,
+    ]),
+  ] as const)(
+    'ordering by %s, places a folder dated %j around a date %j missing from the collection index',
+    async (_, folderDate, looseDate, Level, middle) => {
+      const { database, query, pageThrough } = await setup(
+        {
+          'old/1': doc(year(2001)),
+          'zone/1': doc(folderDate),
+          'new/1': doc(year(2030)),
+        },
+        {
+          collections: [
+            ...testSchema.collections,
+            { ...testSchema.collections[0], name: 'all', path: 'content' },
+          ],
+        },
+        Level
+      );
+      await database.put(at('half'), { title: 'T', when: looseDate }, 'all');
+      const oldestFirst = ['old', ...middle, 'new'];
+      const newestFirst = [...oldestFirst].reverse();
+
+      for (const sort of ['when', 'whenTitle']) {
+        expect((await query({ sort })).rows).toEqual(oldestFirst);
+        expect((await query({ sort, last: 50 })).rows).toEqual(newestFirst);
+        for (const size of [1, 2, 3]) {
+          expect(await pageThrough('first', size, { sort })).toEqual(
+            oldestFirst
+          );
+          expect(await pageThrough('last', size, { sort })).toEqual(
+            newestFirst
+          );
+        }
+      }
+    }
+  );
 });

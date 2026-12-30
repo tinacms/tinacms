@@ -35,7 +35,8 @@ type Subfolder = { key: string; recordPath: string };
 // Sorts above the text before it followed by a separator.
 const AFTER_KEY = '\x1E';
 
-// Less than the 1 MB of index entries DynamoDB returns in one query.
+// Under the 1 MB DynamoDB returns in one query, unless paths are much over 100
+// characters.
 const KEY_PAGE_SIZE = 1500;
 
 const RECORD_READS_AT_ONCE = 50;
@@ -113,7 +114,8 @@ async function* readFolderIndex({ folderIndex, range }: FolderView) {
     return;
   }
   const entries = folderIndex.iterator({ ...range, values: false });
-  // Opened with the first read, so both see the same version of the index.
+  // Opened with the first read, so stores that snapshot then give both reads the
+  // same version of the index.
   const beyondSubfolders = folderIndex.iterator(range.reverse ? below : above);
   try {
     let walked = 0;
@@ -201,20 +203,14 @@ const makeDates = ({ collectionIndex }: FolderView) => {
     waiting = [];
     return true;
   };
-  const dateOrDateBelow = async (value: string) => {
-    if (isFolderDate(value)) {
-      return value;
-    }
+  // The first date among the index values below `end`, or '' with none.
+  const findDate = async (value: string, end: string) => {
     const known = datesBelow.get(value);
     if (known !== undefined) {
       return known;
     }
     const passed = [value];
-    const pages = readKeyPagesFromEnd(
-      collectionIndex,
-      { lt: value },
-      SHORT_READ
-    );
+    const pages = readKeyPagesFromEnd(collectionIndex, { lt: end }, SHORT_READ);
     for await (const page of pages) {
       for (const below of page.map(firstValue)) {
         const date = isFolderDate(below) ? below : datesBelow.get(below);
@@ -226,6 +222,8 @@ const makeDates = ({ collectionIndex }: FolderView) => {
     }
     return place(passed, '');
   };
+  const dateOrDateBelow = async (value: string) =>
+    isFolderDate(value) ? value : findDate(value, value);
   const placeWaiting = async () => {
     if (waiting.length) {
       place(waiting, await dateOrDateBelow(waiting[waiting.length - 1]));
@@ -233,11 +231,21 @@ const makeDates = ({ collectionIndex }: FolderView) => {
   };
   // Upstash sorts `12:00-0500` above `12:00:30`, other stores below it, so
   // within such a minute the order they were read in decides.
-  const isNewer = (date: string, other: string) =>
+  const isStoreOrdered = (date: string, other: string) =>
     date.slice(0, MINUTE_LENGTH) === other.slice(0, MINUTE_LENGTH) &&
-    [date, other].some((value) => value[MINUTE_LENGTH] === '-')
-      ? (datesRead.get(date) ?? Infinity) < (datesRead.get(other) ?? Infinity)
-      : date > other;
+    [date, other].some((value) => value[MINUTE_LENGTH] === '-');
+  // `date` has been passed. `other` may not be: a document saved through an
+  // overlapping collection has no key here, so it counts as the date the store
+  // puts at or below it.
+  const isNewer = async (date: string, other: string) => {
+    const held =
+      isStoreOrdered(date, other) && !datesRead.has(other)
+        ? await findDate(other, `${other}${AFTER_KEY}`)
+        : other;
+    return isStoreOrdered(date, held)
+      ? (datesRead.get(date) ?? Infinity) < (datesRead.get(held) ?? Infinity)
+      : date > held;
+  };
   return { passValue, placeWaiting, dateOrDateBelow, isNewer };
 };
 
@@ -317,9 +325,10 @@ const makeDatedSubfolders = async (
 
   // The next subfolders to list before a document of this date, or all of them.
   async function* takeBefore(date?: string) {
-    const isDue = (other: string) =>
-      date === undefined || dates.isNewer(other, date) === view.range.reverse;
-    while (step.done !== true && isDue(step.value.date)) {
+    const isDue = async (other: string) =>
+      date === undefined ||
+      (await dates.isNewer(other, date)) === view.range.reverse;
+    while (step.done !== true && (await isDue(step.value.date))) {
       if (step.value.subfolder) {
         yield step.value.subfolder;
       }
