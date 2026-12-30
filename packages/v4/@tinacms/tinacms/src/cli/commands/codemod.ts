@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { access, readFile, realpath, writeFile } from 'node:fs/promises';
+import { access, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Item } from '../../codemod/report';
 import type { Rewrite } from '../../codemod/run';
@@ -16,7 +16,7 @@ export interface CodemodOptions {
   log: (message: string) => void;
 }
 
-const BOM = '﻿';
+const BOM = '\uFEFF';
 const TYPESCRIPT = 'Install it in your project:  npm i -D typescript@^6';
 
 // TypeScript is an optional peer. TypeScript 7 has no compiler API.
@@ -94,6 +94,7 @@ export const runCodemod = async (options: CodemodOptions): Promise<void> => {
   const { EDITABLE, git, listProjectFiles, openProject, readText } =
     await import('../../codemod/project');
   const { walkProject, rewrites } = await import('../../codemod/run');
+  const { siteItems } = await import('../../codemod/site-imports');
 
   const configPath = await configFile(options);
   if (!EDITABLE.test(configPath)) {
@@ -109,7 +110,8 @@ export const runCodemod = async (options: CodemodOptions): Promise<void> => {
       throw new Error(gitProblem(root, cause));
     }
   );
-  const files = await listProjectFiles(root);
+  const searched = await listProjectFiles(root);
+  const files = searched.filter((file) => EDITABLE.test(file));
   if (!files.includes(configPath)) {
     throw new Error(
       `${configPath} is not a source file that git lists under ${root}. Check \`--root\` and \`--config\`.`
@@ -124,13 +126,26 @@ export const runCodemod = async (options: CodemodOptions): Promise<void> => {
     ...originals[index]!,
   }));
 
+  const site = searched.map((full) => {
+    const source = pass.project.program.getSourceFile(full);
+    const text = source?.text ?? readText(full);
+    const file = full.replaceAll('\\', '/');
+    return { file, text, edits: (source && pass.edits.get(source)) ?? [] };
+  });
+  const found = siteItems(site);
+  const scanned = new Map(site.map(({ file, text }) => [file, text]));
+
   // What each file in the list holds, if nobody saves it during the run.
-  const expected = new Map(
-    pass.items.map(({ file }) => [
-      file,
-      pass.project.program.getSourceFile(file)!.text,
-    ])
-  );
+  const expected = new Map([
+    ...found.flatMap(({ file }) => {
+      const text = scanned.get(file);
+      return text === undefined ? [] : [[file, text] as const];
+    }),
+    ...pass.items.map(
+      ({ file }) =>
+        [file, pass.project.program.getSourceFile(file)!.text] as const
+    ),
+  ]);
   if (!options.dryRun) {
     for (const { file, text } of changed) expected.set(file, text);
   }
@@ -167,7 +182,7 @@ export const runCodemod = async (options: CodemodOptions): Promise<void> => {
     }
     texts.set(file, text);
   }
-  await logReport(pass.items, changed, texts, cwd, options);
+  await logReport(pass.items, found, changed, texts, cwd, options);
   if (changed.length) logNextSteps(options);
 };
 
@@ -198,6 +213,16 @@ const write = async (
   if (dirty.length) {
     throw new Error(
       `Cannot convert files with uncommitted changes. The command leaves source files unchanged. Commit these files. Then git can undo the change. Run the command again:\n  ${dirty.join('\n  ')}`
+    );
+  }
+  // Git restores only the tracked path of a file that has a second one.
+  const linked: string[] = [];
+  for (const { file } of written) {
+    if ((await stat(file)).nlink > 1) linked.push(file);
+  }
+  if (linked.length) {
+    throw new Error(
+      `Cannot convert files with more than one hard link. The command writes no file. Replace each file with a copy of it. Then run the command again:\n  ${linked.join('\n  ')}`
     );
   }
   const done: string[] = [];
@@ -238,40 +263,48 @@ const logDiffs = async (
 };
 
 const INCOMPLETE =
-  "This list is not complete. It does not cover settings inside `t.*` calls or beside them in a template. It lists `import … from 'tinacms'` only, and only in the schema files. `tinacms codegen` and your type checker name most of what is left. `git grep tinacms` finds every other use of the package.";
+  'This list is not complete. It does not cover settings inside `t.*` calls or beside them in a template. It lists v3 module names in quotes in .ts, .tsx, .js, .jsx, .mjs, .mts, .cts, .cjs, .astro, .vue and .svelte files. It also lists v3 scripts and dependencies in `package.json`. `tinacms codegen` and your type checker name most of what is left. `git grep tinacms` finds every other use of the package.';
 
 const logReport = async (
   items: Item[],
+  site: Item[],
   changed: Rewrite[],
   texts: Map<string, string>,
   cwd: string,
   { dryRun, log }: CodemodOptions
 ) => {
-  if (!items.length) {
-    if (!changed.length) {
-      log('Found nothing to change or list in the config and its collections.');
-    }
+  if (!items.length && !site.length) {
+    if (!changed.length) log('Found nothing to change or list.');
     log(`\n${INCOMPLETE}`);
     return;
   }
   const { formatReport } = await import('../../codemod/report');
   const { movedPosition } = await import('../../codemod/edits');
   const rewritten = new Map(changed.map((rewrite) => [rewrite.file, rewrite]));
-  log(
-    '\nLeft for you to do or check:\nOther code can read an object that you change. Search your project for its name first.\n'
-  );
-  log(
-    formatReport(items, ({ file, pos }) => {
+  const format = (list: Item[]) =>
+    formatReport(list, ({ file, pos }) => {
       const rewrite = dryRun ? undefined : rewritten.get(file);
       const at = rewrite ? movedPosition(pos, rewrite.edits) : pos;
-      const lines = texts.get(file)!.slice(0, at).split('\n');
+      // A file that the command cannot read has no text.
+      const lines = (texts.get(file) ?? '').slice(0, at).split('\n');
       return {
         path: path.relative(cwd, file).replaceAll('\\', '/'),
         line: lines.length,
         column: lines.at(-1)!.length + 1,
       };
-    })
-  );
+    });
+  if (items.length) {
+    log(
+      '\nLeft for you to do or check:\nOther code can read an object that you change. Search your project for its name first.\n'
+    );
+    log(format(items));
+  }
+  if (site.length) {
+    log(
+      '\nSite code and `package.json`:\nThe command does not change what this section lists.\n'
+    );
+    log(format(site));
+  }
   if (!changed.length) log('\nThe command changes no file.');
   log(`\n${INCOMPLETE}`);
 };
