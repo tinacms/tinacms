@@ -353,7 +353,7 @@ const renderAdmin = (
                       {
                         name: 'body',
                         label: 'Body',
-                        type: 'rich-text',
+                        type: 'rich-text' as const,
                         isBody: true,
                       },
                     ]
@@ -373,8 +373,8 @@ const renderAdmin = (
                     ].map(([name, field]) => ({
                       name: name as string,
                       fields: [
-                        { name: 'title', type: 'string' },
-                        { name: field as string, type: 'string' },
+                        { name: 'title', type: 'string' as const },
+                        { name: field as string, type: 'string' as const },
                       ],
                     })),
                   },
