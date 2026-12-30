@@ -624,6 +624,30 @@ describe('TinaMediaStore — branch query param', () => {
       expect(result[0].filename).toBe(sanitized);
     });
 
+    it('tries every file of a local upload and names the refused ones', async () => {
+      const { store, fetchWithToken } = buildStore({ isLocalMode: true });
+      store.fetchFunction = fetchWithToken;
+      fetchWithToken.mockImplementation(async (url: string) =>
+        url.endsWith('/b.png')
+          ? makeJsonResponse(409, {
+              message: "File already exists: 'b.png'",
+            })
+          : makeJsonResponse(200, { success: true })
+      );
+
+      const persistPromise = store.persist(
+        ['a.png', 'b.png', 'c.png'].map((name) => ({
+          directory: '',
+          file: new File(['x'], name, { type: 'image/png' }),
+        }))
+      );
+
+      await expect(persistPromise).rejects.toThrow(
+        /^b\.png: File already exists: 'b\.png'$/
+      );
+      expect(fetchWithToken).toHaveBeenCalledTimes(3);
+    });
+
     it('returns [] when not authenticated, without making upload calls', async () => {
       const { store, fetchWithToken } = buildStore({ authenticated: false });
 
@@ -2733,5 +2757,231 @@ describe('TinaMediaStore — upload and delete prompt behaviour is unchanged', (
     } as Media);
 
     expect(prompt.mock.calls[0][0].allowSaveToProtectedBranch).toBe(true);
+  });
+});
+
+describe('TinaMediaStore — local delete', () => {
+  it.each([
+    ['', 'upload#1.png', '/media/upload%231.png'],
+    ['', 'upload%20one.png', '/media/upload%2520one.png'],
+    ['cats', 'a?b.png', '/media/cats/a%3Fb.png'],
+  ])('encodes each part of %s/%s', async (directory, filename, expected) => {
+    const { store } = buildStore({ branch: 'main' });
+    Object.assign(store, { isLocal: true, url: '/media' });
+    const fetchFunction = vi.fn().mockResolvedValue(new Response());
+    store.fetchFunction = fetchFunction;
+
+    await store.delete({ type: 'file', id: filename, directory, filename });
+
+    expect(fetchFunction.mock.calls[0][0]).toBe(expected);
+  });
+});
+
+describe('TinaMediaStore — local folder names', () => {
+  const localStore = (response: Response) => {
+    const { store } = buildStore({ branch: 'main', isLocalMode: true });
+    Object.assign(store, { isLocal: true, url: '/media' });
+    const fetchFunction = vi.fn().mockResolvedValue(response);
+    store.fetchFunction = fetchFunction;
+    return { store, fetchFunction };
+  };
+
+  it.each([
+    ['upload#2024', 'upload%232024'],
+    ['upload%20one', 'upload%2520one'],
+    ['100%', '100%25'],
+    ['posts/cats', 'posts/cats'],
+    ['', ''],
+  ])('lists, uploads to and deletes in "%s"', async (directory, encoded) => {
+    const prefix = encoded ? `${encoded}/` : '';
+    const { store, fetchFunction } = localStore(
+      new Response(JSON.stringify({ files: [], directories: [] }))
+    );
+    await store.list({ directory, thumbnailSizes: [] });
+    expect(fetchFunction.mock.calls[0][0]).toContain(
+      `/media/list/${encoded}?limit=20`
+    );
+
+    fetchFunction.mockResolvedValue(
+      new Response(JSON.stringify({ success: true }))
+    );
+    const [media] = await store.persist([
+      { directory, file: new File(['x'], 'a.png', { type: 'image/png' }) },
+    ]);
+    expect(fetchFunction.mock.calls[1][0]).toContain(
+      `/media/upload/${prefix}a.png`
+    );
+    expect(media.directory).toBe(directory);
+    expect(media.src).toBe(encoded ? `/${encoded}/a.png` : '/a.png');
+
+    await store.delete(media);
+    expect(fetchFunction.mock.calls[2][0]).toContain(`/media/${prefix}a.png`);
+  });
+
+  it.each([
+    ['upload#2024', '/upload%232024'],
+    ['upload%20one', '/upload%2520one'],
+    ['what?', '/what%3F'],
+    ['100%', '/100%25'],
+    ['my cats', '/my cats'],
+    ['é', '/é'],
+    ['a&b+c', '/a&b+c'],
+    ['posts/cats', '/posts/cats'],
+    ['', ''],
+  ])(
+    'gives uploaded, listed and renamed files in "%s" one address',
+    async (directory, folder) => {
+      const prefix = directory ? `${directory}/` : '';
+      const src = `${folder}/a.png`;
+      const { store, fetchFunction } = localStore(
+        new Response(JSON.stringify({ success: true }))
+      );
+      const [uploaded] = await store.persist([
+        { directory, file: new File(['x'], 'a.png', { type: 'image/png' }) },
+      ]);
+      fetchFunction.mockResolvedValue(
+        new Response(JSON.stringify({ success: true }))
+      );
+      const renamed = await store.rename!(`${prefix}b.png`, `${prefix}a.png`);
+      fetchFunction.mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            files: [{ filename: 'a.png', src: `/${prefix}a.png` }],
+            directories: [],
+          })
+        )
+      );
+      const { items } = await store.list({
+        directory,
+        thumbnailSizes: [{ w: 75, h: 75 }],
+      });
+
+      expect([uploaded.src, renamed.src, items[0].src]).toEqual([
+        src,
+        src,
+        src,
+      ]);
+      expect(items[0].thumbnails).toEqual({ '75x75': src });
+    }
+  );
+
+  it.each(['C#', 'a?b', 'my%20m', 'x/C#', 'uploads', ''])(
+    'writes the media root "%s" as configured',
+    async (mediaRoot) => {
+      const root = mediaRoot ? `/${mediaRoot}` : '';
+      const rootName = mediaRoot.split('/').pop()!;
+      for (const directory of ['', 'upload#2024', 'posts/cats', rootName]) {
+        const prefix = directory ? `${directory}/` : '';
+        const folder = prefix.replace(/[%#?]/g, encodeURIComponent);
+        const { store, fetchFunction } = localStore(
+          new Response(JSON.stringify({ success: true }))
+        );
+        (store as any).cms.api.tina.schema = {
+          schema: {
+            config: {
+              media: { tina: { mediaRoot, publicFolder: 'public' } },
+            },
+          },
+        };
+        const [uploaded] = await store.persist([
+          { directory, file: new File(['x'], 'a.png', { type: 'image/png' }) },
+        ]);
+        fetchFunction.mockResolvedValue(
+          new Response(JSON.stringify({ success: true }))
+        );
+        const renamed = await store.rename!(`${prefix}b.png`, `${prefix}a.png`);
+        const listing = async (filename: string, search?: string) => {
+          fetchFunction.mockResolvedValue(
+            new Response(
+              JSON.stringify({
+                files: [{ filename, src: `${root}/${prefix}a.png` }],
+                directories: [],
+              })
+            )
+          );
+          const { items } = await store.list({
+            directory: search ? '' : directory,
+            search,
+            thumbnailSizes: [],
+          });
+          return items[0].src;
+        };
+
+        expect([
+          uploaded.src,
+          renamed.src,
+          await listing('a.png'),
+          await listing(`${prefix}a.png`, 'a'),
+        ]).toEqual(Array(4).fill(`${root}/${folder}a.png`));
+      }
+    }
+  );
+
+  it.each([
+    ['./posts', 'posts/'],
+    ['posts/.', 'posts/'],
+    ['.', ''],
+    ['//', ''],
+    ['//posts', 'posts/'],
+  ])('lists "%s" with the address the server gave', async (directory, path) => {
+    const { store } = localStore(
+      new Response(
+        JSON.stringify({
+          files: [{ filename: 'a.png', src: `/C#/${path}a.png` }],
+          directories: [],
+        })
+      )
+    );
+
+    const { items } = await store.list({ directory, thumbnailSizes: [] });
+
+    expect(items[0].src).toBe(`/C#/${path}a.png`);
+  });
+
+  it('encodes the folders of a search hit but not its file name', async () => {
+    const { store } = localStore(
+      new Response(
+        JSON.stringify({
+          files: [
+            { filename: 'upload#2024/a#1.png', src: '/upload#2024/a#1.png' },
+          ],
+          directories: [],
+        })
+      )
+    );
+
+    const { items } = await store.list({ search: 'a', thumbnailSizes: [] });
+
+    expect(items[0]).toMatchObject({
+      filename: 'upload#2024/a#1.png',
+      src: '/upload%232024/a#1.png',
+    });
+  });
+
+  it('leaves a TinaCloud address as it is', async () => {
+    const { store, fetchWithToken } = buildStore({ branch: 'main' });
+    const src = 'https://assets.tina.io/id/upload#2024/a.png';
+    fetchWithToken.mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          files: [{ filename: 'a.png', src }],
+          directories: [],
+        })
+      )
+    );
+
+    const { items } = await store.list({ thumbnailSizes: [] });
+
+    expect(items[0].src).toBe(src);
+  });
+
+  it('shows a folder the server refuses as empty', async () => {
+    const { store } = localStore(
+      new Response(JSON.stringify({ error: 'no' }), { status: 403 })
+    );
+
+    await expect(
+      store.list({ directory: 'a%2fb', thumbnailSizes: [] })
+    ).resolves.toEqual({ items: [], nextOffset: 0 });
   });
 });

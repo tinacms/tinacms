@@ -337,6 +337,32 @@ describe('devServerEndPointsPlugin media route matching', () => {
     expect(next).not.toHaveBeenCalled();
   });
 
+  it.each(['/media/upload.png', '/media/uploads-2024/a.png'])(
+    'routes DELETE of %s to the delete handler',
+    async (url) => {
+      const mw = getRequestMiddleware();
+      await invoke(mw, {
+        url,
+        method: 'DELETE',
+        headers: { origin: 'http://localhost:3000' },
+      });
+
+      expect(mockHandleDelete).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('still gates a cross-origin DELETE of "upload.png"', async () => {
+    const mw = getRequestMiddleware();
+    const { res } = await invoke(mw, {
+      url: '/media/upload.png',
+      method: 'DELETE',
+      headers: { origin: 'http://evil.test:8000' },
+    });
+
+    expect(res.statusCode).toBe(403);
+    expect(mockHandleDelete).not.toHaveBeenCalled();
+  });
+
   it('matches the rename route with a query string attached', async () => {
     const mw = getRequestMiddleware();
     const { res } = await invoke(mw, {

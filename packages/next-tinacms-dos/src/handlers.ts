@@ -12,6 +12,7 @@ import {
   PutObjectCommandInput,
   DeleteObjectCommand,
   DeleteObjectCommandInput,
+  HeadObjectCommand,
 } from '@aws-sdk/client-s3';
 import type { Media, MediaListOptions } from 'tinacms';
 import path from 'path';
@@ -89,12 +90,31 @@ async function uploadMedia(
   mediaRoot: string,
   cdnUrl: string
 ) {
+  const tempDir = await fs.promises.mkdtemp(
+    path.join(os.tmpdir(), 'tina-upload-')
+  );
+  try {
+    await storeUpload(req, res, client, bucket, mediaRoot, cdnUrl, tempDir);
+  } finally {
+    await fs.promises.rm(tempDir, { recursive: true, force: true });
+  }
+}
+
+async function storeUpload(
+  req: NextApiRequest,
+  res: NextApiResponse,
+  client: S3Client,
+  bucket: string,
+  mediaRoot: string,
+  cdnUrl: string,
+  tempDir: string
+) {
   // multer reads filenames as latin1 by default; @types/multer lacks the option.
   const options: multer.Options & { defParamCharset: 'utf8' } = {
     defParamCharset: 'utf8',
     storage: multer.diskStorage({
       destination: (req, file, cb) => {
-        cb(null, os.tmpdir());
+        cb(null, tempDir);
       },
       filename: (req, file, cb) => {
         cb(null, safeUploadName(file.originalname));
@@ -137,6 +157,23 @@ async function uploadMedia(
     throw e;
   }
 
+  try {
+    if (await keyExists(client, bucket, objectKey)) {
+      return res
+        .status(409)
+        .json({ message: `File already exists: '${filename}'` });
+    }
+  } catch (e) {
+    console.error(e);
+    let message =
+      "Tina couldn't check whether this name is taken, so the file wasn't uploaded.";
+    if (e.$metadata?.httpStatusCode === 403) {
+      message +=
+        " Ask the site's developer to check the DigitalOcean key's permissions.";
+    }
+    return res.status(500).json({ message });
+  }
+
   const params: PutObjectCommandInput = {
     Bucket: bucket,
     Key: objectKey,
@@ -164,7 +201,17 @@ async function uploadMedia(
   } catch (e) {
     console.error('Error uploading media');
     console.error(e);
-    res.status(500).send(findErrorMessage(e));
+    res.status(500).json({ message: 'Failed to upload file' });
+  }
+}
+
+async function keyExists(client: S3Client, bucket: string, key: string) {
+  try {
+    await client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
+    return true;
+  } catch (e) {
+    if (e.$metadata?.httpStatusCode === 404) return false;
+    throw e;
   }
 }
 

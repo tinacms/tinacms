@@ -132,6 +132,29 @@ export interface StaticMedia {
   [offset: string]: StaticMediaItem[];
 }
 
+const encodePathSegments = (path: string) =>
+  path.split('/').map(encodeURIComponent).join('/');
+
+// The folder as the server receives it: fetch resolves `.` and `..` segments.
+// Joined by hand, because a leading `//` in a relative URL names a host.
+const requestedFolder = (directory: string) =>
+  decodeURIComponent(
+    new URL(`http://localhost/${encodePathSegments(directory)}`).pathname.slice(
+      1
+    )
+  );
+
+// Encodes the folders of a local `src` below the media root. TinaCloud's save
+// looks for the root exactly as configured. `below` is the end of `src` after it.
+const encodeFolderInSrc = (src: string, below: string) => {
+  const rootEnd = src.length - below.length;
+  const nameStart = src.lastIndexOf('/') + 1;
+  const folders = src
+    .slice(rootEnd, nameStart)
+    .replace(/[%#?]/g, encodeURIComponent);
+  return src.slice(0, rootEnd) + folders + src.slice(nameStart);
+};
+
 export class TinaMediaStore implements MediaStore {
   fetchFunction = (input: RequestInfo, init?: RequestInit) => {
     return fetch(input, init);
@@ -749,9 +772,10 @@ export class TinaMediaStore implements MediaStore {
   private buildLocalMedia(directory: string, filename: string): Media {
     const folder = this.localMediaFolder();
     const strippedDirectory = this.stripDirectorySlashes(directory);
-    const src = strippedDirectory
-      ? `${folder}${strippedDirectory}/${filename}`
-      : `${folder}${filename}`;
+    const below = strippedDirectory
+      ? `${strippedDirectory}/${filename}`
+      : filename;
+    const src = encodeFolderInSrc(`${folder}${below}`, below);
 
     return {
       type: 'file',
@@ -770,43 +794,62 @@ export class TinaMediaStore implements MediaStore {
   private async persist_local(media: MediaUploadOptions[]): Promise<Media[]> {
     const newFiles: Media[] = [];
 
+    const failures: { name: string; error: unknown }[] = [];
+
     for (const item of media) {
-      const { file, directory } = item;
-      // Normalize/sanitize once and reuse for the FormData filename, the
-      // upload URL, the on-disk path, and the value persisted into content,
-      // so every layer agrees on the same bytes.
-      const safeName = sanitizeFilename(file.name);
-      const strippedDirectory = this.stripDirectorySlashes(directory);
+      try {
+        const { file, directory } = item;
+        // Normalize/sanitize once and reuse for the FormData filename, the
+        // upload URL, the on-disk path, and the value persisted into content,
+        // so every layer agrees on the same bytes.
+        const safeName = sanitizeFilename(file.name);
+        const strippedDirectory = this.stripDirectorySlashes(directory);
 
-      const formData = new FormData();
-      // The third arg of FormData#append overrides the part filename — pass
-      // the sanitized name so the server reads what the client expects.
-      formData.append('file', file, safeName);
-      formData.append('directory', directory);
-      formData.append('filename', safeName);
+        const formData = new FormData();
+        // The third arg of FormData#append overrides the part filename — pass
+        // the sanitized name so the server reads what the client expects.
+        formData.append('file', file, safeName);
+        formData.append('directory', directory);
+        formData.append('filename', safeName);
 
-      let uploadPath = `${
-        strippedDirectory ? `${strippedDirectory}/${safeName}` : safeName
-      }`;
-      if (uploadPath.startsWith('/')) {
-        uploadPath = uploadPath.substr(1);
+        let uploadPath = `${
+          strippedDirectory ? `${strippedDirectory}/${safeName}` : safeName
+        }`;
+        if (uploadPath.startsWith('/')) {
+          uploadPath = uploadPath.substr(1);
+        }
+        const res = await this.fetchFunction(
+          `${this.url}/upload/${encodePathSegments(uploadPath)}`,
+          {
+            method: 'POST',
+            body: formData,
+          }
+        );
+
+        if (res.status != 200) {
+          const responseData = await res.json();
+          throw new Error(responseData.message);
+        }
+
+        const fileRes = await res.json();
+        if (fileRes?.success) {
+          newFiles.push(this.buildLocalMedia(directory, safeName));
+        } else {
+          throw new Error('Unexpected error uploading media');
+        }
+      } catch (error) {
+        failures.push({ name: item.file.name, error });
       }
-      const res = await this.fetchFunction(`${this.url}/upload/${uploadPath}`, {
-        method: 'POST',
-        body: formData,
+    }
+    if (failures.length) {
+      if (media.length === 1) throw failures[0].error;
+      const lines = failures.map(({ name, error }) => {
+        if (error instanceof Error && error.message) {
+          return `${name}: ${error.message}`;
+        }
+        return name;
       });
-
-      if (res.status != 200) {
-        const responseData = await res.json();
-        throw new Error(responseData.message);
-      }
-
-      const fileRes = await res.json();
-      if (fileRes?.success) {
-        newFiles.push(this.buildLocalMedia(directory, safeName));
-      } else {
-        throw new Error('Unexpected error uploading media');
-      }
+      throw new Error(lines.join('\n'));
     }
     return newFiles;
   }
@@ -1155,7 +1198,7 @@ export class TinaMediaStore implements MediaStore {
       }
     } else {
       res = await this.fetchFunction(
-        `${this.url}/list/${options.directory || ''}?limit=${
+        `${this.url}/list/${encodePathSegments(options.directory || '')}?limit=${
           options.limit || 20
         }${options.offset ? `&cursor=${encodeURIComponent(options.offset)}` : ''}${
           options.search ? `&search=${encodeURIComponent(options.search)}` : ''
@@ -1168,6 +1211,11 @@ export class TinaMediaStore implements MediaStore {
 
       if (res.status == 404) {
         throw E_BAD_ROUTE;
+      }
+
+      // The server refuses folder names that look like path traversal.
+      if (res.status == 403) {
+        return { items: [], nextOffset: 0 };
       }
 
       if (res.status >= 500) {
@@ -1189,15 +1237,26 @@ export class TinaMediaStore implements MediaStore {
       });
     }
 
+    const directory = this.stripDirectorySlashes(
+      this.isLocal
+        ? requestedFolder(options.directory || '')
+        : options.directory
+    );
     for (const file of files) {
+      const src = this.isLocal
+        ? encodeFolderInSrc(
+            file.src,
+            directory ? `${directory}/${file.filename}` : file.filename
+          )
+        : file.src;
       items.push({
         directory: options.directory || '',
         type: 'file',
         id: file.filename,
         filename: file.filename,
-        src: file.src,
+        src,
         thumbnails: options.thumbnailSizes.reduce((acc, { w, h }) => {
-          acc[`${w}x${h}`] = this.genThumbnail(file.src, { w, h });
+          acc[`${w}x${h}`] = this.genThumbnail(src, { w, h });
           return acc;
         }, {}),
       });
@@ -1249,7 +1308,7 @@ export class TinaMediaStore implements MediaStore {
         throw E_UNAUTHORIZED;
       }
     } else {
-      await this.fetchFunction(`${this.url}/${path}`, {
+      await this.fetchFunction(`${this.url}/${encodePathSegments(path)}`, {
         method: 'DELETE',
       });
     }

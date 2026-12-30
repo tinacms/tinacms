@@ -4,6 +4,7 @@ import {
   resolveMediaAccept,
 } from '@tinacms/schema-tools';
 import { Media } from '@toolkit/core';
+import { TinaMediaStore } from '@toolkit/core/media-store.default';
 import { useCMS } from '@toolkit/react-core';
 import * as React from 'react';
 import { useState } from 'react';
@@ -65,6 +66,26 @@ export const ImageField = wrapFieldsWithMeta<InputProps, ImageProps>(
     }
     const uploadDir = props.field.uploadDir || (() => '');
 
+    // A site may write `uploadDir` URL-encoded; the local store takes real names.
+    // Its static listing matches folders literally, so opening that stays as is.
+    const uploadDirectory = ({ toOpen = false } = {}) => {
+      const directory = uploadDir(props.form.getState().values);
+      const { store } = cms.media;
+      if (
+        !directory ||
+        !(store instanceof TinaMediaStore) ||
+        !cms.api.tina.isLocalMode ||
+        (toOpen && store.isStatic)
+      ) {
+        return directory;
+      }
+      try {
+        return decodeURIComponent(directory);
+      } catch {
+        return directory;
+      }
+    };
+
     return (
       <ImageUpload
         ref={ref}
@@ -73,10 +94,9 @@ export const ImageField = wrapFieldsWithMeta<InputProps, ImageProps>(
         loading={isImgUploading}
         accept={props.field.accept}
         onClick={() => {
-          const directory = uploadDir(props.form.getState().values);
           cms.media.open({
             allowDelete: true,
-            directory,
+            directory: uploadDirectory({ toOpen: true }),
             onSelect: onChange,
             accept: props.field.accept,
           });
@@ -85,10 +105,9 @@ export const ImageField = wrapFieldsWithMeta<InputProps, ImageProps>(
           setIsImgUploading(true);
           try {
             if (file) {
-              const directory = uploadDir(props.form.getState().values);
               const [media] = await cms.media.persist([
                 {
-                  directory: directory,
+                  directory: uploadDirectory(),
                   file,
                 },
               ]);

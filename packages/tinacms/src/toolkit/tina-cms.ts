@@ -98,12 +98,15 @@ export class TinaCMS extends CMS {
       'media:upload:failure': (
         event: CMSEvent & { error: Error; uploaded: MediaUploadOptions[] }
       ) => {
+        // The store may have saved some of several files, so none is listed.
+        const summary =
+          event.uploaded.length > 1
+            ? 'Not every file was uploaded.'
+            : `Failed to upload file(s) ${event.uploaded[0]?.file.name}.`;
         return {
           error: event.error,
           level: 'error',
-          message: `Failed to upload file(s) ${event?.uploaded
-            .map((x) => x.file.name)
-            .join(', ')}. \n\n ${event?.error.toString()}`,
+          message: `${summary} \n\n ${event.error.toString()}`,
         };
       },
       'media:delete:failure': () => ({

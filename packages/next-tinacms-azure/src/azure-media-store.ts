@@ -25,41 +25,57 @@ export class AzureMediaStore implements MediaStore {
   async persist(media: MediaUploadOptions[]): Promise<Media[]> {
     const newFiles: Media[] = [];
 
+    const failures: { name: string; error: unknown }[] = [];
+
     for (const item of media) {
-      const { file, directory } = item;
-      // Normalize/sanitize so the name sent to Azure matches the value later
-      // persisted into content fields.
-      const safeName = sanitizeFilename(file.name);
-      const formData = new FormData();
-      formData.append('file', file, safeName);
-      formData.append('directory', directory);
-      formData.append('filename', safeName);
+      try {
+        const { file, directory } = item;
+        // Normalize/sanitize so the name sent to Azure matches the value later
+        // persisted into content fields.
+        const safeName = sanitizeFilename(file.name);
+        const formData = new FormData();
+        formData.append('file', file, safeName);
+        formData.append('directory', directory);
+        formData.append('filename', safeName);
 
-      const res = await this.fetchFunction(this.baseUrl, {
-        method: 'POST',
-        body: formData,
-      });
+        const res = await this.fetchFunction(this.baseUrl, {
+          method: 'POST',
+          body: formData,
+        });
 
-      if (res.status !== 200) {
-        const responseData = await res.json();
-        throw new Error(responseData.message);
+        if (res.status !== 200) {
+          const responseData = await res.json();
+          throw new Error(responseData.message);
+        }
+        const fileRes = await res.json();
+
+        const parsedRes: Media = {
+          type: 'file',
+          id: fileRes.name,
+          filename: fileRes.filename,
+          directory: '/',
+          thumbnails: {
+            '75x75': fileRes.url,
+            '400x400': fileRes.url,
+            '1000x1000': fileRes.url,
+          },
+          src: fileRes.url,
+        };
+
+        newFiles.push(parsedRes);
+      } catch (error) {
+        failures.push({ name: item.file.name, error });
       }
-      const fileRes = await res.json();
-
-      const parsedRes: Media = {
-        type: 'file',
-        id: fileRes.name,
-        filename: fileRes.filename,
-        directory: '/',
-        thumbnails: {
-          '75x75': fileRes.url,
-          '400x400': fileRes.url,
-          '1000x1000': fileRes.url,
-        },
-        src: fileRes.url,
-      };
-
-      newFiles.push(parsedRes);
+    }
+    if (failures.length) {
+      if (media.length === 1) throw failures[0].error;
+      const lines = failures.map(({ name, error }) => {
+        if (error instanceof Error && error.message) {
+          return `${name}: ${error.message}`;
+        }
+        return name;
+      });
+      throw new Error(lines.join('\n'));
     }
     return newFiles;
   }
