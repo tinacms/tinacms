@@ -105,7 +105,7 @@ A template of a templates array has `name`, `label?`, `fields`, `defaultItem?`,
   templates: [
     {
       name: 'hero',
-      previewImage: '/blocks/hero.png',
+      previewImage: 'blocks/hero.png',
       defaultItem: { headline: 'New hero' },
       itemLabel: (item) => String(item.headline ?? ''),
       fields: [{ type: 'string', name: 'headline' }],

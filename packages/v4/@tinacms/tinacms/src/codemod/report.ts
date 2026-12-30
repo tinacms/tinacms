@@ -153,7 +153,7 @@ export const REASONS = {
     "Write `type: 'select'` and options of the form `{ value, label }`. v4 has no icon here. It takes no empty value.",
   emptyOption:
     'v4 reads an empty value as no value. An optional select has its own "None". If this option means "no choice", delete it. If not, give it another value. Then change that value in your documents. Check your site code. Then run again.',
-  list: `v4 has no \`list\` setting. It reads this as a single value. The command does not convert this list, and does not check its settings. Write it as a v4 array. \`_docs/array-field.md\` has the forms, and \`_docs/codemod.md\` has an example. ${ARRAY_VALIDATORS} Then run again.`,
+  list: `v4 has no \`list\` setting. It reads this as a single value. The command does not convert this list. It does not check its settings. Write it as a v4 array. \`_docs/array-field.md\` has the forms. \`_docs/codemod.md\` has an example. ${ARRAY_VALIDATORS} Then run again.`,
   embed:
     "v4 needs both on an embed. v3 uses the name for both. Write `key: '<name>'` and `label: '<name>'` when they are missing. Each embed of a field needs its own `key`.",
   objectTemplates:

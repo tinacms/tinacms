@@ -4488,7 +4488,7 @@ export const body = { type: 'rich-text', name: 'body', required: true };
   describe('lists', () => {
     const VALIDATORS =
       'On an array, `validators` check the list. In its `of`, they check each item.';
-    const LIST_STAYS = `list: v4 has no \`list\` setting. It reads this as a single value. The command does not convert this list, and does not check its settings. Write it as a v4 array. \`_docs/array-field.md\` has the forms, and \`_docs/codemod.md\` has an example. ${VALIDATORS} Then run again.`;
+    const LIST_STAYS = `list: v4 has no \`list\` setting. It reads this as a single value. The command does not convert this list. It does not check its settings. Write it as a v4 array. \`_docs/array-field.md\` has the forms. \`_docs/codemod.md\` has an example. ${VALIDATORS} Then run again.`;
     const v4 = "import { t } from '@tinacms/tinacms';";
     const convert = async (fields: string, above = '') =>
       run(withFields(fields, above));
