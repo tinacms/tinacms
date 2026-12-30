@@ -4,12 +4,12 @@ import {
   CONTENT_ERROR_MESSAGES,
   type ContentSaveInput,
   type ContentSaveResult,
-  ContentWriteError,
   type DocumentEntry,
   DocumentValidationError,
   InvalidSaveInputError,
   isDocumentValidationError,
   ProviderRefusalError,
+  UnplacedValidationError,
 } from '../content/contract';
 import { invariant } from '../invariant';
 import type { PluginManifest, ResolvedServerSegment } from '../plugin';
@@ -34,11 +34,13 @@ import {
 } from './server-validation';
 import {
   blockOriginsOf,
+  canMisplaceFields,
   composeOrigins,
   copyWithMarks,
   fieldErrorsBefore,
   keepUnchangedFields,
   markOwnItems,
+  MISPLACED_FIELDS_MESSAGE,
   withoutHiddenMarks,
 } from './stored-items';
 
@@ -232,18 +234,36 @@ export const createServerSave =
           unhooked
         );
         throw message !== undefined
-          ? new ContentWriteError(message)
+          ? new UnplacedValidationError(message)
           : new DocumentValidationError(fieldErrors);
       }
     };
     const fields = shape?.fields ?? [];
     const places = shape
-      ? blockOriginsOf(placed, shape.fields, '', unhooked)
+      ? blockOriginsOf(placed, shape.fields, '', unhooked, blockOrigins)
       : {};
     const moves =
       shape && !jsonEqual(places, blockOriginsOf(unhooked, shape.fields))
         ? places
         : undefined;
+    const origins =
+      moves && blockOrigins
+        ? composeOrigins(moves, blockOrigins, unhooked, fields)
+        : blockOrigins;
+    if (
+      moves &&
+      baseRef !== undefined &&
+      canMisplaceFields(
+        placed,
+        fields,
+        origins ?? {},
+        unhooked,
+        '',
+        blockOrigins
+      )
+    ) {
+      throw new UnplacedValidationError(MISPLACED_FIELDS_MESSAGE);
+    }
     const written = documentEntrySchema.parse(
       await writeOrRefuse({
         collection: save.collection,
@@ -251,13 +271,7 @@ export const createServerSave =
         value: withoutHiddenMarks(placed),
         branch,
         ...(baseRef === undefined ? {} : { baseRef }),
-        ...(blockOrigins
-          ? {
-              blockOrigins: moves
-                ? composeOrigins(moves, blockOrigins, unhooked, fields)
-                : blockOrigins,
-            }
-          : {}),
+        ...(origins ? { blockOrigins: origins } : {}),
       })
     );
     const entry: DocumentEntry = {

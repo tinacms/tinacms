@@ -541,6 +541,8 @@ A content provider tells the shell where it reads from:
 - `local: true` on the content slice makes the Status bar read "Local files"
   and removes the branch button.
 
+A content slice with neither `branches` nor `local` shows no branch spot.
+
 `list` on the content slice returns a `DocumentSummary` for each document
 (`core/content/contract.ts`). `path` is the only required property. Three
 properties are optional, and a provider supplies only the ones it knows:
@@ -557,7 +559,22 @@ of the file. It does not set `lastAuthor`, because it does not read git.
 Do not set `updatedAt` from a time that is not the time of the last change,
 such as the time of an index.
 
-A provider with neither shows no branch spot. A `search` slice with a
+`get` and `update` can also return a `revision`, a string that names the version
+of the document. It turns on two things:
+
+- **Conflict checks.** A save sends the revision that the editor opened as
+  `baseRef`. The provider must refuse the save with the code `conflict` when the
+  stored document has another revision.
+- **Item tracking.** A save sends `blockOrigins`, the stored position of each item
+  of each object list. The provider uses it to keep the fields that the schema
+  does not declare. A list that `blockOrigins` leaves out has no known positions.
+  Refuse a change to it when it can lose such a field. A duplicate item then
+  holds its declared fields only.
+
+Return a `revision` from both methods, or from neither. Refer to
+[Where an item was stored](./array-field.md#where-an-item-was-stored).
+
+A `search` slice with a
 `search(query, { limit, collections?, filters?, cursor? })` method adds content
 results to the Search dialog. The Search control and the ⌘K shortcut always
 show, because the dialog also finds screens. Refer to

@@ -384,16 +384,29 @@ const placedItemsOf = (
  * of its items cannot be placed: a `null` would drop what only the file holds.
  * `before` is the document that the hooks got. An item with no mark can be an
  * item of `before` that a hook built again from its declared fields alone.
+ * `sent` holds the origins that came with `before`. A hook that ran earlier can
+ * have removed undeclared fields, so each item that `sent` places can hold some.
  */
 export const blockOriginsOf = (
   document: TinaDocument,
   fields: Fields,
   revision = '',
-  before?: TinaDocument
+  before?: TinaDocument,
+  sent?: BlockOrigins
 ): BlockOrigins => {
   const origins: BlockOrigins = {};
   const kept = placedItemsOf(document, fields);
   const given = placedItemsOf(before, fields);
+  const added = new Set(
+    Object.entries(sent ?? {}).flatMap(([at, indexes]) =>
+      indexes.flatMap((index, position) =>
+        index === null ? [placeAt(revision, `${at}/${position}`)] : []
+      )
+    )
+  );
+  const canLoseFields = (old: unknown, node: FieldSchema): boolean =>
+    holdsUndeclaredAtAnyDepth(old, node) ||
+    (sent !== undefined && !added.has(placeOf(old) ?? ''));
   const visit = (
     value: unknown,
     nodes: Fields,
@@ -408,11 +421,21 @@ export const blockOriginsOf = (
       const dropped = (lists.get(list.pointer) ?? []).filter((old) => {
         const place = placeOf(old);
         return (
-          (place === undefined || !kept.has(place)) &&
-          holdsUndeclaredAtAnyDepth(old, node)
+          (place === undefined || !kept.has(place)) && canLoseFields(old, node)
         );
       });
-      const indexes = positionsOf(items, node, revision, from, dropped);
+      const isFromElsewhere = (item: unknown) => {
+        const old = given.get(placeOf(item) ?? '');
+        return old !== undefined && canLoseFields(old, node);
+      };
+      const indexes = positionsOf(
+        items,
+        node,
+        revision,
+        from,
+        dropped,
+        isFromElsewhere
+      );
       if (!indexes) continue;
       origins[at] = indexes;
       items.forEach((item, index) => {
@@ -439,7 +462,8 @@ const positionsOf = (
   node: FieldSchema,
   revision: string,
   from: string | undefined,
-  dropped: unknown[]
+  dropped: unknown[],
+  isFromElsewhere: (item: unknown) => boolean
 ): (number | null)[] | undefined => {
   const taken = new Set<number>();
   const indexes: (number | null)[] = [];
@@ -461,7 +485,13 @@ const positionsOf = (
     const canBeDropped =
       place === undefined &&
       dropped.some((old) => templateOf(old) === templateOf(item));
-    if (canBeDropped || holdsUndeclaredAtAnyDepth(item, node)) return undefined;
+    if (
+      canBeDropped ||
+      (index === undefined && isFromElsewhere(item)) ||
+      holdsUndeclaredAtAnyDepth(item, node)
+    ) {
+      return undefined;
+    }
     indexes.push(null);
   }
   return indexes;
@@ -566,6 +596,29 @@ const tracedLists = (moves: BlockOrigins) => {
   });
 };
 
+// The stored pointer of an item, from its pointer in the document that `origins`
+// describes. An item in a list that they leave out did not move in that list.
+const storedPointersOf = (origins: BlockOrigins) => {
+  const known = new Map(
+    tracedLists(origins).flatMap(({ items }) =>
+      items.map(({ at, from }) => [at, from] as const)
+    )
+  );
+  return (pointer: string): string | undefined => {
+    for (
+      let end = pointer.length;
+      end > 0;
+      end = pointer.lastIndexOf('/', end - 1)
+    ) {
+      const item = pointer.slice(0, end);
+      if (!known.has(item)) continue;
+      const from = known.get(item);
+      return from === undefined ? undefined : from + pointer.slice(end);
+    }
+    return pointer;
+  };
+};
+
 /**
  * The stored positions of a document that server hooks changed. `received` is
  * the document before those hooks, and `sent` holds its positions. A list of
@@ -599,6 +652,103 @@ export const composeOrigins = (
   }
   return origins;
 };
+
+// A list that the origins leave out, with everything inside it.
+interface OmittedList {
+  at: string;
+  /** The stored list. Undefined when the file does not have it. */
+  from: string | undefined;
+  length: number;
+}
+
+/**
+ * Whether a save can drop undeclared fields, or give them to another item, in a
+ * list that `origins` leaves out. A provider accepts such a list when the stored
+ * one holds no undeclared field, or when both read the same. It then keeps the
+ * stored order. So an item that a hook moved must not be in it, when it can have
+ * lost fields. `before` is the document that the hooks got, and `sent` holds the
+ * origins that came with it.
+ */
+export const canMisplaceFields = (
+  document: TinaDocument,
+  fields: Fields,
+  origins: BlockOrigins,
+  before: TinaDocument,
+  revision = '',
+  sent?: BlockOrigins
+): boolean => {
+  const given = placedItemsOf(before, fields);
+  const storedOf = storedPointersOf(sent ?? {});
+  const placed = new Map(
+    tracedLists(origins).flatMap(({ items }) =>
+      items.map(({ at, from }) => [at, from] as const)
+    )
+  );
+  const resolved = new Set(placed.values());
+  const prefix = placeAt(revision, '');
+  const pointerOf = (place: string | undefined) =>
+    place?.startsWith(prefix)
+      ? storedOf(place.slice(prefix.length))
+      : undefined;
+  const stored = new Set([...given.keys()].map(pointerOf));
+  // The file can hold more items than this, but not fewer.
+  const holdsMoreThan = (list: string, length: number) =>
+    [...stored].some(
+      (pointer) =>
+        pointer !== undefined &&
+        pointer.slice(0, pointer.lastIndexOf('/')) === list &&
+        Number(pointer.slice(list.length + 1)) >= length
+    );
+  const isMisplaced = (
+    item: unknown,
+    node: FieldSchema,
+    at: string,
+    list: OmittedList
+  ) => {
+    const place = placeOf(item);
+    const pointer = pointerOf(place);
+    if (pointer === undefined || resolved.has(pointer)) return false;
+    const old = given.get(place ?? '');
+    if (sent === undefined && !hasLostFields(item, old, node)) return false;
+    const { from } = list;
+    if (from === undefined || !pointer.startsWith(`${from}/`)) return true;
+    return (
+      pointer.slice(from.length) !== at.slice(list.at.length) &&
+      !holdsMoreThan(from, list.length)
+    );
+  };
+  const visit = (
+    value: unknown,
+    nodes: Fields,
+    pointer: string,
+    source: string | undefined,
+    outer?: OmittedList
+  ): boolean =>
+    listsOf(value, nodes).some(({ node, items, ...list }) => {
+      const at = `${pointer}${list.pointer}`;
+      const from = source === undefined ? undefined : source + list.pointer;
+      const omitted =
+        outer ?? (origins[at] ? undefined : { at, from, length: items.length });
+      return items.some((item, index) => {
+        const here = `${at}/${index}`;
+        return (
+          (omitted !== undefined && isMisplaced(item, node, here, omitted)) ||
+          visit(
+            item,
+            fieldsetOf(node, item) ?? [],
+            here,
+            placed.get(here),
+            omitted
+          )
+        );
+      });
+    });
+  return visit(document, fields, '', '');
+};
+
+/** The message of a save that `canMisplaceFields` stops. */
+export const MISPLACED_FIELDS_MESSAGE =
+  'A save hook moved or replaced list items, so fields that only the file holds could be lost.';
 
 /**
  * The new place of each stored item after a save. `document` is what the editor
@@ -727,6 +877,28 @@ const keyOf = (value: unknown): string =>
       : entry
   );
 
+// An object that the file does not state reads the same as one that holds no
+// declared value, so a file that gains only undeclared fields keeps its key.
+const statedOnly = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(statedOnly);
+  if (!isPlainObject(value)) return value;
+  const { [ABSENT_OBJECT_KEY]: marker, ...rest } = value;
+  const stated = Object.entries(rest).flatMap(([key, entry]) => {
+    const next = statedOnly(entry);
+    const isEmpty = next == null || (Array.isArray(next) && next.length === 0);
+    return isEmpty ? [] : [[key, next] as const];
+  });
+  return marker !== undefined && stated.length === 0
+    ? undefined
+    : Object.fromEntries(stated);
+};
+
+interface HeldFields {
+  /** The JSON Pointer of the nested list, without positions. Empty for the item itself. */
+  at: string;
+  values: ReadonlyMap<string, string>;
+}
+
 interface ItemFacts {
   item: unknown;
   index: number;
@@ -734,23 +906,54 @@ interface ItemFacts {
   declared: string;
   /** The item's own undeclared fields. Not set when it has none. */
   undeclared: string | undefined;
-  /** Its undeclared fields together, then each one, those of nested items included. */
-  traces: ReadonlySet<string>;
+  /** The undeclared fields of the item and of each nested item that has some. */
+  held: HeldFields[];
   listsHoldUndeclared: boolean;
 }
 
-const tracesOf = (item: unknown, node: FieldSchema): string[] => {
+const heldFieldsOf = (
+  item: unknown,
+  node: FieldSchema,
+  at = ''
+): HeldFields[] => {
   const fields = fieldsetOf(node, item);
   if (!fields || !isRecord(item)) return [];
+  const own = undeclaredOf(item, fields, node.templates !== undefined);
+  const values = new Map(own.map(([key, value]) => [key, keyOf(value)]));
   return [
-    ...undeclaredOf(item, fields, node.templates !== undefined).map(keyOf),
+    ...(values.size > 0 ? [{ at, values }] : []),
     ...listsOf(item, fields).flatMap((list) =>
       list.items.flatMap((child) =>
-        tracesOf(child, list.node).map((trace) => `${list.pointer} ${trace}`)
+        heldFieldsOf(child, list.node, `${at}${list.pointer}`)
       )
     ),
   ];
 };
+
+const hasLostFields = (now: unknown, old: unknown, node: FieldSchema) => {
+  const tracesIn = (item: unknown) =>
+    heldFieldsOf(item, node).flatMap(({ at, values }) =>
+      [...values].map(([key, value]) => traceOf(at, key, value))
+    );
+  const kept = new Set(tracesIn(now));
+  return tracesIn(old).some((trace) => !kept.has(trace));
+};
+
+const traceOf = (at: string, key: string, value: string) =>
+  JSON.stringify([at, key, value]);
+
+const tracesOf = ({ undeclared, held }: ItemFacts): string[] => [
+  ...(undeclared === undefined ? [] : [undeclared]),
+  ...held.flatMap(({ at, values }) =>
+    [...values].map(([key, value]) => traceOf(at, key, value))
+  ),
+];
+
+// Two items that give one hidden field different values are not the same item.
+const conflict = (a: HeldFields, b: HeldFields): boolean =>
+  [...a.values].some(
+    ([key, value]) => b.values.has(key) && b.values.get(key) !== value
+  );
 
 const factsOf = (
   item: unknown,
@@ -770,12 +973,9 @@ const factsOf = (
     item,
     index,
     content: keyOf(withoutStoredItemMarks(item)),
-    declared: keyOf(asNewItem(item, node)),
+    declared: keyOf(statedOnly(asNewItem(item, node))),
     undeclared,
-    traces: new Set([
-      ...(undeclared === undefined ? [] : [undeclared]),
-      ...tracesOf(item, node),
-    ]),
+    held: heldFieldsOf(item, node),
     listsHoldUndeclared: !fields || listsHoldUndeclared(item, fields),
   };
 };
@@ -801,8 +1001,9 @@ const onceInBoth = (
 // Pairs each old item with the new item that it still is, and never guesses.
 // Equal items are the same item. After that, an item needs one candidate that no
 // other item claims, and a key that no other item has: its declared content, or
-// an undeclared value. Items that hold the same undeclared fields and no nested
-// ones can take each other's place, because no field changes hands.
+// an undeclared value while no other undeclared field disagrees. Items that hold
+// the same undeclared fields and no nested ones can take each other's place,
+// because no field changes hands.
 const pairItems = (olds: unknown[], news: unknown[], node: FieldSchema) => {
   const before = olds.map((item, index) => factsOf(item, index, node));
   const after = news.map((item, index) => factsOf(item, index, node));
@@ -817,9 +1018,26 @@ const pairItems = (olds: unknown[], news: unknown[], node: FieldSchema) => {
     pairs.push([old.item, match.item]);
   };
   const ownContent = onceInBoth(before, after, ({ declared }) => [declared]);
-  const ownTraces = onceInBoth(before, after, ({ traces }) => [...traces]);
-  const sharesTrace = (a: ItemFacts, b: ItemFacts) =>
-    [...a.traces].some((trace) => ownTraces.has(trace) && b.traces.has(trace));
+  const ownTraces = onceInBoth(before, after, tracesOf);
+  const sameHolder = (a: HeldFields, b: HeldFields) =>
+    a.at === b.at &&
+    !conflict(a, b) &&
+    [...a.values].some(
+      ([key, value]) =>
+        b.values.get(key) === value && ownTraces.has(traceOf(a.at, key, value))
+    );
+  const sharesTrace = (a: ItemFacts, b: ItemFacts) => {
+    const isOther = a.held.some(
+      (own) =>
+        own.at === '' &&
+        b.held.some((other) => other.at === '' && conflict(own, other))
+    );
+    if (isOther) return false;
+    return (
+      (sameUndeclared(a, b) && ownTraces.has(a.undeclared ?? '')) ||
+      a.held.some((own) => b.held.some((other) => sameHolder(own, other)))
+    );
+  };
   const sameUndeclared = (a: ItemFacts, b: ItemFacts) =>
     a.undeclared !== undefined && a.undeclared === b.undeclared;
   const isLinked = (a: ItemFacts, b: ItemFacts) =>
@@ -863,10 +1081,12 @@ const pairItems = (olds: unknown[], news: unknown[], node: FieldSchema) => {
 };
 
 // `value` with the undeclared fields that `source` holds, in its object fields
-// too. The editor cannot edit them, so the stored ones always win.
+// too. The editor cannot edit them, so the stored ones always win. An object that
+// the draft removed from `was` stays removed.
 const withUndeclaredOf = (
   value: Record<string, unknown>,
   source: unknown,
+  was: unknown,
   fields: Fields,
   hasTemplate: boolean
 ): Record<string, unknown> => {
@@ -874,14 +1094,16 @@ const withUndeclaredOf = (
   for (const key of undeclaredKeysOf(value, fields, hasTemplate)) {
     delete out[key];
   }
+  const isAbsent = isAbsentObject(value);
+  const isRemoved = isAbsent && isRecord(was) && !isAbsentObject(was);
   const held =
-    isRecord(source) &&
-    !isAbsentObject(value) &&
-    templateOf(source) === templateOf(value)
+    isRecord(source) && !isRemoved && templateOf(source) === templateOf(value)
       ? source
       : {};
-  for (const key of undeclaredKeysOf(held, fields, hasTemplate)) {
-    out[key] = held[key];
+  const gained = undeclaredKeysOf(held, fields, hasTemplate);
+  for (const key of gained) out[key] = held[key];
+  if (isAbsent && gained.length > 0) {
+    out[ABSENT_OBJECT_KEY] = fields.map(({ name }) => name);
   }
   for (const node of fields) {
     const child = out[node.name];
@@ -890,6 +1112,7 @@ const withUndeclaredOf = (
       out[node.name] = withUndeclaredOf(
         child,
         held[node.name],
+        isRecord(was) ? was[node.name] : undefined,
         nested,
         node.templates !== undefined
       );
@@ -905,12 +1128,22 @@ const markOldDraft = (value: unknown, was: TinaDocument, fields: Fields) => {
   const marked = markOwnItems(was, fields, 'draft');
   const places = new Map<unknown, string>();
   const doubts = new Map<unknown, string[]>();
+  const isUnmarked = (item: unknown) => placeOf(item) === undefined;
+  const isOld = (item: unknown) =>
+    placeOf(item)?.startsWith(placeAt('draft', '')) === true;
   const visit = (draft: unknown, before: unknown, nodes: Fields) => {
-    const olds = itemsByList(before, nodes);
+    const lists = itemsByList(before, nodes);
     for (const { node, items, pointer } of listsOf(draft, nodes)) {
+      const olds = lists.get(pointer) ?? [];
+      for (const item of items) {
+        const place = placeOf(item);
+        const old = olds.find((other) => placeOf(other) === place);
+        if (place === undefined || !old) continue;
+        visit(item, old, fieldsetOf(node, item) ?? []);
+      }
       const { pairs, lost, free } = pairItems(
-        olds.get(pointer) ?? [],
-        items,
+        olds.filter(isOld),
+        items.filter(isUnmarked),
         node
       );
       for (const [old, item] of pairs) {
@@ -950,7 +1183,10 @@ export const rebaseItems = (
   now: unknown,
   node: FieldSchema
 ): unknown => {
-  const places = new Map<string, { to: string; current: unknown }>();
+  const places = new Map<
+    string,
+    { to: string | undefined; current: unknown; old: unknown }
+  >();
   const unclear = new Set<string>();
   const inField = (field: unknown) => ({ [node.name]: field });
   const pair = (before: unknown, after: unknown, fields: Fields) => {
@@ -966,8 +1202,14 @@ export const rebaseItems = (
       for (const [old, current] of pairs) {
         const from = placeOf(old);
         const to = placeOf(current);
-        if (from !== undefined && to !== undefined) {
-          places.set(from, { to, current });
+        // The file can hold the key of the mark as content. An item like that
+        // has no place, so only an equal one is clearly the same.
+        const isSame =
+          to !== undefined ||
+          keyOf(withoutStoredItemMarks(old)) ===
+            keyOf(withoutStoredItemMarks(current));
+        if (from !== undefined && isSame) {
+          places.set(from, { to, current, old });
         } else if (from !== undefined) {
           unclear.add(from);
         }
@@ -1013,12 +1255,17 @@ export const rebaseItems = (
         ? withUndeclaredOf(
             mapLists(item, fields, place),
             held.current,
+            held.old,
             fields,
             list.templates !== undefined
           )
         : item;
-      return { ...placed, [STORED_ITEM_KEY]: held.to };
+      return held.to === undefined
+        ? placed
+        : { ...placed, [STORED_ITEM_KEY]: held.to };
     });
   const placed = mapLists(inField(value), [node], place);
-  return withUndeclaredOf(placed, inField(now), [node], false)[node.name];
+  return withUndeclaredOf(placed, inField(now), inField(was), [node], false)[
+    node.name
+  ];
 };

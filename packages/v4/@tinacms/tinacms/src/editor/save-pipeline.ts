@@ -16,11 +16,13 @@ import {
 import { digestShape, ingestShape } from '../core/form/ingest';
 import {
   blockOriginsOf,
+  canMisplaceFields,
   copyWithMarks,
   fieldErrorsBefore,
   keepUnchangedFields,
   markNewItems,
   markOwnItems,
+  MISPLACED_FIELDS_MESSAGE,
   movePlaces,
   placesAfterSave,
   withoutHiddenMarks,
@@ -121,7 +123,7 @@ const markNewItemsInForm = (
   for (const { name } of shape.fields) {
     const address = toFieldAddress(name);
     for (const write of writesBetween(address, values[name], marked[name])) {
-      bindings.setItemMark(write.address, write.value);
+      bindings.settleValue(write.address, write.value);
     }
   }
 };
@@ -137,7 +139,7 @@ const adoptSavedValues = (
   saved: FormValues,
   revision: string | undefined,
   settleItems: (value: unknown) => unknown,
-  setValue: (address: FieldAddress, value: unknown) => void
+  bindings: () => FormBindings | undefined
 ): (Adopted & { rewritten: boolean }) | null => {
   const store = useFormStore.getState();
   const open = store.forms[formId];
@@ -160,7 +162,7 @@ const adoptSavedValues = (
     next: unknown
   ) => {
     for (const write of writesBetween(address, current, next)) {
-      setValue(write.address, write.value);
+      bindings()?.settleValue(write.address, write.value);
     }
   };
   let rewritten = false;
@@ -186,7 +188,7 @@ const adoptSavedValues = (
       withoutStoredSentinels(submitted[address], saved[address], 'submitted')
     );
     if (!open.equal(address, sent, saved[address])) {
-      setValue(address, saved[address]);
+      bindings()?.setValue(address, saved[address]);
       rewritten = true;
       continue;
     }
@@ -557,7 +559,7 @@ const refusalInForm = (
     unhooked
   );
   return message !== undefined
-    ? new ContentError('write-refused', message)
+    ? new ContentError('unplaced-validation', message)
     : new ContentError(cause.code, cause.detail, fieldErrors);
 };
 
@@ -664,6 +666,18 @@ export function saveDocument(
                 unhooked
               ),
             };
+      if (
+        origin &&
+        canMisplaceFields(
+          placed,
+          shape.fields,
+          origin.blockOrigins,
+          unhooked,
+          origin.baseRef
+        )
+      ) {
+        throw new ContentError('unplaced-validation', MISPLACED_FIELDS_MESSAGE);
+      }
       stopIfStale();
       stage('write');
       let saved: void | SavedDocument;
@@ -700,7 +714,7 @@ export function saveDocument(
           revision,
           (value) =>
             places ? movePlaces(value, places) : withoutStoredItemMarks(value),
-          (address, value) => bindings()?.setValue(address, value)
+          bindings
         );
       if (adopted) report(adopted);
       if (adopted?.rewritten) bindings()?.reseedFields();

@@ -8,6 +8,7 @@ import {
   isContentWriteError,
   isInvalidSaveInputError,
   isProviderRefusalError,
+  isUnplacedValidationError,
 } from '../core/content/contract';
 import { isHookRejectedError } from '../core/form/hooks';
 import { isRequestBodyTooLargeError } from '../core/request-body';
@@ -57,6 +58,13 @@ export const toErrorResponse = (cause: unknown, label: string): Response => {
   }
   if (isHookRejectedError(cause)) {
     return errorResponse(422, CONTENT_REFUSALS.hookRejected, cause.message);
+  }
+  if (isUnplacedValidationError(cause)) {
+    return errorResponse(
+      422,
+      CONTENT_REFUSALS.unplacedValidation,
+      cause.message
+    );
   }
   if (isInvalidSaveInputError(cause)) {
     return errorResponse(400, 'invalid-input', cause.message);

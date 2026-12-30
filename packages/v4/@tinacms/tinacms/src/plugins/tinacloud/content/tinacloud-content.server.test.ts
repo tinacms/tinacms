@@ -50,7 +50,7 @@ const stubTinaCloud = (answerWrite?: () => Response) => {
     return Response.json({
       data: {
         updateDocument: {
-          _sys: { path: variables.path },
+          _sys: { path: variables.path, revision: 'r1' },
           _values: variables.params,
         },
       },
@@ -97,6 +97,7 @@ describe('tinaCloud() content/update on the site server', () => {
       entry: {
         path: 'content/posts/a.mdx',
         document: { title: 'HI', savedBy: tinaCloudUser.id },
+        revision: 'r1',
       },
       hookWarnings: [],
     });
@@ -340,7 +341,7 @@ describe('tinaCloud() content/create on the site server', () => {
       return Response.json({
         data: {
           document: existing
-            ? { _sys: { path: variables.path }, _values: {} }
+            ? { _sys: { path: variables.path, revision: 'r1' }, _values: {} }
             : null,
         },
       });
@@ -505,7 +506,10 @@ describe('tinaCloud() content/get and content/list on the site server', () => {
           data: {
             document:
               variables.path === 'content/posts/a.mdx'
-                ? { _sys: { path: variables.path }, _values: { title: 'A' } }
+                ? {
+                    _sys: { path: variables.path, revision: 'r1' },
+                    _values: { title: 'A' },
+                  }
                 : null,
           },
         });
@@ -563,6 +567,7 @@ describe('tinaCloud() content/get and content/list on the site server', () => {
       expect(await response.json()).toEqual({
         path: 'content/posts/a.mdx',
         document: { title: 'A' },
+        revision: 'r1',
       });
       const [call] = contentCalls(fetchMock);
       expect(call?.[0]).toBe(contentUrl('abc', 'main'));

@@ -267,6 +267,19 @@ keep the fields that the schema does not declare on the right item.
   item again from its declared fields: the document before the hook shows what
   the item held. A server hook does not add origins to a list that arrived
   with none.
+- A client hook can remove the undeclared fields before the server hooks run. When
+  a server hook then builds a stored item again, or replaces it with an item of
+  the same template, the list has no origins.
+- A provider can accept a list with no origins when the stored list reads the
+  same, or holds no undeclared field. So a save stops before the write when hooks
+  remove undeclared fields from an item, and also move it to another list or
+  replace an item next to it. The editor reads the reason.
+- The server cannot tell whether a client hook removed undeclared fields. So, for
+  a save with a `revision` and origins, it can also refuse a server hook when no
+  field is at risk. This can happen when the hook moves an item to another list,
+  also an empty one, or removes an item and adds a different one.
+- A hook that builds an item again in another list leaves no mark to follow. The
+  item is new there, and its undeclared fields are lost with no message.
 - The field errors of a refused save name the document that the hooks returned.
   They go back to the item that the editor has. A plain value goes back only to
   an equal value. When any message has no such item, the document shows all the
@@ -279,11 +292,14 @@ keep the fields that the schema does not declare on the right item.
 - A file can hold its own `__tina_stored__` key. A save keeps that content
   unless the value matches the reserved mark format, a string beginning with
   `\u0000tina:` followed by a revision, `#` and an item path such as `/blocks/0`.
-  An item with its own key gets no mark, and its list has no origins.
+  An item with its own key gets no mark, and its list has no origins. Resume
+  accepts such an item only when the document holds an equal one.
 - After Resume on a document that changed, an item keeps its place when one item
   of the document clearly matches it: the same content, or the only one with the
-  same declared content or the same undeclared fields. The save then keeps the
-  undeclared fields that the document holds now.
+  same declared content or the same undeclared fields. Items that give one
+  undeclared field different values do not match by their undeclared fields. The
+  save then keeps the undeclared fields that the document holds now, but not
+  those of an object that the draft removed.
 - Resume stops when no match is clear and the document has an unmatched item of
   the same template that holds undeclared fields. The form does not change, and
   the edits keep waiting.

@@ -69,7 +69,7 @@ const stubTinaCloud = (
       return Response.json({
         data: {
           updateDocument: {
-            _sys: { path: variables.path },
+            _sys: { path: variables.path, revision: 'r1' },
             _values: variables.params,
           },
         },
@@ -313,7 +313,7 @@ describe('update_document on TinaCloud', () => {
           return Response.json({
             data: {
               updateDocument: {
-                _sys: { path: variables.path },
+                _sys: { path: variables.path, revision: 'r1' },
                 _values: saved,
               },
             },
@@ -324,7 +324,10 @@ describe('update_document on TinaCloud', () => {
         if (reads === 1) await firstRead;
         return Response.json({
           data: {
-            document: { _sys: { path: variables.path }, _values: saved },
+            document: {
+              _sys: { path: variables.path, revision: 'r1' },
+              _values: saved,
+            },
           },
         });
       })

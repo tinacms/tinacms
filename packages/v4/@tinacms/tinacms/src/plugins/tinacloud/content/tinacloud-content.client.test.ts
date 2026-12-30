@@ -53,7 +53,7 @@ const page = (rows: Row[], endCursor: string | null) => ({
 });
 
 const hello = {
-  _sys: { path: 'content/posts/hello.mdx' },
+  _sys: { path: 'content/posts/hello.mdx', revision: 'r1' },
   _values: { title: 'Hello' },
 };
 
@@ -132,12 +132,15 @@ describe('TinaCloud content slice', () => {
       if (query.includes('updateDocument')) {
         return Response.json({
           data: {
-            updateDocument: { _sys: { path }, _values: variables.params },
+            updateDocument: {
+              _sys: { path, revision: 'r1' },
+              _values: variables.params,
+            },
           },
         });
       }
       return Response.json({
-        data: { document: { _sys: { path }, _values: stored } },
+        data: { document: { _sys: { path, revision: 'r1' }, _values: stored } },
       });
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -171,7 +174,12 @@ describe('TinaCloud content slice', () => {
       path,
       params: expected,
     });
-    expect(saved).toEqual({ path, title: 'Hello', document: expected });
+    expect(saved).toEqual({
+      path,
+      title: 'Hello',
+      document: expected,
+      revision: 'r1',
+    });
   });
 
   it("gets a document from the project's default branch", async () => {
@@ -179,6 +187,7 @@ describe('TinaCloud content slice', () => {
     expect(await content().get('post', 'content/posts/hello.mdx')).toEqual({
       path: 'content/posts/hello.mdx',
       document: { title: 'Hello' },
+      revision: 'r1',
     });
     expect(contentCalls(fetchMock)).toEqual([
       {
@@ -421,6 +430,7 @@ describe('TinaCloud content slice', () => {
       path: 'content/posts/hello.mdx',
       title: 'Hello',
       document: { title: 'Hello' },
+      revision: 'r1',
     });
     expect(contentCalls(fetchMock)[0].variables).toEqual({
       collection: 'post',

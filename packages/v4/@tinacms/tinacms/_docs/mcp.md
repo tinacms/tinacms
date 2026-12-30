@@ -85,8 +85,9 @@ TinaCloud project settings.
 - On a host with many server instances (serverless), two calls at the same
   time can go to different instances, and one edit can be lost.
 - An MCP save and an admin save at the same time follow last write wins, unless
-  the content provider gives a `revision`. TinaCloud does, so a save of an old
-  version answers `conflict`.
+  the content provider gives a `revision`. TinaCloud does. It answers `conflict`
+  if the document changes while `update_document` runs. The tool does not detect
+  a change made between `get_document` and `update_document`.
 - TinaCloud refuses a change to a list whose items hold fields that the schema
   does not declare. The tool cannot say which stored item each new one was.
 - The `path` of `create_document` has the form
@@ -239,6 +240,9 @@ A failed tool call answers `isError: true` with one of these codes:
 - `document-busy`: another change to the same document is still saving.
 - `validation`: a validator failed. `fieldErrors` names each field.
 - `hook-rejected`: a server save hook refused the change.
+- `unplaced-validation`: a validator failed on a value that a server save hook
+  changed, and no field of the sent document matches it. The message is the
+  validator's own.
 - `forbidden`: the editor has no permission for this operation.
 - `unauthorized`: the session ended during the call. Sign in again.
 - `name-taken`: a document with that path already exists.

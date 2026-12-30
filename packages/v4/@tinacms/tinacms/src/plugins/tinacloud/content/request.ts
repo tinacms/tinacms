@@ -81,7 +81,7 @@ const requestGraphQL = async <Data>(
 };
 
 const documentSchema = z.object({
-  _sys: z.object({ path: z.string(), revision: z.string().nullish() }),
+  _sys: z.object({ path: z.string(), revision: z.string().min(1) }),
   _values: z.record(z.unknown()),
 });
 
@@ -91,7 +91,7 @@ export const toDocumentEntry = ({
 }: z.infer<typeof documentSchema>): DocumentEntry => ({
   path,
   document: _values,
-  ...(revision ? { revision } : {}),
+  revision,
 });
 
 const DOCUMENT_QUERY = `query($collection: String!, $path: String!) {
@@ -198,11 +198,7 @@ export const createDocument = async (
       client,
       branch,
       z.object({
-        createDocument: documentSchema.extend({
-          _sys: documentSchema.shape._sys.extend({
-            revision: z.string().min(1),
-          }),
-        }),
+        createDocument: documentSchema,
       }),
       CREATE_MUTATION,
       { collection, path, params }

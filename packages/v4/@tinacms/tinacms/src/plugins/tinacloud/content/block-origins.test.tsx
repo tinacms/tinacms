@@ -407,23 +407,48 @@ describe('Blocks saved to TinaCloud from the form', () => {
     await waitFor(() => expect(screen.queryByText(REFUSED)).toBeNull());
   });
 
+  const levels: CollectionSchema = {
+    ...collapsible,
+    fields: collapsible.fields.map((field) =>
+      field.name === 'blocks' ? { ...field, display: undefined } : field
+    ),
+  };
+  const addBlock = async (label: string) => {
+    const picker = await openBlockPicker(await listNamed('Blocks'));
+    await userEvent.click(within(picker).getByRole('button', { name: /CTA/ }));
+    await userEvent.type(
+      await screen.findByRole('textbox', { name: /^Label/ }),
+      label
+    );
+  };
+
+  const rewriteTitle = () => {
+    respond = (query, variables) =>
+      answer(query, {
+        ...variables,
+        params: { ...variables.params, title: 'Rewritten' },
+      });
+  };
+
+  it('keep a block open that was added after a save of kept edits', async () => {
+    const first = openDocument(levels);
+    await addBlock('One');
+    first.unmount();
+    openDocument(levels);
+    await listNamed('Blocks');
+    await save();
+    await saved();
+    await addBlock('Two');
+    rewriteTitle();
+    await save();
+    await saved();
+    expect(stored.title).toBe('Rewritten');
+    expect(await screen.findByRole('textbox', { name: /^Label/ })).toHaveValue(
+      'Two'
+    );
+  });
+
   it('keep a block open that was added between a failed save and one that rewrites the form', async () => {
-    const levels: CollectionSchema = {
-      ...collapsible,
-      fields: collapsible.fields.map((field) =>
-        field.name === 'blocks' ? { ...field, display: undefined } : field
-      ),
-    };
-    const addBlock = async (label: string) => {
-      const picker = await openBlockPicker(await listNamed('Blocks'));
-      await userEvent.click(
-        within(picker).getByRole('button', { name: /CTA/ })
-      );
-      await userEvent.type(
-        await screen.findByRole('textbox', { name: /^Label/ }),
-        label
-      );
-    };
     openDocument(levels);
     await addBlock('One');
     respond = (query, variables) => {
@@ -444,17 +469,28 @@ describe('Blocks saved to TinaCloud from the form', () => {
       )
     );
     await addBlock('Two');
-    respond = (query, variables) =>
-      answer(query, {
-        ...variables,
-        params: { ...variables.params, title: 'Rewritten' },
-      });
+    rewriteTitle();
     await save();
     await saved();
     expect(stored.title).toBe('Rewritten');
     expect(await screen.findByRole('textbox', { name: /^Label/ })).toHaveValue(
       'Two'
     );
+  });
+
+  it('do not gain an empty value for a field that the file does not state', async () => {
+    stored = { title: 'Hello', blocks: [{ _template: 'cta', tracking: 'a' }] };
+    openDocument();
+    await userEvent.type(
+      await screen.findByRole('textbox', { name: /^Title/ }),
+      '!'
+    );
+    await save();
+    await saved();
+    expect(stored).toEqual({
+      title: 'Hello!',
+      blocks: [{ _template: 'cta', tracking: 'a' }],
+    });
   });
 
   it('show an unknown block without its mark', async () => {

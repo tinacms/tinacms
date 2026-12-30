@@ -245,12 +245,14 @@ export function TinaProvider({
 const seedSignatureOf = (
   formId: FormId,
   userId: DraftUserScope,
-  seedValues: TinaDocument
+  seedValues: TinaDocument,
+  isKept: boolean
 ) =>
   JSON.stringify([
     formId,
     userId === undefined ? 'unscoped' : userId,
     seedValues,
+    isKept,
   ]);
 
 const readKeptSeed = (
@@ -301,7 +303,14 @@ const syncSeededForm = (
   seededFormId.current = formId;
   useFormStore.getState().registerForm(formId, incoming, equal, revision);
   useFormStore.getState().registerCollection(formId, collectionName);
-  const signature = seedSignatureOf(formId, userId, seedValues);
+  // The form can hold newer values than its kept seed. A document that takes the
+  // place of the seed resets the form, also when both read the same.
+  const signature = seedSignatureOf(
+    formId,
+    userId,
+    seedValues,
+    seedValues === keptSeed
+  );
   if (seededSignature.current === null) {
     seededSignature.current = signature;
     return;
@@ -686,7 +695,12 @@ export function FormProvider({
       readOpeningScope(formId, toFormValues(ingested), revision) !== undefined,
     [formId, userId, ingested, equal, revision]
   );
-  const seedValues = resolveSeedValues(keepsIncoming, kept.seed, ingested);
+  // The kept values seed the form only until it loads another version. After that
+  // they are out of date, also when the store keeps newer values again.
+  const [spent, setSpent] = useState<typeof kept | null>(null);
+  if (!keepsIncoming && kept.seed !== null && spent !== kept) setSpent(kept);
+  const keptSeed = spent === kept ? null : kept.seed;
+  const seedValues = resolveSeedValues(keepsIncoming, keptSeed, ingested);
   const resolver = buildFormResolver(collection, registry, validators, formId);
   const methods = useForm<TinaDocument>({
     defaultValues: seedValues,
@@ -723,7 +737,7 @@ export function FormProvider({
     revision,
     equal,
     seedValues,
-    kept.seed,
+    keptSeed,
     methods.reset,
     dropUploadTargets,
     collection.name,
@@ -790,7 +804,7 @@ export function FormProvider({
           rememberSaved({ ...methods.getValues() });
           methods.setValue(address, value);
         },
-        setItemMark: (address, mark) => methods.setValue(address, mark),
+        settleValue: (address, value) => methods.setValue(address, value),
         setServerErrors: (errors) => {
           for (const [address, messages] of Object.entries(errors)) {
             methods.setError(address, toFieldErrorEntry(messages));

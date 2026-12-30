@@ -43,7 +43,7 @@ const CONTRACT_HEADERS = {
 };
 
 const hello = {
-  _sys: { path: 'content/posts/hello.mdx' },
+  _sys: { path: 'content/posts/hello.mdx', revision: 'r1' },
   _values: { title: 'Hello' },
 };
 
@@ -95,6 +95,26 @@ describe('fetchDocument', () => {
     expect(failure).toBeInstanceOf(TinaCloudGraphQLError);
     expect(failure).toMatchObject({ errors, message: 'Title is required.' });
   });
+
+  it.each([
+    ['no revision', {}],
+    ['a null revision', { revision: null }],
+    ['a blank revision', { revision: '' }],
+  ])(
+    'rejects a document with %s, on a read and on an update',
+    async (_name, given) => {
+      const document = { _sys: { path: 'x.mdx', ...given }, _values: {} };
+      const unknown = { message: expect.stringContaining('unknown format') };
+      stubFetch(Response.json({ data: { document } }));
+      await expect(
+        fetchDocument(client, 'main', 'post', 'x.mdx')
+      ).rejects.toMatchObject(unknown);
+      stubFetch(Response.json({ data: { updateDocument: document } }));
+      await expect(
+        updateDocument(client, 'main', 'post', 'x.mdx', {})
+      ).rejects.toMatchObject(unknown);
+    }
+  );
 
   it('rejects a response in an unknown format', async () => {
     stubFetch(Response.json({ data: { document: { _values: {} } } }));

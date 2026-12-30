@@ -7,6 +7,9 @@ const CONTENT_WRITE: unique symbol = Symbol.for('tinacms.error.content-write');
 const INVALID_SAVE_INPUT: unique symbol = Symbol.for(
   'tinacms.error.invalid-save-input'
 );
+const UNPLACED_VALIDATION: unique symbol = Symbol.for(
+  'tinacms.error.unplaced-validation'
+);
 const BODY_TOO_LARGE: unique symbol = Symbol.for(
   'tinacms.error.body-too-large'
 );
@@ -17,6 +20,9 @@ class SecondCopyHookRejectedError extends Error {
 }
 class SecondCopyContentWriteError extends Error {
   readonly [CONTENT_WRITE] = true;
+}
+class SecondCopyUnplacedValidationError extends Error {
+  readonly [UNPLACED_VALIDATION] = true;
 }
 class SecondCopyInvalidSaveInputError extends Error {
   readonly [INVALID_SAVE_INPUT] = true;
@@ -29,6 +35,11 @@ describe('toErrorResponse', () => {
   it.each([
     [new SecondCopyHookRejectedError('No'), 422, 'hook-rejected'],
     [new SecondCopyContentWriteError('Repair it'), 400, 'write-refused'],
+    [
+      new SecondCopyUnplacedValidationError('Too short.'),
+      422,
+      'unplaced-validation',
+    ],
     [new SecondCopyInvalidSaveInputError('Bad input'), 400, 'invalid-input'],
     [new SecondCopyRequestBodyTooLargeError('Too big'), 413, 'body-too-large'],
   ])(
