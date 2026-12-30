@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
+import type { UserId } from '../core/auth/contract';
 import { toFieldAddress } from '../core/field/address';
 import { limitStorage, usedStorage } from '../test/storage-budget';
 import {
@@ -201,6 +202,40 @@ describe('the drafts of a rename', () => {
     expect(live(to)).toBe('Mine');
     expect(waiting(to)).toEqual(['Theirs']);
     expect(live(from)).toBeUndefined();
+  });
+
+  it('keeps both texts when two tabs differed before the rename', () => {
+    open();
+    type('Mine');
+    otherTab(from, 'Theirs');
+    finish();
+    expect(live(to)).toBe('Mine');
+    expect(waiting(to)).toEqual(['Theirs']);
+  });
+
+  it('keeps a draft another tab stores under the new name before the finish', () => {
+    open();
+    type('Mine');
+    const move = copy();
+    otherTab(to, 'Theirs');
+    finish(move);
+    expect(live(to)).toBe('Mine');
+    expect(waiting(to)).toEqual(['Theirs']);
+  });
+
+  it('moves the drafts of the user the rename started with', () => {
+    const [first, second] = ['u1', 'u2'] as UserId[];
+    useFormStore.setState({ userId: first });
+    writeDraft(from, draft('First'), first);
+    writeDraft(from, draft('Second'), second);
+    const move = copy();
+    useFormStore.setState({ userId: second });
+    finish(move);
+    expect(
+      readWaitingDrafts(to, first).map(({ values }) => values.title)
+    ).toEqual(['First']);
+    expect(readDraft(from, second)?.values.title).toBe('Second');
+    expect(readDraft(to, second)).toBeUndefined();
   });
 
   it('keeps both copies when another tab opens the new name and resumes', () => {

@@ -1377,6 +1377,36 @@ describe('renames with unsaved drafts', () => {
     expect(readDraft(toFormId(hello), undefined, 'two')).toEqual(theirs);
   });
 
+  it.each([
+    ['save', () => readFormStore().markSaved(toFormId(hello))],
+    ['discard', () => readFormStore().discardEdits(toFormId(hello))],
+  ])('renames at full storage after a %s of typed edits', async (_way, out) => {
+    const storage = limitStorage();
+    const content = provider();
+    const result = actions(content);
+    keepEditsTo(hello, long);
+    storage.fill();
+    const rename = () => act(() => result.current.renameDocument(hello, moved));
+    await expect(rename()).rejects.toThrow(refusal);
+    out();
+    await rename();
+    expect(content.rename).toHaveBeenCalledOnce();
+  });
+
+  it('renames a folder again after a tab closed during the rename', async () => {
+    const { content } = heldRename();
+    const fresh = 'content/posts/a/fresh.mdx';
+    readFormStore().storeNewDocumentDraft(toFormId(fresh), { title: 'Fresh' });
+    // The first tab never gets its answer.
+    void actions(content).current.renameFolder('a', 'b');
+    simulateReload();
+    const next = provider();
+    const result = actions(next);
+    await act(() => result.current.renameFolder('a', 'b'));
+    expect(next.renameFolder).toHaveBeenCalledOnce();
+    expect(textOf('content/posts/b/fresh.mdx')).toBe('Fresh');
+  });
+
   it('keeps every edit when the editor follows the refusal', async () => {
     const storage = limitStorage();
     const content = provider({
