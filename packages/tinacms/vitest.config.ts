@@ -6,6 +6,8 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'happy-dom',
+    // Node 25+ has its own `localStorage`, which stops Vitest installing happy-dom's.
+    execArgv: ['--no-experimental-webstorage'],
   },
   resolve: {
     alias: {

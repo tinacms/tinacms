@@ -10,7 +10,7 @@
     ],
     "license": "Apache-2.0",
     "engines": {
-        "node": "22.x || 24.x"
+        "node": "22.x || 24.x || 26.x"
     },
     "bin": {
         "tinacms": "bin/tinacms"

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { Ora } from 'ora';
 
 // Supported Node majors are derived from this package's own `engines.node`
-// (e.g. "22.x || 24.x"). This package is published and run standalone, so it
+// (e.g. "22.x || 24.x || 26.x"). This package is published and run standalone, so it
 // must declare its own supported versions — the repo root isn't available at
 // runtime.
 function getSupportedMajors(): number[] {
