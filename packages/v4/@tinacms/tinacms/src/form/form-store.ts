@@ -173,8 +173,11 @@ export interface FormStore {
   revealOnOpen: Partial<Record<FormId, true>>;
   /** Forms whose Save Document button is between its click and the end of its save. */
   savePending: Partial<Record<FormId, true>>;
-  /** The first save on the new branch checks these forms against their files. */
-  moved: Partial<Record<FormId, true>>;
+  /**
+   * The first save on the new branch checks these forms against their files. An
+   * `unread` form has not opened on its file there.
+   */
+  moved: Partial<Record<FormId, 'unread' | 'read'>>;
   saveAll: SaveAllState;
   registerCollection: (formId: FormId, collection: string) => void;
   setRevealOnOpen: (formId: FormId) => void;
@@ -736,7 +739,7 @@ export const useFormStore = create<FormStore>()(
                 savePending: moved.reduce(withoutKey, state.savePending),
                 saveAll: IDLE_SAVE_ALL,
                 moved: moved.reduce(
-                  (all, formId) => ({ ...all, [formId]: true as const }),
+                  (all, formId) => ({ ...all, [formId]: 'unread' as const }),
                   state.moved
                 ),
                 forms: moved.reduce((forms, formId) => {
@@ -981,6 +984,9 @@ export const useFormStore = create<FormStore>()(
               (copy) => !before.some((seen) => sameDraft(seen, copy))
             );
             const storage = {
+              moved: state.moved[formId]
+                ? { ...state.moved, [formId]: 'read' as const }
+                : state.moved,
               waiting: sameCopies
                 ? state.waiting
                 : { ...state.waiting, [formId]: copies },
@@ -1002,7 +1008,13 @@ export const useFormStore = create<FormStore>()(
                 : state.draftsVersion + 1,
             };
             if (opening) {
-              if (opening === scope && sameCopies) return state;
+              if (
+                opening === scope &&
+                sameCopies &&
+                state.moved[formId] !== 'unread'
+              ) {
+                return state;
+              }
               return {
                 ...storage,
                 forms: { ...state.forms, [formId]: opening },

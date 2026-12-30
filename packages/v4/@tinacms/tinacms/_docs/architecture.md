@@ -121,10 +121,11 @@ something because it went looking underneath it.
 
 ## 6. Validate, then digest at save
 
-`useFormSave` (`editor/hooks.ts`) first calls react-hook-form's `trigger()`
+`useFormSave` (`editor/form-save.ts`) first calls react-hook-form's `trigger()`
 with no arguments, so every field validates, including a field the editor
 never touched. If any field has a message, save throws `FormValidationError`
-and the form stays dirty (ADR-018 §2). The admin `SaveButton` catches that
+and the form stays dirty (ADR-018 §2). For a document that moved with a branch
+save, the file check runs before this step (ADR-018 §4). The admin `SaveButton` catches that
 error and reads the failing fields from the form store. A blocked Save turns
 into "Resolve N errors" and opens the error summary pane. The button is never
 disabled while blocked. Each row of the pane goes to its field through the

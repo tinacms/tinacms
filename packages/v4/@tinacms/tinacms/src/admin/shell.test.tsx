@@ -4358,8 +4358,8 @@ describe('Save to new branch', () => {
       expect(titleField()).toHaveValue('Other typed');
     });
 
-    // Each way a document moves. B's title is required, and the editor clears it
-    // while the first save reads the file.
+    // Each row moves B in a different way. B's title is required. The editor
+    // clears it while the first save reads the file.
     it.each([
       ['typed in during the save, on screen', 'Save', 'typed', true],
       ['typed in during the save, on screen', 'Save all', 'typed', true],
@@ -4369,7 +4369,7 @@ describe('Save to new branch', () => {
       ['edited earlier, on screen', 'Save all', 'earlier', true],
       ['edited earlier, closed, on a reused name', 'Save all', 'reused', false],
     ])(
-      'writes nothing that validation has not seen: %s, %s',
+      'writes nothing when the title is cleared during the check: %s, %s',
       async (_label, control, when, onScreen) => {
         const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
         onTestFinished(() => errors.mockRestore());
@@ -4385,7 +4385,7 @@ describe('Save to new branch', () => {
         const formId = toFormId(B);
         const title = toFieldAddress('title');
         if (onScreen) expect(titleField()).toHaveValue('Other typed');
-        // Save needs B on screen, so a left document is opened again for it.
+        // Save needs B on screen.
         if (control === 'Save' && !onScreen) await goTo(hashOf(B));
         let read: () => void = () => {};
         holdGetOf = {
@@ -4404,18 +4404,45 @@ describe('Save to new branch', () => {
           act(() => useFormStore.getState().setFieldValue(formId, title, ''));
         }
         await act(async () => read());
-        await waitFor(() => expect(updates).toHaveLength(1));
-        expect(updates[0]).toMatchObject({
-          path: B,
-          value: { title: 'Other typed' },
-        });
         await waitFor(() =>
-          expect(useFormStore.getState().saves[formId]?.phase).toBe('saved')
+          expect(useFormStore.getState().saves[formId]?.phase).not.toBe(
+            'saving'
+          )
         );
+        expect(updates).toHaveLength(0);
         expect(useFormStore.getState().forms[formId]?.values[title]).toBe('');
         expect(readAnyFormDirty()).toBe(true);
       }
     );
+
+    it('writes valid text typed during the check, once', async () => {
+      const { user, finish } = await startBranchSave();
+      await typeInB(user);
+      await finish();
+      let read: () => void = () => {};
+      holdGetOf = {
+        path: B,
+        until: new Promise<void>((resolve) => {
+          read = resolve;
+        }),
+      };
+      await pressSave(user);
+      await waitFor(() =>
+        expect(useFormStore.getState().saves[toFormId(B)]?.phase).toBe('saving')
+      );
+      await user.type(titleField(), ' more');
+      await act(async () => read());
+      await waitFor(() =>
+        expect(within(statusBar()).getByText(/^Saved/)).toBeVisible()
+      );
+      expect(updates).toHaveLength(1);
+      expect(updates[0]).toMatchObject({
+        branch: NEW,
+        path: B,
+        value: { title: 'Other typed more' },
+      });
+      expect(readAnyFormDirty()).toBe(false);
+    });
 
     it('leaves a document edited before the save on the old branch', async () => {
       const C = 'content/posts/earlier.mdx';
@@ -4475,6 +4502,18 @@ describe('Save to new branch', () => {
       await pressSave(user);
       await waitFor(() => expect(titleField()).toHaveValue('Theirs'));
       expect(updates).toHaveLength(0);
+      await user.click(await screen.findByRole('button', { name: 'Resume' }));
+      expect(titleField()).toHaveValue('Mine');
+      expect(readDraft(toFormId(path), undefined, NEW)?.values.title).toBe(
+        'Mine'
+      );
+      await pressSave(user);
+      await waitFor(() => expect(updates).toHaveLength(1));
+      expect(updates[0]).toMatchObject({
+        branch: NEW,
+        path,
+        value: { title: 'Mine' },
+      });
     });
 
     it.each([

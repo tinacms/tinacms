@@ -595,3 +595,41 @@ describe('a form check that ends after the user changed', () => {
     expect(useFormStore.getState().saves[formId]).toBeUndefined();
   });
 });
+
+describe('the values a save writes', () => {
+  it('keeps the class instance a field serializes to', async () => {
+    class Price {
+      toJSON() {
+        return '5';
+      }
+    }
+    const registry = await resolveFieldPlugins(PLUGINS);
+    const descriptor = registry.get('string');
+    if (!descriptor) throw new Error('no string field');
+    let written = '';
+
+    await saveDocument(
+      {
+        formId,
+        path: PATH,
+        collection,
+        hooks: [],
+        registry: new Map(registry).set('string', {
+          ...descriptor,
+          serialize: () => new Price(),
+        }),
+        validators: createValidatorRegistry(
+          await resolveClientSegments(PLUGINS)
+        ),
+      },
+      () => undefined,
+      {
+        write: async (document) => {
+          written = JSON.stringify(document);
+        },
+      }
+    );
+
+    expect(written).toBe('{"title":"5"}');
+  });
+});

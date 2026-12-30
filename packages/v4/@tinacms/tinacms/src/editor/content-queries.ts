@@ -321,9 +321,9 @@ export const useSaveDocument = (): DocumentSave => {
 };
 
 /**
- * The `check` step of a save on the current branch. It checks only a document
- * that moved there with a branch switch. It reads that file again. A file that
- * differs from the editor's starting point stops the save.
+ * The `check` step of a save on the current branch. It reads the file of the
+ * document again. A file that differs from the editor's starting point stops
+ * the save.
  */
 export const useCheckMovedDocument = (): ((
   target: Pick<SaveTarget, 'formId' | 'path' | 'collection'>,
@@ -332,14 +332,13 @@ export const useCheckMovedDocument = (): ((
   const runtime = use(TinaRuntimeContext);
   const reread = useRereadDocument();
   return async ({ formId, path, collection }, values) => {
-    const { moved, forms } = useFormStore.getState();
-    const scope = forms[formId];
+    const scope = useFormStore.getState().forms[formId];
     // The target can describe only one template. Look up the full collection by
     // name.
     const schema = runtime?.schema.collections.find(
       ({ name }) => name === collection.name
     );
-    if (!moved[formId] || !isEdited(scope) || !runtime || !schema) return;
+    if (!isEdited(scope) || !runtime || !schema) return;
     const own = documentShapeOf(schema, toDocument(scope.values)[TEMPLATE_KEY]);
     // The target's shape names the template the save pins (`pinTemplate`).
     const sent = documentShapeOf(collection, values[TEMPLATE_KEY]);

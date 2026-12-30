@@ -1,8 +1,4 @@
-import {
-  hashKey,
-  type QueryClient,
-  useQueryClient,
-} from '@tanstack/react-query';
+import { type QueryClient, useQueryClient } from '@tanstack/react-query';
 import { type RefObject, useEffect, useLayoutEffect, useRef } from 'react';
 import { get } from 'react-hook-form';
 import type { DocumentEntry } from '../core/content/contract';
@@ -26,7 +22,7 @@ import {
   type FormStore,
   type FormValues,
   formStatus,
-  isEdited,
+  openFormIds,
   toDocument,
   toFormId,
   useFormStore,
@@ -97,10 +93,6 @@ interface Persistent {
   click: number;
   follow: number;
   lastOutline: string | null;
-  /** The reference reads that will publish when they end, by query hash. */
-  reading: Set<string>;
-  /** The latest render's publisher, so a read that ends late uses the current branch. */
-  publishAll: () => void;
   frame: number | null;
   /** A `focusout` happened, so the next frame checks whether focus left the form. */
   checkFocusLeft: boolean;
@@ -151,7 +143,21 @@ function createHandlers(deps: Deps) {
   const post = (message: unknown) => {
     if (persistent.heard) target()?.postMessage(message, targetOrigin);
   };
-  const forms = () => useFormStore.getState().forms;
+  // An `unread` form without edits holds the old branch's values. The preview
+  // reads such a form only while its document is open.
+  const forms = (): FormStore['forms'] => {
+    const { forms: all, moved } = useFormStore.getState();
+    return Object.fromEntries(
+      openFormIds(all)
+        .filter(
+          (formId) =>
+            moved[formId] !== 'unread' ||
+            formId === (open && toFormId(open.path)) ||
+            formStatus(all[formId]) === 'dirty'
+        )
+        .map((formId) => [formId, all[formId]])
+    );
+  };
   const follower = () => persistent.follower;
 
   const collectionFor = (path: string): CollectionSchema | undefined => {
@@ -200,21 +206,8 @@ function createHandlers(deps: Deps) {
       contentKeys.document(collection, path, branch)
     )?.document;
 
-  // A form that moved with a branch switch can have no file on the new branch.
-  // Without unsaved edits, the preview drops it, as an ordinary switch does.
-  const dropIfGone = ({ collection, path }: ReferenceTarget) => {
-    const formId = toFormId(path);
-    const { moved, forms, removeForm } = useFormStore.getState();
-    const scope = forms[formId];
-    if (!moved[formId] || formStatus(scope) === 'dirty') return;
-    if (isEdited(scope) && scope.isNew) return;
-    const key = contentKeys.document(collection, path, branch);
-    if (queryClient.getQueryData(key) === null) removeForm(formId);
-  };
-
   // A referenced document's live form wins over its saved copy.
   const resolveReference = (reference: ReferenceTarget) => {
-    dropIfGone(reference);
     const live = forms()[toFormId(reference.path)];
     if (!live) return cachedDocument(reference);
     const collection = collections.find(
@@ -255,18 +248,15 @@ function createHandlers(deps: Deps) {
         branch
       );
       // Test the cache entry, not the document: a null is a cached answer. A failed read is retried.
-      // A read that another caller started is awaited too, to publish its result.
-      if (queryClient.getQueryState(key)?.status === 'success') continue;
-      const read = hashKey(key);
-      if (persistent.reading.has(read)) continue;
-      persistent.reading.add(read);
+      const cached = queryClient.getQueryState(key);
+      if (cached && cached.status !== 'error') continue;
       queryClient
         .fetchQuery({
           queryKey: key,
           queryFn: () => content.get(reference.collection, reference.path),
           staleTime: CONTENT_STALE_TIME,
         })
-        .then(() => persistent.publishAll())
+        .then(publishAll)
         .catch((cause: unknown) => {
           let reason: string;
           if (cause instanceof Error) {
@@ -277,8 +267,7 @@ function createHandlers(deps: Deps) {
           console.warn(
             `Tina could not read "${reference.path}" from the "${reference.collection}" collection, so the preview keeps its path. ${reason}`
           );
-        })
-        .finally(() => persistent.reading.delete(read));
+        });
     }
   };
 
@@ -714,8 +703,6 @@ export function usePreviewConnection(
     click: 0,
     follow: 0,
     lastOutline: null,
-    reading: new Set(),
-    publishAll: () => {},
     frame: null,
     heard: false,
     lastFormFocus: null,
@@ -737,7 +724,6 @@ export function usePreviewConnection(
     persistent,
   });
   persistent.sendOutline = handlers.current.sendOutline;
-  persistent.publishAll = handlers.current.publishAll;
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) =>

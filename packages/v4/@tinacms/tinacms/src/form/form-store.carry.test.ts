@@ -363,7 +363,7 @@ describe('forms a save to a new branch takes along', () => {
 
     const state = store.getState();
     expect(formStatus(state.forms[postB])).toBe('dirty');
-    expect(state.moved).toEqual({ [postB]: true });
+    expect(state.moved).toEqual({ [postB]: 'unread' });
     expect(state.saves[postA]).toBeDefined();
     expect(state.saves[postB]).toBeUndefined();
     expect(readDraft(postB, undefined, NEW)?.values.title).toBe('Other edit');
@@ -385,7 +385,7 @@ describe('forms a save to a new branch takes along', () => {
     expect(formStatus(state.forms[postB])).toBe('pristine');
     expect(state.saves[postB]).toBeUndefined();
     expect(state.saveAll.results).toEqual({});
-    expect(state.moved).toEqual({ [postB]: true });
+    expect(state.moved).toEqual({ [postB]: 'unread' });
     store.getState().setFieldValue(postB, title, 'Typed');
     expect(formStatus(store.getState().forms[postB])).toBe('dirty');
   });
@@ -410,7 +410,7 @@ describe('forms a save to a new branch takes along', () => {
     const stop = editOnMain();
     store.getState().setBranch(NEW, [postA], [postB]);
     store.getState().setBranch('docs/again', [postB]);
-    expect(store.getState().moved[postB]).toBe(true);
+    expect(store.getState().moved[postB]).toBeTruthy();
     store.getState().markSaved(postB, { [title]: 'Other edit' });
     stop();
 
@@ -421,13 +421,13 @@ describe('forms a save to a new branch takes along', () => {
     const stop = editOnMain();
     store.getState().setBranch(NEW, [], [postB]);
     store.getState().setAsideForConflict(postB, { [title]: 'Theirs' });
-    expect(store.getState().moved[postB]).toBe(true);
+    expect(store.getState().moved[postB]).toBeTruthy();
     store.getState().resumeWaiting(postB);
-    expect(store.getState().moved[postB]).toBe(true);
+    expect(store.getState().moved[postB]).toBeTruthy();
     store.getState().discardEdits(postB);
     stop();
 
-    expect(store.getState().moved[postB]).toBe(true);
+    expect(store.getState().moved[postB]).toBeTruthy();
   });
 
   it.each([
@@ -454,7 +454,7 @@ describe('forms a save to a new branch takes along', () => {
     store.getState().setBranch(NEW, [], [fresh]);
 
     expect(store.getState().forms[fresh]).toMatchObject({ isNew: true });
-    expect(store.getState().moved[fresh]).toBe(true);
+    expect(store.getState().moved[fresh]).toBeTruthy();
   });
 
   it('leaves the stored drafts of an untouched form on the old branch', () => {

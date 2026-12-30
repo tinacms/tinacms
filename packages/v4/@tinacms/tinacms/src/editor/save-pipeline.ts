@@ -449,7 +449,10 @@ export interface SaveTarget {
 }
 
 export interface SaveSteps {
-  /** Runs before `beforeSave`. A throw stops the save with nothing written. */
+  /**
+   * Runs before validation, for a document that moved with a branch switch. A
+   * throw stops the save with nothing written.
+   */
   check?: (target: SaveTarget, values: TinaDocument) => Promise<void>;
   /** Writes the document after `beforeSave`. */
   write?: SaveHandler | null;
@@ -535,9 +538,10 @@ const showServerFieldErrors = (
 };
 
 /**
- * The one save flow: validate, digest, `beforeSave`, write, adopt the saved
- * values, `afterSave`. `bindings` is read at each step that needs the form,
- * because the form can mount or unmount while the write runs.
+ * The one save flow: check a moved document, validate, digest, `beforeSave`,
+ * write, adopt the saved values, `afterSave`. `bindings` is read at each step
+ * that needs the form, because the form can mount or unmount while the write
+ * runs.
  */
 export function saveDocument(
   target: SaveTarget,
@@ -562,6 +566,17 @@ export function saveDocument(
     async (report) => {
       stage('validate');
       forgetServerErrors(formId);
+      const { moved, forms } = useFormStore.getState();
+      if (check && moved[formId]) {
+        try {
+          await check(
+            target,
+            bindings()?.getValues() ?? toDocument(forms[formId]?.values ?? {})
+          );
+        } finally {
+          stopIfStale();
+        }
+      }
       const mounted = bindings();
       if (mounted) {
         if (!(await mounted.validate())) throw new FormValidationError();
@@ -569,8 +584,6 @@ export function saveDocument(
         validateWithoutForm(target);
       }
       stopIfStale();
-      // Taken in one step with no wait after validation. The fields stay
-      // editable, so a later read could pick up values that never passed it.
       const open = useFormStore.getState().forms[formId];
       const current = bindings();
       const values = current
@@ -583,17 +596,12 @@ export function saveDocument(
       const context = { documentPath: path, registry };
       const shape = shapeOfValues(collection, values);
       const hookScope = { formId, path, collection: shape };
-      // Cloned because nested values are the form's own, and an edit changes them.
-      const input = structuredClone(digestShape(values, shape, context));
-      if (check) {
-        try {
-          await check(target, sent);
-        } finally {
-          stopIfStale();
-        }
-      }
       stage('beforeSave');
-      const hooked = await runBeforeSave(hooks, input, hookScope);
+      const hooked = await runBeforeSave(
+        hooks,
+        digestShape(values, shape, context),
+        hookScope
+      );
       const digested = pinTemplate(hooked, shape);
       stopIfStale();
       stage('write');

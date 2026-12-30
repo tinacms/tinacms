@@ -203,6 +203,39 @@ describe('declared pages', () => {
     expect(page.posted('tina:values')).toHaveLength(2);
   });
 
+  it.each([
+    ['from a step', { from: POST_REF, prefix: 'author' }, false],
+    ['from the navigator', null, false],
+    ['after a discard', null, true],
+  ])(
+    'shows an author edit on a post that moved with a branch switch, opened %s',
+    async (_, step, discarded) => {
+      const title = toFieldAddress('title');
+      register(A);
+      register(AUTHOR);
+      act(() => {
+        const store = useFormStore.getState();
+        if (discarded) store.setFieldValue(toFormId(A), title, 'Typed');
+        store.setBranch(store.branch, [], [toFormId(A)]);
+      });
+      register(A);
+      if (discarded) {
+        act(() => useFormStore.getState().discardEdits(toFormId(A)));
+      }
+      const { page } = await setup({ open: AUTHOR_REF, step });
+      fromPage(readyMessage([{ path: A }], URL_A), page.window);
+      page.window.postMessage.mockClear();
+      act(() => {
+        useFormStore
+          .getState()
+          .setFieldValue(toFormId(AUTHOR), toFieldAddress('name'), 'Janet');
+      });
+      expect(page.posted('tina:values').at(-1)?.values).toMatchObject({
+        author: { name: 'Janet' },
+      });
+    }
+  );
+
   it('shows an author edit on the post page while the author is open', async () => {
     register(A);
     register(AUTHOR);

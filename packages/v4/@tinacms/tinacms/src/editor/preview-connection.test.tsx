@@ -1,4 +1,10 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Component, type ReactNode, type RefObject, use, useRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
@@ -168,7 +174,7 @@ const renderWithReference = (
   );
 };
 
-/** Reads the referenced document as the admin does when that page opens. */
+/** Reads the referenced document as the admin does when that document opens. */
 function AdminRead() {
   useDocument('page', REFERENCED_PATH);
   return null;
@@ -230,13 +236,23 @@ describe('usePreviewConnection reference resolution', () => {
 });
 
 describe('usePreviewConnection after a branch move', () => {
+  const file = { path: REFERENCED_PATH, document: { title: 'New branch' } };
   it.each([
-    ['drops a form without edits', undefined, REFERENCED_PATH],
-    ['keeps a form with edits', 'Typed', { title: 'Typed' }],
-  ])('%s when the new branch has no file', async (_, typed, shown) => {
+    ['the file, not an untouched form', undefined, file, file.document],
+    ['the path when there is no file', undefined, null, REFERENCED_PATH],
+    ['a form with edits', 'Typed', file, { title: 'Typed' }],
+  ])('shows %s', async (_, typed, entry, shown) => {
+    let answer: () => void = () => {};
+    const get = vi.fn(
+      () =>
+        new Promise<typeof entry>((resolve) => {
+          answer = () => resolve(entry);
+        })
+    );
     const iframe = fakeIframe();
-    renderWithReference(iframe.ref, async () => null);
-    await screen.findByRole('textbox', { name: /^title\b/i });
+    renderWithReference(iframe.ref, get, <AdminRead />);
+    const field = await screen.findByRole('textbox', { name: /^title\b/i });
+    await waitFor(() => expect(get).toHaveBeenCalledOnce());
     const referenced = toFormId(REFERENCED_PATH);
     const title = toFieldAddress('title');
     act(() => {
@@ -246,57 +262,42 @@ describe('usePreviewConnection after a branch move', () => {
       store.setBranch(store.branch, [], [referenced]);
     });
     hear(iframe);
+    await act(async () => answer());
+    fireEvent.change(field, { target: { value: 'Hello!' } });
 
-    const lastValues = () =>
-      iframe.postMessage.mock.calls.findLast(
-        ([message]) => message.type === 'tina:values'
-      )?.[0];
     await waitFor(() =>
-      expect(lastValues()).toEqual(
-        valuesMessage({ title: 'Hello', page: shown })
-      )
+      expect(
+        iframe.postMessage.mock.calls.findLast(
+          ([message]) => message.type === 'tina:values'
+        )?.[0]
+      ).toEqual(valuesMessage({ title: 'Hello!', page: shown }))
     );
-    expect(referenced in useFormStore.getState().forms).toBe(Boolean(typed));
   });
 
   it.each([
-    ['drops a form without edits', undefined, REFERENCED_PATH],
-    ['keeps a form with edits', 'Typed', { title: 'Typed' }],
-  ])(
-    '%s when a read the admin started finds no file',
-    async (_, typed, shown) => {
-      let answer: (entry: null) => void = () => {};
-      const get = vi.fn(
-        () =>
-          new Promise<null>((resolve) => {
-            answer = resolve;
-          })
-      );
-      const iframe = fakeIframe();
-      renderWithReference(iframe.ref, get, <AdminRead />);
-      await screen.findByRole('textbox', { name: /^title\b/i });
-      await waitFor(() => expect(get).toHaveBeenCalledOnce());
-      const referenced = toFormId(REFERENCED_PATH);
-      const title = toFieldAddress('title');
-      act(() => {
-        const store = useFormStore.getState();
-        store.registerForm(referenced, { [title]: 'Old branch' });
-        if (typed) store.setFieldValue(referenced, title, typed);
-        store.setBranch(store.branch, [], [referenced]);
-      });
-      hear(iframe);
-      await act(async () => answer(null));
-
-      await waitFor(() =>
-        expect(
-          iframe.postMessage.mock.calls.findLast(
-            ([message]) => message.type === 'tina:values'
-          )?.[0]
-        ).toEqual(valuesMessage({ title: 'Hello', page: shown }))
-      );
-      expect(referenced in useFormStore.getState().forms).toBe(Boolean(typed));
-    }
-  );
+    ['skips an untouched form', undefined, false],
+    ['sends a form with edits', 'Typed', true],
+  ])('%s of a declared document', async (_, typed, sent) => {
+    const iframe = fakeIframe();
+    renderWithReference(iframe.ref, async () => file);
+    await screen.findByRole('textbox', { name: /^title\b/i });
+    const declared = toFormId(REFERENCED_PATH);
+    const title = toFieldAddress('title');
+    act(() => {
+      const store = useFormStore.getState();
+      store.registerForm(declared, { [title]: 'Old branch' });
+      if (typed) store.setFieldValue(declared, title, typed);
+      store.setBranch(store.branch, [], [declared]);
+    });
+    messageFromPreview(
+      readyMessage([{ path: REFERENCED_PATH }]),
+      iframe.ref.current?.contentWindow
+    );
+    const messages = iframe.postMessage.mock.calls.map(([message]) => message);
+    expect(
+      messages.some((message) => message.document === REFERENCED_PATH)
+    ).toBe(sent);
+  });
 });
 
 describe('usePreviewConnection', () => {
