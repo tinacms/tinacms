@@ -308,7 +308,7 @@ describe('Blocks saved to TinaCloud from the form', () => {
     openDocument();
     await act('Blocks', 0, 'Remove');
     const [a, b] = stored.blocks as Values[];
-    stored = { title: 'Theirs', blocks: [a, { ...b, tracking: 'theirs' }] };
+    stored = { title: 'Theirs', blocks: [a, { ...b, extra: 'theirs' }] };
     await save();
     const theirs = stored;
     await userEvent.click(
@@ -319,7 +319,7 @@ describe('Blocks saved to TinaCloud from the form', () => {
     await saved();
     expect(stored).toMatchObject({
       title: 'Theirs',
-      blocks: [{ label: 'B', tracking: 'theirs' }],
+      blocks: [{ label: 'B', tracking: 'b', extra: 'theirs' }],
     });
   });
 
@@ -361,16 +361,17 @@ describe('Blocks saved to TinaCloud from the form', () => {
     expect((await save()).blockOrigins?.['/blocks']).toEqual([0, 1, 2]);
   });
 
-  it('take the undeclared fields that the document holds at Resume', async () => {
+  it('keep edits waiting when a replacement has the same label but different tracking', async () => {
     await editLabel('Click');
     const [a, b] = stored.blocks as Values[];
     stored = { ...stored, blocks: [{ ...a, tracking: 'new' }, b] };
     await save();
     await resume();
-    await save();
-    await saved();
+    expect(await screen.findByText(REFUSED)).toBeVisible();
+    expect(useFormStore.getState().waiting[toFormId(PATH)]).toHaveLength(1);
+    expect(saves).toHaveLength(1);
     expect(stored.blocks).toMatchObject([
-      { label: 'Click', tracking: 'new' },
+      { label: 'A', tracking: 'new' },
       { label: 'B', tracking: 'b' },
     ]);
   });
