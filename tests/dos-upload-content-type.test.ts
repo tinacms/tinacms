@@ -133,23 +133,30 @@ describe('next-tinacms-dos upload content type', () => {
     expect(puts(send)).toEqual([]);
   });
 
-  it('writes a key the bucket answers 403 for', async () => {
-    const { res, send } = await upload('photo.png', 'image/png', {
-      respond: bucketWith({ lookup: 403 }),
-    });
-    expect(res.statusCode).toBe(200);
-    expect(puts(send)).toHaveLength(1);
-  });
+  const unchecked =
+    "Tina couldn't check whether this name is taken, so the file wasn't uploaded.";
 
-  it('answers with a message and writes nothing when the lookup fails', async () => {
+  it.each([
+    [
+      'answers 403',
+      bucketWith({ lookup: 403 }),
+      `${unchecked} Ask the site's developer to check the DigitalOcean key's permissions.`,
+    ],
+    ['answers 500', bucketWith({ lookup: 500 }), unchecked],
+    [
+      'times out',
+      async () => {
+        throw Object.assign(new Error('storage says no'), {
+          name: 'TimeoutError',
+        });
+      },
+      unchecked,
+    ],
+  ])('writes nothing when the lookup %s', async (_case, respond, message) => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    const { res, send } = await upload('photo.png', 'image/png', {
-      respond: bucketWith({ lookup: 500 }),
-    });
+    const { res, send } = await upload('photo.png', 'image/png', { respond });
     expect(res.statusCode).toBe(500);
-    expect(res.body).toEqual({
-      message: 'Failed to check if the file already exists',
-    });
+    expect(res.body).toEqual({ message });
     expect(puts(send)).toEqual([]);
   });
 
