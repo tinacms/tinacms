@@ -395,7 +395,16 @@ export class Form<S = any, F extends Field = AnyField> implements Plugin {
             } else {
               const namePathIndexForListItem = namePathIndex + 1;
               const index = namePath[namePathIndexForListItem];
-              const listItemValue = value[index];
+              const listItemValue = value?.[index];
+              if (!listItemValue) {
+                // A Reset can remove the item while its form is open.
+                return this.getFieldGroup({
+                  formOrObjectField,
+                  values,
+                  namePath: namePath.slice(0, namePathIndexForListItem),
+                  namePathIndex,
+                });
+              }
               const template = field.templates[listItemValue._template];
               const templateName = [
                 ...namePath.slice(0, namePathIndexForListItem),

@@ -175,6 +175,46 @@ describe('getActiveField within a nested list sharing the root list name', () =>
   });
 });
 
+describe('getActiveField when the list item it points at is gone', () => {
+  it('falls back to the form when a top-level item was removed', () => {
+    const group = makeForm().getActiveField('blocks.9');
+
+    expect(group.label).toBe('Page');
+    expect(group.fields.map((field) => field.name)).toEqual(['blocks']);
+  });
+
+  it('falls back to the form when the path goes into a removed item', () => {
+    const group = makeForm().getActiveField('blocks.9.body');
+
+    expect(group.label).toBe('Page');
+    expect(group.fields.map((field) => field.name)).toEqual(['blocks']);
+  });
+
+  it('falls back to the group that holds a nested list', () => {
+    const group = makeForm().getActiveField(`${ACCORDION}.blocks.9`);
+
+    expect(group.label).toBe('Accordion');
+    expect(group.fields.map((field) => field.name)).toEqual([
+      `${ACCORDION}.title`,
+      `${ACCORDION}.blocks`,
+    ]);
+  });
+
+  it('falls back to the form after a reset drops an added item', async () => {
+    const form = makeForm();
+    form.change('blocks', [
+      ...form.values.blocks,
+      { _template: 'content', body: 'new' },
+    ]);
+    const activeFieldName = 'blocks.4';
+    expect(form.getActiveField(activeFieldName).label).toBe('Text');
+
+    await form.reset();
+
+    expect(form.getActiveField(activeFieldName).label).toBe('Page');
+  });
+});
+
 describe('breadcrumbs into a nested list', () => {
   it('reaches every group between the form and the edited block', () => {
     const form = makeForm();
