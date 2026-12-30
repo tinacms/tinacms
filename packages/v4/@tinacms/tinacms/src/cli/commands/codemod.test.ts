@@ -2331,6 +2331,104 @@ export const Post: Collection = { name: 'post', path: 'posts', format: 'md', fie
     expect(await read('lib/cjs.ts')).toBe(typedPost);
   });
 
+  const cjsPost = `import type { Collection } from 'tinacms';
+const Post: Collection = { name: 'post', path: 'posts', format: 'md', fields: [] };
+export = Post;
+`;
+
+  it.each([
+    ['edits only the `require` file', '', true],
+    [
+      'leaves both files whole',
+      "import { Post as Other } from '#post';",
+      false,
+    ],
+  ])('%s of an `import = require`', async (_, other, edits) => {
+    const mapping = { import: './lib/esm.ts', require: './lib/cjs.ts' };
+    await project({
+      'tina/config.ts': configWith(
+        `import Post = require('#post');\n${other}`,
+        `{ collections: [Post${other && ', Other'}] }`
+      ),
+      'package.json': JSON.stringify({ imports: { '#post': mapping } }),
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { module: 'commonjs', moduleResolution: 'bundler' },
+      }),
+      'lib/esm.ts': typedPost,
+      'lib/cjs.ts': cjsPost,
+    });
+
+    const { out, err } = await codemod();
+
+    expect(err).toBe('');
+    expect(await read('lib/esm.ts')).toBe(typedPost);
+    if (edits) {
+      expect(await read('lib/cjs.ts')).toContain('Post: CollectionSchema =');
+    } else {
+      expect(await read('lib/cjs.ts')).toBe(cjsPost);
+      expect(out).toContain('tina/config.ts:2  import "Other"');
+    }
+  });
+
+  const onlyScript = async (script: string) => {
+    const out = await listed({
+      'package.json': JSON.stringify({ scripts: { a: script } }),
+    });
+    return Object.keys(siteSection(out)).join();
+  };
+
+  it.each([
+    ['tinacms codemod move-tina-folder', 'v4 has no `move-tina-folder`.'],
+    ['tinacms init --rootPath ./site', 'Use `--root`.'],
+    ['tinacms init --rootPath=./site', 'Use `--root`.'],
+    ['tinacms init --root ./site && tinacms codemod --dry-run', ''],
+  ])('reads the arguments of `%s`', async (script, said) => {
+    const heading = await onlyScript(script);
+
+    if (said) expect(heading).toContain(said);
+    else expect(heading).toBe('');
+  });
+
+  it.each([
+    ['"tinacms" codegen', ''],
+    ['tinacms "search-index"', 'run `tinacms search reindex`'],
+  ])('reads the quoted words of `%s`', async (script, said) => {
+    const heading = await onlyScript(script);
+
+    if (said) expect(heading).toContain(said);
+    else expect(heading).toBe('');
+  });
+
+  it.each([
+    'npx @tinacms/cli dev',
+    'npx -y @tinacms/cli codegen',
+    'npx @tinacms/cli@latest dev',
+  ])('lists the v3 CLI in `%s`', async (script) => {
+    expect(await onlyScript(script)).toContain('is the v3 CLI');
+  });
+
+  const dependencies = async (list: Record<string, string>) =>
+    listed({ 'package.json': JSON.stringify({ dependencies: list }) });
+
+  it('leaves out the workspace `@tinacms/ui` of v4', async () => {
+    const v4 = await dependencies({ '@tinacms/ui': 'workspace:*' });
+
+    expect(placesOf(v4)).toEqual([]);
+  });
+
+  it('classes an npm alias by its target', async () => {
+    const out = await dependencies({ cms: 'npm:tinacms@^3' });
+
+    expect(out).toContain('cms: It is an alias of `tinacms`.');
+    expect(placesOf(out)).toEqual(['package.json:1  dependency "cms"']);
+  });
+
+  it('lists no dependency for a name that the map only inherits', async () => {
+    const out = await dependencies({ constructor: '^1' });
+
+    expect(placesOf(out)).toEqual([]);
+  });
+
   it('names each v4 schema helper and the packages with no replacement', async () => {
     const out = await listed({
       'site/a.ts': `import { defineSchema } from 'tinacms';
