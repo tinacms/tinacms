@@ -24,6 +24,7 @@ import { defineConfig, type TinaSchema } from '../../config';
 import { localContentPlugin } from '../../plugins/content/local/local-content.plugin';
 import { localMediaPlugin } from '../../plugins/media/local/local-media.plugin';
 import { createLocalDataLayer } from '../../plugins/content/local/server/local-data-layer';
+import { buildV4GraphQL } from '@tinacms/graphql';
 import { t } from '../../plugins/fields';
 import { asArrayFieldSchema } from '../../plugins/fields/array/array-field.schema';
 import { min, required } from '../../plugins/validators/core-validators.schema';
@@ -2769,8 +2770,8 @@ const KITCHEN_SINK = path.resolve(
   '../../../../../../../examples/next/kitchen-sink'
 );
 
-// What v3's `tinacms init` writes for Next.js. It adds lists, blocks and an
-// embed.
+// What v3's `tinacms init` writes for Next.js. The fixture adds lists, blocks
+// and an embed.
 const INIT_CONFIG = `import { defineConfig } from 'tinacms';
 import { blocksField } from '@/components/blocks';
 
@@ -4513,7 +4514,7 @@ export const body = { type: 'rich-text', name: 'body', required: true };
 
       const text = squash(await config());
       for (const part of [
-        "{ type: 'array', name: 'h', label: 'H', description: 'd', validators: [required()], of: { type: 'string', name: 'h' }}",
+        "{ type: 'array', name: 'h', label: 'H', description: 'd', validators: [required()], of: { type: 'string', name: 'h', validators: [required()] }}",
         "{ type: 'array', name: 'n', of: { type: 'number', name: 'n' }}",
         "{ type: 'array', name: 'b', of: { type: 'boolean', name: 'b' }}",
         "{ type: 'array', name: 'd', of: { type: 'datetime', name: 'd' }}",
@@ -4531,6 +4532,105 @@ export const body = { type: 'rich-text', name: 'body', required: true };
       expect(typeErrors('tina/config.ts')).toEqual([]);
       await expect(compiled()).resolves.toBeUndefined();
     }, 120_000);
+
+    // The GraphQL type of each field of the collection, as `[String!]!`.
+    const graphqlTypes = async () => {
+      const { configs } = await evaluate('tina/config.ts', { required, t });
+      const { schema } = configs[0] as { schema: TinaSchema };
+      const { graphQLSchema } = await buildV4GraphQL(schema.collections);
+      type TypeNode = { kind: string; type?: TypeNode; name?: Named };
+      type Named = { value: string };
+      const written = (node: TypeNode): string => {
+        if (node.kind === 'NonNullType') return `${written(node.type!)}!`;
+        if (node.kind === 'ListType') return `[${written(node.type!)}]`;
+        return node.name!.value;
+      };
+      const { definitions } = graphQLSchema as {
+        definitions: {
+          kind: string;
+          name?: Named;
+          fields?: { name: Named; type: TypeNode }[];
+        }[];
+      };
+      const { fields } = definitions.find(
+        ({ kind, name }) =>
+          kind === 'ObjectTypeDefinition' && name?.value === 'A'
+      )!;
+      return Object.fromEntries(
+        fields!.map(({ name, type }) => [name.value, written(type)])
+      );
+    };
+
+    it('keeps the GraphQL type of v3 for each list of single values', async () => {
+      const scalars = {
+        string: 'String',
+        number: 'Float',
+        boolean: 'Boolean',
+        datetime: 'String',
+        image: 'String',
+      };
+      const fields = Object.keys(scalars).flatMap((type) => [
+        `{ type: '${type}', name: '${type}Required', list: true, required: true }`,
+        `{ type: '${type}', name: '${type}Optional', list: true, required: false }`,
+        `{ type: '${type}', name: '${type}Unset', list: true }`,
+      ]);
+
+      await convert(`[${fields.join(', ')}]`);
+
+      const types = await graphqlTypes();
+      for (const [type, scalar] of Object.entries(scalars)) {
+        expect(types).toMatchObject({
+          [`${type}Required`]: `[${scalar}!]!`,
+          [`${type}Optional`]: `[${scalar}]`,
+          [`${type}Unset`]: `[${scalar}]`,
+        });
+      }
+      const second = await rerun();
+      expect(second.out).not.toContain('Left for you');
+    });
+
+    it('names the `of` for a `required` that it cannot read', async () => {
+      const { out } = await convert(
+        "[{ type: 'string', name: 's', list: true, required: flag }]",
+        'const flag = true;'
+      );
+
+      expect(squash(await config())).toContain(
+        "of: { type: 'string', name: 's'}, required: flag"
+      );
+      expect(out).toContain(
+        'On an array of single values, also use it in the `of`.'
+      );
+    });
+
+    it('keeps the `of` that a person writes for a required list', async () => {
+      const before =
+        "{ type: 'string', name: 's', options: ['a'], list: true, required: true }";
+      const of =
+        "of: { type: 'select', name: 's', options: [{ value: 'a' }], validators: [required()] }";
+      const first = await convert(
+        `[${before}]`,
+        "import { required } from '@tinacms/tinacms';"
+      );
+      expect(first.out).toContain(
+        'If the list has `required: true`, also write `validators: [required()]` in the `of`.'
+      );
+
+      await write(
+        'tina/config.ts',
+        (await config()).replace(
+          before,
+          `{ type: 'array', name: 's', required: true, ${of} }`
+        )
+      );
+      const next = await rerun();
+
+      expect(await config()).toContain(
+        `{ type: 'array', name: 's', validators: [required()], ${of} }`
+      );
+      expect(next.out).not.toContain('Left for you');
+      await expect(graphqlTypes()).resolves.toMatchObject({ s: '[String!]!' });
+    });
 
     it('writes no `picker` in an untyped `const` of blocks', async () => {
       const { out } = await convert(
@@ -4738,14 +4838,15 @@ export const body = { type: 'rich-text', name: 'body', required: true };
       "templates: [{ name: 'x', fields: [{ type: 'string', name: 'y' }] }]";
     const SETTINGS =
       'ui: { itemProps: (item) => ({ label: item.y }), visualSelector: true, defaultItem: {}, defaultValue: [], min: 1, max: 2, component: make }';
+    // Each setting with the start of the advice that only it has.
     const ACTIONS = [
-      'ui.itemProps: With `fields`, write `itemLabel` at the top level. With `templates`, write `itemLabel` on each template. It is a function that returns the label text. Give its parameter no type. With `of`, write nothing. In a `const` with no type, first give the `const` its v4 type: `FieldDefinition` for a field, `ArrayTemplateSchema` for a block. Then delete this.',
-      "ui.visualSelector: With `templates`, write `picker` at the top level: `'grid'` for `true`, `'list'` for `false`. In a `const` with no type, first give the `const` its v4 type: `FieldDefinition` for a field, `ArrayTemplateSchema` for a block. Then delete this.",
-      'ui.defaultItem: With `fields`, write `defaultItem` at the top level, a plain object. With `templates`, write it on the block template that it fills. With `of`, write one plain value at the top level. Use the form v4 stores. v4 does not call a function. Write the value that it returns. Leave out a value that is new each time, such as the date. Then delete this.',
-      'ui.defaultValue: Write it as `defaultValue` at the top level, a plain list in the form v4 stores. v4 does not call a function. Write the value that it returns. Leave out a value that is new each time, such as the date. Then delete this.',
-      'ui.min: Use `min(n)` in `validators`. It accepts an empty list. If the list must have an item, also use `required()` there. Then delete this.',
-      'ui.max: Use `max(n)` in `validators`. Then delete this.',
-      'ui.component: Delete `group-list`, `blocks` or `list`. For another component, register a field plugin. Use its type.',
+      'ui.itemProps: With `fields`, write `itemLabel` at the top level.',
+      'ui.visualSelector: With `templates`, write `picker` at the top level',
+      'ui.defaultItem: With `fields`, write `defaultItem` at the top level',
+      'ui.defaultValue: Write it as `defaultValue` at the top level',
+      'ui.min: Use `min(n)` in `validators`. It accepts an empty list.',
+      'ui.max: Use `max(n)` in `validators`.',
+      'ui.component: Delete `group-list`, `blocks` or `list`.',
     ];
 
     it.each([
@@ -4777,6 +4878,12 @@ export const body = { type: 'rich-text', name: 'body', required: true };
 
       expect(await config()).toContain(SETTINGS);
       for (const action of ACTIONS) expect(out).toContain(action);
+      for (const shared of [
+        'first give the `const` its v4 type',
+        'Leave out a value that is new each time',
+      ]) {
+        expect(out).toContain(shared);
+      }
     });
 
     it('keeps the texts of a field with a single value', async () => {
@@ -4916,7 +5023,7 @@ export const body = { type: 'rich-text', name: 'body', required: true };
 
     it('leaves a v4 array as it is, and lists one with a spread on each run', async () => {
       const arrays =
-        "[{ type: 'array', name: 'a', of: { type: 'string', name: 'a' } }, t.array({ name: 'b', list: true, ui: { min: 1 }, of: { type: 'string', name: 'b' } }), { type: 'array', ...base, name: 'c' }]";
+        "[{ type: 'array', name: 'a', of: { type: 'string', name: 'a' } }, t.array({ name: 'b', list: true, ui: { min: 1 }, of: { type: 'string', name: 'b' } }), { type: 'array', ...base, name: 'c', fields: [{ type: 'string', name: 'y', required: true, isTitle: true }] }]";
 
       const first = await convert(arrays, `${v4}\nconst base = {};`);
       const before = await config();
@@ -4926,7 +5033,7 @@ export const body = { type: 'rich-text', name: 'body', required: true };
       expect(await config()).toBe(before);
       for (const { out } of [first, second]) {
         expect(out).toContain('field "c"');
-        expect(out).not.toMatch(/field "[ab]"/);
+        expect(out).not.toMatch(/field "[aby]"/);
       }
     });
 

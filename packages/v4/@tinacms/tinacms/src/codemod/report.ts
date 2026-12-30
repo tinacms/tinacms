@@ -157,7 +157,7 @@ export const REASONS = {
     "Write `type: 'select'` and options of the form `{ value, label }`. v4 has no icon here. It takes no empty value.",
   emptyOption:
     'v4 reads an empty value as no value. An optional select has its own "None". If this option means "no choice", delete it. If not, give it another value. Then change that value in your documents. Check your site code. Then run again.',
-  list: "v4 has no `list` setting. It reads this as a single value. The command converts a list of strings, numbers, booleans, dates or images only in one case. It has no settings except `type`, `name`, `label`, `description`, `required` and `list`. Its `name` is a string in place. Write `type: 'array'`. For single values, write `of` with the type and a name. Write `options`, `collections`, `overrides` and `multiline` in the `of`. A string with `options` has `type: 'select'` there. Write the other settings on the array. An `of` takes no `templates`. For rich-text with `templates`, `_docs/codemod.md` has the steps. For objects, write `fields` or `templates` on the array. Then delete `list`. `_docs/codemod.md` has an example. Then run again. The next run converts or lists the settings in `ui`.",
+  list: "v4 has no `list` setting. It reads this as a single value. The command converts a list of strings, numbers, booleans, dates or images only in one case. It has no settings except `type`, `name`, `label`, `description`, `required` and `list`. Its `name` is a string in place. Write `type: 'array'`. For single values, write `of` with the type and a name. Write `options`, `collections`, `overrides` and `multiline` in the `of`. A string with `options` has `type: 'select'` there. If the list has `required: true`, also write `validators: [required()]` in the `of`. Write the other settings on the array. An `of` takes no `templates`. For rich-text with `templates`, `_docs/codemod.md` has the steps. For objects, write `fields` or `templates` on the array. Then delete `list`. `_docs/codemod.md` has an example. Then run again. The next run converts or lists the settings in `ui`.",
   embed:
     "v4 needs both on an embed. v3 uses the name for both. Write `key: '<name>'` and `label: '<name>'` when they are missing. Each embed of a field needs its own `key`.",
   objectTemplates:
@@ -165,7 +165,7 @@ export const REASONS = {
   readOnly:
     'v4 takes no read-only array. Write `satisfies FieldDefinition` in place of `as const`. On a list of fields, write `satisfies FieldDefinition[]`. On a block, write `satisfies ArrayTemplateSchema`. On a list of blocks, write `satisfies ArrayTemplateSchema[]`. Then run again.',
   required:
-    'Use the `required()` validator in `validators` when it applies. Then delete this.',
+    'Use the `required()` validator in `validators` when it applies. On an array of single values, also use it in the `of`. Then delete this.',
   requiredBeside: 'Check that `validators` has `required()`. Then delete this.',
   v4Text:
     'v3 shows this text, not the one at the top level. Put the text that editors must see at the top level. Then delete this.',

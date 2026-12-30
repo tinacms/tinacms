@@ -8,7 +8,7 @@ Only fields change values. The command never changes a setting of the config, a 
 
 - It changes a v3 import name to the v4 name.
 - It changes the type `Collection` to `CollectionSchema`.
-- It changes the type `TinaField` to `FieldDefinition` on the way to a field or a list of fields. A field that stays whole keeps it. The type on a list of fields inside it still changes.
+- It changes the type `TinaField` to `FieldDefinition` on the way to a field or a list of fields. A field that stays whole keeps it. For an unknown type, the type on a list of fields inside it still changes.
 - It takes `defineSchema(...)` off the object that it returns.
 - It adds `plugins` to a config that has none, when its object is inside the `defineConfig` call.
 - It changes the v3 settings of a field, as [Fields](#fields) says.
@@ -128,7 +128,7 @@ Each run lists these until they are gone. It lists only the names from v3's fiel
 |---|---|
 | `ui.defaultValue`, `ui.defaultItem` | Write it as `defaultValue` at the top level. Use a plain value in the form v4 stores. That is markdown text for rich-text. It is a path in the media root for an image. It is an object for an object field. v4 does not call a function. Write the value that it returns. Leave out a value that is new each time, such as the date. |
 | `ui.hidden` | Write it as `hidden` at the top level. Then delete it. |
-| `required` that is not `true` or `false` | Use `required()` in `validators`. Then delete it. |
+| `required` that is not `true` or `false` | Use `required()` in `validators`. On an array of single values, also use it in the `of`. Then delete it. |
 | `required: true` beside `validators` | Check that `validators` has `required()`. Then delete it. |
 | `ui.label` or `ui.description` beside the top-level one | v3 shows the `ui` text. Put the text that editors must see at the top level. Then delete it. |
 | `ui.component` of `'textarea'` or hidden, beside `multiline` or `hidden` | v4 reads the top-level one. Check it. Then delete this. |
@@ -172,7 +172,7 @@ A field stays as written, with all that is inside it, in these cases. The list n
 | `ui` that is not a plain object, or has a spread or a computed key | Write `ui` out. Then run again. |
 | `required: true`, string `options` or a list of objects or blocks inside `as const` | Write `satisfies FieldDefinition` in place of `as const`. On a list of fields, write `satisfies FieldDefinition[]`. On a block, write `satisfies ArrayTemplateSchema`. On a list of blocks, write `satisfies ArrayTemplateSchema[]`. Then run again. |
 
-v4 takes no read-only `fields` or `templates`. They can name a `const` list that ends in `as const`. The command converts that field, and the type checker reports a `readonly` list. End the `const` with `satisfies FieldDefinition[]`, or `satisfies ArrayTemplateSchema[]` for blocks, in place of `as const`.
+v4 takes no read-only `fields` or `templates`. `fields` or `templates` can name a `const` list that ends in `as const`. The command converts that field. The type checker then reports a `readonly` list. End the `const` with `satisfies FieldDefinition[]`, or `satisfies ArrayTemplateSchema[]` for blocks, in place of `as const`.
 
 A computed key in `ui` leaves the whole field.
 
@@ -304,7 +304,7 @@ After:
 
 | v3, with `list: true` | v4 |
 |---|---|
-| `string`, `number`, `boolean`, `datetime` or `image`, with a `name` that is a string in place. The object holds only `type`, `name`, `label`, `description`, `required` and `list`. | `type: 'array'`. `list` becomes `of` with the old type and the name. |
+| `string`, `number`, `boolean`, `datetime` or `image`, with a `name` that is a string in place. The object holds only `type`, `name`, `label`, `description`, `required` and `list`. | `type: 'array'`. `list` becomes `of` with the old type and the name. With `required: true`, the `of` also gets `validators: [required()]`, because v3 requires each item too. v4 then refuses to save an empty item. |
 | `object` with `fields` or `templates`, not both | `type: 'array'`. The command removes `list`. |
 
 The other rows of [Settings that convert](#settings-that-convert) also apply to an array. v4 has no default component name for an array. The command also removes a `list` setting from an object that is `type: 'array'` already.
@@ -315,7 +315,7 @@ The command reads each plain `type: 'array'` object, also one that you write. It
 
 Any other list stays whole. A list of references or of rich-text stays. So does a list of single values with one more setting, such as `options` or `ui`. The action is:
 
-> v4 has no `list` setting. It reads this as a single value. The command converts a list of strings, numbers, booleans, dates or images only in one case. It has no settings except `type`, `name`, `label`, `description`, `required` and `list`. Its `name` is a string in place. Write `type: 'array'`. For single values, write `of` with the type and a name. Write `options`, `collections`, `overrides` and `multiline` in the `of`. A string with `options` has `type: 'select'` there. Write the other settings on the array. An `of` takes no `templates`. For rich-text with `templates`, `_docs/codemod.md` has the steps. For objects, write `fields` or `templates` on the array. Then delete `list`. `_docs/codemod.md` has an example. Then run again. The next run converts or lists the settings in `ui`.
+> v4 has no `list` setting. It reads this as a single value. The command converts a list of strings, numbers, booleans, dates or images only in one case. It has no settings except `type`, `name`, `label`, `description`, `required` and `list`. Its `name` is a string in place. Write `type: 'array'`. For single values, write `of` with the type and a name. Write `options`, `collections`, `overrides` and `multiline` in the `of`. A string with `options` has `type: 'select'` there. If the list has `required: true`, also write `validators: [required()]` in the `of`. Write the other settings on the array. An `of` takes no `templates`. For rich-text with `templates`, `_docs/codemod.md` has the steps. For objects, write `fields` or `templates` on the array. Then delete `list`. `_docs/codemod.md` has an example. Then run again. The next run converts or lists the settings in `ui`.
 
 For example, do this by hand for a list of strings with `options`:
 
@@ -448,7 +448,7 @@ The type checker reads a JavaScript file only with `// @ts-check` or `checkJs`.
 - A `format` of `yaml` needs an adapter of your own in `formatAdapters` of `tinaLocalDataLayerVitePlugin`. The command `tinacms search reindex` cannot read YAML.
 - `static` and `accept` of `media` have no setting in v4. A media plugin of your own can do both.
 - v3 stores an image as `/uploads/hero.jpg`. v4 stores `hero.jpg`. The command changes no document. A v4 image field cannot save the v3 form.
-- `required()` has no effect on a boolean field.
+- `required()` refuses no value of a boolean field. It still makes the GraphQL type non-null.
 - The templates of one collection must give their `isBody` field the same name.
 - `codegen` loads the config and every file that it imports without the `paths` of your `tsconfig`. Make an alias import there relative, or move the schema out of the component file.
 - TypeScript can read `post.ts` while `codegen` loads `post.js`. Check that the changed file is the one that you use.
