@@ -246,6 +246,9 @@ const COMMAND =
   /(?<!@tinacms\/)(?<=^|[\s'"`/&|;()<>])tinacms(?=[\s'"`&|;()<>]|$)/g;
 const CLI_PACKAGE =
   /(?<=^|[\s'"`/&|;()<>])@tinacms\/cli(@[^\s'"`&|;()<>]+)?(?=[\s'"`&|;()<>]|$)/;
+// A runner starts the package, so the word after it is the v3 command.
+const CLI_RUN =
+  /(?<![^\s&|;()<>])(?:npx|bunx|(?:pnpm|yarn) dlx|npm exec)\s+(?:(?:-y|--yes|-q|--quiet|--)\s+)*@tinacms\/cli(?:@[^\s'"`&|;()<>]+)?(?![^\s&|;()<>])/g;
 // The shell drops the quotes around one word alone.
 const QUOTED_WORD =
   /(?<![^\s&|;()<>])(['"])([^\s'"`&|;()<>]+)\1(?![^\s&|;()<>])/g;
@@ -265,15 +268,20 @@ const commandAction = (word?: string, then?: string): string | undefined => {
 /** Empty when the script needs no change. */
 const scriptAction = (script: string): string => {
   const words = script.replace(QUOTED_WORD, '$2');
+  const nextWords = (match: RegExpExecArray) =>
+    NEXT_WORDS.exec(words.slice(match.index + match[0].length));
   const actions = [...words.matchAll(COMMAND)].map((match) => {
-    const next = NEXT_WORDS.exec(words.slice(match.index + match[0].length));
+    const next = nextWords(match);
     return commandAction(next?.[1], next?.[2]);
   });
+  for (const match of words.matchAll(CLI_RUN)) {
+    const next = nextWords(match);
+    if (next) actions.push(commandAction(next[1], next[2]));
+  }
   if (CLI_PACKAGE.test(words)) actions.push(V3_CLI);
   return [...new Set(actions.filter(Boolean))].join(' ');
 };
 
-/** The text after `npm:`, without a range at the end. */
 const aliasTarget = (value: string): string | undefined => {
   if (!value.startsWith('npm:')) return undefined;
   const spec = value.slice('npm:'.length);
@@ -291,7 +299,7 @@ const dependencyAction = (key: string, value: string): string | undefined => {
   // An `npm:` value can also hold only a range or a tag, as `npm:^3.1.0` does.
   const target = aliasTarget(value);
   const name = target && actionOf(target) ? target : key;
-  // The v4 `@tinacms/ui` is private, so only a workspace can hold it.
+  // The v4 `@tinacms/ui` is private. Only a workspace can hold it.
   if (name === '@tinacms/ui' && value.startsWith('workspace:'))
     return undefined;
   const action = actionOf(name);
@@ -313,7 +321,7 @@ const packageItems = ({ file, text }: ReadFile): Item[] => {
         file,
         pos: 0,
         kind: 'file',
-        title: 'unreadable `package.json`',
+        title: 'invalid `package.json`',
         action: 'This command cannot parse it. Check it by hand.',
       },
     ];

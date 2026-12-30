@@ -81,14 +81,14 @@ The command lists each script with the word `tinacms`. The package name `@tinacm
 - `codegen` or `search`.
 - `init` or `codemod` with nothing after it, or with a v4 option after it. The v4 options are `--root`, `--config`, `--dry-run`, `--check`, `-h` and `--help`. The command does not check that `init` or `codemod` takes the option.
 
-Quotes around one word alone change nothing. These forms are not v4 commands, so the command lists them:
+Quotes around one word alone change nothing. These forms are not v4 commands. The command lists them:
 
 - `init backend`. v4 has no `init backend`.
 - `--rootPath` after `init` or `codemod`. Use `--root`.
 - `codemod move-tina-folder`. v4 has no `move-tina-folder`.
 - Any other word after `init` or `codemod`.
 
-The command also lists a script that names `@tinacms/cli`, with or without a version. That is the v3 CLI.
+The command also lists a script that names `@tinacms/cli`, with or without a version. That is the v3 CLI. A runner such as `npx` can start this package. Then the command also reads the next word as a word after `tinacms`.
 
 It also lists each v3 package in the dependencies. An npm alias can name a v3 package, as `"cms": "npm:tinacms@^3"` does. That package then counts. The list shows your name for it. For any other `npm:` value, the key counts. A `@tinacms/ui` with a `workspace:` version is the v4 package. The command does not list it.
 

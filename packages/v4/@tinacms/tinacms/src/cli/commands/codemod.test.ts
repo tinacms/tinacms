@@ -1947,7 +1947,7 @@ export default defineConfig({ plugins: [], schema: { collections: [] } });
 // The entries of the site section, as `path:line  text` under each heading.
 const siteSection = (out: string) => {
   const section = out
-    .split('The command does not change what this part lists.\n\n')[1]
+    .split('The command does not change what this section lists.\n\n')[1]
     ?.split(
       /\n\nThe command changes no file\.|\n\nThis list is not complete/
     )[0];
@@ -2166,6 +2166,28 @@ export default config;
     expect(placesOf(second.out)).toEqual([]);
   });
 
+  it('keeps and lists an import that only a JSDoc type above it names', async () => {
+    await project({
+      'tina/config.js': `// @ts-check
+/** @typedef {ReturnType<typeof defineStaticConfig>} Cfg */
+import { defineStaticConfig } from 'tinacms';
+/** @type {Cfg | undefined} */
+let kept;
+export default defineStaticConfig({ schema: { collections: [] } });
+export { kept };
+`,
+    });
+
+    const { out } = await codemod();
+
+    expect(await read('tina/config.js')).toContain(
+      "import { defineStaticConfig } from 'tinacms';"
+    );
+    expect(placesOf(out)).toContain(
+      'tina/config.js:3  import "defineStaticConfig"'
+    );
+  });
+
   const nodeNext = {
     'package.json': JSON.stringify({
       type: 'module',
@@ -2272,6 +2294,7 @@ export const Post: Collection = { name: 'post', path: 'posts', format: 'md', fie
     expect(out).toContain(
       'tinacms: Replace it with `@tinacms/tinacms` when no import needs it.'
     );
+    expect(out).toContain('invalid `package.json`');
     expect(out).not.toContain('README');
     expect(await read('package.json')).toBe(manifest);
   });
@@ -2406,6 +2429,27 @@ export = Post;
     'npx @tinacms/cli@latest dev',
   ])('lists the v3 CLI in `%s`', async (script) => {
     expect(await onlyScript(script)).toContain('is the v3 CLI');
+  });
+
+  it.each([
+    ['npx @tinacms/cli dev', 'Start the site with its own command.'],
+    ['npx -y @tinacms/cli@latest dev -c "next dev"', 'no `dev` or `build`'],
+    ['pnpm dlx @tinacms/cli@1.2.3 search-index', '`tinacms search reindex`'],
+    ['npx @tinacms/cli init backend', 'v4 has no `init backend`.'],
+  ])('also says what to do for the command in `%s`', async (script, said) => {
+    expect(await onlyScript(script)).toContain(said);
+  });
+
+  it.each([
+    'npx @tinacms/cli codegen',
+    'npx @tinacms/cli@latest init && next dev',
+    'npx @tinacms/cli',
+    'pnpm --filter @tinacms/cli build',
+  ])('gives no `dev` advice for `%s`', async (script) => {
+    const heading = await onlyScript(script);
+
+    expect(heading).toContain('is the v3 CLI');
+    expect(heading).not.toContain('no `dev` or `build`');
   });
 
   const dependencies = async (list: Record<string, string>) =>
