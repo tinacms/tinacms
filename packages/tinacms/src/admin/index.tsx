@@ -33,6 +33,7 @@ import { Client, TinaCloudAuthProvider } from '../internalClient';
 import {
   TelemetryMode,
   TinaCMSStartedEvent,
+  captureEvent,
   initializePostHog,
 } from '../lib/posthog';
 import { TinaAdminApi } from './api';
@@ -94,7 +95,7 @@ const PostHogTracker = ({ cms }: { cms: TinaCMS }) => {
           eventProperties.clientId = client.clientId;
         }
 
-        posthog.capture(TinaCMSStartedEvent, eventProperties);
+        captureEvent(TinaCMSStartedEvent, eventProperties);
       }
     });
   }, [cms]);

@@ -1,11 +1,10 @@
-import posthog, { PostHog } from 'posthog-js';
 import type { TelemetryMode } from '@tinacms/schema-tools';
+import type { PostHog } from 'posthog-js';
 
 export type { TelemetryMode };
 
 let posthogClient: PostHog | null = null;
 let isInitialized = false;
-let isDisabled = false;
 let telemetryMode: TelemetryMode = 'anonymous';
 let initializationPromise: Promise<PostHog | null> | null = null;
 
@@ -85,14 +84,12 @@ export async function initializePostHog(
 
   // If telemetry is disabled, mark as initialized but don't set up PostHog
   if (mode === 'disabled') {
-    isDisabled = true;
     isInitialized = true;
     return null;
   }
 
   // Skip in dev mode
   if (process.env.TINA_DEV === 'true') {
-    isDisabled = true;
     isInitialized = true;
     return null;
   }
@@ -104,7 +101,19 @@ export async function initializePostHog(
       console.warn(
         'PostHog API key not found. PostHog tracking will be disabled.'
       );
-      isDisabled = true;
+      isInitialized = true;
+      return null;
+    }
+
+    let posthog: PostHog;
+    try {
+      posthog = (await import('posthog-js')).default;
+    } catch (error) {
+      if (error instanceof Error) {
+        console.warn('Failed to load PostHog:', error.message);
+      } else {
+        console.warn('Failed to load PostHog:', 'Unknown error');
+      }
       isInitialized = true;
       return null;
     }
