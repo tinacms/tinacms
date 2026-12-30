@@ -4,6 +4,7 @@ import {
   filenameKey,
   freeFilename,
   lastSegment,
+  recordChosenNames,
 } from '../components/media/utils';
 import { EventBus } from './event';
 import { MediaBranchChangedError } from './media-branch-changed-error';
@@ -263,9 +264,11 @@ export class MediaManager implements MediaStore {
   async persist(files: MediaUploadOptions[]): Promise<Media[]> {
     // The caller keeps its array and may change it while we wait.
     // A field with no folder to give passes `undefined` or `null`.
-    const uploads = files.map(({ directory, file }) => ({
-      directory: directory ?? '',
+    // Each field is read once, and by name, as a spread leaves out a getter.
+    const uploads = files.map(({ file, directory, ...rest }) => ({
+      ...rest,
       file,
+      directory: directory ?? '',
     }));
     try {
       this.events.dispatch({ type: 'media:upload:start', uploaded: files });
@@ -313,20 +316,24 @@ export class MediaManager implements MediaStore {
       uploads.map(({ file }) => filenameKey(cleanFilename(file.name)))
     );
     const renamed: { from: string; to: string }[] = [];
-    const named = uploads.map(({ directory, file }) => {
+    const chosen = new Map<File, string[]>();
+    const named = uploads.map((upload) => {
+      const { directory, file } = upload;
       const taken = takenByFolder.get(folderOf(directory))!;
       const name = freeFilename(file.name, taken, inDrop);
       taken.add(filenameKey(name));
+      chosen.set(file, [...(chosen.get(file) ?? []), name]);
       if (name !== cleanFilename(file.name)) {
         renamed.push({ from: file.name, to: name });
       }
-      if (name === file.name) return { directory, file };
+      if (name === file.name) return upload;
       const { type, lastModified } = file;
       return {
-        directory,
+        ...upload,
         file: new File([file], name, { type, lastModified }),
       };
     });
+    chosen.forEach((names, file) => recordChosenNames(file, names));
 
     try {
       return await store.persist(named);

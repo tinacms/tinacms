@@ -2,8 +2,13 @@
 
 */
 
-import { v2 as cloudinary } from 'cloudinary';
+import {
+  v2 as cloudinary,
+  type UploadApiOptions,
+  type UploadApiResponse,
+} from 'cloudinary';
 import type { Media, MediaListOptions } from 'tinacms';
+import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { NextApiRequest, NextApiResponse } from 'next';
@@ -48,7 +53,7 @@ export const createMediaHandler = (
     }
     switch (req.method) {
       case 'GET':
-        return listMedia(req, res, options);
+        return listMedia(req, res, config.cloud_name, options);
       case 'POST':
         return uploadMedia(req, res);
       case 'DELETE':
@@ -60,11 +65,26 @@ export const createMediaHandler = (
 };
 
 async function uploadMedia(req: NextApiRequest, res: NextApiResponse) {
+  const tempDir = await fs.promises.mkdtemp(
+    path.join(os.tmpdir(), 'tina-upload-')
+  );
+  try {
+    await storeUpload(req, res, tempDir);
+  } finally {
+    await fs.promises.rm(tempDir, { recursive: true, force: true });
+  }
+}
+
+async function storeUpload(
+  req: NextApiRequest,
+  res: NextApiResponse,
+  tempDir: string
+) {
   const upload = promisify(
     multer({
       storage: multer.diskStorage({
         destination: (req, file, cb) => {
-          cb(null, os.tmpdir());
+          cb(null, tempDir);
         },
         filename: (req, file, cb) => {
           cb(null, safeUploadName(file.originalname));
@@ -95,9 +115,7 @@ async function uploadMedia(req: NextApiRequest, res: NextApiResponse) {
     // is allowed, but traversal / absolute folders are rejected.
     const rawFolder = (directory || '').replace(/^\/+/, '');
     folder = rawFolder ? resolveKey('', rawFolder, { decode: false }) : '';
-    // Validate the filename with the same rules. Cloudinary still derives the
-    // public_id from folder + use_filename; we only reject illegal names here
-    // and leave the naming model unchanged.
+    // Validate the filename with the same rules, only to reject illegal names.
     resolveKey('', filename, { decode: false });
   } catch (e) {
     if (e instanceof MediaKeyError) {
@@ -107,23 +125,123 @@ async function uploadMedia(req: NextApiRequest, res: NextApiResponse) {
   }
 
   try {
-    //@ts-ignore
-    const result = await cloudinary.uploader.upload(req.file.path, {
+    // @ts-ignore - multer augments the request with `file`
+    const filePath: string = req.file.path;
+    const options = {
       folder,
       use_filename: true,
+      unique_filename: false,
       overwrite: false,
-      resource_type: 'auto',
-    });
+      // An upload preset can turn this on, and then the answer has no id.
+      async: false,
+      resource_type: 'auto' as const,
+    };
+    let result = await cloudinary.uploader.upload(filePath, options);
+    if (result.existing) {
+      result = await uploadUnderFreeNumber(filePath, options, result);
+    }
+    if (!result) {
+      return res
+        .status(409)
+        .json({ message: `File already exists: '${filename}'` });
+    }
 
     res.json(result);
   } catch (error) {
-    res.status(error.http_code).json({ message: error.message });
+    res
+      .status(error.http_code || 500)
+      .json({ message: findErrorMessage(error) });
   }
+}
+
+/**
+ * Uploads again as `<name>-1`, `<name>-2`… for a file whose id Cloudinary says
+ * is taken. Resolves with nothing when five free-looking numbers are taken too.
+ */
+async function uploadUnderFreeNumber(
+  filePath: string,
+  options: UploadApiOptions,
+  { public_id, resource_type }: UploadApiResponse
+) {
+  const nameStart = public_id.lastIndexOf('/') + 1;
+  const name = public_id.slice(nameStart);
+  // Only a raw id carries its extension.
+  const ext = resource_type === 'raw' ? path.extname(name) : '';
+  const base = name.slice(0, name.length - ext.length);
+  const idFolder = public_id.slice(0, nameStart);
+  const taken = await idsStartingWith(`${idFolder}${base}-`, resource_type);
+  if (!taken) {
+    const message = `Too many files have names like "${base}-1", so no free number was found. Rename the file and upload it again.`;
+    throw Object.assign(new Error(message), { http_code: 409 });
+  }
+
+  let attempts = 0;
+  for (let n = 1; attempts < 5; n++) {
+    const numbered = `${base}-${n}${ext}`;
+    if (taken.has(idFolder + numbered)) continue;
+    attempts++;
+    const result = await cloudinary.uploader.upload(filePath, {
+      ...options,
+      public_id: numbered,
+    });
+    if (!result.existing) return result;
+  }
+}
+
+/** Each page is a call against the Admin API's hourly limit. */
+const MAX_ID_PAGES = 10;
+
+/** Resolves with nothing when there are more ids than `MAX_ID_PAGES` hold. */
+async function idsStartingWith(prefix: string, resource_type: string) {
+  const ids = new Set<string>();
+  let next_cursor: string | undefined;
+  for (let pages = 0; pages < MAX_ID_PAGES; pages++) {
+    const page = await cloudinary.api.resources({
+      type: 'upload',
+      resource_type,
+      prefix,
+      max_results: 500,
+      next_cursor,
+    });
+    for (const { public_id } of page.resources) ids.add(public_id);
+    next_cursor = page.next_cursor;
+    if (!next_cursor) return ids;
+  }
+}
+
+// Cloudinary's own text, which this repo can't enforce. Fixed folder accounts
+// are still told apart by it.
+const MISSING_FOLDER_MESSAGE = "Can't find folder with path";
+
+const folderModes = new Map<string, 'dynamic' | 'fixed'>();
+
+/** Marks the cursor of a search by `asset_folder`, so later pages use it too. */
+const ASSET_FOLDER_OFFSET = 'asset_folder:';
+
+/**
+ * Accounts in dynamic folder mode can't be searched by `folder`. A mode that
+ * can't be read counts as fixed for this request only.
+ */
+async function usesAssetFolders(cloudName: string) {
+  let mode = folderModes.get(cloudName);
+  if (!mode) {
+    try {
+      const { settings } = await cloudinary.api.config({ settings: true });
+      mode = settings?.folder_mode;
+    } catch {
+      return false;
+    }
+    if (mode === 'dynamic' || mode === 'fixed') {
+      folderModes.set(cloudName, mode);
+    }
+  }
+  return mode === 'dynamic';
 }
 
 async function listMedia(
   req: NextApiRequest,
   res: NextApiResponse,
+  cloudName: string,
   opts?: CloudinaryOptions
 ) {
   try {
@@ -137,7 +255,9 @@ async function listMedia(
     const mediaListOptions: MediaListOptions = {
       directory: directory || '""',
       limit: parseInt(req.query.limit as string, 10) || 500,
-      offset: req.query.offset as string,
+      offset: Array.isArray(req.query.offset)
+        ? req.query.offset[0]
+        : req.query.offset,
       filesOnly: req.query.filesOnly === 'true' || false,
     };
 
@@ -161,17 +281,33 @@ async function listMedia(
       }
     }
 
+    const offset = mediaListOptions.offset as string | undefined;
+    const byAssetFolder = offset
+      ? offset.startsWith(ASSET_FOLDER_OFFSET)
+      : await usesAssetFolders(cloudName);
+    const cursor =
+      offset && byAssetFolder
+        ? offset.slice(ASSET_FOLDER_OFFSET.length)
+        : offset;
+
+    const field = byAssetFolder ? 'asset_folder' : 'folder';
     const query = useRootDirectory
-      ? 'folder=""'
-      : `folder="${escapeSearchValue(mediaListOptions.directory)}"`;
+      ? `${field}=""`
+      : `${field}="${escapeSearchValue(mediaListOptions.directory)}"`;
 
     const response = await cloudinary.search
       .expression(query)
       .max_results(mediaListOptions.limit)
-      .next_cursor(mediaListOptions.offset as string)
+      .next_cursor(cursor)
       .execute();
 
-    const files = response.resources.map(getCloudinaryToTinaFunc(opts));
+    const files = response.resources.map(
+      getCloudinaryToTinaFunc(opts, byAssetFolder)
+    );
+    const nextOffset =
+      byAssetFolder && response.next_cursor
+        ? `${ASSET_FOLDER_OFFSET}${response.next_cursor}`
+        : response.next_cursor;
 
     //@ts-ignore TODO: Open PR to cloudinary-core
     cloudinary.api.folders = (directory: string = '""') => {
@@ -187,7 +323,7 @@ async function listMedia(
     if (mediaListOptions.filesOnly) {
       res.json({
         items: [...files],
-        offset: response.next_cursor,
+        offset: nextOffset,
       });
       return;
     }
@@ -197,7 +333,11 @@ async function listMedia(
       folderRes = await cloudinary.api.folders(mediaListOptions.directory);
     } catch (e) {
       // If the folder doesn't exist, just return an empty array
-      if (e.error?.message.startsWith("Can't find folder with path")) {
+      const status = e.error?.http_code;
+      const saysMissing = e.error?.message?.startsWith(MISSING_FOLDER_MESSAGE);
+      const missing =
+        status === 404 ? byAssetFolder || saysMissing : !status && saysMissing;
+      if (!useRootDirectory && missing) {
         // ignore
       } else {
         console.error('Error getting folders');
@@ -223,7 +363,7 @@ async function listMedia(
 
     res.json({
       items: [...folders, ...files],
-      offset: response.next_cursor,
+      offset: nextOffset,
     });
   } catch (e) {
     console.log(e);
@@ -246,6 +386,25 @@ const findErrorMessage = (e: any) => {
   return 'an error occurred';
 };
 
+const RESOURCE_TYPES = ['image', 'video', 'raw'];
+
+/**
+ * Which of the files sharing an id to destroy, or nothing for a request that
+ * must be refused: only uploaded files may go. With no kind named, Cloudinary
+ * takes the uploaded image. The SDK puts `resource_type` in the address it
+ * calls, so only known values pass.
+ */
+function destroyOptions({ resource_type, type }: NextApiRequest['query']) {
+  if (resource_type === undefined && type === undefined) return {};
+  if (
+    typeof resource_type === 'string' &&
+    RESOURCE_TYPES.includes(resource_type) &&
+    type === 'upload'
+  ) {
+    return { resource_type, type };
+  }
+}
+
 async function deleteAsset(req: NextApiRequest, res: NextApiResponse) {
   const { media } = req.query;
   const [, rawPublicId] = media as string[];
@@ -262,7 +421,14 @@ async function deleteAsset(req: NextApiRequest, res: NextApiResponse) {
     throw e;
   }
 
-  cloudinary.uploader.destroy(public_id, {}, (err: any) => {
+  const options = destroyOptions(req.query);
+  if (!options) {
+    return res
+      .status(400)
+      .json({ message: 'Only uploaded files can be deleted.' });
+  }
+
+  cloudinary.uploader.destroy(public_id, options, (err: any) => {
     if (err) res.status(500);
     res.json({
       err,
@@ -270,7 +436,10 @@ async function deleteAsset(req: NextApiRequest, res: NextApiResponse) {
     });
   });
 }
-function getCloudinaryToTinaFunc(opts: CloudinaryOptions) {
+function getCloudinaryToTinaFunc(
+  opts: CloudinaryOptions,
+  byAssetFolder: boolean
+) {
   return function cloudinaryToTina(file: any): Media {
     // TODO: I want to use this but it seams we might have to update our webpack config in order to do this in node
     // const useHttps = opts?.useHttps ?? true
@@ -284,7 +453,10 @@ function getCloudinaryToTinaFunc(opts: CloudinaryOptions) {
     const sel = useHttps ? ('secure_url' as const) : ('url' as const);
 
     const filename = path.basename(file.public_id);
-    const directory = path.dirname(file.public_id);
+    // A file moved in dynamic folder mode keeps its id, not its folder.
+    const directory = byAssetFolder
+      ? file.asset_folder
+      : path.dirname(file.public_id);
 
     return {
       id: file.public_id,

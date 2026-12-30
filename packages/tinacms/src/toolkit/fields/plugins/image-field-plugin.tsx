@@ -14,6 +14,22 @@ import { announceNewNames } from '../../components/media/utils';
 import { parse } from './text-format';
 import { wrapFieldsWithMeta } from './wrap-field-with-meta';
 
+/**
+ * The type an `accept` field judges a file by. The address decides only when it
+ * is the saved name plus an ending, as Cloudinary builds it (`photo.jpg.png`).
+ */
+const fileType = ({ filename, src }: Media) => {
+  const address = src ?? '';
+  let last = address.split(/[?#]/)[0].split('/').pop();
+  try {
+    last = decodeURIComponent(last);
+  } catch {}
+  const dot = last.lastIndexOf('.');
+  return dot > 0 && last.slice(0, dot) === filename
+    ? last.slice(dot + 1).toLowerCase()
+    : extensionOf(filename) || extensionOf(address);
+};
+
 interface ImageProps {
   path: string;
   uploadDir?(formValues: any): string;
@@ -46,10 +62,7 @@ export const ImageField = wrapFieldsWithMeta<InputProps, ImageProps>(
         const allowed: readonly string[] = resolveMediaAccept(
           props.field.accept
         );
-        // Some stores carry the extension only on `src` — Cloudinary's
-        // `original_filename` drops it — so an unusable filename falls back
-        // rather than refusing every file the store returns.
-        const ext = extensionOf(item.filename) || extensionOf(item.src ?? '');
+        const ext = fileType(item);
         if (allowed.length && !allowed.includes(ext)) {
           cms.alerts.error(
             `${item.filename} is not an accepted file type. This field accepts ${allowed.join(', ')}.`

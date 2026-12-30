@@ -163,6 +163,10 @@ const defaultListError = new MediaListError({
   docsLink: 'https://tina.io/docs/r/repo-based-media',
 });
 
+/** The kind and delivery type a Cloudinary address names, if it is one. */
+const assetKind = (src?: string) =>
+  src?.match(/\/(image|video|raw)\/(?!(?:image|video|raw)\/)[a-z0-9_]+\//)?.[0];
+
 export function MediaPicker({
   allowDelete,
   onSelect,
@@ -602,6 +606,17 @@ export function MediaPicker({
   });
   const folders = visibleItems.filter((item) => item.type === 'dir');
   const files = visibleItems.filter((item) => item.type === 'file');
+  // Two files can share an id, so their `src` tells them apart. A file whose
+  // listed `src` differs from the selected item's is found by id and kind.
+  const activeFile =
+    activeItem &&
+    (files.find(
+      ({ id, src }) => id === activeItem.id && src === activeItem.src
+    ) ??
+      files.find(
+        ({ id, src }) =>
+          id === activeItem.id && assetKind(src) === assetKind(activeItem.src)
+      ));
   const showLoader = !!list.nextOffset && mediaFilter !== 'folders';
 
   const emptyMessage = () => {
@@ -759,7 +774,7 @@ export function MediaPicker({
                         key={key}
                         item={item}
                         onClick={onClickMediaItem}
-                        active={activeItem && activeItem.id === item.id}
+                        active={item === activeFile}
                       />
                     ))}
                   </ul>
@@ -792,7 +807,7 @@ export function MediaPicker({
                               key={key}
                               item={item}
                               onClick={onClickMediaItem}
-                              active={activeItem && activeItem.id === item.id}
+                              active={item === activeFile}
                             />
                           ))}
                         </ul>

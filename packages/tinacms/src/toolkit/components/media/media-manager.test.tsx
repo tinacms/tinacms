@@ -93,6 +93,130 @@ const submitRename = async (newBase: string) => {
   fireEvent.click(modal().getByText('Rename').closest('button'));
 };
 
+const isHighlighted = (row: HTMLElement) =>
+  row.classList.contains('text-tina-orange') ||
+  row.querySelector('button.ring-2') !== null;
+
+const highlighted = () =>
+  screen.queryAllByRole('listitem').filter(isHighlighted);
+
+describe('MediaPicker highlighted tile', () => {
+  const of = (kind: string): Media => ({
+    ...file('clip'),
+    src: `/${kind}/upload/clip`,
+    thumbnails: undefined,
+  });
+
+  it.each(['Grid view', 'List view'])(
+    'is only the selected file of two with one id (%s)',
+    async (view) => {
+      const folder: Media = {
+        type: 'dir',
+        id: 'clip',
+        filename: 'clip',
+        directory: '',
+      };
+      const { cms } = buildCms({}, [folder, of('image'), of('video')]);
+      const consoleError = vi.spyOn(console, 'error');
+      renderPicker(cms);
+      const user = userEvent.setup();
+      await screen.findAllByTitle('clip');
+      await user.click(screen.getByRole('button', { name: view }));
+      const rows = () => screen.getAllByRole('listitem').slice(-2);
+      const lit = () => rows().map(isHighlighted);
+      const click = (index: number) =>
+        user.click(rows()[index].querySelector('button') ?? rows()[index]);
+      const previewed = (src: string) => document.body.innerHTML.includes(src);
+
+      await click(1);
+      expect(lit()).toEqual([false, true]);
+      expect(highlighted()).toHaveLength(1);
+
+      await click(0);
+      expect(lit()).toEqual([true, false]);
+      expect(highlighted()).toHaveLength(1);
+      expect(previewed('/image/upload/clip')).toBe(true);
+      expect(previewed('/video/upload/clip')).toBe(false);
+
+      await click(0);
+      expect(highlighted()).toHaveLength(0);
+      expect(consoleError.mock.calls.flat().join(' ')).not.toContain(
+        'same key'
+      );
+      consoleError.mockRestore();
+    }
+  );
+});
+
+describe('MediaPicker selection on a later page', () => {
+  it.each([
+    ['Grid view', 'demo', 'video/upload'],
+    ['List view', 'demo', 'video/upload'],
+    ['Grid view', 'raw', 'image/private'],
+    ['List view', 'raw', 'image/private'],
+  ])(
+    'never highlights another kind or type of file with its id (%s, %s, %s)',
+    async (view, cloud, other) => {
+      const of = (path: string): Media => ({
+        ...file('clip'),
+        src: `https://res.cloudinary.com/${cloud}/${path}/v1/clip`,
+        thumbnails: undefined,
+      });
+      const remove = vi.fn(async () => {});
+      const { cms, media } = buildCms({
+        delete: remove,
+        async list({ offset }) {
+          return offset
+            ? { items: [of(other)], nextOffset: undefined }
+            : { items: [of('image/upload')], nextOffset: 'next' };
+        },
+      });
+      vi.stubGlobal(
+        'IntersectionObserver',
+        class {
+          constructor(private seen: IntersectionObserverCallback) {}
+          observe() {
+            this.seen([{ isIntersecting: true } as any], this as any);
+          }
+          disconnect() {}
+          unobserve() {}
+        }
+      );
+      renderPicker(cms);
+      const user = userEvent.setup();
+      await waitFor(() => expect(screen.getAllByTitle('clip')).toHaveLength(2));
+      await user.click(screen.getByRole('button', { name: view }));
+      const last = screen.getAllByRole('listitem').at(-1);
+      await user.click(last.querySelector('button') ?? last);
+      expect(highlighted()).toHaveLength(1);
+
+      // The new listing stops at page one, where only the image is.
+      vi.stubGlobal(
+        'IntersectionObserver',
+        class {
+          observe() {}
+          disconnect() {}
+          unobserve() {}
+        }
+      );
+      await act(async () => {
+        media.pageSize = 1;
+      });
+      await waitFor(() =>
+        expect(screen.getAllByRole('listitem')).toHaveLength(1)
+      );
+
+      expect(highlighted()).toHaveLength(0);
+      fireEvent.click(screen.getByText('Delete').closest('button'));
+      await act(async () => {
+        fireEvent.click(modal().getByText('Delete').closest('button'));
+      });
+      expect(remove).toHaveBeenCalledWith(of(other));
+      vi.unstubAllGlobals();
+    }
+  );
+});
+
 describe('MediaPicker rename action', () => {
   it('shows Rename when the store implements it', async () => {
     const { cms } = buildCms({ rename: vi.fn() });
@@ -180,7 +304,7 @@ describe('MediaPicker rename action', () => {
     const renamed = file('new.jpg');
     let current = [file('old.jpg')];
     const rename = vi.fn().mockImplementation(async () => {
-      current = [renamed];
+      current = [{ ...renamed, src: '/listed/new.jpg' }];
       return renamed;
     });
     const list = vi.fn().mockImplementation(async () => ({ items: current }));
@@ -199,6 +323,7 @@ describe('MediaPicker rename action', () => {
       expect(list.mock.calls.length).toBeGreaterThan(callsBefore)
     );
     await waitFor(() => expect(screen.queryByTitle('old.jpg')).toBeNull());
+    expect(highlighted()).toHaveLength(1);
   });
 
   it('keeps a second picker in sync through the event bus', async () => {
@@ -734,12 +859,14 @@ describe.each(['Grid view', 'List view'])(
       act(() => scrollToBottom());
       const all = ['2024', 'a.png', 'y.png', 'z.png', 'z.png'];
       await waitFor(() => expect(rows()).toEqual(all));
+      expect(highlighted()).toHaveLength(1);
 
       for (let cycle = 0; cycle < 2; cycle++) {
         await user.click(screen.getByRole('button', { name: 'Folders' }));
         expect(rows()).toEqual(['2024']);
         await user.click(screen.getByRole('button', { name: 'All' }));
         expect(rows()).toEqual(all);
+        expect(highlighted()).toHaveLength(1);
       }
       const shown = screen.getByText('a.png').closest('li');
       await user.click(screen.getByRole('button', { name: 'Files' }));
@@ -747,6 +874,7 @@ describe.each(['Grid view', 'List view'])(
       expect(screen.getByText('a.png').closest('li')).toBe(shown);
       await user.click(screen.getByRole('button', { name: 'All' }));
       expect(screen.getByText('a.png').closest('li')).toBe(shown);
+      expect(highlighted()).toHaveLength(1);
       expect(consoleError).not.toHaveBeenCalledWith(
         expect.stringContaining('same key'),
         expect.anything(),

@@ -203,6 +203,112 @@ export const freeFilename = (
 export const lastSegment = (path: string): string =>
   path.split('/').filter(Boolean).pop() ?? '';
 
+const chosenNames = new WeakMap<File, readonly string[]>();
+
+/**
+ * Keeps the names the folder check chose for a dropped file, one for each time
+ * it was in the drop, for the message.
+ */
+export const recordChosenNames = (
+  file: File,
+  names: readonly string[]
+): void => {
+  chosenNames.set(file, names);
+};
+
+type SentName = { base: string; ext: string };
+
+// An answer as it is, without the extension sent, and each without a number.
+const stems = (answer: string, ext: string): string[] => {
+  const short =
+    ext && answer.endsWith(ext) ? answer.slice(0, -ext.length) : answer;
+  return [answer, short].flatMap((stem) => [stem, stem.replace(/-\d+$/, '')]);
+};
+
+const fits = ({ base, ext }: SentName, answer: string): boolean =>
+  stems(answer, ext).includes(base);
+
+// Stores change punctuation in their own ways.
+const plain = (name: string): string =>
+  name.replace(/[^\p{L}\p{M}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
+
+/**
+ * Whether the answers are in the order of the files: one for each, and each one
+ * fits the file at its place. A changed punctuation counts too, unless the
+ * answer reads as another file whose own place holds something else, which shows
+ * a store that reorders.
+ */
+const answeredInOrder = (
+  parts: readonly SentName[],
+  returned: readonly string[]
+): boolean => {
+  const misplaced = (answer: string) =>
+    parts.some((part, i) => fits(part, answer) && !fits(part, returned[i]));
+  return (
+    returned.length === parts.length &&
+    returned.every(
+      (answer, i) =>
+        fits(parts[i], answer) ||
+        (!misplaced(answer) &&
+          stems(answer, parts[i].ext).some(
+            (stem) => plain(stem) === plain(parts[i].base)
+          ))
+    )
+  );
+};
+
+/**
+ * The names the store gave that no file went in under, and the numbers the
+ * folder check chose. A store may leave out the extension. Answers in the order
+ * of the files are read by position. Otherwise each saved name stands for one
+ * file at most: files that kept their name claim theirs first, so an unchanged
+ * one is never taken for a number that reads the same, and each tries the answer
+ * at its own place first, then any.
+ */
+const newNames = (
+  files: readonly File[],
+  returned: readonly string[]
+): string[] => {
+  const seen = new Map<File, number>();
+  const sent = files.map((file) => {
+    const nth = seen.get(file) ?? 0;
+    seen.set(file, nth + 1);
+    const clean = cleanFilename(file.name);
+    const name = chosenNames.get(file)?.[nth] ?? clean;
+    const parts = splitFilename(name);
+    return { ...parts, forms: [name, parts.base], numbered: name !== clean };
+  });
+
+  const inOrder = answeredInOrder(sent, returned);
+  const owners = new Map<number, number>();
+  const claim = (file: number, tried: Set<number>): boolean =>
+    [file, ...returned.keys()].some((answer) => {
+      if (tried.has(answer)) return false;
+      if (!sent[file].forms.includes(returned[answer])) return false;
+      tried.add(answer);
+      const owner = owners.get(answer);
+      if (owner !== undefined && !claim(owner, tried)) return false;
+      owners.set(answer, file);
+      return true;
+    });
+  if (inOrder) {
+    returned.forEach((_, i) => owners.set(i, i));
+  } else {
+    for (const numbered of [false, true]) {
+      sent.forEach((file, index) => {
+        if (file.numbered === numbered) claim(index, new Set());
+      });
+    }
+  }
+
+  const names = returned.filter((answer, i) => {
+    const owner = owners.get(i);
+    if (owner === undefined || sent[owner].numbered) return true;
+    return inOrder && !sent[owner].forms.includes(answer);
+  });
+  return [...new Set(names)];
+};
+
 /**
  * After an upload, tells the editor any name the store saved that no dropped
  * file had. Several names go in a dialog, which scrolls and stays open.
@@ -212,16 +318,10 @@ export const announceNewNames = (
   files: readonly File[],
   saved: readonly { filename: string }[]
 ): void => {
-  const sent = files.map((file) => cleanFilename(file.name));
-  const returned = saved.map(({ filename }) =>
-    lastSegment(filename).normalize('NFC')
+  const names = newNames(
+    files,
+    saved.map(({ filename }) => lastSegment(filename).normalize('NFC'))
   );
-  // Cloudinary reports a name without its extension.
-  const bases = sent
-    .filter((name) => !returned.includes(name))
-    .map((name) => splitFilename(name).base);
-  const dropped = new Set([...sent, ...bases]);
-  const names = returned.filter((name) => !dropped.has(name));
   if (!names.length) return;
 
   const quoted = names.map((name) => `"${name}"`).join(', ');
