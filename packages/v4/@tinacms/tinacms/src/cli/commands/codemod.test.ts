@@ -632,23 +632,23 @@ export default defineConfig({
     expect(await read('tina/config.ts')).toBe(TYPED['tina/config.ts']);
   });
 
-  // These disks ignore letter case, so an import can spell a file another way.
-  it.runIf(['darwin', 'win32'].includes(process.platform))(
-    'sees a change in a file that an import spells in another case',
-    async () => {
-      await project({
-        ...TYPED,
-        'tina/config.ts': TYPED['tina/config.ts'].replace('./post', './Post'),
-      });
-      await writeFile(path.join(root, 'tina/post.ts'), typed(','));
+  it('sees a change in a file that an import spells in another case', async ({
+    skip,
+  }) => {
+    await project({
+      ...TYPED,
+      'tina/config.ts': TYPED['tina/config.ts'].replace('./post', './Post'),
+    });
+    // Only a disk that ignores letter case resolves this spelling.
+    skip(!existsSync(path.join(root, 'tina/Post.ts')));
+    await writeFile(path.join(root, 'tina/post.ts'), typed(','));
 
-      const { code, err } = await codemod();
+    const { code, err } = await codemod();
 
-      expect(code).toBe(1);
-      expect(err).toContain('tina/post.ts');
-      expect(await read('tina/post.ts')).toBe(typed(','));
-    }
-  );
+    expect(code).toBe(1);
+    expect(err).toContain('tina/post.ts');
+    expect(await read('tina/post.ts')).toBe(typed(','));
+  });
 
   it('writes no file when one has a second hard link', async () => {
     await project({
