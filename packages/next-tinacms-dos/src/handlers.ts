@@ -165,9 +165,13 @@ async function storeUpload(
     }
   } catch (e) {
     console.error(e);
-    return res
-      .status(500)
-      .json({ message: 'Failed to check if the file already exists' });
+    let message =
+      "Tina couldn't check whether this name is taken, so the file wasn't uploaded.";
+    if (e.$metadata?.httpStatusCode === 403) {
+      message +=
+        " Ask the site's developer to check the DigitalOcean key's permissions.";
+    }
+    return res.status(500).json({ message });
   }
 
   const params: PutObjectCommandInput = {
@@ -206,9 +210,7 @@ async function keyExists(client: S3Client, bucket: string, key: string) {
     await client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
     return true;
   } catch (e) {
-    // 403 is what a missing key answers without permission to list the bucket.
-    const status = e.$metadata?.httpStatusCode;
-    if (status === 404 || status === 403) return false;
+    if (e.$metadata?.httpStatusCode === 404) return false;
     throw e;
   }
 }
