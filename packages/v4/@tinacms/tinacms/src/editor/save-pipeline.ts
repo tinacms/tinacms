@@ -80,6 +80,9 @@ export class AfterSaveHookWarning extends AfterSaveHookError {
   }
 }
 
+const receivedOf = (formId: FormId) =>
+  useFormStore.getState().forms[formId]?.received;
+
 // What the write left in the form: whether the editor had changed a value the
 // save did not send, and the form's values once the saved ones were in.
 interface Adopted {
@@ -96,6 +99,7 @@ const adoptSavedValues = (
   positions: ReturnType<typeof captureListItems>,
   live: TinaDocument | undefined,
   saved: FormValues,
+  during: FormValues | undefined,
   setValue: (address: FieldAddress, value: unknown) => void
 ): (Adopted & { rewritten: boolean }) | null => {
   const store = useFormStore.getState();
@@ -122,6 +126,8 @@ const adoptSavedValues = (
       setValue(write.address, write.value);
     }
   };
+  // Before the loop: a setValue must not make the store take a waiting document.
+  store.dropWaiting(formId);
   let rewritten = false;
   for (const address of Object.keys(saved).map(toFieldAddress)) {
     if (typed.has(address)) {
@@ -154,7 +160,7 @@ const adoptSavedValues = (
       stored[address] = saved[address];
     }
   }
-  store.markSaved(formId, saved, stored);
+  store.markSaved(formId, saved, stored, during);
   return {
     typed: typed.size > 0,
     values: useFormStore.getState().forms[formId]?.values ?? saved,
@@ -587,6 +593,7 @@ export function saveDocument(
       const digested = pinTemplate(hooked, shape);
       stopIfStale();
       stage('write');
+      const before = receivedOf(formId);
       let saved: void | SavedDocument;
       try {
         saved = await write?.(digested);
@@ -597,6 +604,13 @@ export function saveDocument(
       }
       stopIfStale();
       const savedDocument = saved ? saved.document : digested;
+      const received = receivedOf(formId);
+      const during = received === before ? undefined : received;
+      // With nothing returned, a document passed during the write is the stored one.
+      const stored =
+        !saved && during
+          ? during
+          : toFormValues(ingestShape(savedDocument, shape, context));
       const adopted: (Adopted & { rewritten: boolean }) | null =
         adoptSavedValues(
           formId,
@@ -604,7 +618,8 @@ export function saveDocument(
           mirrored,
           positions,
           bindings()?.getValues(),
-          toFormValues(ingestShape(savedDocument, shape, context)),
+          stored,
+          during,
           (address, value) => bindings()?.setValue(address, value)
         );
       if (adopted) report(adopted);

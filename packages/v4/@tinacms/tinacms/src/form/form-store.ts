@@ -105,21 +105,30 @@ export const IDLE_SAVE_ALL: SaveAllState = {
 
 export type FieldErrors = Partial<Record<FieldAddress, string[]>>;
 
-type OpenForm =
-  | {
-      readonly status: 'pristine';
-      readonly values: FormValues;
-      readonly equal: FieldEquality;
-    }
-  | {
-      readonly status: 'edited';
-      readonly values: FormValues;
-      readonly baseline: FormValues;
-      readonly errors: FieldErrors;
-      readonly equal: FieldEquality;
-      /** The document has no file yet: its baseline is empty and Save creates it. */
-      readonly isNew?: true;
-    };
+interface FromPage {
+  /** The last document that the page passed. Missing while the page passes none. */
+  readonly received?: FormValues;
+  /** `received` waits until the form has no unsaved edits. */
+  readonly newer?: boolean;
+}
+
+type OpenForm = FromPage &
+  (
+    | {
+        readonly status: 'pristine';
+        readonly values: FormValues;
+        readonly equal: FieldEquality;
+      }
+    | {
+        readonly status: 'edited';
+        readonly values: FormValues;
+        readonly baseline: FormValues;
+        readonly errors: FieldErrors;
+        readonly equal: FieldEquality;
+        /** The document has no file yet: its baseline is empty and Save creates it. */
+        readonly isNew?: true;
+      }
+  );
 
 export const isEdited = (
   scope: OpenForm | undefined
@@ -210,7 +219,13 @@ export interface FormStore {
   registerForm: (
     formId: FormId,
     values: FormValues,
-    equal?: FieldEquality
+    equal?: FieldEquality,
+    how?: {
+      /** False for a form on screen. */
+      opening?: boolean;
+      /** False while the page has no document. */
+      passed?: boolean;
+    }
   ) => void;
   setFieldValue: (
     formId: FormId,
@@ -228,9 +243,13 @@ export interface FormStore {
     formId: FormId,
     savedValues?: FormValues,
     /** Values that replace the form's, though each reads as equal to it: an object the save stored is no longer absent. */
-    stored?: FormValues
+    stored?: FormValues,
+    /** The document that the page passed during the write. An older one no longer waits. */
+    during?: FormValues
   ) => void;
   discardEdits: (formId: FormId) => void;
+  /** A save replaces the document that waits. */
+  dropWaiting: (formId: FormId) => void;
   /** Puts the waiting copies in the form. Returns the form's new values. */
   resumeWaiting: (formId: FormId) => FormValues | undefined;
   removeForm: (formId: FormId) => void;
@@ -287,6 +306,39 @@ const openingScope = (
   incoming: FormValues
 ): EditedForm | undefined => (keepsValues(scope, incoming) ? scope : undefined);
 
+/** The document that the form is on. */
+export const baseOf = (scope: OpenForm): FormValues =>
+  isEdited(scope) ? scope.baseline : scope.values;
+
+const onDocument = (
+  values: FormValues,
+  equal: FieldEquality,
+  received?: FormValues
+): OpenForm => ({ status: 'pristine', values: { ...values }, received, equal });
+
+// A form with no unsaved edits takes the document that waits.
+const settled = (scope: OpenForm): OpenForm =>
+  scope.newer && scope.received && formStatus(scope) !== 'dirty'
+    ? onDocument(scope.received, scope.equal, scope.received)
+    : scope;
+
+// A newer document differs from the last one that the page passed and from the one that
+// the form is on. The typed text does not count.
+const withReceived = (
+  scope: OpenForm,
+  received: FormValues | undefined
+): OpenForm => {
+  const same =
+    received && scope.received
+      ? valuesEqual(received, scope.received, scope.equal)
+      : received === scope.received;
+  if (same) return scope;
+  const newer =
+    received !== undefined &&
+    !valuesEqual(received, baseOf(scope), scope.equal);
+  return settled({ ...scope, received, newer });
+};
+
 // The copies the Resume prompt offers, or undefined while the prompt is down. When
 // every copy equals what the form holds, Resume has nothing to add. The copies stay
 // in storage, because another tab can share the live slot (ADR-026 §2).
@@ -300,7 +352,7 @@ export const offeredCopies = (
   }
   const scope = state.forms[formId];
   const held =
-    isEdited(scope) &&
+    scope !== undefined &&
     copies.every((copy) =>
       valuesEqual(toFormValues(copy.values), scope.values, scope.equal)
     );
@@ -496,6 +548,7 @@ const DEVTOOLS_ACTION = {
   setHovered: 'form/setHovered',
   markSaved: 'form/markSaved',
   discardEdits: 'form/discardEdits',
+  dropWaiting: 'form/dropWaiting',
   resumeWaiting: 'form/resumeWaiting',
   removeForm: 'form/removeForm',
   lowerPrompt: 'form/lowerPrompt',
@@ -833,6 +886,7 @@ export const useFormStore = create<FormStore>()(
                 [formId]: {
                   status: 'pristine',
                   values: { ...theirs },
+                  received: scope.received,
                   equal: scope.equal,
                 },
               },
@@ -878,10 +932,19 @@ export const useFormStore = create<FormStore>()(
             };
           }, DEVTOOLS_ACTION.setUserId),
 
-        registerForm: (formId, values, equal = STRUCTURAL_EQUALITY) =>
+        registerForm: (
+          formId,
+          values,
+          equal = STRUCTURAL_EQUALITY,
+          { opening: opens = true, passed = true } = {}
+        ) =>
           apply((state) => {
             const scope = state.forms[formId];
-            const opening = openingScope(scope, values);
+            const kept = opens ? openingScope(scope, values) : scope;
+            const next =
+              kept && withReceived(kept, passed ? values : undefined);
+            const opening =
+              next && baseOf(next) === baseOf(kept) ? next : undefined;
             const settled = opening
               ? { held: state.held[formId] === true, failed: false }
               : settleStoredDrafts(
@@ -936,7 +999,11 @@ export const useFormStore = create<FormStore>()(
               ...storage,
               forms: {
                 ...state.forms,
-                [formId]: { status: 'pristine', values: { ...values }, equal },
+                [formId]: onDocument(
+                  values,
+                  equal,
+                  passed ? values : undefined
+                ),
               },
             };
           }, DEVTOOLS_ACTION.register),
@@ -950,13 +1017,13 @@ export const useFormStore = create<FormStore>()(
             return {
               forms: {
                 ...state.forms,
-                [formId]: {
+                [formId]: settled({
                   ...scope,
                   status: 'edited',
                   values: { ...scope.values, [address]: value },
                   baseline: isEdited(scope) ? scope.baseline : scope.values,
                   errors: isEdited(scope) ? scope.errors : {},
-                },
+                }),
               },
             };
           }, DEVTOOLS_ACTION.setFieldValue),
@@ -993,7 +1060,7 @@ export const useFormStore = create<FormStore>()(
             return { hovered: address == null ? null : { formId, address } };
           }, DEVTOOLS_ACTION.setHovered),
 
-        markSaved: (formId, savedValues, stored) =>
+        markSaved: (formId, savedValues, stored, during) =>
           apply((state) => {
             const scope = state.forms[formId];
             if (!scope) return state;
@@ -1001,20 +1068,24 @@ export const useFormStore = create<FormStore>()(
             const values = stored
               ? { ...scope.values, ...stored }
               : scope.values;
+            // A caller passes the form library's own value tree, which it
+            // keeps mutating in place. The baseline must be a private
+            // snapshot or a later edit mutates it too and never reads as
+            // dirty.
+            const baseline = structuredClone(savedValues ?? scope.values);
             return {
               forms: {
                 ...state.forms,
-                [formId]: {
+                [formId]: settled({
                   ...saved,
+                  newer:
+                    during !== undefined &&
+                    !valuesEqual(during, baseline, scope.equal),
                   status: 'edited',
                   values,
-                  // A caller passes the form library's own value tree, which it
-                  // keeps mutating in place. The baseline must be a private
-                  // snapshot or a later edit mutates it too and never reads as
-                  // dirty.
-                  baseline: structuredClone(savedValues ?? scope.values),
+                  baseline,
                   errors: isEdited(scope) ? scope.errors : {},
-                },
+                }),
               },
             };
           }, DEVTOOLS_ACTION.markSaved),
@@ -1031,14 +1102,25 @@ export const useFormStore = create<FormStore>()(
               saveAll: withoutFailedResult(state.saveAll, formId),
               forms: {
                 ...state.forms,
-                [formId]: {
+                [formId]: settled({
                   status: 'pristine',
                   values: scope.baseline,
+                  received: scope.received,
+                  newer: scope.newer,
                   equal: scope.equal,
-                },
+                }),
               },
             };
           }, DEVTOOLS_ACTION.discardEdits),
+
+        dropWaiting: (formId) =>
+          apply((state) => {
+            const scope = state.forms[formId];
+            if (!scope?.newer) return state;
+            return {
+              forms: { ...state.forms, [formId]: { ...scope, newer: false } },
+            };
+          }, DEVTOOLS_ACTION.dropWaiting),
 
         resumeWaiting: (formId) => {
           const state = readFormStore();
@@ -1100,19 +1182,19 @@ export const useFormStore = create<FormStore>()(
                 ? current.forms
                 : {
                     ...current.forms,
-                    [formId]: dirty
-                      ? {
-                          status: 'edited',
-                          values,
-                          baseline: document,
-                          errors: {},
-                          equal: scope.equal,
-                        }
-                      : {
-                          status: 'pristine',
-                          values: document,
-                          equal: scope.equal,
-                        },
+                    [formId]: settled({
+                      received: scope.received,
+                      newer: scope.newer,
+                      equal: scope.equal,
+                      ...(dirty
+                        ? {
+                            status: 'edited',
+                            values,
+                            baseline: document,
+                            errors: {},
+                          }
+                        : { status: 'pristine', values: document }),
+                    }),
                   },
               waiting: {
                 ...current.waiting,
@@ -1263,7 +1345,10 @@ export const syncDrafts = () =>
     for (const formId of openFormIds(next.forms)) {
       const scope = next.forms[formId];
       const before = prev.forms[formId];
-      if (scope === before) continue;
+      if (scope === before || !scope) continue;
+      // A document that only waits writes no draft: another tab can own the slot.
+      if (scope.values === before?.values && baseOf(scope) === baseOf(before))
+        continue;
       // A held draft still owns the live slot: edits stay in memory until the
       // editor resumes or discards it.
       if (next.held[formId]) continue;

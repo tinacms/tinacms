@@ -1,5 +1,6 @@
 import {
   hashKey,
+  notifyManager,
   skipToken,
   useMutation,
   useQueries,
@@ -284,20 +285,30 @@ export const useSaveDocument = (): DocumentSave => {
       branch: currentBranchOf(runtime.store.getState()),
       ticket: takeScopeTicket(),
     }),
-    onSuccess: (
+    onSuccess: async (
       { document, hookWarnings, ...summary },
       { collection },
       { branch, ticket }
     ) => {
       if (ticket.user !== useFormStore.getState().userEpoch) return;
+      const queryKey = contentKeys.document(collection, summary.path, branch);
+      // A read that runs now can bring the document from before the save.
+      const overlaps = queryClient.isFetching({ queryKey, exact: true }) > 0;
+      await queryClient.cancelQueries({ queryKey, exact: true });
       queryClient.setQueryData<DocumentSummary[]>(
         contentKeys.list(collection, branch),
         (cached) => (cached ? upsertByPath(cached, summary) : undefined)
       );
-      queryClient.setQueryData<DocumentEntry>(
-        contentKeys.document(collection, summary.path, branch),
-        { ...summary, document }
-      );
+      queryClient.setQueryData<DocumentEntry>(queryKey, {
+        ...summary,
+        document,
+      });
+      if (overlaps) {
+        // The form gets the saved document first. Then it can take a revert.
+        notifyManager.schedule(
+          () => void queryClient.invalidateQueries({ queryKey, exact: true })
+        );
+      }
       void queryClient.invalidateQueries({
         queryKey: [...contentKeys.list(collection, branch), PAGE_KEY_PART],
       });

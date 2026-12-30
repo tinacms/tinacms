@@ -45,6 +45,22 @@ The form then:
 - `useForm({ defaultValues, resolver, mode: 'onChange' })` holds the values. If
   you open a different document, `reset` seeds the form again.
 
+The fields and the document behind them always come from the same document.
+
+- A form with no unsaved edits takes a newer document at once.
+- A form with unsaved edits keeps them. The newer document waits. The form takes
+  it when you undo or discard the edits. A save writes over it.
+- The first document after `undefined` can replace typed text. So can the first change
+  of the document that a path opens with, if the page opened another path before. The
+  Resume prompt offers that text.
+
+A page that uses `<FormProvider>` must obey these rules:
+
+- Pass `undefined`, not `{}`, a part or the last document, until you have the whole
+  document.
+- After a save, pass the saved document, or do not change `document`.
+- If the server can change the document, return `{ document }` from `onSave`.
+
 The context supplies the document shape and the active-field state to the
 components below it. React-hook-form supplies its own `FormProvider`.
 

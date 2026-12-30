@@ -15,7 +15,7 @@ import { fieldEqualityFor } from '../core/form/compare';
 import { documentShapeOf, TEMPLATE_KEY } from '../core/schema/children';
 import type { CollectionSchema, TinaDocument } from '../core/schema/types';
 import { useDocument, useSaveDocument } from '../editor/content-queries';
-import { TinaRuntimeContext } from '../editor/context';
+import { OwnDocumentContext, TinaRuntimeContext } from '../editor/context';
 import { useContentSlice } from '../editor/hooks';
 import { FormProvider } from '../editor/provider';
 import { readDraft } from '../form/drafts';
@@ -65,10 +65,8 @@ export interface DocumentScopeProps {
   children: ReactNode;
 }
 
-// A pinned entry holds the form on one document while the document query
-// refetches. A refetch that brings newer content must reach the form, or a save
-// writes the stale values back over the file. A dirty form keeps its pin: the
-// edits of the user come first.
+// The form gets each newer document and keeps unsaved edits itself. A dirty form keeps
+// its pin only against a document on another template, which has other fields.
 const usePinnedDocument = (
   path: string | undefined,
   cached: DocumentEntry | undefined
@@ -78,7 +76,11 @@ const usePinnedDocument = (
   );
   const pinned = useRef<{ path: string; entry: DocumentEntry } | null>(null);
   const newerContent =
-    !dirty && cached !== undefined && pinned.current?.entry !== cached;
+    cached !== undefined &&
+    pinned.current?.entry !== cached &&
+    (!dirty ||
+      pinned.current?.entry.document[TEMPLATE_KEY] ===
+        cached.document[TEMPLATE_KEY]);
   if (pinned.current?.path !== path || newerContent) {
     pinned.current = path && cached ? { path, entry: cached } : null;
   }
@@ -266,17 +268,19 @@ export function DocumentScope({
   if (!shape || (!entry && !opensNewDocument)) return children;
 
   return (
-    <FormProvider
-      collection={shape}
-      path={path}
-      document={entry?.document}
-      onSave={save}
-      onDiscardNew={isNew ? onDiscardNew : undefined}
-    >
-      <p role='status' data-created-status='' className='sr-only'>
-        {announcement}
-      </p>
-      {children}
-    </FormProvider>
+    <OwnDocumentContext value={entry?.document ?? null}>
+      <FormProvider
+        collection={shape}
+        path={path}
+        document={entry?.document}
+        onSave={save}
+        onDiscardNew={isNew ? onDiscardNew : undefined}
+      >
+        <p role='status' data-created-status='' className='sr-only'>
+          {announcement}
+        </p>
+        {children}
+      </FormProvider>
+    </OwnDocumentContext>
   );
 }
