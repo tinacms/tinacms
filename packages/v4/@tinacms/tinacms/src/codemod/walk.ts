@@ -250,9 +250,11 @@ const walkChild = (
 const walkV4Field = (
   pass: Pass,
   node: ts.Expression,
-  needsChildren: boolean,
-  known: boolean,
-  embeds = false
+  {
+    needsChildren,
+    known,
+    embeds = false,
+  }: { needsChildren: boolean; known: boolean; embeds?: boolean }
 ) => {
   const object = ts.isObjectLiteralExpression(node) ? node : undefined;
   if (needsChildren && !(object && hasChildren(object))) {
@@ -286,7 +288,11 @@ const walkField = (
       const nests = builder === 'object' || builder === 'array';
       const knownInside = known && allKnown(pass, argument.types);
       const rich = builder === 'richText';
-      walkV4Field(pass, argument.node, nests, knownInside, rich);
+      walkV4Field(pass, argument.node, {
+        needsChildren: nests,
+        known: knownInside,
+        embeds: rich,
+      });
     }
     return;
   }
@@ -304,7 +310,7 @@ const walkField = (
     !V3_FIELD_TYPES.has(type);
   if (v4Type && !inOf) {
     rewriteType(pass, found.types, 'TinaField');
-    walkV4Field(pass, node, false, known);
+    walkV4Field(pass, node, { needsChildren: false, known });
     return;
   }
   // A field can have more places. `convertFields` decides after all of them.

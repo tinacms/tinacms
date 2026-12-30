@@ -128,7 +128,7 @@ Each run lists these until they are gone. It lists only the names from v3's fiel
 |---|---|
 | `ui.defaultValue`, `ui.defaultItem` | Write it as `defaultValue` at the top level. Use a plain value in the form v4 stores. That is markdown text for rich-text. It is a path in the media root for an image. It is an object for an object field. v4 does not call a function. Write the value that it returns. Leave out a value that is new each time, such as the date. |
 | `ui.hidden` | Write it as `hidden` at the top level. Then delete it. |
-| `required` that is not `true` or `false` | Use `required()` in `validators`. On an array of single values, also use it in the `of`. Then delete it. |
+| `required` that is not `true` or `false` | Use `required()` in `validators`. On an array, `validators` check the list. In its `of`, they check each item. Then delete it. |
 | `required: true` beside `validators` | Check that `validators` has `required()`. Then delete it. |
 | `ui.label` or `ui.description` beside the top-level one | v3 shows the `ui` text. Put the text that editors must see at the top level. Then delete it. |
 | `ui.component` of `'textarea'` or hidden, beside `multiline` or `hidden` | v4 reads the top-level one. Check it. Then delete this. |
@@ -143,7 +143,7 @@ Each run lists these until they are gone. It lists only the names from v3's fiel
 | `ui.dateFormat`, `ui.timeFormat`, `ui.collectionFilter`, `ui.optionComponent`, `ui.colorFormat`, `ui.widget`, `ui.width`, `ui.colors`, `uploadDir`, `accept`, `parser`, `uid`, `nameOverride` | Not in v4 yet. |
 | `indexed`, `ui.visualSelector`, `ui.itemProps`, `ui.previewSrc`, `ui.min`, `ui.max` | Delete it. |
 | `templateKey` | v4 always stores the name of a block under `_template`. Existing blocks need that key. |
-| Another v3 name, or another name under `ui` | v4 has no such setting. |
+| Another v3 name, or another name under `ui` | v4 does not take this here. |
 
 These rows are for a field with a single value. [Lists](#lists) has the actions for an array. In v4, each kind of array takes different settings:
 
@@ -163,8 +163,8 @@ A field stays as written, with all that is inside it, in these cases. The list n
 | `type` or `list` that is not a literal, or no `type` | Write them as plain values. Then run again. |
 | `type` of a list, or of a string with `options`, with a cast other than `as const` | Write `type` as a plain value. Then run again. |
 | A field that would change, with a type around it that the command does not know. See [Known types](#known-types). | v4 needs other settings here. The command does not know if each type around this field takes them. Look at the field and its list. Look at each object, template and collection that holds it. Look at the schema and the config too. Check the casts at each use. Write the v4 type there, from `@tinacms/tinacms`. Use `FieldDefinition` for a field and `CollectionSchema` for a collection. Use `TinaSchema` for the schema and `TinaConfig` for the config. For a list, add `[]` to the type of its entries. For a template, write `TemplateSchema` in a collection. Write `RichTextTemplate` in rich-text, or `ArrayTemplateSchema` in an array. Write the v4 type in place of a cast to `any` or `unknown`. An embed also needs `key` and `label`. Then run again. |
-| An object that an `of` names. See [The `of` of an array](#the-of-of-an-array). | An `of` names this object, or an object that holds it. The command does not change what an `of` names. v4 takes only a single value in an `of`. For an object, first copy its other settings to the array. Write `required()` in `validators`. Write `ui.itemProps` as `itemLabel`, a function that returns the label text. Write `ui.defaultItem` as `defaultItem`, a plain object. v4 does not call a function. Write the object that it returns. With `fields`, write `itemLabel` and `defaultItem` on the array. With `templates`, write them on each block template, never on the array. Then delete the `of`. Write `fields` on the array, with the fields of the object. For blocks, write `templates` on the array. A list of fields can use the same single value. Then first write a copy in its own `const`. Use the copy as the `of`. Change only the copy. Then run again. The command then converts the field. In the `of`, write the v4 settings by hand. This guide has them. v4 takes no `description`, `hidden` or `templates` there. Write `description` and `hidden` on the array. Give a `const` that is an `of` no type. End it with `satisfies FieldDefinition`. Do not write `FieldDefinition` as its type, also when the list says so for the import. Leave this if the `of` is a single value with no type `TinaField` and only settings that v4 takes there. If the `of` reads only one value from this object, write that value there. |
-| A list that the command does not convert. See [Lists](#lists). | Write `type: 'array'`, as [Lists that stay](#lists-that-stay) says. |
+| An object that an `of` names. See [The `of` of an array](#the-of-of-an-array). | An `of` names this object, or an object that holds it. The command does not change what an `of` names. v4 takes only a single value in an `of`. An array of objects has `fields`. An array of blocks has `templates`. Neither has an `of`. [`array-field.md`](./array-field.md) has both forms. [Settings that stay on an array](#settings-that-stay-on-an-array) has the tables of v3 settings. A list of fields can use the same single value. Then first write a copy in its own `const`. Use the copy as the `of`. Change only the copy. Then run again. The command then converts the field. In the `of`, write the v4 settings by hand. This guide has them. v4 takes no `description`, `hidden` or `templates` there. Write `description` and `hidden` on the array. Give a `const` that is an `of` no type. End it with `satisfies FieldDefinition`. Do not write `FieldDefinition` as its type, also when the list says so for the import. Leave this if the `of` is a single value with no type `TinaField` and only settings that v4 takes there. If the `of` reads only one value from this object, write that value there. |
+| A list that the command does not convert. See [Lists](#lists). | v4 takes a list as an array. See [Lists that stay](#lists-that-stay). |
 | An object with `templates` | Write it with `type: 'array'`, or use `fields`. |
 | `password`, `displayOnly` | Register a field plugin, or remove the field. |
 | `options` that the command cannot read | Write `type: 'select'` and options of the form `{ value, label }`. v4 takes no empty value. |
@@ -208,11 +208,7 @@ The list names such an object once when it has one of these:
 
 A single value with only names that v4 takes there has no item. A `t.*` call or a custom type has none either.
 
-v4 takes only a single value in an `of`. For an object, do these in order:
-
-1. Copy its other settings to the array. Write `required()` in `validators`. Write `ui.itemProps` as `itemLabel`, a function that returns the label text. Write `ui.defaultItem` as `defaultItem`, a plain object. v4 does not call a function. Write the object that it returns. With `fields`, write `itemLabel` and `defaultItem` on the array. With `templates`, write them on each block template, never on the array.
-2. Delete the `of`. Write `fields` on the array, with the fields of the object. For blocks, write `templates` on the array.
-3. Run again. The command then converts those fields.
+v4 takes only a single value in an `of`. An array of objects has `fields`. An array of blocks has `templates`. Neither has an `of`. [`array-field.md`](./array-field.md) has both forms. [Settings that stay on an array](#settings-that-stay-on-an-array) has the v3 settings of an array.
 
 A list of fields can use the same single value. Then first write a copy in its own `const`. Use the copy as the `of`. Change only the copy. Then run again. The command then converts the field.
 
@@ -244,7 +240,7 @@ The fields of a template convert. The command changes no other setting of a bloc
 | `ui.defaultItem` | Move it to the top level of the template, as a plain object in the form that v4 stores. v4 does not call a function. Write the object that it returns. Leave out a value that is new each time, such as the date. |
 | `ui.previewSrc` | On a block, set `previewImage`. Else delete it. |
 | `ui.itemProps` | On a block, write `itemLabel`. Else delete it. |
-| Another name in `ui` | v4 has no such setting. |
+| Another name in `ui` | v4 does not take this here. |
 | `ui` that is empty | Delete it. |
 | `match`, `nameOverride` | Not in v4 yet. |
 | `label` of `true` or `false` | Write a string. |
@@ -304,7 +300,7 @@ After:
 
 | v3, with `list: true` | v4 |
 |---|---|
-| `string`, `number`, `boolean`, `datetime` or `image`, with a `name` that is a string in place. The object holds only `type`, `name`, `label`, `description`, `required` and `list`. | `type: 'array'`. `list` becomes `of` with the old type and the name. With `required: true`, the `of` also gets `validators: [required()]`, because v3 requires each item too. v4 then refuses to save an empty item. |
+| `string`, `number`, `boolean`, `datetime` or `image`, with a `name` that is a string in place. The object holds only `type`, `name`, `label`, `description`, `required` and `list`. | `type: 'array'`. `list` becomes `of` with the old type and the name. With `required: true`, the `of` also gets `validators: [required()]`, because v3 requires each item too. v4 then refuses to save an empty text, image, date or number. |
 | `object` with `fields` or `templates`, not both | `type: 'array'`. The command removes `list`. |
 
 The other rows of [Settings that convert](#settings-that-convert) also apply to an array. v4 has no default component name for an array. The command also removes a `list` setting from an object that is `type: 'array'` already.
@@ -313,11 +309,9 @@ The command reads each plain `type: 'array'` object, also one that you write. It
 
 ### Lists that stay
 
-Any other list stays whole. A list of references or of rich-text stays. So does a list of single values with one more setting, such as `options` or `ui`. The action is:
+Any other list stays whole. A list of references or of rich-text stays. So does a list of single values with one more setting, such as `options` or `ui`. [`array-field.md`](./array-field.md) has the forms of a v4 array. On an array, `validators` check the list. In its `of`, they check each item.
 
-> v4 has no `list` setting. It reads this as a single value. The command converts a list of strings, numbers, booleans, dates or images only in one case. It has no settings except `type`, `name`, `label`, `description`, `required` and `list`. Its `name` is a string in place. Write `type: 'array'`. For single values, write `of` with the type and a name. Write `options`, `collections`, `overrides` and `multiline` in the `of`. A string with `options` has `type: 'select'` there. If the list has `required: true`, also write `validators: [required()]` in the `of`. Write the other settings on the array. An `of` takes no `templates`. For rich-text with `templates`, `_docs/codemod.md` has the steps. For objects, write `fields` or `templates` on the array. Then delete `list`. `_docs/codemod.md` has an example. Then run again. The next run converts or lists the settings in `ui`.
-
-For example, do this by hand for a list of strings with `options`:
+A list of strings with `options` before and after:
 
 ```ts
 // v3
@@ -326,53 +320,23 @@ For example, do this by hand for a list of strings with `options`:
 { type: 'array', name: 'topics', label: 'Topics', of: { type: 'select', name: 'topics', options: [{ value: 'a' }, { value: 'b' }] } }
 ```
 
-An `of` takes no `templates`. For a list of rich-text with `templates`, do these:
+These facts apply to rich-text:
 
-1. Write `type: 'array'`. Delete `list`.
-2. Write `fields` on the array, with one rich-text field.
-3. Move `templates` and the other rich-text settings to that field. Give each embed a `key` and a `label`.
-4. Change your documents and your site code. Each entry is now an object.
-
-```ts
-// v3
-{ type: 'rich-text', name: 'notes', list: true, templates: [{ name: 'Aside', fields: [{ type: 'string', name: 'text' }] }] }
-// v4
-{ type: 'array', name: 'notes', fields: [{ type: 'rich-text', name: 'note', templates: [{ name: 'Aside', key: 'Aside', label: 'Aside', fields: [{ type: 'string', name: 'text' }] }] }] }
-```
-
-The same document before:
-
-```yaml
-notes:
-  - First note
-  - Second note
-```
-
-After:
-
-```yaml
-notes:
-  - note: First note
-  - note: Second note
-```
+- v4 takes no `templates` in an `of` or beside one.
+- An array with `fields` can hold a rich-text field that has `templates`.
+- The stored form of its items is then an object.
 
 ### Settings that stay on an array
 
 | Setting | Action |
 |---|---|
-| `ui.itemProps` | With `fields`, write `itemLabel` at the top level. With `templates`, write `itemLabel` on each template. With `of`, write nothing. Then delete it. |
-| `ui.visualSelector` | With `templates`, write `picker` at the top level: `'grid'` for `true`, `'list'` for `false`. Then delete it. |
-| `ui.defaultItem` | With `fields`, write `defaultItem` at the top level, a plain object. With `templates`, write it on the block template that it fills. With `of`, write one plain value at the top level. Then delete it. |
-| `ui.defaultValue` | Write it as `defaultValue` at the top level, a plain list. Then delete it. |
-| `ui.min` | Use `min(n)` in `validators`. It accepts an empty list. If the list must have an item, also use `required()` there. Then delete it. |
-| `ui.max` | Use `max(n)` in `validators`. Then delete it. |
-| `ui.component` | Delete `group-list`, `blocks` or `list`. For another component, register a field plugin. Use its type. |
-
-`itemLabel` is a function that returns the label text. Give its parameter no type. v4 types the values of the item as `unknown`. When `itemLabel` returns no text, v4 shows "Item 1" for an object. For a block, it shows the template label.
-
-In a `const` with no type, give the `const` its v4 type before you write `itemLabel` or `picker`. Use `FieldDefinition` for a field. Use `ArrayTemplateSchema` for a block.
-
-Use the form that v4 stores for a default. v4 does not call a function. Write the value that it returns. Leave out a value that is new each time, such as the date.
+| `ui.itemProps` | The v4 setting is `itemLabel`. `_docs/array-field.md` says where it goes. Then delete this. |
+| `ui.visualSelector` | The v4 setting is `picker`. `_docs/array-field.md` says where it goes. Then delete this. |
+| `ui.defaultItem` | The v4 setting is `defaultItem`. `_docs/array-field.md` says where it goes. v4 does not call a function. Then delete this. |
+| `ui.defaultValue` | The v4 setting is `defaultValue`, at the top level. v4 does not call a function. Then delete this. |
+| `ui.min` | The v4 form is `min(n)` in `validators`. It accepts an empty list. `required()` refuses one. Then delete this. |
+| `ui.max` | The v4 form is `max(n)` in `validators`. Then delete this. |
+| `ui.component` | v4 does not read this. A component of your own needs a field plugin (`_docs/field-plugins.md`). Then delete this. |
 
 ### Embeds
 

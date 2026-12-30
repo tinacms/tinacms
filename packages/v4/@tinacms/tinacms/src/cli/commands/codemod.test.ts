@@ -486,7 +486,7 @@ export default defineStaticConfig({ schema: { collections: [] } });
     ]) {
       expect(out).toContain(line);
     }
-    expect(out).not.toContain('v4 has no such setting');
+    expect(out).not.toContain('v4 does not take this here');
     expect(await read('tina/config.ts')).toContain('plugins: [mine()],');
   });
 
@@ -3529,7 +3529,7 @@ export default defineConfig({ schema: { collections: [Post] } });
   const COPY_TYPE =
     'Give a `const` that is an `of` no type. End it with `satisfies FieldDefinition`. Do not write `FieldDefinition` as its type';
   const MOVE =
-    'For an object, first copy its other settings to the array. Write `required()` in `validators`. Write `ui.itemProps` as `itemLabel`, a function that returns the label text. Write `ui.defaultItem` as `defaultItem`, a plain object. v4 does not call a function. Write the object that it returns. With `fields`, write `itemLabel` and `defaultItem` on the array. With `templates`, write them on each block template, never on the array. Then delete the `of`. Write `fields` on the array, with the fields of the object.';
+    'An array of objects has `fields`. An array of blocks has `templates`. Neither has an `of`. `_docs/array-field.md` has both forms. `_docs/codemod.md` has the tables of v3 settings.';
 
   // Also reads each array as the editor does.
   const compiled = async () => {
@@ -3659,8 +3659,8 @@ export default defineConfig({ schema: { collections: [Post] } });
       'accept: Not in v4 yet.',
       'parser: Not in v4 yet.',
       "templateKey: v4 always stores the block's name under `_template`. Existing blocks need that key.",
-      'width: v4 has no such setting.',
-      'collections: v4 has no such setting.',
+      'width: v4 does not take this here.',
+      'collections: v4 does not take this here.',
       'label: v4 takes a string here.',
       'toolbarOverride: Use `overrides: { toolbar: [ … ] }`.',
       'isBody: Keep it. v4 reads it. Only the type for rich-text has it.',
@@ -3672,7 +3672,7 @@ export default defineConfig({ schema: { collections: [Post] } });
       'ui.min: Delete it.',
       'ui.itemProps: Delete it.',
       'ui.component: Register a field plugin',
-      'ui.constructor: v4 has no such setting.',
+      'ui.constructor: v4 does not take this here.',
     ]) {
       expect(out).toContain(part);
     }
@@ -3713,7 +3713,7 @@ export default defineConfig({ schema: { collections: [Post] } });
         'partialUpdates',
         'isSelect',
       ]) {
-        expect(out).toContain(`${name}: v4 has no such setting.`);
+        expect(out).toContain(`${name}: v4 does not take this here.`);
       }
     }
   });
@@ -4209,7 +4209,7 @@ export const hero: Template = {
       'ui.itemProps: On a block, write `itemLabel`',
       'ui.previewSrc: On a block, move the image',
       'ui.defaultItem: Move it to the top level of the template',
-      'ui.router: v4 has no such setting.',
+      'ui.router: v4 does not take this here.',
     ];
 
     const first = await run(files);
@@ -4486,6 +4486,9 @@ export const body = { type: 'rich-text', name: 'body', required: true };
   });
 
   describe('lists', () => {
+    const VALIDATORS =
+      'On an array, `validators` check the list. In its `of`, they check each item.';
+    const LIST_STAYS = `list: v4 has no \`list\` setting. It reads this as a single value. The command does not convert this list, and does not check its settings. Write it as a v4 array. \`_docs/array-field.md\` has the forms, and \`_docs/codemod.md\` has an example. ${VALIDATORS} Then run again.`;
     const v4 = "import { t } from '@tinacms/tinacms';";
     const convert = async (fields: string, above = '') =>
       run(withFields(fields, above));
@@ -4533,7 +4536,6 @@ export const body = { type: 'rich-text', name: 'body', required: true };
       await expect(compiled()).resolves.toBeUndefined();
     }, 120_000);
 
-    // The GraphQL type of each field of the collection, as `[String!]!`.
     const graphqlTypes = async () => {
       const { configs } = await evaluate('tina/config.ts', { required, t });
       const { schema } = configs[0] as { schema: TinaSchema };
@@ -4598,9 +4600,7 @@ export const body = { type: 'rich-text', name: 'body', required: true };
       expect(squash(await config())).toContain(
         "of: { type: 'string', name: 's'}, required: flag"
       );
-      expect(out).toContain(
-        'On an array of single values, also use it in the `of`.'
-      );
+      expect(out).toContain(VALIDATORS);
     });
 
     it('keeps the `of` that a person writes for a required list', async () => {
@@ -4608,12 +4608,9 @@ export const body = { type: 'rich-text', name: 'body', required: true };
         "{ type: 'string', name: 's', options: ['a'], list: true, required: true }";
       const of =
         "of: { type: 'select', name: 's', options: [{ value: 'a' }], validators: [required()] }";
-      const first = await convert(
+      await convert(
         `[${before}]`,
         "import { required } from '@tinacms/tinacms';"
-      );
-      expect(first.out).toContain(
-        'If the list has `required: true`, also write `validators: [required()]` in the `of`.'
       );
 
       await write(
@@ -4642,7 +4639,7 @@ export const body = { type: 'rich-text', name: 'body', required: true };
         "{ type: 'array' as const, name: 'b', ui: { visualSelector: true }, templates:"
       );
       expect(await config()).not.toContain('picker');
-      expect(out).toContain('ui.visualSelector: With `templates`');
+      expect(out).toContain('ui.visualSelector: The v4 setting is `picker`.');
     });
 
     const OBJECTS = "{ type: 'object', name: 'o', list: true, fields: [] }";
@@ -4721,9 +4718,7 @@ export const body = { type: 'rich-text', name: 'body', required: true };
 
       expect(await config()).toContain(written);
       for (const { out } of [first, second]) {
-        expect(out).toContain(
-          'Then run again. The next run converts or lists the settings in `ui`.'
-        );
+        expect(out.split('\n')).toContain(LIST_STAYS);
         expect(out).not.toMatch(/ui\.(min|defaultValue)/);
       }
 
@@ -4736,8 +4731,9 @@ export const body = { type: 'rich-text', name: 'body', required: true };
       );
       const next = await rerun();
 
-      expect(next.out).toContain('ui.min: Use `min(n)` in `validators`.');
-      expect(next.out).toContain('ui.defaultValue: Write it as `defaultValue`');
+      for (const action of [ACTIONS[3], ACTIONS[4]]) {
+        expect(next.out.split('\n')).toContain(action);
+      }
     });
 
     it('changes only the list type inside a list under an unknown type', async () => {
@@ -4777,6 +4773,7 @@ export const body = { type: 'rich-text', name: 'body', required: true };
         "type: 'string', ui: base",
         "type: 'string', defaultValue: ['a']",
         "type: 'string', validators: []",
+        "type: 'string', required: true, itemRequired: false",
         "type: 'string', isTitle: true",
         "type: 'string', searchable: false",
         "type: 'string', extra: 1",
@@ -4795,7 +4792,9 @@ export const body = { type: 'rich-text', name: 'body', required: true };
 
       for (const field of fields) expect(await config()).toContain(field);
       for (const { out } of [first, second]) {
-        expect(count(out, 'list: v4 has no `list` setting.')).toBe(1);
+        expect(
+          out.split('\n').filter((line) => line === LIST_STAYS)
+        ).toHaveLength(1);
         for (const [index] of fields.slice(1).entries()) {
           expect(count(out, `field "f${index}"`)).toBe(1);
         }
@@ -4815,12 +4814,7 @@ export const body = { type: 'rich-text', name: 'body', required: true };
         "{ type: 'array', name: 'notes', fields: [{ type: 'rich-text', name: 'note', templates: [{ name: 'Aside', key: 'Aside', label: 'Aside', fields: [{ type: 'string', name: 'text' }] }] }] }",
       ];
       const first = await convert(`[${before.join(', ')}]`);
-      expect(first.out).toContain(
-        'Write `options`, `collections`, `overrides` and `multiline` in the `of`.'
-      );
-      expect(first.out).toContain(
-        'For rich-text with `templates`, `_docs/codemod.md` has the steps.'
-      );
+      expect(first.out.split('\n')).toContain(LIST_STAYS);
 
       let text = await config();
       for (const [index, from] of before.entries()) {
@@ -4838,15 +4832,14 @@ export const body = { type: 'rich-text', name: 'body', required: true };
       "templates: [{ name: 'x', fields: [{ type: 'string', name: 'y' }] }]";
     const SETTINGS =
       'ui: { itemProps: (item) => ({ label: item.y }), visualSelector: true, defaultItem: {}, defaultValue: [], min: 1, max: 2, component: make }';
-    // Each setting with the start of the advice that only it has.
     const ACTIONS = [
-      'ui.itemProps: With `fields`, write `itemLabel` at the top level.',
-      'ui.visualSelector: With `templates`, write `picker` at the top level',
-      'ui.defaultItem: With `fields`, write `defaultItem` at the top level',
-      'ui.defaultValue: Write it as `defaultValue` at the top level',
-      'ui.min: Use `min(n)` in `validators`. It accepts an empty list.',
-      'ui.max: Use `max(n)` in `validators`.',
-      'ui.component: Delete `group-list`, `blocks` or `list`.',
+      'ui.itemProps: The v4 setting is `itemLabel`. `_docs/array-field.md` says where it goes. Then delete this.',
+      'ui.visualSelector: The v4 setting is `picker`. `_docs/array-field.md` says where it goes. Then delete this.',
+      'ui.defaultItem: The v4 setting is `defaultItem`. `_docs/array-field.md` says where it goes. v4 does not call a function. Then delete this.',
+      'ui.defaultValue: The v4 setting is `defaultValue`, at the top level. v4 does not call a function. Then delete this.',
+      'ui.min: The v4 form is `min(n)` in `validators`. It accepts an empty list. `required()` refuses one. Then delete this.',
+      'ui.max: The v4 form is `max(n)` in `validators`. Then delete this.',
+      'ui.component: v4 does not read this. A component of your own needs a field plugin (`_docs/field-plugins.md`). Then delete this.',
     ];
 
     it.each([
@@ -4877,13 +4870,7 @@ export const body = { type: 'rich-text', name: 'body', required: true };
       );
 
       expect(await config()).toContain(SETTINGS);
-      for (const action of ACTIONS) expect(out).toContain(action);
-      for (const shared of [
-        'first give the `const` its v4 type',
-        'Leave out a value that is new each time',
-      ]) {
-        expect(out).toContain(shared);
-      }
+      for (const action of ACTIONS) expect(out.split('\n')).toContain(action);
     });
 
     it('keeps the texts of a field with a single value', async () => {
@@ -5009,14 +4996,15 @@ export const body = { type: 'rich-text', name: 'body', required: true };
 
     it('reads a plain array that a person wrote with v3 settings', async () => {
       const { out } = await convert(
-        "[{ type: 'array', name: 'a', list: true, required: true, isTitle: true, ui: { label: 'L', component: () => null }, fields: [{ type: 'string', name: 'y', required: true }] }, { type: 'array', name: 'none' }, { type: 'array', name: 'unread', fields: undefined }]"
+        "[{ type: 'array', name: 'a', list: true, required: true, isTitle: true, options: ['z'], ui: { label: 'L', component: () => null }, fields: [{ type: 'string', name: 'y', required: true }] }, { type: 'array', name: 'none' }, { type: 'array', name: 'unread', fields: undefined }]"
       );
 
       expect(squash(await config())).toContain(
-        "{ type: 'array', name: 'a', validators: [required()], isTitle: true, ui: { component: () => null}, label: 'L', fields: [{ type: 'string', name: 'y', validators: [required()]}]}"
+        "{ type: 'array', name: 'a', validators: [required()], isTitle: true, options: ['z'], ui: { component: () => null}, label: 'L', fields: [{ type: 'string', name: 'y', validators: [required()]}]}"
       );
       expect(out).toContain('isTitle:');
-      expect(count(out, 'ui.component: Delete')).toBe(1);
+      expect(out).toContain('options: v4 does not take this here.');
+      expect(count(out, 'ui.component: v4 does not read this.')).toBe(1);
       expect(out).toMatch(/fields out of sight:.*\n.*field "none"/);
       expect(out).toMatch(/check by hand:[^\n]*\n {2}tina\/config\.ts:\d+/);
     });
