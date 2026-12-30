@@ -645,7 +645,8 @@ mutation addPendingDocumentMutation(
     branchName: string,
     args?: { signal?: AbortSignal }
   ): Promise<boolean> {
-    if (this.isLocalMode) return true;
+    // TinaCloud owns the branch list, so there is nothing to check without it.
+    if (this.isLocalMode || this.isCustomContentApi) return true;
     const branches = await this.listBranches({
       includeIndexStatus: false,
       signal: args?.signal,
@@ -657,7 +658,7 @@ mutation addPendingDocumentMutation(
     branchNames: string[],
     args?: { signal?: AbortSignal }
   ): Promise<Record<string, boolean>> {
-    if (this.isLocalMode) {
+    if (this.isLocalMode || this.isCustomContentApi) {
       return Object.fromEntries(branchNames.map((name) => [name, true]));
     }
     const branches = await this.listBranches({

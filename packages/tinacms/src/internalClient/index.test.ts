@@ -529,6 +529,28 @@ describe('Tina Client', () => {
       expect(localFetchWithToken).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ['a relative URL', '/api/tina/gql'],
+      ['an absolute URL', 'https://self-hosted.example.com/api/tina/gql'],
+    ])(
+      'skips the branch lookup when contentApiUrlOverride is %s',
+      async (_name, contentApiUrlOverride) => {
+        const selfHostedClient = buildClient({
+          schema: { collections: [], config: { contentApiUrlOverride } },
+        });
+        const selfHostedFetchWithToken = vi.fn();
+        selfHostedClient.authProvider = {
+          fetchWithToken: selfHostedFetchWithToken,
+        } as any;
+
+        expect(await selfHostedClient.branchExists('main')).toBe(true);
+        expect(
+          await selfHostedClient.branchesExist(['main', 'feature-x'])
+        ).toEqual({ main: true, 'feature-x': true });
+        expect(selfHostedFetchWithToken).not.toHaveBeenCalled();
+      }
+    );
+
     it('branchesExist resolves several branches from a single list_branches fetch', async () => {
       fetchWithToken.mockResolvedValueOnce(
         makeResponse({
