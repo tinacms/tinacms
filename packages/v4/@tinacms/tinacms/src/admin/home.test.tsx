@@ -560,7 +560,7 @@ describe('Home head', () => {
 });
 
 describe('Collections panel', () => {
-  it('shows a tile per collection in schema order with its count and a disabled New', async () => {
+  it('shows a tile per collection in schema order with its count and no New when creation is unavailable', async () => {
     renderAdmin();
     const collections = await panel('Collections 2');
     const list = within(collections).getByRole('list', { name: 'Collections' });
@@ -571,8 +571,8 @@ describe('Collections panel', () => {
       within(tiles[0]).getByRole('button', { name: 'Posts' })
     ).toBeVisible();
     expect(
-      within(tiles[0]).getByRole('button', { name: 'New Posts document' })
-    ).toBeDisabled();
+      within(tiles[0]).queryByRole('button', { name: 'New Posts document' })
+    ).not.toBeInTheDocument();
     expect(
       within(tiles[1]).getByRole('button', { name: 'page' })
     ).toBeVisible();
