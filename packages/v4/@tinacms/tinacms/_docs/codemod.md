@@ -88,7 +88,7 @@ Quotes around one word alone change nothing. These forms are not v4 commands. Th
 - `codemod move-tina-folder`. v4 has no `move-tina-folder`.
 - Any other word after `init` or `codemod`.
 
-The command also lists a script that names `@tinacms/cli`, with or without a version. That is the v3 CLI. A runner such as `npx` can start this package. Then the command also reads the next word as a word after `tinacms`.
+The command also lists a script that names `@tinacms/cli`, with or without a version. That is the v3 CLI. `npx`, `bunx`, `pnpm dlx`, `yarn dlx` or `npm exec` can start this package. Then the command also reads the next word as a word after `tinacms`.
 
 It also lists each v3 package in the dependencies. An npm alias can name a v3 package, as `"cms": "npm:tinacms@^3"` does. That package then counts. The list shows your name for it. For any other `npm:` value, the key counts. A `@tinacms/ui` with a `workspace:` version is the v4 package. The command does not list it.
 

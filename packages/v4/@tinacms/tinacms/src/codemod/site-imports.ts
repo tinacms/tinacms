@@ -246,7 +246,7 @@ const COMMAND =
   /(?<!@tinacms\/)(?<=^|[\s'"`/&|;()<>])tinacms(?=[\s'"`&|;()<>]|$)/g;
 const CLI_PACKAGE =
   /(?<=^|[\s'"`/&|;()<>])@tinacms\/cli(@[^\s'"`&|;()<>]+)?(?=[\s'"`&|;()<>]|$)/;
-// A runner starts the package, so the word after it is the v3 command.
+// A runner starts the package. The word after the package is the v3 command.
 const CLI_RUN =
   /(?<![^\s&|;()<>])(?:npx|bunx|(?:pnpm|yarn) dlx|npm exec)\s+(?:(?:-y|--yes|-q|--quiet|--)\s+)*@tinacms\/cli(?:@[^\s'"`&|;()<>]+)?(?![^\s&|;()<>])/g;
 // The shell drops the quotes around one word alone.
