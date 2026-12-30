@@ -11,7 +11,7 @@ import {
 } from './pass';
 import { NO_SUCH_SETTING, REASONS, TEMPLATE_ACTIONS } from './report';
 
-/** Lists the settings of a template that only v3 has. Edits nothing. */
+/** Lists what a person changes by hand on a template. Edits nothing. */
 export const reportTemplate = (
   pass: Pass,
   template: ts.ObjectLiteralExpression,

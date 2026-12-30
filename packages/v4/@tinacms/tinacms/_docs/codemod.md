@@ -8,7 +8,7 @@ Only fields change values. The command never changes a setting of the config, a 
 
 - It changes a v3 import name to the v4 name.
 - It changes the type `Collection` to `CollectionSchema`.
-- It changes the type `TinaField` to `FieldDefinition` on the way to a field or a list of fields. A field that stays whole keeps it.
+- It changes the type `TinaField` to `FieldDefinition` on the way to a field or a list of fields. A field that stays whole keeps it. The type on a list of fields inside it still changes.
 - It takes `defineSchema(...)` off the object that it returns.
 - It adds `plugins` to a config that has none, when its object is inside the `defineConfig` call.
 - It changes the v3 settings of a field, as [Fields](#fields) says.
@@ -113,6 +113,7 @@ The command removes `ui` when it is empty. It leaves these as they are:
 
 - `type`, `name`, `description` and a text `label`.
 - `fields` of an object, `options` of a select and `collections` of a reference.
+- `fields` and `templates` of an array.
 - `isBody`, `overrides` and `templates` of a rich-text field.
 
 The command reads an `options` array that you write in place. It needs at least one entry and no cast. Each entry must be a string, or an object with only `value` and `label`.
@@ -153,7 +154,7 @@ These rows are for a field with a single value. [Lists](#lists) has the actions 
 
 ### Fields that stay whole
 
-A field stays as written, with all that is inside it, in these cases. The list names it on each run.
+A field stays as written, with all that is inside it, in these cases. The list names it on each run. For an unknown type, the type on a list of fields inside it still changes. See [Known types](#known-types).
 
 | Field | Action |
 |---|---|
@@ -169,7 +170,9 @@ A field stays as written, with all that is inside it, in these cases. The list n
 | `options` that the command cannot read | Write `type: 'select'` and options of the form `{ value, label }`. v4 takes no empty value. |
 | A string option with an empty value: `''` or `{ value: '' }` | v4 reads an empty value as no value. An optional select has its own "None". If this option means "no choice", delete it. If not, give it another value. Then change that value in your documents. Check your site code. Then run again. |
 | `ui` that is not a plain object, or has a spread or a computed key | Write `ui` out. Then run again. |
-| `required: true` or string `options` inside `as const` | Write `satisfies FieldDefinition` in place of `as const`. On a list of fields, write `satisfies FieldDefinition[]`. Then run again. |
+| `required: true`, string `options` or a list of objects or blocks inside `as const` | Write `satisfies FieldDefinition` in place of `as const`. On a list of fields, write `satisfies FieldDefinition[]`. On a block, write `satisfies ArrayTemplateSchema`. On a list of blocks, write `satisfies ArrayTemplateSchema[]`. Then run again. |
+
+v4 takes no read-only `fields` or `templates`. They can name a `const` list that ends in `as const`. The command converts that field, and the type checker reports a `readonly` list. End the `const` with `satisfies FieldDefinition[]`, or `satisfies ArrayTemplateSchema[]` for blocks, in place of `as const`.
 
 A computed key in `ui` leaves the whole field.
 
@@ -181,7 +184,7 @@ A field changes only when the command knows each type around it. The command loo
 - `FieldDefinition`, `CollectionSchema`, `TemplateSchema`, `ArrayTemplateSchema`, `RichTextTemplate`, `TinaSchema` or `TinaConfig`, imported by name from `@tinacms/tinacms`.
 - `const`, as in `as const`.
 
-The command does not read what another type takes. This is true for `any`, `Array<TinaField>`, `Extract<…>`, the v3 types `Schema` and `Config`, or a type of your project. Each field under such a type that would change stays whole. A field that needs no change has no item for the type. To convert a field, write the v4 type in each place:
+The command does not read what another type takes. This is true for `any`, `Array<TinaField>`, `Extract<…>`, the v3 types `Schema` and `Config`, or a type of your project. Each field under such a type that would change stays whole. A field that needs no change has no item for the type. A list of fields inside such a field still gets `FieldDefinition[]` for `TinaField[]`. Each field in that list follows its own rule. To convert a field, write the v4 type in each place:
 
 - `FieldDefinition` for a field, and `CollectionSchema` for a collection.
 - `TinaSchema` for the schema, and `TinaConfig` for the config.
@@ -259,7 +262,7 @@ A schema in a component file can now import `required`. Move schemas out of `'us
 
 ## Lists
 
-v4 takes a list as a plain object with `type: 'array'`. The command converts the everyday lists. It leaves the object in place and keeps the order of its settings. It adds no `t` import.
+v4 takes a list as a plain object with `type: 'array'`. The command converts the everyday lists. It leaves the object in place. It keeps the order of its settings. It adds no `t` import.
 
 A list of strings before:
 
@@ -312,7 +315,7 @@ The command reads each plain `type: 'array'` object, also one that you write. It
 
 Any other list stays whole. A list of references or of rich-text stays. So does a list of single values with one more setting, such as `options` or `ui`. The action is:
 
-> v4 has no `list` setting. It reads this as a single value. The command converts a list of strings, numbers, booleans, dates or images only in one case. It has no settings except `type`, `name`, `label`, `description`, `required` and `list`. Its `name` is a string in place. Write `type: 'array'`. For single values, write `of` with the type and a name. Write `options`, `collections`, `overrides` and `multiline` in the `of`. A string with `options` has `type: 'select'` there. Write the other settings on the array. An `of` takes no `templates`. For rich-text with `templates`, `_docs/codemod.md` has the steps. For objects, write `fields` or `templates` on the array. Then delete `list`. `_docs/codemod.md` has an example.
+> v4 has no `list` setting. It reads this as a single value. The command converts a list of strings, numbers, booleans, dates or images only in one case. It has no settings except `type`, `name`, `label`, `description`, `required` and `list`. Its `name` is a string in place. Write `type: 'array'`. For single values, write `of` with the type and a name. Write `options`, `collections`, `overrides` and `multiline` in the `of`. A string with `options` has `type: 'select'` there. Write the other settings on the array. An `of` takes no `templates`. For rich-text with `templates`, `_docs/codemod.md` has the steps. For objects, write `fields` or `templates` on the array. Then delete `list`. `_docs/codemod.md` has an example. Then run again. The next run converts or lists the settings in `ui`.
 
 For example, do this by hand for a list of strings with `options`:
 
@@ -325,7 +328,7 @@ For example, do this by hand for a list of strings with `options`:
 
 An `of` takes no `templates`. For a list of rich-text with `templates`, do these:
 
-1. Write `type: 'array'` and delete `list`.
+1. Write `type: 'array'`. Delete `list`.
 2. Write `fields` on the array, with one rich-text field.
 3. Move `templates` and the other rich-text settings to that field. Give each embed a `key` and a `label`.
 4. Change your documents and your site code. Each entry is now an object.
@@ -361,12 +364,13 @@ notes:
 | `ui.visualSelector` | With `templates`, write `picker` at the top level: `'grid'` for `true`, `'list'` for `false`. Then delete it. |
 | `ui.defaultItem` | With `fields`, write `defaultItem` at the top level, a plain object. With `templates`, write it on the block template that it fills. With `of`, write one plain value at the top level. Then delete it. |
 | `ui.defaultValue` | Write it as `defaultValue` at the top level, a plain list. Then delete it. |
-| `ui.min`, `ui.max` | Use `min(n)` or `max(n)` in `validators`. Then delete it. |
-| `ui.component` | Delete `group-list`, `blocks` or `list`. For another component, register a field plugin and use its type. |
+| `ui.min` | Use `min(n)` in `validators`. It accepts an empty list. If the list must have an item, also use `required()` there. Then delete it. |
+| `ui.max` | Use `max(n)` in `validators`. Then delete it. |
+| `ui.component` | Delete `group-list`, `blocks` or `list`. For another component, register a field plugin. Use its type. |
 
-`itemLabel` is a function that returns the label text. Give its parameter no type. v4 types the values of the item as `unknown`. v4 shows "Item 1" when `itemLabel` returns no text.
+`itemLabel` is a function that returns the label text. Give its parameter no type. v4 types the values of the item as `unknown`. When `itemLabel` returns no text, v4 shows "Item 1" for an object. For a block, it shows the template label.
 
-In a `const` with no type, first give the `const` its v4 type before you write `itemLabel` or `picker`. Use `FieldDefinition` for a field. Use `ArrayTemplateSchema` for a block.
+In a `const` with no type, give the `const` its v4 type before you write `itemLabel` or `picker`. Use `FieldDefinition` for a field. Use `ArrayTemplateSchema` for a block.
 
 Use the form that v4 stores for a default. v4 does not call a function. Write the value that it returns. Leave out a value that is new each time, such as the date.
 

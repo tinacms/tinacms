@@ -102,20 +102,24 @@ const NEW_VALUE =
   'v4 does not call a function. Write the value that it returns. Leave out a value that is new each time, such as the date. Then delete this.';
 const CONST_TYPE =
   'In a `const` with no type, first give the `const` its v4 type: `FieldDefinition` for a field, `ArrayTemplateSchema` for a block.';
-const limit = (name: string) =>
-  `Use \`${name}(n)\` in \`validators\`. Then delete this.`;
+const limit = (name: string, note?: string) =>
+  [`Use \`${name}(n)\` in \`validators\`.`, note, 'Then delete this.']
+    .filter(Boolean)
+    .join(' ');
 
-/** The `ui` actions of an array that differ from `FIELD_ACTIONS`. */
 export const ARRAY_ACTIONS = new Map(
   Object.entries({
     'ui.itemProps': `With \`fields\`, write \`itemLabel\` at the top level. With \`templates\`, write \`itemLabel\` on each template. It is a function that returns the label text. Give its parameter no type. With \`of\`, write nothing. ${CONST_TYPE} Then delete this.`,
     'ui.visualSelector': `With \`templates\`, write \`picker\` at the top level: \`'grid'\` for \`true\`, \`'list'\` for \`false\`. ${CONST_TYPE} Then delete this.`,
     'ui.defaultItem': `With \`fields\`, write \`defaultItem\` at the top level, a plain object. With \`templates\`, write it on the block template that it fills. With \`of\`, write one plain value at the top level. Use the form v4 stores. ${NEW_VALUE}`,
     'ui.defaultValue': `Write it as \`defaultValue\` at the top level, a plain list in the form v4 stores. ${NEW_VALUE}`,
-    'ui.min': limit('min'),
+    'ui.min': limit(
+      'min',
+      'It accepts an empty list. If the list must have an item, also use `required()` there.'
+    ),
     'ui.max': limit('max'),
     'ui.component':
-      'Delete `group-list`, `blocks` or `list`. For another component, register a field plugin and use its type.',
+      'Delete `group-list`, `blocks` or `list`. For another component, register a field plugin. Use its type.',
   })
 );
 
@@ -153,13 +157,13 @@ export const REASONS = {
     "Write `type: 'select'` and options of the form `{ value, label }`. v4 has no icon here. It takes no empty value.",
   emptyOption:
     'v4 reads an empty value as no value. An optional select has its own "None". If this option means "no choice", delete it. If not, give it another value. Then change that value in your documents. Check your site code. Then run again.',
-  list: "v4 has no `list` setting. It reads this as a single value. The command converts a list of strings, numbers, booleans, dates or images only in one case. It has no settings except `type`, `name`, `label`, `description`, `required` and `list`. Its `name` is a string in place. Write `type: 'array'`. For single values, write `of` with the type and a name. Write `options`, `collections`, `overrides` and `multiline` in the `of`. A string with `options` has `type: 'select'` there. Write the other settings on the array. An `of` takes no `templates`. For rich-text with `templates`, `_docs/codemod.md` has the steps. For objects, write `fields` or `templates` on the array. Then delete `list`. `_docs/codemod.md` has an example.",
+  list: "v4 has no `list` setting. It reads this as a single value. The command converts a list of strings, numbers, booleans, dates or images only in one case. It has no settings except `type`, `name`, `label`, `description`, `required` and `list`. Its `name` is a string in place. Write `type: 'array'`. For single values, write `of` with the type and a name. Write `options`, `collections`, `overrides` and `multiline` in the `of`. A string with `options` has `type: 'select'` there. Write the other settings on the array. An `of` takes no `templates`. For rich-text with `templates`, `_docs/codemod.md` has the steps. For objects, write `fields` or `templates` on the array. Then delete `list`. `_docs/codemod.md` has an example. Then run again. The next run converts or lists the settings in `ui`.",
   embed:
     "v4 needs both on an embed. v3 uses the name for both. Write `key: '<name>'` and `label: '<name>'` when they are missing. Each embed of a field needs its own `key`.",
   objectTemplates:
     "v4 has blocks only in a list. Write it with `type: 'array'`, or use `fields`.",
   readOnly:
-    'v4 takes no read-only array. Write `satisfies FieldDefinition` in place of `as const`. On a list of fields, write `satisfies FieldDefinition[]`. Then run again.',
+    'v4 takes no read-only array. Write `satisfies FieldDefinition` in place of `as const`. On a list of fields, write `satisfies FieldDefinition[]`. On a block, write `satisfies ArrayTemplateSchema`. On a list of blocks, write `satisfies ArrayTemplateSchema[]`. Then run again.',
   required:
     'Use the `required()` validator in `validators` when it applies. Then delete this.',
   requiredBeside: 'Check that `validators` has `required()`. Then delete this.',

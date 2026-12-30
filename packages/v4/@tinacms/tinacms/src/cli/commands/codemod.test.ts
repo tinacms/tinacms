@@ -26,7 +26,10 @@ import { localMediaPlugin } from '../../plugins/media/local/local-media.plugin';
 import { createLocalDataLayer } from '../../plugins/content/local/server/local-data-layer';
 import { t } from '../../plugins/fields';
 import { asArrayFieldSchema } from '../../plugins/fields/array/array-field.schema';
-import { required } from '../../plugins/validators/core-validators.schema';
+import { min, required } from '../../plugins/validators/core-validators.schema';
+import { coreValidatorFactories } from '../../plugins/validators/core-validators.factories';
+import { validateField } from '../../core/validation';
+import type { FieldSchema, ValidatorRef } from '../../core/schema/types';
 import { runCli } from '../index';
 
 let root: string;
@@ -2754,7 +2757,6 @@ import '@tinacms/vercel-previews';
   });
 });
 
-// The title of each item, without its action, and its places.
 const titlesAndPlaces = (out: string) =>
   out
     .slice(out.indexOf('Left for you'), out.indexOf('This list is not'))
@@ -2767,7 +2769,8 @@ const KITCHEN_SINK = path.resolve(
   '../../../../../../../examples/next/kitchen-sink'
 );
 
-// What v3's `tinacms init` writes for Next.js, plus the shapes of each slice.
+// What v3's `tinacms init` writes for Next.js. It adds lists, blocks and an
+// embed.
 const INIT_CONFIG = `import { defineConfig } from 'tinacms';
 import { blocksField } from '@/components/blocks';
 
@@ -2904,8 +2907,7 @@ const INIT_PROJECT = {
   'content/posts/hello-world.md': '---\ntitle: Hello, World!\n---\n',
 };
 
-// Does what the list and the next steps say.
-const follow = async () => {
+const applyManualMigrationSteps = async () => {
   const edit = async (file: string, changes: [string, string][]) => {
     let text = await read(file);
     for (const [from, to] of changes) {
@@ -2960,7 +2962,7 @@ const follow = async () => {
       'itemLabel: (item) => String(item?.title),',
     ],
   ]);
-  // `ui` held only `allowedActions` and `router`. v4 has no `ui` here.
+  // `ui` holds only `allowedActions` and `router`. v4 has no `ui` here.
   const after = await read('tina/config.ts');
   const ui = after.slice(
     after.indexOf('        ui: {'),
@@ -2986,7 +2988,6 @@ const follow = async () => {
   await rm(path.join(root, 'pages'), { recursive: true });
 };
 
-// Each object that has a literal `type` and `name`, as `name` to `type`.
 const fieldTypes = (text: string): [string, string][] => {
   const found: [string, string][] = [];
   const source = ts.createSourceFile(
@@ -4544,6 +4545,128 @@ export const body = { type: 'rich-text', name: 'body', required: true };
       expect(out).toContain('ui.visualSelector: With `templates`');
     });
 
+    const OBJECTS = "{ type: 'object', name: 'o', list: true, fields: [] }";
+    const BLOCK_LIST =
+      "{ type: 'object', name: 'b', list: true, templates: [{ name: 'x', fields: [] }] }";
+
+    it.each([
+      ['on a list of objects', `${OBJECTS} as const`, OBJECTS],
+      ['on a list of blocks', `${BLOCK_LIST} as const`, BLOCK_LIST],
+      [
+        'on an object around the list',
+        `{ type: 'object', name: 'w', fields: [${OBJECTS}] } as const`,
+        OBJECTS,
+      ],
+      ['on a list around the list', `[${BLOCK_LIST}] as const`, BLOCK_LIST],
+    ])('keeps a list whole with `as const` %s', async (_, written, list) => {
+      const isArray = written.startsWith('[');
+      const { out } = await convert(
+        isArray ? '[...held]' : '[held]',
+        `const held = ${written};`
+      );
+
+      expect(await config()).toContain(list);
+      expect(out).toContain('read-only: v4 takes no read-only array.');
+      expect(out).toContain(
+        'On a block, write `satisfies ArrayTemplateSchema`.'
+      );
+    });
+
+    it('converts a list after a person replaces `as const` as the item says', async () => {
+      await convert(
+        '[objects, blocks]',
+        `const objects = ${OBJECTS} as const;\nconst blocks = ${BLOCK_LIST} as const;`
+      );
+
+      await write(
+        'tina/config.ts',
+        (await config())
+          .replaceAll('} as const;', '} satisfies FieldDefinition;')
+          .replace(
+            'const objects',
+            "import type { FieldDefinition } from '@tinacms/tinacms';\nconst objects"
+          )
+      );
+      const next = await rerun();
+
+      expect(next.out).not.toContain('Left for you');
+      expect(count(await config(), "type: 'array'")).toBe(2);
+      expect(typeErrors('tina/config.ts')).toEqual([]);
+      await expect(compiled()).resolves.toBeUndefined();
+    }, 120_000);
+
+    it('accepts an empty list with `min(1)`, unless it has `required()` too', () => {
+      const errors = (validators: ValidatorRef[]) =>
+        validateField(
+          {
+            type: 'array',
+            name: 'l',
+            of: { type: 'string', name: 'l' },
+            validators,
+          } as FieldSchema,
+          undefined,
+          [],
+          { validators: new Map(Object.entries(coreValidatorFactories)) }
+        );
+
+      expect(errors([min(1)])).toEqual([]);
+      expect(errors([required(), min(1)])).toEqual(['l is required']);
+    });
+
+    it('lists the `ui` of a list that stays after a person rewrites it', async () => {
+      const written =
+        "{ type: 'string', name: 's', list: true, ui: { min: 2, defaultValue: ['a'] } }";
+      const first = await convert(`[${written}]`);
+      const second = await rerun();
+
+      expect(await config()).toContain(written);
+      for (const { out } of [first, second]) {
+        expect(out).toContain(
+          'Then run again. The next run converts or lists the settings in `ui`.'
+        );
+        expect(out).not.toMatch(/ui\.(min|defaultValue)/);
+      }
+
+      await write(
+        'tina/config.ts',
+        (await config()).replace(
+          written,
+          "{ type: 'array', name: 's', of: { type: 'string', name: 's' }, ui: { min: 2, defaultValue: ['a'] } }"
+        )
+      );
+      const next = await rerun();
+
+      expect(next.out).toContain('ui.min: Use `min(n)` in `validators`.');
+      expect(next.out).toContain('ui.defaultValue: Write it as `defaultValue`');
+    });
+
+    it('changes only the list type inside a list under an unknown type', async () => {
+      const { out } = await convert(
+        '[links]',
+        "import type { TinaField } from 'tinacms';\ntype Links = Extract<TinaField, { type: 'object' }>;\nconst links: Links = { type: 'object', name: 'l', list: true, fields: [{ type: 'string', name: 'url', required: true }] satisfies TinaField[] };"
+      );
+
+      const text = await config();
+      expect(text).toContain(
+        "const links: Links = { type: 'object', name: 'l', list: true, fields: [{ type: 'string', name: 'url', required: true }] satisfies FieldDefinition[] };"
+      );
+      expect(out).toMatch(/unknown type:.*\n(?: {2}.*\n)*? {2}.*field "l"/);
+      expect(out).toMatch(/unknown type:.*\n(?: {2}.*\n)*? {2}.*field "url"/);
+
+      await write(
+        'tina/config.ts',
+        text
+          .replace(/import type \{ TinaField \}.*\n|type Links.*\n/g, '')
+          .replace('const links: Links', 'const links: FieldDefinition')
+      );
+      const next = await rerun();
+
+      expect(next.out).not.toContain('Left for you');
+      expect(await config()).toContain('validators: [required()]');
+      expect(typeErrors('tina/config.ts')).toEqual([]);
+      await expect(compiled()).resolves.toBeUndefined();
+    }, 120_000);
+
     it('leaves any other list as written, on each run', async () => {
       const fields = [
         "type: 'string', options: ['a']",
@@ -4620,9 +4743,9 @@ export const body = { type: 'rich-text', name: 'body', required: true };
       "ui.visualSelector: With `templates`, write `picker` at the top level: `'grid'` for `true`, `'list'` for `false`. In a `const` with no type, first give the `const` its v4 type: `FieldDefinition` for a field, `ArrayTemplateSchema` for a block. Then delete this.",
       'ui.defaultItem: With `fields`, write `defaultItem` at the top level, a plain object. With `templates`, write it on the block template that it fills. With `of`, write one plain value at the top level. Use the form v4 stores. v4 does not call a function. Write the value that it returns. Leave out a value that is new each time, such as the date. Then delete this.',
       'ui.defaultValue: Write it as `defaultValue` at the top level, a plain list in the form v4 stores. v4 does not call a function. Write the value that it returns. Leave out a value that is new each time, such as the date. Then delete this.',
-      'ui.min: Use `min(n)` in `validators`. Then delete this.',
+      'ui.min: Use `min(n)` in `validators`. It accepts an empty list. If the list must have an item, also use `required()` there. Then delete this.',
       'ui.max: Use `max(n)` in `validators`. Then delete this.',
-      'ui.component: Delete `group-list`, `blocks` or `list`. For another component, register a field plugin and use its type.',
+      'ui.component: Delete `group-list`, `blocks` or `list`. For another component, register a field plugin. Use its type.',
     ];
 
     it.each([
@@ -5112,7 +5235,7 @@ export const body = { type: 'rich-text', name: 'body', required: true };
         "
       `);
 
-      await follow();
+      await applyManualMigrationSteps();
       await mkdir(path.join(root, 'node_modules/@tinacms'), {
         recursive: true,
       });

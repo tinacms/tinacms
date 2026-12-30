@@ -72,7 +72,7 @@ const LIST_TYPES = new Set([
   'image',
 ]);
 
-// Another setting can mean something else on the `of`, and v4 does not say so.
+// Another setting can mean something else on the `of`. v4 does not report that.
 const LIST_NAMES = new Set([
   'type',
   'name',
@@ -159,7 +159,8 @@ const isConstAssertion = (
 const isReadOnly = (node: ts.Node): boolean =>
   !!node.parent && (isConstAssertion(node.parent) || isReadOnly(node.parent));
 
-// The `type` literal that takes a new text. Another cast hides it.
+// The `type` literal that takes a new text. A cast other than `as const`
+// hides it.
 const typeLiteral = (
   field: ts.ObjectLiteralExpression
 ): ts.StringLiteralLike | undefined => {
@@ -226,7 +227,8 @@ export const leftWhole = (
   const required =
     literalValue(field, 'required')?.kind === ts.SyntaxKind.TrueKeyword &&
     !findProperty(field, 'validators');
-  return (required || options) && isReadOnly(field)
+  const objects = type === 'object' && isList(field);
+  return (required || options || objects) && isReadOnly(field)
     ? { title: 'read-only', action: REASONS.readOnly }
     : undefined;
 };
@@ -325,7 +327,7 @@ const recordObject = (pass: Pass, field: ts.Node) => {
 };
 
 // The `of` of a list of single values. v3 has no other name for it.
-const ofOf = (field: ts.ObjectLiteralExpression): string => {
+const ofText = (field: ts.ObjectLiteralExpression): string => {
   const written = valueOf(findProperty(field, 'type')!)!;
   const asConst = isConstAssertion(unparenthesized(written)) ? ' as const' : '';
   const type = `${typeLiteral(field)!.getText()}${asConst}`;
@@ -354,7 +356,7 @@ const convertSettings = (
             source,
             property as ts.PropertyAssignment,
             'of',
-            ofOf(field)
+            ofText(field)
           )
         );
       } else edits.push(removeSetting(source, property));

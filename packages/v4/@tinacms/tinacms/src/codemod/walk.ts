@@ -161,7 +161,6 @@ export const walkList = (
   expression: ts.Expression,
   role: 'collections' | 'fields' | 'templates',
   knownAbove: boolean,
-  /** The list holds the embeds of a rich-text field. */
   embeds = false
 ): boolean => {
   const found = follow(pass, expression, role);
@@ -297,7 +296,7 @@ const walkField = (
   }
   const type = stringOf(node, 'type');
   const inOf = pass.inOf.has(node);
-  // A plain `array` can hold v3 settings, so the command reads it as a field.
+  // A plain `array` can hold v3 settings. The command reads it as a field.
   const v4Type =
     type !== undefined &&
     type !== 'select' &&
