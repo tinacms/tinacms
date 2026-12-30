@@ -107,13 +107,19 @@ export const readWaitingDrafts = (
   return entry.copies.flatMap((copy) => asDraft(copy) ?? []);
 };
 
+// The text this tab last wrote to each key. Any other text came from another tab or an
+// earlier page load.
+const lastWritten = new Map<string, string>();
+
 // A failed write (quota, private mode) must never break editing. The caller
 // decides what a failure means, so this only reports it.
 const writeJson = (key: string, body: Record<string, unknown>): StoreResult => {
   const store = storage();
   if (!store) return 'off';
   try {
-    store.setItem(key, JSON.stringify({ version: DRAFT_VERSION, ...body }));
+    const raw = JSON.stringify({ version: DRAFT_VERSION, ...body });
+    store.setItem(key, raw);
+    lastWritten.set(key, raw);
     return 'ok';
   } catch (cause) {
     console.warn('[tinacms] could not store the draft:', cause);
@@ -165,6 +171,8 @@ export const setDraftAside = (
   userId?: DraftUserScope,
   branch?: string
 ): StoreResult => {
+  // A copy set aside is no longer the form's own text.
+  lastWritten.delete(draftKey(formId, userId ?? undefined, branch));
   const result = writeWaitingDrafts(
     formId,
     [...readWaitingDrafts(formId, userId, branch), draft],
@@ -216,29 +224,6 @@ export const listStoredDraftIds = (
     }
   }
   return [...ids];
-};
-
-/**
- * Moves every stored copy of a form, live and waiting, to a new form id. The
- * copies of `to` stay; a moved live copy waits behind a live copy already there.
- */
-export const moveDrafts = (
-  from: FormId,
-  to: FormId,
-  userId?: DraftUserScope,
-  branch?: string
-): void => {
-  if (userId === null || from === to) return;
-  const live = readDraft(from, userId, branch);
-  const waiting = readWaitingDrafts(from, userId, branch);
-  if (!live && waiting.length === 0) return;
-  const keptWaiting = readWaitingDrafts(to, userId, branch);
-  const movedLive = live && !readDraft(to, userId, branch) ? live : undefined;
-  const aside = live && !movedLive ? [live] : [];
-  if (movedLive) writeDraft(to, movedLive, userId, branch);
-  const copies = [...keptWaiting, ...waiting, ...aside];
-  if (copies.length > 0) writeWaitingDrafts(to, copies, userId, branch);
-  removeAllDrafts(from, userId, branch);
 };
 
 const removeQuietly = (remove: () => void): StoreResult => {
@@ -311,4 +296,101 @@ export const moveDraftsToBranch = (
   }
   removeQuietly(() => removeAllDrafts(formId, userId, from));
   return results.includes('off') ? 'off' : 'ok';
+};
+
+export const sameDraft = (a: unknown, b: unknown) =>
+  JSON.stringify(a) === JSON.stringify(b);
+
+/** A rename of one form's drafts. Until the rename succeeds, the copies wait under `to`. */
+export interface DraftMove {
+  readonly from: FormId;
+  readonly to: FormId;
+  readonly userId: DraftUserScope;
+  readonly branch: string | undefined;
+  /** The waiting list of `to` before and after the copy. */
+  readonly replaced?: string | null;
+  readonly written?: string | null;
+}
+
+const rawOf = (key: string) => storage()?.getItem(key);
+
+// The live copy, unless it is an older version of what this tab's form holds. A
+// held form never wrote its live copy, so that one is always kept.
+const liveBeside = (
+  { from, userId, branch }: DraftMove,
+  edits: StoredDraft | undefined,
+  held: boolean
+) => {
+  const key = draftKey(from, userId ?? undefined, branch);
+  if (edits && !held && rawOf(key) === lastWritten.get(key)) return undefined;
+  const live = readDraft(from, userId, branch);
+  return sameDraft(live, edits) ? undefined : live;
+};
+
+/** Copies the drafts to the new path. Returns undefined, and changes nothing, when they do not fit. */
+export const copyDrafts = (
+  move: DraftMove,
+  edits: StoredDraft | undefined,
+  held: boolean
+): DraftMove | undefined => {
+  const { from, to, userId, branch } = move;
+  if (userId === null || !storage()) return move;
+  const key = waitingKey(to, userId, branch);
+  const replaced = rawOf(key);
+  const live = liveBeside(move, edits, held);
+  const copies = [
+    ...readWaitingDrafts(to, userId, branch),
+    ...readWaitingDrafts(from, userId, branch),
+    ...(live ? [live] : []),
+    ...(edits ? [edits] : []),
+  ];
+  writeWaitingDrafts(to, copies, userId, branch);
+  if (sameDraft(readWaitingDrafts(to, userId, branch), copies)) {
+    return { ...move, replaced, written: rawOf(key) };
+  }
+  restoreQuietly(key, replaced);
+  return undefined;
+};
+
+/** Puts back what the copy replaced, unless another tab wrote there since. */
+export const undoCopy = ({ to, userId, branch, ...copy }: DraftMove) => {
+  const key = waitingKey(to, userId, branch);
+  if (copy.written && rawOf(key) === copy.written) {
+    restoreQuietly(key, copy.replaced);
+  }
+};
+
+/** Moves the text the old path holds now. The old copy goes first, so the text needs no extra room. */
+export const finishMove = (
+  move: DraftMove,
+  edits: StoredDraft | undefined,
+  held: boolean
+) => {
+  const { from, to, userId, branch } = move;
+  if (userId === null) return;
+  undoCopy(move);
+  const keys = [from, to].flatMap((formId) => [
+    waitingKey(formId, userId, branch),
+    draftKey(formId, userId, branch),
+  ]);
+  const before = keys.map(rawOf);
+  const live = readDraft(from, userId, branch);
+  const there = readDraft(to, userId, branch);
+  const waiting = [
+    ...readWaitingDrafts(to, userId, branch),
+    ...(there ? [there] : []),
+    ...readWaitingDrafts(from, userId, branch),
+  ];
+  // A document with no file opens from its live copy. Any other closed draft waits.
+  const slot = edits ?? (live?.new ? live : undefined);
+  const beside = liveBeside(move, edits, held);
+  const other = beside && !sameDraft(beside, slot) ? [beside] : [];
+  const store = (draft: StoredDraft | undefined, copies: StoredDraft[]) =>
+    writeWaitingDrafts(to, copies, userId, branch) !== 'failed' &&
+    (!draft || writeDraft(to, draft, userId, branch) !== 'failed');
+  removeQuietly(() => removeAllDrafts(from, userId, branch));
+  if (store(slot, [...waiting, ...other])) return;
+  if ((!edits || !beside) && store(live, waiting)) return;
+  // The new path shrinks first, so the old text fits again.
+  for (const at of [2, 3, 0, 1]) restoreQuietly(keys[at], before[at]);
 };

@@ -28,13 +28,20 @@ import {
   FORMAT_EXTENSIONS,
 } from '../core/schema/types';
 import { seedItem } from '../plugins/fields/array/seed-item';
-import { listStoredDraftIds, readDraft } from '../form/drafts';
 import {
+  type DraftMove,
+  listStoredDraftIds,
+  readDraft,
+  undoCopy,
+} from '../form/drafts';
+import {
+  copyDraftsForRename,
   type FormId,
   openFormIds,
   readFormStore,
   readUnsavedDocuments,
   toFormId,
+  useFormStore,
   useNewDocumentIds,
   useUnsavedFormIds,
 } from '../form/form-store';
@@ -363,6 +370,11 @@ const draftIdsUnder = (directory: string): FormId[] => {
   );
 };
 
+const unsavedPathsUnder = (directory: string): string[] => {
+  const paths = readUnsavedDocuments().map(({ path }) => path);
+  return [...new Set(paths)].filter((path) => isUnder(path, directory));
+};
+
 const newDraftIdsUnder = (directory: string): FormId[] => {
   const { userId, branch, forms } = readFormStore();
   const open = openFormIds(forms).filter((id) => {
@@ -375,6 +387,25 @@ const newDraftIdsUnder = (directory: string): FormId[] => {
   return [...new Set([...open, ...stored])].filter((id) =>
     isUnder(id, directory)
   );
+};
+
+/** Copies the drafts, then renames. A refusal or a failure leaves every draft as it was. */
+const renameAfterCopy = async <Result>(
+  pairs: readonly { from: string; to: string }[],
+  rename: () => Promise<Result>
+): Promise<{ result: Result; copies: DraftMove[] }> => {
+  const copies = copyDraftsForRename(pairs);
+  if (!copies) throw new ContentError('draft-not-moved');
+  try {
+    return { result: await rename(), copies };
+  } catch (cause) {
+    copies.forEach(undoCopy);
+    // The lists of unsaved documents read storage on a store change.
+    useFormStore.setState(({ draftsVersion }) => ({
+      draftsVersion: draftsVersion + 1,
+    }));
+    throw cause;
+  }
 };
 
 export const useCollectionActions = (collection: string): CollectionActions => {
@@ -406,12 +437,10 @@ export const useCollectionActions = (collection: string): CollectionActions => {
       assertNoDraft(to);
       refuseUnsavedReferrers((path) => path === from);
       return attempt(async () => {
-        const result = await requireOperation(content.rename)(
-          collection,
-          from,
-          to
+        const { result, copies } = await renameAfterCopy([{ from, to }], () =>
+          requireOperation(content.rename)(collection, from, to)
         );
-        readFormStore().moveForm(toFormId(from), toFormId(to));
+        readFormStore().moveForm(toFormId(from), toFormId(to), copies[0]);
         invalidate(
           [from, to, ...result.referrers],
           result.referrers.length > 0
@@ -472,20 +501,26 @@ export const useCollectionActions = (collection: string): CollectionActions => {
       }
       refuseUnsavedReferrers((path) => isUnder(path, fromDirectory));
       return attempt(async () => {
-        const result = await requireOperation(content.renameFolder)(
-          collection,
-          from,
-          to
-        );
-        const store = readFormStore();
-        const copies = newDraftIdsUnder(fromDirectory).map((path) => ({
+        const inFolder = (path: string) => ({
           from: path,
           to: `${toDirectory}${path.slice(fromDirectory.length)}`,
-        }));
-        const pairs = [...result.moved, ...copies];
+        });
+        const { result, copies } = await renameAfterCopy(
+          unsavedPathsUnder(fromDirectory).map(inFolder),
+          () => requireOperation(content.renameFolder)(collection, from, to)
+        );
+        const store = readFormStore();
+        const pairs = [
+          ...result.moved,
+          ...newDraftIdsUnder(fromDirectory).map(inFolder),
+        ];
         for (const pair of pairs) {
-          store.moveForm(toFormId(pair.from), toFormId(pair.to));
+          const copy = copies.find((move) => move.from === pair.from);
+          store.moveForm(toFormId(pair.from), toFormId(pair.to), copy);
         }
+        copies
+          .filter(({ from }) => !pairs.some((pair) => pair.from === from))
+          .forEach(undoCopy);
         invalidate(
           [
             ...pairs.flatMap((pair) => [pair.from, pair.to]),

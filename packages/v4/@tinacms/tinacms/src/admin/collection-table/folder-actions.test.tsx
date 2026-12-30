@@ -38,6 +38,7 @@ import { readDraft, writeDraft } from '../../form/drafts';
 import { toFormId, useFormStore } from '../../form/form-store';
 import { guardConsole } from '../../test/console-guard';
 import { CollectionTable } from './collection-table';
+import { limitStorage } from '../../test/storage-budget';
 
 const ROOT = 'content/posts';
 
@@ -1041,6 +1042,23 @@ describe('rename refusals from unsaved edits', () => {
       new ContentError('name-taken').message
     );
     expect(world.renameCalls).toBe(0);
+  });
+
+  it('keeps the Rename dialog open and says why when a draft cannot move', async () => {
+    const user = userEvent.setup();
+    writeDraft(toFormId(`${ROOT}/beta.md`), {
+      values: { title: 'Edited beta' },
+      baseline: { title: 'Beta' },
+    });
+    renderTable();
+    const dialog = await renameDialogFor(user, 'Beta');
+    limitStorage().fill();
+    await submitRename(user, dialog, 'File name', 'beta-2');
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      new ContentError('draft-not-moved').message
+    );
+    expect(world.renameCalls).toBe(0);
+    expect(screen.getByRole('dialog')).toBeVisible();
   });
 
   it('lists the documents whose unsaved edits link to the renamed one, each as a link, and renames nothing', async () => {

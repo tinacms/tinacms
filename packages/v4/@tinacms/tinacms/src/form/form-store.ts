@@ -8,9 +8,11 @@ import { type FieldEquality, STRUCTURAL_EQUALITY } from '../core/form/compare';
 import { invariant } from '../core/invariant';
 import type { TinaDocument } from '../core/schema/types';
 import {
+  copyDrafts,
+  type DraftMove,
   type DraftUserScope,
+  finishMove,
   listStoredDraftIds,
-  moveDrafts,
   moveDraftsToBranch,
   readDraft,
   readWaitingDrafts,
@@ -18,7 +20,9 @@ import {
   removeDraft,
   type StoredDraft,
   type StoreResult,
+  sameDraft,
   setDraftAside,
+  undoCopy,
   writeDraft,
   writeWaitingDrafts,
 } from './drafts';
@@ -235,7 +239,7 @@ export interface FormStore {
   resumeWaiting: (formId: FormId) => FormValues | undefined;
   removeForm: (formId: FormId) => void;
   /** Re-keys a form, its save state and every stored copy to a new path. */
-  moveForm: (from: FormId, to: FormId) => void;
+  moveForm: (from: FormId, to: FormId, copy?: DraftMove) => void;
   /** Opens a form on a document that has no file yet. Values are the form's own. */
   seedNewDocument: (
     formId: FormId,
@@ -316,6 +320,11 @@ const draftOfScope = (scope: EditedForm): StoredDraft => ({
   ...(scope.isNew ? { new: true } : {}),
 });
 
+const unsavedEdits = (scope: OpenForm | undefined) =>
+  isEdited(scope) && formStatus(scope) === 'dirty'
+    ? draftOfScope(scope)
+    : undefined;
+
 const toWaitingCopy = (copy: StoredDraft) => ({
   values: toFormValues(copy.values),
   baseline: toFormValues(copy.baseline),
@@ -378,9 +387,6 @@ const carriedEntries = (
   promptDown: pickForms(state.promptDown, carry),
   revealOnOpen: pickForms(state.revealOnOpen, carry),
 });
-
-const sameDraft = (a: StoredDraft, b: StoredDraft) =>
-  JSON.stringify(a) === JSON.stringify(b);
 
 const withFailure = (
   failures: Partial<Record<FormId, number>>,
@@ -1142,9 +1148,13 @@ export const useFormStore = create<FormStore>()(
           return keep ? scope.values : values;
         },
 
-        moveForm: (from, to) => {
-          const { userId, branch } = readFormStore();
-          moveDrafts(from, to, userId, branch);
+        moveForm: (from, to, copy) => {
+          const { userId, branch, forms, held } = readFormStore();
+          const move = copy ?? { from, to, userId, branch };
+          const left = move.userId !== userId || move.branch !== branch;
+          const edits = left ? undefined : unsavedEdits(forms[from]);
+          finishMove(move, edits, held[from] === true);
+          if (left) return;
           apply((state) => {
             const rekey = <T>(record: Partial<Record<FormId, T>>) => {
               const { [from]: moved, ...rest } = record;
@@ -1154,7 +1164,7 @@ export const useFormStore = create<FormStore>()(
               forms: rekey(state.forms),
               saves: rekey(state.saves),
               waiting: rekey(state.waiting),
-              held: rekey(state.held),
+              held: withoutKey(state.held, from),
               unstored: rekey(state.unstored),
               failures: rekey(state.failures),
               swapFailures: rekey(state.swapFailures),
@@ -1226,6 +1236,29 @@ export const useFormStore = create<FormStore>()(
 );
 
 export const readFormStore = (): FormStore => useFormStore.getState();
+
+/** Copies the drafts of every pair before a rename. Returns undefined, and changes nothing, when one does not fit. */
+export const copyDraftsForRename = (
+  pairs: readonly { from: string; to: string }[]
+): DraftMove[] | undefined => {
+  const { userId, branch, forms, held } = readFormStore();
+  const copies: DraftMove[] = [];
+  for (const pair of pairs) {
+    const from = toFormId(pair.from);
+    const move = { from, to: toFormId(pair.to), userId, branch };
+    const copy = copyDrafts(
+      move,
+      unsavedEdits(forms[from]),
+      held[from] === true
+    );
+    if (!copy) {
+      copies.forEach(undoCopy);
+      return undefined;
+    }
+    copies.push(copy);
+  }
+  return copies;
+};
 
 /**
  * The user and branch an operation started under, as change counts. A change
