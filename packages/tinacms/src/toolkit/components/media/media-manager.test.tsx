@@ -425,3 +425,74 @@ describe('MediaPicker refresh subscription after paging', () => {
     );
   });
 });
+
+describe.each(['Grid view', 'List view'])(
+  'MediaPicker %s after paging',
+  (view) => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('leaves nothing behind when the upload and its listed copy share an id', async () => {
+      const scrollToBottom = withInfiniteScroll();
+      const uploaded = { ...file('z.png', 'posts'), id: 'posts/z.png' };
+      const folder: Media = {
+        type: 'dir',
+        id: '2024',
+        filename: '2024',
+        directory: 'posts',
+      };
+      const list = vi.fn(async ({ offset }) =>
+        offset
+          ? { items: [uploaded, file('y.png', 'posts')], nextOffset: undefined }
+          : {
+              items: [folder, file('a.png', 'posts')],
+              nextOffset: 'page-2',
+            }
+      );
+      const persist = vi.fn().mockResolvedValue([uploaded]);
+      const { cms } = buildCms({ list, persist });
+      const consoleError = vi.spyOn(console, 'error');
+      const { container } = renderPicker(cms);
+      const user = userEvent.setup();
+      const rows = () =>
+        screen
+          .getAllByRole('listitem')
+          .map((row) =>
+            ['2024', 'a.png', 'y.png', 'z.png'].find((name) =>
+              row.textContent.includes(name)
+            )
+          )
+          .sort();
+
+      await screen.findByTitle('a.png');
+      await user.click(screen.getByRole('button', { name: view }));
+      consoleError.mockClear();
+      await user.upload(
+        container.querySelector<HTMLInputElement>('input[type="file"]'),
+        new File(['x'], 'z.png', { type: 'image/png' })
+      );
+      await waitFor(() => expect(rows()).toContain('z.png'));
+      act(() => scrollToBottom());
+      const all = ['2024', 'a.png', 'y.png', 'z.png', 'z.png'];
+      await waitFor(() => expect(rows()).toEqual(all));
+
+      for (let cycle = 0; cycle < 2; cycle++) {
+        await user.click(screen.getByRole('button', { name: 'Folders' }));
+        expect(rows()).toEqual(['2024']);
+        await user.click(screen.getByRole('button', { name: 'All' }));
+        expect(rows()).toEqual(all);
+      }
+      const shown = screen.getByText('a.png').closest('li');
+      await user.click(screen.getByRole('button', { name: 'Files' }));
+      expect(rows()).toEqual(all.filter((name) => name !== '2024'));
+      expect(screen.getByText('a.png').closest('li')).toBe(shown);
+      await user.click(screen.getByRole('button', { name: 'All' }));
+      expect(screen.getByText('a.png').closest('li')).toBe(shown);
+      expect(consoleError).not.toHaveBeenCalledWith(
+        expect.stringContaining('same key'),
+        expect.anything(),
+        expect.anything()
+      );
+      consoleError.mockRestore();
+    });
+  }
+);
