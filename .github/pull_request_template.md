@@ -79,6 +79,8 @@ A bug here would break CSV export for all customers. Revert the PR to undo it.
 <!--
 INSTRUCTIONS: put one word next to the label, then replace this comment with a short sentence or two if needed, or delete it.
 The word: any single word that best describes the security impact of this change.
+Does this PR change a security boundary, permission, trust assumption or security-sensitive default?
+If so, update THREAT_MODEL.md in this PR. Follow SECURITY.md to report possible vulnerabilities privately.
 Underneath, if needed: the risk, how it's mitigated, and any security review done (e.g. Claude Code's /security-review, a dependency scan, or a security-focused colleague) and what it found. Think authentication and authorization, injection, secrets, personal data, new dependencies, and permission or infrastructure changes.
 
 Example:

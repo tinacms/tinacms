@@ -32,6 +32,10 @@ This repo has a public security policy at [`SECURITY.md`](SECURITY.md). Read it 
 
 **Scope of the above rules:** every surface an agent might modify — source files, test files, inline comments, commit messages, PR descriptions, linked issue drafts, README snippets.
 
+**Assess a possible finding against the threat model.** Before you recommend a security advisory, or tell the user that a behaviour is intended, follow [For AI agents and automated reviewers](THREAT_MODEL.md#for-ai-agents-and-automated-reviewers) and give the user that assessment in private.
+
+**Keep the threat model current.** When a change adds or changes a security boundary, a permission, a trust assumption or a security-sensitive default, update `THREAT_MODEL.md` in the same PR. Never describe an unfixed vulnerability in it.
+
 When writing regression tests that guard against a quietly-reported finding, mark the specific case with `test.fixme` (Playwright) or the framework equivalent, use a generic "pending upstream fix" message, and put the detail in a private channel only.
 
 ## Monorepo Structure
