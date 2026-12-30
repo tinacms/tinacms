@@ -505,18 +505,21 @@ export const useCollectionActions = (collection: string): CollectionActions => {
           from: path,
           to: `${toDirectory}${path.slice(fromDirectory.length)}`,
         });
+        const { userId, branch } = readFormStore();
+        const newAtStart = newDraftIdsUnder(fromDirectory);
         const { result, copies } = await renameAfterCopy(
           unsavedPathsUnder(fromDirectory).map(inFolder),
           () => requireOperation(content.renameFolder)(collection, from, to)
         );
         const store = readFormStore();
-        const pairs = [
-          ...result.moved,
-          ...newDraftIdsUnder(fromDirectory).map(inFolder),
-        ];
+        // After a branch or user change, only the starting drafts can move.
+        const left = store.userId !== userId || store.branch !== branch;
+        const newIds = left ? newAtStart : newDraftIdsUnder(fromDirectory);
+        const pairs = [...result.moved, ...newIds.map(inFolder)];
         for (const pair of pairs) {
-          const copy = copies.find((move) => move.from === pair.from);
-          store.moveForm(toFormId(pair.from), toFormId(pair.to), copy);
+          const ids = { from: toFormId(pair.from), to: toFormId(pair.to) };
+          const copy = copies.find((move) => move.from === ids.from);
+          store.moveForm(ids.from, ids.to, copy ?? { ...ids, userId, branch });
         }
         copies
           .filter(({ from }) => !pairs.some((pair) => pair.from === from))

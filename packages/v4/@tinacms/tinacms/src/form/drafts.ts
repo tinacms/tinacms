@@ -338,11 +338,16 @@ export const copyDrafts = (
   const key = waitingKey(to, userId, branch);
   const replaced = rawOf(key);
   const live = liveBeside(move, edits, held);
-  const copies = [
-    ...readWaitingDrafts(to, userId, branch),
+  const kept = readWaitingDrafts(to, userId, branch);
+  const added = [
     ...readWaitingDrafts(from, userId, branch),
     ...(live ? [live] : []),
     ...(edits ? [edits] : []),
+  ];
+  // A second rename of the same pair adds nothing, so both undos restore `to`.
+  const copies = [
+    ...kept,
+    ...added.filter((draft) => !kept.some((copy) => sameDraft(copy, draft))),
   ];
   writeWaitingDrafts(to, copies, userId, branch);
   if (sameDraft(readWaitingDrafts(to, userId, branch), copies)) {

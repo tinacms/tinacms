@@ -1,7 +1,15 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest';
 import { createStore } from 'zustand';
 import type { AuthSlice, UserId } from '../core/auth/contract';
 import {
@@ -1323,6 +1331,50 @@ describe('renames with unsaved drafts', () => {
     });
     expect(textOf(moved)).toBe('During');
     expect(draftOf(hello)).toBeUndefined();
+  });
+
+  it('leaves no copy behind when a retried rename fails twice', async () => {
+    const answers: (() => void)[] = [];
+    const content = provider({
+      rename: vi.fn(
+        () =>
+          new Promise<never>((_resolve, reject) => {
+            answers.push(() => reject(new ContentError('network')));
+          })
+      ),
+    });
+    const result = actions(content);
+    keepEditsTo(hello, 'Edited');
+    const before = snapshot();
+    await act(async () => {
+      const attempts = [0, 1].map(() =>
+        result.current.renameDocument(hello, moved)
+      );
+      answers.forEach((answer) => answer());
+      await Promise.allSettled(attempts);
+    });
+    expect(content.rename).toHaveBeenCalledTimes(2);
+    expect(snapshot()).toBe(before);
+  });
+
+  it('moves only the drafts of the branch a folder rename started on', async () => {
+    const { content, answer } = heldRename();
+    const result = actions(content);
+    const fresh = 'content/posts/a/fresh.mdx';
+    const theirs = { values: { title: 'On two' }, baseline: {} };
+    readFormStore().setBranch('one');
+    onTestFinished(() => readFormStore().setBranch(undefined));
+    readFormStore().storeNewDocumentDraft(toFormId(fresh), { title: 'Fresh' });
+    writeDraft(toFormId(hello), theirs, undefined, 'two');
+    await act(async () => {
+      const renaming = result.current.renameFolder('a', 'b');
+      readFormStore().setBranch('two');
+      answer.resolve();
+      await renaming;
+    });
+    const movedNew = toFormId('content/posts/b/fresh.mdx');
+    expect(readDraft(movedNew, undefined, 'one')?.values.title).toBe('Fresh');
+    expect(readDraft(toFormId(hello), undefined, 'two')).toEqual(theirs);
   });
 
   it('keeps every edit when the editor follows the refusal', async () => {
