@@ -152,16 +152,13 @@ describe('next-tinacms-dos upload content type', () => {
       },
       unchecked,
     ],
-  ])(
-    'writes nothing when the lookup %s',
-    async (_case, respond, message) => {
-      vi.spyOn(console, 'error').mockImplementation(() => {});
-      const { res, send } = await upload('photo.png', 'image/png', { respond });
-      expect(res.statusCode).toBe(500);
-      expect(res.body).toEqual({ message });
-      expect(puts(send)).toEqual([]);
-    }
-  );
+  ])('writes nothing when the lookup %s', async (_case, respond, message) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { res, send } = await upload('photo.png', 'image/png', { respond });
+    expect(res.statusCode).toBe(500);
+    expect(res.body).toEqual({ message });
+    expect(puts(send)).toEqual([]);
+  });
 
   it('uses a separate temp folder per upload', async () => {
     const before = tempFolders();
