@@ -257,9 +257,8 @@ const writtenOut = (
   return value && !hasSpreadOrComputed(value) ? value : undefined;
 };
 
-// v3 strips one slash from each end of `mediaRoot`.
-const stripSlashes = (value: string): string =>
-  value.replace(/^\//, '').replace(/\/$/, '');
+// A slash left at the start would make the media URL name another host.
+const stripSlashes = (value: string): string => value.replace(/^\/+|\/+$/g, '');
 
 const quoted = (value: string, quote: string): string => {
   const escaped = JSON.stringify(value).slice(1, -1).replaceAll('\\"', '"');

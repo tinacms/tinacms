@@ -238,7 +238,8 @@ const DEPENDENCY_LISTS = [
   'optionalDependencies',
 ];
 // A shell operator ends a word, as a space does.
-const COMMAND = /(?<=^|[\s'"`/&|;()<>])tinacms(?=[\s'"`&|;()<>]|$)/g;
+const COMMAND =
+  /(?<!@tinacms\/)(?<=^|[\s'"`/&|;()<>])tinacms(?=[\s'"`&|;()<>]|$)/g;
 const NEXT_WORDS = /^\s+([^\s'"`&|;()<>]+)(?:\s+([^\s'"`&|;()<>]+))?/;
 
 const commandAction = (word?: string, then?: string): string | undefined => {

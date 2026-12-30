@@ -29,6 +29,7 @@ Some things also change for code that reads the config or its types:
 - Install `vite` and TypeScript 5 or 6 in your project. TypeScript 7 has no compiler API.
 - Commit your work. The command writes only files that git can give back.
 - Do not edit the config while the command runs.
+- A file that the command has to change can have a second hard link. Then a run without `--dry-run` stops and writes no file. Replace that file with a copy of it.
 - The v3 package `@tinacms/cli` owns the `tinacms` command. While you have that package, use this command:
 
   ```sh
@@ -258,7 +259,7 @@ A schema in a component file can now import `required`. Move schemas out of `'us
 
 ## The site section
 
-The part "Site code and `package.json`" shows where your project still names v3 packages. The command changes nothing that this part lists.
+The site section lists where your project still names v3 packages. The command changes nothing that this section lists.
 
 ### Source files
 
@@ -270,7 +271,7 @@ It lists each line that holds one of these names in quotes:
 - A package in [`DEPRECATIONS.md`](../../../DEPRECATIONS.md) or [`INTEGRATIONS.md`](../../../INTEGRATIONS.md), or a path inside one.
 - A path with `tina/__generated__` in it. The command reads a path that starts with `.` from the folder of its file.
 
-A listed line is not always an import. It can be a comment or a bundler option. The command also shows each name of a default import, of `import { … }` and of `export { … } from`. An `.astro`, `.vue` or `.svelte` file shows no imported names.
+A listed line is not always an import. It can be a comment or a bundler option. The command also lists each name of a default import, of `import { … }` and of `export { … } from`. An `.astro`, `.vue` or `.svelte` file lists no imported names.
 
 ### `package.json`
 

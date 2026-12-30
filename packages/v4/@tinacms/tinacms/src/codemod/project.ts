@@ -147,7 +147,6 @@ const compilerOptions = (
 
 // esbuild takes the `import` condition of a package mapping for an `import`.
 // The ESNext mode finds no path without an extension in a NodeNext project.
-// The code then resolves the import without a mode.
 const resolveLiteral = (
   literal: ts.StringLiteralLike,
   source: ts.SourceFile,
