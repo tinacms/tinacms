@@ -292,9 +292,9 @@ keep the fields that the schema does not declare on the right item.
   message has no such place, the document shows all the messages as one error.
 - A list with an item of an unknown template has no origins. TinaCloud refuses a
   change to such a list.
-- When server hooks move one list, the server cannot tell the positions of a list
-  with no origins. Its items get their new positions only when the saved list
-  holds the same items in the same order.
+- A server hook can reorder a list with a null row or an unknown template
+  without reporting the move. If you edit during that save, the next save may
+  attach fields to the wrong item. Reopen the saved document before editing it.
 - A file can hold its own `__tina_stored__` key. A save keeps that content
   unless the value matches the reserved mark format, a string beginning with
   `\u0000tina:` followed by a revision, `#` and an item path such as `/blocks/0`.

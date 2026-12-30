@@ -685,6 +685,7 @@ export function saveDocument(
       const savedValues = toFormValues(
         ingestShape(savedDocument, shape, context, revision)
       );
+      const savedPositions = captureListItems(savedValues);
       const adopted: (Adopted & { rewritten: boolean }) | null =
         adoptSavedValues(
           formId,
@@ -699,6 +700,7 @@ export function saveDocument(
               savedIndexIn(
                 places,
                 captured,
+                savedPositions,
                 jsonEqual(unhooked[address], savedDocument[address])
               ),
               isSubmitted ? value : live?.[address],

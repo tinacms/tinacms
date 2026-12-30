@@ -76,13 +76,17 @@ const hasTemplateMismatch = (
 export const withoutStoredSentinels = (
   current: unknown,
   saved: unknown,
-  savedIndexOf?: (item: unknown, live: unknown) => number | undefined,
+  savedIndexOf?: (
+    item: unknown,
+    live: unknown,
+    list: unknown[]
+  ) => number | undefined,
   live: unknown = current,
   isSubmitted = false
 ): unknown => {
   if (Array.isArray(current) && Array.isArray(saved) && Array.isArray(live)) {
     const items = current.map((item, index) => {
-      const at = savedIndexOf?.(item, live[index]);
+      const at = savedIndexOf?.(item, live[index], saved);
       return at === undefined
         ? item
         : withoutStoredSentinels(

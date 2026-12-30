@@ -678,16 +678,19 @@ export const savedIndexIn =
   (
     places: ReadonlyMap<string, string>,
     captured: ReturnType<typeof captureListItems>,
+    saved: ReturnType<typeof captureListItems>,
     isUnchanged: boolean
   ) =>
-  (item: unknown, live: unknown): number | undefined => {
+  (item: unknown, live: unknown, list: unknown[]): number | undefined => {
     const place =
       placeOf(item) ?? (isRecord(live) ? captured.get(live) : undefined);
     if (place === undefined) return undefined;
     const to = places.get(place) ?? (isUnchanged ? place : undefined);
-    return to === undefined
-      ? undefined
-      : Number(to.slice(listOf(to).length + 1));
+    if (to === undefined) return undefined;
+    const index = Number(to.slice(listOf(to).length + 1));
+    const target = list[index];
+    if (!isRecord(target)) return undefined;
+    return (placeOf(target) ?? saved.get(target)) === to ? index : undefined;
   };
 
 // The declared fields of one item, with no mark.

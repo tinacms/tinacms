@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   type BlockOrigins,
   ContentError,
-  UnplacedValidationError,
   DocumentValidationError,
   parseFieldErrors,
+  UnplacedValidationError,
 } from '../core/content/contract';
 import { type FieldAddress, toFieldAddress } from '../core/field/address';
 import { resolveFieldPlugins } from '../core/field/registry';
@@ -12,7 +12,12 @@ import { documentValuesOf } from '../core/form/document-values';
 import type { FormHooks } from '../core/form/hooks';
 import { ingestShape } from '../core/form/ingest';
 import { createServerSave } from '../core/form/server-hooks';
-import { AmbiguousItemsError, duplicateItem } from '../core/form/stored-items';
+import {
+  AmbiguousItemsError,
+  captureListItems,
+  duplicateItem,
+  savedIndexIn,
+} from '../core/form/stored-items';
 import { documentShapeOf } from '../core/schema/children';
 import type { CollectionSchema, TinaDocument } from '../core/schema/types';
 import { readDraft } from '../form/drafts';
@@ -2115,4 +2120,15 @@ describe('The origins of a draft that waits for Resume', () => {
       }
     );
   });
+});
+
+it('only copies missing-field markers from the destination list', () => {
+  const item = {};
+  const before = captureListItems({ blocks: [item] });
+  const saved = { blocks: [{}], other: [{}] };
+  const after = captureListItems(saved);
+  const moves = new Map([[before.get(item)!, after.get(saved.other[0])!]]);
+  const find = savedIndexIn(moves, before, after, false);
+  expect(find(item, item, saved.blocks)).toBeUndefined();
+  expect(find(item, item, saved.other)).toBe(0);
 });
