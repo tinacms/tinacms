@@ -49,6 +49,7 @@ The ADRs are the canonical decisions. Read them in order; each one's `Status` fi
 - [ADR-030: TinaCloud Website Search Uses a Public Search Token](./030-tinacloud-public-search-token.md) — *builds on ADR-021*
 - [ADR-031: Save Scope: Save Document and Save All](./031-save-scope.md) — *clarifies ADR-011 §2*
 - [ADR-032: Collection Options Live at the Top Level, Not Under `ui`](./032-collection-options.md) — *completes ADR-029; builds on ADR-015, ADR-016 and ADR-017*
+- [ADR-033: Public Generator Signature](./033-public-generator-signature.md) — *builds on ADR-024*
 
 ## Supporting documentation
 

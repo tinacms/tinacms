@@ -18,6 +18,7 @@ import {
   loadTinaConfig,
 } from '../../codegen/load-config';
 import { type ResolvedConfig, resolveBuild } from '../../config';
+import { TINA_GENERATOR } from '../../core/generator';
 import { invariant } from '../../core/invariant';
 
 export const TINA_DIRECTORY = 'tina';
@@ -123,12 +124,14 @@ const writeLock = async (lockPath: string, lock: TinaLock): Promise<void> => {
 // live in public/ — the dev server serves public/ files raw, and both need the
 // pipeline. Codegen scaffolds all three files once; they then belong to the project.
 // A project can change the shell, the preview route, or the styles without fighting
-// the generator.
+// the generator. The generator meta tag (ADR-033) is one line of the shell: a project
+// opts out by deleting it.
 const ADMIN_HTML = `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="generator" content="${TINA_GENERATOR}" />
     <title>TinaCMS</title>
     <style>
       body { margin: 0; }
