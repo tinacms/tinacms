@@ -569,17 +569,8 @@ export function saveDocument(
         validateWithoutForm(target);
       }
       stopIfStale();
-      if (check) {
-        const form = bindings();
-        const checked = form
-          ? form.getValues()
-          : toDocument(useFormStore.getState().forms[formId]?.values ?? {});
-        try {
-          await check(target, checked);
-        } finally {
-          stopIfStale();
-        }
-      }
+      // Taken in one step with no wait after validation. The fields stay
+      // editable, so a later read could pick up values that never passed it.
       const open = useFormStore.getState().forms[formId];
       const current = bindings();
       const values = current
@@ -592,12 +583,17 @@ export function saveDocument(
       const context = { documentPath: path, registry };
       const shape = shapeOfValues(collection, values);
       const hookScope = { formId, path, collection: shape };
+      // Cloned because nested values are the form's own, and an edit changes them.
+      const input = structuredClone(digestShape(values, shape, context));
+      if (check) {
+        try {
+          await check(target, sent);
+        } finally {
+          stopIfStale();
+        }
+      }
       stage('beforeSave');
-      const hooked = await runBeforeSave(
-        hooks,
-        digestShape(values, shape, context),
-        hookScope
-      );
+      const hooked = await runBeforeSave(hooks, input, hookScope);
       const digested = pinTemplate(hooked, shape);
       stopIfStale();
       stage('write');

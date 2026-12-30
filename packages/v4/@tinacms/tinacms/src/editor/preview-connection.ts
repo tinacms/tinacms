@@ -1,4 +1,8 @@
-import { type QueryClient, useQueryClient } from '@tanstack/react-query';
+import {
+  hashKey,
+  type QueryClient,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { type RefObject, useEffect, useLayoutEffect, useRef } from 'react';
 import { get } from 'react-hook-form';
 import type { DocumentEntry } from '../core/content/contract';
@@ -93,6 +97,10 @@ interface Persistent {
   click: number;
   follow: number;
   lastOutline: string | null;
+  /** The reference reads that will publish when they end, by query hash. */
+  reading: Set<string>;
+  /** The latest render's publisher, so a read that ends late uses the current branch. */
+  publishAll: () => void;
   frame: number | null;
   /** A `focusout` happened, so the next frame checks whether focus left the form. */
   checkFocusLeft: boolean;
@@ -193,7 +201,7 @@ function createHandlers(deps: Deps) {
     )?.document;
 
   // A form that moved with a branch switch can have no file on the new branch.
-  // Without unsaved text it goes, as an ordinary switch drops it.
+  // Without unsaved edits, the preview drops it, as an ordinary switch does.
   const dropIfGone = ({ collection, path }: ReferenceTarget) => {
     const formId = toFormId(path);
     const { moved, forms, removeForm } = useFormStore.getState();
@@ -247,15 +255,18 @@ function createHandlers(deps: Deps) {
         branch
       );
       // Test the cache entry, not the document: a null is a cached answer. A failed read is retried.
-      const cached = queryClient.getQueryState(key);
-      if (cached && cached.status !== 'error') continue;
+      // A read that another caller started is awaited too, to publish its result.
+      if (queryClient.getQueryState(key)?.status === 'success') continue;
+      const read = hashKey(key);
+      if (persistent.reading.has(read)) continue;
+      persistent.reading.add(read);
       queryClient
         .fetchQuery({
           queryKey: key,
           queryFn: () => content.get(reference.collection, reference.path),
           staleTime: CONTENT_STALE_TIME,
         })
-        .then(publishAll)
+        .then(() => persistent.publishAll())
         .catch((cause: unknown) => {
           let reason: string;
           if (cause instanceof Error) {
@@ -266,7 +277,8 @@ function createHandlers(deps: Deps) {
           console.warn(
             `Tina could not read "${reference.path}" from the "${reference.collection}" collection, so the preview keeps its path. ${reason}`
           );
-        });
+        })
+        .finally(() => persistent.reading.delete(read));
     }
   };
 
@@ -702,6 +714,8 @@ export function usePreviewConnection(
     click: 0,
     follow: 0,
     lastOutline: null,
+    reading: new Set(),
+    publishAll: () => {},
     frame: null,
     heard: false,
     lastFormFocus: null,
@@ -723,6 +737,7 @@ export function usePreviewConnection(
     persistent,
   });
   persistent.sendOutline = handlers.current.sendOutline;
+  persistent.publishAll = handlers.current.publishAll;
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) =>

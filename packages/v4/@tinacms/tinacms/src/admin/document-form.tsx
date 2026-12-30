@@ -63,10 +63,10 @@ import {
   useFieldRegistry,
   useFormCheck,
   useFormId,
-  useFormSave,
   useOptionalContentSlice,
   useStaleDraft,
 } from '../editor/hooks';
+import { useFormSave } from '../editor/form-save';
 import {
   type FormId,
   useFormErrors,

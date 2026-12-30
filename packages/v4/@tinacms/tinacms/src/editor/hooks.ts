@@ -37,7 +37,6 @@ import {
   type RpcProxy,
   createRpcClient,
 } from '../rpc/proxy';
-import { useCheckMovedDocument } from './content-queries';
 import {
   FieldActiveContext,
   FieldAddressContext,
@@ -56,7 +55,6 @@ import {
 import { type PermissionSegments, useAuthSliceWithCan } from './permissions';
 import { UploadFormContext } from './uploads/upload-context';
 import { uploadListOf } from './uploads/upload-list';
-import { readFormBindings } from './form-bindings';
 import {
   AfterSaveHookError,
   AfterSaveHookWarning,
@@ -72,7 +70,6 @@ import {
   keptAfterSaveOffered,
   markKeptAfterSaveOffered,
   retryAfterSave,
-  saveDocument,
   unofferKeptAfterSave,
 } from './save-pipeline';
 import { countRevealedErrors, isRevealed, itemLevel } from './form-view-state';
@@ -200,7 +197,7 @@ export function useRpcClient<TSegments>(
   );
 }
 
-function useFormScope(hookCode: string, hookName: string): FormScope {
+export function useFormScope(hookCode: string, hookName: string): FormScope {
   const scope = use(FormScopeContext);
   invariant(scope, hookCode, `${hookName} must be used within a FormProvider`);
   return scope;
@@ -320,31 +317,6 @@ export function useFormCheck(): () => Promise<boolean> {
   return useCallback(
     () => checkForm(formId, view, () => trigger()),
     [formId, view, trigger]
-  );
-}
-
-export function useFormSave(): () => Promise<void> {
-  const registry = useFieldRegistry();
-  const runtime = use(TinaRuntimeContext);
-  const scope = useFormScope('form-save-outside-provider', 'useFormSave');
-  const { formId, path, collection, onSave, hooks } = scope;
-  const validators = runtime?.validators;
-  const check = useCheckMovedDocument();
-  return useCallback(
-    () =>
-      saveDocument(
-        {
-          formId,
-          path,
-          collection,
-          hooks,
-          registry,
-          validators: validators ?? new Map(),
-        },
-        () => readFormBindings(formId),
-        { check, write: onSave }
-      ),
-    [formId, path, collection, hooks, registry, validators, onSave, check]
   );
 }
 

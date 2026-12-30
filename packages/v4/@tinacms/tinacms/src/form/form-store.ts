@@ -151,7 +151,7 @@ export interface FormStore {
   /** Forms whose draft could not be moved aside: it still sits in the live slot. */
   held: Partial<Record<FormId, true>>;
   /**
-   * The documents this tab has typed in or resumed, per branch (`editKey`). An
+   * The documents this tab has typed in or resumed, per branch (`EditKey`). An
    * ordinary branch switch keeps this record. A reload or a user change clears
    * it.
    */
@@ -195,8 +195,8 @@ export interface FormStore {
   /**
    * Resets the per-branch state on a branch change. The `carry` forms move to
    * the new branch with their save state and their stored drafts. The `moved`
-   * forms move too. They lose their save state and a pending Save press, as
-   * that press cannot end on the new branch. A `moved` form with unsaved
+   * forms move too. They lose their save state. They also lose a pending Save
+   * press. That press cannot end on the new branch. A `moved` form with unsaved
    * edits takes its stored drafts. A `moved` form without them takes only the
    * waiting copies. It does so only if this tab edited the document on the
    * branch it leaves. The store marks each `moved` form. Its first save then

@@ -23,6 +23,7 @@ import {
 import { LabelledFields } from '../test/labelled-fields';
 import { FormScopeContext } from './context';
 import { itemLevel } from './form-view-state';
+import { useDocument } from './content-queries';
 import { FormProvider, TinaProvider } from './index';
 import {
   type PreviewConnectionOptions,
@@ -123,7 +124,8 @@ const pageCollection: CollectionSchema = {
 
 const renderWithReference = (
   iframeRef: RefObject<HTMLIFrameElement | null>,
-  get: ContentProvider['get']
+  get: ContentProvider['get'],
+  extra?: ReactNode
 ) => {
   const contentPlugin = definePlugin({
     name: 'test:content:stub',
@@ -159,11 +161,18 @@ const renderWithReference = (
         document={{ title: 'Hello', page: REFERENCED_PATH }}
       >
         <LabelledFields />
+        {extra}
         <Connection iframeRef={iframeRef} />
       </FormProvider>
     </TinaProvider>
   );
 };
+
+/** Reads the referenced document as the admin does when that page opens. */
+function AdminRead() {
+  useDocument('page', REFERENCED_PATH);
+  return null;
+}
 
 describe('usePreviewConnection reference resolution', () => {
   it('posts once per edit when a reference points at a document that is gone', async () => {
@@ -249,6 +258,45 @@ describe('usePreviewConnection after a branch move', () => {
     );
     expect(referenced in useFormStore.getState().forms).toBe(Boolean(typed));
   });
+
+  it.each([
+    ['drops a form without edits', undefined, REFERENCED_PATH],
+    ['keeps a form with edits', 'Typed', { title: 'Typed' }],
+  ])(
+    '%s when a read the admin started finds no file',
+    async (_, typed, shown) => {
+      let answer: (entry: null) => void = () => {};
+      const get = vi.fn(
+        () =>
+          new Promise<null>((resolve) => {
+            answer = resolve;
+          })
+      );
+      const iframe = fakeIframe();
+      renderWithReference(iframe.ref, get, <AdminRead />);
+      await screen.findByRole('textbox', { name: /^title\b/i });
+      await waitFor(() => expect(get).toHaveBeenCalledOnce());
+      const referenced = toFormId(REFERENCED_PATH);
+      const title = toFieldAddress('title');
+      act(() => {
+        const store = useFormStore.getState();
+        store.registerForm(referenced, { [title]: 'Old branch' });
+        if (typed) store.setFieldValue(referenced, title, typed);
+        store.setBranch(store.branch, [], [referenced]);
+      });
+      hear(iframe);
+      await act(async () => answer(null));
+
+      await waitFor(() =>
+        expect(
+          iframe.postMessage.mock.calls.findLast(
+            ([message]) => message.type === 'tina:values'
+          )?.[0]
+        ).toEqual(valuesMessage({ title: 'Hello', page: shown }))
+      );
+      expect(referenced in useFormStore.getState().forms).toBe(Boolean(typed));
+    }
+  );
 });
 
 describe('usePreviewConnection', () => {

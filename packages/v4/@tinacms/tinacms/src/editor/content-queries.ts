@@ -321,9 +321,9 @@ export const useSaveDocument = (): DocumentSave => {
 };
 
 /**
- * The `check` step of a save on the current branch. A document that moved there
- * with a branch switch is read again, and the save stops when the file differs
- * from what the editor started from.
+ * The `check` step of a save on the current branch. It checks only a document
+ * that moved there with a branch switch. It reads that file again. A file that
+ * differs from the editor's starting point stops the save.
  */
 export const useCheckMovedDocument = (): ((
   target: Pick<SaveTarget, 'formId' | 'path' | 'collection'>,
@@ -334,7 +334,8 @@ export const useCheckMovedDocument = (): ((
   return async ({ formId, path, collection }, values) => {
     const { moved, forms } = useFormStore.getState();
     const scope = forms[formId];
-    // A target can hold the shape of one template, so the schema is read by name.
+    // The target can describe only one template. Look up the full collection by
+    // name.
     const schema = runtime?.schema.collections.find(
       ({ name }) => name === collection.name
     );

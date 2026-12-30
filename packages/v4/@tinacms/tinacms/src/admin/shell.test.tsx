@@ -4358,6 +4358,65 @@ describe('Save to new branch', () => {
       expect(titleField()).toHaveValue('Other typed');
     });
 
+    // Each way a document moves. B's title is required, and the editor clears it
+    // while the first save reads the file.
+    it.each([
+      ['typed in during the save, on screen', 'Save', 'typed', true],
+      ['typed in during the save, on screen', 'Save all', 'typed', true],
+      ['typed in during the save, then left', 'Save', 'typed', false],
+      ['typed in during the save, then left', 'Save all', 'typed', false],
+      ['edited earlier, on screen', 'Save', 'earlier', true],
+      ['edited earlier, on screen', 'Save all', 'earlier', true],
+      ['edited earlier, closed, on a reused name', 'Save all', 'reused', false],
+    ])(
+      'writes nothing that validation has not seen: %s, %s',
+      async (_label, control, when, onScreen) => {
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        onTestFinished(() => errors.mockRestore());
+        const { user, finish } = await startBranchSave(
+          undefined,
+          when === 'typed' ? undefined : typeInB,
+          { deletedBranchTo: when === 'reused' ? 'feature/news' : undefined }
+        );
+        if (when === 'typed') await typeInB(user);
+        else if (onScreen) await goTo(hashOf(B));
+        if (when !== 'reused' && !onScreen) await goTo(helloHash);
+        await finish();
+        const formId = toFormId(B);
+        const title = toFieldAddress('title');
+        if (onScreen) expect(titleField()).toHaveValue('Other typed');
+        // Save needs B on screen, so a left document is opened again for it.
+        if (control === 'Save' && !onScreen) await goTo(hashOf(B));
+        let read: () => void = () => {};
+        holdGetOf = {
+          path: B,
+          until: new Promise<void>((resolve) => {
+            read = resolve;
+          }),
+        };
+        if (control === 'Save') await pressSave(user);
+        else await saveAll(user);
+        await waitFor(() =>
+          expect(useFormStore.getState().saves[formId]?.phase).toBe('saving')
+        );
+        if (onScreen || control === 'Save') await user.clear(titleField());
+        else {
+          act(() => useFormStore.getState().setFieldValue(formId, title, ''));
+        }
+        await act(async () => read());
+        await waitFor(() => expect(updates).toHaveLength(1));
+        expect(updates[0]).toMatchObject({
+          path: B,
+          value: { title: 'Other typed' },
+        });
+        await waitFor(() =>
+          expect(useFormStore.getState().saves[formId]?.phase).toBe('saved')
+        );
+        expect(useFormStore.getState().forms[formId]?.values[title]).toBe('');
+        expect(readAnyFormDirty()).toBe(true);
+      }
+    );
+
     it('leaves a document edited before the save on the old branch', async () => {
       const C = 'content/posts/earlier.mdx';
       addFile(C, { title: 'Earlier' });
