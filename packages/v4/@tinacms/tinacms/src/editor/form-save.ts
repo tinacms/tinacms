@@ -5,8 +5,8 @@ import { readFormBindings } from './form-bindings';
 import { useFieldRegistry, useFormScope } from './hooks';
 import { saveDocument } from './save-pipeline';
 
-// Do not move this hook to `hooks.ts`. `content-queries.ts` imports that file,
-// so the move makes an import cycle.
+// Moving this hook to `hooks.ts` creates an import cycle through
+// `content-queries.ts`.
 export function useFormSave(): () => Promise<void> {
   const registry = useFieldRegistry();
   const runtime = use(TinaRuntimeContext);

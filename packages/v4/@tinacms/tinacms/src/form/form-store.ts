@@ -761,7 +761,7 @@ export const useFormStore = create<FormStore>()(
           const carried = [...carry, ...moved].filter(
             (formId) => before.forms[formId]
           );
-          // The live draft of a form without edits is not this tab's to move.
+          // The live copy of a form without edits is not this tab's to move.
           const clean = moved.filter(
             (formId) => formStatus(before.forms[formId]) !== 'dirty'
           );

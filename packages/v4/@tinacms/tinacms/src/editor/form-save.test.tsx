@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react';
+import { useState } from 'react';
 import userEvent from '@testing-library/user-event';
 import { FieldWrapper } from '@tinacms/ui/components/field-wrapper';
 import { describe, expect, it, vi } from 'vitest';
@@ -148,6 +149,38 @@ describe('useFormSave', () => {
     await userEvent.click(screen.getByText('save'));
     expect(onSave).toHaveBeenCalledWith({ title: 'Hi!' });
     expect(await screen.findByTestId('status')).toHaveTextContent('clean');
+  });
+
+  it('returns the same function after a render', async () => {
+    const saves = new Set<() => Promise<void>>();
+    const Probe = () => {
+      const [renders, setRenders] = useState(0);
+      saves.add(useFormSave());
+      return (
+        <button type='button' onClick={() => setRenders(renders + 1)}>
+          renders {renders}
+        </button>
+      );
+    };
+    render(
+      <TinaProvider
+        config={asResolvedConfig({
+          plugins: [stringFieldPlugin, coreValidatorsPlugin],
+          schema: NO_COLLECTIONS,
+        })}
+      >
+        <FormProvider
+          collection={collection}
+          path='content/posts/save.mdx'
+          document={{ title: 'Hi' }}
+        >
+          <Probe />
+        </FormProvider>
+      </TinaProvider>
+    );
+    await userEvent.click(await screen.findByText('renders 0'));
+    await screen.findByText('renders 1');
+    expect(saves.size).toBe(1);
   });
 
   it('refuses to save while a field has a validation error', async () => {

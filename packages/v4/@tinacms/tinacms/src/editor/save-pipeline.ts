@@ -450,8 +450,8 @@ export interface SaveTarget {
 
 export interface SaveSteps {
   /**
-   * Runs before validation, for a document that moved with a branch switch. A
-   * throw stops the save with nothing written.
+   * Runs before validation, for a document that moved with a save to a new
+   * branch. A throw stops the save with nothing written.
    */
   check?: (target: SaveTarget, values: TinaDocument) => Promise<void>;
   /** Writes the document after `beforeSave`. */
@@ -538,10 +538,10 @@ const showServerFieldErrors = (
 };
 
 /**
- * The one save flow: check a moved document, validate, digest, `beforeSave`,
- * write, adopt the saved values, `afterSave`. `bindings` is read at each step
- * that needs the form, because the form can mount or unmount while the write
- * runs.
+ * The one save flow: check a moved document (ADR-018 §4), validate, digest,
+ * `beforeSave`, write, adopt the saved values, `afterSave`. The form can mount
+ * or unmount during the save. `saveDocument` reads `bindings` at each step that
+ * needs the form.
  */
 export function saveDocument(
   target: SaveTarget,

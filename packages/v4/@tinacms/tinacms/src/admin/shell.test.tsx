@@ -4253,6 +4253,36 @@ describe('Save to new branch', () => {
       }
     );
 
+    it.each(['Save', 'Save all'])(
+      'offers no Save again when the file already has the edits: %s',
+      async (control) => {
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        onTestFinished(() => errors.mockRestore());
+        const { user, finish } = await startBranchSave([
+          {
+            path: B,
+            document: {
+              ...fileB,
+              title: 'Other typed',
+              body: 'Different body.\n',
+            },
+          },
+        ]);
+        await typeInB(user);
+        await finish();
+        if (control === 'Save') await pressSave(user);
+        else await saveAll(user);
+        await user.click(await screen.findByRole('button', { name: 'Resume' }));
+        expect(
+          await screen.findByText('This version already includes your edits.')
+        ).toBeVisible();
+        expect(titleField()).toHaveValue('Other typed');
+        expect(screen.queryByRole('button', { name: 'Save again' })).toBeNull();
+        expect(screen.queryByText('Save again to add them.')).toBeNull();
+        expect(updates).toHaveLength(0);
+      }
+    );
+
     it('checks a document edited before a save that reuses the deleted name', async () => {
       const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
       onTestFinished(() => errors.mockRestore());
