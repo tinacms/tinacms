@@ -1,6 +1,13 @@
 import type { MediaAccept, MediaExtension } from '@tinacms/schema-tools';
+import {
+  cleanFilename,
+  filenameKey,
+  freeFilename,
+  lastSegment,
+} from '../components/media/utils';
 import { EventBus } from './event';
-import { DummyMediaStore } from './media-store.default';
+import { MediaBranchChangedError } from './media-branch-changed-error';
+import { DummyMediaStore, TinaMediaStore } from './media-store.default';
 
 const encodeUrlIfNeeded = (url: string) => {
   if (url) {
@@ -13,6 +20,37 @@ const encodeUrlIfNeeded = (url: string) => {
   } else {
     return url;
   }
+};
+
+const folderOf = (directory: string): string =>
+  directory
+    .split('/')
+    .filter((part) => part && part !== '.')
+    .join('/');
+
+// Read at the moment of the call. Only a TinaCloud store says which branch it uses.
+const branchOf = (store: MediaStore) =>
+  store instanceof TinaMediaStore ? store['currentBranch']() : undefined;
+
+// The store's error object may be shared between uploads, so it is left alone.
+const withNewNames = (
+  cause: unknown,
+  renamed: { from: string; to: string }[]
+): Error => {
+  const error = new Error();
+  let reason = String(cause);
+  if (cause instanceof Error) {
+    // Brings along marks such as `isUploadUnconfirmed`.
+    Object.assign(error, cause);
+    error.name = cause.name;
+    reason = cause.message;
+  }
+  const names = renamed
+    .map(({ from, to }) => `"${from}" as "${to}"`)
+    .join(', ');
+  error.message = `${reason}\n\nNew names chosen: ${names}. Check the folder to see which files were saved before uploading again.`;
+  error.cause = cause;
+  return error;
 };
 
 /**
@@ -180,6 +218,7 @@ export interface MediaList {
  */
 export class MediaManager implements MediaStore {
   private _pageSize: number = 36;
+  private uploadQueue: Promise<unknown> = Promise.resolve();
 
   constructor(
     public store: MediaStore,
@@ -217,10 +256,25 @@ export class MediaManager implements MediaStore {
     return this.store.maxSize || undefined;
   }
 
+  /**
+   * Uploads the files, numbering any whose name is taken (`photo-1.jpg`), so
+   * the returned items may not carry the names that were passed in.
+   */
   async persist(files: MediaUploadOptions[]): Promise<Media[]> {
+    // The caller keeps its array and may change it while we wait.
+    // A field with no folder to give passes `undefined` or `null`.
+    const uploads = files.map(({ directory, file }) => ({
+      directory: directory ?? '',
+      file,
+    }));
     try {
       this.events.dispatch({ type: 'media:upload:start', uploaded: files });
-      const media = await this.store.persist(files);
+      // One at a time, so that each upload sees the files of the one before.
+      const upload = this.uploadQueue.then(() =>
+        this.persistUnderFreeNames(uploads)
+      );
+      this.uploadQueue = upload.catch(() => {});
+      const media = await upload;
       this.events.dispatch({
         type: 'media:upload:success',
         uploaded: files,
@@ -236,6 +290,107 @@ export class MediaManager implements MediaStore {
       });
       throw error;
     }
+  }
+
+  private async persistUnderFreeNames(
+    uploads: MediaUploadOptions[]
+  ): Promise<Media[]> {
+    const { store } = this;
+    // A static store is read-only, so there is nothing to overwrite.
+    if (!uploads.length || store.isStatic) {
+      return store.persist(uploads);
+    }
+
+    const branch = branchOf(store);
+    const takenByFolder = await this.takenNamesByFolder(store, uploads);
+    // Nothing may wait from here to `store.persist`, so the upload goes where
+    // the folders were listed. `Client.setBranch` sends no event.
+    if (this.store !== store || branchOf(store) !== branch) {
+      return this.persistUnderFreeNames(uploads);
+    }
+
+    const inDrop = new Set(
+      uploads.map(({ file }) => filenameKey(cleanFilename(file.name)))
+    );
+    const renamed: { from: string; to: string }[] = [];
+    const named = uploads.map(({ directory, file }) => {
+      const taken = takenByFolder.get(folderOf(directory))!;
+      const name = freeFilename(file.name, taken, inDrop);
+      taken.add(filenameKey(name));
+      if (name !== cleanFilename(file.name)) {
+        renamed.push({ from: file.name, to: name });
+      }
+      if (name === file.name) return { directory, file };
+      const { type, lastModified } = file;
+      return {
+        directory,
+        file: new File([file], name, { type, lastModified }),
+      };
+    });
+
+    try {
+      return await store.persist(named);
+    } catch (error) {
+      if (error instanceof MediaBranchChangedError) {
+        return this.persistUnderFreeNames(uploads);
+      }
+      if (uploads.length === 1 || !renamed.length) throw error;
+      throw withNewNames(error, renamed);
+    }
+  }
+
+  private async takenNamesByFolder(
+    store: MediaStore,
+    uploads: MediaUploadOptions[]
+  ): Promise<Map<string, Set<string>>> {
+    const takenByFolder = new Map<string, Set<string>>();
+    for (const { directory } of uploads) {
+      const folder = folderOf(directory);
+      if (!takenByFolder.has(folder)) {
+        takenByFolder.set(folder, await this.takenNames(store, folder));
+      }
+    }
+    return takenByFolder;
+  }
+
+  /** Asks the store directly, so that no `media:list:*` event is sent. */
+  private async takenNames(
+    store: MediaStore,
+    directory: string
+  ): Promise<Set<string>> {
+    const taken = new Set<string>();
+    const seen = new Set<MediaListOffset>();
+    let offset: MediaListOffset | undefined;
+    try {
+      do {
+        const { items, nextOffset } = await store.list({
+          directory,
+          limit: 500,
+          offset,
+          thumbnailSizes: [],
+        });
+        for (const item of items) {
+          taken.add(filenameKey(lastSegment(item.filename)));
+        }
+        if (nextOffset) {
+          if (seen.has(nextOffset)) {
+            throw new Error(`The listing repeated the page ${nextOffset}`);
+          }
+          seen.add(nextOffset);
+        }
+        offset = nextOffset;
+      } while (offset);
+    } catch (error) {
+      // by property: a media store package may carry its own copy of the class
+      if (error instanceof Error && 'ERR_TYPE' in error) {
+        if (error.ERR_TYPE === 'MediaListError') throw error;
+      }
+      throw new Error(
+        "Couldn't check the folder for files with the same name, so nothing was uploaded.",
+        { cause: error }
+      );
+    }
+    return taken;
   }
 
   async delete(media: Media): Promise<void> {

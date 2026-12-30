@@ -6,6 +6,9 @@ import {
   previewRename,
   sanitizeFilename,
   splitFilename,
+  filenameKey,
+  freeFilename,
+  announceNewNames,
 } from './utils';
 
 describe('isImage / isVideo', () => {
@@ -225,5 +228,99 @@ describe('previewRename', () => {
   it('only previews when the result differs from what was typed', () => {
     expect(previewRename('renamed', 'photo.jpg').preview).toBeNull();
     expect(previewRename('my photo', 'photo.jpg').preview).toBe('my-photo.jpg');
+  });
+});
+
+describe('freeFilename', () => {
+  const long = 'x'.repeat(200);
+
+  it.each([
+    [`${long}.jpg`, `${'x'.repeat(198)}-1.jpg`],
+    ['a.\u0001', 'a-1'],
+    [`${'x'.repeat(199)}\ud83d\ude00.jpg`, `${'x'.repeat(198)}-1.jpg`],
+    [`${'x'.repeat(197)}\ud83d\ude00x.jpg`, `${'x'.repeat(197)}-1.jpg`],
+  ])('keeps the number through another cleaning of %j', (name, numbered) => {
+    const taken = new Set([filenameKey(freeFilename(name, new Set()))]);
+
+    const free = freeFilename(name, taken);
+
+    expect(free).toBe(numbered);
+    expect(sanitizeFilename(free)).toBe(free);
+    expect(() => encodeURIComponent(free)).not.toThrow();
+  });
+
+  it('never leaves half an emoji at the cut', () => {
+    const name = `${'x'.repeat(199)}\ud83d\ude00.jpg`;
+
+    expect(freeFilename(name, new Set())).toBe(`${'x'.repeat(199)}.jpg`);
+  });
+});
+
+describe('announceNewNames', () => {
+  const announce = (dropped: string[], saved: string[]) => {
+    const alerts = { info: vi.fn(), error: vi.fn() };
+    announceNewNames(
+      alerts,
+      dropped.map((name) => new File(['x'], name)),
+      saved.map((filename) => ({ filename }))
+    );
+    return [...alerts.info.mock.calls, ...alerts.error.mock.calls];
+  };
+  const dialog = { title: 'Saved under new names' };
+
+  it.each([
+    [['My Photo.jpg'], ['My-Photo.jpg']],
+    [['photo.jpg'], ['photo']],
+    [['a.\u0001'], ['a']],
+    [['a\u0308.jpg'], ['dir/\u00e4.jpg']],
+    [['a.jpg'], []],
+    [
+      ['a.jpg', 'b.jpg'],
+      ['b.jpg', 'a.jpg'],
+    ],
+  ])('is silent for %j saved as %j', (dropped, saved) => {
+    expect(announce(dropped, saved)).toEqual([]);
+  });
+
+  it('gives both names for one file', () => {
+    expect(announce(['a.jpg'], ['a-1.jpg'])).toEqual([
+      ['"a.jpg" was saved under a new name: "a-1.jpg".', 10000],
+    ]);
+  });
+
+  it.each([
+    ['in order', ['a-1.jpg', 'c.jpg']],
+    ['reordered', ['c.jpg', 'a-1.jpg']],
+    ['short', ['a-1.jpg']],
+  ])('names only the new name of a drop answered %s', (_, saved) => {
+    expect(announce(['a.jpg', 'b.jpg', 'c.jpg'], saved)).toEqual([
+      ['Saved under a new name: "a-1.jpg".', 10000],
+    ]);
+  });
+
+  it.each([
+    ['photo.jpg', 'photo-1.jpg'],
+    ['report.pdf', 'report-1.pdf'],
+  ])(
+    'names the number given to %s beside a file with that name before its extension',
+    (name, numbered) => {
+      const other = `${numbered}.png`;
+      const message = [[`Saved under a new name: "${numbered}".`, 10000]];
+
+      expect(announce([name, other], [numbered, other])).toEqual(message);
+      expect(announce([name, other], [other, numbered])).toEqual(message);
+    }
+  );
+
+  it('is silent for names returned without their extensions', () => {
+    expect(
+      announce(['photo.jpg', 'photo.tar.gz'], ['photo.tar', 'photo'])
+    ).toEqual([]);
+  });
+
+  it('lists several new names in a dialog', () => {
+    expect(announce(['a.jpg', 'b.jpg'], ['b-1.jpg', 'a-1.jpg'])).toEqual([
+      ['Saved under a new name: "b-1.jpg", "a-1.jpg".', dialog],
+    ]);
   });
 });

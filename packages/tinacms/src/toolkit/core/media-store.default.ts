@@ -25,6 +25,7 @@ import {
   MediaStore,
   MediaUploadOptions,
 } from './media';
+import { MediaBranchChangedError } from './media-branch-changed-error';
 import { MediaUploadUnconfirmedError } from './media-upload-unconfirmed-error';
 
 interface MediaBranchContext {
@@ -273,8 +274,10 @@ export class TinaMediaStore implements MediaStore {
    */
   private currentBranch(): string {
     if (this.workflowBranchOverride) return this.workflowBranchOverride;
-    if (!this.api.branch) return '';
-    const decoded = decodeURIComponent(this.api.branch);
+    // A new store has no `api` until its first call runs `setup()`.
+    const branch = (this.api ?? this.cms?.api?.tina)?.branch;
+    if (!branch) return '';
+    const decoded = decodeURIComponent(branch);
     return decoded === 'undefined' ? '' : decoded;
   }
 
@@ -452,6 +455,9 @@ export class TinaMediaStore implements MediaStore {
       if (onCatalogued) await onCatalogued();
 
       this.resetWorkflowState();
+      // The provider only does this on its next render, after a queued upload
+      // has already listed the folder.
+      this.api.setBranch(result.branchName || branchContext.branchName);
 
       this.cms.events.dispatch({
         type: 'media:workflow:complete',
@@ -555,9 +561,18 @@ export class TinaMediaStore implements MediaStore {
       return [];
     }
 
+    // The branch the manager just checked, as it calls `persist` right after.
+    const checkedBranch = this.currentBranch();
+    const assertSameBranch = () => {
+      if (this.currentBranch() !== checkedBranch) {
+        throw new MediaBranchChangedError();
+      }
+    };
+
     if (!(await this.isAuthenticated())) {
       return [];
     }
+    assertSameBranch();
 
     const firstItem = media[0];
     const decision = await this.prepareProtectedMediaBranch(
@@ -571,6 +586,7 @@ export class TinaMediaStore implements MediaStore {
       return this.persistCloudViaWorkflow(media, decision.context);
     }
 
+    assertSameBranch();
     const branchQuery = this.branchQueryParam();
     const sentAs = this.sentNames(media);
     for (const item of media) {
