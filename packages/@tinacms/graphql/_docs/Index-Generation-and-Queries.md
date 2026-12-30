@@ -170,7 +170,7 @@ Folder entries in these indices hold placeholders rather than values, so a folde
 The date used can differ from the one in the file:
 
 - An impossible day such as 2025-02-29 counts as the day it rolls over to (2025-03-01).
-- An old date left by two saves of one document at the same moment, or by a save through another collection over the same files, counts until all content is reindexed, even after that document is deleted. Its folder also stays listed under a date sort, even after the folder is removed.
+- An old date left by two saves of one document at the same moment, or by a save through another collection over the same files, counts until all content is reindexed, even after that document is deleted. Under a date sort, its folder can stay listed until all content is reindexed, even after the folder is removed.
 
 Under a multi-field sort, a document with a missing or null field doesn't count, while an empty text value does count for placing its folder, and that document is listed.
 

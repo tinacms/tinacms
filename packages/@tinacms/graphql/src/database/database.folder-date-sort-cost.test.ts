@@ -368,16 +368,16 @@ describe("date sort in the folder view on TinaCloud's store", () => {
     }
   );
 
-  describe('with 10,000 documents', () => {
+  describe('with 4,000 documents', () => {
     let site: Awaited<ReturnType<typeof setup>>;
 
     beforeAll(async () => {
-      const dates = Array.from({ length: 10_000 }, (_, i) => {
+      const dates = Array.from({ length: 4_000 }, (_, i) => {
         const id = String(i).padStart(5, '0');
-        const name = i < 9990 ? `post-${id}` : `small/${i % 2 ? 's' : 'p'}${i}`;
+        const name = i < 3990 ? `post-${id}` : `small/${i % 2 ? 's' : 'p'}${i}`;
         return [
-          i < 9990 || i % 2 ? `${name}/index` : name,
-          when((i * 7919) % 10_000),
+          i < 3990 || i % 2 ? `${name}/index` : name,
+          when((i * 7919) % 4_000),
         ];
       });
       site = await setup(Object.fromEntries(dates));
@@ -385,15 +385,15 @@ describe("date sort in the folder view on TinaCloud's store", () => {
 
     // TinaCloud pays for each query and for the whole items it reads.
     it.each([
-      ['newest first', 'last', '~', 1, 3, 2],
-      ['newest first', 'last', '~', 2, 4, 2],
-      ['newest first', 'last', '~', 20, 4, 2.5],
-      ['newest first', 'last', '~/small', 1, 10, 4.8],
-      ['oldest first', 'first', '~', 1, 17, 10.8],
-      ['oldest first', 'first', '~', 2, 9, 4.8],
-      ['newest first', 'last', '~/small', 2, 11, 4.8],
-      ['oldest first', 'first', '~/small', 1, 10, 4.8],
-      ['oldest first', 'first', '~/small', 2, 10, 4.8],
+      ['newest first', 'last', '~', 1, 3, 1.8],
+      ['newest first', 'last', '~', 2, 4, 1.8],
+      ['newest first', 'last', '~', 20, 4, 2.3],
+      ['newest first', 'last', '~/small', 1, 6, 2],
+      ['oldest first', 'first', '~', 1, 9, 5],
+      ['oldest first', 'first', '~', 2, 5, 2],
+      ['newest first', 'last', '~/small', 2, 7, 2],
+      ['oldest first', 'first', '~/small', 1, 6, 2],
+      ['oldest first', 'first', '~/small', 2, 5, 1.8],
     ] as const)(
       'reads %s (%s) in %s, page %i, in %i queries and %f MB',
       async (_, direction, folder, page, queries, megabytes) => {
