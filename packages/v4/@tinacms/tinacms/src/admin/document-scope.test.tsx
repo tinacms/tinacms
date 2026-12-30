@@ -250,6 +250,7 @@ describe('DocumentScope on a collection with a server hook', () => {
     );
     expect(alert).toHaveTextContent(`Couldn't save. ${message}`);
     expect(alert).toHaveTextContent('Nothing was saved. Your edits are kept.');
+    expect(alert).not.toHaveTextContent('no field');
     expect(
       within(alert).queryByRole('button', { name: 'Retry' })
     ).not.toBeInTheDocument();

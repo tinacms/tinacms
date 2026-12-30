@@ -282,22 +282,27 @@ beforeSave: (document) => ({
 
 This rule applies when the content provider gives a `revision`, as
 `tinaCloud()` does. The save stops before the write, with the code
-`untraceable-items`, when a hook can lose such a field. The edits stay in the
-form. These changes can lose one:
+`untraceable-items`, when a hook makes one of these changes and an item can hold
+such a field. The edits stay in the form.
 
 - A hook builds or deep-copies an item and also changes it, as in the second
   example.
 - A hook removes an item and adds another one in the same save, in any list. To
-  TinaCMS, this looks the same as an item that the hook built again.
+  TinaCMS, this looks the same as an item that the hook built again. When you
+  want both changes, delete in one save and add in the next one.
 - A hook moves an item to another list, or changes its template.
 - A hook puts two copies of an item that holds such a field in the document.
 
 A hook that only removes items, only adds items, or only changes their order
 does not stop the save. An editor can remove and add items by hand in one save.
 
-TinaCMS cannot see a hook that spreads one original item and gives it the
-content of another one. The item keeps the undeclared fields of the item that
-the hook spread.
+The check covers list items only. TinaCMS does not see these changes, and the
+undeclared fields are lost or stay on the wrong item with no message:
+
+- A hook deletes a list item and builds its content again in an object field.
+- A hook deletes an object field and builds its content again as a list item.
+- A hook spreads one original item and gives it the content of another one. The
+  item keeps the undeclared fields of the item that the hook spread.
 
 ### Client and server hooks
 

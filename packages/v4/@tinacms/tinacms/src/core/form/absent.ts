@@ -68,58 +68,40 @@ const hasTemplateMismatch = (
   (TEMPLATE_KEY in current || TEMPLATE_KEY in saved) &&
   current[TEMPLATE_KEY] !== saved[TEMPLATE_KEY];
 
-// RHF keeps each item reference on moves and removes, but clones inserted
-// items. Capture positions before the write, while the list is still live.
-export const captureListItems = (values: TinaDocument) => {
-  const positions = new WeakMap<object, { index: number; length: number }>();
-  const visit = (value: unknown) => {
-    if (Array.isArray(value)) {
-      value.forEach((item, index) => {
-        if (isPlainObject(item))
-          positions.set(item, { index, length: value.length });
-        visit(item);
-      });
-    } else if (isPlainObject(value)) Object.values(value).forEach(visit);
-  };
-  visit(values);
-  return positions;
-};
-
+/**
+ * Takes the missing-field markers of the document that a save stored.
+ * `savedIndexOf` gives the index that a list item has there. Without it, or with
+ * no index, an item keeps its markers.
+ */
 export const withoutStoredSentinels = (
   current: unknown,
   saved: unknown,
-  positions?: ReturnType<typeof captureListItems> | 'submitted',
-  live: unknown = current
+  savedIndexOf?: (item: unknown, live: unknown) => number | undefined,
+  live: unknown = current,
+  isSubmitted = false
 ): unknown => {
-  if (
-    positions &&
-    Array.isArray(current) &&
-    Array.isArray(saved) &&
-    Array.isArray(live)
-  ) {
-    let changed = false;
+  if (Array.isArray(current) && Array.isArray(saved) && Array.isArray(live)) {
     const items = current.map((item, index) => {
-      const position =
-        positions === 'submitted'
-          ? { index, length: current.length }
-          : positions.get(live[index]);
-      if (!position || position.length !== saved.length) return item;
-      const next = withoutStoredSentinels(
-        item,
-        saved[position.index],
-        positions,
-        live[index]
-      );
-      if (next !== item) changed = true;
-      return next;
+      const at = savedIndexOf?.(item, live[index]);
+      return at === undefined
+        ? item
+        : withoutStoredSentinels(
+            item,
+            saved[at],
+            savedIndexOf,
+            live[index],
+            isSubmitted
+          );
     });
-    return changed ? items : current;
+    return items.some((item, index) => item !== current[index])
+      ? items
+      : current;
   }
   if (
     !isPlainObject(current) ||
     !isPlainObject(saved) ||
     isAbsentObject(saved) ||
-    (positions === 'submitted' && isAbsentObject(current)) ||
+    (isSubmitted && isAbsentObject(current)) ||
     hasTemplateMismatch(current, saved)
   ) {
     return current;
@@ -135,8 +117,9 @@ export const withoutStoredSentinels = (
     const next = withoutStoredSentinels(
       entry,
       saved[key],
-      positions,
-      isPlainObject(live) ? live[key] : undefined
+      savedIndexOf,
+      isPlainObject(live) ? live[key] : undefined,
+      isSubmitted
     );
     if (next !== entry) changed = true;
     out[key] = next;

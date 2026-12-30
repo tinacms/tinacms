@@ -258,6 +258,10 @@ edit, a remount and a stored draft keep the mark. A save sends the marks as
 stored position of each item, or `null` for a new item. TinaCloud uses them to
 keep the fields that the schema does not declare on the right item.
 
+- After a save, each item of the form finds its stored item by its mark, also when a
+  hook moved it. An item that a hook deleted stays in the form when the editor
+  changed the list during the write. It is then a new item, with its declared
+  fields alone.
 - A duplicate is a new item. It holds the declared fields alone.
 - A save names its new items before the write. They get their stored position when
   the write ends, also when the editor moved or changed them in the meantime.
@@ -265,8 +269,12 @@ keep the fields that the schema does not declare on the right item.
   that spreads, moves or changes an item keeps the mark. An item that a hook
   builds again has none, so it is a new item.
 - A save stops before the write, with the code `untraceable-items`, when a hook
-  can drop an undeclared field. Refer to the
+  drops a list item that can hold an undeclared field and also adds a list item,
+  or moves or copies such an item where no origin can name it. Refer to the
   [hook rule](./plugins.md#form-hook-plugins). Edits by hand in the form never stop it.
+- Origins name list items only. So a hook that deletes a list item and builds its
+  content again in an object field loses its undeclared fields with no message.
+  The other direction, from an object field to a list item, loses them too.
 - A client hook can remove the undeclared fields before the server hooks run, so
   the server does not trust what the browser sends. When a server hook drops an
   item and adds one, or moves one to another list, the server reads the stored

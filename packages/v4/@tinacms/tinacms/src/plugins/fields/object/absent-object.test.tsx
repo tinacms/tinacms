@@ -1593,13 +1593,25 @@ describe('AC16: post-save drill-in stability and in-flight edit dirty tracking',
     };
     const savedDefault = { title: 'Hi', badge: 'fallback' };
     expect(
-      withoutStoredSentinels(submittedEdited, savedDefault, 'submitted')
+      withoutStoredSentinels(
+        submittedEdited,
+        savedDefault,
+        undefined,
+        submittedEdited,
+        true
+      )
     ).toEqual({ title: 'Hi', badge: null });
 
     // Server setting a non-default customDefault value stays a genuine change
     const savedCustom = { title: 'Hi', badge: 'server-badge' };
     expect(
-      withoutStoredSentinels(submittedEdited, savedCustom, 'submitted')
+      withoutStoredSentinels(
+        submittedEdited,
+        savedCustom,
+        undefined,
+        submittedEdited,
+        true
+      )
     ).toEqual({ title: 'Hi', badge: null });
 
     // Untouched-absent object populated by server ({}) stays a genuine change
@@ -1612,7 +1624,9 @@ describe('AC16: post-save drill-in stability and in-flight edit dirty tracking',
       withoutStoredSentinels(
         submittedUntouched,
         { title: '', badge: 'fallback' },
-        'submitted'
+        undefined,
+        submittedUntouched,
+        true
       )
     ).toBe(submittedUntouched);
   });
@@ -2414,7 +2428,11 @@ describe('a list changed while a save runs waits for the next save', () => {
         },
       ],
     };
-    expect(withoutStoredSentinels(submitted, saved, 'submitted')).toEqual({
+    const inOrder = (item: unknown) =>
+      submitted.items.findIndex((sent) => sent === item);
+    expect(
+      withoutStoredSentinels(submitted, saved, inOrder, submitted, true)
+    ).toEqual({
       items: [
         {
           heading: 'A',

@@ -50,7 +50,7 @@ export const CONTENT_ERROR_MESSAGES = {
   'unplaced-validation':
     'A save hook changed a value, and the new value is not valid.',
   'untraceable-items':
-    'A save hook rebuilt, copied or moved a list item, so fields that only the file holds could be lost. In the hook, change the original item or spread it: { ...item }.',
+    'A save hook rebuilt, replaced, copied or moved a list item, so fields that only the file holds could be lost. In the hook, change the original item or spread it: { ...item }. To delete an item and add another, use two saves.',
   'name-taken': 'A document or folder with that name already exists.',
   'invalid-path': 'That name is not allowed.',
   'invalid-template': 'Choose a template of this collection.',

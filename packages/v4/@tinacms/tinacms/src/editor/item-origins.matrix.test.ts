@@ -42,6 +42,7 @@ const collection = {
           name: 'cta',
           fields: [
             { name: 'label', type: 'string' },
+            { name: 'note', type: 'string' },
             {
               name: 'link',
               type: 'object',
@@ -50,7 +51,10 @@ const collection = {
             {
               name: 'items',
               type: 'array',
-              fields: [{ name: 'label', type: 'string' }],
+              fields: [
+                { name: 'label', type: 'string' },
+                { name: 'note', type: 'string' },
+              ],
             },
           ],
         },
@@ -81,9 +85,15 @@ const block = (label: string, rest: TinaDocument = {}): TinaDocument => ({
 const STORED: TinaDocument = {
   title: 'Hello',
   blocks: [
+    // An empty note is not the same as no note. A save must keep the two apart.
     block('A', {
       tracking: 'a',
-      items: [{ label: 'x', id: 'x' }, { label: 'y', id: 'y' }, { label: 'z' }],
+      note: '',
+      items: [
+        { label: 'x', id: 'x', note: '' },
+        { label: 'y', id: 'y' },
+        { label: 'z', note: '' },
+      ],
     }),
     block('B', { tracking: 'b', link: { url: '/b', rel: 'me' } }),
     block('C'),
@@ -106,7 +116,7 @@ const THEIRS: TinaDocument = {
   ],
 };
 
-const DECLARED = new Set(['_template', 'label', 'items']);
+const DECLARED = new Set(['_template', 'label', 'note', 'items']);
 const linkOf = (item: TinaDocument) => {
   const { url, ...undeclared } = recordOf(item.link);
   return { url, undeclared };
@@ -126,6 +136,7 @@ const declaredOf = (item: TinaDocument): TinaDocument => {
   return {
     ...(item._template === undefined ? {} : { _template: item._template }),
     label: item.label,
+    ...(item.note === undefined ? {} : { note: item.note }),
     ...(item.link === undefined
       ? {}
       : { link: url === undefined ? {} : { url } }),
@@ -345,7 +356,9 @@ const registry = await resolveFieldPlugins([
 
 let file: TinaDocument;
 let version: number;
-const revision = () => `r${version}`;
+/** False for a provider, such as the local one, that names no version. */
+let hasRevision = true;
+const revision = () => (hasRevision ? `r${version}` : undefined);
 const load = () =>
   useFormStore
     .getState()
@@ -361,7 +374,7 @@ const formItems = () =>
   itemsOf(useFormStore.getState().forms[formId]?.values[blocks]);
 
 const nested = () => {
-  const field = blocksField.templates?.[0].fields[2];
+  const field = blocksField.templates?.[0].fields[3];
   if (!field) throw new Error('The blocks have nested items.');
   return field;
 };
@@ -395,6 +408,15 @@ const editForm = (test: Case) => {
 const labelsOf = (items: unknown): unknown =>
   itemsOf(items).map((item) => [item.label, labelsOf(item.items)]);
 
+/** The editor changes the first item of the level while the write runs. */
+let duringWrite: (() => void) | undefined;
+const typeInForm = ({ level }: Case) => {
+  const change = (items: Items) => editItems(items, { level }, declaredOf);
+  wanted = change(wanted);
+  // An item that the editor does not change keeps its reference, as in the form.
+  useFormStore.getState().setFieldValue(formId, blocks, change(formItems()));
+};
+
 type Outcome = 'saved' | 'refused' | 'conflict';
 
 const save = async ({ level, client, server }: Case): Promise<Outcome> => {
@@ -406,7 +428,10 @@ const save = async ({ level, client, server }: Case): Promise<Outcome> => {
     read: async () => ({ path: PATH, document: file, revision: revision() }),
     write: async ({ value, baseRef, blockOrigins = {} }) => {
       if (baseRef !== revision()) throw new Conflict();
-      const merged = cloudSave(value.blocks, file.blocks, blockOrigins);
+      const merged = hasRevision
+        ? cloudSave(value.blocks, file.blocks, blockOrigins)
+        : value.blocks;
+      duringWrite?.();
       file = { title: value.title, blocks: merged };
       version += 1;
       return { path: PATH, document: file, revision: revision() };
@@ -487,6 +512,7 @@ const expectOwnFields = (
 /** Runs one save, and checks the file and the form after it. */
 const saveAndCheck = async (test: Case): Promise<Outcome> => {
   const before = file;
+  const sent = wanted;
   const outcome = await save(test);
   if (outcome !== 'saved') {
     expect(file).toBe(before);
@@ -495,17 +521,27 @@ const saveAndCheck = async (test: Case): Promise<Outcome> => {
   const expected = hookOf(
     test.server,
     test.level
-  )(hookOf(test.client, test.level)({ blocks: wanted }));
+  )(hookOf(test.client, test.level)({ blocks: sent }));
   expect(itemsOf(file.blocks).map(declaredOf)).toEqual(
     itemsOf(expected.blocks).map(declaredOf)
   );
-  expect(labelsOf(formItems())).toEqual(labelsOf(file.blocks));
+  expect(labelsOf(formItems())).toEqual(
+    labelsOf(duringWrite ? wanted : file.blocks)
+  );
   const isUnlinked =
     test.level === 'blocks' &&
     [test.client, test.server].some((hook) => hook?.style === 'unlinks');
   expectOwnFields(file.blocks, before.blocks, isUnlinked);
   expect(JSON.stringify(file)).not.toContain('__tina');
   return outcome;
+};
+
+/** Saves twice. The editor changes an item while the first write runs. */
+const saveTwice = async (test: Case): Promise<Outcome> => {
+  duringWrite = () => typeInForm(test);
+  const first = await saveAndCheck(test);
+  duringWrite = undefined;
+  return first === 'saved' ? saveAndCheck(test) : first;
 };
 
 const reload = () => {
@@ -547,7 +583,7 @@ const FLOWS = {
       .getState()
       .setAsideForConflict(formId, toFormValues(theirs), revision());
     resume();
-    return saveAndCheck(test);
+    return saveTwice(test);
   },
   'a reload and Resume': async (test: Case) => {
     const stop = syncDrafts();
@@ -555,12 +591,16 @@ const FLOWS = {
     stop();
     reload();
     resume();
-    return saveAndCheck(test);
+    return saveTwice(test);
   },
   'a reopen with kept edits': async (test: Case) => {
     editForm(test);
     load();
-    return saveAndCheck(test);
+    return saveTwice(test);
+  },
+  'two saves with an edit during the first': async (test: Case) => {
+    editForm(test);
+    return saveTwice(test);
   },
   'a second save': async (test: Case) => {
     editForm(test);
@@ -619,7 +659,10 @@ const outcomeOf = ({ client, server }: Case): Outcome => {
   return losesMarks || copiesFields ? 'refused' : 'saved';
 };
 
-afterEach(() => useFormStore.getState().removeForm(formId));
+afterEach(() => {
+  useFormStore.getState().removeForm(formId);
+  hasRevision = true;
+});
 
 describe.each(FLOW_NAMES)('No item loses or takes a field in %s', (flow) => {
   describe.each(HOOKS)('with %s', (hooks) => {
@@ -631,6 +674,33 @@ describe.each(FLOW_NAMES)('No item loses or takes a field in %s', (flow) => {
           name,
           outcomeOf(test),
         ]);
+      }
+    });
+  });
+});
+
+describe('Two saves to a provider with no revision, with an edit during the first', () => {
+  describe.each(HOOKS)('with %s', (hooks) => {
+    it.each(CHANGE_NAMES)('when an item is %s', async (change) => {
+      for (const test of casesOf(hooks, change)) {
+        hasRevision = false;
+        start();
+        editForm(test);
+        // This provider stores what the hooks return, so a copy keeps every field.
+        wanted = editItems(itemsOf(file.blocks), test, (item) => item);
+        const run = async () => {
+          const sent = wanted;
+          expect(await save(test)).toBe('saved');
+          const { blocks: expected } = hookOf(
+            test.server,
+            test.level
+          )(hookOf(test.client, test.level)({ blocks: sent }));
+          expect([test, file.blocks]).toEqual([test, expected]);
+        };
+        duringWrite = () => typeInForm(test);
+        await run();
+        duringWrite = undefined;
+        await run();
       }
     });
   });

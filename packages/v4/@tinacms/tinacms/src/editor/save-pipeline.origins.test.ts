@@ -515,6 +515,17 @@ describe('The origins of a save through server hooks', () => {
     ).rejects.toMatchObject(LOST);
   });
 
+  it('are kept from an empty row, which has no field to lose', async () => {
+    const document = { blocks: [null, cta('A')] };
+    const { sent } = await serverSave(
+      ({ blocks }) => ({ blocks: [...(blocks as unknown[]), cta('New')] }),
+      document,
+      {},
+      { document, revision: 'r1' }
+    );
+    expect(sent.value).toEqual({ blocks: [null, cta('A'), cta('New')] });
+  });
+
   it('are refused when the server cannot read the file', async () => {
     await expect(serverSave(relabel, plain, inPlace)).rejects.toMatchObject(
       LOST
@@ -903,6 +914,22 @@ describe('An item that hooks move out of its place', () => {
         values: { title: 'New', blocks: [{ items: [{ text: 'X' }] }, {}] },
       });
       expect(readDraft(formId)?.values).toMatchObject({ title: 'New' });
+    }
+  );
+
+  it.each<[string, Hook[], Hook[]]>([
+    ['client', [replaceFirst], []],
+    ['server', [], [replaceFirst]],
+  ])(
+    'keeps an item of an unknown template from a %s hook that replaces it',
+    async (_side, client, server) => {
+      const { result, provider } = await saveThrough(
+        [{ _template: 'gone', x: 1 }, cta('A')],
+        client,
+        server
+      );
+      await expect(result).rejects.toThrow(lostText);
+      expect(provider).not.toHaveBeenCalled();
     }
   );
 
@@ -1470,6 +1497,129 @@ describe('A file that holds the key of the marks as content', () => {
     expect(() =>
       useFormStore.getState().resumeWaiting(formId, shape.fields)
     ).toThrow(AmbiguousItemsError);
+  });
+});
+
+describe('Two saves with an edit during the first, when a hook reverses the blocks', () => {
+  const reverse = (document: TinaDocument): TinaDocument => ({
+    ...document,
+    blocks: [...(document.blocks as TinaDocument[])].reverse(),
+  });
+
+  it.each([
+    ['client', 'r1'],
+    ['server', 'r1'],
+    ['client', undefined],
+    ['server', undefined],
+  ] as const)(
+    'keep an empty field that the file states, with a %s hook at revision %s',
+    async (side, first) => {
+      useFormStore.getState().removeForm(formId);
+      let file: TinaDocument = {
+        blocks: [
+          { _template: 'cta', label: '', link: { url: '/a' } },
+          { _template: 'cta', link: { url: '/b' } },
+        ],
+      };
+      await open(file, first);
+      let round = 1;
+      const run = createServerSave({
+        hooks: new Map(
+          side === 'server'
+            ? [['reverse', () => ({ beforeSave: reverse })]]
+            : []
+        ),
+        validators: new Map(),
+        stored: new Map(),
+        collections: [{ ...collection, hooks: [{ name: 'reverse' }] }],
+        write: async ({ value }) => {
+          file = value;
+          round += 1;
+          return {
+            path: PATH,
+            document: value,
+            revision: first && `r${round}`,
+          };
+        },
+      });
+      const saveOnce = async (whileWriting: () => void) =>
+        saveDocument(
+          {
+            formId,
+            path: PATH,
+            collection,
+            hooks: side === 'client' ? [{ beforeSave: reverse }] : [],
+            registry: (await context()).registry,
+            validators: new Map(),
+          },
+          () => undefined,
+          {
+            write: async (value, origin) => {
+              const { entry, itemMoves } = await run(
+                { collection: 'post', path: PATH, value, ...origin },
+                null
+              );
+              whileWriting();
+              return { ...entry, itemMoves };
+            },
+          }
+        );
+      const editLinkOfB = (url: string) => {
+        // The form keeps the reference of a block that the editor does not change.
+        const [a, b] = listAt(blocks);
+        useFormStore
+          .getState()
+          .setFieldValue(formId, blocks, [a, { ...b, link: { url } }]);
+      };
+      editLinkOfB('/b1');
+      await saveOnce(() => editLinkOfB('/b2'));
+      await saveOnce(() => {});
+      expect(file.blocks).toEqual([
+        { _template: 'cta', link: { url: '/b2' } },
+        { _template: 'cta', label: '', link: { url: '/a' } },
+      ]);
+    }
+  );
+
+  it('do not refuse the second save when the hook deletes a block with undeclared fields', async () => {
+    useFormStore.getState().removeForm(formId);
+    await open({ blocks: [cta('A', { tracking: 'a' }), cta('B')] }, 'r1');
+    const typeInB = (label: string) => edit(([a, b]) => [a, { ...b, label }]);
+    typeInB('B1');
+    const origins: unknown[] = [];
+    const saveOnce = async (whileWriting: () => void) =>
+      saveDocument(
+        {
+          formId,
+          path: PATH,
+          collection,
+          hooks: [
+            {
+              beforeSave: (document) => ({
+                ...document,
+                blocks: (document.blocks as TinaDocument[]).filter(
+                  ({ label }) => label !== 'A'
+                ),
+              }),
+            },
+          ],
+          registry: (await context()).registry,
+          validators: new Map(),
+        },
+        () => undefined,
+        {
+          write: (document, origin) => {
+            origins.push(origin?.blockOrigins['/blocks']);
+            whileWriting();
+            return { document, revision: `r${origins.length + 1}` };
+          },
+        }
+      );
+    await saveOnce(() => typeInB('B2'));
+    expect(listAt(blocks)).toMatchObject([{ label: 'A' }, { label: 'B2' }]);
+    expect(listAt(blocks)[0]).not.toHaveProperty('tracking');
+    await saveOnce(() => {});
+    expect(origins).toEqual([[1], [0]]);
   });
 });
 

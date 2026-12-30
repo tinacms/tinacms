@@ -8,6 +8,7 @@ import { DocumentForm } from '../../../admin/document-form';
 import { DocumentScope } from '../../../admin/document-scope';
 import { asResolvedConfig, type ResolvedConfig } from '../../../config';
 import type { BlockOrigins } from '../../../core/content/contract';
+import { defineHook, defineHooksPlugin } from '../../../core/form/hooks';
 import { definePlugin } from '../../../core/plugin';
 import type { CollectionSchema } from '../../../core/schema/types';
 import { FormScopeContext } from '../../../editor/context';
@@ -54,6 +55,13 @@ const collapsible: CollectionSchema = {
     }),
   ],
 };
+
+const reverse = defineHook('test:reverse', () => ({
+  beforeSave: (document) => ({
+    ...document,
+    blocks: [...(document.blocks as unknown[])].reverse(),
+  }),
+}));
 
 type Values = Record<string, unknown>;
 interface Save {
@@ -134,6 +142,7 @@ const configFor = (collection: CollectionSchema) => {
           },
         }),
       }),
+      defineHooksPlugin('test:hooks', [reverse]),
       arrayFieldPlugin,
       objectFieldPlugin,
       stringFieldPlugin,
@@ -577,6 +586,56 @@ describe('Blocks saved to TinaCloud from the form', () => {
       title: 'Hello!',
       blocks: [{ _template: 'cta', tracking: 'a' }],
     });
+  });
+
+  it('keep an empty label through two saves, when a hook reverses them and the editor types during the first', async () => {
+    const collection: CollectionSchema = {
+      ...collapsible,
+      hooks: [reverse()],
+      fields: [
+        t.array({
+          name: 'blocks',
+          label: 'Blocks',
+          fields: [
+            t.string({ name: 'label', label: 'Label' }),
+            t.string({ name: 'link', label: 'Link' }),
+          ],
+        }),
+      ],
+    };
+    stored = { blocks: [{ label: '', link: '/a' }, { link: '/b' }] };
+    openDocument(collection);
+    await userEvent.click(
+      await screen.findByRole('button', { name: /^Item 2/ })
+    );
+    const link = await screen.findByRole('textbox', { name: /^Link/ });
+    await userEvent.type(link, '1');
+    let release = () => {};
+    held = new Promise((resolve) => {
+      release = resolve;
+    });
+    await save();
+    await userEvent.type(link, '2');
+    release();
+    held = undefined;
+    await waitFor(() =>
+      expect(stored.blocks).toEqual([
+        { link: '/b1' },
+        { label: '', link: '/a' },
+      ])
+    );
+    await waitFor(() =>
+      expect(useFormStore.getState().forms[toFormId(PATH)]?.revision).toBe(
+        JSON.stringify(stored)
+      )
+    );
+    await save();
+    await waitFor(() =>
+      expect(stored.blocks).toEqual([
+        { link: '/b12' },
+        { label: '', link: '/a' },
+      ])
+    );
   });
 
   it('show an unknown block without its mark', async () => {

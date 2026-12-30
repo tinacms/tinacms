@@ -319,7 +319,5 @@ export const createServerSave =
         }
       }
     }
-    // The editor follows its items only in a document that has a revision.
-    const itemMoves = entry.revision === undefined ? undefined : moves;
-    return { entry, hookWarnings, ...(itemMoves ? { itemMoves } : {}) };
+    return { entry, hookWarnings, ...(moves ? { itemMoves: moves } : {}) };
   };

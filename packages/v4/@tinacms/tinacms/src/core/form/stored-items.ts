@@ -99,6 +99,25 @@ const mapLists = (
   return out;
 };
 
+// Converts each item of each object list, the items inside an item first.
+const mapItems = (
+  value: TinaDocument,
+  fields: Fields,
+  convert: (
+    item: Record<string, unknown>,
+    node: FieldSchema,
+    pointer: string
+  ) => Record<string, unknown>
+): TinaDocument =>
+  mapLists(value, fields, function visit(items, node, pointer): unknown[] {
+    return items.map((item, index) => {
+      if (!isPlainObject(item)) return item;
+      const at = `${pointer}/${index}`;
+      const inner = mapLists(item, fieldsetOf(node, item) ?? [], visit, at);
+      return convert(inner, node, at);
+    });
+  });
+
 const placeOf = (item: unknown): string | undefined => {
   if (!isRecord(item)) return undefined;
   const place =
@@ -124,16 +143,11 @@ export const markStoredItems = (
   fields: Fields,
   revision: string
 ): TinaDocument =>
-  mapLists(values, fields, function mark(items, node, pointer): unknown[] {
-    return items.map((item, index) => {
-      if (!isPlainObject(item)) return item;
-      const at = `${pointer}/${index}`;
-      const marked = mapLists(item, fieldsetOf(node, item) ?? [], mark, at);
-      return holdsKeyAsContent(item)
-        ? marked
-        : { ...marked, [STORED_ITEM_KEY]: placeAt(revision, at) };
-    });
-  });
+  mapItems(values, fields, (item, _node, at) =>
+    holdsKeyAsContent(item)
+      ? item
+      : { ...item, [STORED_ITEM_KEY]: placeAt(revision, at) }
+  );
 
 // Returns the same value when nothing in it changes.
 const mapRecords = (
@@ -197,16 +211,10 @@ export const markOwnItems = (
   fields: Fields,
   revision = ''
 ): TinaDocument =>
-  mapLists(document, fields, function mark(items, node, pointer): unknown[] {
-    return items.map((item, index) => {
-      if (!isPlainObject(item)) return item;
-      const at = `${pointer}/${index}`;
-      return {
-        ...mapLists(item, fieldsetOf(node, item) ?? [], mark, at),
-        [PLACE]: placeOf(item) ?? placeAt(revision, at),
-      };
-    });
-  });
+  mapItems(document, fields, (item, _node, at) => ({
+    ...item,
+    [PLACE]: placeOf(item) ?? placeAt(revision, at),
+  }));
 
 // An item that is new in this save. Only the save that is running reads the
 // pointer, so each save names its new items again.
@@ -224,30 +232,20 @@ export const markNewItems = (
   revision: string | undefined
 ): TinaDocument => {
   const seen = new Set<string>();
-  return mapLists(
-    values,
-    fields,
-    function mark(items, node, pointer): unknown[] {
-      return items.map((item, index) => {
-        if (!isPlainObject(item)) return item;
-        const at = `${pointer}/${index}`;
-        const place = placeOf(item);
-        const isStored =
-          place !== undefined &&
-          revision !== undefined &&
-          place.startsWith(placeAt(revision, '')) &&
-          !seen.has(place);
-        if (isStored) seen.add(place);
-        const marked = mapLists(item, fieldsetOf(node, item) ?? [], mark, at);
-        return holdsKeyAsContent(item)
-          ? marked
-          : {
-              ...marked,
-              [STORED_ITEM_KEY]: isStored ? place : placeAt(NEW_ITEM, at),
-            };
-      });
-    }
-  );
+  return mapItems(values, fields, (item, _node, at) => {
+    if (holdsKeyAsContent(item)) return item;
+    const place = placeOf(item);
+    const isStored =
+      place !== undefined &&
+      revision !== undefined &&
+      place.startsWith(placeAt(revision, '')) &&
+      !seen.has(place);
+    if (isStored) seen.add(place);
+    return {
+      ...item,
+      [STORED_ITEM_KEY]: isStored ? place : placeAt(NEW_ITEM, at),
+    };
+  });
 };
 
 const copyOf = (value: unknown): unknown => {
@@ -303,64 +301,49 @@ export const keepUnchangedFields = (
 
 const undeclaredKeysOf = (
   value: Record<string, unknown>,
-  fields: Fields,
-  hasTemplate: boolean
+  node: FieldSchema
 ): string[] => {
-  const declared = new Set(fields.map(({ name }) => name));
+  const declared = new Set(fieldsetOf(node, value)?.map(({ name }) => name));
   return Object.keys(value).filter(
     (key) =>
       !declared.has(key) &&
       (key !== STORED_ITEM_KEY || holdsKeyAsContent(value)) &&
       key !== ABSENT_OBJECT_KEY &&
-      !(hasTemplate && key === TEMPLATE_KEY)
+      !(node.templates && key === TEMPLATE_KEY)
   );
 };
 
 // What the schema does not declare in one item, its object fields included. The
 // items of its lists answer for themselves.
 const undeclaredOf = (
-  value: Record<string, unknown>,
-  fields: Fields,
-  hasTemplate: boolean,
+  value: unknown,
+  node: FieldSchema,
   pointer = ''
-): [string, unknown][] => [
-  ...undeclaredKeysOf(value, fields, hasTemplate).map(
-    (key): [string, unknown] => [`${pointer}${pointerTo(key)}`, value[key]]
-  ),
-  ...fields.flatMap((node) => {
-    const child = value[node.name];
-    const nested = fieldsetOf(node, child);
-    return nested && isPlainObject(child)
-      ? undeclaredOf(
-          child,
-          nested,
-          node.templates !== undefined,
-          `${pointer}${pointerTo(node.name)}`
-        )
-      : [];
-  }),
-];
-
-const undeclaredIn = (item: unknown, node: FieldSchema) =>
-  isRecord(item)
-    ? undeclaredOf(
-        item,
-        fieldsetOf(node, item) ?? [],
-        node.templates !== undefined
+): [string, unknown][] => {
+  const fields = fieldsetOf(node, value);
+  if (!fields || !isPlainObject(value)) return [];
+  return [
+    ...undeclaredKeysOf(value, node).map((key): [string, unknown] => [
+      `${pointer}${pointerTo(key)}`,
+      value[key],
+    ]),
+    ...fields.flatMap((child) =>
+      undeclaredOf(
+        value[child.name],
+        child,
+        `${pointer}${pointerTo(child.name)}`
       )
-    : [];
+    ),
+  ];
+};
 
-/** An item that names no known template can hold anything. */
+/** An item that names no known template can hold anything. An empty row holds nothing. */
 const holdsUndeclared = (item: unknown, node: FieldSchema): boolean =>
-  !fieldsetOf(node, item) || undeclaredIn(item, node).length > 0;
+  item != null &&
+  (!fieldsetOf(node, item) || undeclaredOf(item, node).length > 0);
 
 const templateOf = (item: unknown) =>
   isRecord(item) ? item[TEMPLATE_KEY] : undefined;
-
-const holdsAny = (value: unknown, fields: Fields): boolean =>
-  allItemsOf(value, fields).some(({ item, node }) =>
-    holdsUndeclared(item, node)
-  );
 
 /** The JSON Pointers of the list items that hold undeclared fields. */
 export const undeclaredItemsOf = (
@@ -372,6 +355,9 @@ export const undeclaredItemsOf = (
       .filter(({ item, node }) => holdsUndeclared(item, node))
       .map(({ pointer }) => pointer)
   );
+
+const holdsUndeclaredItem = (value: unknown, node: FieldSchema): boolean =>
+  undeclaredItemsOf({ [node.name]: value }, [node]).size > 0;
 
 interface FollowedItems {
   /** The source position of each item, by the JSON Pointer of its list. */
@@ -622,6 +608,8 @@ export const fieldErrorsBefore = (
     : { fieldErrors };
 };
 
+const listOf = (pointer: string) => pointer.slice(0, pointer.lastIndexOf('/'));
+
 /**
  * The new place of each stored item after a save. `document` is what the editor
  * sent, and `moves` says how the server's hooks moved its items. A list that
@@ -634,92 +622,116 @@ export const placesAfterSave = (
   saved: TinaDocument,
   moves?: BlockOrigins
 ): Map<string, string> => {
-  const movedTo = new Map(
-    [...sourcesOf(moves ?? {})].flatMap(([at, from]) =>
-      from === null ? [] : [[from, at] as const]
-    )
-  );
-  const tracedLists = new Set(
-    [...movedTo.keys()].map((from) => from.slice(0, from.lastIndexOf('/')))
-  );
-  const savedLists = new Map(
-    allListsOf(saved, fields).map(({ pointer, items }) => [pointer, items])
-  );
-  const places = new Map<string, string>();
-  const visit = (
-    value: unknown,
-    nodes: Fields,
-    pointer: string,
-    savedAt: string | undefined
-  ) => {
-    for (const { node, items, ...list } of listsOf(value, nodes)) {
-      const from = `${pointer}${list.pointer}`;
-      const to =
-        savedAt === undefined ? undefined : `${savedAt}${list.pointer}`;
-      const isTraced = tracedLists.has(from);
-      const keepsOrder =
-        to !== undefined && (!moves || jsonEqual(items, savedLists.get(to)));
-      items.forEach((item, index) => {
-        const sent = `${from}/${index}`;
-        const inPlace = keepsOrder ? `${to}/${index}` : undefined;
-        const at = isTraced ? movedTo.get(sent) : inPlace;
-        const place = placeOf(item);
-        if (place !== undefined && at !== undefined && !places.has(place)) {
-          places.set(place, placeAt(revision, at));
-        }
-        visit(item, fieldsetOf(node, item) ?? [], sent, at);
-      });
+  const itemsAt = (value: TinaDocument) =>
+    new Map(
+      allListsOf(value, fields).map(({ pointer, items }) => [pointer, items])
+    );
+  const [sentLists, savedLists] = [itemsAt(document), itemsAt(saved)];
+  const inOrder = [...savedLists].map(([at, items]) => [at, [...items.keys()]]);
+  const sources = sourcesOf({ ...Object.fromEntries(inOrder), ...moves });
+  const movedTo = new Map<string, string>();
+  for (const [at, items] of savedLists) {
+    const sent = sentLists.get(listOf(sources.get(`${at}/0`) ?? ''));
+    const keepsOrder = moves
+      ? moves[at] !== undefined || jsonEqual(items, sent)
+      : items.length === sent?.length;
+    if (!keepsOrder) continue;
+    for (const index of items.keys()) {
+      const from = sources.get(`${at}/${index}`);
+      if (from) movedTo.set(from, `${at}/${index}`);
     }
-  };
-  visit(document, fields, '', '');
+  }
+  const places = new Map<string, string>();
+  for (const { item, pointer } of allItemsOf(document, fields)) {
+    const place = placeOf(item);
+    const at = movedTo.get(pointer);
+    if (place !== undefined && at !== undefined && !places.has(place)) {
+      places.set(place, placeAt(revision, at));
+    }
+  }
   return places;
 };
 
-/** Gives the marks of a form value their new places. A mark with none stays. */
+/**
+ * The pointer of each list item of the form at the start of a save. A form keeps
+ * the reference of an item that moves, so this finds an item that has no mark.
+ */
+export const captureListItems = (...forms: TinaDocument[]) => {
+  const places = new WeakMap<object, string>();
+  const visit = (value: unknown, pointer: string) => {
+    if (isPlainObject(value)) places.set(value, placeAt('', pointer));
+    else if (!Array.isArray(value)) return;
+    for (const [key, entry] of Object.entries(value)) {
+      visit(entry, `${pointer}${pointerTo(key)}`);
+    }
+  };
+  for (const form of forms) visit(form, '');
+  return places;
+};
+
+/**
+ * Finds the index that a list item of the form has in the saved document. An item
+ * that `places` does not know, such as an embed of a rich text, keeps its index
+ * only when the save did not change its field.
+ */
+export const savedIndexIn =
+  (
+    places: ReadonlyMap<string, string>,
+    captured: ReturnType<typeof captureListItems>,
+    isUnchanged: boolean
+  ) =>
+  (item: unknown, live: unknown): number | undefined => {
+    const place =
+      placeOf(item) ?? (isRecord(live) ? captured.get(live) : undefined);
+    if (place === undefined) return undefined;
+    const to = places.get(place) ?? (isUnchanged ? place : undefined);
+    return to === undefined
+      ? undefined
+      : Number(to.slice(listOf(to).length + 1));
+  };
+
+// The declared fields of one item, with no mark.
+const declaredItem = (item: Record<string, unknown>, node: FieldSchema) => {
+  const declared = withUndeclaredOf(withoutMark(item), {}, {}, node);
+  return isPlainObject(declared) ? declared : item;
+};
+
+const asNewItem = (item: unknown, node: FieldSchema): unknown =>
+  isPlainObject(item)
+    ? declaredItem(
+        mapItems(item, fieldsetOf(node, item) ?? [], declaredItem),
+        node
+      )
+    : item;
+
+/** Whether `places` names every item of the document that holds undeclared fields. */
+export const placesEveryHeld = (
+  document: TinaDocument,
+  fields: Fields,
+  places: ReadonlyMap<string, string>
+): boolean => {
+  const placed = new Set(
+    [...places.values()].map((to) => to.slice(to.indexOf('#') + 1))
+  );
+  return [...undeclaredItemsOf(document, fields)].every((at) => placed.has(at));
+};
+
+/**
+ * Gives the items of a field value their new places. An item with none keeps its
+ * old mark, or becomes a new item when `isGone` says that the file dropped it.
+ */
 export const movePlaces = (
   value: unknown,
-  places: ReadonlyMap<string, string>
+  node: FieldSchema,
+  places: ReadonlyMap<string, string>,
+  isGone = false
 ): unknown =>
-  mapRecords(value, (item) => {
-    const next = places.get(placeOf(item) ?? '');
-    return next === undefined || next === item[STORED_ITEM_KEY]
-      ? item
-      : { ...item, [STORED_ITEM_KEY]: next };
-  });
-
-const declaredOnly = (
-  value: Record<string, unknown>,
-  fields: Fields,
-  hasTemplate: boolean
-): Record<string, unknown> => {
-  const out = withoutMark({ ...value });
-  for (const key of undeclaredKeysOf(value, fields, hasTemplate)) {
-    delete out[key];
-  }
-  for (const node of fields) {
-    const child = out[node.name];
-    if (Array.isArray(child) && holdsObjects(node)) {
-      out[node.name] = child.map((item) => asNewItem(item, node));
-      continue;
-    }
-    const nested = fieldsetOf(node, child);
-    if (nested && isPlainObject(child)) {
-      out[node.name] = declaredOnly(
-        child,
-        nested,
-        node.templates !== undefined
-      );
-    }
-  }
-  return out;
-};
-
-const asNewItem = (item: unknown, node: FieldSchema): unknown => {
-  const fields = fieldsetOf(node, item);
-  return fields && isPlainObject(item)
-    ? declaredOnly(item, fields, node.templates !== undefined)
-    : withoutStoredItemMarks(item);
-};
+  mapItems({ [node.name]: value }, [node], (item, list) => {
+    const place = placeOf(item);
+    const next = places.get(place ?? '');
+    if (next !== undefined) return { ...item, [STORED_ITEM_KEY]: next };
+    return isGone && place !== undefined ? declaredItem(item, list) : item;
+  })[node.name];
 
 /**
  * A copy of a list item. A copy of a marked item is new to the file, and only
@@ -785,7 +797,7 @@ const ownContentOf = (item: unknown, node: FieldSchema): string => {
 };
 
 const hasSameUndeclared = (a: unknown, b: unknown, node: FieldSchema) =>
-  jsonEqual(undeclaredIn(a, node), undeclaredIn(b, node));
+  jsonEqual(undeclaredOf(a, node), undeclaredOf(b, node));
 
 // Pairs the items of two stored versions of a list. An unchanged list keeps its
 // positions. In a changed one, an item is the same only when its own declared
@@ -812,39 +824,34 @@ const pairItems = (olds: unknown[], news: unknown[], node: FieldSchema) => {
 // too. The editor cannot edit them, so the stored ones always win. An object that
 // the draft removed from `was` stays removed.
 const withUndeclaredOf = (
-  value: Record<string, unknown>,
+  value: unknown,
   source: unknown,
   was: unknown,
-  fields: Fields,
-  hasTemplate: boolean
-): Record<string, unknown> => {
+  node: FieldSchema
+): unknown => {
+  const fields = fieldsetOf(node, value);
+  if (!fields || !isPlainObject(value)) return value;
   const out = { ...value };
-  for (const key of undeclaredKeysOf(value, fields, hasTemplate)) {
-    delete out[key];
-  }
+  for (const key of undeclaredKeysOf(value, node)) delete out[key];
   const isAbsent = isAbsentObject(value);
   const isRemoved = isAbsent && isRecord(was) && !isAbsentObject(was);
   const held =
     isRecord(source) && !isRemoved && templateOf(source) === templateOf(value)
       ? source
       : {};
-  const gained = undeclaredKeysOf(held, fields, hasTemplate);
+  const gained = undeclaredKeysOf(held, node);
   for (const key of gained) out[key] = held[key];
   if (isAbsent && gained.length > 0) {
     out[ABSENT_OBJECT_KEY] = fields.map(({ name }) => name);
   }
-  for (const node of fields) {
-    const child = out[node.name];
-    const nested = fieldsetOf(node, child);
-    if (nested && isPlainObject(child)) {
-      out[node.name] = withUndeclaredOf(
-        child,
-        held[node.name],
-        isRecord(was) ? was[node.name] : undefined,
-        nested,
-        node.templates !== undefined
-      );
-    }
+  for (const child of fields) {
+    if (!(child.name in out)) continue;
+    out[child.name] = withUndeclaredOf(
+      out[child.name],
+      held[child.name],
+      isRecord(was) ? was[child.name] : undefined,
+      child
+    );
   }
   return out;
 };
@@ -876,6 +883,7 @@ export const rebaseItems = (
   if (!isUnmarked && contentOf(was) === contentOf(now)) {
     return movePlaces(
       value,
+      node,
       new Map(
         before.flatMap(({ item }, index) => {
           const from = placeOf(item);
@@ -900,7 +908,7 @@ export const rebaseItems = (
       const paired = new Set(pairs.values());
       const left = news.filter((item) => !paired.has(item));
       const canHoldLost = left.filter((item) =>
-        holdsAny({ [list.node.name]: [item] }, [list.node])
+        holdsUndeclaredItem([item], list.node)
       );
       for (const [old, item] of pairs) {
         pair(old, item, fieldsetOf(list.node, old) ?? []);
@@ -935,29 +943,23 @@ export const rebaseItems = (
       if (from === undefined) {
         const isSafe = holdsKeyAsContent(item)
           ? current.some((entry) => contentOf(entry.item) === contentOf(item))
-          : !(isUnmarked && holdsAny(inField(now), [node]));
+          : !(isUnmarked && holdsUndeclaredItem(now, node));
         if (!isSafe) throw new AmbiguousItemsError();
         return isUnmarked ? asNewItem(item, list) : item;
       }
       if (unclear.has(from)) throw new AmbiguousItemsError();
       const held = places.get(from);
       if (!held) return asNewItem(item, list);
-      const fields = fieldsetOf(list, item);
-      const placed = fields
-        ? withUndeclaredOf(
-            mapLists(item, fields, place),
-            held.current,
-            held.old,
-            fields,
-            list.templates !== undefined
-          )
-        : item;
-      return held.to === undefined
+      const placed = withUndeclaredOf(
+        mapLists(item, fieldsetOf(list, item) ?? [], place),
+        held.current,
+        held.old,
+        list
+      );
+      return held.to === undefined || !isPlainObject(placed)
         ? placed
         : { ...placed, [STORED_ITEM_KEY]: held.to };
     });
   const placed = mapLists(inField(value), [node], place);
-  return withUndeclaredOf(placed, inField(now), inField(was), [node], false)[
-    node.name
-  ];
+  return withUndeclaredOf(placed[node.name], now, was, node);
 };
