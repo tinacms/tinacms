@@ -187,6 +187,20 @@ const evaluate = async (entry: string) => {
   return { configs, exported };
 };
 
+const FORMAT_WARNING =
+  'format: The local content plugin reads md, mdx and json by itself. Keep each of those names that `format` gives. The plugin reads `yaml` only from `.yaml` files, through your own adapter. For `yaml`, keep the name and give the adapter to `tinaLocalDataLayerVitePlugin` in `formatAdapters`, unless you already do. For any other name, convert only the documents of that format to md, mdx, json or yaml. Then change only that name. List each name once.\n';
+
+const withFormat = (
+  constants: string,
+  property: string
+) => `import { defineConfig } from '@tinacms/tinacms';
+${constants}
+export default defineConfig({
+  plugins: [],
+  schema: { collections: [{ name: 'a', path: 'a', ${property}, fields: [] }] },
+});
+`;
+
 describe('runCli codemod', () => {
   it('rewrites only the files the schema uses and lists the rest', async () => {
     await project({ ...PROJECT, 'tina/unused.ts': collection() });
@@ -442,7 +456,7 @@ export default defineStaticConfig({ schema: { collections: [] } });
     for (const line of [
       'path: This command cannot read the value. v4 does not strip a slash',
       'path: v4 needs a folder.',
-      'format: The local content plugin reads md, mdx and json.',
+      'format: The local content plugin reads md, mdx and json by itself.',
       'label: v4 takes a string here.',
       'defaultItem: Set `defaultValue` on each field',
       'ui.global: Not in v4 yet.',
@@ -493,19 +507,6 @@ export default defineConfig({
     expect(out).toBe(NOTHING);
   });
 
-  it('takes a `format` that is an expression', async () => {
-    await project({
-      'tina/config.ts': `import { defineConfig } from '@tinacms/tinacms';
-export default defineConfig({
-  plugins: [],
-  schema: { collections: [{ name: 'a', path: 'a', format: FORMAT, fields: [] }] },
-});
-`,
-    });
-
-    expect((await codemod()).out).toBe(NOTHING);
-  });
-
   it.each([
     ["const FORMAT = 'yaml';", 'format: FORMAT'],
     ["const format = 'yaml';", 'format'],
@@ -515,33 +516,44 @@ export default defineConfig({
     ["const FORMATS = ['md', 'yaml'] as const;", 'format: FORMATS'],
     ["const OTHER = 'md';", "format: 'toml'"],
   ])('reads the `format` that `%s` holds', async (constants, property) => {
-    await project({
-      'tina/config.ts': `import { defineConfig } from '@tinacms/tinacms';
-${constants}
-export default defineConfig({
-  plugins: [],
-  schema: { collections: [{ name: 'a', path: 'a', ${property}, fields: [] }] },
-});
-`,
-    });
+    await project({ 'tina/config.ts': withFormat(constants, property) });
 
-    expect((await codemod()).out).toContain(
-      'format: The local content plugin reads md, mdx and json. It reads `yaml` only from `.yaml` files, through your own adapter. If `format` names `yaml`, keep it and give the adapter to `tinaLocalDataLayerVitePlugin` in `formatAdapters`, unless you already do. If `format` names another format, convert only the documents of that format to md, mdx, json or yaml. Then change only that name in `format`. List each name once.\n'
-    );
+    expect((await codemod()).out).toContain(FORMAT_WARNING);
   });
 
-  it('gives no adapter warning for a list of built-in formats', async () => {
-    await project({
-      'tina/config.ts': `import { defineConfig } from '@tinacms/tinacms';
-export default defineConfig({
-  plugins: [],
-  schema: { collections: [{ name: 'a', path: 'a', format: ['md', 'mdx', 'json'], fields: [] }] },
-});
-`,
-    });
+  it.each([
+    ["const FORMATS = { posts: 'yaml' } as const;", 'format: FORMATS.posts'],
+    ["const FORMATS = { posts: 'md' } as const;", 'format: FORMATS.posts'],
+    [
+      "const FORMATS = { posts: 'yaml' } as const;\nconst { posts } = FORMATS;",
+      'format: posts',
+    ],
+    ["const MORE = ['yaml'] as const;", "format: ['md', ...MORE]"],
+    ["const pick = () => 'yaml';", 'format: pick()'],
+    ['', 'format: FORMAT'],
+  ])(
+    'warns about a `format` that it cannot read: `%s` with `%s`',
+    async (constants, property) => {
+      await project({ 'tina/config.ts': withFormat(constants, property) });
 
-    expect((await codemod()).out).toBe(NOTHING);
-  });
+      expect((await codemod()).out).toContain(FORMAT_WARNING);
+    }
+  );
+
+  it.each([
+    ['', "format: 'md'"],
+    ['', "format: ['md', 'mdx', 'json']"],
+    ['', 'format: []'],
+    ["const FORMAT = 'md';", 'format: FORMAT'],
+    ["const FORMATS = ['md', 'mdx'] as const;", 'format: FORMATS'],
+  ])(
+    'gives no adapter warning for `%s` with `%s`',
+    async (constants, property) => {
+      await project({ 'tina/config.ts': withFormat(constants, property) });
+
+      expect((await codemod()).out).toBe(NOTHING);
+    }
+  );
 
   it('lists a v3 setting of a v4 collection only when v3 had the name', async () => {
     await project({
