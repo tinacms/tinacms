@@ -315,94 +315,41 @@ describe('tinaCloud() content/create on the site server', () => {
       }),
     });
 
-  const stubCreate = (
-    _role: 'editor',
-    existing: boolean,
-    revision: string | null = 'r1'
-  ) => {
-    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+  const stubCreate = () => {
+    const fetchMock = vi.fn(async (url: string) => {
       if (url === `${TINACLOUD_IDENTITY_URL}/v2/apps/abc`) {
         return Response.json({ role: 'editor', defaultBranch: 'main' });
       }
       if (url.startsWith(TINACLOUD_IDENTITY_URL)) {
         return tinaCloudIdentity(url, { role: 'editor' });
       }
-      const { query, variables } = JSON.parse(String(init?.body));
-      if (String(query).includes('createDocument')) {
-        return Response.json({
-          data: {
-            createDocument: {
-              _sys: { path: variables.path, revision },
-              _values: variables.params,
-            },
-          },
-        });
-      }
-      return Response.json({
-        data: {
-          document: existing
-            ? { _sys: { path: variables.path, revision: 'r1' }, _values: {} }
-            : null,
-        },
-      });
+      throw new Error(`No content request is expected: ${url}`);
     });
     vi.stubGlobal('fetch', fetchMock);
     return fetchMock;
   };
 
-  const createsOf = (fetchMock: ReturnType<typeof vi.fn>) =>
-    fetchMock.mock.calls.filter(([, init]) =>
-      String(init?.body).includes('createDocument')
+  const contentRequestsOf = (fetchMock: ReturnType<typeof vi.fn>) =>
+    fetchMock.mock.calls.filter(
+      ([url]) => !String(url).startsWith(TINACLOUD_IDENTITY_URL)
     );
 
-  it('runs the server hook, then creates the document with the editor token', async () => {
-    const fetchMock = stubCreate('editor', false);
+  it('refuses every create before any content request', async () => {
+    const fetchMock = stubCreate();
     const response = await handler(createRequest());
 
-    expect(response.status).toBe(200);
-    const [create] = createsOf(fetchMock);
-    expect(JSON.parse(String(create?.[1]?.body)).variables).toEqual({
-      collection: 'post',
-      path: 'content/posts/new.mdx',
-      params: { title: 'HI', savedBy: tinaCloudUser.id },
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: {
+        code: 'write-refused',
+        message: "Creating documents through TinaCloud isn't supported yet",
+      },
     });
-    expect(JSON.parse(String(create?.[1]?.body)).query).toContain(
-      '_sys { path revision }'
-    );
-    expect(await response.json()).toMatchObject({
-      entry: { revision: 'r1' },
-    });
-    expect(new Headers(create?.[1]?.headers).get('Authorization')).toBe(
-      'Bearer id-token'
-    );
-  });
-
-  it.each([null, ''])(
-    'rejects a create response with revision %j',
-    async (revision) => {
-      stubCreate('editor', false, revision);
-      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-      try {
-        const response = await handler(createRequest());
-        expect(response.status).toBe(500);
-        expect(await response.json()).not.toHaveProperty('entry');
-      } finally {
-        log.mockRestore();
-      }
-    }
-  );
-
-  it('refuses a path that already has a document and creates nothing', async () => {
-    const fetchMock = stubCreate('editor', true);
-    const response = await handler(createRequest());
-
-    expect(response.status).toBe(422);
-    expect((await response.json()).error.code).toBe('name-taken');
-    expect(createsOf(fetchMock)).toEqual([]);
+    expect(contentRequestsOf(fetchMock)).toEqual([]);
   });
 
   it('refuses a create in a collection that disallows new documents', async () => {
-    const fetchMock = stubCreate('editor', false);
+    const fetchMock = stubCreate();
     const seen = vi.fn();
     const probe = defineHook('createProbe', {
       server: async () => ({
@@ -436,11 +383,11 @@ describe('tinaCloud() content/create on the site server', () => {
     expect(response.status).toBe(403);
     expect((await response.json()).error.code).toBe('forbidden');
     expect(seen).not.toHaveBeenCalled();
-    expect(createsOf(fetchMock)).toEqual([]);
+    expect(contentRequestsOf(fetchMock)).toEqual([]);
   });
 
   it('needs a session', async () => {
-    const fetchMock = stubCreate('editor', false);
+    const fetchMock = stubCreate();
     const response = await handler(
       new Request('http://tina.local/api/tina/content/create', {
         method: 'POST',
@@ -454,7 +401,7 @@ describe('tinaCloud() content/create on the site server', () => {
     );
 
     expect(response.status).toBe(401);
-    expect(createsOf(fetchMock)).toEqual([]);
+    expect(contentRequestsOf(fetchMock)).toEqual([]);
   });
 });
 

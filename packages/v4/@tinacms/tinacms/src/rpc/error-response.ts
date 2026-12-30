@@ -41,6 +41,7 @@ const PROVIDER_REFUSAL_STATUS: Record<ProviderRefusalCode, number> = {
   'invalid-template': 422,
   'folder-not-owned': 422,
   conflict: 409,
+  'untraceable-items': 422,
 };
 
 const SEARCH_ERROR_STATUS: Record<SearchErrorCode, number> = {

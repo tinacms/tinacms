@@ -261,29 +261,27 @@ keep the fields that the schema does not declare on the right item.
 - A duplicate is a new item. It holds the declared fields alone.
 - A save names its new items before the write. They get their stored position when
   the write ends, also when the editor moved or changed them in the meantime.
-- A `beforeSave` hook can move or spread an item. A deep copy that also changes
-  the list loses the marks. The list then has no origins when an item in it, or
-  a nested item, holds undeclared fields. The same applies when a hook builds an
-  item again from its declared fields: the document before the hook shows what
-  the item held. A server hook does not add origins to a list that arrived
-  with none.
-- A client hook can remove the undeclared fields before the server hooks run. When
-  a server hook then builds a stored item again, or replaces it with an item of
-  the same template, the list has no origins.
-- A provider can accept a list with no origins when the stored list reads the
-  same, or holds no undeclared field. So a save stops before the write when hooks
-  remove undeclared fields from an item, and also move it to another list or
-  replace an item next to it. The editor reads the reason.
-- The server cannot tell whether a client hook removed undeclared fields. So, for
-  a save with a `revision` and origins, it can also refuse a server hook when no
-  field is at risk. This can happen when the hook moves an item to another list,
-  also an empty one, or removes an item and adds a different one.
-- A hook that builds an item again in another list leaves no mark to follow. The
-  item is new there, and its undeclared fields are lost with no message.
+- The origins of an item follow its mark, and nothing else. A `beforeSave` hook
+  that spreads, moves or changes an item keeps the mark. An item that a hook
+  builds again has none, so it is a new item.
+- A save stops before the write, with the code `untraceable-items`, when a hook
+  can drop an undeclared field. Refer to the
+  [hook rule](./plugins.md#form-hook-plugins). Edits by hand in the form never stop it.
+- A client hook can remove the undeclared fields before the server hooks run, so
+  the server does not trust what the browser sends. When a server hook drops an
+  item and adds one, or moves one to another list, the server reads the stored
+  document. It refuses the save when the file holds a field to lose. It answers
+  `conflict` when the file is at another revision. A provider with no `get` makes
+  the server refuse every such save.
+- A save with a `revision` and no origins, such as one from an MCP client, gets
+  the same check. The server then counts every item as one that can lose a field
+  when the file holds any.
+- A list that a hook or an MCP client empties holds no item to follow. The save is
+  a deletion, and the undeclared fields of its items go too.
 - The field errors of a refused save name the document that the hooks returned.
-  They go back to the item that the editor has. A plain value goes back only to
-  an equal value. When any message has no such item, the document shows all the
-  messages as one error.
+  They go back to the item that the editor has. A plain value has no mark, so its
+  message goes back to its row only when no hook changed the list. When any
+  message has no such place, the document shows all the messages as one error.
 - A list with an item of an unknown template has no origins. TinaCloud refuses a
   change to such a list.
 - When server hooks move one list, the server cannot tell the positions of a list
@@ -294,19 +292,19 @@ keep the fields that the schema does not declare on the right item.
   `\u0000tina:` followed by a revision, `#` and an item path such as `/blocks/0`.
   An item with its own key gets no mark, and its list has no origins. Resume
   accepts such an item only when the document holds an equal one.
-- After Resume on a document that changed, an item keeps its place when one item
-  of the document clearly matches it: the same content, or the only one with the
-  same declared content or the same undeclared fields. Items that give one
-  undeclared field different values do not match by their undeclared fields. The
-  save then keeps the undeclared fields that the document holds now, but not
-  those of an object that the draft removed.
-- Resume stops when no match is clear and the document has an unmatched item of
-  the same template that holds undeclared fields. The form does not change, and
-  the edits keep waiting.
-- A draft from before the marks is compared with the document that it was edited
-  from. An item that is clearly the same gets its place. An edited item stops
-  Resume when it can be an item that holds undeclared fields now.
-- Any other item is gone from the document, so it becomes a new item.
+- Resume compares the version that the draft began from with the version that the
+  file holds now. In a list that did not change, each item keeps its place. In a
+  list that changed, an item keeps its place only when its declared fields are on
+  one item of each version. The save then keeps the undeclared fields that the
+  document holds now, but not those of an object that the draft removed.
+- Resume stops when an item has no such match and the document has an unmatched
+  item of the same template that holds undeclared fields. This also happens when
+  another person changed the declared fields of the item, or when two items look
+  the same. The form does not change, and the edits keep waiting. The editor can
+  copy them or discard them.
+- An item that the document does not hold now becomes a new item.
+- A draft from before the marks has no places. Resume stops when the document
+  holds an undeclared field in that list. If not, all its items are new.
 
 A provider with no `revision`, such as the local one, gets no marks. A duplicate
 there copies every field. The code is in `core/form/stored-items.ts`.

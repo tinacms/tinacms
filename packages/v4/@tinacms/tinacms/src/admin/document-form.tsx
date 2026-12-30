@@ -93,8 +93,10 @@ import {
 } from './branch-save';
 import { useCardTop } from './use-card-top';
 import { isConflictError, useTakeSavedVersion } from '../editor/save-conflict';
+import { documentValuesOf } from '../core/form/document-values';
 import type { TinaDocument } from '../core/schema/types';
 import type { StoredDraft } from '../form/drafts';
+import { copyPath } from './copy-path';
 import { DiscardConfirm } from './discard-confirm';
 import { DOCUMENT_TOOLS, type DocumentTool } from './document-tools';
 import { type DocumentNotice, useDocumentNotice } from './document-scope';
@@ -1013,12 +1015,23 @@ const showResumed = (formId: FormId, narrow: boolean) =>
     },
   });
 
-const showResumeRefused = (toastId: string) =>
+// A refused or missing clipboard says so, because the button promises a copy.
+const copyEdits = async (edits: TinaDocument[]) => {
+  const copied = await copyPath(JSON.stringify(edits, null, 2));
+  toast(
+    copied
+      ? { tone: 'success', title: 'Your edits are copied.' }
+      : { tone: 'error', title: 'Couldn’t copy your edits.' }
+  );
+};
+
+const showResumeRefused = (toastId: string, copyEdits: () => void) =>
   toast({
     id: toastId,
     tone: 'warning',
     title: 'Your edits can’t be resumed on this version.',
     text: 'Its list items changed too much to match yours safely. Your edits are still kept, and the document did not change.',
+    action: { label: 'Copy my edits', onClick: copyEdits },
     dismissible: true,
     duration: Number.POSITIVE_INFINITY,
   });
@@ -1029,6 +1042,7 @@ const showResumeRefused = (toastId: string) =>
 function ResumeDraftToast({ scope }: { scope: FormScope }) {
   const stale = useStaleDraft();
   const values = useFormValues(scope.formId);
+  const registry = useFieldRegistry();
   const narrow = useTier() !== 'desktop';
   const [confirming, setConfirming] = useState(false);
   const discardButton = useRef<HTMLElement | null>(null);
@@ -1046,7 +1060,15 @@ function ResumeDraftToast({ scope }: { scope: FormScope }) {
     // Sonner returns focus to its toast; the new form column must find focus on `body`.
     leaveToaster();
     if (stale?.resume() === false) {
-      showResumeRefused(refusedToastId);
+      const edits = (stale?.copies ?? []).map((copy) =>
+        documentValuesOf(
+          copy.values,
+          scope.collection.fields,
+          { documentPath: scope.path, registry },
+          'validation'
+        )
+      );
+      showResumeRefused(refusedToastId, () => copyEdits(edits));
       return;
     }
     toast.dismiss(refusedToastId);

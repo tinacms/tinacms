@@ -49,6 +49,8 @@ export const CONTENT_ERROR_MESSAGES = {
   'write-refused': 'The content server refused this save.',
   'unplaced-validation':
     'A save hook changed a value, and the new value is not valid.',
+  'untraceable-items':
+    'A save hook rebuilt, copied or moved a list item, so fields that only the file holds could be lost. In the hook, change the original item or spread it: { ...item }.',
   'name-taken': 'A document or folder with that name already exists.',
   'invalid-path': 'That name is not allowed.',
   'invalid-template': 'Choose a template of this collection.',
@@ -62,6 +64,7 @@ export const CONTENT_REFUSALS = {
   hookRejected: 'hook-rejected',
   writeRefused: 'write-refused',
   unplacedValidation: 'unplaced-validation',
+  untraceableItems: 'untraceable-items',
   invalidTemplate: 'invalid-template',
 } as const;
 
@@ -347,6 +350,7 @@ const PROVIDER_REFUSAL_CODES = [
   'invalid-template',
   'folder-not-owned',
   'conflict',
+  'untraceable-items',
 ] as const satisfies readonly ContentErrorCode[];
 
 export type ProviderRefusalCode = (typeof PROVIDER_REFUSAL_CODES)[number];

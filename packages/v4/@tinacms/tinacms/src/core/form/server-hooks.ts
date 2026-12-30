@@ -33,14 +33,13 @@ import {
   validateStoredDocument,
 } from './server-validation';
 import {
-  blockOriginsOf,
-  canMisplaceFields,
-  composeOrigins,
   copyWithMarks,
   fieldErrorsBefore,
   keepUnchangedFields,
   markOwnItems,
-  MISPLACED_FIELDS_MESSAGE,
+  riskOf,
+  traceHooks,
+  undeclaredItemsOf,
   withoutHiddenMarks,
 } from './stored-items';
 
@@ -133,6 +132,12 @@ export interface ServerSaveConfig {
   // server hook and no custom validator is installed.
   collections: readonly CollectionSchema[] | undefined;
   write: (input: ContentSaveInput) => Promise<unknown>;
+  // The stored document. Without it, a save that a hook makes unsafe is refused.
+  read?: (input: {
+    collection: string;
+    path: string;
+    branch?: string;
+  }) => Promise<unknown>;
   resolveBranch?: (branch: string | undefined) => Promise<string | undefined>;
   resolvePath?: (collection: string, documentPath: string) => Promise<string>;
 }
@@ -167,6 +172,7 @@ export const createServerSave =
     stored,
     collections,
     write,
+    read,
     resolveBranch,
     resolvePath,
   }: ServerSaveConfig): ServerSave =>
@@ -239,31 +245,46 @@ export const createServerSave =
       }
     };
     const fields = shape?.fields ?? [];
-    const places = shape
-      ? blockOriginsOf(placed, shape.fields, '', unhooked, blockOrigins)
-      : {};
-    const moves =
-      shape && !jsonEqual(places, blockOriginsOf(unhooked, shape.fields))
-        ? places
-        : undefined;
-    const origins =
-      moves && blockOrigins
-        ? composeOrigins(moves, blockOrigins, unhooked, fields)
-        : blockOrigins;
+    const trace = traceHooks(placed, unhooked, fields);
+    const moves = jsonEqual(
+      trace.moves,
+      traceHooks(unhooked, unhooked, fields).moves
+    )
+      ? undefined
+      : trace.moves;
+    // Nothing that the browser sends can show that a stored item is safe to drop,
+    // because a client hook can have removed its fields. The file can.
     if (
-      moves &&
       baseRef !== undefined &&
-      canMisplaceFields(
-        placed,
-        fields,
-        origins ?? {},
-        unhooked,
-        '',
-        blockOrigins
-      )
+      trace.losesFields(riskOf(blockOrigins ?? {}))
     ) {
-      throw new UnplacedValidationError(MISPLACED_FIELDS_MESSAGE);
+      const stored = read
+        ? documentEntrySchema.nullable().parse(
+            await read({
+              collection: save.collection,
+              path: documentPath,
+              branch,
+            })
+          )
+        : undefined;
+      if (stored !== undefined && stored?.revision !== baseRef) {
+        throw new ProviderRefusalError(
+          'conflict',
+          CONTENT_ERROR_MESSAGES.conflict
+        );
+      }
+      const held = stored
+        ? undeclaredItemsOf(stored.document, fields)
+        : undefined;
+      if (trace.losesFields(riskOf(blockOrigins ?? {}, held))) {
+        throw new ProviderRefusalError(
+          'untraceable-items',
+          CONTENT_ERROR_MESSAGES['untraceable-items']
+        );
+      }
     }
+    const origins =
+      moves && blockOrigins ? trace.originsFrom(blockOrigins) : blockOrigins;
     const written = documentEntrySchema.parse(
       await writeOrRefuse({
         collection: save.collection,

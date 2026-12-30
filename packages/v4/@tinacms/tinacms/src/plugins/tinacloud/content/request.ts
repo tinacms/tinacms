@@ -181,26 +181,3 @@ export const updateDocument = async (
       { collection, path, params, baseRef, blockOrigins }
     )
   ).updateDocument;
-
-const CREATE_MUTATION = `mutation($collection: String!, $path: String!, $params: JSON!) {
-  createDocument(collection: $collection, path: $path, params: $params) { _sys { path revision } _values }
-}`;
-
-export const createDocument = async (
-  client: TinaCloudClient,
-  branch: string,
-  collection: string,
-  path: string,
-  params: Record<string, unknown>
-) =>
-  (
-    await requestGraphQL(
-      client,
-      branch,
-      z.object({
-        createDocument: documentSchema,
-      }),
-      CREATE_MUTATION,
-      { collection, path, params }
-    )
-  ).createDocument;

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   type BlockOrigins,
   ContentError,
-  UnplacedValidationError,
+  isProviderRefusalError,
 } from '../core/content/contract';
 import { toFieldAddress } from '../core/field/address';
 import { resolveFieldPlugins } from '../core/field/registry';
@@ -403,6 +403,7 @@ const save = async ({ level, client, server }: Case): Promise<Outcome> => {
     validators: new Map(),
     stored: new Map(),
     collections: [collection],
+    read: async () => ({ path: PATH, document: file, revision: revision() }),
     write: async ({ value, baseRef, blockOrigins = {} }) => {
       if (baseRef !== revision()) throw new Conflict();
       const merged = cloudSave(value.blocks, file.blocks, blockOrigins);
@@ -437,10 +438,11 @@ const save = async ({ level, client, server }: Case): Promise<Outcome> => {
     return 'saved';
   } catch (cause) {
     if (cause instanceof Refused) return 'refused';
-    if (cause instanceof UnplacedValidationError) return 'refused';
-    if (cause instanceof ContentError && cause.code === 'unplaced-validation') {
-      return 'refused';
-    }
+    let code: string | undefined;
+    if (cause instanceof ContentError) code = cause.code;
+    if (isProviderRefusalError(cause)) code = cause.code;
+    if (code === 'untraceable-items') return 'refused';
+    if (code === 'conflict') return 'conflict';
     if (cause instanceof Conflict) return 'conflict';
     throw cause;
   }

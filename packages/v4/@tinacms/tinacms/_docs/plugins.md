@@ -260,10 +260,44 @@ replace a name on purpose. Refer to
 for the decision.
 
 A `beforeSave` hook can move, add or remove list items. To change an item,
-change it in place or spread it (`{ ...item, label }`). A deep copy, such as
-`structuredClone`, loses the place the item was stored at. When the hook also
-changes that list, TinaCloud can then refuse the save, because it cannot tell
-which item holds the fields that the schema does not declare.
+change it in place or spread the original item. The file can hold fields that
+the schema does not declare, and TinaCMS follows the original item to keep them.
+
+```ts
+// Good: each item is the original item, with a new label.
+beforeSave: (document) => ({
+  ...document,
+  blocks: document.blocks.map((item) => ({ ...item, label: item.label.trim() })),
+});
+
+// Refused: each item is a new object, and the original items are gone.
+beforeSave: (document) => ({
+  ...document,
+  blocks: document.blocks.map(({ _template, label }) => ({
+    _template,
+    label: label.trim(),
+  })),
+});
+```
+
+This rule applies when the content provider gives a `revision`, as
+`tinaCloud()` does. The save stops before the write, with the code
+`untraceable-items`, when a hook can lose such a field. The edits stay in the
+form. These changes can lose one:
+
+- A hook builds or deep-copies an item and also changes it, as in the second
+  example.
+- A hook removes an item and adds another one in the same save, in any list. To
+  TinaCMS, this looks the same as an item that the hook built again.
+- A hook moves an item to another list, or changes its template.
+- A hook puts two copies of an item that holds such a field in the document.
+
+A hook that only removes items, only adds items, or only changes their order
+does not stop the save. An editor can remove and add items by hand in one save.
+
+TinaCMS cannot see a hook that spreads one original item and gives it the
+content of another one. The item keeps the undeclared fields of the item that
+the hook spread.
 
 ### Client and server hooks
 

@@ -230,6 +230,7 @@ afterEach(() => {
   useFormStore.getState().removeForm(toFormId(PATH));
   useFormStore.setState({ saves: {} });
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe('Blocks saved to TinaCloud from the form', () => {
@@ -298,7 +299,7 @@ describe('Blocks saved to TinaCloud from the form', () => {
     openDocument();
     await act('Blocks', 0, 'Remove');
     const [a, b] = stored.blocks as Values[];
-    stored = { title: 'Theirs', blocks: [a, { ...b, label: 'Theirs' }] };
+    stored = { title: 'Theirs', blocks: [a, { ...b, tracking: 'theirs' }] };
     await save();
     const theirs = stored;
     await userEvent.click(
@@ -309,7 +310,7 @@ describe('Blocks saved to TinaCloud from the form', () => {
     await saved();
     expect(stored).toMatchObject({
       title: 'Theirs',
-      blocks: [{ label: 'B', tracking: 'b' }],
+      blocks: [{ label: 'B', tracking: 'theirs' }],
     });
   });
 
@@ -377,36 +378,6 @@ describe('Blocks saved to TinaCloud from the form', () => {
     return view;
   };
 
-  it('keep waiting when Resume cannot place them', async () => {
-    await refuseResume();
-    expect(screen.queryByText(/Your changes are back/)).toBeNull();
-    expect(await screen.findByRole('button', { name: 'Resume' })).toBeVisible();
-    const { forms, waiting } = useFormStore.getState();
-    expect(forms[toFormId(PATH)]?.values).toMatchObject({
-      blocks: [{ label: 'Theirs' }, { label: 'B' }],
-    });
-    expect(waiting[toFormId(PATH)]).toHaveLength(1);
-  });
-
-  it('take the refusal away when the editor discards them', async () => {
-    await refuseResume();
-    await userEvent.click(
-      await screen.findByRole('button', { name: 'Discard' })
-    );
-    await userEvent.click(
-      within(await screen.findByRole('alertdialog')).getByRole('button', {
-        name: /Discard/,
-      })
-    );
-    await waitFor(() => expect(screen.queryByText(REFUSED)).toBeNull());
-  });
-
-  it('take the refusal away when the editor leaves the document', async () => {
-    const view = await refuseResume();
-    view.rerender(page('content/posts/other.md'));
-    await waitFor(() => expect(screen.queryByText(REFUSED)).toBeNull());
-  });
-
   const levels: CollectionSchema = {
     ...collapsible,
     fields: collapsible.fields.map((field) =>
@@ -421,6 +392,121 @@ describe('Blocks saved to TinaCloud from the form', () => {
       label
     );
   };
+
+  const discard = async () => {
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Discard' })
+    );
+    await userEvent.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', {
+        name: /Discard/,
+      })
+    );
+  };
+
+  it('keep waiting when Resume cannot place them', async () => {
+    await refuseResume();
+    expect(screen.queryByText(/Your changes are back/)).toBeNull();
+    expect(await screen.findByRole('button', { name: 'Resume' })).toBeVisible();
+    const { forms, waiting } = useFormStore.getState();
+    expect(forms[toFormId(PATH)]?.values).toMatchObject({
+      blocks: [{ label: 'Theirs' }, { label: 'B' }],
+    });
+    expect(waiting[toFormId(PATH)]).toHaveLength(1);
+  });
+
+  it('can be copied after Resume is refused', async () => {
+    await refuseResume();
+    const writeText = vi
+      .spyOn(navigator.clipboard, 'writeText')
+      .mockResolvedValue();
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Copy my edits' })
+    );
+    expect(await screen.findByText('Your edits are copied.')).toBeVisible();
+    const copied = String(writeText.mock.calls[0]?.[0]);
+    expect(JSON.parse(copied)).toMatchObject([
+      { title: 'Hello', blocks: [{ label: 'Click' }, { label: 'B' }] },
+    ]);
+    expect(copied).not.toContain('__tina');
+    expect(useFormStore.getState().waiting[toFormId(PATH)]).toHaveLength(1);
+  });
+
+  it.each<[string, () => Promise<{ unmount: () => void }>, string[]]>([
+    ['an edited block', async () => editLabel('Click'), ['Click', 'B']],
+    [
+      'a new block',
+      async () => {
+        const view = openDocument(levels);
+        await addBlock('New');
+        return view;
+      },
+      ['A', 'B', 'New'],
+    ],
+  ])(
+    'can be copied and discarded from a refused draft that is older than the marks, with %s',
+    async (_name, change, labels) => {
+      const view = await change();
+      view.unmount();
+      useFormStore.getState().removeForm(toFormId(PATH));
+      const keys = Object.keys(localStorage).filter((key) =>
+        localStorage.getItem(key)?.includes('__tina_stored__')
+      );
+      expect(keys).not.toEqual([]);
+      for (const key of keys) {
+        const draft: unknown = JSON.parse(
+          String(localStorage.getItem(key)),
+          (name, value: unknown) =>
+            name === '__tina_stored__' ? undefined : value
+        );
+        localStorage.setItem(key, JSON.stringify(draft));
+      }
+      const file = stored;
+      openDocument();
+      await resume();
+      const writeText = vi
+        .spyOn(navigator.clipboard, 'writeText')
+        .mockResolvedValue();
+      await userEvent.click(
+        await screen.findByRole('button', { name: 'Copy my edits' })
+      );
+      await waitFor(() => expect(writeText).toHaveBeenCalled());
+      expect(JSON.parse(String(writeText.mock.calls[0]?.[0]))).toMatchObject([
+        { blocks: labels.map((label) => ({ label })) },
+      ]);
+      expect(useFormStore.getState().waiting[toFormId(PATH)]).toHaveLength(1);
+      await discard();
+      await waitFor(() =>
+        expect(useFormStore.getState().waiting[toFormId(PATH)] ?? []).toEqual(
+          []
+        )
+      );
+      expect(stored).toBe(file);
+    }
+  );
+
+  it('say so when the clipboard refuses the copy', async () => {
+    await refuseResume();
+    vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(
+      new Error('No permission.')
+    );
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Copy my edits' })
+    );
+    expect(await screen.findByText('Couldn’t copy your edits.')).toBeVisible();
+  });
+
+  it('take the refusal away when the editor discards them', async () => {
+    await refuseResume();
+    await discard();
+    await waitFor(() => expect(screen.queryByText(REFUSED)).toBeNull());
+  });
+
+  it('take the refusal away when the editor leaves the document', async () => {
+    const view = await refuseResume();
+    view.rerender(page('content/posts/other.md'));
+    await waitFor(() => expect(screen.queryByText(REFUSED)).toBeNull());
+  });
 
   const rewriteTitle = () => {
     respond = (query, variables) =>

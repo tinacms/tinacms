@@ -208,8 +208,8 @@ https://github.com/tinacms/tinacloud/issues/4759.
 
 When it works:
 
-- `create_document` runs as the editor. A path that already has a document
-  answers `name-taken`.
+- `create_document` answers `write-refused`, because creating documents through
+  TinaCloud isn't supported yet. It sends nothing to TinaCloud content.
 - With no `branch`, a write goes to the project's default branch. An
   editorial workflow that only the admin UI enforces does not apply.
 
@@ -243,6 +243,10 @@ A failed tool call answers `isError: true` with one of these codes:
 - `unplaced-validation`: a validator failed on a value that a server save hook
   changed, and no field of the sent document matches it. The message is the
   validator's own.
+- `untraceable-items`: a server save hook built, copied or moved a list item, and
+  a field that only the file holds could be lost. The call sends no item
+  positions, so this can also stop a hook change that saves from the admin.
+  Refer to the [hook rule](./plugins.md#form-hook-plugins).
 - `forbidden`: the editor has no permission for this operation.
 - `unauthorized`: the session ended during the call. Sign in again.
 - `name-taken`: a document with that path already exists.

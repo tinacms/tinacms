@@ -126,6 +126,13 @@ export function saveFailureWords(
           disk: false,
           retry: false,
         };
+      case 'untraceable-items':
+        return {
+          title: `Couldn't save. ${cause.message}`,
+          text: 'Nothing was saved. Your edits are kept.',
+          disk: false,
+          retry: false,
+        };
       case 'conflict':
         return failure('Someone else saved this document first.');
       default:

@@ -16,15 +16,15 @@ import {
 import { digestShape, ingestShape } from '../core/form/ingest';
 import {
   blockOriginsOf,
-  canMisplaceFields,
   copyWithMarks,
   fieldErrorsBefore,
   keepUnchangedFields,
   markNewItems,
   markOwnItems,
-  MISPLACED_FIELDS_MESSAGE,
   movePlaces,
   placesAfterSave,
+  traceHooks,
+  undeclaredItemsOf,
   withoutHiddenMarks,
   withoutStoredItemMarks,
 } from '../core/form/stored-items';
@@ -53,7 +53,7 @@ import {
   useFormStore,
   valuesEqual,
 } from '../form/form-store';
-import type { SavedDocument, SaveHandler } from './context';
+import type { SavedDocument, SaveHandler, SaveOrigin } from './context';
 import { type FormBindings } from './form-bindings';
 import type { FormViewStore } from './form-view-state';
 import { validateDocument } from './resolver';
@@ -648,35 +648,22 @@ export function saveDocument(
       stage('beforeSave');
       const baseRef = open?.revision;
       const digest = digestShape(values, shape, context);
-      const document =
-        baseRef === undefined ? markOwnItems(digest, shape.fields) : digest;
+      const document = markOwnItems(digest, shape.fields);
       const unhooked = copyWithMarks(document);
       const hooked = await runBeforeSave(hooks, document, hookScope);
       const placed = keepUnchangedFields(pinTemplate(hooked, shape), unhooked);
       const digested = withoutHiddenMarks(placed);
-      const origin =
-        baseRef === undefined
-          ? undefined
-          : {
-              baseRef,
-              blockOrigins: blockOriginsOf(
-                placed,
-                shape.fields,
-                baseRef,
-                unhooked
-              ),
-            };
-      if (
-        origin &&
-        canMisplaceFields(
-          placed,
-          shape.fields,
-          origin.blockOrigins,
-          unhooked,
-          origin.baseRef
-        )
-      ) {
-        throw new ContentError('unplaced-validation', MISPLACED_FIELDS_MESSAGE);
+      let origin: SaveOrigin | undefined;
+      if (baseRef !== undefined) {
+        const trace = traceHooks(placed, unhooked, shape.fields);
+        const held = undeclaredItemsOf(unhooked, shape.fields);
+        if (trace.losesFields((pointer) => held.has(pointer))) {
+          throw new ContentError('untraceable-items');
+        }
+        const blockOrigins = trace.originsFrom(
+          blockOriginsOf(unhooked, shape.fields, baseRef)
+        );
+        origin = { baseRef, blockOrigins };
       }
       stopIfStale();
       stage('write');

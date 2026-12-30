@@ -40,18 +40,20 @@ describe('toErrorResponse', () => {
       422,
       'unplaced-validation',
     ],
+    [
+      new ProviderRefusalError('untraceable-items', 'Spread the item.'),
+      422,
+      'untraceable-items',
+    ],
     [new SecondCopyInvalidSaveInputError('Bad input'), 400, 'invalid-input'],
     [new SecondCopyRequestBodyTooLargeError('Too big'), 413, 'body-too-large'],
-  ])(
-    'maps %s from a second copy of the package',
-    async (cause, status, code) => {
-      const response = toErrorResponse(cause, 'test');
-      expect(response.status).toBe(status);
-      expect(await response.json()).toEqual({
-        error: { code, message: cause.message },
-      });
-    }
-  );
+  ])('maps %s', async (cause, status, code) => {
+    const response = toErrorResponse(cause, 'test');
+    expect(response.status).toBe(status);
+    expect(await response.json()).toEqual({
+      error: { code, message: cause.message },
+    });
+  });
 });
 
 describe('toErrorResponse of a conflict', () => {

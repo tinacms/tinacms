@@ -550,11 +550,15 @@ const wrapContentSave = (
   const savingOp = (
     op: ServerOp,
     permission: string,
+    read: unknown,
     refuse?: (input: unknown) => void
   ) => {
     const save = createServerSave({
       ...saveConfig,
       write: (input) => invokeOp(op, input),
+      ...(typeof read === 'function'
+        ? { read: async (input) => read(input) }
+        : {}),
     });
     return requiringPermissions(
       [permission, ...opMeta(op).permissions],
@@ -594,13 +598,14 @@ const wrapContentSave = (
       ops: {
         ...routableOps,
         ...(typeof update === 'function'
-          ? { update: savingOp(update, CONTENT_SAVE_PERMISSION) }
+          ? { update: savingOp(update, CONTENT_SAVE_PERMISSION, get) }
           : {}),
         ...(typeof create === 'function'
           ? {
               create: savingOp(
                 create,
                 CONTENT_CREATE_PERMISSION,
+                undefined,
                 refuseDisallowedCreate
               ),
             }

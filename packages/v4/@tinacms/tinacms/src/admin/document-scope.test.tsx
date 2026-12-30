@@ -241,6 +241,21 @@ describe('DocumentScope on a collection with a server hook', () => {
     expect(screen.getByTestId('status')).toHaveTextContent('dirty');
   });
 
+  it('names the hook, not a field, when a save hook lost a list item', async () => {
+    const message = 'A save hook rebuilt a list item. Spread it.';
+    const { alert } = await saveAgainstServerError(
+      422,
+      'untraceable-items',
+      message
+    );
+    expect(alert).toHaveTextContent(`Couldn't save. ${message}`);
+    expect(alert).toHaveTextContent('Nothing was saved. Your edits are kept.');
+    expect(
+      within(alert).queryByRole('button', { name: 'Retry' })
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId('status')).toHaveTextContent('dirty');
+  });
+
   it('falls back to fixed words when a hook rejects with an empty message', async () => {
     const { alert } = await saveAgainstServerError(422, 'hook-rejected', '');
     expect(alert).toHaveTextContent(

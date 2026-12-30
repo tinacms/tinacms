@@ -1,7 +1,6 @@
 import {
-  CONTENT_ERROR_MESSAGES,
-  ContentError,
   type ContentSaveInput,
+  ContentWriteError,
   type DocumentConnection,
   type DocumentEntry,
   DocumentValidationError,
@@ -18,7 +17,7 @@ import { type TinaCloudOptions, createTinaCloudClient } from '../client';
 import { TINACLOUD_PLUGIN_NAME } from '../name';
 import { toContentError } from './errors';
 import { listDocuments, readDocument } from './read';
-import { createDocument, toDocumentEntry, updateDocument } from './request';
+import { toDocumentEntry, updateDocument } from './request';
 
 const asProviderRefusal = (cause: unknown): unknown => {
   if (isProviderRefusalError(cause)) return cause;
@@ -127,26 +126,10 @@ export const createTinaCloudContentServer = (options: TinaCloudOptions) => {
       );
       return toDocumentEntry(document);
     },
-    create: async ({ collection, path, value, branch }: ContentSaveInput) => {
-      const target = await resolveBranch(branch);
-      const client = editorClient();
-      const reader = readerClient();
-      const document = await refusingKnownFailures(async () => {
-        const existing = await readDocument(
-          reader,
-          async () => target,
-          collection,
-          path
-        );
-        if (existing) {
-          throw new ContentError(
-            'name-taken',
-            CONTENT_ERROR_MESSAGES['name-taken']
-          );
-        }
-        return createDocument(client, target, collection, path, value);
-      });
-      return toDocumentEntry(document);
+    create: async (_input: ContentSaveInput): Promise<DocumentEntry> => {
+      throw new ContentWriteError(
+        "Creating documents through TinaCloud isn't supported yet"
+      );
     },
   } satisfies ServerSegment;
 };
