@@ -63,22 +63,25 @@ import {
   isValidFileName,
   nameOf,
   parentOf,
-  repoPathOf,
+  trimSlashes,
 } from '../core/content/names';
 
 /** The repo-relative directory of a folder of the collection. */
 export const directoryOf = (
   collection: CollectionSchema,
   folder: string
-): string => repoPathOf(`${collection.path ?? ''}/${folder}`);
+): string =>
+  [trimSlashes(collection.path ?? ''), trimSlashes(folder)]
+    .filter((part) => part !== '')
+    .join('/');
 
 /**
- * Whether the collection's `path` is absolute or starts outside the project.
- * The admin does not know the project directory, so it cannot tell which
- * returned paths such a spelling names. Callers refuse or withhold instead.
+ * Whether the collection's `path` is not a plain folder path such as
+ * `content/posts`. A provider can return its files under another spelling.
+ * Callers refuse or withhold instead of matching the two.
  */
-export const isUnresolvedPath = ({ path = '' }: CollectionSchema): boolean =>
-  /^([\\/]|[A-Za-z]:)/.test(path) || /^\.\.(\/|$)/.test(repoPathOf(path));
+export const isIrregularPath = ({ path = '' }: CollectionSchema): boolean =>
+  /^([\\/]|[A-Za-z]:)|\\|\/\/|(^|\/)\.\.?(\/|$)/.test(path);
 
 /** The folder path form of the folder that holds a document. `''` is the collection's top level. */
 export const folderOfDocument = (
@@ -86,7 +89,7 @@ export const folderOfDocument = (
   documentPath: string
 ): string => {
   const root = directoryOf(collection, '');
-  const parent = parentOf(repoPathOf(documentPath));
+  const parent = parentOf(documentPath);
   if (!isUnder(parent, root) || parent === root) return '';
   return parent.slice(root.length === 0 ? 0 : root.length + 1);
 };
@@ -231,7 +234,7 @@ export const useNewDocumentDrafts = (
     if (!schema) return [];
     const directory = directoryOf(schema, folder);
     return ids
-      .filter((id) => parentOf(repoPathOf(id)) === directory)
+      .filter((id) => parentOf(id) === directory)
       .map((id) => ({ path: id }));
   }, [schema, folder, ids]);
 };
@@ -386,26 +389,6 @@ const newDraftIdsUnder = (directory: string): FormId[] => {
   );
 };
 
-// Refuses a folder rename that could put one draft over another.
-const assertDraftsStayApart = (
-  collection: CollectionSchema,
-  directory: string
-) => {
-  if (isUnresolvedPath(collection) && readUnsavedDocuments().length > 0) {
-    throw new Error(
-      'Folders can’t be renamed while there are unsaved edits, because this collection’s path is absolute or outside the project. Save or discard the edits first.'
-    );
-  }
-  const ids = [
-    ...new Set([...draftIdsUnder(directory), ...newDraftIdsUnder(directory)]),
-  ];
-  if (new Set(ids.map(repoPathOf)).size < ids.length) {
-    throw new Error(
-      'Two drafts in this folder have the same name. Save or discard one of them, then rename the folder.'
-    );
-  }
-};
-
 export const useCollectionActions = (collection: string): CollectionActions => {
   const content: ContentProvider = useContentSlice();
   const runtime = use(TinaRuntimeContext);
@@ -496,12 +479,15 @@ export const useCollectionActions = (collection: string): CollectionActions => {
     renameFolder: async (from, to) => {
       const fromDirectory = schema ? directoryOf(schema, from) : from;
       const toDirectory = schema ? directoryOf(schema, to) : to;
-      if (
-        readUnsavedDocuments().some(({ path }) => isUnder(path, toDirectory))
-      ) {
+      const unsaved = readUnsavedDocuments();
+      if (schema && isIrregularPath(schema) && unsaved.length > 0) {
+        throw new Error(
+          'Save or discard all unsaved changes first, then rename the folder. This collection’s path isn’t written as a plain folder path, such as content/posts.'
+        );
+      }
+      if (unsaved.some(({ path }) => isUnder(path, toDirectory))) {
         throw new ContentError('name-taken');
       }
-      if (schema) assertDraftsStayApart(schema, fromDirectory);
       refuseUnsavedReferrers((path) => isUnder(path, fromDirectory));
       return attempt(async () => {
         const result = await requireOperation(content.renameFolder)(
@@ -516,7 +502,7 @@ export const useCollectionActions = (collection: string): CollectionActions => {
           .filter((path) => !movedFiles.has(path))
           .map((path) => ({
             from: path,
-            to: `${toDirectory}${repoPathOf(path).slice(fromDirectory.length)}`,
+            to: `${toDirectory}${path.slice(fromDirectory.length)}`,
           }));
         const pairs = [...result.moved, ...copies];
         for (const pair of pairs) {
@@ -608,6 +594,15 @@ export const useCollectionActions = (collection: string): CollectionActions => {
           throw new ContentError('invalid-path');
         }
         assertNoDraft(path);
+        // A kept draft of this file can sit under another spelling of its path.
+        if (
+          isIrregularPath(schema) &&
+          readUnsavedDocuments().some(
+            (unsaved) => nameOf(unsaved.path) === nameOf(path)
+          )
+        ) {
+          throw new ContentError('name-taken');
+        }
         if (await content.get(collection, path)) {
           throw new ContentError('name-taken');
         }

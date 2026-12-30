@@ -28,7 +28,7 @@ import {
 import { isUnder } from '../core/content/names';
 import {
   directoryOf,
-  isUnresolvedPath,
+  isIrregularPath,
   folderOfDocument,
   useNewDocumentDrafts,
 } from '../editor/collection-documents';
@@ -305,7 +305,7 @@ function MissingDocumentEdits({
     );
     const owners =
       holders.length > 0
-        ? [...holders, ...readers.filter(isUnresolvedPath)]
+        ? [...holders, ...readers.filter(isIrregularPath)]
         : collections;
     return owners.every(({ name }) => read.has(name));
   };

@@ -1,7 +1,7 @@
 import { collectReferences } from '../core/form/references';
 import { documentShapeOf, TEMPLATE_KEY } from '../core/schema/children';
 import { type CollectionSchema, formatForPath } from '../core/schema/types';
-import { isUnder, repoPathOf } from '../core/content/names';
+import { isUnder, trimSlashes } from '../core/content/names';
 import type { UnsavedDocument } from '../form/form-store';
 
 export interface UnsavedReferrer {
@@ -21,12 +21,12 @@ const ownerOf = (
     .filter(
       (collection) =>
         collection.path !== undefined &&
-        isUnder(path, collection.path) &&
+        isUnder(path, trimSlashes(collection.path)) &&
         [collection.format].flat().includes(format)
     )
     .sort(
       (a, b) =>
-        repoPathOf(b.path ?? '').length - repoPathOf(a.path ?? '').length
+        trimSlashes(b.path ?? '').length - trimSlashes(a.path ?? '').length
     )[0];
 };
 

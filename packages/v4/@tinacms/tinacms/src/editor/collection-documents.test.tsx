@@ -681,45 +681,56 @@ describe('useCollectionActions', () => {
     }
   );
 
-  it('refuses a folder rename that would put two drafts on one path', async () => {
-    const content = provider();
-    const { wrapper } = setup(content, {
-      collection: { ...POST, path: './content/posts' },
-    });
-    const { result } = renderHook(() => useCollectionActions('post'), {
-      wrapper,
-    });
+  describe('a folder rename with a draft stored as ./content/posts', () => {
     const older = './content/posts/a/x.mdx';
     const newer = 'content/posts/a/x.mdx';
-    for (const [path, title] of [
-      [older, 'First'],
-      [newer, 'Second'],
-    ] as const) {
-      readFormStore().storeNewDocumentDraft(toFormId(path), { title });
-    }
-    await expect(
-      act(() => result.current.renameFolder('a', 'b'))
-    ).rejects.toThrow('Two drafts in this folder have the same name');
-    expect(content.renameFolder).not.toHaveBeenCalled();
-    expect(draftOf(older)?.values).toEqual({ title: 'First' });
-    expect(draftOf(newer)?.values).toEqual({ title: 'Second' });
-  });
-
-  it.each(['/work/site/content/posts', '../site/content/posts'])(
-    'refuses a folder rename with unsaved edits when the collection path is %s',
-    async (path) => {
-      const content = provider();
-      const { wrapper } = setup(content, { collection: { ...POST, path } });
+    const rename = () => {
+      const content = provider({
+        renameFolder: vi.fn(async () => ({
+          folder: { path: 'b', name: 'b', documentCount: 1 },
+          moved: [{ from: newer, to: 'content/posts/b/x.mdx' }],
+          referrers: [],
+        })),
+      });
+      const { wrapper } = setup(content, {
+        collection: { ...POST, path: './content/posts' },
+      });
       const { result } = renderHook(() => useCollectionActions('post'), {
         wrapper,
       });
-      keepEditsTo('content/posts/a/hello.mdx', 'Kept');
-      await expect(
-        act(() => result.current.renameFolder('c', 'a'))
-      ).rejects.toThrow('Folders can’t be renamed');
+      readFormStore().storeNewDocumentDraft(toFormId(older), {
+        title: 'First',
+      });
+      return { content, run: () => result.current.renameFolder('a', 'b') };
+    };
+
+    it('keeps an edit that only the open form holds', async () => {
+      const { content, run } = rename();
+      keepEditsTo(newer, 'Second');
+      readFormStore().markSaved(toFormId(newer));
+      refuseWrites(() => true);
+      keepEditsTo(newer, 'Second typed');
+      await expect(act(run)).rejects.toThrow(
+        'Save or discard all unsaved changes first'
+      );
       expect(content.renameFolder).not.toHaveBeenCalled();
-    }
-  );
+      expect(readFormStore().forms[toFormId(newer)]?.values).toMatchObject({
+        title: 'Second typed',
+      });
+    });
+
+    it('does not put the older draft on the saved file', async () => {
+      const { content, run } = rename();
+      keepEditsTo(newer, 'Second');
+      readFormStore().markSaved(toFormId(newer));
+      await expect(act(run)).rejects.toThrow(
+        'Save or discard all unsaved changes first'
+      );
+      expect(content.renameFolder).not.toHaveBeenCalled();
+      expect(draftOf(older)?.values).toEqual({ title: 'First' });
+      expect(draftOf('content/posts/b/x.mdx')).toBeUndefined();
+    });
+  });
 
   describe('a folder rename during a save', () => {
     it.each(
@@ -831,62 +842,53 @@ describe('useCollectionActions', () => {
     expect(draftOf(path)?.new).toBe(true);
   });
 
-  describe.each(['./content/posts', 'content//posts'])(
-    'in a collection whose path is spelled %s',
-    (path) => {
+  it.each([
+    './content/posts',
+    'content//posts',
+    'content/./posts',
+    'content/x/../posts',
+    'content\\posts',
+    '/work/site/content/posts',
+    'C:/site/content/posts',
+    '../site/content/posts',
+  ])(
+    'refuses a folder rename and a reused name while a draft is kept and the path is %s',
+    async (path) => {
+      const content = provider();
       const collection: CollectionSchema = { ...POST, path };
+      const { wrapper } = setup(content, { collection });
+      const { result } = renderHook(() => useCollectionActions('post'), {
+        wrapper,
+      });
       const kept = 'content/posts/a/hello.mdx';
+      keepEditsTo(kept, 'Kept');
 
-      const actionsFor = (content: ContentProvider) => {
-        const { wrapper } = setup(content, { collection });
-        return renderHook(() => useCollectionActions('post'), { wrapper })
-          .result;
-      };
-
-      it('refuses a folder rename onto a kept draft', async () => {
-        const content = provider();
-        const actions = actionsFor(content);
-        writeDraft(toFormId(kept), {
-          values: { title: 'Kept' },
-          baseline: { title: 'Hello' },
-        });
-        refuseWrites(() => true);
-        await act(() => actions.current.renameFolder('a', 'b'));
-        vi.mocked(localStorage.setItem).mockRestore();
-
-        await expect(
-          act(() => actions.current.renameFolder('c', 'a'))
-        ).rejects.toMatchObject({ code: 'name-taken' });
-        expect(content.renameFolder).toHaveBeenCalledTimes(1);
-        expect(draftOf(kept)?.values).toEqual({ title: 'Kept' });
-      });
-
-      it('refuses New with the name of a kept draft', async () => {
-        const actions = actionsFor(provider());
-        writeDraft(toFormId(kept), {
-          values: { title: 'Kept' },
-          baseline: { title: 'Hello' },
-        });
-        await expect(
-          act(() =>
-            actions.current.createDocument(
-              `${directoryOf(collection, 'a')}/hello.mdx`
-            )
+      await expect(
+        act(() => result.current.renameFolder('c', 'a'))
+      ).rejects.toThrow('Save or discard all unsaved changes first');
+      await expect(
+        act(() =>
+          result.current.createDocument(
+            `${directoryOf(collection, 'a')}/hello.mdx`
           )
-        ).rejects.toMatchObject({ code: 'name-taken' });
-        expect(draftOf(kept)?.values).toEqual({ title: 'Kept' });
-      });
+        )
+      ).rejects.toMatchObject({ code: 'name-taken' });
+      expect(content.renameFolder).not.toHaveBeenCalled();
+      expect(draftOf(kept)?.values).toMatchObject({ title: 'Kept' });
+    }
+  );
 
-      it('moves a new document stored under the old spelling with its folder', async () => {
-        const old = `${path}/a/old.mdx`;
-        const actions = actionsFor(provider());
-        readFormStore().storeNewDocumentDraft(toFormId(old), { title: 'Old' });
-        await act(() => actions.current.renameFolder('a', 'b'));
-        expect(draftOf('content/posts/b/old.mdx')?.values).toEqual({
-          title: 'Old',
-        });
-        expect(draftOf(old)).toBeUndefined();
+  it.each(['content/posts', 'content/posts/'])(
+    'renames a folder with unsaved edits elsewhere when the path is %s',
+    async (path) => {
+      const content = provider();
+      const { wrapper } = setup(content, { collection: { ...POST, path } });
+      const { result } = renderHook(() => useCollectionActions('post'), {
+        wrapper,
       });
+      keepEditsTo('content/posts/c/hello.mdx', 'Kept');
+      await act(() => result.current.renameFolder('a', 'b'));
+      expect(content.renameFolder).toHaveBeenCalled();
     }
   );
 
