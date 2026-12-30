@@ -2,6 +2,7 @@ import type { TinaCMS } from '@tinacms/toolkit';
 import { buildSchema, print } from 'graphql';
 
 import { diff } from '@graphql-inspector/core';
+import { isSessionExpiredError } from '@toolkit/core/session-expired';
 
 import type { Collection, TinaSchema } from '@tinacms/schema-tools';
 import type { Client } from '../internalClient';
@@ -36,6 +37,22 @@ mutation DeleteDocument($collection: String!, $relativePath: String!){
     __typename
   }
 }`;
+
+export const RENAME_DOCUMENT_GQL = `#graphql
+              mutation RenameDocument($collection: String!, $relativePath: String! $newRelativePath: String!) {
+                updateDocument(collection: $collection, relativePath: $relativePath, params: {relativePath: $newRelativePath}){
+    __typename
+  }
+              }
+            `;
+
+export const CREATE_FOLDER_GQL = `#graphql
+      mutation($collection: String!, $folderName: String!) {
+        createFolder(
+          collection: $collection,
+          relativePath: $folderName
+        ){__typename}
+      }`;
 
 export interface FilterArgs {
   filterField: string;
@@ -82,20 +99,35 @@ export class TinaAdminApi {
     }
   }
 
+  /** False on any failure but an expired session, which is rethrown. */
+  async documentExists(
+    collection: string,
+    relativePath: string
+  ): Promise<boolean> {
+    try {
+      await this.api.request(
+        `#graphql
+        query($collection: String!, $relativePath: String!) {
+          document(collection: $collection, relativePath: $relativePath) {
+            __typename
+          }
+        }`,
+        { variables: { collection, relativePath } }
+      );
+      return true;
+    } catch (error) {
+      if (isSessionExpiredError(error)) throw error;
+      return false;
+    }
+  }
+
   fetchCollections() {
     return this.schema.getCollections();
   }
   async renameDocument({ collection, relativePath, newRelativePath }) {
-    await this.api.request(
-      `#graphql
-              mutation RenameDocument($collection: String!, $relativePath: String! $newRelativePath: String!) {
-                updateDocument(collection: $collection, relativePath: $relativePath, params: {relativePath: $newRelativePath}){
-    __typename
-  }
-              }
-            `,
-      { variables: { collection, relativePath, newRelativePath } }
-    );
+    await this.api.request(RENAME_DOCUMENT_GQL, {
+      variables: { collection, relativePath, newRelativePath },
+    });
 
     if (this.searchClient) {
       const { document: doc } = await this.fetchDocument(
@@ -407,20 +439,11 @@ export class TinaAdminApi {
   }
 
   async createFolder(collection, folderName) {
-    return this.api.request(
-      `#graphql
-      mutation($collection: String!, $folderName: String!) {
-        createFolder(
-          collection: $collection,
-          relativePath: $folderName
-        ){__typename}
-      }`,
-      {
-        variables: {
-          collection,
-          folderName,
-        },
-      }
-    );
+    return this.api.request(CREATE_FOLDER_GQL, {
+      variables: {
+        collection,
+        folderName,
+      },
+    });
   }
 }

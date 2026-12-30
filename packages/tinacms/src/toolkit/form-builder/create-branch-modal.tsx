@@ -38,7 +38,10 @@ import {
   type SaveChoice,
   resolveSaveOptions,
 } from './save-options';
-import { useEditorialWorkflow } from './use-editorial-workflow';
+import {
+  type ExecuteWorkflowOptions,
+  useEditorialWorkflow,
+} from './use-editorial-workflow';
 
 export const CreateBranchModal = ({
   close,
@@ -48,6 +51,8 @@ export const CreateBranchModal = ({
   crudType,
   tinaForm,
   onBaseBranchDeleted,
+  contentOp,
+  onSuccess,
 }: {
   safeSubmit: (editorialWorkflowChoice?: SaveChoice) => Promise<void>;
   close: () => void;
@@ -56,6 +61,9 @@ export const CreateBranchModal = ({
   crudType: string;
   tinaForm?: Form;
   onBaseBranchDeleted?: () => void;
+  contentOp?: ExecuteWorkflowOptions['contentOp'];
+  /** Runs once the change is on the new branch, before `close`. */
+  onSuccess?: () => void;
 }) => {
   const cms = useCMS();
   const tinaApi = cms.api.tina;
@@ -131,6 +139,7 @@ export const CreateBranchModal = ({
       targetBranchExists,
       autoRenameBranch: isGeneratedBranchName,
       isDraft,
+      contentOp,
     });
     if (branchGuardAbortRef.current === abortController) {
       branchGuardAbortRef.current = null;
@@ -147,6 +156,7 @@ export const CreateBranchModal = ({
     });
 
     if (success) {
+      onSuccess?.();
       close();
     }
   };

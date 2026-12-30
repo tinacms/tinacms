@@ -80,6 +80,11 @@ export interface ExecuteWorkflowOptions {
   isDraft?: boolean;
   targetBranchExists?: boolean;
   autoRenameBranch?: boolean;
+  /**
+   * A finished GraphQL operation to run on the new branch. Replaces the document
+   * operation otherwise built from `path`, `values` and `crudType`.
+   */
+  contentOp?: { query: string; variables: Record<string, unknown> };
 }
 
 export interface UseEditorialWorkflowResult {
@@ -138,6 +143,7 @@ export function useEditorialWorkflow(): UseEditorialWorkflowResult {
     isDraft,
     targetBranchExists: precomputedTargetBranchExists,
     autoRenameBranch = false,
+    contentOp,
   }: ExecuteWorkflowOptions): Promise<{ success: boolean; error?: string }> => {
     try {
       if (signal?.aborted) return { success: false };
@@ -163,27 +169,34 @@ export function useEditorialWorkflow(): UseEditorialWorkflowResult {
       setIsExecuting(true);
       setCurrentStep(1);
 
-      const graphql = getEditorialWorkflowMutation(crudType);
+      const buildDocumentOp = async () => {
+        const collection = tinaApi.schema.getCollectionByFullPath(path);
 
-      const collection = tinaApi.schema.getCollectionByFullPath(path);
-
-      let submittedValues = values;
-      if (collection?.ui?.beforeSubmit) {
-        const valOverride = await collection.ui.beforeSubmit({
-          cms,
-          values,
-          form: tinaForm,
-        });
-        if (valOverride) {
-          submittedValues = valOverride;
+        let submittedValues = values;
+        if (collection?.ui?.beforeSubmit) {
+          const valOverride = await collection.ui.beforeSubmit({
+            cms,
+            values,
+            form: tinaForm,
+          });
+          if (valOverride) {
+            submittedValues = valOverride;
+          }
         }
-      }
 
-      const params = tinaApi.schema.transformPayload(
-        collection.name,
-        submittedValues
-      );
-      const relativePath = pathRelativeToCollection(collection.path, path);
+        return {
+          query: getEditorialWorkflowMutation(crudType),
+          variables: {
+            collection: collection.name,
+            params: tinaApi.schema.transformPayload(
+              collection.name,
+              submittedValues
+            ),
+            relativePath: pathRelativeToCollection(collection.path, path),
+          },
+        };
+      };
+      const documentOp = contentOp ? undefined : await buildDocumentOp();
 
       const create = (resolvedBranchName: string) =>
         tinaApi.executeEditorialWorkflow({
@@ -191,14 +204,7 @@ export function useEditorialWorkflow(): UseEditorialWorkflowResult {
           baseBranch,
           prTitle: getEditorialWorkflowPrTitle(resolvedBranchName),
           isDraft,
-          graphQLContentOp: {
-            query: graphql,
-            variables: {
-              collection: collection.name,
-              relativePath,
-              params,
-            },
-          },
+          graphQLContentOp: contentOp ?? documentOp,
           onStatusUpdate: (status) => {
             switch (status.status) {
               case EDITORIAL_WORKFLOW_STATUS.SETTING_UP:
@@ -258,11 +264,12 @@ export function useEditorialWorkflow(): UseEditorialWorkflowResult {
         0
       );
 
-      if (crudType === 'create') {
+      if (crudType === 'create' && documentOp) {
+        const { collection, relativePath } = documentOp.variables;
         const folderPath = relativePath.includes('/')
           ? relativePath.substring(0, relativePath.lastIndexOf('/'))
           : '';
-        window.location.hash = `#/collections/${collection.name}${
+        window.location.hash = `#/collections/${collection}${
           folderPath ? `/${folderPath}` : ''
         }`;
       }

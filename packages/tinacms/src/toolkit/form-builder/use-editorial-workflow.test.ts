@@ -70,6 +70,24 @@ describe('editorial workflow branch naming', () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
+  it('runs a finished operation as given, without a path lookup', async () => {
+    const contentOp = { query: 'createFolder', variables: { folderName: 'a' } };
+    const { result } = renderHook(() => useEditorialWorkflow());
+    await act(async () => {
+      await result.current.executeWorkflow({
+        ...options,
+        // a bare folder path, outside what the lookup accepts
+        path: 'somewhere/else',
+        crudType: 'createFolder',
+        contentOp,
+      });
+    });
+    expect(mocks.executeEditorialWorkflow).toHaveBeenCalledWith(
+      expect.objectContaining({ graphQLContentOp: contentOp })
+    );
+    expect(mocks.beforeSubmit).not.toHaveBeenCalled();
+  });
+
   it('renames a generated default and displays and selects the resulting branch', async () => {
     mocks.listBranches.mockResolvedValue([{ protected: false }]);
     const { result } = renderHook(() => useEditorialWorkflow());

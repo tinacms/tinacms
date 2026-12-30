@@ -31,6 +31,16 @@ describe('formatDefaultBranchName', () => {
   });
 });
 
+describe('formatDefaultBranchName for folders and renames', () => {
+  it.each([
+    ['content/posts/news', 'createFolder', 'posts/news-folder'],
+    ['content/posts/v1.0', 'createFolder', 'posts/v1.0-folder'],
+    ['content/posts/hello.mdx', 'rename', 'posts/hello-rename'],
+  ])('names %s (%s) %s', (path, crudType, expected) => {
+    expect(formatDefaultBranchName(path, crudType)).toBe(expected);
+  });
+});
+
 describe('normalizeBranchName', () => {
   it('collapses repeated and leading/trailing slashes', () => {
     expect(normalizeBranchName('//foo//bar//')).toBe('foo/bar');
