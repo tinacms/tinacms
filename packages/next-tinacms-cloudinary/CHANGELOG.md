@@ -1,5 +1,11 @@
 # next-tinacms-cloudinary
 
+## 27.0.7
+
+### Patch Changes
+
+- [`ba7c466`](https://github.com/tinacms/tinacms/commit/ba7c466db4fd4c3412e084bb0b5df292b286558f) Thanks [@joshbermanssw](https://github.com/joshbermanssw)! - Tidy the output when listing Cloudinary media fails.
+
 ## 27.0.6
 
 ### Patch Changes
