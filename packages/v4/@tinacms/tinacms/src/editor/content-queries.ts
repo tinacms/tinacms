@@ -93,10 +93,10 @@ export const useCollectionDocuments = (
   };
 };
 
-/** The file paths of every listed collection, and whether every list has been read. */
+/** The file paths of every listed collection, and which collections' lists have been read. */
 export const useCollectionsDocumentPaths = (
   collections: readonly string[]
-): { paths: ReadonlySet<string>; settled: boolean } => {
+): { paths: ReadonlySet<string>; read: ReadonlySet<string> } => {
   const content = useContentSlice();
   const branch = useCurrentBranch();
   const results = useQueries({
@@ -110,7 +110,7 @@ export const useCollectionsDocumentPaths = (
     paths: new Set(
       results.flatMap((result) => (result.data ?? []).map(({ path }) => path))
     ),
-    settled: results.every((result) => result.isSuccess),
+    read: new Set(collections.filter((_, at) => results[at]?.isSuccess)),
   };
 };
 

@@ -680,6 +680,69 @@ describe('useCollectionActions', () => {
     }
   );
 
+  describe('a folder rename during a save', () => {
+    it.each(
+      [true, false].flatMap((renameFirst) =>
+        [true, false].flatMap((full) =>
+          [true, false].map((isNew) => ({ renameFirst, full, isNew }))
+        )
+      )
+    )(
+      'keeps the later text on the moved form: rename answers first $renameFirst, full storage $full, new document $isNew',
+      async ({ renameFirst, full, isNew }) => {
+        const from = toFormId('content/posts/a/hello.mdx');
+        const to = toFormId('content/posts/b/hello.mdx');
+        const title = toFieldAddress('title');
+        let answer = () => {};
+        const answered = new Promise<void>((resolve) => {
+          answer = resolve;
+        });
+        const content = provider({
+          renameFolder: vi.fn(async () => {
+            await answered;
+            return {
+              folder: { path: 'b', name: 'b', documentCount: 1 },
+              moved: [{ from, to }],
+              referrers: [],
+            };
+          }),
+        });
+        const { wrapper } = setup(content);
+        if (isNew) {
+          readFormStore().seedNewDocument(from, toFormValues({ title: 'One' }));
+          readFormStore().storeNewDocumentDraft(from, { title: 'One' });
+        } else {
+          keepEditsTo(from, 'One');
+        }
+        readFormStore().setActive(from, title);
+        const { result } = renderHook(() => useCollectionActions('post'), {
+          wrapper,
+        });
+        if (full) refuseWrites(() => true);
+        const sent = readFormStore().forms[from]?.values;
+        // As the save pipeline does: a form that is no longer at its path is left alone.
+        const answerSave = () => {
+          if (readFormStore().forms[from])
+            readFormStore().markSaved(from, sent);
+        };
+        act(() => readFormStore().setFieldValue(from, title, 'Later'));
+        const renaming = result.current.renameFolder('a', 'b');
+        if (!renameFirst) act(answerSave);
+        await act(async () => {
+          answer();
+          await renaming;
+        });
+        if (renameFirst) act(answerSave);
+
+        const state = readFormStore();
+        expect(state.forms[to]?.values).toMatchObject({ title: 'Later' });
+        expect(state.forms[from]).toBeUndefined();
+        expect(state.active?.formId).toBe(to);
+        expect(state.held[to]).toBeUndefined();
+      }
+    );
+  });
+
   it.each([
     'New after a folder rename',
     'New after the kept draft is discarded',

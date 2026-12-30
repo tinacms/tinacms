@@ -1,10 +1,15 @@
 import { QueryClient } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { asResolvedConfig } from '../config';
 import type { ContentProvider } from '../core/content/contract';
 import { definePlugin } from '../core/plugin';
-import { writeDraft } from '../form/drafts';
+import {
+  listStoredDraftIds,
+  writeDraft,
+  writeWaitingDrafts,
+} from '../form/drafts';
 import { toFormId, useFormStore } from '../form/form-store';
 import stringFieldPlugin from '../plugins/fields/string/string-field.plugin';
 import { connectionOf } from '../test/connection';
@@ -127,5 +132,97 @@ describe('the unsaved-only navigator and documents with no file yet', () => {
     expect(
       screen.queryByRole('list', { name: 'Site unsaved documents' })
     ).toBeNull();
+  });
+});
+
+describe('discarding a kept draft while another collection fails to load', () => {
+  const KEPT = toFormId('content/posts/a/gone.mdx');
+  const collection = (name: string, label: string, path: string) => ({
+    name,
+    label,
+    path,
+    format: 'mdx' as const,
+    fields: [{ name: 'title', label: 'Title', type: 'string' as const }],
+  });
+
+  // A folder rename whose draft cannot be stored leaves the waiting copy behind.
+  const keepThroughFailedMove = () => {
+    writeWaitingDrafts(KEPT, [
+      { values: { title: 'Kept' }, baseline: { title: 'Was' } },
+    ]);
+    const write = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new DOMException('full');
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    useFormStore
+      .getState()
+      .moveForm(KEPT, toFormId('content/posts/b/gone.mdx'));
+    write.mockRestore();
+    warn.mockRestore();
+  };
+
+  const renderWithFailing = (failing: string) => {
+    keepThroughFailedMove();
+    const broken = definePlugin({
+      name: 'test:content',
+      provides: ['content'],
+      client: async () => ({
+        default: {
+          slice: () => ({
+            ...provider,
+            list: async (name: string) => {
+              if (name === failing) throw new Error('Server error.');
+              return connectionOf([{ path: EXISTING }]);
+            },
+          }),
+        },
+      }),
+    });
+    onTestFinished(() => localStorage.clear());
+    window.location.hash = '#/collections?unsaved';
+    render(
+      <TinaAdmin
+        config={asResolvedConfig({
+          plugins: [broken, stringFieldPlugin],
+          schema: {
+            collections: [
+              collection('site', 'Site', 'content'),
+              collection('post', 'Posts', 'content/posts'),
+              collection('page', 'Pages', 'content/pages'),
+            ],
+          },
+        })}
+        queryClient={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      />
+    );
+  };
+
+  it('offers Discard once every collection that can hold the file has loaded', async () => {
+    const user = userEvent.setup();
+    renderWithFailing('page');
+
+    await screen.findByText(/Could not load Pages/);
+    await user.click(
+      await screen.findByRole('button', { name: 'Discard edits to gone.mdx' })
+    );
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: /^Discard/ }));
+
+    await waitFor(() => expect(listStoredDraftIds()).not.toContain(KEPT));
+  });
+
+  it.each([
+    ['its own collection', 'post', 'Posts'],
+    ['an outer collection whose folder holds it', 'site', 'Site'],
+  ])('offers no Discard while %s fails to load', async (_, failing, label) => {
+    renderWithFailing(failing);
+
+    await screen.findByText(new RegExp(`Could not load ${label}`));
+    expect(
+      screen.queryByRole('button', { name: 'Discard edits to gone.mdx' })
+    ).toBeNull();
+    expect(listStoredDraftIds()).toContain(KEPT);
   });
 });

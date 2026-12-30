@@ -415,7 +415,7 @@ export const useCollectionActions = (collection: string): CollectionActions => {
           from,
           to
         );
-        readFormStore().moveForm(toFormId(from), toFormId(to));
+        readFormStore().moveForm(toFormId(from), toFormId(to), true);
         invalidate(
           [from, to, ...result.referrers],
           result.referrers.length > 0
@@ -484,13 +484,21 @@ export const useCollectionActions = (collection: string): CollectionActions => {
           to
         );
         const store = readFormStore();
-        const copies = newDraftIdsUnder(fromDirectory).map((path) => ({
-          from: path,
-          to: `${toDirectory}${path.slice(fromDirectory.length)}`,
-        }));
+        const movedFiles = new Set(result.moved.map((pair) => pair.from));
+        // A first save can write the file while its form still reads as new.
+        const copies = newDraftIdsUnder(fromDirectory)
+          .filter((path) => !movedFiles.has(path))
+          .map((path) => ({
+            from: path,
+            to: `${toDirectory}${path.slice(fromDirectory.length)}`,
+          }));
         const pairs = [...result.moved, ...copies];
         for (const pair of pairs) {
-          store.moveForm(toFormId(pair.from), toFormId(pair.to));
+          store.moveForm(
+            toFormId(pair.from),
+            toFormId(pair.to),
+            movedFiles.has(pair.from)
+          );
         }
         invalidate(
           [

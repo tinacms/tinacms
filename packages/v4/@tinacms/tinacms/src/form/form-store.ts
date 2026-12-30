@@ -234,8 +234,13 @@ export interface FormStore {
   /** Puts the waiting copies in the form. Returns the form's new values. */
   resumeWaiting: (formId: FormId) => FormValues | undefined;
   removeForm: (formId: FormId) => void;
-  /** Re-keys a form and its save state to a new path. Stored copies move if storage takes them. */
-  moveForm: (from: FormId, to: FormId) => void;
+  /**
+   * Re-keys a form and its save state to a new path.
+   * Stored copies move if storage takes them.
+   * An open new document stays at the old path if its draft cannot move, unless
+   * `fileMoved` says the server moved its file.
+   */
+  moveForm: (from: FormId, to: FormId, fileMoved?: boolean) => void;
   /** Opens a form on a document that has no file yet. Values are the form's own. */
   seedNewDocument: (
     formId: FormId,
@@ -1142,14 +1147,14 @@ export const useFormStore = create<FormStore>()(
           return keep ? scope.values : values;
         },
 
-        moveForm: (from, to) => {
+        moveForm: (from, to, fileMoved = false) => {
           const { userId, branch } = readFormStore();
           const failed = moveDrafts(from, to, userId, branch) === 'failed';
           const keptNew = failed && readDraft(from, userId, branch)?.new;
           const scope = readFormStore().forms[from];
-          // A new document has no file under `to`. Its open form stays with its
+          // A new document with no file under `to` keeps its open form with its
           // draft.
-          if (keptNew && isEdited(scope) && scope.isNew) {
+          if (!fileMoved && keptNew && isEdited(scope) && scope.isNew) {
             apply(
               (state) => ({
                 failures: withFailure(state.failures, from),

@@ -282,16 +282,25 @@ function MissingDocumentEdits({
 }: {
   collections: CollectionSchema[];
 }) {
-  const { paths, settled } = useCollectionsDocumentPaths(
+  const { paths, read } = useCollectionsDocumentPaths(
     collections.map(({ name }) => name)
   );
   const discard = useFormStore((state) => state.discardStoredDraft);
   const [confirming, setConfirming] = useState<string | null>(null);
   const created = new Set<string>(useNewDocumentIds());
+  // A file is known to be gone once every list that can name it has been read.
+  const isGone = (id: FormId) => {
+    const holders = collections.filter((collection) =>
+      isUnder(id, directoryOf(collection, ''))
+    );
+    return (holders.length > 0 ? holders : collections).every(({ name }) =>
+      read.has(name)
+    );
+  };
   const missing = useUnsavedFormIds().filter(
-    (id) => !paths.has(id) && !created.has(id)
+    (id) => !paths.has(id) && !created.has(id) && isGone(id)
   );
-  if (!settled || missing.length === 0) return null;
+  if (missing.length === 0) return null;
   return (
     <ul
       aria-label='Edits for documents that are gone'
