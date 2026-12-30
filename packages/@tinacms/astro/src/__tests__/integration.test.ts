@@ -460,7 +460,9 @@ describe('tina() integration - dev content invalidation plugin', () => {
 });
 
 describe('tina() integration - astro:build:done', () => {
-  it('emits bridge.js into the client output dir', () => {
+  // With @astrojs/cloudflare 15 the two differ and `build.client` isn't deployed.
+  it('emits bridge.js into the dir Astro passes, not build.client', () => {
+    const outputDir = mkdtempSync(join(tmpdir(), 'tina-output-'));
     const clientDir = mkdtempSync(join(tmpdir(), 'tina-client-'));
     const { integration } = runConfigSetup();
     const logger = { warn: vi.fn(), info: vi.fn() };
@@ -477,11 +479,15 @@ describe('tina() integration - astro:build:done', () => {
       integration.hooks['astro:build:done'] as NonNullable<
         Hooks['astro:build:done']
       >
-    )({ logger } as unknown as BuildDoneArg);
+    )({
+      dir: pathToFileURL(outputDir + sep),
+      logger,
+    } as unknown as BuildDoneArg);
 
-    const bridgePath = join(clientDir, 'admin', 'bridge.js');
+    const bridgePath = join(outputDir, 'admin', 'bridge.js');
     expect(existsSync(bridgePath)).toBe(true);
     expect(readFileSync(bridgePath, 'utf-8').length).toBeGreaterThan(0);
+    expect(existsSync(join(clientDir, 'admin'))).toBe(false);
     expect(logger.warn).not.toHaveBeenCalled();
   });
 });

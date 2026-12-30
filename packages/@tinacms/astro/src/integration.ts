@@ -35,9 +35,6 @@ export default function tina(
   options: TinaIntegrationOptions = {}
 ): AstroIntegration {
   const { middlewareOrder = 'pre' } = options;
-  // Resolved client output dir, captured at config:done and consumed at
-  // build:done (only then is the final output location known).
-  let clientDir: URL | undefined;
   // Whether the Cloudflare adapter is in use, resolved at config:done. The
   // injected Vite plugin reads it lazily (via a thunk) because the plugin is
   // constructed at config:setup, before the adapter is known.
@@ -80,7 +77,6 @@ export default function tina(
         });
       },
       'astro:config:done': ({ config }) => {
-        clientDir = config.build.client;
         // config:done runs before Vite is created and after every integration
         // (including a late-registered adapter) has resolved, so config.adapter
         // is reliable here.
@@ -88,14 +84,14 @@ export default function tina(
           options.cloudflareWorkers ??
           config.adapter?.name === CLOUDFLARE_ADAPTER_NAME;
       },
-      'astro:build:done': ({ logger }) => {
+      'astro:build:done': ({ dir, logger }) => {
         // Build: emit the bridge next to the admin SPA in the *output* tree.
-        // `build.client` is where `public/` is copied to and what every
-        // adapter serves statically, so the bridge ships as a static asset
-        // (some adapters won't emit injected on-demand routes — e.g.
-        // @astrojs/vercel in static mode) without touching the source tree.
-        if (!clientDir) return;
-        emitBridgeAsset(fileURLToPath(new URL('admin/', clientDir)), logger);
+        // `dir` is where Astro put the static files, `public/` included, so the
+        // bridge ships as a static asset (some adapters won't emit injected
+        // on-demand routes — e.g. @astrojs/vercel in static mode) without
+        // touching the source tree. Not `config.build.client`: with
+        // @astrojs/cloudflare 15 that folder isn't the one deployed.
+        emitBridgeAsset(fileURLToPath(new URL('admin/', dir)), logger);
       },
     },
   };
