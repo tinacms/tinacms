@@ -1,4 +1,7 @@
 contact_links:
+  - name: Security Vulnerability 🔒
+    url: https://github.com/tinacms/tinacms/security/policy
+    about: Report a vulnerability in private. Never open a public issue for one. Read the security policy and the threat model first.
   - name: Tina.io Website Issues 📖
     url: https://github.com/tinacms/tinacms.org/issues/new
     about: If you're reporting on Tina.io's website, blog, or documentation please visit the tina.io repository.
