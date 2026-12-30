@@ -388,7 +388,7 @@ const logReport = async (
   }
   if (site.length) {
     log(
-      '\nSite code and `package.json`:\nThe command does not change what this part lists.\n'
+      '\nSite code and `package.json`:\nThe command does not change what this section lists.\n'
     );
     log(format(site));
   }

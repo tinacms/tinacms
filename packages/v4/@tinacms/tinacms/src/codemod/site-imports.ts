@@ -246,6 +246,9 @@ const COMMAND =
   /(?<!@tinacms\/)(?<=^|[\s'"`/&|;()<>])tinacms(?=[\s'"`&|;()<>]|$)/g;
 const CLI_PACKAGE =
   /(?<=^|[\s'"`/&|;()<>])@tinacms\/cli(@[^\s'"`&|;()<>]+)?(?=[\s'"`&|;()<>]|$)/;
+// A runner starts the package. The word after the package is the v3 command.
+const CLI_RUN =
+  /(?<![^\s&|;()<>])(?:npx|bunx|(?:pnpm|yarn) dlx|npm exec)\s+(?:(?:-y|--yes|-q|--quiet|--)\s+)*@tinacms\/cli(?:@[^\s'"`&|;()<>]+)?(?![^\s&|;()<>])/g;
 // The shell drops the quotes around one word alone.
 const QUOTED_WORD =
   /(?<![^\s&|;()<>])(['"])([^\s'"`&|;()<>]+)\1(?![^\s&|;()<>])/g;
@@ -265,15 +268,20 @@ const commandAction = (word?: string, then?: string): string | undefined => {
 /** Empty when the script needs no change. */
 const scriptAction = (script: string): string => {
   const words = script.replace(QUOTED_WORD, '$2');
+  const nextWords = (match: RegExpExecArray) =>
+    NEXT_WORDS.exec(words.slice(match.index + match[0].length));
   const actions = [...words.matchAll(COMMAND)].map((match) => {
-    const next = NEXT_WORDS.exec(words.slice(match.index + match[0].length));
+    const next = nextWords(match);
     return commandAction(next?.[1], next?.[2]);
   });
+  for (const match of words.matchAll(CLI_RUN)) {
+    const next = nextWords(match);
+    if (next) actions.push(commandAction(next[1], next[2]));
+  }
   if (CLI_PACKAGE.test(words)) actions.push(V3_CLI);
   return [...new Set(actions.filter(Boolean))].join(' ');
 };
 
-/** The package that an `npm:<name>@<range>` value installs. */
 const aliasTarget = (value: string): string | undefined => {
   if (!value.startsWith('npm:')) return undefined;
   const spec = value.slice('npm:'.length);
@@ -281,18 +289,20 @@ const aliasTarget = (value: string): string | undefined => {
   return at > 0 ? spec.slice(0, at) : spec;
 };
 
+const actionOf = (name: string): string | undefined => {
+  if (name === 'tinacms') return TINACMS_PACKAGE;
+  return Object.hasOwn(PACKAGES, name) ? PACKAGES[name] : undefined;
+};
+
 /** `key` is the name in the list, which an alias can differ from. */
 const dependencyAction = (key: string, value: string): string | undefined => {
-  const name = aliasTarget(value) ?? key;
-  // The v4 `@tinacms/ui` is private, so only a workspace can hold it.
+  // An `npm:` value can also hold only a range or a tag, as `npm:^3.1.0` does.
+  const target = aliasTarget(value);
+  const name = target && actionOf(target) ? target : key;
+  // The v4 `@tinacms/ui` is private. Only a workspace can hold it.
   if (name === '@tinacms/ui' && value.startsWith('workspace:'))
     return undefined;
-  const action =
-    name === 'tinacms'
-      ? TINACMS_PACKAGE
-      : Object.hasOwn(PACKAGES, name)
-        ? PACKAGES[name]
-        : undefined;
+  const action = actionOf(name);
   if (!action || name === key) return action;
   return `It is an alias of \`${name}\`. ${action}`;
 };
@@ -311,7 +321,7 @@ const packageItems = ({ file, text }: ReadFile): Item[] => {
         file,
         pos: 0,
         kind: 'file',
-        title: 'unreadable `package.json`',
+        title: 'invalid `package.json`',
         action: 'This command cannot parse it. Check it by hand.',
       },
     ];

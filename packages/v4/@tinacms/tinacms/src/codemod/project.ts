@@ -145,8 +145,7 @@ const compilerOptions = (
   };
 };
 
-/** The `import X = require()` of `name` in a file. */
-export const requireOf = (
+const requireOf = (
   source: ts.SourceFile,
   name: string
 ): ts.ImportEqualsDeclaration | undefined =>

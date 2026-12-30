@@ -122,7 +122,13 @@ const referencesTo = (
   // A JSDoc type is code to the type checker only in a JavaScript file.
   const javascript = /\.(jsx?|mjs)$/.test(source.fileName);
   const visit = (node: ts.Node) => {
-    if (ts.isImportDeclaration(node) || ts.isJSDocLinkLike(node)) return;
+    if (ts.isJSDocLinkLike(node)) return;
+    if (ts.isImportDeclaration(node)) {
+      // The JSDoc above an import can use the name too.
+      if (javascript)
+        node.getChildren(source).filter(ts.isJSDoc).forEach(visit);
+      return;
+    }
     if (
       ts.isIdentifier(node) &&
       node.text === specifier.name.text &&
