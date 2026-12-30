@@ -18,6 +18,7 @@ import {
 } from '../editor/collection-tree';
 import type { FolderSummary } from '../core/content/contract';
 import {
+  type FormId,
   useFormStore,
   useNewDocumentIds,
   useUnsavedFormIds,
