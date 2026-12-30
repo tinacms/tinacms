@@ -72,7 +72,11 @@ A rich-text `defaultValue` is written in stored form, which is the codec's sourc
 string. With the default codec, that is markdown:
 
 ```ts
-{ type: 'rich-text', name: 'body', defaultValue: 'Write something here.\n\n- First point' }
+const body: FieldDefinition = {
+  type: 'rich-text',
+  name: 'body',
+  defaultValue: 'Write something here.\n\n- First point',
+};
 ```
 
 ## The codec: what the file holds, and what the editor edits
@@ -112,7 +116,12 @@ the same parser v3 used, so a v3 content folder opens unchanged. A field can
 override it:
 
 ```ts
-{ type: 'rich-text', name: 'body', isBody: true, codec: myCodec }
+const body: FieldDefinition = {
+  type: 'rich-text',
+  name: 'body',
+  isBody: true,
+  codec: myCodec,
+};
 ```
 
 `codecFor(node)` resolves it, and lives beside the default rather than beside the
