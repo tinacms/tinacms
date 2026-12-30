@@ -220,6 +220,37 @@ describe('usePreviewConnection reference resolution', () => {
   });
 });
 
+describe('usePreviewConnection after a branch move', () => {
+  it.each([
+    ['drops a form without edits', undefined, REFERENCED_PATH],
+    ['keeps a form with edits', 'Typed', { title: 'Typed' }],
+  ])('%s when the new branch has no file', async (_, typed, shown) => {
+    const iframe = fakeIframe();
+    renderWithReference(iframe.ref, async () => null);
+    await screen.findByLabelText(/^Title\b/);
+    const referenced = toFormId(REFERENCED_PATH);
+    const title = toFieldAddress('title');
+    act(() => {
+      const store = useFormStore.getState();
+      store.registerForm(referenced, { [title]: 'Old branch' });
+      if (typed) store.setFieldValue(referenced, title, typed);
+      store.setBranch(store.branch, [], [referenced]);
+    });
+    hear(iframe);
+
+    const lastValues = () =>
+      iframe.postMessage.mock.calls.findLast(
+        ([message]) => message.type === 'tina:values'
+      )?.[0];
+    await waitFor(() =>
+      expect(lastValues()).toEqual(
+        valuesMessage({ title: 'Hello', page: shown })
+      )
+    );
+    expect(referenced in useFormStore.getState().forms).toBe(Boolean(typed));
+  });
+});
+
 describe('usePreviewConnection', () => {
   it('answers the ready handshake with the registered document', async () => {
     const iframe = fakeIframe();

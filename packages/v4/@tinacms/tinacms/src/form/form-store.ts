@@ -35,6 +35,12 @@ export const toFormId = (path: string): FormId => {
   return path as FormId;
 };
 
+/** A document on one branch. */
+export type EditKey = Brand<string, 'EditKey'>;
+
+const toEditKey = (formId: FormId, branch: string | undefined): EditKey =>
+  `${formId}@@${branch ?? ''}` as EditKey;
+
 export type FormValues = Record<FieldAddress, unknown>;
 
 /** The ids of the open forms, typed. */
@@ -149,7 +155,7 @@ export interface FormStore {
    * ordinary branch switch keeps this record. A reload or a user change clears
    * it.
    */
-  edited: Partial<Record<string, true>>;
+  edited: ReadonlySet<EditKey>;
   /** Forms whose newest edits are not confirmed written to storage. */
   unstored: Partial<Record<FormId, true>>;
   /** Counts failed writes per form, so the warning shows even when a later write succeeds. */
@@ -189,7 +195,8 @@ export interface FormStore {
   /**
    * Resets the per-branch state on a branch change. The `carry` forms move to
    * the new branch with their save state and their stored drafts. The `moved`
-   * forms move too. They lose their save state. A `moved` form with unsaved
+   * forms move too. They lose their save state and a pending Save press, as
+   * that press cannot end on the new branch. A `moved` form with unsaved
    * edits takes its stored drafts. A `moved` form without them takes only the
    * waiting copies. It does so only if this tab edited the document on the
    * branch it leaves. The store marks each `moved` form. Its first save then
@@ -400,9 +407,6 @@ const carriedEntries = (
   moved: pickForms(state.moved, carry),
 });
 
-const editKey = (formId: FormId, branch: string | undefined) =>
-  `${formId}@@${branch ?? ''}`;
-
 const sameDraft = (a: StoredDraft, b: StoredDraft) =>
   JSON.stringify(a) === JSON.stringify(b);
 
@@ -555,7 +559,7 @@ export const useFormStore = create<FormStore>()(
         draftsVersion: 0,
         waiting: {},
         held: {},
-        edited: {},
+        edited: new Set(),
         unstored: {},
         failures: {},
         swapFailures: {},
@@ -759,7 +763,7 @@ export const useFormStore = create<FormStore>()(
           );
           // Nor are the waiting copies of a document this tab never edited.
           const hasEdited = (formId: FormId) =>
-            before.edited[editKey(formId, before.branch)] === true;
+            before.edited.has(toEditKey(formId, before.branch));
           const keptBy = (formId: FormId) => {
             if (!clean.includes(formId)) return undefined;
             return hasEdited(formId) ? 'live' : 'all';
@@ -801,13 +805,13 @@ export const useFormStore = create<FormStore>()(
             const kept = carriedEntries(state, carried);
             return {
               ...kept,
-              edited: carried.filter(hasEdited).reduce(
-                (edited, formId) => ({
-                  ...edited,
-                  [editKey(formId, branch)]: true as const,
-                }),
-                state.edited
-              ),
+              savePending: moved.reduce(withoutKey, kept.savePending),
+              edited: new Set([
+                ...state.edited,
+                ...carried
+                  .filter(hasEdited)
+                  .map((formId) => toEditKey(formId, branch)),
+              ]),
               branch,
               branchEpoch: state.branchEpoch + 1,
               // A copy that stayed under the old branch is not on this one.
@@ -934,7 +938,7 @@ export const useFormStore = create<FormStore>()(
               saves: {},
               waiting: {},
               held: {},
-              edited: {},
+              edited: new Set(),
               unstored: {},
               failures: {},
               swapFailures: {},
@@ -1030,10 +1034,9 @@ export const useFormStore = create<FormStore>()(
                   errors: isEdited(scope) ? scope.errors : {},
                 },
               },
-              edited: {
-                ...state.edited,
-                [editKey(formId, state.branch)]: true as const,
-              },
+              edited: new Set(state.edited).add(
+                toEditKey(formId, state.branch)
+              ),
             };
           }, DEVTOOLS_ACTION.setFieldValue),
 
@@ -1175,10 +1178,7 @@ export const useFormStore = create<FormStore>()(
             return {
               edited: keep
                 ? current.edited
-                : {
-                    ...current.edited,
-                    [editKey(formId, branch)]: true as const,
-                  },
+                : new Set(current.edited).add(toEditKey(formId, branch)),
               forms: keep
                 ? current.forms
                 : {
@@ -1238,11 +1238,8 @@ export const useFormStore = create<FormStore>()(
               saves: rekey(state.saves),
               waiting: rekey(state.waiting),
               held: rekey(state.held),
-              edited: state.edited[editKey(from, state.branch)]
-                ? {
-                    ...state.edited,
-                    [editKey(to, state.branch)]: true as const,
-                  }
+              edited: state.edited.has(toEditKey(from, state.branch))
+                ? new Set(state.edited).add(toEditKey(to, state.branch))
                 : state.edited,
               unstored: rekey(state.unstored),
               failures: rekey(state.failures),

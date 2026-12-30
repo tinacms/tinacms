@@ -21,6 +21,8 @@ import {
   type FormId,
   type FormStore,
   type FormValues,
+  formStatus,
+  isEdited,
   toDocument,
   toFormId,
   useFormStore,
@@ -190,8 +192,21 @@ function createHandlers(deps: Deps) {
       contentKeys.document(collection, path, branch)
     )?.document;
 
+  // A form that moved with a branch switch can have no file on the new branch.
+  // Without unsaved text it goes, as an ordinary switch drops it.
+  const dropIfGone = ({ collection, path }: ReferenceTarget) => {
+    const formId = toFormId(path);
+    const { moved, forms, removeForm } = useFormStore.getState();
+    const scope = forms[formId];
+    if (!moved[formId] || formStatus(scope) === 'dirty') return;
+    if (isEdited(scope) && scope.isNew) return;
+    const key = contentKeys.document(collection, path, branch);
+    if (queryClient.getQueryData(key) === null) removeForm(formId);
+  };
+
   // A referenced document's live form wins over its saved copy.
   const resolveReference = (reference: ReferenceTarget) => {
+    dropIfGone(reference);
     const live = forms()[toFormId(reference.path)];
     if (!live) return cachedDocument(reference);
     const collection = collections.find(

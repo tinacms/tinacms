@@ -4171,6 +4171,47 @@ describe('Save to new branch', () => {
       expectUnsaved();
     });
 
+    it('leaves Save working when a Save press was still reading the branch list', async () => {
+      let release: () => void = () => {};
+      const { user, finish } = await startBranchSave(
+        undefined,
+        async (user) => {
+          await goTo(hashOf(B));
+          await user.type(titleField(), ' typed');
+          updateError = new ContentError('branch-not-found');
+          const errors = vi
+            .spyOn(console, 'error')
+            .mockImplementation(() => {});
+          onTestFinished(() => errors.mockRestore());
+          await pressSave(user);
+          const dialog = await screen.findByRole('dialog', { name: /deleted/ });
+          await user.click(
+            within(dialog).getByRole('button', { name: 'Cancel' })
+          );
+          await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+          updateError = undefined;
+          listOmits = 'feature/news';
+          holdNextList = new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          await pressSave(user);
+        },
+        { deletedBranchTo: NEW }
+      );
+      await goTo(hashOf(B));
+      await user.type(titleField(), '!');
+      await finish();
+      await act(async () => release());
+      await pressSave(user);
+
+      await waitFor(() => expect(updates).toHaveLength(1));
+      expect(updates[0]).toMatchObject({
+        branch: NEW,
+        path: B,
+        value: { title: 'Other typed!' },
+      });
+    });
+
     it('takes a document that was left before the save ended', async () => {
       const { user, finish } = await startBranchSave();
       await typeInB(user);

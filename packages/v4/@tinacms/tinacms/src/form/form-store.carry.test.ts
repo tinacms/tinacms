@@ -430,6 +430,20 @@ describe('forms a save to a new branch takes along', () => {
     expect(store.getState().moved[postB]).toBe(true);
   });
 
+  it('ends a pending Save press of a moved form, and keeps a carried one', () => {
+    const stop = editOnMain();
+    store.getState().setSavePending(postB, true);
+    store.getState().setBranch(NEW, [postA], [postB]);
+    stop();
+
+    expect(store.getState().savePending).toEqual({ [postA]: true });
+  });
+
+  it('does not index the edit record with a form id', () => {
+    // @ts-expect-error the record takes an EditKey, not a FormId
+    expect(store.getState().edited.has(postA)).toBe(false);
+  });
+
   it('keeps a new document new through the move', () => {
     const fresh = toFormId('posts/new.mdx');
     store.getState().setBranch('main');
