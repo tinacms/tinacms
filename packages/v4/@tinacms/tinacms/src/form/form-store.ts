@@ -4,7 +4,6 @@ import { devtools } from 'zustand/middleware';
 import { useShallow } from 'zustand/react/shallow';
 import { type FieldAddress, toFieldAddress } from '../core/field/address';
 import { type FieldEquality, STRUCTURAL_EQUALITY } from '../core/form/compare';
-import { invariant } from '../core/invariant';
 import type { TinaDocument } from '../core/schema/types';
 import {
   type DraftUserScope,
