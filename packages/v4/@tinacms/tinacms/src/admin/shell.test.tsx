@@ -4239,10 +4239,12 @@ describe('Save to new branch', () => {
         );
         await typeInB(user);
         await finish();
+        const hookRuns = beforeSaveCalls;
         if (control === 'Save') await pressSave(user);
         else await saveAll(user);
         await waitFor(() => expect(titleField()).toHaveValue('Theirs'));
         expect(updates).toHaveLength(0);
+        expect(beforeSaveCalls).toBe(hookRuns);
         await user.click(await screen.findByRole('button', { name: 'Resume' }));
         await waitFor(() => expect(titleField()).toHaveValue('Other typed'));
         expect(updates).toHaveLength(0);

@@ -733,6 +733,7 @@ export const useFormStore = create<FormStore>()(
             apply(
               (state) => ({
                 saves: moved.reduce(withoutKey, state.saves),
+                savePending: moved.reduce(withoutKey, state.savePending),
                 saveAll: IDLE_SAVE_ALL,
                 moved: moved.reduce(
                   (all, formId) => ({ ...all, [formId]: true as const }),
@@ -805,7 +806,6 @@ export const useFormStore = create<FormStore>()(
             const kept = carriedEntries(state, carried);
             return {
               ...kept,
-              savePending: moved.reduce(withoutKey, kept.savePending),
               edited: new Set([
                 ...state.edited,
                 ...carried

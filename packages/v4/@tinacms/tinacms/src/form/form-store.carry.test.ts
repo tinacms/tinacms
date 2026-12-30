@@ -430,10 +430,13 @@ describe('forms a save to a new branch takes along', () => {
     expect(store.getState().moved[postB]).toBe(true);
   });
 
-  it('ends a pending Save press of a moved form, and keeps a carried one', () => {
+  it.each([
+    ['a new branch name', NEW],
+    ['the same branch name', 'main'],
+  ])('ends a pending Save press of a moved form on %s', (_, branch) => {
     const stop = editOnMain();
     store.getState().setSavePending(postB, true);
-    store.getState().setBranch(NEW, [postA], [postB]);
+    store.getState().setBranch(branch, [postA], [postB]);
     stop();
 
     expect(store.getState().savePending).toEqual({ [postA]: true });
@@ -472,6 +475,7 @@ describe('forms a save to a new branch takes along', () => {
     expect(store.getState().forms[postB]).toBeDefined();
     expect(store.getState().waiting[postB]).toBeUndefined();
     expect(readWaitingDrafts(postB, undefined, NEW)).toEqual([]);
+    expect(readDraft(postB, undefined, NEW)).toBeUndefined();
     expect(readWaitingDrafts(postB, undefined, 'main')).toMatchObject([
       waiting,
     ]);
@@ -516,6 +520,7 @@ describe('forms a save to a new branch takes along', () => {
       expect(readWaitingDrafts(postB, undefined, NEW)).toEqual(own);
       expect(readWaitingDrafts(postB, undefined, 'main')).toEqual([]);
       expect(readDraft(postB, undefined, 'main')).toMatchObject(theirs);
+      expect(readDraft(postB, undefined, NEW)).toBeUndefined();
     }
   );
 });

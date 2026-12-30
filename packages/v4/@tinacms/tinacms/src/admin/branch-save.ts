@@ -11,6 +11,7 @@ import {
   AfterSaveHookError,
   AfterSaveHookWarning,
   FormValidationError,
+  type SaveSteps,
   type SaveTarget,
   StaleSaveError,
   type ToastScope,
@@ -134,6 +135,7 @@ export interface BranchSaveDeps {
   readBranchNames: () => Promise<string[] | undefined>;
   /** An ordinary save on the current branch. */
   write: SaveWrite;
+  check: SaveSteps['check'];
   /** Opens the document, so its Save button can act on a one-shot request. */
   openDocument: (record: BranchSave) => void;
   takeSavedVersion: TakeSavedVersion;
@@ -542,7 +544,7 @@ async function saveOnNewBranch(
   deps: BranchSaveDeps,
   record: BranchSave
 ): Promise<void> {
-  const { runtime, write } = deps;
+  const { runtime, write, check } = deps;
   const { run } = record;
   const target = targetOf(runtime, record);
   if (!target) return;
@@ -552,6 +554,7 @@ async function saveOnNewBranch(
     await saveDocument(target, () => readFormBindings(record.formId), {
       ticket,
       toNewBranch: true,
+      check,
       write: (value) =>
         write({ collection: record.collection, path: record.path, value }),
     });

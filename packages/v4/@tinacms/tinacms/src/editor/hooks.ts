@@ -37,6 +37,7 @@ import {
   type RpcProxy,
   createRpcClient,
 } from '../rpc/proxy';
+import { useCheckMovedDocument } from './content-queries';
 import {
   FieldActiveContext,
   FieldAddressContext,
@@ -328,6 +329,7 @@ export function useFormSave(): () => Promise<void> {
   const scope = useFormScope('form-save-outside-provider', 'useFormSave');
   const { formId, path, collection, onSave, hooks } = scope;
   const validators = runtime?.validators;
+  const check = useCheckMovedDocument();
   return useCallback(
     () =>
       saveDocument(
@@ -340,9 +342,9 @@ export function useFormSave(): () => Promise<void> {
           validators: validators ?? new Map(),
         },
         () => readFormBindings(formId),
-        { write: onSave }
+        { check, write: onSave }
       ),
-    [formId, path, collection, hooks, registry, validators, onSave]
+    [formId, path, collection, hooks, registry, validators, onSave, check]
   );
 }
 

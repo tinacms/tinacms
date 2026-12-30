@@ -33,13 +33,13 @@ import {
   isStaleTicket,
   takeScopeTicket,
   toDocument,
-  toFormId,
   toFormValues,
   useFormStore,
   valuesEqual,
 } from '../form/form-store';
 import { ingestShape } from '../core/form/ingest';
 import { RpcError } from '../rpc/proxy';
+import type { SaveTarget } from './save-pipeline';
 import { type SavedDocument, TinaRuntimeContext } from './context';
 import { isMissingRouteError } from './rpc-errors';
 import {
@@ -273,41 +273,8 @@ export const useSaveDocument = (): DocumentSave => {
       throw toServerSaveError(cause);
     }
   };
-  const reread = useRereadDocument();
-  const checkMovedDocument = async ({
-    collection,
-    path,
-    value,
-  }: SaveDocumentInput) => {
-    const { moved, forms } = useFormStore.getState();
-    const scope = forms[toFormId(path)];
-    const schema = schemaOf(collection);
-    if (!moved[toFormId(path)] || !isEdited(scope) || !schema) return;
-    const own = documentShapeOf(schema, toDocument(scope.values)[TEMPLATE_KEY]);
-    const sent = documentShapeOf(schema, value[TEMPLATE_KEY]);
-    if (sent?.template !== own?.template) {
-      throw new ContentError('invalid-template');
-    }
-    const ticket = takeScopeTicket();
-    const stale = () => isStaleTicket(ticket);
-    const file = await reread(collection, path, stale);
-    if (stale()) throw new ContentError('conflict');
-    if (!file) return;
-    const shape = documentShapeOf(schema, file.document[TEMPLATE_KEY]);
-    if (!shape || shape.template !== own?.template) {
-      throw new ContentError('invalid-template');
-    }
-    const theirs = ingestShape(file.document, shape, {
-      documentPath: path,
-      registry: runtime.registry,
-    });
-    if (!valuesEqual(toFormValues(theirs), scope.baseline, scope.equal)) {
-      throw new ContentError('conflict');
-    }
-  };
   const mutation = useMutation({
     mutationFn: async (input: SaveDocumentInput): Promise<SavedEntry> => {
-      await checkMovedDocument(input);
       if (savesThroughServer(input.collection)) return saveThroughServer(input);
       if (input.isNew) {
         invariant(
@@ -351,6 +318,48 @@ export const useSaveDocument = (): DocumentSave => {
     },
   });
   return { save: mutation.mutateAsync, isSaving: mutation.isPending };
+};
+
+/**
+ * The `check` step of a save on the current branch. A document that moved there
+ * with a branch switch is read again, and the save stops when the file differs
+ * from what the editor started from.
+ */
+export const useCheckMovedDocument = (): ((
+  target: Pick<SaveTarget, 'formId' | 'path' | 'collection'>,
+  values: TinaDocument
+) => Promise<void>) => {
+  const runtime = use(TinaRuntimeContext);
+  const reread = useRereadDocument();
+  return async ({ formId, path, collection }, values) => {
+    const { moved, forms } = useFormStore.getState();
+    const scope = forms[formId];
+    if (!moved[formId] || !isEdited(scope) || !runtime) return;
+    const own = documentShapeOf(
+      collection,
+      toDocument(scope.values)[TEMPLATE_KEY]
+    );
+    const sent = documentShapeOf(collection, values[TEMPLATE_KEY]);
+    if (sent?.template !== own?.template) {
+      throw new ContentError('invalid-template');
+    }
+    const ticket = takeScopeTicket();
+    const stale = () => isStaleTicket(ticket);
+    const file = await reread(collection.name, path, stale);
+    if (stale()) throw new ContentError('conflict');
+    if (!file) return;
+    const shape = documentShapeOf(collection, file.document[TEMPLATE_KEY]);
+    if (!shape || shape.template !== own?.template) {
+      throw new ContentError('invalid-template');
+    }
+    const theirs = ingestShape(file.document, shape, {
+      documentPath: path,
+      registry: runtime.registry,
+    });
+    if (!valuesEqual(toFormValues(theirs), scope.baseline, scope.equal)) {
+      throw new ContentError('conflict');
+    }
+  };
 };
 
 export const useInvalidateContent = (): (() => Promise<void>) => {

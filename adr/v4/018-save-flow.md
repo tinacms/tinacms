@@ -27,7 +27,7 @@ The client sends the **JSON content value**; the Data Layer serializes it via th
 Commit granularity, branching, publish, squash, and PRs are therefore **not v4 core**.
 
 ### 4. Concurrency is not core; the contract merely allows it
-Conflict detection is a **Data-Layer concern** (like granularity). Local emits none (single editor — overwrite). The **content contract permits a conflict response** (a write may carry a base reference and be rejected as stale), and the **client handles it gracefully** (refetch + prompt) if one ever comes back — but core **mandates no detection**.
+Conflict detection is a **Data-Layer concern** (like granularity). Local emits none (single editor — overwrite). The **content contract permits a conflict response** (a write may carry a base reference and be rejected as stale), and the **client handles it gracefully** (refetch + prompt) if one ever comes back — but core **mandates no detection**. One exception: when a save to a new branch moves another document's unsaved edits there, the admin checks that document before its first save, and shows the same prompt if the file is different.
 
 ## Consequences
 

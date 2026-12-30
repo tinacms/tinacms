@@ -449,6 +449,8 @@ export interface SaveTarget {
 }
 
 export interface SaveSteps {
+  /** Runs before `beforeSave`. A throw stops the save with nothing written. */
+  check?: (target: SaveTarget, values: TinaDocument) => Promise<void>;
   /** Writes the document after `beforeSave`. */
   write?: SaveHandler | null;
   /** Runs once the write resolves and the form is marked saved, before `afterSave`. */
@@ -541,6 +543,7 @@ export function saveDocument(
   target: SaveTarget,
   bindings: () => FormBindings | undefined,
   {
+    check,
     write,
     afterWrite,
     onStage,
@@ -566,6 +569,17 @@ export function saveDocument(
         validateWithoutForm(target);
       }
       stopIfStale();
+      if (check) {
+        const form = bindings();
+        const checked = form
+          ? form.getValues()
+          : toDocument(useFormStore.getState().forms[formId]?.values ?? {});
+        try {
+          await check(target, checked);
+        } finally {
+          stopIfStale();
+        }
+      }
       const open = useFormStore.getState().forms[formId];
       const current = bindings();
       const values = current
