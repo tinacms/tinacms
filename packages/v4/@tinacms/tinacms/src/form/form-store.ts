@@ -111,7 +111,7 @@ export const IDLE_SAVE_ALL: SaveAllState = {
 
 export type FieldErrors = Partial<Record<FieldAddress, string[]>>;
 
-export type OpenForm =
+type OpenForm =
   | {
       readonly status: 'pristine';
       readonly values: FormValues;
@@ -220,13 +220,8 @@ export interface FormStore {
   /**
    * Stores the form's edits as a waiting copy marked `conflict`, then resets the
    * form to `theirs`. Returns false, and changes nothing, when the copy cannot be stored.
-   * Returns `'included'` when `theirs` already holds every value: no copy is
-   * stored, and the form's failed save is cleared.
    */
-  setAsideForConflict: (
-    formId: FormId,
-    theirs: FormValues
-  ) => boolean | 'included';
+  setAsideForConflict: (formId: FormId, theirs: FormValues) => boolean;
   restoreSavePhase: (
     formId: FormId,
     previous: FormStore['saves'][FormId]
@@ -339,13 +334,6 @@ export const offeredCopies = (
     );
   return held ? undefined : copies;
 };
-
-// The same set when it already holds the key, so a keystroke copies nothing.
-const withEditKey = (
-  edited: ReadonlySet<EditKey>,
-  key: EditKey
-): ReadonlySet<EditKey> =>
-  edited.has(key) ? edited : new Set(edited).add(key);
 
 const withoutNew = ({ isNew: _created, ...rest }: EditedForm): EditedForm =>
   rest;
@@ -903,24 +891,6 @@ export const useFormStore = create<FormStore>()(
           const { userId, branch, forms } = readFormStore();
           const scope = forms[formId];
           if (!scope) return false;
-          const saved: OpenForm = {
-            status: 'pristine',
-            values: { ...theirs },
-            equal: scope.equal,
-          };
-          // Nothing to set aside: the file already holds every value of the
-          // form, so the failed save has nothing left to write.
-          if (valuesEqual(theirs, scope.values, scope.equal)) {
-            apply((state) => {
-              const { [formId]: _failed, ...saves } = state.saves;
-              return {
-                forms: { ...state.forms, [formId]: saved },
-                saves,
-                saveAll: withoutFailedResult(state.saveAll, formId),
-              };
-            }, DEVTOOLS_ACTION.setAsideForConflict);
-            return 'included';
-          }
           const copy: StoredDraft = {
             values: toDocument(scope.values),
             // What the editor started from, so Resume puts back only their changes.
@@ -935,7 +905,14 @@ export const useFormStore = create<FormStore>()(
           }
           apply(
             (state) => ({
-              forms: { ...state.forms, [formId]: saved },
+              forms: {
+                ...state.forms,
+                [formId]: {
+                  status: 'pristine',
+                  values: { ...theirs },
+                  equal: scope.equal,
+                },
+              },
               waiting: { ...state.waiting, [formId]: copies },
               hidden: withoutKey(state.hidden, formId),
               promptDown: withoutKey(state.promptDown, formId),
@@ -1069,8 +1046,7 @@ export const useFormStore = create<FormStore>()(
                   errors: isEdited(scope) ? scope.errors : {},
                 },
               },
-              edited: withEditKey(
-                state.edited,
+              edited: new Set(state.edited).add(
                 toEditKey(formId, state.branch)
               ),
             };

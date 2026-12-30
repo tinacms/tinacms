@@ -495,16 +495,6 @@ const validateWithoutForm = (target: SaveTarget): void => {
   throw new FormValidationError();
 };
 
-// Checks the values of the mounted form, else the values the store holds.
-const checkMoved = (
-  target: SaveTarget,
-  bindings: () => FormBindings | undefined,
-  check: NonNullable<SaveSteps['check']>
-): Promise<void> => {
-  const held = useFormStore.getState().forms[target.formId]?.values;
-  return check(target, bindings()?.getValues() ?? toDocument(held ?? {}));
-};
-
 // A refusal with field errors that the form can show and list.
 export const isServerFieldRefusal = (cause: unknown): cause is ContentError => {
   if (cause instanceof ContentError) {
@@ -576,9 +566,16 @@ export function saveDocument(
     async (report) => {
       stage('validate');
       forgetServerErrors(formId);
-      // Only a moved document awaits here: an ordinary save gains no `await`.
-      if (check && useFormStore.getState().moved[formId]) {
-        await checkMoved(target, bindings, check).finally(stopIfStale);
+      const { moved, forms } = useFormStore.getState();
+      if (check && moved[formId]) {
+        try {
+          await check(
+            target,
+            bindings()?.getValues() ?? toDocument(forms[formId]?.values ?? {})
+          );
+        } finally {
+          stopIfStale();
+        }
       }
       const mounted = bindings();
       if (mounted) {

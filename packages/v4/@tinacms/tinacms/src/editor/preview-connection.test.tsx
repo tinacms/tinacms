@@ -274,26 +274,6 @@ describe('usePreviewConnection after a branch move', () => {
     );
   });
 
-  it('answers for the open document while it is still unread', async () => {
-    const iframe = fakeIframe();
-    renderWithReference(iframe.ref, async () => file);
-    await screen.findByRole('textbox', { name: /^title\b/i });
-    act(() => {
-      const store = useFormStore.getState();
-      const open = toFormId(path);
-      store.setBranch(store.branch, [], [open]);
-    });
-    iframe.postMessage.mockClear();
-    hear(iframe);
-
-    await waitFor(() =>
-      expect(iframe.postMessage).toHaveBeenCalledWith(
-        expect.objectContaining({ type: 'tina:values' }),
-        window.origin
-      )
-    );
-  });
-
   it.each([
     ['skips an untouched form', undefined, false],
     ['sends a form with edits', 'Typed', true],

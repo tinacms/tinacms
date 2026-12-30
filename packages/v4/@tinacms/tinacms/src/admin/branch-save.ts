@@ -51,7 +51,7 @@ export type BranchSaveRetry =
 
 export type TakeSavedVersion = (
   target: ConflictTarget
-) => Promise<boolean | 'dropped' | 'included'>;
+) => Promise<boolean | 'dropped'>;
 
 /** One Save to a new branch, from the dialog's confirm to the editor closing its card. Never persisted. */
 export interface BranchSave {
@@ -243,7 +243,7 @@ const settleConflict = async (
   // The save still runs while it reads: Save elsewhere and the Status bar say so.
   store.setSavePhase(formId, { phase: 'saving', toNewBranch: true });
   const reading = useFormStore.getState().saves[formId];
-  let taken: Awaited<ReturnType<TakeSavedVersion>>;
+  let taken: boolean | 'dropped';
   try {
     taken = await takeSavedVersion({ ...target, ticket });
   } finally {
@@ -257,8 +257,7 @@ const settleConflict = async (
   }
   if (taken === false) return false;
   // The open form shows Resume. With no form open, the card has to say it.
-  // A version that includes the edits leaves nothing to say.
-  if (taken !== true || readFormBindings(formId)) {
+  if (taken === 'dropped' || readFormBindings(formId)) {
     if (live(record.run)) closeCard();
     return true;
   }

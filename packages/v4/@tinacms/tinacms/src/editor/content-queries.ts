@@ -27,14 +27,8 @@ import {
   scalarItemOf,
   TEMPLATE_KEY,
 } from '../core/schema/children';
-import type { FieldRegistry } from '../core/field/registry';
-import type {
-  CollectionSchema,
-  FieldSchema,
-  TinaDocument,
-} from '../core/schema/types';
+import type { FieldSchema, TinaDocument } from '../core/schema/types';
 import {
-  type OpenForm,
   isEdited,
   isStaleTicket,
   takeScopeTicket,
@@ -326,34 +320,6 @@ export const useSaveDocument = (): DocumentSave => {
   return { save: mutation.mutateAsync, isSaving: mutation.isPending };
 };
 
-// Throws unless the file has the form's template and the values its edits
-// started from.
-const assertUnchangedFile = (
-  file: TinaDocument,
-  {
-    schema,
-    template,
-    path,
-    registry,
-    form,
-  }: {
-    schema: CollectionSchema;
-    template: string | undefined;
-    path: string;
-    registry: FieldRegistry;
-    form: Extract<OpenForm, { status: 'edited' }>;
-  }
-): void => {
-  const shape = documentShapeOf(schema, file[TEMPLATE_KEY]);
-  if (!shape || shape.template !== template) {
-    throw new ContentError('invalid-template');
-  }
-  const theirs = ingestShape(file, shape, { documentPath: path, registry });
-  if (!valuesEqual(toFormValues(theirs), form.baseline, form.equal)) {
-    throw new ContentError('conflict');
-  }
-};
-
 /**
  * The `check` step of a save on the current branch (ADR-018 §4). It reads the
  * file of the document again. A file that differs from the baseline stops the
@@ -388,13 +354,17 @@ export const useCheckMovedDocument = (): ((
       const file = await reread(schema.name, path, stale);
       if (stale()) throw new ContentError('conflict');
       if (!file) return;
-      assertUnchangedFile(file.document, {
-        schema,
-        template: own?.template,
-        path,
+      const shape = documentShapeOf(schema, file.document[TEMPLATE_KEY]);
+      if (!shape || shape.template !== own?.template) {
+        throw new ContentError('invalid-template');
+      }
+      const theirs = ingestShape(file.document, shape, {
+        documentPath: path,
         registry: runtime.registry,
-        form: scope,
       });
+      if (!valuesEqual(toFormValues(theirs), scope.baseline, scope.equal)) {
+        throw new ContentError('conflict');
+      }
     },
     [runtime, reread]
   );

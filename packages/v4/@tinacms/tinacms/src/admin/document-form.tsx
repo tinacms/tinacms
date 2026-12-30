@@ -1,7 +1,3 @@
-import {
-  showAlreadyIncluded,
-  useSettleWithSavedVersion,
-} from './saved-version';
 import { Button } from '@tinacms/ui/components/button';
 import { EmptyState } from '@tinacms/ui/components/empty-state';
 import { cn } from '@tinacms/ui/lib/utils';
@@ -96,7 +92,7 @@ import {
   useBranchSaveStore,
 } from './branch-save';
 import { useCardTop } from './use-card-top';
-import { isConflictError } from '../editor/save-conflict';
+import { isConflictError, useTakeSavedVersion } from '../editor/save-conflict';
 import type { TinaDocument } from '../core/schema/types';
 import type { StoredDraft } from '../form/drafts';
 import { DiscardConfirm } from './discard-confirm';
@@ -346,7 +342,7 @@ function SaveButton() {
   );
   const setPending = (next: boolean) =>
     useFormStore.getState().setSavePending(formId, next);
-  const takeSavedVersion = useSettleWithSavedVersion();
+  const takeSavedVersion = useTakeSavedVersion();
   const [dialog, setDialog] = useState<DialogState | null>(null);
   // What the dialog shows, kept while it fades out.
   const [shownDialog, setShownDialog] = useState<DialogState | null>(null);
@@ -629,7 +625,7 @@ function SaveButton() {
   ): Promise<boolean> => {
     if (!isConflictError(cause) || !scope) return false;
     const taken = await takeSavedVersion({ ...scope, ticket });
-    if (taken === true || taken === 'included') closeFailureToast();
+    if (taken === true) closeFailureToast();
     return taken !== false;
   };
 
@@ -1003,7 +999,11 @@ const documentTitle = (values: TinaDocument | undefined, path: string) => {
 const showResumed = (formId: FormId, narrow: boolean) => {
   const id = `resumed:${formId}`;
   if (formStatus(useFormStore.getState().forms[formId]) !== 'dirty') {
-    showAlreadyIncluded(formId);
+    toast({
+      id,
+      tone: 'neutral',
+      title: 'This version already includes your edits.',
+    });
     return;
   }
   toast({

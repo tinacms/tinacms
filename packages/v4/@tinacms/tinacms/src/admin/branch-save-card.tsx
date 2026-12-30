@@ -1,4 +1,3 @@
-import { useSettleWithSavedVersion } from './saved-version';
 import {
   SaveProgressCard,
   type SaveStep,
@@ -12,6 +11,7 @@ import {
 } from '../editor/content-queries';
 import { TinaRuntimeContext } from '../editor/context';
 import { useOptionalContentSlice } from '../editor/hooks';
+import { useTakeSavedVersion } from '../editor/save-conflict';
 import { formStatus, useFormStore } from '../form/form-store';
 import {
   type BranchSave,
@@ -101,7 +101,7 @@ function BranchSaveCard({ record }: { record: BranchSave }) {
   const phone = useTier() === 'phone';
   const elapsed = useElapsed(record);
   useHeldCardLifecycle(record);
-  const takeSavedVersion = useSettleWithSavedVersion();
+  const takeSavedVersion = useTakeSavedVersion();
   const newer = useFormStore((state) => {
     const last = state.saves[record.formId];
     return (
