@@ -29,6 +29,7 @@ import {
   FOLDER_ROOT,
   FolderTreeBuilder,
   type IndexDefinition,
+  OP,
   REFS_COLLECTIONS_SORT_KEY,
   REFS_PATH_FIELD,
   REFS_REFERENCE_FIELD,
@@ -36,6 +37,8 @@ import {
   coerceFilterChainOperands,
   makeFilter,
   makeFilterSuffixes,
+  makeKeyForField,
+  stringEscaper,
   makeFolderOpsForCollection,
   makeIndexOpsForDocument,
   makeIndexSublevel,
@@ -56,6 +59,7 @@ import {
   getTemplateForFile,
   hasOwnProperty,
   loadAndParseWithAliases,
+  indexRecord,
   normalizePath,
   partitionPathsByCollection,
   scanAllContent,
@@ -212,6 +216,7 @@ export type QueryOptions = {
   collection: string;
   /* filters to apply to the query */
   filterChain?: (BinaryFilter | TernaryFilter)[];
+  templateFilters?: [string, (BinaryFilter | TernaryFilter)[]][];
   /* sort (either field or index) */
   sort?: string;
   /* limit results to first N items */
@@ -519,7 +524,7 @@ export class Database {
       {
         type: 'put',
         key: normalizedPath,
-        value: dataFields,
+        value: indexRecord(dataFields, collection),
         sublevel: level.sublevel<string, Record<string, any>>(
           CONTENT_ROOT_PREFIX,
           SUBLEVEL_OPTIONS
@@ -695,7 +700,7 @@ export class Database {
           {
             type: 'put',
             key: normalizedPath,
-            value: dataFields,
+            value: indexRecord(dataFields, collection),
             sublevel: level.sublevel<string, Record<string, any>>(
               CONTENT_ROOT_PREFIX,
               SUBLEVEL_OPTIONS
@@ -781,7 +786,8 @@ export class Database {
           payload[key] = value;
         }
       });
-      payload['$_body'] = data[bodyField.name];
+      const body = data[bodyField.name];
+      payload['$_body'] = bodyField.partialUpdates && body === null ? '' : body;
     } else {
       payload = data;
     }
@@ -811,13 +817,11 @@ export class Database {
         frontmatterFormat: collection?.frontmatterFormat,
         frontmatterDelimiters: collection?.frontmatterDelimiters,
         yamlMaxLineWidth: collection?.yamlMaxLineWidth,
-      }
+      },
+      templateDetails.template.fields.some((field) => field.partialUpdates)
     );
   };
 
-  /**
-   * Clears the internal cache of the tinaSchema and the lookup file. This allows the state to be reset
-   */
   public clearCache() {
     this.tinaSchema = null;
     this._lookup = null;
@@ -938,6 +942,12 @@ export class Database {
           const schema = await this.getSchema(level || this.contentLevel);
           const collections = schema.getCollections();
           for (const collection of collections) {
+            const storedName = (field: TinaField<true>) =>
+              field.type === 'string' &&
+              field.isBody &&
+              ['md', 'mdx'].includes(collection.format)
+                ? '$_body'
+                : field.name;
             const indexDefinitions = {
               [DEFAULT_COLLECTION_SORT_KEY]: { fields: [] }, // provide a default sort key which is the file sort
               // pseudo-index for the collection's references
@@ -957,6 +967,7 @@ export class Database {
               },
             };
 
+            const bodyTemplates: Record<string, string[]> = Object.create(null);
             let fields: TinaField<true>[] = [];
             if (collection.templates) {
               // Aggregate all fields from all templates
@@ -964,6 +975,9 @@ export class Database {
               const conflictedFields: Set<string> = new Set();
               for (const template of collection.templates) {
                 for (const field of template.fields) {
+                  if (storedName(field) === '$_body') {
+                    (bodyTemplates[field.name] ??= []).push(template.name);
+                  }
                   if (!templateFieldMap[field.name]) {
                     templateFieldMap[field.name] = field;
                   } else {
@@ -1000,7 +1014,10 @@ export class Database {
                 indexDefinitions[field.name] = {
                   fields: [
                     {
-                      name: field.name,
+                      name: collection.templates
+                        ? field.name
+                        : storedName(field),
+                      bodyTemplates: bodyTemplates[field.name],
                       type: field.type,
                       list: !!field.list,
                       pad:
@@ -1022,7 +1039,7 @@ export class Database {
                       (field) => indexField.name === field.name
                     );
                     return {
-                      name: indexField.name,
+                      name: field ? storedName(field) : indexField.name,
                       type: field?.type,
                       list: !!field?.list,
                       pad:
@@ -1067,7 +1084,7 @@ export class Database {
       after,
       last,
       before,
-      sort = DEFAULT_COLLECTION_SORT_KEY,
+      sort: requestedSort = DEFAULT_COLLECTION_SORT_KEY,
       filterChain: rawFilterChain,
       folder,
     } = queryOptions;
@@ -1102,15 +1119,68 @@ export class Database {
       throw new Error(`No indexDefinitions for collection ${collection.name}`);
     }
 
-    const filterChain = coerceFilterChainOperands(rawFilterChain);
+    const legacyScalars = !(
+      collection.fields ?? collection.templates?.[0]?.fields
+    )?.some((field) => field.partialUpdates);
+    const filterChain = coerceFilterChainOperands(
+      rawFilterChain,
+      stringEscaper,
+      legacyScalars
+    );
+    const templateFilters = new Map(
+      queryOptions.templateFilters?.map(
+        ([name, chain]) =>
+          [
+            name,
+            makeFilter({
+              legacyScalars,
+              filterChain: coerceFilterChainOperands(
+                chain,
+                stringEscaper,
+                legacyScalars
+              ),
+            }),
+          ] as const
+      )
+    );
+
+    // A missing value omits the document from every index containing that field.
+    const sortFields = indexDefinitions[requestedSort]?.fields;
+    const sort = [
+      ...filterChain,
+      ...(queryOptions.templateFilters?.flatMap(([, chain]) => chain) ?? []),
+    ].some(
+      (filter) =>
+        'operator' in filter &&
+        filter.operator === OP.EXISTS &&
+        filter.rightOperand === false &&
+        sortFields?.some((field) => field.name === filter.pathExpression)
+    )
+      ? DEFAULT_COLLECTION_SORT_KEY
+      : requestedSort;
 
     // Because we default to DEFAULT_COLLECTION_SORT_KEY, the only way this is
     // actually undefined is if the caller specified a non-existent sort key
     const indexDefinition = (sort && indexDefinitions?.[sort]) as
       | IndexDefinition
       | undefined;
-    const filterSuffixes =
-      indexDefinition && makeFilterSuffixes(filterChain, indexDefinition);
+    // Other templates or other columns of a compound index can still supply sort values.
+    const sortAfterScan =
+      sort !== requestedSort &&
+      (templateFilters.size > 1 || sortFields.length > 1);
+    let filterSuffixes =
+      !templateFilters.size &&
+      indexDefinition &&
+      !filterChain.some((f) => f.type === 'number')
+        ? makeFilterSuffixes(filterChain, indexDefinition)
+        : undefined;
+    // Older sort keys may contain compact offsets. Compare the keys without narrowing to an ISO prefix.
+    if (
+      filterSuffixes &&
+      !legacyScalars &&
+      filterChain.some((f) => f.type === 'datetime')
+    )
+      filterSuffixes = {};
     const level = collection?.isDetached
       ? this.appLevel.sublevel(collection?.name, SUBLEVEL_OPTIONS)
       : this.contentLevel;
@@ -1136,10 +1206,9 @@ export class Database {
       query.gte = filterSuffixes?.left ? filterSuffixes.left : '';
     }
 
-    if (!query.lt && !query.lte) {
-      query.lte = filterSuffixes?.right
-        ? `${filterSuffixes.right}\uFFFF`
-        : '\uFFFF';
+    // With no default end, keys starting above U+FFFF (emoji) stay in range.
+    if (!query.lt && !query.lte && filterSuffixes?.right) {
+      query.lte = `${filterSuffixes.right}\uFFFF`;
     }
 
     let edges: { cursor: string; path: string; value?: Record<string, any> }[] =
@@ -1151,18 +1220,23 @@ export class Database {
 
     const fieldsPattern = indexDefinition?.fields?.length
       ? `${indexDefinition.fields
-          .map((p) => `(?<${p.name}>.+)${INDEX_KEY_FIELD_SEPARATOR}`)
+          .map(
+            (p) =>
+              `(?<${p.name}>[^${INDEX_KEY_FIELD_SEPARATOR}]*)${INDEX_KEY_FIELD_SEPARATOR}`
+          )
           .join('')}`
       : '';
     const valuesRegex = indexDefinition
       ? new RegExp(`^${fieldsPattern}(?<_filepath_>.+)`)
       : new RegExp(`^(?<_filepath_>.+)`);
-    const itemFilter = makeFilter({ filterChain });
+    const itemFilter = makeFilter({ filterChain, legacyScalars });
 
     // eslint-disable-next-line @typescript-eslint/ban-ts-comment
     // @ts-ignore
     // It looks like tslint is confused by the multiple iterator() overloads
-    const iterator = sublevel.iterator<string, Record<string, any>>(query);
+    const iterator = sublevel.iterator<string, Record<string, any>>(
+      sortAfterScan ? {} : query
+    );
     for await (const [key, value] of iterator) {
       const matcher = valuesRegex.exec(key);
       if (
@@ -1190,14 +1264,33 @@ export class Database {
       } else {
         if (indexDefinition) {
           itemRecord = await rootLevel.get(filepath);
+          if (!itemRecord) continue;
         } else {
           itemRecord = value;
         }
       }
+      if (
+        templateFilters.size &&
+        !templateFilters.get(itemRecord._template)?.(itemRecord)
+      )
+        continue;
       if (!itemFilter(itemRecord)) {
         continue;
       }
 
+      if (sortAfterScan) {
+        const parts = sortFields.map((field) =>
+          makeKeyForField({ fields: [field] }, itemRecord, stringEscaper)
+        );
+        const cursor = [...parts, filepath].join(INDEX_KEY_FIELD_SEPARATOR);
+        if (
+          (query.gt && cursor <= query.gt) ||
+          (query.lt && cursor >= query.lt)
+        )
+          continue;
+        edges.push({ cursor, path: filepath, value: itemRecord });
+        continue;
+      }
       if (limit !== -1 && edges.length >= limit) {
         if (query.reverse) {
           hasPreviousPage = true;
@@ -1212,6 +1305,19 @@ export class Database {
       edges = [...edges, { cursor: key, path: filepath, value: itemRecord }];
     }
 
+    if (sortAfterScan) {
+      edges.sort((a, b) =>
+        a.cursor < b.cursor ? -1 : a.cursor > b.cursor ? 1 : 0
+      );
+      if (query.reverse) edges.reverse();
+      if (limit !== -1 && edges.length > limit) {
+        edges.length = limit;
+        hasPreviousPage = query.reverse;
+        hasNextPage = !query.reverse;
+      }
+      startKey = edges[0]?.cursor ?? '';
+      endKey = edges.at(-1)?.cursor ?? '';
+    }
     const hydratedEdges = await sequential(
       edges,
       async ({
@@ -1401,11 +1507,7 @@ export class Database {
     }
   };
 
-  /**
-   * Deletes every sort-index and reference entry for the given paths by matching the
-   * path rather than the stored value, so entries left by an earlier value change go
-   * too. Run it after deleteContentByPaths with the same paths.
-   */
+  /** After deleteContentByPaths, remove stale sort and reference entries by path. */
   public deleteIndexEntriesForPaths = async (documentPaths: string[]) => {
     await this.initLevel();
     if (!documentPaths.length) {
@@ -1905,7 +2007,7 @@ const _indexContent = async ({
         {
           type: 'put',
           key: normalizedPath,
-          value: aliasedData as any,
+          value: indexRecord(aliasedData, collection),
           sublevel: level.sublevel<string, Record<string, any>>(
             CONTENT_ROOT_PREFIX,
             SUBLEVEL_OPTIONS
