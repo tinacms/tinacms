@@ -76,7 +76,7 @@ A listed line is not always an import. It can be a comment or a bundler option. 
 
 ### `package.json`
 
-The command lists each script with the word `tinacms`. The package name `@tinacms/tinacms` does not count. It does not list the script when a v4 command follows each such word:
+The command lists each script with the word `tinacms`. The package name `@tinacms/tinacms` does not count. The command does not list the script when a v4 command follows each such word:
 
 - `codegen` or `search`.
 - `init` or `codemod` with nothing after it, or with a v4 option after it. The v4 options are `--root`, `--config`, `--dry-run`, `--check`, `-h` and `--help`. The command does not check that `init` or `codemod` takes the option.
