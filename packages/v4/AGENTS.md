@@ -36,7 +36,7 @@ use it to verify runtime/editor changes in a browser.
 ## Hard rules
 
 - **The `tinacms` bin only writes files a person commits** (`init`,
-  `codegen`). It must never wrap a process, open a port, or produce a build
+  `codegen`, `codemod`). It must never wrap a process, open a port, or produce a build
   artifact. No `dev` or `build` commands. The one exception is `search
   reindex`: it writes to the search index, not to the repository (ADR-021).
   (See "The CLI stays out of the pipeline" in `README.md`.)
