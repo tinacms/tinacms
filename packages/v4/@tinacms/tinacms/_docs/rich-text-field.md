@@ -172,9 +172,10 @@ of the body.
 Braces are different. A block in braces with a written value holds fields, such
 as `{title: Draft}` or `{title: null}`. `{}` holds fields too. In braces,
 `{title:Draft}` is a field. A colon inside quotes does not separate a field from
-its value. Braces with no written value, such as `{props.title}`, are part of the
-body. A block that starts with an MDX comment is part of the body. With a `:`
-directly after the comment, YAML decides.
+its value. With `---yaml` or `---yml`, `{title, draft}` holds two fields with null
+values. With `---` alone, braces with no written value, such as `{props.title}`,
+are part of the body. A block that starts with an MDX comment is part of the
+body. With a `:` directly after the comment, YAML decides.
 
 A block that YAML cannot read is part of the body, unless YAML reads a field name
 first. Outside braces, a first line such as `title:Hello`, with no space after

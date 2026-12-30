@@ -639,6 +639,36 @@ describe('a body that starts with --- through the v3 pipeline', () => {
     );
   };
 
+  it.each([
+    ['md', '---yaml'],
+    ['md', '---yml'],
+    ['mdx', '---yaml'],
+    ['mdx', '---yml'],
+  ] as const)(
+    'keeps shorthand fields on a %s body edit with %s',
+    async (format, opener) => {
+      const name = `example.${format}`;
+      const file = `content/notes/${name}`;
+      await write(name, `${opener}\n{title, draft}\n---\nRest\n`);
+      await write(`plain.${format}`, 'Rest\nEdit.\n');
+      const layer = notes(format);
+      const document = (await layer.get('note', file))?.document;
+      const fields = { title: null, draft: null };
+      expect.soft(document).toEqual({ ...fields, body: 'Rest\n' });
+      expect.soft((await served(layer))[name].body).toEqual(['p']);
+      await layer.update('note', file, {
+        ...document,
+        body: `${document?.body}Edit.\n`,
+      });
+      expect.soft((await layer.get('note', file))?.document).toEqual({
+        ...fields,
+        body: 'Rest\nEdit.\n',
+      });
+      const result = await bodies(layer);
+      expect(result[name]).toEqual(result[`plain.${format}`]);
+    }
+  );
+
   const under = (block: string) => `---\n${block}\n---\nRest\n`;
 
   const expectAsMain = async (

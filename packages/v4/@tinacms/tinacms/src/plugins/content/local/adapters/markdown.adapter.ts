@@ -146,7 +146,7 @@ const isDisabledFields = (block: string): boolean => {
  * A block that YAML cannot parse counts if YAML read a key before it stopped, so
  * that gray-matter throws on it.
  */
-const isFieldBlock = (block: string): boolean => {
+const isFieldBlock = (block: string, allowShorthand = false): boolean => {
   const text = withoutBlanksAndComments(block).trimStart();
   // gray-matter reads no fields from a block it finds empty by this pattern.
   const emptyToGrayMatter = block.replace(/^\s*#[^\n]+/gm, '').trim() === '';
@@ -166,6 +166,8 @@ const isFieldBlock = (block: string): boolean => {
     const colon = COLON_NEXT.exec(state.input.slice(state.position))?.[0];
     // The keys of a block are at depth 2, and the keys in braces below that.
     if (inBraces) {
+      if (starts.length === 2 && state.kind !== 'scalar')
+        allowShorthand = false;
       hasKey ||= starts.length > 1 && (!!colon || WORD_COLON.test(node));
     } else if (starts.length === 1 && state.kind === 'scalar' && colon) {
       // YAML takes the lines of a paragraph above `Note: x` as one key.
@@ -179,7 +181,7 @@ const isFieldBlock = (block: string): boolean => {
     return hasKey ?? REJECTED_KEY.test(`${text}\n`);
   }
   if (!isPlainObject(data)) return false;
-  if (!inBraces || hasKey) return true;
+  if (!inBraces || hasKey || allowShorthand) return true;
   // YAML reads prose such as `{props.title}` as a mapping with no values.
   const values = Object.values(data);
   return values.length === 0 || values.some((value) => value !== null);
@@ -201,8 +203,9 @@ const isAllBody = (text: string): boolean => {
       close === -1 || !/^---\s*$/.test(rest.slice(close + 1).split('\n', 1)[0])
     );
   }
-  if (isFieldBlock(block)) return false;
-  if (CONFLICT_MARKER.test(block)) {
+  const conflict = CONFLICT_MARKER.test(block);
+  if (isFieldBlock(block, name !== '' && !conflict)) return false;
+  if (conflict) {
     throw new Error(
       'The frontmatter has merge conflict markers (if they are meant as text, add an empty --- block at the top of the file)'
     );
