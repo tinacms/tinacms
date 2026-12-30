@@ -241,6 +241,12 @@ describe('discarding a kept draft while another collection fails to load', () =>
       'mdx',
     ],
     [
+      'its own collection, with a path outside the project,',
+      'post',
+      [SITE, collection('post', '../site/content/posts', 'mdx'), PAGES],
+      'mdx',
+    ],
+    [
       'an outer collection, with a custom extension,',
       'site',
       [JSON_SITE, POSTS, PAGES],

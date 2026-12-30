@@ -95,8 +95,8 @@ export const trimSlashes = (path: string): string => {
 /**
  * A path in the spelling a content provider returns: `/` between parts, with no
  * empty or `.` part. A `..` part removes the part before it. It stays when there
- * is none, for a folder outside the project. A leading `/` means the project
- * root.
+ * is none, for a folder outside the project. A leading `/` is dropped, so an
+ * absolute path needs `isUnresolvedPath`.
  */
 export const repoPathOf = (path: string): string => {
   const parts: string[] = [];

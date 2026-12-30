@@ -28,6 +28,7 @@ import {
 import { isUnder } from '../core/content/names';
 import {
   directoryOf,
+  isUnresolvedPath,
   folderOfDocument,
   useNewDocumentDrafts,
 } from '../editor/collection-documents';
@@ -294,15 +295,19 @@ function MissingDocumentEdits({
   // A file is gone only when every list that can name it loads and none names it.
   const isGone = (id: FormId) => {
     const format = formatForPath(id);
-    const holders = collections.filter(
+    const readers = collections.filter(
       (collection) =>
-        isUnder(id, directoryOf(collection, '')) &&
-        (format === undefined ||
-          collectionFormats(collection.format).includes(format))
+        format === undefined ||
+        collectionFormats(collection.format).includes(format)
     );
-    return (holders.length > 0 ? holders : collections).every(({ name }) =>
-      read.has(name)
+    const holders = readers.filter((collection) =>
+      isUnder(id, directoryOf(collection, ''))
     );
+    const owners =
+      holders.length > 0
+        ? [...holders, ...readers.filter(isUnresolvedPath)]
+        : collections;
+    return owners.every(({ name }) => read.has(name));
   };
   const missing = useUnsavedFormIds().filter(
     (id) => !paths.has(id) && !created.has(id) && isGone(id)

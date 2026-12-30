@@ -681,6 +681,46 @@ describe('useCollectionActions', () => {
     }
   );
 
+  it('refuses a folder rename that would put two drafts on one path', async () => {
+    const content = provider();
+    const { wrapper } = setup(content, {
+      collection: { ...POST, path: './content/posts' },
+    });
+    const { result } = renderHook(() => useCollectionActions('post'), {
+      wrapper,
+    });
+    const older = './content/posts/a/x.mdx';
+    const newer = 'content/posts/a/x.mdx';
+    for (const [path, title] of [
+      [older, 'First'],
+      [newer, 'Second'],
+    ] as const) {
+      readFormStore().storeNewDocumentDraft(toFormId(path), { title });
+    }
+    await expect(
+      act(() => result.current.renameFolder('a', 'b'))
+    ).rejects.toThrow('Two drafts in this folder have the same name');
+    expect(content.renameFolder).not.toHaveBeenCalled();
+    expect(draftOf(older)?.values).toEqual({ title: 'First' });
+    expect(draftOf(newer)?.values).toEqual({ title: 'Second' });
+  });
+
+  it.each(['/work/site/content/posts', '../site/content/posts'])(
+    'refuses a folder rename with unsaved edits when the collection path is %s',
+    async (path) => {
+      const content = provider();
+      const { wrapper } = setup(content, { collection: { ...POST, path } });
+      const { result } = renderHook(() => useCollectionActions('post'), {
+        wrapper,
+      });
+      keepEditsTo('content/posts/a/hello.mdx', 'Kept');
+      await expect(
+        act(() => result.current.renameFolder('c', 'a'))
+      ).rejects.toThrow('Folders can’t be renamed');
+      expect(content.renameFolder).not.toHaveBeenCalled();
+    }
+  );
+
   describe('a folder rename during a save', () => {
     it.each(
       [true, false].flatMap((renameFirst) =>

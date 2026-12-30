@@ -72,6 +72,14 @@ export const directoryOf = (
   folder: string
 ): string => repoPathOf(`${collection.path ?? ''}/${folder}`);
 
+/**
+ * Whether the collection's `path` is absolute or starts outside the project.
+ * The admin does not know the project directory, so it cannot tell which
+ * returned paths such a spelling names. Callers refuse or withhold instead.
+ */
+export const isUnresolvedPath = ({ path = '' }: CollectionSchema): boolean =>
+  /^([\\/]|[A-Za-z]:)/.test(path) || /^\.\.(\/|$)/.test(repoPathOf(path));
+
 /** The folder path form of the folder that holds a document. `''` is the collection's top level. */
 export const folderOfDocument = (
   collection: CollectionSchema,
@@ -378,6 +386,26 @@ const newDraftIdsUnder = (directory: string): FormId[] => {
   );
 };
 
+// Refuses a folder rename that could put one draft over another.
+const assertDraftsStayApart = (
+  collection: CollectionSchema,
+  directory: string
+) => {
+  if (isUnresolvedPath(collection) && readUnsavedDocuments().length > 0) {
+    throw new Error(
+      'Folders can’t be renamed while there are unsaved edits, because this collection’s path is absolute or outside the project. Save or discard the edits first.'
+    );
+  }
+  const ids = [
+    ...new Set([...draftIdsUnder(directory), ...newDraftIdsUnder(directory)]),
+  ];
+  if (new Set(ids.map(repoPathOf)).size < ids.length) {
+    throw new Error(
+      'Two drafts in this folder have the same name. Save or discard one of them, then rename the folder.'
+    );
+  }
+};
+
 export const useCollectionActions = (collection: string): CollectionActions => {
   const content: ContentProvider = useContentSlice();
   const runtime = use(TinaRuntimeContext);
@@ -473,6 +501,7 @@ export const useCollectionActions = (collection: string): CollectionActions => {
       ) {
         throw new ContentError('name-taken');
       }
+      if (schema) assertDraftsStayApart(schema, fromDirectory);
       refuseUnsavedReferrers((path) => isUnder(path, fromDirectory));
       return attempt(async () => {
         const result = await requireOperation(content.renameFolder)(
