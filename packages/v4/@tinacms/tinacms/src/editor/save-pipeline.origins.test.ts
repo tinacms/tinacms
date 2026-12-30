@@ -1327,15 +1327,17 @@ describe('A document with more than one list', () => {
     });
   });
 
-  // The server moves `blocks`, so its answer says nothing about `asides`.
   const saveWhileMoving = async (
     items: unknown[],
-    stored: (document: TinaDocument) => TinaDocument
+    stored: (document: TinaDocument) => TinaDocument,
+    movedList: 'blocks' | 'asides' = 'blocks'
   ) => {
-    await openWide({ blocks: [cta('A'), cta('B')], asides: items }, 'r1');
+    const other =
+      movedList === 'blocks' ? { blocks: [cta('A'), cta('B')] } : {};
+    await openWide({ ...other, asides: items }, 'r1');
     useFormStore.getState().setFieldValue(formId, title, 'New');
     const run = throughServer(
-      (document) => reverse(document, 'blocks'),
+      (document) => reverse(document, movedList),
       stored
     );
     await saveWide((document, origin) => {
@@ -1360,6 +1362,18 @@ describe('A document with more than one list', () => {
   };
   const one = cta('One', { id: '1', items: [{ text: 'x', id: 'x' }] });
   const two = cta('Two', { id: '2' });
+
+  it('follows known blocks when the only list includes an unknown template', async () => {
+    const origin = await saveWhileMoving(
+      [one, gone, two],
+      (saved) => saved,
+      'asides'
+    );
+    expect(origin?.blockOrigins).toMatchObject({
+      '/asides': [2, 0],
+      '/asides/0/items': [0],
+    });
+  });
 
   it('places a list the server could not follow, once its unknown block is gone', async () => {
     const origin = await saveWhileMoving([one, gone, two], (saved) => saved);

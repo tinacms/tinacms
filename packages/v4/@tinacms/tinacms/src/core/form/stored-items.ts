@@ -376,7 +376,8 @@ interface FollowedItems {
 const followItems = (
   document: TinaDocument,
   fields: Fields,
-  sourceOf: (item: unknown) => string | null | undefined
+  sourceOf: (item: unknown) => string | null | undefined,
+  purpose: 'origins' | 'moves' = 'origins'
 ): FollowedItems => {
   const positions: BlockOrigins = {};
   const followed = new Set<string>();
@@ -408,13 +409,18 @@ const followItems = (
         followed.add(source);
         return Number(source.slice(end + 1));
       });
+      // Unknown templates cannot supply provider origins, but their marks
+      // still tell the editor when a hook reordered the list.
+      const moved =
+        purpose === 'moves' &&
+        indexes.some((from, i) => from !== null && from !== i);
       const leaveOut =
         isLeftOut ||
         isUnknown ||
         items.some(
           (item, index) =>
             !isPlainObject(item) ||
-            !fieldsetOf(node, item) ||
+            (!moved && !fieldsetOf(node, item)) ||
             (indexes[index] === null && holdsUndeclared(item, node))
         );
       if (!leaveOut) positions[at] = indexes;
@@ -495,7 +501,8 @@ export const traceHooks = (
   const { positions, followed, strays, isItemAdded } = followItems(
     after,
     fields,
-    pointerBefore
+    pointerBefore,
+    'moves'
   );
   return {
     /** The position that each item had in `before`. */
