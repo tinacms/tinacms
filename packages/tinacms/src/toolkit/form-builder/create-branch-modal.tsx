@@ -62,8 +62,11 @@ export const CreateBranchModal = ({
   tinaForm?: Form;
   onBaseBranchDeleted?: () => void;
   contentOp?: ExecuteWorkflowOptions['contentOp'];
-  /** Runs once the change is on the new branch, before `close`. */
-  onSuccess?: () => void;
+  /**
+   * Runs once the change is on the new branch, before `close`. `left` is true
+   * when the prompt was unmounted while the workflow ran; `close` is then skipped.
+   */
+  onSuccess?: (left: boolean) => void;
 }) => {
   const cms = useCMS();
   const tinaApi = cms.api.tina;
@@ -145,6 +148,8 @@ export const CreateBranchModal = ({
       branchGuardAbortRef.current = null;
     }
 
+    if (success) onSuccess?.(abortController.signal.aborted);
+
     // Cancelled mid-run (modal closed, branch renamed, another save started, or
     // unmounted) — treat as a no-op and record nothing.
     if (abortController.signal.aborted) return;
@@ -156,7 +161,6 @@ export const CreateBranchModal = ({
     });
 
     if (success) {
-      onSuccess?.();
       close();
     }
   };

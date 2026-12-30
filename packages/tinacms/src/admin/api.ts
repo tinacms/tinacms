@@ -2,7 +2,6 @@ import type { TinaCMS } from '@tinacms/toolkit';
 import { buildSchema, print } from 'graphql';
 
 import { diff } from '@graphql-inspector/core';
-import { isSessionExpiredError } from '@toolkit/core/session-expired';
 
 import type { Collection, TinaSchema } from '@tinacms/schema-tools';
 import type { Client } from '../internalClient';
@@ -99,7 +98,7 @@ export class TinaAdminApi {
     }
   }
 
-  /** False on any failure but an expired session, which is rethrown. */
+  /** Throws when the lookup itself fails, so `false` means there is no such file. */
   async documentExists(
     collection: string,
     relativePath: string
@@ -116,9 +115,45 @@ export class TinaAdminApi {
       );
       return true;
     } catch (error) {
-      if (isSessionExpiredError(error)) throw error;
-      return false;
+      if (
+        error instanceof Error &&
+        error.message.includes('Unable to find record')
+      ) {
+        return false;
+      }
+      throw error;
     }
+  }
+
+  /**
+   * A folder exists if it lists anything, or holds only its placeholder file,
+   * which lists leave out.
+   */
+  async folderExists(
+    collection: string,
+    path: string,
+    format: string
+  ): Promise<boolean> {
+    // unsorted: a sorted list leaves out documents without the sort field
+    const response: {
+      collection: { documents: { edges: unknown[] } };
+    } = await this.api.request(
+      `#graphql
+      query($collection: String!, $folder: String) {
+        collection(collection: $collection) {
+          documents(first: 1, folder: $folder) {
+            edges {
+              cursor
+            }
+          }
+        }
+      }`,
+      { variables: { collection, folder: `~/${path}` } }
+    );
+    return (
+      response.collection.documents.edges.length > 0 ||
+      this.documentExists(collection, `${path}/.gitkeep.${format}`)
+    );
   }
 
   fetchCollections() {

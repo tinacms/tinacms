@@ -21,6 +21,7 @@ import {
   PopupModal,
   Select,
   type TinaCMS,
+  useCMS,
 } from '@tinacms/toolkit';
 import { isSessionExpiredError } from '@tinacms/toolkit';
 import { Callout } from '@toolkit/react-sidebar/components/callout';
@@ -71,6 +72,7 @@ import {
 import type { RouteMappingPlugin } from '../plugins/route-mapping';
 import type {
   CollectionResponse,
+  DocumentNode,
   DocumentSys,
   TemplateResponse,
 } from '../types';
@@ -210,6 +212,30 @@ type BranchPrompt = Pick<
   'crudType' | 'path' | 'contentOp' | 'safeSubmit' | 'onSuccess'
 >;
 
+/**
+ * Adds the row for `addedPath` (`~/news/drafts`) to the list of a folder above
+ * it, unless the list already has it.
+ */
+const withAddedFolder = (
+  edges: CollectionResponse['documents']['edges'],
+  addedPath: string | undefined,
+  viewedFolder: string
+): typeof edges => {
+  if (!viewedFolder || !addedPath?.startsWith(`${viewedFolder}/`)) return edges;
+  const name = addedPath.slice(viewedFolder.length + 1).split('/')[0];
+  const path = `${viewedFolder}/${name}`;
+  const listed = edges.some(
+    ({ node }) => node.__typename === 'Folder' && node.path === path
+  );
+  return listed
+    ? edges
+    : // a folder row has no `_sys`, which the type does not say
+      [
+        { node: { __typename: 'Folder', name, path } } as DocumentNode,
+        ...edges,
+      ];
+};
+
 const CollectionListPage = () => {
   const navigate = useNavigate();
   const { collectionName } = useParams();
@@ -217,6 +243,14 @@ const CollectionListPage = () => {
   const [renameModalOpen, setRenameModalOpen] = React.useState(false);
   const [folderModalOpen, setFolderModalOpen] = React.useState(false);
   const [branchPrompt, setBranchPrompt] = useState<BranchPrompt | null>(null);
+  // Keys the list, so raising it loads the current route and branch afresh
+  const [listReloads, setListReloads] = useState(0);
+  // The content API can list a new folder some time after it is written
+  const [addedFolder, setAddedFolder] = useState<{
+    collection: string;
+    path: string;
+  } | null>(null);
+  const pageCms = useCMS();
   // Replaced or cleared to make a name check still in flight count for nothing
   const pendingNameCheck = useRef<symbol | null>(null);
   const cancelNameCheck = () => {
@@ -270,6 +304,11 @@ const CollectionListPage = () => {
     setSearchInput('');
     setBranchPrompt(null);
     cancelNameCheck();
+    // the name must not be confirmed for another collection or folder
+    if (pageCms.api.tina.usingProtectedBranch()) {
+      setRenameModalOpen(false);
+      setFolderModalOpen(false);
+    }
   }, [loc]);
 
   useEffect(() => {
@@ -308,6 +347,7 @@ const CollectionListPage = () => {
         return (
           <PageWrapper>
             <GetCollection
+              key={listReloads}
               cms={cms}
               collectionName={collectionName}
               includeDocuments
@@ -340,7 +380,17 @@ const CollectionListPage = () => {
                 reFetchCollection,
                 collectionExtra: Collection<true>
               ) => {
-                const documents = collection.documents.edges;
+                const documents = withAddedFolder(
+                  collection.documents.edges,
+                  addedFolder?.collection === collection.name &&
+                    collection.name === collectionName &&
+                    !search &&
+                    !endCursor &&
+                    !cms.api.tina.usingProtectedBranch()
+                    ? addedFolder.path
+                    : undefined,
+                  folder.fullyQualifiedName
+                );
                 const admin: TinaAdminApi = cms.api.admin;
                 const pageInfo = collection.documents.pageInfo;
 
@@ -442,7 +492,18 @@ const CollectionListPage = () => {
                   }
                   const check = Symbol();
                   pendingNameCheck.current = check;
-                  const taken = await isNameTaken();
+                  const taken = await isNameTaken().catch((error) => {
+                    if (
+                      pendingNameCheck.current === check &&
+                      !isSessionExpiredError(error)
+                    ) {
+                      cms.alerts.error(
+                        "Couldn't check this name. Nothing was changed. Try again."
+                      );
+                      console.error(error);
+                    }
+                    throw error;
+                  });
                   if (pendingNameCheck.current !== check) {
                     throw new Error('Name check superseded');
                   }
@@ -599,9 +660,10 @@ const CollectionListPage = () => {
                                 variables: target,
                               },
                               safeSubmit: rename,
-                              onSuccess: () => {
-                                if (search) clearListPosition();
-                                reFetchCollection();
+                              onSuccess: (left) => {
+                                setListReloads((count) => count + 1);
+                                setBranchPrompt(null);
+                                if (!left && search) clearListPosition();
                               },
                             },
                           });
@@ -674,27 +736,38 @@ const CollectionListPage = () => {
                           if (!cms.api.tina.usingProtectedBranch()) {
                             return create();
                           }
+                          // `news/` and `news` are the same folder
+                          const path = folderName
+                            .split('/')
+                            .filter(Boolean)
+                            .join('/');
                           await openBranchPrompt({
-                            paths: [folderName],
+                            paths: [path],
                             invalidPathMessage: `Folder was not created. Its path ${RELATIVE_PATH_ALLOWED_CHARS_MESSAGE.replace('Must', 'must')}`,
-                            // the placeholder file `createFolder` itself checks
                             isNameTaken: () =>
-                              admin.documentExists(
+                              admin.folderExists(
                                 target.collection,
-                                `${folderName}/.gitkeep.${collection.format || 'md'}`
+                                path,
+                                collection.format || 'md'
                               ),
                             nameTakenMessage,
                             prompt: {
                               crudType: 'createFolder',
-                              path: `${collectionExtra.path}/${folderName}`,
+                              path: `${collectionExtra.path}/${path}`,
                               contentOp: {
                                 query: CREATE_FOLDER_GQL,
-                                variables: target,
+                                variables: { ...target, folderName: path },
                               },
                               safeSubmit: create,
-                              onSuccess: () => {
+                              onSuccess: (left) => {
+                                setAddedFolder({
+                                  collection: target.collection,
+                                  path: `~/${path}`,
+                                });
+                                setListReloads((count) => count + 1);
+                                setBranchPrompt(null);
+                                if (left) return;
                                 clearListPosition();
-                                reFetchCollection();
                                 // the flat list shows documents, not folders
                                 if (!folder.fullyQualifiedName) {
                                   navigate(`/collections/${collectionName}/~`, {
