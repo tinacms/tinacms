@@ -145,7 +145,32 @@ const compilerOptions = (
   };
 };
 
-// esbuild takes the `import` condition of a package mapping for an `import`.
+/** The `import X = require()` of `name` in a file. */
+export const requireOf = (
+  source: ts.SourceFile,
+  name: string
+): ts.ImportEqualsDeclaration | undefined =>
+  source.statements
+    .filter(ts.isImportEqualsDeclaration)
+    .find(
+      ({ moduleReference }) =>
+        ts.isExternalModuleReference(moduleReference) &&
+        ts.isStringLiteral(moduleReference.expression) &&
+        moduleReference.expression.text === name
+    );
+
+const hasImportOf = (source: ts.SourceFile, name: string): boolean =>
+  source.statements.some(
+    (statement) =>
+      (ts.isImportDeclaration(statement) ||
+        ts.isExportDeclaration(statement)) &&
+      !!statement.moduleSpecifier &&
+      ts.isStringLiteral(statement.moduleSpecifier) &&
+      statement.moduleSpecifier.text === name
+  );
+
+// esbuild takes the `import` condition of a package mapping for an `import`,
+// and the `require` condition for a `require`.
 // The ESNext mode finds no path without an extension in a NodeNext project.
 const resolveLiteral = (
   literal: ts.StringLiteralLike,
@@ -163,8 +188,19 @@ const resolveLiteral = (
       undefined,
       mode
     );
-  const imported = resolve(ts.ModuleKind.ESNext);
-  return imported.resolvedModule ? imported : resolve();
+  const imported = () => {
+    const found = resolve(ts.ModuleKind.ESNext);
+    return found.resolvedModule ? found : resolve();
+  };
+  if (!requireOf(source, literal.text)) return imported();
+  const required = resolve(ts.ModuleKind.CommonJS);
+  if (!hasImportOf(source, literal.text)) return required;
+  // TypeScript can give both forms of one name the same file. Resolve neither
+  // when they differ, so that the command edits no file that it guessed.
+  return imported().resolvedModule?.resolvedFileName ===
+    required.resolvedModule?.resolvedFileName
+    ? required
+    : { resolvedModule: undefined };
 };
 
 export const resolveModule = (
@@ -193,7 +229,7 @@ export const openProject = (
   configPath: string
 ): Project => {
   const { main, optionsFor } = compilerOptions(root, configPath);
-  const host = ts.createCompilerHost(main);
+  const host = ts.createCompilerHost(main, true);
   host.resolveModuleNameLiterals = (literals, _, __, ___, source) =>
     literals.map((literal) => resolveLiteral(literal, source, optionsFor));
   const program = ts.createProgram(files, main, host);

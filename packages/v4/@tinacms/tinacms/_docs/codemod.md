@@ -275,9 +275,21 @@ A listed line is not always an import. It can be a comment or a bundler option. 
 
 ### `package.json`
 
-The command lists each script with the word `tinacms`. It does not list the script when `init`, `codegen`, `codemod` or `search` follows each such word. It also lists each v3 package in the dependencies.
+The command lists each script with the word `tinacms`. It does not list the script when a v4 command follows each such word:
 
-`init backend` is not v4's `init`. The command lists it, because v4 has no `init backend`.
+- `codegen` or `search`.
+- `init` or `codemod` with nothing after it, or with a v4 option after it. The v4 options are `--root`, `--config`, `--dry-run`, `--check`, `-h` and `--help`.
+
+Quotes around one word alone change nothing. These forms are not v4 commands, so the command lists them:
+
+- `init backend`. v4 has no `init backend`.
+- `--rootPath` after `init` or `codemod`. Use `--root`.
+- `codemod move-tina-folder`. v4 has no `move-tina-folder`.
+- Any other word after `init` or `codemod`.
+
+The command also lists a script that names `@tinacms/cli`, with or without a version. That is the v3 CLI.
+
+It also lists each v3 package in the dependencies. For an npm alias, such as `"cms": "npm:tinacms@^3"`, the package after `npm:` counts, and the list shows your name for it. A `@tinacms/ui` with a `workspace:` version is the v4 package, so the command does not list it.
 
 v4 has no `dev` or `build` command. Run `tinacms codegen` when the schema changes. Start the site with its own command. Build it with its own command too. In place of `tinacms search-index`, run `tinacms search reindex`.
 
