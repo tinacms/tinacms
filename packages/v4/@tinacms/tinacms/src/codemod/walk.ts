@@ -19,7 +19,7 @@ import {
   V3_PACKAGE,
   V4_PACKAGE,
 } from './pass';
-import { type Project, resolveModule } from './project';
+import { resolveModule } from './project';
 import { REASONS } from './report';
 import { reportTemplate } from './template';
 import { V3_FIELD_TYPES } from './v3-options';

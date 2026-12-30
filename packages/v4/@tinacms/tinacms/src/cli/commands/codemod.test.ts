@@ -5541,7 +5541,7 @@ export const body = { type: 'rich-text', name: 'body', required: true };
         A later run can leave these out.
 
         Site code and \`package.json\`:
-        The command does not change what this part lists.
+        The command does not change what this section lists.
 
         script that names \`tinacms\`
           package.json:4  script "dev"
