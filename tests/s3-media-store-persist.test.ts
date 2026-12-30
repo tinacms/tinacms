@@ -206,22 +206,22 @@ const bucketStore = (keys: string[], mediaRoot = '') => {
 
 describe('S3MediaStore.delete', () => {
   it.each`
-    directory        | mediaRoot  | others
-    ${'posts'}       | ${''}      | ${['photo.png']}
-    ${'posts/'}      | ${''}      | ${['photo.png']}
-    ${'posts/2024'}  | ${''}      | ${['photo.png', 'posts/photo.png']}
-    ${'Blog Images'} | ${''}      | ${['photo.png']}
-    ${'a+b 100%'}    | ${''}      | ${['photo.png']}
-    ${''}            | ${''}      | ${['posts/photo.png']}
-    ${'/'}           | ${''}      | ${['posts/photo.png']}
-    ${'posts'}       | ${'media'} | ${['media/photo.png', 'photo.png']}
-    ${'media'}       | ${'media'} | ${['media/media/sibling.png', 'photo.png']}
+    directory        | mediaRoot  | key                        | others
+    ${'posts'}       | ${''}      | ${'posts/photo.png'}       | ${['photo.png']}
+    ${'posts/'}      | ${''}      | ${'posts/photo.png'}       | ${['photo.png']}
+    ${'posts/2024'}  | ${''}      | ${'posts/2024/photo.png'}  | ${['photo.png', 'posts/photo.png']}
+    ${'Blog Images'} | ${''}      | ${'Blog Images/photo.png'} | ${['photo.png']}
+    ${'a+b 100%'}    | ${''}      | ${'a+b 100%/photo.png'}    | ${['photo.png']}
+    ${''}            | ${''}      | ${'photo.png'}             | ${['posts/photo.png']}
+    ${'/'}           | ${''}      | ${'photo.png'}             | ${['posts/photo.png']}
+    ${'/posts'}      | ${''}      | ${'posts/photo.png'}       | ${['photo.png']}
+    ${'posts'}       | ${'media'} | ${'media/posts/photo.png'} | ${['media/photo.png', 'photo.png']}
   `(
     'removes only the file just uploaded to "$directory" (mediaRoot "$mediaRoot")',
-    async ({ directory, mediaRoot, others }) => {
+    async ({ directory, mediaRoot, key, others }) => {
       const { store, upload, keys } = bucketStore(others, mediaRoot);
       const { items } = await upload(directory, 'photo.png');
-      expect(keys()).toHaveLength(others.length + 1);
+      expect(keys()).toEqual([...others, key].sort());
 
       await store.delete(items[0]);
 
@@ -229,7 +229,18 @@ describe('S3MediaStore.delete', () => {
     }
   );
 
-  it.each(['posts', 'posts/', 'posts/2024', '', '/'])(
+  it('removes only the file just uploaded to a folder named like the mediaRoot', async () => {
+    const others = ['media/media/sibling.png', 'photo.png'];
+    const { store, upload, keys } = bucketStore(others, 'media');
+    const { items } = await upload('media', 'photo.png');
+    expect(keys()).toHaveLength(others.length + 1);
+
+    await store.delete(items[0]);
+
+    expect(keys()).toEqual([...others].sort());
+  });
+
+  it.each(['posts', 'posts/', 'posts/2024', '', '/', '/posts'])(
     'gives an upload to "%s" the same id as the listing does',
     async (directory) => {
       const { store, upload } = bucketStore([]);
@@ -283,10 +294,17 @@ describe('S3MediaStore.delete', () => {
     expect(keys()).toEqual(['posts/a.png', 'posts/b.png']);
   });
 
-  it('refuses an upload to a folder with a leading slash', async () => {
+  // The media manager puts a slash in front of the top folder, and of a folder
+  // reached with the back arrow or a breadcrumb.
+  it.each([
+    ['', 'photo.png'],
+    ['/', 'photo.png'],
+    ['/a', 'a/photo.png'],
+    ['a', 'a/photo.png'],
+    ['//a/', 'a/photo.png'],
+  ])('saves into the folder %j as %s', async (directory, key) => {
     const { upload, keys } = bucketStore([]);
-    const { error } = await upload('/posts', 'photo.png');
-    expect(error?.message).toBe('absolute media keys are not allowed');
-    expect(keys()).toEqual([]);
+    await upload(directory, 'photo.png');
+    expect(keys()).toEqual([key]);
   });
 });

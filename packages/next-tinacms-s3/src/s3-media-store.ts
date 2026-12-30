@@ -41,16 +41,14 @@ export class S3MediaStore implements MediaStore {
     const newFiles: Media[] = [];
 
     for (const item of media) {
-      let directory = item.directory;
+      let directory = item.directory?.replace(/^\/+/, '');
       if (directory?.endsWith('/')) {
         directory = directory.substr(0, directory.length - 1);
       }
       // Normalize/sanitize once so the upload key, the saved object, and the
       // value persisted into content all agree.
       const safeName = sanitizeFilename(item.file.name);
-      const path = `${
-        directory && directory !== '/' ? `${directory}/${safeName}` : safeName
-      }`;
+      const path = `${directory ? `${directory}/${safeName}` : safeName}`;
 
       const fileType = item.file.type || 'application/octet-stream';
       const query = new URLSearchParams({ key: path, contentType: fileType });

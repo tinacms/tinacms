@@ -71,7 +71,7 @@ async function uploadMedia(req: NextRequest, config: AzureBlobStorageConfig) {
     // absolute paths and traversal. A mediaRoot boundary is a follow-up.
     blobName = resolveKey(
       '',
-      path.posix.join(directory || '', filename || ''),
+      path.posix.join((directory || '').replace(/^\/+/, ''), filename || ''),
       {
         decode: false,
       }
