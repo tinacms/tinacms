@@ -334,21 +334,23 @@ export const useCheckMovedDocument = (): ((
   return async ({ formId, path, collection }, values) => {
     const { moved, forms } = useFormStore.getState();
     const scope = forms[formId];
-    if (!moved[formId] || !isEdited(scope) || !runtime) return;
-    const own = documentShapeOf(
-      collection,
-      toDocument(scope.values)[TEMPLATE_KEY]
+    // A target can hold the shape of one template, so the schema is read by name.
+    const schema = runtime?.schema.collections.find(
+      ({ name }) => name === collection.name
     );
+    if (!moved[formId] || !isEdited(scope) || !runtime || !schema) return;
+    const own = documentShapeOf(schema, toDocument(scope.values)[TEMPLATE_KEY]);
+    // The target's shape names the template the save pins (`pinTemplate`).
     const sent = documentShapeOf(collection, values[TEMPLATE_KEY]);
     if (sent?.template !== own?.template) {
       throw new ContentError('invalid-template');
     }
     const ticket = takeScopeTicket();
     const stale = () => isStaleTicket(ticket);
-    const file = await reread(collection.name, path, stale);
+    const file = await reread(schema.name, path, stale);
     if (stale()) throw new ContentError('conflict');
     if (!file) return;
-    const shape = documentShapeOf(collection, file.document[TEMPLATE_KEY]);
+    const shape = documentShapeOf(schema, file.document[TEMPLATE_KEY]);
     if (!shape || shape.template !== own?.template) {
       throw new ContentError('invalid-template');
     }
