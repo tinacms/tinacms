@@ -23,8 +23,8 @@ import {
 import type {
   CollectionSchema,
   DocumentShape,
-  TinaDocument,
   FieldDefinition,
+  TinaDocument,
 } from '../../../core/schema/types';
 import { createValidatorRegistry } from '../../../core/validator/registry';
 import {
@@ -2135,6 +2135,45 @@ describe('Round 3: render, stated objects, required recovery, and reorder safety
       title: 'Required objects',
       items: [{ heading: 'Missing', seo: { title: 'Now present' } }],
     });
+  });
+
+  it('keeps a newly saved object when a server hook rebuilds the list and edits a sibling', async () => {
+    const writes: TinaDocument[] = [];
+    let finish!: () => void;
+    renderForm(
+      itemsCollection(),
+      {
+        title: 'Two items',
+        items: [{ heading: 'First' }, { heading: 'Second' }],
+      },
+      {
+        useDocumentForm: true,
+        onSave: async (doc) => {
+          writes.push(doc);
+          if (writes.length !== 1) return;
+          const document = structuredClone(doc);
+          if (!Array.isArray(document.items)) throw new Error('Expected items');
+          document.items[1].heading = 'Changed';
+          await new Promise<void>((resolve) => {
+            finish = resolve;
+          });
+          return { document, itemMoves: { '/items': [null, null] } };
+        },
+      }
+    );
+    await openItems();
+    await userEvent.type(seoTitleAt(0), 'New');
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(finish).toBeDefined());
+    await userEvent.clear(seoTitleAt(0));
+    finish();
+    await waitFor(() => expect(statusOf()).toBe('dirty'));
+    await userEvent.click(screen.getByRole('button', { name: 'probe-save' }));
+    await waitFor(() => expect(writes).toHaveLength(2));
+    expect(writes[1].items).toMatchObject([
+      { heading: 'First', seo: { title: '' } },
+      { heading: 'Second' },
+    ]);
   });
 
   it('keeps a newly saved object when its item moves and its title is cleared during save', async () => {

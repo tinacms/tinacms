@@ -659,6 +659,35 @@ export const placesAfterSave = (
   return places;
 };
 
+// An identical item at the same path can tell us which fields were saved
+// even if a hook rebuilt it. Never use this fallback for provider origins.
+export const placesForSentinels = (
+  places: ReadonlyMap<string, string>,
+  submitted: TinaDocument,
+  saved: TinaDocument,
+  fields: Fields,
+  revision: string
+) => {
+  const unmatched = allItemsOf(submitted, fields).filter(
+    ({ item }) => !places.has(placeOf(item) ?? '')
+  );
+  if (!unmatched.length) return places;
+  const result = new Map(places);
+  const claimed = new Set(places.values());
+  const stored = new Map(
+    allItemsOf(saved, fields).map(({ pointer, item }) => [pointer, item])
+  );
+  for (const { item, pointer } of unmatched) {
+    const from = placeOf(item);
+    if (from === undefined) continue;
+    const to = placeAt(revision, pointer);
+    if (!claimed.has(to) && jsonEqual(item, stored.get(pointer))) {
+      result.set(from, to);
+    }
+  }
+  return result;
+};
+
 /**
  * The pointer of each list item of the form at the start of a save. A form keeps
  * the reference of an item that moves, so this finds an item that has no mark.

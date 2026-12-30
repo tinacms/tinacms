@@ -22,6 +22,7 @@ import {
   movePlaces,
   placesAfterSave,
   placesEveryHeld,
+  placesForSentinels,
   savedIndexIn,
   traceHooks,
   undeclaredItemsOf,
@@ -686,6 +687,13 @@ export function saveDocument(
         ingestShape(savedDocument, shape, context, revision)
       );
       const savedPositions = captureListItems(savedValues);
+      const sentinelPlaces = placesForSentinels(
+        places,
+        unhooked,
+        savedDocument,
+        fields,
+        revision ?? ''
+      );
       const adopted: (Adopted & { rewritten: boolean }) | null =
         adoptSavedValues(
           formId,
@@ -698,7 +706,7 @@ export function saveDocument(
               value,
               savedValues[address],
               savedIndexIn(
-                places,
+                sentinelPlaces,
                 captured,
                 savedPositions,
                 jsonEqual(unhooked[address], savedDocument[address])
