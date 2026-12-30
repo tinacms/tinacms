@@ -1,4 +1,4 @@
-import type { Bridge } from './bridge';
+import type { Bridge } from '../src/database/bridge';
 
 export class InMemoryBridge implements Bridge {
   rootPath = '';

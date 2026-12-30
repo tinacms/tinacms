@@ -40,11 +40,11 @@ import {
   makeKeyForField,
   stringEscaper,
   makeFolderOpsForCollection,
-  makeDateSortedFolderRows,
   makeIndexOpsForDocument,
   makeIndexSublevel,
   makeRefOpsForDocument,
 } from './datalayer';
+import { makeDateSortedFolderRows } from './folder-date-sort';
 import {
   ARRAY_ITEM_VALUE_SEPARATOR,
   type BatchOp,
@@ -1248,6 +1248,7 @@ export class Database {
       ? await makeDateSortedFolderRows({
           folder,
           collection,
+          indexDefinition,
           folderIndex: sublevel,
           collectionIndex: makeIndexSublevel(
             level.sublevel(collection.name, SUBLEVEL_OPTIONS),
@@ -1278,6 +1279,10 @@ export class Database {
       }
 
       const filepath = matcher.groups['_filepath_'];
+      // A document can be saved into a folder that isn't indexed yet.
+      if (subfolderKey && !(await rootLevel.get(filepath))) {
+        continue;
+      }
       let itemRecord: Record<string, any>;
       if (filterSuffixes) {
         itemRecord = matcher.groups;

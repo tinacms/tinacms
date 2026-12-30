@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MemoryLevel } from 'memory-level';
 import { buildSchema, createDatabaseInternal } from '..';
-import { InMemoryBridge } from './in-memory-bridge';
+import { InMemoryBridge } from '../../tests/in-memory-bridge';
 import type { Schema } from '@tinacms/schema-tools';
 import { CONTENT_ROOT_PREFIX, SUBLEVEL_OPTIONS } from './level';
 import { DEFAULT_COLLECTION_SORT_KEY } from './datalayer';

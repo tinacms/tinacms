@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryLevel } from 'memory-level';
 import { buildSchema, createDatabaseInternal } from '..';
-import { InMemoryBridge } from './in-memory-bridge';
+import { InMemoryBridge } from '../../tests/in-memory-bridge';
 import type { Schema } from '@tinacms/schema-tools';
 import { makeFilterChain } from './datalayer';
 import { buildV4GraphQL } from '../build-v4-graphql';
@@ -145,11 +145,12 @@ const NEWEST_FIRST = [...OLDEST_FIRST].reverse();
 async function setup(
   docs: Record<string, string> = DOCS,
   schema: Schema = testSchema,
-  Level: typeof MemoryLevel = MemoryLevel
+  Level: typeof MemoryLevel = MemoryLevel,
+  pathOf = at
 ) {
   const bridge = new InMemoryBridge();
   for (const [name, content] of Object.entries(docs)) {
-    bridge.seed(at(name), content);
+    bridge.seed(pathOf(name), content);
   }
   const level = new Level<string, Record<string, any>>({
     valueEncoding: 'json',
@@ -486,7 +487,7 @@ describe('date sort in the folder view', () => {
     );
   });
 
-  it('counts an old entry only while its document exists', async () => {
+  it('counts an old entry until all content is indexed again', async () => {
     const { database, query } = await setup({
       'gone/1': doc(year(1990)),
       'gone/2': doc(year(2002)),
@@ -500,14 +501,16 @@ describe('date sort in the folder view', () => {
     expect((await query()).rows).toEqual(['mid-doc', 'gone']);
 
     await database.delete(at('gone/1'));
-    expect((await query()).rows).toEqual(['gone', 'mid-doc']);
+    expect((await query()).rows).toEqual(['mid-doc', 'gone']);
+    expect((await query({ last: 50 })).rows).toEqual(['gone', 'mid-doc']);
 
-    await database.put(at('gone/2'), { title: 'T' }, 'post');
-    expect((await query({ last: 50 })).rows).toEqual(['mid-doc', 'gone']);
+    await database.indexContent(await buildSchema({ schema: testSchema }));
+    expect((await query()).rows).toEqual(['gone', 'mid-doc']);
   });
 
-  it.each([1001, 2000])(
-    'reads %i index entries 1,000 at a time',
+  // A page starts at the last key of the one before it.
+  it.each([1500, 2999])(
+    'reads %i index entries 1,500 at a time',
     async (count) => {
       const names = Array.from({ length: count }, (_, i) =>
         String(i).padStart(4, '0')
@@ -520,7 +523,7 @@ describe('date sort in the folder view', () => {
           ])
         )
       );
-      const keys = vi.spyOn(prototypeWith(level, 'keys'), 'keys');
+      const keys = vi.spyOn(prototypeWith(level, 'iterator'), 'iterator');
 
       expect((await query({ last: -1 })).rows).toEqual([...names].reverse());
       // Calls on the sublevels, not the ones they pass down to the store.
@@ -530,11 +533,11 @@ describe('date sort in the folder view', () => {
       // Every read of a whole index is limited. The folder's own rows are
       // not, and that read continues past the subfolder keys.
       expect(ranges.filter((range) => range.limit === undefined)).toEqual([
-        { reverse: true, gte: '' },
-        { reverse: true, gte: '', lt: FOLDER_KEY_PREFIX },
+        { reverse: true, gte: '', values: false },
+        { reverse: true, gte: '', lt: FOLDER_KEY_PREFIX, values: false },
       ]);
       expect(new Set(ranges.map((range) => range.limit))).toEqual(
-        new Set([undefined, 1000])
+        new Set([undefined, 1, 1500])
       );
       keys.mockRestore();
     },
@@ -695,7 +698,7 @@ describe('date sort in the folder view', () => {
     ['whenTitle', 'first', { title: '\x1C' }],
     ['whenTitle', 'last', { title: '\x1C' }],
   ] as const)(
-    'gives the callback the index entry of each folder, sorting by %s with %s',
+    'gives the hydrator the index entry of each folder, sorting by %s with %s',
     async (sort, direction, otherFields) => {
       const { database } = await setup({
         'a/1': doc(year(2030)),
@@ -723,9 +726,9 @@ describe('date sort in the folder view', () => {
         _filepath_: expect.stringMatching(/^content\/posts\/[0-9a-f]+\.json$/),
       });
       const oldestFirst = [
-        folderRecord('\x1Cb'),
+        folderRecord('\x1C'),
         expect.objectContaining({ _filepath_: at('loose') }),
-        folderRecord('\x1Ca'),
+        folderRecord('\x1C'),
       ];
       expect(edges.map(({ node }) => node.value)).toEqual(
         direction === 'first' ? oldestFirst : oldestFirst.reverse()
@@ -1248,10 +1251,10 @@ describe('date sort in the folder view', () => {
           ])
         ),
       });
-      const prototype = prototypeWith(level, 'keys');
-      const open = prototype.keys;
+      const prototype = prototypeWith(level, 'iterator');
+      const open = prototype.iterator;
       let saved = false;
-      const spy = vi.spyOn(prototype, 'keys').mockImplementation(function (
+      const spy = vi.spyOn(prototype, 'iterator').mockImplementation(function (
         this: MemoryLevel,
         ...args: unknown[]
       ) {
@@ -1284,8 +1287,8 @@ describe('date sort in the folder view', () => {
   );
 
   it.each([
-    ['holding only a placeholder', 3000, '.gitkeep', 0],
-    ['emptied by delete', 120, '1', 120],
+    ['holding only a placeholder', 3000, '.gitkeep', 3051],
+    ['emptied by delete', 120, '1', 171],
   ])(
     'reads few records at a time for folders %s',
     async (_, count, name, most) => {
@@ -1326,20 +1329,26 @@ describe('date sort in the folder view', () => {
         }
       });
 
-      const { edges } = await database.query(
-        {
-          collection: 'post',
-          folder: '~',
-          sort: 'when',
-          filterChain: [],
-          first: 50,
-        },
-        // Rows' own records are the hydrator's to read, so none are counted.
-        async (path: string) => path
-      );
-      spy.mockRestore();
+      const readPage = (page: Partial<QueryOptions>) =>
+        database.query(
+          {
+            collection: 'post',
+            folder: '~',
+            sort: 'when',
+            filterChain: [],
+            ...page,
+          },
+          // Rows' own records are the hydrator's to read, so none are counted.
+          async (path: string) => path
+        );
 
-      expect(edges).toHaveLength(50);
+      const dated = await readPage({ last: 49 });
+      expect(dated.edges).toHaveLength(49);
+      expect(reads).toBe(0);
+
+      const undated = await readPage({ first: 50 });
+      spy.mockRestore();
+      expect(undated.edges).toHaveLength(50);
       expect(reads).toBeLessThanOrEqual(most);
       expect(peak).toBeLessThanOrEqual(50);
     },
@@ -1353,11 +1362,11 @@ describe('date sort in the folder view', () => {
       'c/1': doc(),
       'dated/1': doc(year(2000)),
     });
-    const prototype = prototypeWith(level, 'keys');
-    const open = prototype.keys;
+    const prototype = prototypeWith(level, 'iterator');
+    const open = prototype.iterator;
     const opened: any[] = [];
     const closed = new Set<unknown>();
-    const spy = vi.spyOn(prototype, 'keys').mockImplementation(function (
+    const spy = vi.spyOn(prototype, 'iterator').mockImplementation(function (
       this: MemoryLevel,
       ...args: unknown[]
     ) {
@@ -1379,4 +1388,93 @@ describe('date sort in the folder view', () => {
 
     expect(opened.filter((iterator) => !closed.has(iterator))).toEqual([]);
   });
+
+  describe.each(['+0200', '-0500', '+02', '-05'])(
+    'with a compact offset %s',
+    (offset) => {
+      it.each(['when', 'whenTitle'])(
+        'dates a folder by it, sorting by %s',
+        async (sort) => {
+          const { query, pageThrough } = await setup({
+            'old/1': doc(year(2020)),
+            'seconds/1': doc(`2024-06-30T12:00:00${offset}`),
+            'seconds/2': doc(year(2021)),
+            'minutes/1': doc(`2023-06-30T12:00${offset}`),
+            'fraction/1': doc(`2022-06-30T12:00:00.5${offset}`),
+            loose: doc(`2024-06-30T12:00:00${offset}`),
+            'new/1': doc(year(2025)),
+            'text/1': doc(`2026-06-30T12:00:00${offset}0`),
+            'epoch/1': doc(`1970-01-01T00:00:00${offset.slice(0, 1)}00`),
+          });
+          const oldestFirst = [
+            'epoch',
+            'text',
+            'old',
+            'fraction',
+            'minutes',
+            'seconds',
+            'loose',
+            'new',
+          ];
+
+          expect((await query({ sort })).rows).toEqual(oldestFirst);
+          for (const size of [1, 2, 3]) {
+            expect(await pageThrough('first', size, { sort })).toEqual(
+              oldestFirst
+            );
+            expect(await pageThrough('last', size, { sort })).toEqual(
+              [...oldestFirst].reverse()
+            );
+          }
+        }
+      );
+    }
+  );
+
+  it('dates a folder by a compact offset in Markdown', async () => {
+    const schema: Schema = {
+      collections: [{ ...testSchema.collections[0], format: 'md' }],
+    };
+    const { query } = await setup(
+      Object.fromEntries(
+        [
+          ['old', year(2020)],
+          ['minutes', '2022-06-30T12:00-05'],
+          ['seconds', '2024-06-30T12:00:00+0200'],
+          ['new', year(2025)],
+        ].map(([name, date]) => [`${name}/1`, `---\nwhen: ${date}\n---\n`])
+      ),
+      schema,
+      MemoryLevel,
+      (name) => `content/posts/${name}.md`
+    );
+
+    const oldestFirst = ['old', 'minutes', 'seconds', 'new'];
+    expect((await query()).rows).toEqual(oldestFirst);
+    expect((await query({ last: 50 })).rows).toEqual(
+      [...oldestFirst].reverse()
+    );
+  });
+
+  it.each([
+    ['by bytes', MemoryLevel, ['zone', 'half']],
+    ['percent-encoded', EncodedKeyLevel, ['half', 'zone']],
+  ])(
+    'keeps the order of a store that sorts keys %s within one minute',
+    async (_, Level, oldestFirst) => {
+      const { query, pageThrough } = await setup(
+        {
+          'zone/1': doc('2024-06-30T12:00-0500'),
+          half: doc('2024-06-30T12:00:30.000Z'),
+        },
+        testSchema,
+        Level
+      );
+
+      expect((await query({ folder: undefined })).rows).toHaveLength(2);
+      expect((await query()).rows).toEqual(oldestFirst);
+      expect(await pageThrough('first', 1)).toEqual(oldestFirst);
+      expect(await pageThrough('last', 1)).toEqual([...oldestFirst].reverse());
+    }
+  );
 });
