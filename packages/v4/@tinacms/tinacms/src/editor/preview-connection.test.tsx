@@ -227,7 +227,7 @@ describe('usePreviewConnection after a branch move', () => {
   ])('%s when the new branch has no file', async (_, typed, shown) => {
     const iframe = fakeIframe();
     renderWithReference(iframe.ref, async () => null);
-    await screen.findByLabelText(/^Title\b/);
+    await screen.findByRole('textbox', { name: /^title\b/i });
     const referenced = toFormId(REFERENCED_PATH);
     const title = toFieldAddress('title');
     act(() => {
