@@ -6,6 +6,7 @@ import {
   type MediaUploadOptions,
   type PluginType,
 } from '@toolkit/core';
+import { isUploadUnconfirmed } from '@toolkit/core/media-upload-unconfirmed-error';
 import {
   BlocksFieldPlugin,
   ButtonToggleFieldPlugin,
@@ -98,11 +99,15 @@ export class TinaCMS extends CMS {
       'media:upload:failure': (
         event: CMSEvent & { error: Error; uploaded: MediaUploadOptions[] }
       ) => {
-        // The store may have saved some of several files, so none is listed.
-        const summary =
-          event.uploaded.length > 1
-            ? 'Not every file was uploaded.'
-            : `Failed to upload file(s) ${event.uploaded[0]?.file.name}.`;
+        // The store may have saved some of several files, so only one is named
+        // as failed. An unconfirmed upload lists every name: any may be saved.
+        const names = event.uploaded.map((x) => x.file.name).join(', ');
+        let summary = `Failed to upload file(s) ${names}.`;
+        if (isUploadUnconfirmed(event.error)) {
+          summary = `Couldn't confirm that every file was uploaded: ${names}.`;
+        } else if (event.uploaded.length > 1) {
+          summary = 'Not every file was uploaded.';
+        }
         return {
           error: event.error,
           level: 'error',
