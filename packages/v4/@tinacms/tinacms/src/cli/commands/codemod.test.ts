@@ -1,5 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  linkSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import {
   chmod,
   cp,
@@ -221,6 +227,20 @@ const evaluate = async (entry: string, real = {}) => {
   return { configs, exported };
 };
 
+const FORMAT_WARNING =
+  'format: The local content plugin reads md, mdx and json by itself. Keep each of those names that `format` gives. The plugin reads `yaml` only from `.yaml` files, through your own adapter. For `yaml`, keep the name. If you have not already done so, give the adapter to `tinaLocalDataLayerVitePlugin` in `formatAdapters`. For any other name, convert only the documents of that format to md, mdx, json or yaml. Then change only that name. List each name once.\n';
+
+const withFormat = (
+  constants: string,
+  property: string
+) => `import { defineConfig } from '@tinacms/tinacms';
+${constants}
+export default defineConfig({
+  plugins: [],
+  schema: { collections: [{ name: 'a', path: 'a', ${property}, fields: [] }] },
+});
+`;
+
 describe('runCli codemod', () => {
   it('rewrites only the files the schema uses and lists the rest', async () => {
     await project({ ...PROJECT, 'tina/unused.ts': collection() });
@@ -411,7 +431,8 @@ export default defineStaticConfig({ schema: { collections: [] } });
 
   it.each([
     ["media: { tina: { mediaRoot: '/uploads/' } }", "{ mediaRoot: 'uploads' }"],
-    ["media: { tina: { mediaRoot: '//up//' } }", "{ mediaRoot: '/up/' }"],
+    ["media: { tina: { mediaRoot: '//up//' } }", "{ mediaRoot: 'up' }"],
+    ["media: { tina: { mediaRoot: '//' } }", ''],
     ['media: { tina: { mediaRoot: "/img/" } }', '{ mediaRoot: "img" }'],
     ['media: { tina: { mediaRoot: `img` } }', "{ mediaRoot: 'img' }"],
     ["media: { tina: { mediaRoot: '\\/img\\/' } }", "{ mediaRoot: 'img' }"],
@@ -475,7 +496,7 @@ export default defineStaticConfig({ schema: { collections: [] } });
     for (const line of [
       'path: This command cannot read the value. v4 does not strip a slash',
       'path: v4 needs a folder.',
-      'format: The local content plugin reads md, mdx and json.',
+      'format: The local content plugin reads md, mdx and json by itself.',
       'label: v4 takes a string here.',
       'defaultItem: Set `defaultValue` on each field',
       'ui.global: Not in v4 yet.',
@@ -526,18 +547,53 @@ export default defineConfig({
     expect(out).toBe(NOTHING);
   });
 
-  it('takes a `format` that is an expression', async () => {
-    await project({
-      'tina/config.ts': `import { defineConfig } from '@tinacms/tinacms';
-export default defineConfig({
-  plugins: [],
-  schema: { collections: [{ name: 'a', path: 'a', format: FORMAT, fields: [] }] },
-});
-`,
-    });
+  it.each([
+    ["const FORMAT = 'yaml';", 'format: FORMAT'],
+    ["const format = 'yaml';", 'format'],
+    ["const BASE: string = 'yaml';\nconst FORMAT = BASE;", 'format: FORMAT'],
+    ["const OTHER = 'md';", "format: ['md', 'yaml']"],
+    ["const FORMAT = 'yaml';", "format: ['md', FORMAT]"],
+    ["const FORMATS = ['md', 'yaml'] as const;", 'format: FORMATS'],
+    ["const OTHER = 'md';", "format: 'toml'"],
+  ])('reads the `format` that `%s` holds', async (constants, property) => {
+    await project({ 'tina/config.ts': withFormat(constants, property) });
 
-    expect((await codemod()).out).toBe(NOTHING);
+    expect((await codemod()).out).toContain(FORMAT_WARNING);
   });
+
+  it.each([
+    ["const FORMATS = { posts: 'yaml' } as const;", 'format: FORMATS.posts'],
+    ["const FORMATS = { posts: 'md' } as const;", 'format: FORMATS.posts'],
+    [
+      "const FORMATS = { posts: 'yaml' } as const;\nconst { posts } = FORMATS;",
+      'format: posts',
+    ],
+    ["const MORE = ['yaml'] as const;", "format: ['md', ...MORE]"],
+    ["const pick = () => 'yaml';", 'format: pick()'],
+    ['', 'format: FORMAT'],
+  ])(
+    'warns about a `format` that it cannot read: `%s` with `%s`',
+    async (constants, property) => {
+      await project({ 'tina/config.ts': withFormat(constants, property) });
+
+      expect((await codemod()).out).toContain(FORMAT_WARNING);
+    }
+  );
+
+  it.each([
+    ['', "format: 'md'"],
+    ['', "format: ['md', 'mdx', 'json']"],
+    ['', 'format: []'],
+    ["const FORMAT = 'md';", 'format: FORMAT'],
+    ["const FORMATS = ['md', 'mdx'] as const;", 'format: FORMATS'],
+  ])(
+    'gives no adapter warning for `%s` with `%s`',
+    async (constants, property) => {
+      await project({ 'tina/config.ts': withFormat(constants, property) });
+
+      expect((await codemod()).out).toBe(NOTHING);
+    }
+  );
 
   it('lists a v3 setting of a v4 collection only when v3 had the name', async () => {
     await project({
@@ -634,23 +690,43 @@ export default defineConfig({
     expect(await read('tina/config.ts')).toBe(TYPED['tina/config.ts']);
   });
 
-  // These disks ignore letter case, so an import can spell a file another way.
-  it.runIf(['darwin', 'win32'].includes(process.platform))(
-    'sees a change in a file that an import spells in another case',
-    async () => {
-      await project({
-        ...TYPED,
-        'tina/config.ts': TYPED['tina/config.ts'].replace('./post', './Post'),
-      });
-      await writeFile(path.join(root, 'tina/post.ts'), typed(','));
+  it('sees a change in a file that an import spells in another case', async ({
+    skip,
+  }) => {
+    await project({
+      ...TYPED,
+      'tina/config.ts': TYPED['tina/config.ts'].replace('./post', './Post'),
+    });
+    // Only a disk that ignores letter case resolves this spelling.
+    skip(!existsSync(path.join(root, 'tina/Post.ts')));
+    await writeFile(path.join(root, 'tina/post.ts'), typed(','));
 
-      const { code, err } = await codemod();
+    const { code, err } = await codemod();
 
-      expect(code).toBe(1);
-      expect(err).toContain('tina/post.ts');
-      expect(await read('tina/post.ts')).toBe(typed(','));
-    }
-  );
+    expect(code).toBe(1);
+    expect(err).toContain('tina/post.ts');
+    expect(await read('tina/post.ts')).toBe(typed(','));
+  });
+
+  it('writes no file when one has a second hard link', async () => {
+    await project({
+      'tina/config.ts': CONFIG,
+      'tina/collections/post.ts': POST,
+    });
+    linkSync(
+      path.join(root, 'tina/collections/post.ts'),
+      path.join(root, 'second.ts')
+    );
+
+    const { code, err } = await codemod();
+
+    expect(code).toBe(1);
+    expect(err).toContain('more than one hard link');
+    expect(err).toContain('Replace each file with a copy of it.');
+    expect(err).toContain('tina/collections/post.ts');
+    expect(await read('tina/config.ts')).toBe(CONFIG);
+    expect(await read('second.ts')).toBe(POST);
+  });
 
   it('runs when only other files have uncommitted changes', async () => {
     await project({ ...SMALL, 'other.ts': '' });
@@ -1656,9 +1732,7 @@ export default defineConfig({
 
     const { out } = await codemod();
 
-    expect(out).toContain(
-      'give `tinaLocalDataLayerVitePlugin` your own adapter'
-    );
+    expect(out).toContain('give the adapter to `tinaLocalDataLayerVitePlugin`');
     expect(() =>
       createLocalDataLayer({ rootDir: root, collections: [yaml] })
     ).toThrow('No format adapter for "yaml"');
@@ -2287,7 +2361,7 @@ export default defineConfig({ plugins: [], schema: { collections: [] } });
 // The entries of the site section, as `path:line  text` under each heading.
 const siteSection = (out: string) => {
   const section = out
-    .split('The command does not change what this part lists.\n\n')[1]
+    .split('The command does not change what this section lists.\n\n')[1]
     ?.split(
       /\n\nThe command changes no file\.|\n\nThis list is not complete/
     )[0];
@@ -2506,6 +2580,28 @@ export default config;
     expect(placesOf(second.out)).toEqual([]);
   });
 
+  it('keeps and lists an import that only a JSDoc type above it names', async () => {
+    await project({
+      'tina/config.js': `// @ts-check
+/** @typedef {ReturnType<typeof defineStaticConfig>} Cfg */
+import { defineStaticConfig } from 'tinacms';
+/** @type {Cfg | undefined} */
+let kept;
+export default defineStaticConfig({ schema: { collections: [] } });
+export { kept };
+`,
+    });
+
+    const { out } = await codemod();
+
+    expect(await read('tina/config.js')).toContain(
+      "import { defineStaticConfig } from 'tinacms';"
+    );
+    expect(placesOf(out)).toContain(
+      'tina/config.js:3  import "defineStaticConfig"'
+    );
+  });
+
   const nodeNext = {
     'package.json': JSON.stringify({
       type: 'module',
@@ -2563,6 +2659,7 @@ export const Post: Collection = { name: 'post', path: 'posts', format: 'md', fie
       index: 'tinacms search-index',
       codegen: 'tinacms codegen',
       quoted: 'concurrently "tinacms codegen" "next dev"',
+      scoped: 'npm exec --package=@tinacms/tinacms -- next dev',
       other:
         'tinacms init && tinacms codemod --dry-run && tinacms search reindex',
       unrelated: 'mytinacms dev && tinacms-x',
@@ -2611,6 +2708,7 @@ export const Post: Collection = { name: 'post', path: 'posts', format: 'md', fie
     expect(out).toContain(
       'tinacms: Replace it with `@tinacms/tinacms` when no import needs it.'
     );
+    expect(out).toContain('invalid `package.json`');
     expect(out).not.toContain('README');
     expect(await read('package.json')).toBe(manifest);
   });
@@ -2668,6 +2766,137 @@ export const Post: Collection = { name: 'post', path: 'posts', format: 'md', fie
 
     expect(await read('lib/esm.ts')).toContain(converted);
     expect(await read('lib/cjs.ts')).toBe(typedPost);
+  });
+
+  const cjsPost = `import type { Collection } from 'tinacms';
+const Post: Collection = { name: 'post', path: 'posts', format: 'md', fields: [] };
+export = Post;
+`;
+
+  it.each([
+    ['edits only the `require` file', '', true],
+    [
+      'leaves both files whole',
+      "import { Post as Other } from '#post';",
+      false,
+    ],
+  ])('%s of an `import = require`', async (_, other, edits) => {
+    const mapping = { import: './lib/esm.ts', require: './lib/cjs.ts' };
+    await project({
+      'tina/config.ts': configWith(
+        `import Post = require('#post');\n${other}`,
+        `{ collections: [Post${other && ', Other'}] }`
+      ),
+      'package.json': JSON.stringify({ imports: { '#post': mapping } }),
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { module: 'commonjs', moduleResolution: 'bundler' },
+      }),
+      'lib/esm.ts': typedPost,
+      'lib/cjs.ts': cjsPost,
+    });
+
+    const { out, err } = await codemod();
+
+    expect(err).toBe('');
+    expect(await read('lib/esm.ts')).toBe(typedPost);
+    if (edits) {
+      expect(await read('lib/cjs.ts')).toContain('Post: CollectionSchema =');
+    } else {
+      expect(await read('lib/cjs.ts')).toBe(cjsPost);
+      expect(out).toContain('tina/config.ts:2  import "Post"');
+      expect(out).toContain('tina/config.ts:3  import "Other"');
+    }
+  });
+
+  const onlyScript = async (script: string) => {
+    const out = await listed({
+      'package.json': JSON.stringify({ scripts: { a: script } }),
+    });
+    return Object.keys(siteSection(out)).join();
+  };
+
+  it.each([
+    ['tinacms codemod move-tina-folder', 'v4 has no `move-tina-folder`.'],
+    ['tinacms init --rootPath ./site', 'Use `--root`.'],
+    ['tinacms init --rootPath=./site', 'Use `--root`.'],
+    ['tinacms init --root ./site && tinacms codemod --dry-run', ''],
+  ])('reads the arguments of `%s`', async (script, said) => {
+    const heading = await onlyScript(script);
+
+    if (said) expect(heading).toContain(said);
+    else expect(heading).toBe('');
+  });
+
+  it.each([
+    ['"tinacms" codegen', ''],
+    ['tinacms "search-index"', 'run `tinacms search reindex`'],
+  ])('reads the quoted words of `%s`', async (script, said) => {
+    const heading = await onlyScript(script);
+
+    if (said) expect(heading).toContain(said);
+    else expect(heading).toBe('');
+  });
+
+  it.each([
+    'npx @tinacms/cli dev',
+    'npx -y @tinacms/cli codegen',
+    'npx @tinacms/cli@latest dev',
+  ])('lists the v3 CLI in `%s`', async (script) => {
+    expect(await onlyScript(script)).toContain('is the v3 CLI');
+  });
+
+  it.each([
+    ['npx @tinacms/cli dev', 'Start the site with its own command.'],
+    ['npx -y @tinacms/cli@latest dev -c "next dev"', 'no `dev` or `build`'],
+    ['pnpm dlx @tinacms/cli@1.2.3 search-index', '`tinacms search reindex`'],
+    ['npx @tinacms/cli init backend', 'v4 has no `init backend`.'],
+  ])('also says what to do for the command in `%s`', async (script, said) => {
+    expect(await onlyScript(script)).toContain(said);
+  });
+
+  it.each([
+    'npx @tinacms/cli codegen',
+    'npx @tinacms/cli@latest init && next dev',
+    'npx @tinacms/cli',
+    'pnpm --filter @tinacms/cli build',
+  ])('gives no `dev` advice for `%s`', async (script) => {
+    const heading = await onlyScript(script);
+
+    expect(heading).toContain('is the v3 CLI');
+    expect(heading).not.toContain('no `dev` or `build`');
+  });
+
+  const dependencies = async (list: Record<string, string>) =>
+    listed({ 'package.json': JSON.stringify({ dependencies: list }) });
+
+  it.each([
+    ['tinacms', 'npm:^3.1.0'],
+    ['@tinacms/cli', 'npm:2.x'],
+    ['tinacms', 'npm:latest'],
+  ])('lists `%s` with the value `%s` by its key', async (name, value) => {
+    const out = await dependencies({ [name]: value });
+
+    expect(placesOf(out)).toEqual([`package.json:1  dependency "${name}"`]);
+    expect(out).not.toContain('alias');
+  });
+
+  it('leaves out the workspace `@tinacms/ui` of v4', async () => {
+    const v4 = await dependencies({ '@tinacms/ui': 'workspace:*' });
+
+    expect(placesOf(v4)).toEqual([]);
+  });
+
+  it('classes an npm alias by its target', async () => {
+    const out = await dependencies({ cms: 'npm:tinacms@^3' });
+
+    expect(out).toContain('cms: It is an alias of `tinacms`.');
+    expect(placesOf(out)).toEqual(['package.json:1  dependency "cms"']);
+  });
+
+  it('lists no dependency for a name that the map only inherits', async () => {
+    const out = await dependencies({ constructor: '^1' });
+
+    expect(placesOf(out)).toEqual([]);
   });
 
   it('names each v4 schema helper and the packages with no replacement', async () => {

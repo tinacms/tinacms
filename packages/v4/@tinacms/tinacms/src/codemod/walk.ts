@@ -19,7 +19,7 @@ import {
   V3_PACKAGE,
   V4_PACKAGE,
 } from './pass';
-import { resolveModule } from './project';
+import { type Project, resolveModule } from './project';
 import { REASONS } from './report';
 import { reportTemplate } from './template';
 import { V3_FIELD_TYPES } from './v3-options';
@@ -41,7 +41,11 @@ const reportName = (
 ) => {
   const { checker, program, editable, optionsFor } = pass.project;
   const importDeclaration = importDeclarationOf(checker, id);
-  const specifier = importDeclaration?.moduleSpecifier;
+  const specifier =
+    importDeclaration &&
+    (ts.isImportDeclaration(importDeclaration)
+      ? importDeclaration.moduleSpecifier
+      : importDeclaration.moduleReference.expression);
   const target =
     specifier && ts.isStringLiteral(specifier)
       ? resolveModule(specifier, optionsFor)

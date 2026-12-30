@@ -30,6 +30,7 @@ Some things also change for code that reads the config or its types:
 - Install `vite` and TypeScript 5 or 6 in your project. TypeScript 7 has no compiler API.
 - Commit your work. The command writes only files that git can give back.
 - Do not edit the config while the command runs.
+- A file that the command has to change can have a second hard link. Then a run without `--dry-run` stops and writes no file. Replace that file with a copy of it.
 - The v3 package `@tinacms/cli` owns the `tinacms` command. While you have that package, use this command:
 
   ```sh
@@ -346,7 +347,7 @@ The command changes no setting of a block or an embed. v4 needs `key` and `label
 
 ## The site section
 
-The part "Site code and `package.json`" shows where your project still names v3 packages. The command changes nothing that this part lists.
+The site section lists where your project still names v3 packages. The command changes nothing that this section lists.
 
 ### Source files
 
@@ -358,13 +359,25 @@ It lists each line that holds one of these names in quotes:
 - A package in [`DEPRECATIONS.md`](../../../DEPRECATIONS.md) or [`INTEGRATIONS.md`](../../../INTEGRATIONS.md), or a path inside one.
 - A path with `tina/__generated__` in it. The command reads a path that starts with `.` from the folder of its file.
 
-A listed line is not always an import. It can be a comment or a bundler option. The command also shows each name of a default import, of `import { … }` and of `export { … } from`. An `.astro`, `.vue` or `.svelte` file shows no imported names.
+A listed line is not always an import. It can be a comment or a bundler option. The command also lists each name of a default import, of `import { … }` and of `export { … } from`. For an `.astro`, `.vue` or `.svelte` file, the command lists no imported names.
 
 ### `package.json`
 
-The command lists each script with the word `tinacms`. It does not list the script when `init`, `codegen`, `codemod` or `search` follows each such word. It also lists each v3 package in the dependencies.
+The command lists each script with the word `tinacms`. The package name `@tinacms/tinacms` does not count. The command does not list the script when a v4 command follows each such word:
 
-`init backend` is not v4's `init`. The command lists it, because v4 has no `init backend`.
+- `codegen` or `search`.
+- `init` or `codemod` with nothing after it, or with a v4 option after it. The v4 options are `--root`, `--config`, `--dry-run`, `--check`, `-h` and `--help`. The command does not check that `init` or `codemod` takes the option.
+
+Quotes around one word alone change nothing. These forms are not v4 commands. The command lists them:
+
+- `init backend`. v4 has no `init backend`.
+- `--rootPath` after `init` or `codemod`. Use `--root`.
+- `codemod move-tina-folder`. v4 has no `move-tina-folder`.
+- Any other word after `init` or `codemod`.
+
+The command also lists a script that names `@tinacms/cli`, with or without a version. That is the v3 CLI. `npx`, `bunx`, `pnpm dlx`, `yarn dlx` or `npm exec` can start this package. Then the command also reads the next word as a word after `tinacms`.
+
+It also lists each v3 package in the dependencies. An npm alias can name a v3 package, as `"cms": "npm:tinacms@^3"` does. That package then counts. The list shows your name for it. For any other `npm:` value, the key counts. A `@tinacms/ui` with a `workspace:` version is the v4 package. The command does not list it.
 
 v4 has no `dev` or `build` command. Run `tinacms codegen` when the schema changes. Start the site with its own command. Build it with its own command too. In place of `tinacms search-index`, run `tinacms search reindex`.
 
@@ -412,6 +425,7 @@ The type checker reads a JavaScript file only with `// @ts-check` or `checkJs`.
 ## Notes for v4
 
 - A `format` of `yaml` needs an adapter of your own in `formatAdapters` of `tinaLocalDataLayerVitePlugin`. The command `tinacms search reindex` cannot read YAML.
+- The list also names a `format` that the command cannot read, such as `FORMATS.posts`. If that `format` gives only `md`, `mdx` or `json`, keep it.
 - `static` and `accept` of `media` have no setting in v4. A media plugin of your own can do both.
 - v3 stores an image as `/uploads/hero.jpg`. v4 stores `hero.jpg`. The command changes no document. A v4 image field cannot save the v3 form.
 - `required()` refuses no value of a boolean field. It still makes the GraphQL type non-null.

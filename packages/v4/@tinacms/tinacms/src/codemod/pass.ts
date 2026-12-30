@@ -234,13 +234,25 @@ export const importOf = (
   };
 };
 
+/** An `import X = require()` of a module, not of a namespace member. */
+type RequireImport = ts.ImportEqualsDeclaration & {
+  moduleReference: ts.ExternalModuleReference;
+};
+
+const isRequireImport = (node: ts.Node): node is RequireImport =>
+  ts.isImportEqualsDeclaration(node) &&
+  ts.isExternalModuleReference(node.moduleReference);
+
 export const importDeclarationOf = (
   checker: ts.TypeChecker,
   id: ts.Identifier
-): ts.ImportDeclaration | undefined => {
+): ts.ImportDeclaration | RequireImport | undefined => {
   let node: ts.Node | undefined = symbolAt(checker, id)?.declarations?.[0];
-  while (node && !ts.isImportDeclaration(node)) node = node.parent;
-  return node as ts.ImportDeclaration | undefined;
+  while (node) {
+    if (ts.isImportDeclaration(node) || isRequireImport(node)) return node;
+    node = node.parent;
+  }
+  return undefined;
 };
 
 const TYPE_RENAMES = {
@@ -305,4 +317,18 @@ export const constValue = (
     ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const
     ? declaration.initializer
     : undefined;
+};
+
+/** What an expression holds, through every `const` that a name stands for. */
+export const heldBy = (
+  checker: ts.TypeChecker,
+  expression: ts.Expression,
+  seen: Set<ts.Declaration> = new Set()
+): ts.Expression => {
+  const node = unwrap(expression);
+  const id = nameOf(checker, node);
+  const declaration = id && declarationOf(checker, id);
+  const held = declaration && constValue(declaration);
+  if (!held || seen.has(declaration)) return node;
+  return heldBy(checker, held, seen.add(declaration));
 };

@@ -226,11 +226,15 @@ const sourceItems = ({ file, text, edits }: ReadFile): Item[] => {
   });
 };
 
-const V4_COMMANDS = ['init', 'codegen', 'codemod', 'search'];
+const V4_OPTION = /^(--(root|config|dry-run|check|help)|-h)(=|$)/;
 const DEV_OR_BUILD =
   'v4 has only the `init`, `codegen`, `codemod` and `search` commands. It has no `dev` or `build`. Run `tinacms codegen` when the schema changes. Start the site with its own command. Build it with its own command too.';
 const INIT_BACKEND = 'v4 has no `init backend`.';
 const SEARCH_INDEX = 'For `search-index`, run `tinacms search reindex`.';
+const NO_MOVE = 'v4 has no `move-tina-folder`.';
+const ROOT_PATH = 'v4 has no `--rootPath`. Use `--root`.';
+const V3_CLI =
+  '`@tinacms/cli` is the v3 CLI. Use the `tinacms` command of `@tinacms/tinacms`.';
 const DEPENDENCY_LISTS = [
   'dependencies',
   'devDependencies',
@@ -238,22 +242,69 @@ const DEPENDENCY_LISTS = [
   'optionalDependencies',
 ];
 // A shell operator ends a word, as a space does.
-const COMMAND = /(?<=^|[\s'"`/&|;()<>])tinacms(?=[\s'"`&|;()<>]|$)/g;
+const COMMAND =
+  /(?<!@tinacms\/)(?<=^|[\s'"`/&|;()<>])tinacms(?=[\s'"`&|;()<>]|$)/g;
+const CLI_PACKAGE =
+  /(?<=^|[\s'"`/&|;()<>])@tinacms\/cli(@[^\s'"`&|;()<>]+)?(?=[\s'"`&|;()<>]|$)/;
+// A runner starts the package. The word after the package is the v3 command.
+const CLI_RUN =
+  /(?<![^\s&|;()<>])(?:npx|bunx|(?:pnpm|yarn) dlx|npm exec)\s+(?:(?:-y|--yes|-q|--quiet|--)\s+)*@tinacms\/cli(?:@[^\s'"`&|;()<>]+)?(?![^\s&|;()<>])/g;
+// The shell drops the quotes around one word alone.
+const QUOTED_WORD =
+  /(?<![^\s&|;()<>])(['"])([^\s'"`&|;()<>]+)\1(?![^\s&|;()<>])/g;
 const NEXT_WORDS = /^\s+([^\s'"`&|;()<>]+)(?:\s+([^\s'"`&|;()<>]+))?/;
 
 const commandAction = (word?: string, then?: string): string | undefined => {
-  if (word === 'init' && then === 'backend') return INIT_BACKEND;
+  if (word === 'codegen' || word === 'search') return undefined;
   if (word === 'search-index') return SEARCH_INDEX;
-  return word && V4_COMMANDS.includes(word) ? undefined : DEV_OR_BUILD;
+  if (word !== 'init' && word !== 'codemod') return DEV_OR_BUILD;
+  if (then === undefined || V4_OPTION.test(then)) return undefined;
+  if (word === 'init' && then === 'backend') return INIT_BACKEND;
+  if (word === 'codemod' && then === 'move-tina-folder') return NO_MOVE;
+  if (/^--rootPath(=|$)/.test(then)) return ROOT_PATH;
+  return `v4 does not take \`${then}\` after \`${word}\`.`;
 };
 
 /** Empty when the script needs no change. */
 const scriptAction = (script: string): string => {
-  const actions = [...script.matchAll(COMMAND)].map((match) => {
-    const next = NEXT_WORDS.exec(script.slice(match.index + match[0].length));
+  const words = script.replace(QUOTED_WORD, '$2');
+  const nextWords = (match: RegExpExecArray) =>
+    NEXT_WORDS.exec(words.slice(match.index + match[0].length));
+  const actions = [...words.matchAll(COMMAND)].map((match) => {
+    const next = nextWords(match);
     return commandAction(next?.[1], next?.[2]);
   });
+  for (const match of words.matchAll(CLI_RUN)) {
+    const next = nextWords(match);
+    if (next) actions.push(commandAction(next[1], next[2]));
+  }
+  if (CLI_PACKAGE.test(words)) actions.push(V3_CLI);
   return [...new Set(actions.filter(Boolean))].join(' ');
+};
+
+const aliasTarget = (value: string): string | undefined => {
+  if (!value.startsWith('npm:')) return undefined;
+  const spec = value.slice('npm:'.length);
+  const at = spec.lastIndexOf('@');
+  return at > 0 ? spec.slice(0, at) : spec;
+};
+
+const actionOf = (name: string): string | undefined => {
+  if (name === 'tinacms') return TINACMS_PACKAGE;
+  return Object.hasOwn(PACKAGES, name) ? PACKAGES[name] : undefined;
+};
+
+/** `key` is the name in the list, which an alias can differ from. */
+const dependencyAction = (key: string, value: string): string | undefined => {
+  // An `npm:` value can also hold only a range or a tag, as `npm:^3.1.0` does.
+  const target = aliasTarget(value);
+  const name = target && actionOf(target) ? target : key;
+  // The v4 `@tinacms/ui` is private. Only a workspace can hold it.
+  if (name === '@tinacms/ui' && value.startsWith('workspace:'))
+    return undefined;
+  const action = actionOf(name);
+  if (!action || name === key) return action;
+  return `It is an alias of \`${name}\`. ${action}`;
 };
 
 const propertiesOf = (node: ts.Node | undefined) =>
@@ -270,7 +321,7 @@ const packageItems = ({ file, text }: ReadFile): Item[] => {
         file,
         pos: 0,
         kind: 'file',
-        title: 'unreadable `package.json`',
+        title: 'invalid `package.json`',
         action: 'This command cannot parse it. Check it by hand.',
       },
     ];
@@ -283,16 +334,14 @@ const packageItems = ({ file, text }: ReadFile): Item[] => {
       const { name, initializer } = property;
       if (!ts.isStringLiteral(name)) return [];
       const at = { file, pos: name.getStart(source), name: name.text };
+      const value = ts.isStringLiteral(initializer) ? initializer.text : '';
       if (list === 'scripts') {
-        const action = ts.isStringLiteral(initializer)
-          ? scriptAction(initializer.text)
-          : '';
+        const action = scriptAction(value);
         const title = 'script that names `tinacms`';
         return action ? [{ ...at, kind: 'script', title, action }] : [];
       }
       if (!DEPENDENCY_LISTS.includes(list)) return [];
-      const action =
-        name.text === 'tinacms' ? TINACMS_PACKAGE : PACKAGES[name.text];
+      const action = dependencyAction(name.text, value);
       return action
         ? [{ ...at, kind: 'dependency', title: name.text, action }]
         : [];

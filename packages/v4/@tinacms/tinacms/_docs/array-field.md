@@ -98,7 +98,7 @@ A template of a templates array has `name`, `label?`, `fields`, `defaultItem?`,
   replaces the v3 `previewSrc`.
 
 ```ts
-{
+const blocks: FieldDefinition = {
   type: 'array',
   name: 'blocks',
   picker: 'grid',
@@ -111,7 +111,7 @@ A template of a templates array has `name`, `label?`, `fields`, `defaultItem?`,
       fields: [{ type: 'string', name: 'headline' }],
     },
   ],
-}
+};
 ```
 
 `hidden` and `description` on the `of` field of a scalar array fail the build.

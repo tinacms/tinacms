@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { access, readFile, realpath, writeFile } from 'node:fs/promises';
+import { access, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Pass } from '../../codemod/pass';
 import type { Item } from '../../codemod/report';
@@ -268,6 +268,16 @@ const write = async (
       `Cannot convert files with uncommitted changes. The command leaves source files unchanged. Commit these files. Then git can undo the change. Run the command again:\n  ${dirty.join('\n  ')}`
     );
   }
+  // Git restores only the tracked path of a file that has a second one.
+  const linked: string[] = [];
+  for (const { file } of written) {
+    if ((await stat(file)).nlink > 1) linked.push(file);
+  }
+  if (linked.length) {
+    throw new Error(
+      `Cannot convert files with more than one hard link. The command writes no file. Replace each file with a copy of it. Then run the command again:\n  ${linked.join('\n  ')}`
+    );
+  }
   const commands = gitCommands(folders);
   const done: string[] = [];
   const listWritten = () =>
@@ -378,7 +388,7 @@ const logReport = async (
   }
   if (site.length) {
     log(
-      '\nSite code and `package.json`:\nThe command does not change what this part lists.\n'
+      '\nSite code and `package.json`:\nThe command does not change what this section lists.\n'
     );
     log(format(site));
   }
