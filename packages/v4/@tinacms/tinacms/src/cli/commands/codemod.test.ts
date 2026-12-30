@@ -513,6 +513,7 @@ export default defineConfig({
     ["const OTHER = 'md';", "format: ['md', 'yaml']"],
     ["const FORMAT = 'yaml';", "format: ['md', FORMAT]"],
     ["const FORMATS = ['md', 'yaml'] as const;", 'format: FORMATS'],
+    ["const OTHER = 'md';", "format: 'toml'"],
   ])('reads the `format` that `%s` holds', async (constants, property) => {
     await project({
       'tina/config.ts': `import { defineConfig } from '@tinacms/tinacms';
@@ -525,8 +526,21 @@ export default defineConfig({
     });
 
     expect((await codemod()).out).toContain(
-      'format: The local content plugin reads md, mdx and json.'
+      'format: The local content plugin reads md, mdx and json. It reads `yaml` only from `.yaml` files, through your own adapter. If `format` names `yaml`, keep it and give the adapter to `tinaLocalDataLayerVitePlugin` in `formatAdapters`, unless you already do. If `format` names another format, convert only the documents of that format to md, mdx, json or yaml. Then change only that name in `format`. List each name once.\n'
     );
+  });
+
+  it('gives no adapter warning for a list of built-in formats', async () => {
+    await project({
+      'tina/config.ts': `import { defineConfig } from '@tinacms/tinacms';
+export default defineConfig({
+  plugins: [],
+  schema: { collections: [{ name: 'a', path: 'a', format: ['md', 'mdx', 'json'], fields: [] }] },
+});
+`,
+    });
+
+    expect((await codemod()).out).toBe(NOTHING);
   });
 
   it('lists a v3 setting of a v4 collection only when v3 had the name', async () => {
@@ -650,6 +664,8 @@ export default defineConfig({
 
     expect(code).toBe(1);
     expect(err).toContain('more than one hard link');
+    expect(err).toContain('Replace each file with a copy of it.');
+    expect(err).toContain('tina/collections/post.ts');
     expect(await read('tina/config.ts')).toBe(CONFIG);
     expect(await read('second.ts')).toBe(POST);
   });
@@ -1656,9 +1672,7 @@ export default defineConfig({
 
     const { out } = await codemod();
 
-    expect(out).toContain(
-      'give `tinaLocalDataLayerVitePlugin` your own adapter'
-    );
+    expect(out).toContain('give the adapter to `tinaLocalDataLayerVitePlugin`');
     expect(() =>
       createLocalDataLayer({ rootDir: root, collections: [yaml] })
     ).toThrow('No format adapter for "yaml"');
@@ -2197,6 +2211,7 @@ export const Post: Collection = { name: 'post', path: 'posts', format: 'md', fie
       index: 'tinacms search-index',
       codegen: 'tinacms codegen',
       quoted: 'concurrently "tinacms codegen" "next dev"',
+      scoped: 'npm exec --package=@tinacms/tinacms -- next dev',
       other:
         'tinacms init && tinacms codemod --dry-run && tinacms search reindex',
       unrelated: 'mytinacms dev && tinacms-x',
