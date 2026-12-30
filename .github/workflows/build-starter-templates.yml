@@ -43,9 +43,10 @@ jobs:
           - tinasaurus
           - basic
         node-version: [22, 24, 26]
-        # Both reject Node 26 through their own pins. Remove `tinasaurus` once
-        # its lockfiles use a CLI that accepts 26, then `yarn` once
-        # `tina-remix-starter` accepts 26 too.
+        # Remove `tinasaurus` once its lockfiles use a CLI that accepts 26.
+        # `yarn` needs both a CLI release that accepts 26 (Yarn 1 stops on
+        # `engines`) and a `tina-remix-starter` that accepts 26, and covers
+        # `tinasaurus` too, so remove it after that one.
         exclude:
           - node-version: 26
             package-manager: yarn
