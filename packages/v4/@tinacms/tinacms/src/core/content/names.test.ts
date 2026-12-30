@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   folderPartsInside,
+  isUnder,
   isValidFileName,
   isValidName,
   trimSlashes,
@@ -72,5 +73,25 @@ describe('path parts', () => {
     expect(folderPartsInside('content/posts/a/b.md', 'content/posts')).toEqual([
       'a',
     ]);
+  });
+});
+
+describe('isUnder', () => {
+  it.each([
+    './content/posts',
+    'content//posts',
+    'content/posts/',
+    '/content/posts/',
+    'content/x/../posts',
+    'content\\posts',
+    '',
+    '.',
+    './',
+  ])('finds a file the provider lists under %j', (directory) => {
+    expect(isUnder('content/posts/a.mdx', directory)).toBe(true);
+  });
+
+  it('keeps a folder whose name starts the same apart', () => {
+    expect(isUnder('content/posts-old/a.mdx', './content/posts')).toBe(false);
   });
 });

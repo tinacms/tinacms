@@ -2,7 +2,6 @@ import { useMemo } from 'react';
 import { create } from 'zustand';
 import { devtools } from 'zustand/middleware';
 import { useShallow } from 'zustand/react/shallow';
-import type { Brand } from '../core/brand';
 import { type FieldAddress, toFieldAddress } from '../core/field/address';
 import { type FieldEquality, STRUCTURAL_EQUALITY } from '../core/form/compare';
 import { invariant } from '../core/invariant';
@@ -22,18 +21,10 @@ import {
   writeDraft,
   writeWaitingDrafts,
 } from './drafts';
+import { type FormId, toFormId } from './form-id';
 import { resumeWaiting } from './resume';
 
-export type FormId = Brand<string, 'FormId'>;
-
-export const toFormId = (path: string): FormId => {
-  invariant(
-    path.length > 0,
-    'form-id-empty',
-    'A form id must be a non-empty path.'
-  );
-  return path as FormId;
-};
+export { type FormId, toFormId };
 
 export type FormValues = Record<FieldAddress, unknown>;
 
@@ -237,8 +228,8 @@ export interface FormStore {
   /**
    * Re-keys a form and its save state to a new path.
    * Stored copies move if storage takes them.
-   * An open new document stays at the old path if its draft cannot move, unless
-   * `fileMoved` says the server moved its file.
+   * An open new document stays at the old path if its draft cannot move.
+   * The form follows its file when the server moves it (`fileMoved`).
    */
   moveForm: (from: FormId, to: FormId, fileMoved?: boolean) => void;
   /** Opens a form on a document that has no file yet. Values are the form's own. */

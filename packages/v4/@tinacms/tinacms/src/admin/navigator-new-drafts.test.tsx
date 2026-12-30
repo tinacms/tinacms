@@ -136,18 +136,22 @@ describe('the unsaved-only navigator and documents with no file yet', () => {
 });
 
 describe('discarding a kept draft while another collection fails to load', () => {
-  const KEPT = toFormId('content/posts/a/gone.mdx');
-  const collection = (name: string, label: string, path: string) => ({
+  type Format = 'md' | 'mdx' | 'json' | 'yaml';
+  const collection = (name: string, path: string, format: Format) => ({
     name,
-    label,
+    label: name,
     path,
-    format: 'mdx' as const,
+    format,
     fields: [{ name: 'title', label: 'Title', type: 'string' as const }],
   });
+  const SITE = collection('site', 'content', 'mdx');
+  const JSON_SITE = collection('site', 'content', 'json');
+  const POSTS = collection('post', 'content/posts', 'mdx');
+  const PAGES = collection('page', 'content/pages', 'mdx');
 
-  // A folder rename whose draft cannot be stored leaves the waiting copy behind.
-  const keepThroughFailedMove = () => {
-    writeWaitingDrafts(KEPT, [
+  // A failed draft move leaves the waiting copy behind.
+  const keepThroughFailedMove = (kept: string) => {
+    writeWaitingDrafts(toFormId(kept), [
       { values: { title: 'Kept' }, baseline: { title: 'Was' } },
     ]);
     const write = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
@@ -156,13 +160,17 @@ describe('discarding a kept draft while another collection fails to load', () =>
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     useFormStore
       .getState()
-      .moveForm(KEPT, toFormId('content/posts/b/gone.mdx'));
+      .moveForm(toFormId(kept), toFormId(kept.replace('/a/', '/b/')));
     write.mockRestore();
     warn.mockRestore();
   };
 
-  const renderWithFailing = (failing: string) => {
-    keepThroughFailedMove();
+  const renderWithFailing = (
+    failing: string,
+    collections: ReturnType<typeof collection>[],
+    kept: string
+  ) => {
+    keepThroughFailedMove(kept);
     const broken = definePlugin({
       name: 'test:content',
       provides: ['content'],
@@ -184,13 +192,7 @@ describe('discarding a kept draft while another collection fails to load', () =>
       <TinaAdmin
         config={asResolvedConfig({
           plugins: [broken, stringFieldPlugin],
-          schema: {
-            collections: [
-              collection('site', 'Site', 'content'),
-              collection('post', 'Posts', 'content/posts'),
-              collection('page', 'Pages', 'content/pages'),
-            ],
-          },
+          schema: { collections },
         })}
         queryClient={
           new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -199,30 +201,76 @@ describe('discarding a kept draft while another collection fails to load', () =>
     );
   };
 
-  it('offers Discard once every collection that can hold the file has loaded', async () => {
-    const user = userEvent.setup();
-    renderWithFailing('page');
+  it.each([
+    ['an unrelated collection', 'page', [SITE, POSTS, PAGES], 'mdx'],
+    [
+      'an outer collection that cannot read the file',
+      'site',
+      [JSON_SITE, POSTS, PAGES],
+      'mdx',
+    ],
+  ])(
+    'offers Discard while %s fails to load',
+    async (_, failing, collections, extension) => {
+      const user = userEvent.setup();
+      const kept = `content/posts/a/gone.${extension}`;
+      renderWithFailing(failing, collections, kept);
 
-    await screen.findByText(/Could not load Pages/);
-    await user.click(
-      await screen.findByRole('button', { name: 'Discard edits to gone.mdx' })
-    );
-    const dialog = await screen.findByRole('alertdialog');
-    await user.click(within(dialog).getByRole('button', { name: /^Discard/ }));
+      await screen.findByText(new RegExp(`Could not load ${failing}`));
+      await user.click(
+        await screen.findByRole('button', {
+          name: `Discard edits to gone.${extension}`,
+        })
+      );
+      const dialog = await screen.findByRole('alertdialog');
+      await user.click(
+        within(dialog).getByRole('button', { name: /^Discard/ })
+      );
 
-    await waitFor(() => expect(listStoredDraftIds()).not.toContain(KEPT));
-  });
+      await waitFor(() => expect(listStoredDraftIds()).toEqual([]));
+    }
+  );
 
   it.each([
-    ['its own collection', 'post', 'Posts'],
-    ['an outer collection whose folder holds it', 'site', 'Site'],
-  ])('offers no Discard while %s fails to load', async (_, failing, label) => {
-    renderWithFailing(failing);
+    ['its own collection', 'post', [SITE, POSTS, PAGES], 'mdx'],
+    ['an outer collection that reads it', 'site', [SITE, POSTS, PAGES], 'mdx'],
+    [
+      'its own collection, spelled with ./,',
+      'post',
+      [SITE, collection('post', './content/posts', 'mdx'), PAGES],
+      'mdx',
+    ],
+    [
+      'an outer collection, with a custom extension,',
+      'site',
+      [JSON_SITE, POSTS, PAGES],
+      'yml',
+    ],
+    [
+      'the only collection that reads it',
+      'site',
+      [SITE, collection('post', 'content/posts', 'json'), PAGES],
+      'mdx',
+    ],
+    [
+      'any collection, when none reads the file,',
+      'page',
+      [SITE, POSTS, PAGES],
+      'yaml',
+    ],
+  ])(
+    'offers no Discard while %s fails to load',
+    async (_, failing, collections, extension) => {
+      const kept = `content/posts/a/gone.${extension}`;
+      renderWithFailing(failing, collections, kept);
 
-    await screen.findByText(new RegExp(`Could not load ${label}`));
-    expect(
-      screen.queryByRole('button', { name: 'Discard edits to gone.mdx' })
-    ).toBeNull();
-    expect(listStoredDraftIds()).toContain(KEPT);
-  });
+      await screen.findByText(new RegExp(`Could not load ${failing}`));
+      expect(
+        screen.queryByRole('button', {
+          name: `Discard edits to gone.${extension}`,
+        })
+      ).toBeNull();
+      expect(listStoredDraftIds()).toContain(kept);
+    }
+  );
 });

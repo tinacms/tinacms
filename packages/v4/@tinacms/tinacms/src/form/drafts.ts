@@ -1,7 +1,7 @@
 import type { UserId } from '../core/auth/contract';
 import type { TinaDocument } from '../core/schema/types';
 import { isRecord } from '../utils/is-record';
-import type { FormId } from './form-store';
+import { type FormId, toFormId } from './form-id';
 
 const DRAFT_KEY_PREFIX = 'tina-drafts:';
 const USER_DRAFT_KEY_PREFIX = 'tina-drafts@';
@@ -232,8 +232,10 @@ export const listStoredDraftIds = (
       : stored;
     if (!key?.startsWith(prefix) || !key.endsWith(suffix)) continue;
     const name = key.slice(prefix.length);
-    const formId = name.slice(0, name.length - suffix.length) as FormId;
-    if (formId.length === 0 || !belongsTo(formId, name, key, branch)) continue;
+    const path = name.slice(0, name.length - suffix.length);
+    if (path === '') continue;
+    const formId = toFormId(path);
+    if (!belongsTo(formId, name, key, branch)) continue;
     if (
       readDraft(formId, userId, branch) ||
       readWaitingDrafts(formId, userId, branch).length > 0

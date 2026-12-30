@@ -9,7 +9,15 @@ import {
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { toast } from '@tinacms/ui/components/toast';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest';
 import { asResolvedConfig } from '../config';
 import type { ContentProvider, DocumentEntry } from '../core/content/contract';
 import { toFieldAddress } from '../core/field/address';
@@ -1557,7 +1565,11 @@ describe('TinaAdmin draft recovery contract', () => {
         if (key.includes(to)) throw new DOMException('full');
         real(key, value);
       });
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    onTestFinished(() => {
+      spy.mockRestore();
+      warn.mockRestore();
+    });
     act(() => useFormStore.getState().moveForm(toFormId(from), toFormId(to)));
     window.location.hash = `#/collections/post/${encodeURIComponent(from)}`;
     renderAdmin();
@@ -1566,7 +1578,6 @@ describe('TinaAdmin draft recovery contract', () => {
         screen.getByText('Edits can’t be stored in this browser')
       ).toBeVisible()
     );
-    spy.mockRestore();
   });
 
   it('warns on a renamed document whose draft could not be moved', async () => {
@@ -1579,7 +1590,11 @@ describe('TinaAdmin draft recovery contract', () => {
         if (key.includes(second)) throw new DOMException('full');
         real(key, value);
       });
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    onTestFinished(() => {
+      spy.mockRestore();
+      warn.mockRestore();
+    });
     act(() => useFormStore.getState().moveForm(hello, toFormId(second)));
     await openDoc(/second\.mdx/);
     await waitFor(() =>
@@ -1588,7 +1603,6 @@ describe('TinaAdmin draft recovery contract', () => {
       ).toBeVisible()
     );
     expect(readDraft(hello)?.values).toEqual({ title: 'Mine' });
-    spy.mockRestore();
   });
 });
 

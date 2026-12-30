@@ -701,6 +701,15 @@ describe('form drafts', () => {
 });
 
 describe('listStoredDraftIds', () => {
+  it('skips a stored key with an empty name', () => {
+    onTestFinished(() => localStorage.clear());
+    localStorage.setItem(
+      'tina-drafts:',
+      JSON.stringify({ version: 3, values: {}, baseline: {} })
+    );
+    expect(listStoredDraftIds()).toEqual([]);
+  });
+
   const copy = { values: { title: 'Edited' }, baseline: { title: 'Hello' } };
 
   it.each([

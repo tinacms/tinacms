@@ -6,6 +6,8 @@ import { useEffect, useRef, useState } from 'react';
 import {
   type CollectionSchema,
   isListedCollection,
+  collectionFormats,
+  formatForPath,
 } from '../core/schema/types';
 import {
   useCollectionDocuments,
@@ -289,10 +291,14 @@ function MissingDocumentEdits({
   const discard = useFormStore((state) => state.discardStoredDraft);
   const [confirming, setConfirming] = useState<string | null>(null);
   const created = new Set<string>(useNewDocumentIds());
-  // A file is known to be gone once every list that can name it has been read.
+  // A file is gone only when every list that can name it loads and none names it.
   const isGone = (id: FormId) => {
-    const holders = collections.filter((collection) =>
-      isUnder(id, directoryOf(collection, ''))
+    const format = formatForPath(id);
+    const holders = collections.filter(
+      (collection) =>
+        isUnder(id, directoryOf(collection, '')) &&
+        (format === undefined ||
+          collectionFormats(collection.format).includes(format))
     );
     return (holders.length > 0 ? holders : collections).every(({ name }) =>
       read.has(name)

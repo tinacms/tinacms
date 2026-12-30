@@ -93,7 +93,7 @@ export const useCollectionDocuments = (
   };
 };
 
-/** The file paths of every listed collection, and which collections' lists have been read. */
+/** Returns the listed file paths and the names of the collections whose lists load. */
 export const useCollectionsDocumentPaths = (
   collections: readonly string[]
 ): { paths: ReadonlySet<string>; read: ReadonlySet<string> } => {

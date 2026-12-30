@@ -92,9 +92,24 @@ export const trimSlashes = (path: string): string => {
   return path.slice(start, end);
 };
 
+/**
+ * A path in the spelling a content provider returns: `/` between parts, with no
+ * empty, `.` or `..` part. A leading `/` means the project root.
+ */
+export const repoPathOf = (path: string): string => {
+  const parts: string[] = [];
+  for (const part of path.split(/[\\/]/)) {
+    if (part === '..') parts.pop();
+    else if (part !== '' && part !== '.') parts.push(part);
+  }
+  return parts.join('/');
+};
+
 /** Whether `path` lies inside `directory`. The empty directory holds every path. */
-export const isUnder = (path: string, directory: string): boolean =>
-  directory === '' || path.startsWith(`${directory}/`);
+export const isUnder = (path: string, directory: string): boolean => {
+  const root = repoPathOf(directory);
+  return root === '' || repoPathOf(path).startsWith(`${root}/`);
+};
 
 /**
  * The folder parts between a collection's directory and the document, in

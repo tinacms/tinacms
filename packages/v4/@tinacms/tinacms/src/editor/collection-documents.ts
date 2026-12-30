@@ -63,17 +63,14 @@ import {
   isValidFileName,
   nameOf,
   parentOf,
-  trimSlashes,
+  repoPathOf,
 } from '../core/content/names';
 
 /** The repo-relative directory of a folder of the collection. */
 export const directoryOf = (
   collection: CollectionSchema,
   folder: string
-): string =>
-  [trimSlashes(collection.path ?? ''), trimSlashes(folder)]
-    .filter((part) => part !== '')
-    .join('/');
+): string => repoPathOf(`${collection.path ?? ''}/${folder}`);
 
 /** The folder path form of the folder that holds a document. `''` is the collection's top level. */
 export const folderOfDocument = (
@@ -81,7 +78,7 @@ export const folderOfDocument = (
   documentPath: string
 ): string => {
   const root = directoryOf(collection, '');
-  const parent = parentOf(documentPath);
+  const parent = parentOf(repoPathOf(documentPath));
   if (!isUnder(parent, root) || parent === root) return '';
   return parent.slice(root.length === 0 ? 0 : root.length + 1);
 };
@@ -226,7 +223,7 @@ export const useNewDocumentDrafts = (
     if (!schema) return [];
     const directory = directoryOf(schema, folder);
     return ids
-      .filter((id) => parentOf(id) === directory)
+      .filter((id) => parentOf(repoPathOf(id)) === directory)
       .map((id) => ({ path: id }));
   }, [schema, folder, ids]);
 };
@@ -490,7 +487,7 @@ export const useCollectionActions = (collection: string): CollectionActions => {
           .filter((path) => !movedFiles.has(path))
           .map((path) => ({
             from: path,
-            to: `${toDirectory}${path.slice(fromDirectory.length)}`,
+            to: `${toDirectory}${repoPathOf(path).slice(fromDirectory.length)}`,
           }));
         const pairs = [...result.moved, ...copies];
         for (const pair of pairs) {

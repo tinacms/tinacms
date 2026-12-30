@@ -39,6 +39,7 @@ import { connectionOf } from '../test/connection';
 import {
   UnsavedReferrersError,
   useCollectionActions,
+  directoryOf,
   useCollectionCapabilities,
   usePermissionsState,
   useDocumentsPage,
@@ -720,7 +721,7 @@ describe('useCollectionActions', () => {
         });
         if (full) refuseWrites(() => true);
         const sent = readFormStore().forms[from]?.values;
-        // As the save pipeline does: a form that is no longer at its path is left alone.
+        // The save pipeline skips a form that leaves its path.
         const answerSave = () => {
           if (readFormStore().forms[from])
             readFormStore().markSaved(from, sent);
@@ -741,7 +742,101 @@ describe('useCollectionActions', () => {
         expect(state.held[to]).toBeUndefined();
       }
     );
+
+    it('keeps the later text of a new document that is renamed itself', async () => {
+      const from = toFormId('content/posts/a/hello.mdx');
+      const to = toFormId('content/posts/a/renamed.mdx');
+      const title = toFieldAddress('title');
+      let answer = () => {};
+      const answered = new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      const content = provider({
+        rename: vi.fn(async () => {
+          await answered;
+          return { entry: { path: to, document: {} }, referrers: [] };
+        }),
+      });
+      const { wrapper } = setup(content);
+      readFormStore().seedNewDocument(from, toFormValues({ title: 'One' }));
+      readFormStore().storeNewDocumentDraft(from, { title: 'One' });
+      readFormStore().setActive(from, title);
+      const { result } = renderHook(() => useCollectionActions('post'), {
+        wrapper,
+      });
+      refuseWrites(() => true);
+      act(() => readFormStore().setFieldValue(from, title, 'Later'));
+      const renaming = result.current.renameDocument(from, to);
+      await act(async () => {
+        answer();
+        await renaming;
+      });
+
+      const state = readFormStore();
+      expect(state.forms[to]?.values).toMatchObject({ title: 'Later' });
+      expect(state.forms[from]).toBeUndefined();
+      expect(state.active?.formId).toBe(to);
+    });
   });
+
+  describe.each(['./content/posts', 'content//posts'])(
+    'in a collection whose path is spelled %s',
+    (path) => {
+      const collection: CollectionSchema = { ...POST, path };
+      const kept = 'content/posts/a/hello.mdx';
+
+      const actionsFor = (content: ContentProvider) => {
+        const { wrapper } = setup(content, { collection });
+        return renderHook(() => useCollectionActions('post'), { wrapper })
+          .result;
+      };
+
+      it('refuses a folder rename onto a kept draft', async () => {
+        const content = provider();
+        const actions = actionsFor(content);
+        writeDraft(toFormId(kept), {
+          values: { title: 'Kept' },
+          baseline: { title: 'Hello' },
+        });
+        refuseWrites(() => true);
+        await act(() => actions.current.renameFolder('a', 'b'));
+        vi.mocked(localStorage.setItem).mockRestore();
+
+        await expect(
+          act(() => actions.current.renameFolder('c', 'a'))
+        ).rejects.toMatchObject({ code: 'name-taken' });
+        expect(content.renameFolder).toHaveBeenCalledTimes(1);
+        expect(draftOf(kept)?.values).toEqual({ title: 'Kept' });
+      });
+
+      it('refuses New with the name of a kept draft', async () => {
+        const actions = actionsFor(provider());
+        writeDraft(toFormId(kept), {
+          values: { title: 'Kept' },
+          baseline: { title: 'Hello' },
+        });
+        await expect(
+          act(() =>
+            actions.current.createDocument(
+              `${directoryOf(collection, 'a')}/hello.mdx`
+            )
+          )
+        ).rejects.toMatchObject({ code: 'name-taken' });
+        expect(draftOf(kept)?.values).toEqual({ title: 'Kept' });
+      });
+
+      it('moves a new document stored under the old spelling with its folder', async () => {
+        const old = `${path}/a/old.mdx`;
+        const actions = actionsFor(provider());
+        readFormStore().storeNewDocumentDraft(toFormId(old), { title: 'Old' });
+        await act(() => actions.current.renameFolder('a', 'b'));
+        expect(draftOf('content/posts/b/old.mdx')?.values).toEqual({
+          title: 'Old',
+        });
+        expect(draftOf(old)).toBeUndefined();
+      });
+    }
+  );
 
   it.each([
     'New after a folder rename',
