@@ -1,5 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  linkSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import {
   chmod,
   mkdir,
@@ -504,6 +510,9 @@ export default defineConfig({
     ["const FORMAT = 'yaml';", 'format: FORMAT'],
     ["const format = 'yaml';", 'format'],
     ["const BASE: string = 'yaml';\nconst FORMAT = BASE;", 'format: FORMAT'],
+    ["const OTHER = 'md';", "format: ['md', 'yaml']"],
+    ["const FORMAT = 'yaml';", "format: ['md', FORMAT]"],
+    ["const FORMATS = ['md', 'yaml'] as const;", 'format: FORMATS'],
   ])('reads the `format` that `%s` holds', async (constants, property) => {
     await project({
       'tina/config.ts': `import { defineConfig } from '@tinacms/tinacms';
@@ -626,6 +635,24 @@ export default defineConfig({
       expect(await read('tina/post.ts')).toBe(typed(','));
     }
   );
+
+  it('writes no file when one has a second hard link', async () => {
+    await project({
+      'tina/config.ts': CONFIG,
+      'tina/collections/post.ts': POST,
+    });
+    linkSync(
+      path.join(root, 'tina/collections/post.ts'),
+      path.join(root, 'second.ts')
+    );
+
+    const { code, err } = await codemod();
+
+    expect(code).toBe(1);
+    expect(err).toContain('more than one hard link');
+    expect(await read('tina/config.ts')).toBe(CONFIG);
+    expect(await read('second.ts')).toBe(POST);
+  });
 
   it('runs when only other files have uncommitted changes', async () => {
     await project({ ...SMALL, 'other.ts': '' });
