@@ -41,7 +41,6 @@ import { TinaProvider } from '../../editor';
 import { writeWaitingDrafts } from '../../form/drafts';
 import {
   type SavePhase,
-  reserveRename,
   toFormId,
   useFormStore,
 } from '../../form/form-store';
@@ -1239,7 +1238,6 @@ describe('Delete: a renamed closed draft', () => {
       undefined,
       'feature/news'
     );
-    reserveRename([{ from, to }]);
     useFormStore.getState().moveForm(from, to);
     renderPane();
     await user.click(await file('banner.png'));
