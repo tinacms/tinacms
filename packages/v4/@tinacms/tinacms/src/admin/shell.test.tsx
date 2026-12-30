@@ -388,7 +388,7 @@ const renderAdmin = (
   );
 
 // The default `main` is protected. Saves that should write straight through run on this one.
-const useUnprotectedBranch = () =>
+const startOnUnprotectedBranch = () =>
   localStorage.setItem(
     'tina-store',
     JSON.stringify({
@@ -994,7 +994,7 @@ describe('branches', () => {
 
 describe('save state', () => {
   const openHello = async () => {
-    useUnprotectedBranch();
+    startOnUnprotectedBranch();
     window.location.hash = '#/collections/post/content%2Fposts%2Fhello.mdx';
     const user = userEvent.setup();
     renderAdmin();
@@ -1878,7 +1878,7 @@ describe('save state', () => {
 
 describe('toasts', () => {
   it('shows a failed save at bottom right with fixed words and Retry, and nothing in the form bar', async () => {
-    useUnprotectedBranch();
+    startOnUnprotectedBranch();
     window.location.hash = '#/collections/post/content%2Fposts%2Fhello.mdx';
     updateError = new ContentError('forbidden');
     const user = userEvent.setup();
@@ -1918,7 +1918,7 @@ describe('server field errors in the document form', () => {
       .some((alert) => /Title is taken/.test(alert.textContent ?? ''));
 
   it('lists the refused field in the Errors pane and turns Save into Resolve, with no toast', async () => {
-    useUnprotectedBranch();
+    startOnUnprotectedBranch();
     window.location.hash = '#/collections/post/content%2Fposts%2Fhello.mdx';
     updateError = refusal();
     const user = userEvent.setup();
@@ -1940,7 +1940,7 @@ describe('server field errors in the document form', () => {
   });
 
   it('never sends a save from Resolve, and sends the next save after an edit', async () => {
-    useUnprotectedBranch();
+    startOnUnprotectedBranch();
     window.location.hash = '#/collections/post/content%2Fposts%2Fhello.mdx';
     updateError = refusal();
     const user = userEvent.setup();
@@ -2584,6 +2584,30 @@ describe('Save to new branch', () => {
     expect(await screen.findByRole('button', { name: 'Resume' })).toBeVisible();
     expect(progressCard()).toBeNull();
     expect(screen.getByLabelText(/^Title\b/)).toHaveValue('Hello');
+    errors.mockRestore();
+  });
+
+  it('closes the card with no Resume when the conflicting file is what was typed', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const action = withAction();
+    action.mockImplementationOnce(async ({ path, value }) => {
+      const entries = DATA.main as DocumentEntry[];
+      const at = entries.findIndex((entry) => entry.path === path);
+      const before = entries[at];
+      entries[at] = { ...before, document: value };
+      onTestFinished(() => {
+        entries[at] = before;
+      });
+      throw new ContentError('conflict');
+    });
+    const { user, dialog } = await openProtectedDialog();
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(
+      await screen.findByText('This version already includes your edits.')
+    ).toBeVisible();
+    await waitFor(() => expect(progressCard()).toBeNull());
+    expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull();
+    expect(within(statusBar()).queryByText(/Save failed/)).toBeNull();
     errors.mockRestore();
   });
 
@@ -3761,7 +3785,7 @@ describe('Save to new branch', () => {
 
   describe('when the branch was deleted', () => {
     const failOnce = async () => {
-      useUnprotectedBranch();
+      startOnUnprotectedBranch();
       updateError = new ContentError('branch-not-found');
       vi.spyOn(console, 'error').mockImplementation(() => {});
       const { user, input } = await openHello();
@@ -4015,6 +4039,38 @@ describe('Save to new branch', () => {
     const saveAll = (user: ReturnType<typeof userEvent.setup>) =>
       user.click(screen.getByRole('button', { name: /^Save all/ }));
 
+    // Holds the next read of the file until the returned call.
+    const holdRead = (path: string) => {
+      let release: () => void = () => {};
+      holdGetOf = {
+        path,
+        until: new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+      };
+      return () => act(async () => release());
+    };
+
+    // Turns the open Save into one to a new branch that reuses `from`, deleted.
+    const pressSaveOnDeletedBranch = async (
+      user: ReturnType<typeof userEvent.setup>,
+      from: string,
+      to: string
+    ) => {
+      updateError = new ContentError('branch-not-found');
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      onTestFinished(() => errors.mockRestore());
+      await pressSave(user);
+      const dialog = await screen.findByRole('dialog', {
+        name: `${from} was deleted`,
+      });
+      listOmits = from;
+      updateError = undefined;
+      await user.clear(nameField(dialog));
+      await user.type(nameField(dialog), to);
+      return dialog;
+    };
+
     const startBranchSave = async (
       onNewBranch: DocumentEntry[] = [{ path: B, document: fileB }],
       before?: (
@@ -4024,8 +4080,7 @@ describe('Save to new branch', () => {
     ) => {
       const from = deletedBranchTo ? 'feature/news' : 'main';
       const to = deletedBranchTo ?? NEW;
-      // biome-ignore lint/correctness/useHookAtTopLevel: not a React hook
-      if (deletedBranchTo) useUnprotectedBranch();
+      if (deletedBranchTo) startOnUnprotectedBranch();
       branchSaveSchema = true;
       addFile(B, fileB, from);
       let end: () => void = () => {};
@@ -4049,22 +4104,14 @@ describe('Save to new branch', () => {
       await before?.(user);
       if (before) await goTo(helloHash);
       await user.type(titleField(), '!');
+      let dialog: HTMLElement;
       if (deletedBranchTo) {
-        updateError = new ContentError('branch-not-found');
-        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-        onTestFinished(() => errors.mockRestore());
-      }
-      await pressSave(user);
-      const dialog = await screen.findByRole('dialog', {
-        name: deletedBranchTo
-          ? 'feature/news was deleted'
-          : 'Save to a new branch',
-      });
-      if (deletedBranchTo) {
-        listOmits = from;
-        updateError = undefined;
-        await user.clear(nameField(dialog));
-        await user.type(nameField(dialog), to);
+        dialog = await pressSaveOnDeletedBranch(user, from, to);
+      } else {
+        await pressSave(user);
+        dialog = await screen.findByRole('dialog', {
+          name: 'Save to a new branch',
+        });
       }
       await user.click(
         within(dialog).getByRole('button', {
@@ -4158,16 +4205,10 @@ describe('Save to new branch', () => {
     it('keeps text typed before the new branch has been read', async () => {
       const { user, finish } = await startBranchSave();
       await goTo(hashOf(B));
-      let read: () => void = () => {};
-      holdGetOf = {
-        path: B,
-        until: new Promise<void>((resolve) => {
-          read = resolve;
-        }),
-      };
+      const read = holdRead(B);
       await finish();
       await user.type(titleField(), ' typed');
-      await act(async () => read());
+      await read();
       expectUnsaved();
     });
 
@@ -4283,6 +4324,55 @@ describe('Save to new branch', () => {
       }
     );
 
+    it.each(['Save', 'Save all'])(
+      'ends the conflict when the file is exactly what was typed: %s',
+      async (control) => {
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        onTestFinished(() => errors.mockRestore());
+        const { user, finish } = await startBranchSave([
+          { path: B, document: { ...fileB, title: 'Other typed' } },
+        ]);
+        await typeInB(user);
+        await finish();
+        if (control === 'Save') await pressSave(user);
+        else await saveAll(user);
+        expect(
+          await screen.findByText('This version already includes your edits.')
+        ).toBeVisible();
+        await waitFor(() => expect(titleField()).toHaveValue('Other typed'));
+        await waitFor(() =>
+          expect(within(statusBar()).queryByText(/Save failed/)).toBeNull()
+        );
+        expect(within(statusBar()).queryByText('Unsaved')).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull();
+        expect(
+          screen.queryByRole('button', { name: /Save all .*failed/ })
+        ).toBeNull();
+        expect(updates).toHaveLength(0);
+        expect(readDraft(toFormId(B), undefined, NEW)).toBeUndefined();
+      }
+    );
+
+    it.each(['Save', 'Save all'])(
+      'checks the file before an already-invalid title: %s',
+      async (control) => {
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        onTestFinished(() => errors.mockRestore());
+        const { user, finish } = await startBranchSave([
+          { path: B, document: { ...fileB, title: 'Theirs' } },
+        ]);
+        await goTo(hashOf(B));
+        await user.clear(titleField());
+        await finish();
+        if (control === 'Save') await pressSave(user);
+        else await saveAll(user);
+        await waitFor(() => expect(titleField()).toHaveValue('Theirs'));
+        expect(updates).toHaveLength(0);
+        await user.click(await screen.findByRole('button', { name: 'Resume' }));
+        await waitFor(() => expect(titleField()).toHaveValue(''));
+      }
+    );
+
     it('checks a document edited before a save that reuses the deleted name', async () => {
       const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
       onTestFinished(() => errors.mockRestore());
@@ -4356,16 +4446,10 @@ describe('Save to new branch', () => {
       const { user, finish } = await startBranchSave();
       await typeInB(user);
       await finish();
-      let read: () => void = () => {};
-      holdGetOf = {
-        path: B,
-        until: new Promise<void>((resolve) => {
-          read = resolve;
-        }),
-      };
+      const read = holdRead(B);
       await pressSave(user);
       act(() => useFormStore.getState().setUserId(toUserId('someone-else')));
-      await act(async () => read());
+      await read();
       await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
       expect(updates).toHaveLength(0);
     });
@@ -4373,17 +4457,11 @@ describe('Save to new branch', () => {
     it('waits for a running first read of the new branch before it writes', async () => {
       const { user, finish } = await startBranchSave();
       await typeInB(user);
-      let read: () => void = () => {};
-      holdGetOf = {
-        path: B,
-        until: new Promise<void>((resolve) => {
-          read = resolve;
-        }),
-      };
+      const read = holdRead(B);
       await finish();
       await pressSave(user);
       expect(updates).toHaveLength(0);
-      await act(async () => read());
+      await read();
       await expectWritten();
       expect(titleField()).toHaveValue('Other typed');
     });
@@ -4417,13 +4495,7 @@ describe('Save to new branch', () => {
         if (onScreen) expect(titleField()).toHaveValue('Other typed');
         // Save needs B on screen.
         if (control === 'Save' && !onScreen) await goTo(hashOf(B));
-        let read: () => void = () => {};
-        holdGetOf = {
-          path: B,
-          until: new Promise<void>((resolve) => {
-            read = resolve;
-          }),
-        };
+        const read = holdRead(B);
         if (control === 'Save') await pressSave(user);
         else await saveAll(user);
         await waitFor(() =>
@@ -4433,7 +4505,7 @@ describe('Save to new branch', () => {
         else {
           act(() => useFormStore.getState().setFieldValue(formId, title, ''));
         }
-        await act(async () => read());
+        await read();
         await waitFor(() =>
           expect(useFormStore.getState().saves[formId]?.phase).not.toBe(
             'saving'
@@ -4449,19 +4521,13 @@ describe('Save to new branch', () => {
       const { user, finish } = await startBranchSave();
       await typeInB(user);
       await finish();
-      let read: () => void = () => {};
-      holdGetOf = {
-        path: B,
-        until: new Promise<void>((resolve) => {
-          read = resolve;
-        }),
-      };
+      const read = holdRead(B);
       await pressSave(user);
       await waitFor(() =>
         expect(useFormStore.getState().saves[toFormId(B)]?.phase).toBe('saving')
       );
       await user.type(titleField(), ' more');
-      await act(async () => read());
+      await read();
       await waitFor(() =>
         expect(within(statusBar()).getByText(/^Saved/)).toBeVisible()
       );
@@ -4763,7 +4829,7 @@ describe('branch switcher rows and creating a branch', () => {
   });
 
   it('refuses Switch to while an afterSave hook still runs, and switches once it ends', async () => {
-    useUnprotectedBranch();
+    startOnUnprotectedBranch();
     window.location.hash = '#/collections/post/content%2Fposts%2Fhello.mdx';
     let ready: () => void = () => {};
     createBranch = async ({ name }) => ({
@@ -4812,7 +4878,7 @@ describe('branch switcher rows and creating a branch', () => {
   });
 
   it('says to wait for the save, not to save, when Switch to is pressed while the write runs', async () => {
-    useUnprotectedBranch();
+    startOnUnprotectedBranch();
     window.location.hash = '#/collections/post/content%2Fposts%2Fhello.mdx';
     let ready: () => void = () => {};
     createBranch = async ({ name }) => ({
@@ -4844,7 +4910,7 @@ describe('branch switcher rows and creating a branch', () => {
   });
 
   it("shows a blocked note's Switch to reason once", async () => {
-    useUnprotectedBranch();
+    startOnUnprotectedBranch();
     window.location.hash = '#/collections/post/content%2Fposts%2Fhello.mdx';
     let ready: () => void = () => {};
     createBranch = async ({ name }) => ({
@@ -6543,7 +6609,7 @@ describe('saving state transitions', () => {
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
   const openHello = async () => {
-    useUnprotectedBranch();
+    startOnUnprotectedBranch();
     window.location.hash = helloHash;
     const user = userEvent.setup();
     renderAdmin();
@@ -7183,7 +7249,7 @@ describe('saving state transitions', () => {
       const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false } },
       });
-      useUnprotectedBranch();
+      startOnUnprotectedBranch();
       window.location.hash = helloHash;
       const user = userEvent.setup();
       renderAdmin(undefined, queryClient);

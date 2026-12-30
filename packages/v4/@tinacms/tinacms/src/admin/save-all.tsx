@@ -1,3 +1,4 @@
+import { useSettleWithSavedVersion } from './saved-version';
 import { Button } from '@tinacms/ui/components/button';
 import {
   Popover,
@@ -17,7 +18,7 @@ import {
   useSaveDocument,
 } from '../editor/content-queries';
 import { readFormBindings } from '../editor/form-bindings';
-import { isConflictError, useTakeSavedVersion } from '../editor/save-conflict';
+import { isConflictError } from '../editor/save-conflict';
 import {
   AfterSaveHookError,
   FormValidationError,
@@ -107,13 +108,13 @@ function useSaveAllRun(): () => Promise<string> {
   const runtime = use(TinaRuntimeContext);
   const { save } = useSaveDocument();
   const check = useCheckMovedDocument();
-  const takeSavedVersion = useTakeSavedVersion();
+  const takeSavedVersion = useSettleWithSavedVersion();
   // Pending while the conflict settles, so Discard waits as it does for Save.
   const settleConflict = async (
     formId: FormId,
     collection: CollectionSchema,
     ticket: ScopeTicket
-  ): Promise<boolean | 'dropped'> => {
+  ): Promise<boolean | 'dropped' | 'included'> => {
     useFormStore.getState().setSavePending(formId, true);
     try {
       return await takeSavedVersion({
@@ -197,6 +198,10 @@ function useSaveAllRun(): () => Promise<string> {
             ? await settleConflict(formId, collection, ticket)
             : false;
           if (settled === 'dropped') continue;
+          if (settled === 'included') {
+            dismissSaveFailedToast(formId);
+            continue;
+          }
           if (settled) {
             record(formId, {
               status: 'not-saved',

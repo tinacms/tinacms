@@ -34,11 +34,13 @@ export interface ConflictTarget {
  * the editor's values. Resolves `'dropped'` when the branch or the signed-in
  * user changed while the read was pending, even when it changed back: the
  * result is not applied, not even to the cache, and the caller must not
- * report a failure. The Save button and Save All share it.
+ * report a failure. Resolves `'included'` when the saved version already holds
+ * every value of the form: the failed save is cleared and nothing is set aside.
+ * The Save button, Save All and a save to a new branch share it.
  */
 export function useTakeSavedVersion(): (
   target: ConflictTarget
-) => Promise<boolean | 'dropped'> {
+) => Promise<boolean | 'dropped' | 'included'> {
   const reread = useRereadDocument();
   const registry = useFieldRegistry();
   return async ({ formId, path, collection, ticket }) => {
@@ -54,11 +56,10 @@ export function useTakeSavedVersion(): (
         registry,
       });
       const store = useFormStore.getState();
-      if (!store.setAsideForConflict(formId, toFormValues(theirs))) {
-        return false;
-      }
+      const taken = store.setAsideForConflict(formId, toFormValues(theirs));
+      if (!taken) return false;
       readFormBindings(formId)?.reset(theirs);
-      return true;
+      return taken;
     } catch (cause) {
       console.error('[tinacms] Could not take the saved version:', cause);
       return moved() ? 'dropped' : false;

@@ -22,7 +22,6 @@ import {
   type FormStore,
   type FormValues,
   formStatus,
-  openFormIds,
   toDocument,
   toFormId,
   useFormStore,
@@ -145,18 +144,15 @@ function createHandlers(deps: Deps) {
   };
   // An `unread` form without edits holds the old branch's values. The preview
   // reads such a form only while its document is open.
-  const forms = (): FormStore['forms'] => {
-    const { forms: all, moved } = useFormStore.getState();
-    return Object.fromEntries(
-      openFormIds(all)
-        .filter(
-          (formId) =>
-            moved[formId] !== 'unread' ||
-            formId === (open && toFormId(open.path)) ||
-            formStatus(all[formId]) === 'dirty'
-        )
-        .map((formId) => [formId, all[formId]])
-    );
+  const formOf = (path: string): FormStore['forms'][FormId] | undefined => {
+    const formId = toFormId(path);
+    const { forms, moved } = useFormStore.getState();
+    const form = forms[formId];
+    const outdated =
+      moved[formId] === 'unread' &&
+      formId !== (open && toFormId(open.path)) &&
+      formStatus(form) !== 'dirty';
+    return outdated ? undefined : form;
   };
   const follower = () => persistent.follower;
 
@@ -208,7 +204,7 @@ function createHandlers(deps: Deps) {
 
   // A referenced document's live form wins over its saved copy.
   const resolveReference = (reference: ReferenceTarget) => {
-    const live = forms()[toFormId(reference.path)];
+    const live = formOf(reference.path);
     if (!live) return cachedDocument(reference);
     const collection = collections.find(
       (each) => each.name === reference.collection
@@ -272,7 +268,7 @@ function createHandlers(deps: Deps) {
   };
 
   const publish = (path: string, documentName: string | undefined) => {
-    const scope = forms()[toFormId(path)];
+    const scope = formOf(path);
     const collection = shapeFor(path, scope?.values);
     if (!(collection && scope)) return;
     post(valuesMessage(resolved(collection, scope.values, path), documentName));
@@ -294,7 +290,7 @@ function createHandlers(deps: Deps) {
         : [];
     const shown = new Set(paths);
     for (const path of paths) {
-      const values = forms()[toFormId(path)]?.values;
+      const values = formOf(path)?.values;
       const collection = shapeFor(path, values);
       if (!(collection && values)) continue;
       for (const reference of collectReferences(
@@ -309,8 +305,8 @@ function createHandlers(deps: Deps) {
   };
 
   const shownFormChanged = (
-    next: ReturnType<typeof forms>,
-    before: ReturnType<typeof forms>
+    next: FormStore['forms'],
+    before: FormStore['forms']
   ) => {
     const changed = Object.keys({ ...next, ...before }).filter(
       (key) => next[toFormId(key)]?.values !== before[toFormId(key)]?.values
@@ -357,7 +353,7 @@ function createHandlers(deps: Deps) {
       mark = { address: `${crossing}.${entry.address}` };
     }
     if (!mark) return null;
-    const values = forms()[toFormId(path)]?.values;
+    const values = formOf(path)?.values;
     const collection = shapeFor(path, values);
     const label =
       collection && values
@@ -506,7 +502,7 @@ function createHandlers(deps: Deps) {
   // True at once when the form or the cache holds the document, so a click does
   // not wait on a read it does not need.
   const ensureDocument = (ref: DocumentRef): true | Promise<boolean> => {
-    if (forms()[toFormId(ref.path)]) return true;
+    if (formOf(ref.path)) return true;
     const cached = queryClient.getQueryData<DocumentEntry | null>(
       contentKeys.document(ref.collection, ref.path, branch)
     );
@@ -539,7 +535,7 @@ function createHandlers(deps: Deps) {
   };
 
   const valuesOf = (ref: DocumentRef): Record<string, unknown> | undefined =>
-    forms()[toFormId(ref.path)]?.values ?? cachedDocument(ref);
+    formOf(ref.path)?.values ?? cachedDocument(ref);
 
   const activate = async (
     address: string,
