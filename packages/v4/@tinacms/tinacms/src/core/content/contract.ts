@@ -32,6 +32,8 @@ export const CONTENT_ERROR_MESSAGES = {
   'draft-not-stored': 'This browser cannot keep the new document.',
   'draft-not-moved':
     'The browser’s storage is full or blocked, so your unsaved edits cannot move. Save or discard them, then rename. If this message comes back, first save every document you have typed in. Then reload the page and open each document that still shows as Unsaved. If its draft is older than what you saved, discard it. If you still need the draft, resume and save it.',
+  'draft-left-behind':
+    'The rename worked, but the browser’s storage is full or blocked, so some unsaved edits stay under the old name. If you typed them in another tab, copy them from that tab before you close it.',
   'hook-rejected': 'A save hook rejected this save.',
   'server-route-missing':
     "This collection runs checks on the site's server, so it needs the site's server route.",

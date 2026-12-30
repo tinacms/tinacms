@@ -8,7 +8,15 @@ import {
   within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest';
 import { HashRouter } from 'react-router-dom';
 import { TinaAdmin } from '../../admin/admin';
 import { asResolvedConfig } from '../../config';
@@ -30,7 +38,13 @@ import { validateCapabilityGraph } from '../../core/resolve';
 import stringFieldPlugin from '../fields/string/string-field.plugin';
 import homePlugin from '../home/home.plugin';
 import { TinaProvider } from '../../editor';
-import { type SavePhase, toFormId, useFormStore } from '../../form/form-store';
+import { writeWaitingDrafts } from '../../form/drafts';
+import {
+  type SavePhase,
+  reserveRename,
+  toFormId,
+  useFormStore,
+} from '../../form/form-store';
 import { MEDIA_EXTENSIONS } from './media-types';
 import { MediaPane } from './media-pane';
 import { mediaManagerPlugin } from './media-manager.plugin';
@@ -1204,6 +1218,42 @@ describe('usage lines and cards', () => {
     expect(
       within(dialog).getByRole('button', { name: 'Delete' })
     ).toBeEnabled();
+  });
+});
+
+describe('Delete: a renamed closed draft', () => {
+  it('still lists the document once, however many copies it has', async () => {
+    const user = userEvent.setup();
+    const from = toFormId('content/posts/old.mdx');
+    const to = toFormId('content/posts/renamed.mdx');
+    const copy = (title: string) => ({
+      values: { title },
+      baseline: { title: 'Saved' },
+    });
+    // The branch the pane opens on.
+    useFormStore.getState().setBranch('feature/news');
+    onTestFinished(() => useFormStore.getState().setBranch(undefined));
+    writeWaitingDrafts(
+      from,
+      [copy('banner.png'), copy('banner.png again')],
+      undefined,
+      'feature/news'
+    );
+    reserveRename([{ from, to }]);
+    useFormStore.getState().moveForm(from, to);
+    renderPane();
+    await user.click(await file('banner.png'));
+    await user.click(
+      within(
+        await screen.findByRole('region', { name: 'Details of banner.png' })
+      ).getByRole('button', { name: 'Delete' })
+    );
+    const dialog = await screen.findByRole('alertdialog');
+    expect(
+      await within(dialog).findAllByText('renamed.mdx (your unsaved edits)', {
+        selector: 'p',
+      })
+    ).toHaveLength(1);
   });
 });
 

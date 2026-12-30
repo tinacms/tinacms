@@ -6,7 +6,7 @@ import {
   useOptionalContentSlice,
   useTinaStore,
 } from '../../editor/hooks';
-import { readDraft } from '../../form/drafts';
+import { readDraft, readWaitingDrafts } from '../../form/drafts';
 import {
   type FormId,
   readFormStore,
@@ -38,17 +38,19 @@ export const mediaUsageKey = (
   unsavedValues,
 ];
 
-/** The open forms' live values, or the stored draft of a reloaded document. */
+/** One entry per document, with the open form's values or live draft and every waiting copy. */
 export const readUnsavedDocuments = (
   ids: readonly FormId[]
 ): UnsavedDocument[] => {
   const { forms, userId, branch } = readFormStore();
   return ids.flatMap((id) => {
     const open = forms[id];
-    const values = open
+    const live = open
       ? toDocument(open.values)
       : readDraft(id, userId, branch)?.values;
-    return values ? [{ path: id, title: id, values }] : [];
+    const waiting = readWaitingDrafts(id, userId, branch);
+    const copies = [live, ...waiting.map(({ values }) => values)];
+    return [{ path: id, title: id, values: { copies } }];
   });
 };
 

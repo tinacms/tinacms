@@ -8,7 +8,6 @@ import { type FieldEquality, STRUCTURAL_EQUALITY } from '../core/form/compare';
 import { invariant } from '../core/invariant';
 import type { TinaDocument } from '../core/schema/types';
 import {
-  copyDrafts,
   type DraftMove,
   type DraftUserScope,
   finishMove,
@@ -16,13 +15,14 @@ import {
   moveDraftsToBranch,
   readDraft,
   readWaitingDrafts,
+  releaseReserve,
   removeAllDrafts,
   removeDraft,
+  reserveMoves,
   type StoredDraft,
   type StoreResult,
   sameDraft,
   setDraftAside,
-  undoCopy,
   writeDraft,
   writeWaitingDrafts,
 } from './drafts';
@@ -238,8 +238,12 @@ export interface FormStore {
   /** Puts the waiting copies in the form. Returns the form's new values. */
   resumeWaiting: (formId: FormId) => FormValues | undefined;
   removeForm: (formId: FormId) => void;
-  /** Re-keys a form, its save state and every stored copy to a new path. */
-  moveForm: (from: FormId, to: FormId, copy?: DraftMove) => void;
+  /**
+   * Re-keys a form, its save state and every stored copy to a new path. After a
+   * change from `scope`, it moves only the stored copies of `scope`. Returns
+   * false when a stored copy stays under the old path.
+   */
+  moveForm: (from: FormId, to: FormId, scope?: DraftScope) => boolean;
   /** Opens a form on a document that has no file yet. Values are the form's own. */
   seedNewDocument: (
     formId: FormId,
@@ -320,10 +324,22 @@ const draftOfScope = (scope: EditedForm): StoredDraft => ({
   ...(scope.isNew ? { new: true } : {}),
 });
 
-const unsavedEdits = (scope: OpenForm | undefined) =>
-  isEdited(scope) && formStatus(scope) === 'dirty'
-    ? draftOfScope(scope)
-    : undefined;
+type DraftScope = Pick<DraftMove, 'userId' | 'branch'>;
+
+export const isCurrentScope = ({ userId, branch }: DraftScope) => {
+  const now = readFormStore();
+  return now.userId === userId && now.branch === branch;
+};
+
+const openEditsOf = (formId: FormId) => {
+  const { forms, held } = readFormStore();
+  const scope = forms[formId];
+  const dirty = isEdited(scope) && formStatus(scope) === 'dirty';
+  return {
+    edits: dirty ? draftOfScope(scope) : undefined,
+    held: held[formId] === true,
+  };
+};
 
 const toWaitingCopy = (copy: StoredDraft) => ({
   values: toFormValues(copy.values),
@@ -1148,13 +1164,14 @@ export const useFormStore = create<FormStore>()(
           return keep ? scope.values : values;
         },
 
-        moveForm: (from, to, copy) => {
-          const { userId, branch, forms, held } = readFormStore();
-          const move = copy ?? { from, to, userId, branch };
-          const left = move.userId !== userId || move.branch !== branch;
-          const edits = left ? undefined : unsavedEdits(forms[from]);
-          finishMove(move, edits, held[from] === true);
-          if (left) return;
+        moveForm: (from, to, scope = readFormStore()) => {
+          const { userId, branch } = scope;
+          const left = !isCurrentScope(scope);
+          const moved = finishMove(
+            { from, to, userId, branch },
+            left ? { edits: undefined, held: false } : openEditsOf(from)
+          );
+          if (left) return moved;
           apply((state) => {
             const rekey = <T>(record: Partial<Record<FormId, T>>) => {
               const { [from]: moved, ...rest } = record;
@@ -1183,6 +1200,7 @@ export const useFormStore = create<FormStore>()(
               draftsVersion: state.draftsVersion + 1,
             };
           }, DEVTOOLS_ACTION.moveForm);
+          return moved;
         },
 
         seedNewDocument: (formId, values, equal = STRUCTURAL_EQUALITY) =>
@@ -1237,27 +1255,18 @@ export const useFormStore = create<FormStore>()(
 
 export const readFormStore = (): FormStore => useFormStore.getState();
 
-/** Copies the drafts of every pair before a rename. Returns undefined, and changes nothing, when one does not fit. */
-export const copyDraftsForRename = (
+/** Holds room for the drafts of every pair. Returns false, and changes no draft, when they do not fit. */
+export const reserveRename = (
   pairs: readonly { from: string; to: string }[]
-): DraftMove[] | undefined => {
-  const { userId, branch, forms, held } = readFormStore();
-  const copies: DraftMove[] = [];
-  for (const pair of pairs) {
-    const from = toFormId(pair.from);
-    const move = { from, to: toFormId(pair.to), userId, branch };
-    const copy = copyDrafts(
-      move,
-      unsavedEdits(forms[from]),
-      held[from] === true
-    );
-    if (!copy) {
-      copies.forEach(undoCopy);
-      return undefined;
-    }
-    copies.push(copy);
-  }
-  return copies;
+): boolean => {
+  const { userId, branch } = readFormStore();
+  return reserveMoves(
+    pairs.map((pair) => {
+      const from = toFormId(pair.from);
+      const to = toFormId(pair.to);
+      return { from, to, userId, branch, ...openEditsOf(from) };
+    })
+  );
 };
 
 /**
@@ -1290,8 +1299,10 @@ export const readOpeningScope = (
 // update are touched, so another tab's drafts are never rewritten. A form that
 // stops being dirty (saved, discarded, edited back) drops its draft; a form that
 // merely leaves memory keeps it.
-export const syncDrafts = () =>
-  useFormStore.subscribe((next, prev) => {
+export const syncDrafts = () => {
+  // A tab that closed during a rename leaves its reserve.
+  releaseReserve();
+  return useFormStore.subscribe((next, prev) => {
     if (next.userId !== prev.userId || next.userId === null) return;
     for (const formId of openFormIds(next.forms)) {
       const scope = next.forms[formId];
@@ -1314,6 +1325,7 @@ export const syncDrafts = () =>
       }
     }
   });
+};
 
 // Records whether the newest edits of a form are confirmed stored. Only a change
 // updates the store, so the subscriber does not loop.

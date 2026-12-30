@@ -28,20 +28,15 @@ import {
   FORMAT_EXTENSIONS,
 } from '../core/schema/types';
 import { seedItem } from '../plugins/fields/array/seed-item';
+import { listStoredDraftIds, readDraft, releaseReserve } from '../form/drafts';
 import {
-  type DraftMove,
-  listStoredDraftIds,
-  readDraft,
-  undoCopy,
-} from '../form/drafts';
-import {
-  copyDraftsForRename,
   type FormId,
+  isCurrentScope,
   openFormIds,
   readFormStore,
   readUnsavedDocuments,
+  reserveRename,
   toFormId,
-  useFormStore,
   useNewDocumentIds,
   useUnsavedFormIds,
 } from '../form/form-store';
@@ -389,22 +384,15 @@ const newDraftIdsUnder = (directory: string): FormId[] => {
   );
 };
 
-/** Copies the drafts, then renames. A refusal or a failure leaves every draft as it was. */
-const renameAfterCopy = async <Result>(
+const renameWithRoom = async <Result>(
   pairs: readonly { from: string; to: string }[],
   rename: () => Promise<Result>
-): Promise<{ result: Result; copies: DraftMove[] }> => {
-  const copies = copyDraftsForRename(pairs);
-  if (!copies) throw new ContentError('draft-not-moved');
+): Promise<Result> => {
+  if (!reserveRename(pairs)) throw new ContentError('draft-not-moved');
   try {
-    return { result: await rename(), copies };
-  } catch (cause) {
-    copies.forEach(undoCopy);
-    // The lists of unsaved documents read storage on a store change.
-    useFormStore.setState(({ draftsVersion }) => ({
-      draftsVersion: draftsVersion + 1,
-    }));
-    throw cause;
+    return await rename();
+  } finally {
+    releaseReserve();
   }
 };
 
@@ -437,14 +425,16 @@ export const useCollectionActions = (collection: string): CollectionActions => {
       assertNoDraft(to);
       refuseUnsavedReferrers((path) => path === from);
       return attempt(async () => {
-        const { result, copies } = await renameAfterCopy([{ from, to }], () =>
+        const scope = readFormStore();
+        const result = await renameWithRoom([{ from, to }], () =>
           requireOperation(content.rename)(collection, from, to)
         );
-        readFormStore().moveForm(toFormId(from), toFormId(to), copies[0]);
+        const moved = scope.moveForm(toFormId(from), toFormId(to), scope);
         invalidate(
           [from, to, ...result.referrers],
           result.referrers.length > 0
         );
+        if (!moved) throw new ContentError('draft-left-behind');
         return result;
       });
     },
@@ -505,25 +495,21 @@ export const useCollectionActions = (collection: string): CollectionActions => {
           from: path,
           to: `${toDirectory}${path.slice(fromDirectory.length)}`,
         });
-        const { userId, branch } = readFormStore();
+        const scope = readFormStore();
         const newAtStart = newDraftIdsUnder(fromDirectory);
-        const { result, copies } = await renameAfterCopy(
+        const result = await renameWithRoom(
           unsavedPathsUnder(fromDirectory).map(inFolder),
           () => requireOperation(content.renameFolder)(collection, from, to)
         );
-        const store = readFormStore();
         // After a branch or user change, only the starting drafts can move.
-        const left = store.userId !== userId || store.branch !== branch;
-        const newIds = left ? newAtStart : newDraftIdsUnder(fromDirectory);
+        const newIds = isCurrentScope(scope)
+          ? newDraftIdsUnder(fromDirectory)
+          : newAtStart;
         const pairs = [...result.moved, ...newIds.map(inFolder)];
-        for (const pair of pairs) {
-          const ids = { from: toFormId(pair.from), to: toFormId(pair.to) };
-          const copy = copies.find((move) => move.from === ids.from);
-          store.moveForm(ids.from, ids.to, copy ?? { ...ids, userId, branch });
-        }
-        copies
-          .filter(({ from }) => !pairs.some((pair) => pair.from === from))
-          .forEach(undoCopy);
+        const stayed = pairs.filter(
+          (pair) =>
+            !scope.moveForm(toFormId(pair.from), toFormId(pair.to), scope)
+        );
         invalidate(
           [
             ...pairs.flatMap((pair) => [pair.from, pair.to]),
@@ -531,6 +517,7 @@ export const useCollectionActions = (collection: string): CollectionActions => {
           ],
           result.referrers.length > 0
         );
+        if (stayed.length > 0) throw new ContentError('draft-left-behind');
         return result;
       });
     },

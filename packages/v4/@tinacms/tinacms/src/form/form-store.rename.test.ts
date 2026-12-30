@@ -1,17 +1,19 @@
 import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
-import type { UserId } from '../core/auth/contract';
+import { toUserId } from '../core/auth/contract';
 import { toFieldAddress } from '../core/field/address';
+import { simulateReload } from '../test/simulate-reload';
 import { limitStorage, usedStorage } from '../test/storage-budget';
 import {
   draftKey,
   readDraft,
   readWaitingDrafts,
-  undoCopy,
+  releaseReserve,
   writeDraft,
+  writeWaitingDrafts,
 } from './drafts';
 import {
-  copyDraftsForRename,
   type FormId,
+  reserveRename,
   syncDrafts,
   toFormId,
   useFormStore,
@@ -46,9 +48,16 @@ const otherTab = (formId: FormId, text: string) =>
 const open = () => store().registerForm(from, { [title]: 'Saved' });
 const type = (text: string, formId = from) =>
   store().setFieldValue(formId, title, text);
-const copy = (target = to) => copyDraftsForRename([{ from, to: target }])?.[0];
-const finish = (move = copy(), target = to) =>
-  store().moveForm(from, target, move);
+const reserve = (target = to) => reserveRename([{ from, to: target }]);
+// What the action does once the server answers.
+const finish = (target = to, scope = store()) => {
+  releaseReserve();
+  return store().moveForm(from, target, scope);
+};
+const rename = (target = to) => {
+  expect(reserve(target)).toBe(true);
+  return finish(target);
+};
 const live = (formId: FormId) => readDraft(formId)?.values.title;
 const waiting = (formId: FormId) =>
   readWaitingDrafts(formId).map(({ values }) => values.title);
@@ -56,34 +65,34 @@ const snapshot = () => JSON.stringify({ ...localStorage });
 const long = (length: number) => 'x'.repeat(length);
 
 describe('the drafts of a rename', () => {
-  it('refuses a copy that does not fit and leaves every key as it was', () => {
+  it('refuses drafts that do not fit and leaves every key as it was', () => {
     const storage = limitStorage();
     open();
     type(long(300));
     otherTab(to, 'Already there');
     const before = snapshot();
     storage.fill(10);
-    expect(copy()).toBeUndefined();
+    expect(reserve()).toBe(false);
     expect(snapshot()).toBe(before);
   });
 
-  it('refuses a write that does not persist and puts the key back', () => {
+  it('refuses a write that does not persist', () => {
     const storage = limitStorage();
     writeDraft(from, draft('Mine'));
     writeDraft(to, draft('Theirs'));
     const before = snapshot();
     storage.write.mockImplementationOnce(() => {});
-    expect(copy()).toBeUndefined();
+    expect(reserve()).toBe(false);
     expect(snapshot()).toBe(before);
   });
 
-  it('puts back what it replaced on undo', () => {
+  it('leaves every key as it was once released', () => {
     open();
     type('Mine');
     otherTab(to, 'Theirs');
     const before = snapshot();
-    const move = copy();
-    if (move) undoCopy(move);
+    expect(reserve()).toBe(true);
+    releaseReserve();
     expect(snapshot()).toBe(before);
   });
 
@@ -96,13 +105,13 @@ describe('the drafts of a rename', () => {
     expect(waiting(to)).toEqual(['Theirs']);
   });
 
-  it('counts text that only the form holds, and keeps later typing', () => {
+  it('counts text that only the form holds, and stores later typing', () => {
     const storage = limitStorage();
     open();
     type('Old');
     storage.fill();
     type(long(300));
-    expect(copy()).toBeUndefined();
+    expect(reserve()).toBe(false);
     expect(store().forms[from]?.values[title]).toBe(long(300));
     storage.free();
     finish();
@@ -151,10 +160,10 @@ describe('the drafts of a rename', () => {
     const storage = limitStorage();
     open();
     type(long(300));
-    const move = copy();
+    expect(reserve()).toBe(true);
     storage.fill(5);
     changes.forEach((text) => type(text));
-    finish(move);
+    finish();
     expect(live(to)).toBe(changes.at(-1));
     expect(waiting(to)).toEqual([]);
     expect(live(from)).toBeUndefined();
@@ -165,11 +174,11 @@ describe('the drafts of a rename', () => {
     const storage = limitStorage();
     open();
     type(long(300));
-    const move = copy();
+    expect(reserve()).toBe(true);
     storage.fill(5);
     type(long(301));
     type(long(5000));
-    finish(move);
+    finish();
     expect(live(to)).toBe(long(301));
     expect(waiting(to)).toEqual([]);
     expect(live(from)).toBeUndefined();
@@ -184,7 +193,7 @@ describe('the drafts of a rename', () => {
       open();
       type(long(length));
       const used = usedStorage();
-      finish(copy(longer), longer);
+      rename(longer);
       expect(usedStorage()).toBe(used + longer.length - from.length);
       storage.fill(3);
       type(long(length + 3), longer);
@@ -196,9 +205,9 @@ describe('the drafts of a rename', () => {
   it('keeps the text another tab stores during the rename', () => {
     open();
     type('Mine');
-    const move = copy();
+    expect(reserve()).toBe(true);
     otherTab(from, 'Theirs');
-    finish(move);
+    finish();
     expect(live(to)).toBe('Mine');
     expect(waiting(to)).toEqual(['Theirs']);
     expect(live(from)).toBeUndefined();
@@ -216,21 +225,23 @@ describe('the drafts of a rename', () => {
   it('keeps a draft another tab stores under the new name before the finish', () => {
     open();
     type('Mine');
-    const move = copy();
+    expect(reserve()).toBe(true);
     otherTab(to, 'Theirs');
-    finish(move);
+    finish();
     expect(live(to)).toBe('Mine');
     expect(waiting(to)).toEqual(['Theirs']);
   });
 
   it('moves the drafts of the user the rename started with', () => {
-    const [first, second] = ['u1', 'u2'] as UserId[];
+    const first = toUserId('u1');
+    const second = toUserId('u2');
     useFormStore.setState({ userId: first });
     writeDraft(from, draft('First'), first);
     writeDraft(from, draft('Second'), second);
-    const move = copy();
+    const scope = store();
+    expect(reserve()).toBe(true);
     useFormStore.setState({ userId: second });
-    finish(move);
+    finish(to, scope);
     expect(
       readWaitingDrafts(to, first).map(({ values }) => values.title)
     ).toEqual(['First']);
@@ -238,75 +249,77 @@ describe('the drafts of a rename', () => {
     expect(readDraft(to, second)).toBeUndefined();
   });
 
-  it('keeps both copies when another tab opens the new name and resumes', () => {
+  it('resumes a moved draft in a form another tab opened before the finish', () => {
     otherTab(from, 'One');
-    const move = copy();
+    expect(reserve()).toBe(true);
     store().registerForm(to, { [title]: 'Saved' });
-    finish(move);
+    finish();
     store().resumeWaiting(to);
     expect(store().forms[to]?.values[title]).toBe('One');
   });
 
   it('does not bring back a draft another tab discarded during the rename', () => {
     otherTab(from, 'One');
-    const move = copy();
+    expect(reserve()).toBe(true);
     localStorage.removeItem(draftKey(from));
-    finish(move);
+    finish();
     expect(live(to)).toBeUndefined();
     expect(waiting(to)).toEqual([]);
   });
 
-  it('moves a draft when storage filled after the copy', () => {
+  it('moves a draft when storage filled after the reserve', () => {
     const storage = limitStorage();
     otherTab(from, long(100_000));
-    const move = copy();
+    expect(reserve()).toBe(true);
     storage.fill();
-    finish(move);
+    finish();
     expect(waiting(to)).toEqual([long(100_000)]);
     expect(live(from)).toBeUndefined();
   });
 
-  it('moves a draft that appeared after the copy, in the space it frees', () => {
+  it('keeps a draft that appeared during the rename when it does not fit, and says so', () => {
     const storage = limitStorage();
     otherTab(from, 'Late');
     storage.fill();
-    // No copy was made, as for a draft that did not exist yet.
-    store().moveForm(from, to);
-    expect(live(to)).toBe('Late');
-    expect(live(from)).toBeUndefined();
+    expect(finish()).toBe(false);
+    expect(live(from)).toBe('Late');
+    storage.free();
+    expect(finish()).toBe(true);
+    expect(waiting(to)).toEqual(['Late']);
   });
 
-  it('puts the newest text back under the old name when the last write fails', () => {
+  it('leaves the newest text under the old name when the last write fails', () => {
     const storage = limitStorage();
     otherTab(from, 'Copied');
-    const move = copy();
+    expect(reserve()).toBe(true);
     otherTab(from, 'Newer');
     const refuse = () => {
       throw new Error('quota');
     };
     // The waiting list under the new name, then the live copy there.
     storage.write.mockImplementationOnce(refuse).mockImplementationOnce(refuse);
-    finish(move);
+    finish();
     expect(live(from)).toBe('Newer');
     expect(waiting(to)).toEqual([]);
   });
 
-  it('renames again after a tab closed between the copy and the finish', () => {
+  it('renames again after a tab closed between the reserve and the finish', () => {
     otherTab(from, 'One');
-    copy();
+    reserve();
     expect(live(from)).toBe('One');
     expect(live(to)).toBeUndefined();
+    expect(waiting(to)).toEqual([]);
     otherTab(from, 'Two');
-    finish();
-    expect(waiting(to)).toEqual(['One', 'Two']);
+    rename();
+    expect(waiting(to)).toEqual(['Two']);
     expect(live(from)).toBeUndefined();
   });
 
   it('keeps a new document new, under its live copy', () => {
     store().storeNewDocumentDraft(from, { title: 'New' });
-    const move = copy();
+    expect(reserve()).toBe(true);
     expect(live(to)).toBeUndefined();
-    finish(move);
+    finish();
     expect(readDraft(to)?.new).toBe(true);
     expect(waiting(to)).toEqual([]);
   });
@@ -314,15 +327,109 @@ describe('the drafts of a rename', () => {
   it('moves the drafts of the branch the rename started on', () => {
     store().setBranch('one');
     writeDraft(from, draft('On one'), undefined, 'one');
-    const move = copy();
+    const scope = store();
+    expect(reserve()).toBe(true);
     store().setBranch('two');
     open();
     type('On two');
-    finish(move);
+    finish(to, scope);
     expect(
       readWaitingDrafts(to, undefined, 'one').map(({ values }) => values.title)
     ).toEqual(['On one']);
     expect(readDraft(from, undefined, 'two')?.values.title).toBe('On two');
     expect(store().forms[from]).toBeDefined();
+  });
+
+  it('shows no draft under the new name before the server answers', () => {
+    open();
+    type('Unsaved A');
+    reserve();
+    expect(live(to)).toBeUndefined();
+    expect(waiting(to)).toEqual([]);
+    store().registerForm(to, { [title]: 'Saved B' });
+    store().resumeWaiting(to);
+    expect(store().forms[to]?.values[title]).toBe('Saved B');
+    finish();
+    expect(live(to)).toBe('Unsaved A');
+  });
+
+  it.each([
+    ['is ignored', () => {}],
+    [
+      'throws',
+      () => {
+        throw new Error('quota');
+      },
+    ],
+  ])('keeps a closed draft when every later write %s', (_case, broken) => {
+    const storage = limitStorage();
+    otherTab(from, 'Only copy');
+    reserve();
+    storage.write.mockImplementation(broken);
+    expect(finish()).toBe(false);
+    expect(live(from)).toBe('Only copy');
+  });
+
+  it('drops the reserve of a closed tab on the next load', () => {
+    otherTab(from, 'One');
+    const before = snapshot();
+    reserve();
+    expect(snapshot()).not.toBe(before);
+    syncDrafts()();
+    expect(snapshot()).toBe(before);
+  });
+
+  it('refuses nothing when the document has no draft', () => {
+    const storage = limitStorage();
+    open();
+    storage.fill();
+    expect(reserve()).toBe(true);
+    expect(finish()).toBe(true);
+  });
+
+  it('keeps the older text when the newest never reached storage', () => {
+    const storage = limitStorage();
+    open();
+    type('old');
+    storage.fill();
+    type(long(500));
+    storage.fill(1200);
+    expect(reserve()).toBe(true);
+    type(long(100_000));
+    finish();
+    expect(live(to)).toBe('old');
+    expect(store().unstored[to]).toBe(true);
+  });
+
+  it('never deletes the moved draft on a resume from an earlier prompt', () => {
+    otherTab(from, 'Moved');
+    expect(reserve()).toBe(true);
+    writeWaitingDrafts(to, [draft('Already waiting')]);
+    store().registerForm(to, { [title]: 'Saved' });
+    finish();
+    store().resumeWaiting(to);
+    expect([store().forms[to]?.values[title], ...waiting(to)]).toContain(
+      'Moved'
+    );
+  });
+
+  it('never applies a leftover reserve to another file', () => {
+    const elsewhere = toFormId('posts/c.mdx');
+    otherTab(from, 'One');
+    reserve();
+    simulateReload();
+    store().registerForm(to, { [title]: 'Saved B' });
+    store().resumeWaiting(to);
+    expect(store().forms[to]?.values[title]).toBe('Saved B');
+    rename(elsewhere);
+    expect(waiting(elsewhere)).toEqual(['One']);
+    expect(live(to)).toBeUndefined();
+    expect(waiting(to)).toEqual([]);
+  });
+
+  it('keeps the drafts of a rename to the same name', () => {
+    otherTab(from, 'One');
+    store().moveForm(from, from);
+    expect(live(from)).toBe('One');
   });
 });
