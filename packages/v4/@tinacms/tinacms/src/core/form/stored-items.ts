@@ -802,9 +802,16 @@ const ownContentOf = (item: unknown, node: FieldSchema): string => {
 const hasSameUndeclared = (a: unknown, b: unknown, node: FieldSchema) =>
   jsonEqual(undeclaredOf(a, node), undeclaredOf(b, node));
 
+const conflictingUndeclared = (a: unknown, b: unknown, node: FieldSchema) => {
+  const before = new Map(undeclaredOf(a, node));
+  return undeclaredOf(b, node).some(
+    ([path, value]) => before.has(path) && !jsonEqual(before.get(path), value)
+  );
+};
+
 // Pairs the items of two stored versions of a list. An unchanged list keeps its
 // positions. In a changed one, an item is the same only when its own declared
-// fields are on one item of each version.
+// fields are unique in each version and shared undeclared fields agree.
 const pairItems = (olds: unknown[], news: unknown[], node: FieldSchema) => {
   if (contentOf(olds) === contentOf(news)) {
     return new Map(olds.map((old, index) => [old, news[index]]));
@@ -816,9 +823,11 @@ const pairItems = (olds: unknown[], news: unknown[], node: FieldSchema) => {
   return new Map(
     olds.flatMap((old, index) => {
       const key = oldKeys[index];
-      return isOnce(oldKeys, key) && isOnce(newKeys, key)
-        ? [[old, news[newKeys.indexOf(key)]] as const]
-        : [];
+      if (!isOnce(oldKeys, key) || !isOnce(newKeys, key)) return [];
+      const item = news[newKeys.indexOf(key)];
+      return conflictingUndeclared(old, item, node)
+        ? []
+        : [[old, item] as const];
     })
   );
 };

@@ -303,8 +303,10 @@ keep the fields that the schema does not declare on the right item.
 - Resume compares the version that the draft began from with the version that the
   file holds now. In a list that did not change, each item keeps its place. In a
   list that changed, an item keeps its place only when its declared fields are on
-  one item of each version. The save then keeps the undeclared fields that the
-  document holds now, but not those of an object that the draft removed.
+  one item of each version and every undeclared field present in both versions
+  still has the same value. A different hidden ID stops Resume even if the
+  label is unchanged. A save keeps newly added undeclared fields unless
+  the draft removed their containing object.
 - Resume stops when an item has no such match and the document has an unmatched
   item of the same template that holds undeclared fields. This also happens when
   another person changed the declared fields of the item, or when two items look

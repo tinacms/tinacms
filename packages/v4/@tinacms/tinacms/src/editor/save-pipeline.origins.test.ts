@@ -1790,10 +1790,10 @@ describe('The origins of a draft that waits for Resume', () => {
     });
   });
 
-  it('follow a block that moved in the file and changed only its undeclared fields', async () => {
+  it('follow a block that moved in the file and gained an undeclared field', async () => {
     const [a, b, c] = STORED.blocks;
     const { document, origin } = await resumeOn(
-      { title: 'Theirs', blocks: [c, a, { ...b, tracking: 'theirs' }] },
+      { title: 'Theirs', blocks: [c, a, { ...b, extra: 'theirs' }] },
       'r9'
     );
     expect(origin).toMatchObject({
@@ -1802,7 +1802,7 @@ describe('The origins of a draft that waits for Resume', () => {
     });
     expect(document).toEqual({
       title: 'Theirs',
-      blocks: [{ ...b, label: 'mine', tracking: 'theirs' }, cta('New')],
+      blocks: [{ ...b, label: 'mine', extra: 'theirs' }, cta('New')],
     });
   });
 
@@ -1851,8 +1851,8 @@ describe('The origins of a draft that waits for Resume', () => {
       ...rest,
     ];
 
-    it('keep the place of the only item with the same declared content', async () => {
-      const { document, origin } = await resumeOver([go], relabel, [
+    it('keep the place of the only matching item when it gains a field', async () => {
+      const { document, origin } = await resumeOver([cta('Go')], relabel, [
         cta('Other', { tracking: 'x' }),
         { ...go, tracking: 'new' },
       ]);
@@ -1863,14 +1863,6 @@ describe('The origins of a draft that waits for Resume', () => {
       expect(document.blocks).toMatchObject([
         { label: 'Click', tracking: 'new' },
       ]);
-    });
-
-    it('take what the document holds now in an object field', async () => {
-      const block = (rel: string) => cta('Go', { link: { url: '/', rel } });
-      const { document } = await resumeOver([block('old')], relabel, [
-        block('new'),
-      ]);
-      expect(document.blocks).toEqual([{ ...block('new'), label: 'Click' }]);
     });
 
     it('take the object that the file gained and the draft never had', async () => {
@@ -1896,9 +1888,9 @@ describe('The origins of a draft that waits for Resume', () => {
       const block = (rel: string) =>
         cta('Go', { tracking: 'same', link: { url: '/', rel } });
       const { document } = await resumeOver(
-        [block('old')],
+        [block('same')],
         ([first]) => [{ ...first, link: { __tina_absent__: true, url: null } }],
-        [block('new')]
+        [block('same')]
       );
       expect(document.blocks).toEqual([cta('Go', { tracking: 'same' })]);
     });
@@ -1907,12 +1899,12 @@ describe('The origins of a draft that waits for Resume', () => {
       const section = (id: string) =>
         cta('Section', { items: [{ text: 'Go', id }, { text: 'Stop' }] });
       const { origin } = await resumeOver(
-        [section('old')],
+        [section('same')],
         ([block]) => {
           const [first, second] = block.items as TinaDocument[];
           return [{ ...block, items: [second, { ...first, text: 'Click' }] }];
         },
-        [cta('First'), section('new')]
+        [cta('First'), section('same')]
       );
       expect(origin?.blockOrigins).toEqual({
         '/blocks': [1],
@@ -1954,6 +1946,21 @@ describe('The origins of a draft that waits for Resume', () => {
           { ...go, tracking: 'new' },
           { ...go, label: 'Other' },
         ],
+      ],
+      [
+        'a shared undeclared field differs inside an object',
+        [cta('Go', { link: { url: '/', rel: 'old' } })],
+        [cta('Go', { link: { url: '/', rel: 'new' } })],
+      ],
+      [
+        'a replacement has the same label but a different undeclared ID',
+        [cta('Go', { id: 'a' })],
+        [cta('Go', { id: 'c' })],
+      ],
+      [
+        'a nested replacement has the same text but a different undeclared ID',
+        [cta('Go', { items: [{ text: 'x', id: 'a' }] })],
+        [cta('Go', { items: [{ text: 'x', id: 'c' }] })],
       ],
       [
         'an item shares one undeclared value and not the other',

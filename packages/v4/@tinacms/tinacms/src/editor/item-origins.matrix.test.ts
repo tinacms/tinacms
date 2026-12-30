@@ -99,7 +99,7 @@ const STORED: TinaDocument = {
     block('C'),
   ],
 };
-/** What another person saves: other undeclared values, and another order. */
+/** What another person saves: additional undeclared fields and another order. */
 const THEIRS: TinaDocument = {
   title: 'Hello',
   blocks: [
@@ -108,11 +108,11 @@ const THEIRS: TinaDocument = {
       tracking: 'a',
       items: [
         { label: 'z', id: 'z2' },
-        { label: 'x', id: 'x2' },
+        { label: 'x', id: 'x' },
         { label: 'y', id: 'y' },
       ],
     }),
-    block('B', { tracking: 'b2', link: { url: '/b', rel: 'me' } }),
+    block('B', { tracking: 'b', link: { url: '/b', rel: 'me' } }),
   ],
 };
 
