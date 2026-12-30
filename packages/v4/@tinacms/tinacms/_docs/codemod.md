@@ -72,14 +72,14 @@ It lists each line that holds one of these names in quotes:
 - A package in [`DEPRECATIONS.md`](../../../DEPRECATIONS.md) or [`INTEGRATIONS.md`](../../../INTEGRATIONS.md), or a path inside one.
 - A path with `tina/__generated__` in it. The command reads a path that starts with `.` from the folder of its file.
 
-A listed line is not always an import. It can be a comment or a bundler option. The command also lists each name of a default import, of `import { … }` and of `export { … } from`. An `.astro`, `.vue` or `.svelte` file lists no imported names.
+A listed line is not always an import. It can be a comment or a bundler option. The command also lists each name of a default import, of `import { … }` and of `export { … } from`. For an `.astro`, `.vue` or `.svelte` file, the command lists no imported names.
 
 ### `package.json`
 
-The command lists each script with the word `tinacms`. It does not list the script when a v4 command follows each such word:
+The command lists each script with the word `tinacms`. The package name `@tinacms/tinacms` does not count. It does not list the script when a v4 command follows each such word:
 
 - `codegen` or `search`.
-- `init` or `codemod` with nothing after it, or with a v4 option after it. The v4 options are `--root`, `--config`, `--dry-run`, `--check`, `-h` and `--help`.
+- `init` or `codemod` with nothing after it, or with a v4 option after it. The v4 options are `--root`, `--config`, `--dry-run`, `--check`, `-h` and `--help`. The command does not check that `init` or `codemod` takes the option.
 
 Quotes around one word alone change nothing. These forms are not v4 commands, so the command lists them:
 
@@ -90,7 +90,7 @@ Quotes around one word alone change nothing. These forms are not v4 commands, so
 
 The command also lists a script that names `@tinacms/cli`, with or without a version. That is the v3 CLI.
 
-It also lists each v3 package in the dependencies. For an npm alias, such as `"cms": "npm:tinacms@^3"`, the package after `npm:` counts, and the list shows your name for it. A `@tinacms/ui` with a `workspace:` version is the v4 package, so the command does not list it.
+It also lists each v3 package in the dependencies. An npm alias can name a v3 package, as `"cms": "npm:tinacms@^3"` does. That package then counts. The list shows your name for it. For any other `npm:` value, the key counts. A `@tinacms/ui` with a `workspace:` version is the v4 package. The command does not list it.
 
 v4 has no `dev` or `build` command. Run `tinacms codegen` when the schema changes. Start the site with its own command. Build it with its own command too. In place of `tinacms search-index`, run `tinacms search reindex`.
 
@@ -135,6 +135,7 @@ The type checker reads a JavaScript file only with `// @ts-check` or `checkJs`. 
 ## Notes for v4
 
 - A `format` of `yaml` needs an adapter of your own in `formatAdapters` of `tinaLocalDataLayerVitePlugin`. The command `tinacms search reindex` cannot read YAML.
+- The list also names a `format` that the command cannot read, such as `FORMATS.posts`. If that `format` gives only `md`, `mdx` or `json`, keep it.
 - `static` and `accept` of `media` have no setting in v4. A media plugin of your own can do both.
 - v3 stores an image as `/uploads/hero.jpg`. v4 stores `hero.jpg`. The command changes no document. A `t.image` field cannot save the v3 form.
 - `required()` has no effect on a boolean field.

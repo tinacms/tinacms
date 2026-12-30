@@ -188,7 +188,7 @@ const evaluate = async (entry: string) => {
 };
 
 const FORMAT_WARNING =
-  'format: The local content plugin reads md, mdx and json by itself. Keep each of those names that `format` gives. The plugin reads `yaml` only from `.yaml` files, through your own adapter. For `yaml`, keep the name and give the adapter to `tinaLocalDataLayerVitePlugin` in `formatAdapters`, unless you already do. For any other name, convert only the documents of that format to md, mdx, json or yaml. Then change only that name. List each name once.\n';
+  'format: The local content plugin reads md, mdx and json by itself. Keep each of those names that `format` gives. The plugin reads `yaml` only from `.yaml` files, through your own adapter. For `yaml`, keep the name. If you have not already done so, give the adapter to `tinaLocalDataLayerVitePlugin` in `formatAdapters`. For any other name, convert only the documents of that format to md, mdx, json or yaml. Then change only that name. List each name once.\n';
 
 const withFormat = (
   constants: string,
@@ -2366,7 +2366,8 @@ export = Post;
       expect(await read('lib/cjs.ts')).toContain('Post: CollectionSchema =');
     } else {
       expect(await read('lib/cjs.ts')).toBe(cjsPost);
-      expect(out).toContain('tina/config.ts:2  import "Other"');
+      expect(out).toContain('tina/config.ts:2  import "Post"');
+      expect(out).toContain('tina/config.ts:3  import "Other"');
     }
   });
 
@@ -2409,6 +2410,17 @@ export = Post;
 
   const dependencies = async (list: Record<string, string>) =>
     listed({ 'package.json': JSON.stringify({ dependencies: list }) });
+
+  it.each([
+    ['tinacms', 'npm:^3.1.0'],
+    ['@tinacms/cli', 'npm:2.x'],
+    ['tinacms', 'npm:latest'],
+  ])('lists `%s` with the value `%s` by its key', async (name, value) => {
+    const out = await dependencies({ [name]: value });
+
+    expect(placesOf(out)).toEqual([`package.json:1  dependency "${name}"`]);
+    expect(out).not.toContain('alias');
+  });
 
   it('leaves out the workspace `@tinacms/ui` of v4', async () => {
     const v4 = await dependencies({ '@tinacms/ui': 'workspace:*' });

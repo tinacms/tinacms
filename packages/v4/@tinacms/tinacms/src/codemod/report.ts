@@ -74,7 +74,7 @@ export const REASONS = {
   unreadPath:
     'This command cannot read the value. v4 does not strip a slash at an end. Check that the value has none.',
   format:
-    'The local content plugin reads md, mdx and json by itself. Keep each of those names that `format` gives. The plugin reads `yaml` only from `.yaml` files, through your own adapter. For `yaml`, keep the name and give the adapter to `tinaLocalDataLayerVitePlugin` in `formatAdapters`, unless you already do. For any other name, convert only the documents of that format to md, mdx, json or yaml. Then change only that name. List each name once.',
+    'The local content plugin reads md, mdx and json by itself. Keep each of those names that `format` gives. The plugin reads `yaml` only from `.yaml` files, through your own adapter. For `yaml`, keep the name. If you have not already done so, give the adapter to `tinaLocalDataLayerVitePlugin` in `formatAdapters`. For any other name, convert only the documents of that format to md, mdx, json or yaml. Then change only that name. List each name once.',
   noPlugins:
     "v4 needs `plugins`. The command adds none here, because another config can read this object. If another config spreads this object, first write that config's own `plugins` after the spread. Then add `plugins: [localContentPlugin(), localMediaPlugin()]` here. Import both from `@tinacms/tinacms`.",
   noFormat:

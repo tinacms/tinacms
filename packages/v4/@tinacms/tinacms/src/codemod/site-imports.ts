@@ -273,7 +273,7 @@ const scriptAction = (script: string): string => {
   return [...new Set(actions.filter(Boolean))].join(' ');
 };
 
-/** The package that an `npm:<name>@<range>` value installs. */
+/** The text after `npm:`, without a range at the end. */
 const aliasTarget = (value: string): string | undefined => {
   if (!value.startsWith('npm:')) return undefined;
   const spec = value.slice('npm:'.length);
@@ -281,18 +281,20 @@ const aliasTarget = (value: string): string | undefined => {
   return at > 0 ? spec.slice(0, at) : spec;
 };
 
+const actionOf = (name: string): string | undefined => {
+  if (name === 'tinacms') return TINACMS_PACKAGE;
+  return Object.hasOwn(PACKAGES, name) ? PACKAGES[name] : undefined;
+};
+
 /** `key` is the name in the list, which an alias can differ from. */
 const dependencyAction = (key: string, value: string): string | undefined => {
-  const name = aliasTarget(value) ?? key;
+  // An `npm:` value can also hold only a range or a tag, as `npm:^3.1.0` does.
+  const target = aliasTarget(value);
+  const name = target && actionOf(target) ? target : key;
   // The v4 `@tinacms/ui` is private, so only a workspace can hold it.
   if (name === '@tinacms/ui' && value.startsWith('workspace:'))
     return undefined;
-  const action =
-    name === 'tinacms'
-      ? TINACMS_PACKAGE
-      : Object.hasOwn(PACKAGES, name)
-        ? PACKAGES[name]
-        : undefined;
+  const action = actionOf(name);
   if (!action || name === key) return action;
   return `It is an alias of \`${name}\`. ${action}`;
 };

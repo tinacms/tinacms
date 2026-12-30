@@ -18,7 +18,7 @@ import {
   valueOf,
   V4_PACKAGE,
 } from './pass';
-import { type Project, requireOf, resolveModule } from './project';
+import { type Project, resolveModule } from './project';
 import { REASONS } from './report';
 import { V3_FIELD_TYPES } from './v3-options';
 
@@ -58,12 +58,7 @@ const reportName = (
     : declaration
       ? { title: 'check by hand', action: REASONS.byHand }
       : { title: 'unreadable name', action: REASONS.unresolved };
-  // An unresolved `import` can share its name with an `import X = require()`.
-  const required =
-    specifier && ts.isStringLiteral(specifier) && !target
-      ? requireOf(id.getSourceFile(), specifier.text)
-      : undefined;
-  report(pass, required ?? importDeclaration ?? id, {
+  report(pass, importDeclaration ?? id, {
     kind: importDeclaration ? 'import' : kind,
     name: id.text,
     ...reason,
