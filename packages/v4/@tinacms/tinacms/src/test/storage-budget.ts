@@ -1,13 +1,12 @@
 import { onTestFinished, vi } from 'vitest';
 
-/** The characters in storage, keys included. */
 export const usedStorage = () =>
   Object.keys({ ...localStorage }).reduce(
     (sum, key) => sum + key.length + (localStorage.getItem(key)?.length ?? 0),
     0
   );
 
-/** happy-dom has no quota, so `setItem` throws over a character budget, for one test. */
+/** happy-dom has no quota. This makes `setItem` throw over a character budget for one test. */
 export const limitStorage = () => {
   let budget = Number.POSITIVE_INFINITY;
   const real = localStorage.setItem.bind(localStorage);
@@ -28,7 +27,6 @@ export const limitStorage = () => {
   });
   return {
     write,
-    /** Leaves room for `spare` more characters. */
     fill: (spare = 0) => {
       budget = usedStorage() + spare;
     },

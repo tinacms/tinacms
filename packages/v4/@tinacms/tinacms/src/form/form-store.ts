@@ -1300,7 +1300,7 @@ export const readOpeningScope = (
 // stops being dirty (saved, discarded, edited back) drops its draft; a form that
 // merely leaves memory keeps it.
 export const syncDrafts = () => {
-  // A tab that closed during a rename leaves its reserve.
+  // Frees the reserve of a tab that closes during a rename.
   releaseReserve();
   return useFormStore.subscribe((next, prev) => {
     if (next.userId !== prev.userId || next.userId === null) return;

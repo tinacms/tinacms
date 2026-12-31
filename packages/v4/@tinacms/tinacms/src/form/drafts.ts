@@ -121,7 +121,7 @@ const writeJson = (key: string, body: Record<string, unknown>): StoreResult => {
   }
 };
 
-// The live text this tab last wrote to each key.
+// Keeps the live text this tab last wrote to each key.
 const lastWritten = new Map<string, string | null | undefined>();
 
 export const writeDraft = (
@@ -301,7 +301,7 @@ export const moveDraftsToBranch = (
 export const sameDraft = (a: unknown, b: unknown) =>
   JSON.stringify(a) === JSON.stringify(b);
 
-/** A rename of one form's drafts, under the user and branch it started with. */
+/** Names one form's rename, and the user and branch it starts with. */
 export interface DraftMove {
   readonly from: FormId;
   readonly to: FormId;
@@ -309,15 +309,14 @@ export interface DraftMove {
   readonly branch: string | undefined;
 }
 
-/** What the open form holds. A held form never wrote its live copy. */
+/** `held` marks a form that leaves the live copy to an older draft. */
 export interface OpenEdits {
   readonly edits: StoredDraft | undefined;
   readonly held: boolean;
 }
 
-// What `to` holds after the move. `own` marks a live copy that is an older
-// version of the open form's edits. Any other live copy belongs to another tab
-// or an earlier page load.
+// `own` marks a live copy that matches the open form's edits or an older version
+// of them. Any other live copy belongs to another tab or an earlier page load.
 const planMove = (
   { from, to, userId, branch }: DraftMove,
   { edits, held }: OpenEdits
@@ -343,14 +342,14 @@ const planMove = (
   return { own, slot, waiting };
 };
 
-// Holds the room a rename needs. It never holds the only copy of a draft, and no
-// list, prompt or name check reads it.
+// Holds the room a rename needs. It never holds the only copy of a draft.
+// No list, prompt or name check reads it.
 const RESERVE_KEY = 'tina-rename-reserve';
 
 export const releaseReserve = () =>
   removeQuietly(() => storage()?.removeItem(RESERVE_KEY));
 
-/** Writes what the moves will store and reads it back. Returns false when it does not fit. */
+/** Reserves room for the moves and reads it back. Returns false when it does not fit. */
 export const reserveMoves = (
   moves: readonly (DraftMove & OpenEdits)[]
 ): boolean => {
@@ -359,7 +358,7 @@ export const reserveMoves = (
     const plan = planMove(move, move);
     if (!plan) return [];
     const { to, userId, branch } = move;
-    const live = move.edits ?? plan.slot;
+    const live = [draftKey(to, userId, branch), move.edits ?? plan.slot];
     return [waitingKey(to, userId, branch), plan.waiting, live];
   });
   if (texts.length === 0 || !storage()) return true;
@@ -370,24 +369,35 @@ export const reserveMoves = (
 };
 
 /**
- * Moves what the old path holds now. Returns false when a copy stays under the
- * old path because its write is not confirmed.
+ * Moves what the old path holds now. Returns false when a write does not read
+ * back, and the copy stays under the old path.
  */
 export const finishMove = (move: DraftMove, open: OpenEdits): boolean => {
   const { to, from, userId, branch } = move;
   const plan = planMove(move, open);
   if (!plan || from === to || !storage()) return true;
   const { own, slot, waiting } = plan;
-  // The form holds newer text, so its older copy makes room.
-  if (own) removeDraft(from, userId, branch);
-  if (waiting.length > 0) {
-    writeWaitingDrafts(to, waiting, userId, branch);
-    if (!sameDraft(readWaitingDrafts(to, userId, branch), waiting))
+  const write = () => {
+    if (waiting.length > 0) {
+      writeWaitingDrafts(to, waiting, userId, branch);
+      if (!sameDraft(readWaitingDrafts(to, userId, branch), waiting))
+        return false;
+    }
+    if (slot) writeDraft(to, slot, userId, branch);
+    else removeDraft(to, userId, branch);
+    return sameDraft(readDraft(to, userId, branch), slot);
+  };
+  if (!write()) {
+    if (!own) return false;
+    // Both do not fit, so the form's copy under the old path makes room.
+    const key = draftKey(from, userId, branch);
+    const raw = storage()?.getItem(key);
+    removeDraft(from, userId, branch);
+    if (!write()) {
+      restoreQuietly(key, raw);
       return false;
+    }
   }
-  if (slot) writeDraft(to, slot, userId, branch);
-  else removeDraft(to, userId, branch);
-  if (!own && !sameDraft(readDraft(to, userId, branch), slot)) return false;
   removeQuietly(() => removeAllDrafts(from, userId, branch));
   return true;
 };

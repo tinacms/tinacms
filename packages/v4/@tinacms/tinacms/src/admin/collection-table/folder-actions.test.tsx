@@ -1080,13 +1080,10 @@ describe('rename refusals from unsaved edits', () => {
       new ContentError('draft-left-behind').message
     );
     expect(readDraft(beta)?.values.title).toBe('Edited beta');
-    await submitRename(user, dialog, 'File name', 'beta-3');
-    await waitFor(() =>
-      expect(within(dialog).getByRole('alert')).toHaveTextContent(
-        new ContentError('draft-not-moved').message
-      )
-    );
-    expect(world.renameCalls).toBe(1);
+    expect(
+      within(dialog).queryByRole('button', { name: 'Rename document' })
+    ).toBeNull();
+    expect(within(dialog).getByRole('textbox')).toBeDisabled();
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(world.summaries.map((entry) => entry.path)).toContain(

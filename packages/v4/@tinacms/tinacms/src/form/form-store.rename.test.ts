@@ -138,7 +138,6 @@ describe('the drafts of a rename', () => {
     ['with no edits', undefined],
   ])('keeps the older draft of a held form %s', (_case, typed) => {
     const storage = limitStorage();
-    // This tab writes the draft, closes the form, then cannot set it aside.
     open();
     type('Older');
     store().removeForm(from);
@@ -288,19 +287,42 @@ describe('the drafts of a rename', () => {
     expect(waiting(to)).toEqual(['Late']);
   });
 
-  it('leaves the newest text under the old name when the last write fails', () => {
+  it('keeps a new document under the old name when its live write fails', () => {
     const storage = limitStorage();
-    otherTab(from, 'Copied');
+    store().storeNewDocumentDraft(from, { title: 'New' });
     expect(reserve()).toBe(true);
-    otherTab(from, 'Newer');
-    const refuse = () => {
+    storage.write.mockImplementationOnce(() => {
       throw new Error('quota');
-    };
-    // The waiting list under the new name, then the live copy there.
-    storage.write.mockImplementationOnce(refuse).mockImplementationOnce(refuse);
-    finish();
-    expect(live(from)).toBe('Newer');
-    expect(waiting(to)).toEqual([]);
+    });
+    expect(finish()).toBe(false);
+    expect(live(from)).toBe('New');
+  });
+
+  it('counts both keys a waiting draft and the edits need', () => {
+    const storage = limitStorage();
+    const longer = toFormId(`posts/${long(240)}.mdx`);
+    writeWaitingDrafts(from, [draft('Earlier')]);
+    open();
+    type('Mine');
+    const before = snapshot();
+    storage.fill(450);
+    expect(reserve(longer)).toBe(false);
+    expect(snapshot()).toBe(before);
+  });
+
+  it('puts the old text back when the new name cannot be written', () => {
+    const storage = limitStorage();
+    open();
+    type('Mine');
+    expect(reserve()).toBe(true);
+    const set = storage.write.getMockImplementation();
+    storage.write.mockImplementation((key, value) => {
+      if (key === draftKey(to)) throw new Error('quota');
+      set?.(key, value);
+    });
+    expect(finish()).toBe(false);
+    simulateReload();
+    expect(live(from)).toBe('Mine');
   });
 
   it('renames again after a tab closed between the reserve and the finish', () => {
