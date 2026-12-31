@@ -176,6 +176,10 @@ export const REASONS = {
     'A method or a getter can read `this`, which would change at the top level. Write a plain value there. Then delete this.',
   newSelect:
     'v4 saves only a value that is in `options`. A document with another value, such as a retired one, cannot save, also after an edit to another field. Before you deploy, check the stored values. Add each value that is still in use to `options`, or change the documents.',
+  newRequired:
+    'The v3 editor does not refuse a blank rich-text, a missing object or an empty list. It does not refuse an empty text, image, date or number in a list. In a required field, v4 refuses to save a document with one of these. It refuses it also after an edit to another field. Before you deploy, check the stored documents. Fill in the empty values, or delete `required()`.',
+  typedUi:
+    'The command can move only some of these settings. The type on `ui` can refuse the rest. Thus the command changes nothing in it. Delete the type. Then run again.',
   byHand: 'This command cannot read this code.',
   unseen:
     'This command cannot read the fields of this one. Check that they have only v4 settings.',

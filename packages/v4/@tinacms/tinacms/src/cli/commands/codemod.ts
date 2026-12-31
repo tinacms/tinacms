@@ -457,6 +457,7 @@ Next steps:${preview}
   3. \`codegen\` keeps an \`index.html\` that is already in the admin folder (\`<publicFolder>/<outputFolder>\` in \`build\`). If that file is v3's admin, delete that one file. Then run \`codegen\` again. The v4 file loads \`/tina/admin.tsx\`. The v3 file does not.
   4. If that folder has a \`.gitignore\` with an \`index.html\` line, remove the line. Then you can commit the v4 file.
   5. \`defineConfig\` from v4 returns only \`plugins\`, \`schema\`, \`build\`, \`rpcUrl\` and \`projectName\`. Code that reads another setting from your config, such as \`clientId\`, must get it from another place. A config that spreads this result also gets its \`plugins\`. Write that config's own \`plugins\` after the spread. \`CollectionSchema\` has fewer names than v3's \`Collection\`. Your type checker finds the code that needs one of those names.
+  6. v4 checks each required field on each save. The v3 editor checks a field inside an object or a block only while that object or block is open. Before you deploy, check the stored documents. Fill in the empty values, or delete \`required()\`.
 
 \`codegen\` loads the config, and every file it imports, without the \`paths\` of your tsconfig. If it cannot find an alias import, make that import relative. You can also move the schema out of the component file.
 

@@ -32,11 +32,12 @@ import { localContentPlugin } from '../../plugins/content/local/local-content.pl
 import { localMediaPlugin } from '../../plugins/media/local/local-media.plugin';
 import { createLocalDataLayer } from '../../plugins/content/local/server/local-data-layer';
 import { buildV4GraphQL } from '@tinacms/graphql';
-import { t } from '../../plugins/fields';
+import { corePlugins, t } from '../../plugins/fields';
 import { asArrayFieldSchema } from '../../plugins/fields/array/array-field.schema';
 import { min, required } from '../../plugins/validators/core-validators.schema';
 import { coreValidatorFactories } from '../../plugins/validators/core-validators.factories';
-import { validateField } from '../../core/validation';
+import { validateField, validateFieldTree } from '../../core/validation';
+import { resolveFieldPlugins } from '../../core/field/registry';
 import type { FieldSchema, ValidatorRef } from '../../core/schema/types';
 import { runCli } from '../index';
 
@@ -1151,9 +1152,15 @@ export default defineConfig({
   it('says in a dry run that the next steps come after a real run', async () => {
     const dry = await run(SMALL, '--dry-run');
     const note = 'Dry run: the command writes nothing.';
+    const real = await codemod();
 
     expect(dry.out).toContain(note);
-    expect((await codemod()).out).not.toContain(note);
+    expect(real.out).not.toContain(note);
+    for (const { out } of [dry, real]) {
+      expect(out).toContain(
+        '6. v4 checks each required field on each save. The v3 editor checks a field inside an object or a block only while that object or block is open. Before you deploy, check the stored documents. Fill in the empty values, or delete `required()`.'
+      );
+    }
   });
 
   it('does not edit a committed node_modules', async () => {
@@ -4861,7 +4868,11 @@ export const body = { type: 'rich-text', name: 'body', required: true };
         expect(text).toContain(squash(part));
       }
       expect(text).not.toContain('import { t, t');
-      expect(first.out).not.toContain('Left for you');
+      // Only the required lists have an item.
+      expect(first.out.match(/field "[^"]+"/g)).toEqual([
+        'field "h"',
+        'field "o"',
+      ]);
       expect(typeErrors('tina/config.ts')).toEqual([]);
       await expect(compiled()).resolves.toBeUndefined();
     }, 120_000);
@@ -4955,7 +4966,8 @@ export const body = { type: 'rich-text', name: 'body', required: true };
       expect(await config()).toContain(
         `{ type: 'array', name: 's', validators: [required()], ${of} }`
       );
-      expect(next.out).not.toContain('Left for you');
+      expect(next.out).toContain('now `required()`');
+      expect(next.out.match(/field "[^"]+"/g)).toEqual(['field "s"']);
       await expect(graphqlTypes()).resolves.toMatchObject({ s: '[String!]!' });
     });
 
@@ -5021,6 +5033,161 @@ export const body = { type: 'rich-text', name: 'body', required: true };
       expect(typeErrors('tina/config.ts')).toEqual([]);
       await expect(compiled()).resolves.toBeUndefined();
     }, 120_000);
+
+    it('lists each field that v4 checks more strictly with `required()`, only in the converting run', async () => {
+      const NEW_REQUIRED =
+        'now `required()`: The v3 editor does not refuse a blank rich-text, a missing object or an empty list. It does not refuse an empty text, image, date or number in a list. In a required field, v4 refuses to save a document with one of these. It refuses it also after an edit to another field. Before you deploy, check the stored documents. Fill in the empty values, or delete `required()`.';
+      const stricter = [
+        "type: 'rich-text', name: 'body'",
+        "type: 'object', name: 'seo', fields: []",
+        "type: 'string', name: 'tags', list: true",
+        "type: 'object', name: 'links', list: true, fields: []",
+        "type: 'object', name: 'blocks', list: true, templates: []",
+        "type: 'array', name: 'plain', of: { type: 'string', name: 'plain' }",
+      ].map((rest) => `{ ${rest}, required: true }`);
+      const same = [
+        "type: 'string', name: 'title', required: true",
+        "type: 'string', name: 'mood', options: ['a'], required: true",
+        "type: 'number', name: 'n', required: true",
+        "type: 'boolean', name: 'b', required: true",
+        "type: 'datetime', name: 'd', required: true",
+        "type: 'image', name: 'i', required: true",
+        "type: 'reference', name: 'r', collections: ['a'], required: true",
+        "type: 'rich-text', name: 'unset'",
+        "type: 'object', name: 'off', fields: [], required: false",
+        "type: 'rich-text', name: 'own', required: true, validators: []",
+        "type: 'object', name: 'whole', list: true, required: true, ...rest, fields: []",
+      ].map((rest) => `{ ${rest} }`);
+      const fields = `[${[...stricter, ...same].join(', ')}]`;
+      await project(withFields(fields, 'const rest = {};'));
+      const items = (out: string) =>
+        out.split('\n').filter((line) => line === NEW_REQUIRED);
+      const names = (out: string) =>
+        out
+          .slice(out.indexOf(NEW_REQUIRED) + NEW_REQUIRED.length + 1)
+          .split(/\n(?! {2})/)[0]!
+          .match(/(?<=field ")[^"]+/g);
+
+      const dry = await codemod('--dry-run');
+      const first = await codemod();
+      const second = await rerun();
+
+      for (const { out } of [dry, first]) {
+        expect(items(out)).toHaveLength(1);
+        expect(names(out)).toEqual([
+          'body',
+          'seo',
+          'tags',
+          'links',
+          'blocks',
+          'plain',
+        ]);
+      }
+      expect(items(second.out)).toEqual([]);
+
+      const registry = await resolveFieldPlugins(corePlugins);
+      const errors = (type: string, value: unknown) => {
+        const node = {
+          type,
+          name: 'f',
+          fields: type === 'object' ? [] : undefined,
+          of: type === 'array' ? { type: 'string', name: 'f' } : undefined,
+          validators: [required()],
+        } as FieldSchema;
+        return Object.keys(
+          validateFieldTree(node, registry.get(type), value, 'f', registry, {
+            validators: new Map(Object.entries(coreValidatorFactories)),
+          })
+        );
+      };
+      expect(errors('rich-text', { type: 'root', children: [] })).toEqual([
+        'f',
+      ]);
+      expect(errors('object', undefined)).toEqual(['f']);
+      expect(errors('array', [])).toEqual(['f']);
+      expect(errors('object', {})).toEqual([]);
+    });
+
+    it('keeps a `ui` with a type whole when only some of its settings would move', async () => {
+      const TYPED_UI =
+        'ui: The command can move only some of these settings. The type on `ui` can refuse the rest. Thus the command changes nothing in it. Delete the type. Then run again.';
+      const UI = "{ label: 'L', validate: () => undefined }";
+      const stay = [
+        `${UI} satisfies Named`,
+        `${UI} as Named`,
+        `<Named>${UI}`,
+        `(${UI} satisfies Named) as any`,
+      ];
+      const move = [`${UI} as const`, `${UI} as any`, UI];
+      const whole = "{ label: 'L' } satisfies Named";
+      const none = '{ validate: () => undefined } satisfies object';
+      const field = (ui: string, index: number) =>
+        `{ type: 'string', name: 'f${index}', required: true, ui: ${ui} }`;
+      const list = `{ type: 'object', name: 'o', list: true, fields: [], ui: ${stay[0]} }`;
+
+      const first = await convert(
+        `[${[...stay, ...move, whole, none].map(field).join(', ')}, ${list}]`,
+        'type Named = { label: string };'
+      );
+      const second = await rerun();
+
+      const text = squash(await config());
+      for (const [index, ui] of stay.entries()) {
+        expect(text).toContain(
+          squash(`name: 'f${index}', validators: [required()], ui: ${ui} }`)
+        );
+      }
+      expect(text).toContain(
+        squash(`type: 'array', name: 'o', fields: [], ui: ${stay[0]}`)
+      );
+      for (const index of [4, 5, 6]) {
+        expect(text).toMatch(
+          new RegExp(
+            `name: 'f${index}', validators: \\[required\\(\\)\\], ui: \\{ ?validate`
+          )
+        );
+      }
+      expect(text).toContain(
+        squash("name: 'f7', validators: [required()], label: 'L' }")
+      );
+      for (const { out } of [first, second]) {
+        expect(
+          out.split('\n').filter((line) => line === TYPED_UI)
+        ).toHaveLength(1);
+        const under = out
+          .slice(out.indexOf(TYPED_UI) + TYPED_UI.length + 1)
+          .split(/\n(?! {2})/)[0]!;
+        expect(under.match(/(?<=field ")[^"]+/g)).toEqual([
+          'f0',
+          'f1',
+          'f2',
+          'f3',
+          'o',
+        ]);
+        expect(out).toContain('ui.validate:');
+      }
+
+      await write(
+        'tina/config.ts',
+        (await config()).replace(' satisfies Named', '')
+      );
+      const next = await rerun();
+
+      expect(squash(await config())).toContain(
+        squash(
+          "name: 'f0', validators: [required()], ui: { validate: () => undefined }, label: 'L' }"
+        )
+      );
+      const under = next.out
+        .slice(next.out.indexOf(TYPED_UI) + TYPED_UI.length + 1)
+        .split(/\n(?! {2})/)[0]!;
+      expect(under.match(/(?<=field ")[^"]+/g)).toEqual([
+        'f1',
+        'f2',
+        'f3',
+        'o',
+      ]);
+    });
 
     it('accepts an empty list with `min(1)`, unless it has `required()` too', () => {
       const errors = (validators: ValidatorRef[]) =>

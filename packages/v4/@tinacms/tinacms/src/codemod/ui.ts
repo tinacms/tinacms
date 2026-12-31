@@ -22,6 +22,7 @@ import {
   type Pass,
   propertyName,
   reportSetting,
+  unwrap,
   valueOf,
 } from './pass';
 import {
@@ -100,6 +101,16 @@ const sortUi = (
     } else list();
   }
   return { moved, dropped };
+};
+
+// `as const` and `as any` accept what is left of an object.
+const hasType = (property: ts.PropertyAssignment): boolean => {
+  const types: ts.TypeNode[] = [];
+  unwrap(property.initializer, types);
+  return types.some(
+    (type) =>
+      type.kind !== ts.SyntaxKind.AnyKeyword && type.getText() !== 'const'
+  );
 };
 
 const codeParts = (setting: Setting, code: string, comma: boolean): Part[] => [
@@ -218,6 +229,11 @@ export const convertUi = (
   }
   const source = field.getSourceFile();
   const { moved, dropped } = sortUi(pass, field, ui, target);
+  const changes = moved.size + dropped.size;
+  if (changes && changes < ui.properties.length && hasType(property)) {
+    reportSetting(pass, property, 'field', target.name, 'ui', REASONS.typedUi);
+    return [];
+  }
   const start = property.getStart(source);
   const indent = indentAt(source.text, start);
   // A comment keeps its own line also when `ui` shares its first one.
@@ -227,7 +243,7 @@ export const convertUi = (
   const outer = settingsOf(source, field).find(
     ({ node }) => node === property
   )!;
-  return moved.size + dropped.size === ui.properties.length
+  return changes === ui.properties.length
     ? [replaceUi(source, property, outer, ui, moved, indent, multiline)]
     : splitUi(source, property, outer, ui, moved, dropped, indent, multiline);
 };

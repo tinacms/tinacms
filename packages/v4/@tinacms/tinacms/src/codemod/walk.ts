@@ -168,7 +168,6 @@ const isV4Call = (
   return from?.module === V4_PACKAGE && from.imported === name;
 };
 
-// Records each `TinaField` in `types`, and runs `walk` with them around it.
 const insideTypes = <Result>(
   pass: Pass,
   types: ts.TypeNode[],

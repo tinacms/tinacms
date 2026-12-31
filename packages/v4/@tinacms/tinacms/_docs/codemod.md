@@ -120,6 +120,10 @@ The command removes `ui` when it is empty. It leaves these as they are:
 
 A v4 select saves only a value that is in `options`. A document with another value, such as a retired one, cannot save, also after an edit to another field. The list shows it as `now a select` only in the run that converts the string, or in a dry run. Before you deploy, check the stored values. Add each value that is still in use to `options`, or change the documents.
 
+A rich-text field, an object or a list with `required: true` and no `validators` is checked more strictly in v4. A plain `type: 'array'` counts as a list. The v3 editor does not refuse a blank rich-text, a missing object or an empty list. It does not refuse an empty text, image, date or number in a list. In a required field, v4 refuses to save a document with one of these. It refuses it also after an edit to another field. A stored `{}` counts as an object that is there. The list shows such a field as "now `required()`" only in the run that converts it, or in a dry run. Before you deploy, check the stored documents. Fill in the empty values, or delete `required()`.
+
+The v3 editor does not check `required` on a field with a `ui.validate`. v4 checks each required field on each save. The v3 editor checks a field inside an object or a block only while that object or block is open. Before you deploy, check the stored documents. Fill in the empty values, or delete `required()`.
+
 The command reads an `options` array that you write in place. It needs at least one entry and no cast. Each entry must be a string, or an object with only `value` and `label`.
 
 A `ui.label` or `ui.description` that is a getter, a setter or a method stays. Its `this` would change at the top level. Write a plain value there. Then delete it.
@@ -142,6 +146,7 @@ Each run lists these until they are gone. It lists only the names from v3's fiel
 | `isTitle` | Delete it. |
 | `isBody` on a field that is not `rich-text` | Keep it. v4 reads it. Only the type for rich-text has it. Use `type: 'rich-text'`, or a cast to `FieldDefinition`. |
 | `ui.validate` | Use a validator in `validators`. |
+| `ui` with a `satisfies`, `as` or `<T>` type, when only some of its settings can move | The command can move only some of these settings. The type on `ui` can refuse the rest. Thus the command changes nothing in it. Delete the type. Then run again. A type of `const` or `any` does not count. |
 | Another `ui.component` | Register a field plugin. Use its type. |
 | `ui.parse`, `ui.format` | On a field plugin, `parse` turns the stored value into the form value. `serialize` turns the form value into the stored one. Declare the one that you need, or use a collection hook. |
 | `toolbarOverride` | Use `overrides: { toolbar: [ … ] }`. |
@@ -151,7 +156,7 @@ Each run lists these until they are gone. It lists only the names from v3's fiel
 | `templateKey` | v4 always stores the name of a block under `_template`. Existing blocks need that key. |
 | Another v3 name, or another name under `ui` | v4 does not take this here. |
 
-A field with a single value uses these rows. An array uses one only for a setting that [Settings that stay on an array](#settings-that-stay-on-an-array) does not name, such as `searchable`. In v4, each kind of array takes different settings:
+A field with a single value uses these rows. An array uses one only for a setting that [Settings that stay on an array](#settings-that-stay-on-an-array) does not name, such as `searchable`. An array with `hidden` and `ui.component: 'hidden'` is an exception. It uses the row above for a `ui.component` beside `hidden`. In v4, each kind of array takes different settings:
 
 - Each array takes `min()` and `max()` in `validators`.
 - An array of objects also takes `defaultItem` and `itemLabel`.
@@ -353,7 +358,7 @@ These facts apply to rich-text:
 
 ### Embeds
 
-The command changes no setting of a block or an embed. v4 needs `key` and `label` on each template of a rich-text field. v3 uses the name for both. Write `key: '<name>'` and `label: '<name>'` when they are missing. Each embed of a field needs its own `key`. The list names each embed with no `key` or no `label`. A `key` or `label` that is written as `undefined` is missing.
+The command changes no setting of a block or an embed. v4 needs `key` and `label` on each template of a rich-text field. v3 uses the name for both. Write `key: '<name>'` and `label: '<name>'` when they are missing. Each embed of a field needs its own `key`. The list names each embed with no `key` or no `label`. A `key` or `label` with the value `undefined` is missing.
 
 ## The site section
 

@@ -444,6 +444,18 @@ const fieldEdits = (pass: Pass, field: ts.ObjectLiteralExpression): Edit[] => {
       action: REASONS.newSelect,
     });
   }
+  const newlyRequired =
+    ['rich-text', 'object', 'array'].includes(kind) &&
+    literalValue(field, 'required')?.kind === ts.SyntaxKind.TrueKeyword &&
+    !findProperty(field, 'validators');
+  if (newlyRequired) {
+    report(pass, field, {
+      kind: 'field',
+      name,
+      title: 'now `required()`',
+      action: REASONS.newRequired,
+    });
+  }
   return [
     ...convertSettings(pass, field, kind),
     ...convertUi(pass, field, {
@@ -505,8 +517,6 @@ const convertField = (
   }
 };
 
-// Changes each `TinaField` that has only converted code inside it, and lists
-// the others.
 const convertTypes = (pass: Pass, listed: Set<ts.Node>) => {
   const decided = new Map<TypeUse, boolean>();
   const stays = (use: TypeUse): boolean => {
