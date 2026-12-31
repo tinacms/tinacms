@@ -44,10 +44,12 @@ import {
   makeIndexSublevel,
   makeRefOpsForDocument,
 } from './datalayer';
+import { makeDateSortedFolderRows } from './folder-date-sort';
 import {
   ARRAY_ITEM_VALUE_SEPARATOR,
   type BatchOp,
   CONTENT_ROOT_PREFIX,
+  DATE_ORDER_CURSOR_SUFFIX,
   type DelOp,
   INDEX_KEY_FIELD_SEPARATOR,
   type Level,
@@ -1103,10 +1105,13 @@ export class Database {
       reverse: boolean;
     } = { reverse: !!last };
 
+    const cursor = atob(after || before || '');
+    const isDateOrderCursor = cursor.endsWith(DATE_ORDER_CURSOR_SUFFIX);
+    const cursorKey = isDateOrderCursor ? cursor.slice(0, -1) : cursor;
     if (after) {
-      query.gt = atob(after);
+      query.gt = cursorKey;
     } else if (before) {
-      query.lt = atob(before);
+      query.lt = cursorKey;
     }
     const tinaSchema = await this.getSchema(this.contentLevel);
     const collection = tinaSchema.getCollection(queryOptions.collection);
@@ -1231,14 +1236,40 @@ export class Database {
       : new RegExp(`^(?<_filepath_>.+)`);
     const itemFilter = makeFilter({ filterChain, legacyScalars });
 
-    // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-    // @ts-ignore
-    // It looks like tslint is confused by the multiple iterator() overloads
-    const iterator = sublevel.iterator<string, Record<string, any>>(
-      sortAfterScan ? {} : query
-    );
-    for await (const [key, value] of iterator) {
-      const matcher = valuesRegex.exec(key);
+    // A cursor from before folders had a date order goes on in the order it had.
+    const isDateSortedFolder =
+      (!cursor || isDateOrderCursor) &&
+      !!folder &&
+      !filterChain.length &&
+      !templateFilters.size &&
+      indexDefinition?.fields?.[0]?.type === 'datetime' &&
+      !indexDefinition.fields[0].list;
+    const folderRows = isDateSortedFolder
+      ? await makeDateSortedFolderRows({
+          folder,
+          collection,
+          indexDefinition,
+          folderIndex: sublevel,
+          collectionIndex: makeIndexSublevel(
+            level.sublevel(collection.name, SUBLEVEL_OPTIONS),
+            sort
+          ),
+          records: rootLevel,
+          range: query,
+        })
+      : undefined;
+
+    type Entry = [string, Record<string, any>?, string?];
+    const entries: AsyncIterable<Entry> =
+      folderRows ??
+      // eslint-disable-next-line @typescript-eslint/ban-ts-comment
+      // @ts-ignore
+      // It looks like tslint is confused by the multiple iterator() overloads
+      sublevel.iterator<string, Record<string, any>>(
+        sortAfterScan ? {} : query
+      );
+    for await (const [key, value, subfolderKey] of entries) {
+      const matcher = valuesRegex.exec(subfolderKey ?? key);
       if (
         !matcher ||
         (indexDefinition &&
@@ -1248,6 +1279,10 @@ export class Database {
       }
 
       const filepath = matcher.groups['_filepath_'];
+      // A document can be saved into a folder that isn't indexed yet.
+      if (subfolderKey && !(await rootLevel.get(filepath))) {
+        continue;
+      }
       let itemRecord: Record<string, any>;
       if (filterSuffixes) {
         itemRecord = matcher.groups;
@@ -1300,9 +1335,15 @@ export class Database {
         break;
       }
 
-      startKey = startKey || key || '';
-      endKey = key || '';
-      edges = [...edges, { cursor: key, path: filepath, value: itemRecord }];
+      const rowCursor = isDateSortedFolder
+        ? `${key}${DATE_ORDER_CURSOR_SUFFIX}`
+        : key;
+      startKey = startKey || rowCursor || '';
+      endKey = rowCursor || '';
+      edges = [
+        ...edges,
+        { cursor: rowCursor, path: filepath, value: itemRecord },
+      ];
     }
 
     if (sortAfterScan) {

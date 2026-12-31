@@ -5,7 +5,10 @@ import {
 import { useTier } from '@tinacms/ui/hooks/use-tier';
 import { use, useEffect, useState } from 'react';
 import { useBranchView } from '../editor/branch';
-import { useSaveDocument } from '../editor/content-queries';
+import {
+  useCheckMovedDocument,
+  useSaveDocument,
+} from '../editor/content-queries';
 import { TinaRuntimeContext } from '../editor/context';
 import { useOptionalContentSlice } from '../editor/hooks';
 import { useTakeSavedVersion } from '../editor/save-conflict';
@@ -93,6 +96,7 @@ function BranchSaveCard({ record }: { record: BranchSave }) {
   const runtime = use(TinaRuntimeContext);
   const content = useOptionalContentSlice();
   const { save } = useSaveDocument();
+  const check = useCheckMovedDocument();
   const { navigate } = useAdminRoute();
   const phone = useTier() === 'phone';
   const elapsed = useElapsed(record);
@@ -114,6 +118,7 @@ function BranchSaveCard({ record }: { record: BranchSave }) {
         (list) => list.map((entry) => entry.name),
         () => undefined
       ) ?? Promise.resolve(undefined),
+    check,
     write: save,
     openDocument: ({ collection, path }) => {
       revealForm();

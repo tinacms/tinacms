@@ -1,6 +1,5 @@
+import type { BreadcrumbStep } from '@tinacms/ui/components/breadcrumb';
 import { Button } from '@tinacms/ui/components/button';
-import { EmptyState } from '@tinacms/ui/components/empty-state';
-import { cn } from '@tinacms/ui/lib/utils';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -8,16 +7,19 @@ import {
   DropdownMenuNote,
   DropdownMenuTrigger,
 } from '@tinacms/ui/components/dropdown-menu';
+import { EmptyState } from '@tinacms/ui/components/empty-state';
 import { tinaResolveLabel } from '@tinacms/ui/components/error-summary-pane';
-import type { BreadcrumbStep } from '@tinacms/ui/components/breadcrumb';
 import { FormLevel } from '@tinacms/ui/components/form-level';
 import { SaveToBranchDialog } from '@tinacms/ui/components/save-to-branch-dialog';
+import { Segmented } from '@tinacms/ui/components/segmented';
 import { toast } from '@tinacms/ui/components/toast';
+import { useTier } from '@tinacms/ui/hooks/use-tier';
 import {
   branchNameError,
   branchNameFromPath,
   freeName,
 } from '@tinacms/ui/lib/branch-name';
+import { cn } from '@tinacms/ui/lib/utils';
 import {
   Fragment,
   type ReactNode,
@@ -30,6 +32,10 @@ import {
 } from 'react';
 import { get, useFormContext } from 'react-hook-form';
 import { useStore } from 'zustand';
+import { ContentError } from '../core/content/contract';
+import { documentValuesOf } from '../core/form/document-values';
+import type { TinaDocument } from '../core/schema/types';
+import { useBranchView } from '../editor/branch';
 import {
   FieldLockContext,
   type FormScope,
@@ -37,6 +43,7 @@ import {
   TinaRuntimeContext,
 } from '../editor/context';
 import { Field, FieldNode } from '../editor/field';
+import { useFormSave } from '../editor/form-save';
 import {
   fieldsAlong,
   holdsRevealedError,
@@ -44,11 +51,10 @@ import {
   levelsFor,
   lockAbove,
 } from '../editor/form-view-state';
-import { useBranchView } from '../editor/branch';
-import { formRootProps } from '../editor/outline-markup';
 import {
   AfterSaveHookError,
   AfterSaveHookWarning,
+  currentToastScope,
   FormValidationError,
   hasKeptAfterSave,
   isServerFieldRefusal,
@@ -57,57 +63,51 @@ import {
   retryAfterSave,
   StaleSaveError,
   type ToastScope,
-  currentToastScope,
   unofferKeptAfterSave,
   useDiscardEdits,
   useFieldRegistry,
   useFormCheck,
   useFormId,
-  useFormSave,
   useOptionalContentSlice,
   useStaleDraft,
 } from '../editor/hooks';
+import { formRootProps } from '../editor/outline-markup';
+import { isConflictError, useTakeSavedVersion } from '../editor/save-conflict';
+import type { StoredDraft } from '../form/drafts';
 import {
   type FormId,
-  useFormErrors,
+  type FormStore,
   formStatus,
+  isStaleTicket,
+  type ScopeTicket,
+  takeScopeTicket,
+  useFormErrors,
   useFormSaveState,
   useFormStore,
   useFormValues,
   useHasNewDocument,
   useIsFormDirty,
   useSaveOrSaveAllRunning,
-  type FormStore,
-  type ScopeTicket,
-  isStaleTicket,
-  takeScopeTicket,
 } from '../form/form-store';
 import {
-  startBranchSave,
   canStartBranchSave,
   cardShows,
   closeDiscardedBranchSave,
+  startBranchSave,
   takeReopen,
   takeSaveAgain,
   useBranchSaveStore,
 } from './branch-save';
-import { useCardTop } from './use-card-top';
-import { isConflictError, useTakeSavedVersion } from '../editor/save-conflict';
-import { documentValuesOf } from '../core/form/document-values';
-import type { TinaDocument } from '../core/schema/types';
-import type { StoredDraft } from '../form/drafts';
 import { copyPath } from './copy-path';
 import { DiscardConfirm } from './discard-confirm';
-import { DOCUMENT_TOOLS, type DocumentTool } from './document-tools';
 import { type DocumentNotice, useDocumentNotice } from './document-scope';
 import { DocumentStatus } from './document-status';
-import { ContentError } from '../core/content/contract';
+import { DOCUMENT_TOOLS, type DocumentTool } from './document-tools';
 import { ErrorSuccessBubble, useErrorSummary } from './error-summary';
-import { saveFailureWords } from './save-failure';
 import { leftoverText } from './leftover-text';
-import { Segmented } from '@tinacms/ui/components/segmented';
-import { useTier } from '@tinacms/ui/hooks/use-tier';
 import { OneViewContext } from './one-view';
+import { saveFailureWords } from './save-failure';
+import { useCardTop } from './use-card-top';
 
 const toastOwners = new Map<string, number>();
 const liveRetries = new Map<
@@ -996,10 +996,20 @@ const documentTitle = (values: TinaDocument | undefined, path: string) => {
   return path.split('/').at(-1) ?? path;
 };
 
-// After Resume of edits set aside by a conflict: they sit on top of the saved version, unsaved.
-const showResumed = (formId: FormId, narrow: boolean) =>
+// After Resume of edits set aside by a conflict: they sit on top of the saved version. They
+// are unsaved unless that version already includes them.
+const showResumed = (formId: FormId, narrow: boolean) => {
+  const id = `resumed:${formId}`;
+  if (formStatus(useFormStore.getState().forms[formId]) !== 'dirty') {
+    toast({
+      id,
+      tone: 'neutral',
+      title: 'This version already includes your edits.',
+    });
+    return;
+  }
   toast({
-    id: `resumed:${formId}`,
+    id,
     tone: 'neutral',
     title: 'Your changes are back on top of the saved version.',
     text: 'Save again to add them.',
@@ -1009,11 +1019,12 @@ const showResumed = (formId: FormId, narrow: boolean) =>
       onClick: () => {
         leaveToaster();
         if (saveGates.get(formId)?.again()) {
-          toast.dismiss(`resumed:${formId}`);
+          toast.dismiss(id);
         }
       },
     },
   });
+};
 
 // A refused or missing clipboard says so, because the button promises a copy.
 const copyEdits = async (edits: TinaDocument[]) => {

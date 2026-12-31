@@ -11,26 +11,29 @@ import { ContentError } from '../core/content/contract';
 import { resolveFormHooks } from '../core/form/hooks';
 import type { CollectionSchema } from '../core/schema/types';
 import { useBranchView } from '../editor/branch';
+import {
+  useCheckMovedDocument,
+  useSaveDocument,
+} from '../editor/content-queries';
 import { TinaRuntimeContext } from '../editor/context';
-import { useSaveDocument } from '../editor/content-queries';
 import { readFormBindings } from '../editor/form-bindings';
 import { isConflictError, useTakeSavedVersion } from '../editor/save-conflict';
 import {
   AfterSaveHookError,
   FormValidationError,
+  isServerFieldRefusal,
   type SaveStage,
   StaleSaveError,
-  isServerFieldRefusal,
   saveDocument,
 } from '../editor/save-pipeline';
 import {
   type FormId,
-  type SaveAllResult,
-  type ScopeTicket,
-  formStatus,
   formEntries,
+  formStatus,
   isEdited,
   isStaleTicket,
+  type SaveAllResult,
+  type ScopeTicket,
   summarizeSaves,
   takeScopeTicket,
   useAnyFormDirty,
@@ -39,11 +42,11 @@ import {
   useSaveAllFailureCount,
   useSaveAllState,
 } from '../form/form-store';
-import { formatAdminRoute } from './routing';
+import { dismissSaveFailedToast } from './document-form';
 import { firstInvalidField } from './first-invalid-field';
 import { revealForm } from './one-view';
+import { formatAdminRoute } from './routing';
 import { saveFailureWords } from './save-failure';
-import { dismissSaveFailedToast } from './document-form';
 import { statusWords } from './status-words';
 
 const FOCUS_CLICK_MS = 400;
@@ -103,6 +106,7 @@ const failureOf = (
 function useSaveAllRun(): () => Promise<string> {
   const runtime = use(TinaRuntimeContext);
   const { save } = useSaveDocument();
+  const check = useCheckMovedDocument();
   const takeSavedVersion = useTakeSavedVersion();
   // Pending while the conflict settles, so Discard waits as it does for Save.
   const settleConflict = async (
@@ -171,6 +175,7 @@ function useSaveAllRun(): () => Promise<string> {
             },
             () => readFormBindings(formId),
             {
+              check,
               write: (value, origin) =>
                 save({
                   collection: collection.name,

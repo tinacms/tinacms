@@ -6,6 +6,7 @@ export const simulateReload = () => {
     forms: {},
     waiting: {},
     held: {},
+    edited: new Set(),
     unstored: {},
     failures: {},
     swapFailures: {},
@@ -15,6 +16,7 @@ export const simulateReload = () => {
     collections: {},
     revealOnOpen: {},
     savePending: {},
+    moved: {},
     saveAll: IDLE_SAVE_ALL,
   });
 };

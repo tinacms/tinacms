@@ -351,3 +351,176 @@ describe('useFormSaveState', () => {
     expect(result.current).toMatchObject({ saving: true, busy: true });
   });
 });
+
+describe('forms a save to a new branch takes along', () => {
+  const NEW = 'docs/a-edits';
+
+  it('moves them as unsaved, without their old save result', () => {
+    const stop = editOnMain();
+    store.getState().setSavePhase(postB, { phase: 'saved' });
+    store.getState().setBranch(NEW, [postA], [postB]);
+    stop();
+
+    const state = store.getState();
+    expect(formStatus(state.forms[postB])).toBe('dirty');
+    expect(state.moved).toEqual({ [postB]: 'unread' });
+    expect(state.saves[postA]).toBeDefined();
+    expect(state.saves[postB]).toBeUndefined();
+    expect(readDraft(postB, undefined, NEW)?.values.title).toBe('Other edit');
+    expect(readDraft(postB, undefined, 'main')).toBeUndefined();
+  });
+
+  it('drops old Saved and save results when the branch name stays', () => {
+    store.getState().setBranch('main');
+    store.getState().registerForm(postB, { [title]: 'Other' });
+    store.getState().setFieldValue(postB, title, 'Saved there');
+    store.getState().markSaved(postB, { [title]: 'Saved there' });
+    store.getState().setSavePhase(postB, { phase: 'saved' });
+    store.getState().startSaveAll(1);
+    store.getState().recordSaveAllResult(postB, { status: 'saved' });
+    store.getState().endSaveAll();
+    store.getState().setBranch('main', [], [postB]);
+
+    const state = store.getState();
+    expect(formStatus(state.forms[postB])).toBe('pristine');
+    expect(state.saves[postB]).toBeUndefined();
+    expect(state.saveAll.results).toEqual({});
+    expect(state.moved).toEqual({ [postB]: 'unread' });
+    store.getState().setFieldValue(postB, title, 'Typed');
+    expect(formStatus(store.getState().forms[postB])).toBe('dirty');
+  });
+
+  it('keeps the draft under the old branch when the new write fails', () => {
+    const stop = editOnMain();
+    const newKey = draftKey(postB, undefined, NEW);
+    failWrites((key) => key.startsWith(newKey));
+    store.getState().setBranch(NEW, [postA], [postB]);
+    stop();
+
+    const state = store.getState();
+    expect(state.forms[postB]?.values[title]).toBe('Other edit');
+    expect(state.unstored[postB]).toBe(true);
+    expect(state.failures[postB]).toBe(1);
+    expect(readDraft(postB, undefined, 'main')?.values.title).toBe(
+      'Other edit'
+    );
+  });
+
+  it('keeps the mark through a second move, and drops it on a good save', () => {
+    const stop = editOnMain();
+    store.getState().setBranch(NEW, [postA], [postB]);
+    store.getState().setBranch('docs/again', [postB]);
+    expect(store.getState().moved[postB]).toBeTruthy();
+    store.getState().markSaved(postB, { [title]: 'Other edit' });
+    stop();
+
+    expect(store.getState().moved[postB]).toBeUndefined();
+  });
+
+  it('keeps the mark through Discard, Resume and a conflict', () => {
+    const stop = editOnMain();
+    store.getState().setBranch(NEW, [], [postB]);
+    store.getState().setAsideForConflict(postB, { [title]: 'Theirs' });
+    expect(store.getState().moved[postB]).toBeTruthy();
+    store.getState().resumeWaiting(postB);
+    expect(store.getState().moved[postB]).toBeTruthy();
+    store.getState().discardEdits(postB);
+    stop();
+
+    expect(store.getState().moved[postB]).toBeTruthy();
+  });
+
+  it.each([
+    ['a new branch name', NEW],
+    ['the same branch name', 'main'],
+  ])('ends a pending Save press of a moved form on %s', (_, branch) => {
+    const stop = editOnMain();
+    store.getState().setSavePending(postB, true);
+    store.getState().setBranch(branch, [postA], [postB]);
+    stop();
+
+    expect(store.getState().savePending).toEqual({ [postA]: true });
+  });
+
+  it('does not index the edit record with a form id', () => {
+    // @ts-expect-error the record takes an EditKey, not a FormId
+    expect(store.getState().edited.has(postA)).toBe(false);
+  });
+
+  it('keeps a new document new through the move', () => {
+    const fresh = toFormId('posts/new.mdx');
+    store.getState().setBranch('main');
+    store.getState().seedNewDocument(fresh, { [title]: 'Fresh' });
+    store.getState().setBranch(NEW, [], [fresh]);
+
+    expect(store.getState().forms[fresh]).toMatchObject({ isNew: true });
+    expect(store.getState().moved[fresh]).toBeTruthy();
+  });
+
+  it('leaves the stored drafts of an untouched form on the old branch', () => {
+    const waiting = {
+      values: { title: 'Earlier' },
+      baseline: { title: 'Other' },
+    };
+    const theirs = {
+      values: { title: 'Theirs' },
+      baseline: { title: 'Other' },
+    };
+    store.getState().setBranch('main');
+    writeWaitingDrafts(postB, [waiting], undefined, 'main');
+    store.getState().registerForm(postB, { [title]: 'Other' });
+    writeDraft(postB, theirs, undefined, 'main');
+    store.getState().setBranch(NEW, [], [postB]);
+
+    expect(store.getState().forms[postB]).toBeDefined();
+    expect(store.getState().waiting[postB]).toBeUndefined();
+    expect(readWaitingDrafts(postB, undefined, NEW)).toEqual([]);
+    expect(readDraft(postB, undefined, NEW)).toBeUndefined();
+    expect(readWaitingDrafts(postB, undefined, 'main')).toMatchObject([
+      waiting,
+    ]);
+    expect(readDraft(postB, undefined, 'main')).toMatchObject(theirs);
+  });
+
+  it.each([
+    ['right away', () => {}],
+    [
+      'after Resume',
+      () => {
+        store.getState().setFieldValue(postB, title, 'Newer typed');
+        store.getState().resumeWaiting(postB);
+        store.getState().markSaved(postB);
+      },
+    ],
+    [
+      'after a visit to another branch',
+      () => {
+        store.getState().setBranch('elsewhere');
+        store.getState().setBranch('main');
+        store.getState().registerForm(postB, { [title]: 'Newer' });
+      },
+    ],
+  ])(
+    'takes the waiting copies of a document this tab edited, %s, and leaves a live draft',
+    (_, then) => {
+      const theirs = {
+        values: { title: 'Second tab' },
+        baseline: { title: 'Other' },
+      };
+      store.getState().setBranch('main');
+      store.getState().registerForm(postB, { [title]: 'Other' });
+      store.getState().setFieldValue(postB, title, 'Mine');
+      store.getState().setAsideForConflict(postB, { [title]: 'Newer' });
+      then();
+      const own = readWaitingDrafts(postB, undefined, 'main');
+      writeDraft(postB, theirs, undefined, 'main');
+      store.getState().setBranch(NEW, [], [postB]);
+
+      expect(own).not.toEqual([]);
+      expect(readWaitingDrafts(postB, undefined, NEW)).toEqual(own);
+      expect(readWaitingDrafts(postB, undefined, 'main')).toEqual([]);
+      expect(readDraft(postB, undefined, 'main')).toMatchObject(theirs);
+      expect(readDraft(postB, undefined, NEW)).toBeUndefined();
+    }
+  );
+});

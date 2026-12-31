@@ -3,31 +3,33 @@ import { takenBy } from '@tinacms/ui/lib/branch-name';
 import { create } from 'zustand';
 import { branchSliceOf } from '../core/branch/contract';
 import { isProviderRefusalError } from '../core/content/contract';
-import type { TinaDocument } from '../core/schema/types';
 import { resolveFormHooks } from '../core/form/hooks';
+import type { TinaDocument } from '../core/schema/types';
 import type { SavedDocument, SaveOrigin, TinaRuntime } from '../editor/context';
 import { readFormBindings } from '../editor/form-bindings';
+import { type ConflictTarget, isConflictError } from '../editor/save-conflict';
 import {
   AfterSaveHookError,
   AfterSaveHookWarning,
-  FormValidationError,
-  type SaveTarget,
-  StaleSaveError,
-  type ToastScope,
   currentToastScope,
+  FormValidationError,
   hasKeptAfterSave,
   isServerFieldRefusal,
   markKeptAfterSaveOffered,
   retryAfterSave,
+  type SaveSteps,
+  type SaveTarget,
+  StaleSaveError,
   saveDocument,
+  type ToastScope,
 } from '../editor/save-pipeline';
-import { isConflictError, type ConflictTarget } from '../editor/save-conflict';
 import {
   type FormId,
-  type ScopeTicket,
   formStatus,
   isStaleTicket,
+  openFormIds,
   readSaveOrSaveAllRunning,
+  type ScopeTicket,
   takeScopeTicket,
   useFormStore,
 } from '../form/form-store';
@@ -134,6 +136,7 @@ export interface BranchSaveDeps {
   readBranchNames: () => Promise<string[] | undefined>;
   /** An ordinary save on the current branch. */
   write: SaveWrite;
+  check: SaveSteps['check'];
   /** Opens the document, so its Save button can act on a one-shot request. */
   openDocument: (record: BranchSave) => void;
   takeSavedVersion: TakeSavedVersion;
@@ -366,6 +369,7 @@ async function sendToNewBranch(
   const end = (next: Partial<BranchSave>) =>
     patch(run, { ...next, heldOn: branchNow(runtime) });
   const ticket = takeScopeTicket();
+  const before = useFormStore.getState().forms;
   try {
     if (!target || !action) throw new Error('Save to a new branch is gone.');
     await saveDocument(target, () => readFormBindings(record.formId), {
@@ -404,7 +408,16 @@ async function sendToNewBranch(
             branch: { ...state.branch, list: [...slice.list, record.name] },
           }));
         }
-        useFormStore.getState().setBranch(record.name, [record.formId]);
+        const store = useFormStore.getState();
+        const others = openFormIds(store.forms).filter(
+          (formId) =>
+            formId !== record.formId &&
+            (store.branch === record.name ||
+              readFormBindings(formId) !== undefined ||
+              (store.forms[formId] !== before[formId] &&
+                formStatus(store.forms[formId]) === 'dirty'))
+        );
+        store.setBranch(record.name, [record.formId], others);
         slice?.switchTo(record.name);
       },
     });
@@ -532,7 +545,7 @@ async function saveOnNewBranch(
   deps: BranchSaveDeps,
   record: BranchSave
 ): Promise<void> {
-  const { runtime, write } = deps;
+  const { runtime, write, check } = deps;
   const { run } = record;
   const target = targetOf(runtime, record);
   if (!target) return;
@@ -542,6 +555,7 @@ async function saveOnNewBranch(
     await saveDocument(target, () => readFormBindings(record.formId), {
       ticket,
       toNewBranch: true,
+      check,
       write: (value, origin) =>
         write({
           collection: record.collection,

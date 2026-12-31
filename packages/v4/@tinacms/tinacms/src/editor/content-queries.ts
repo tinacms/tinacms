@@ -6,41 +6,52 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
-import { use } from 'react';
+import { use, useCallback } from 'react';
 import { currentBranchOf } from '../core/branch/contract';
 import {
   ContentError,
+  type ContentErrorCode,
   type ContentSaveInput,
   type ContentSaveResult,
   type DocumentEntry,
   type DocumentSummary,
-  type ContentErrorCode,
-  nodesOf,
   isContentRefusalCode,
   isProviderRefusalCode,
+  nodesOf,
 } from '../core/content/contract';
+import { ingestShape } from '../core/form/ingest';
 import { invariant } from '../core/invariant';
 import {
+  documentShapeOf,
   fieldsetsOf,
   fieldsOf,
   scalarItemOf,
   TEMPLATE_KEY,
 } from '../core/schema/children';
 import type { FieldSchema, TinaDocument } from '../core/schema/types';
-import { takeScopeTicket, useFormStore } from '../form/form-store';
+import {
+  isEdited,
+  isStaleTicket,
+  takeScopeTicket,
+  toDocument,
+  toFormValues,
+  useFormStore,
+  valuesEqual,
+} from '../form/form-store';
 import { RpcError } from '../rpc/proxy';
 import {
   type SavedDocument,
   type SaveOrigin,
   TinaRuntimeContext,
 } from './context';
-import { isMissingRouteError } from './rpc-errors';
 import {
   useContentSlice,
   useOptionalContentSlice,
   useRpcClient,
   useTinaStore,
 } from './hooks';
+import { isMissingRouteError } from './rpc-errors';
+import type { SaveTarget } from './save-pipeline';
 
 // The branch is the last element, so `all()` still prefixes every key. A key
 // built without a branch names the default branch.
@@ -270,7 +281,7 @@ export const useSaveDocument = (): DocumentSave => {
     }
   };
   const mutation = useMutation({
-    mutationFn: (input: SaveDocumentInput): Promise<SavedEntry> => {
+    mutationFn: async (input: SaveDocumentInput): Promise<SavedEntry> => {
       if (savesThroughServer(input.collection)) return saveThroughServer(input);
       if (input.isNew) {
         invariant(
@@ -329,6 +340,56 @@ export const useSaveDocument = (): DocumentSave => {
   return { save: mutation.mutateAsync, isSaving: mutation.isPending };
 };
 
+/**
+ * The `check` step of a save on the current branch (ADR-018 §4). It reads the
+ * file of the document again. A file that differs from the baseline stops the
+ * save. A different template also stops it.
+ */
+export const useCheckMovedDocument = (): ((
+  target: Pick<SaveTarget, 'formId' | 'path' | 'collection'>,
+  values: TinaDocument
+) => Promise<void>) => {
+  const runtime = use(TinaRuntimeContext);
+  const reread = useRereadDocument();
+  return useCallback(
+    async ({ formId, path, collection }, values) => {
+      const scope = useFormStore.getState().forms[formId];
+      // The target can describe only one template. Look up the full collection by
+      // name.
+      const schema = runtime?.schema.collections.find(
+        ({ name }) => name === collection.name
+      );
+      if (!isEdited(scope) || !runtime || !schema) return;
+      const own = documentShapeOf(
+        schema,
+        toDocument(scope.values)[TEMPLATE_KEY]
+      );
+      // The target's shape names the template the save pins (`pinTemplate`).
+      const sent = documentShapeOf(collection, values[TEMPLATE_KEY]);
+      if (sent?.template !== own?.template) {
+        throw new ContentError('invalid-template');
+      }
+      const ticket = takeScopeTicket();
+      const stale = () => isStaleTicket(ticket);
+      const file = await reread(schema.name, path, stale);
+      if (stale()) throw new ContentError('conflict');
+      if (!file) return;
+      const shape = documentShapeOf(schema, file.document[TEMPLATE_KEY]);
+      if (!shape || shape.template !== own?.template) {
+        throw new ContentError('invalid-template');
+      }
+      const theirs = ingestShape(file.document, shape, {
+        documentPath: path,
+        registry: runtime.registry,
+      });
+      if (!valuesEqual(toFormValues(theirs), scope.baseline, scope.equal)) {
+        throw new ContentError('conflict');
+      }
+    },
+    [runtime, reread]
+  );
+};
+
 export const useInvalidateContent = (): (() => Promise<void>) => {
   const queryClient = useQueryClient();
   return () => queryClient.invalidateQueries({ queryKey: contentKeys.all() });
@@ -348,52 +409,57 @@ export const useRereadDocument = (): ((
   const runtime = use(TinaRuntimeContext);
   const content = useOptionalContentSlice();
   const queryClient = useQueryClient();
-  return async (collection, path, stale = () => false) => {
-    invariant(
-      runtime && content,
-      'reread-document-outside-provider',
-      'useRereadDocument must be used within a TinaProvider with content'
-    );
-    const branch = currentBranchOf(runtime.store.getState());
-    const queryKey = contentKeys.document(collection, path, branch);
-    // A read already running would land after this one. It is left to end, not
-    // cancelled, because other callers (the preview) wait on it too. It is
-    // waited for unless it has paused for the network by then. Any other read
-    // that lands before this one ends is newer, and stays.
-    const cache = queryClient.getQueryCache();
-    const running = cache.find({ queryKey, exact: true });
-    const older =
-      running?.state.fetchStatus === 'fetching' ? running : undefined;
-    let olderLanded = false;
-    older?.promise.then(
-      () => {
-        olderLanded = true;
-      },
-      () => {}
-    );
-    let landed = 0;
-    const stop = cache.subscribe((event) => {
-      if (
-        event.type === 'updated' &&
-        event.action.type === 'success' &&
-        event.query.queryHash === hashKey(queryKey)
-      ) {
-        landed += 1;
+  return useCallback(
+    async (collection, path, stale = () => false) => {
+      invariant(
+        runtime && content,
+        'reread-document-outside-provider',
+        'useRereadDocument must be used within a TinaProvider with content'
+      );
+      const branch = currentBranchOf(runtime.store.getState());
+      const queryKey = contentKeys.document(collection, path, branch);
+      // A read already running would land after this one. It is left to end, not
+      // cancelled, because other callers (the preview) wait on it too. It is
+      // waited for unless it has paused for the network by then. Any other read
+      // that lands before this one ends is newer, and stays.
+      const cache = queryClient.getQueryCache();
+      const running = cache.find({ queryKey, exact: true });
+      const older =
+        running?.state.fetchStatus === 'fetching' ? running : undefined;
+      let olderLanded = false;
+      older?.promise.then(
+        () => {
+          olderLanded = true;
+        },
+        () => {}
+      );
+      let landed = 0;
+      const stop = cache.subscribe((event) => {
+        if (
+          event.type === 'updated' &&
+          event.action.type === 'success' &&
+          event.query.queryHash === hashKey(queryKey)
+        ) {
+          landed += 1;
+        }
+      });
+      try {
+        const entry = await content.get(collection, path);
+        if (older && older.state.fetchStatus === 'fetching') {
+          await older.promise.catch(() => {});
+        }
+        if (stale()) return null;
+        if (landed > (olderLanded ? 1 : 0)) {
+          return (
+            queryClient.getQueryData<DocumentEntry | null>(queryKey) ?? null
+          );
+        }
+        queryClient.setQueryData(queryKey, entry);
+        return entry;
+      } finally {
+        stop();
       }
-    });
-    try {
-      const entry = await content.get(collection, path);
-      if (older && older.state.fetchStatus === 'fetching') {
-        await older.promise.catch(() => {});
-      }
-      if (stale()) return null;
-      if (landed > (olderLanded ? 1 : 0)) {
-        return queryClient.getQueryData<DocumentEntry | null>(queryKey) ?? null;
-      }
-      queryClient.setQueryData(queryKey, entry);
-      return entry;
-    } finally {
-      stop();
-    }
-  };
+    },
+    [runtime, content, queryClient]
+  );
 };

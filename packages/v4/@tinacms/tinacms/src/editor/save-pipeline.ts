@@ -486,6 +486,11 @@ export interface SaveTarget {
 }
 
 export interface SaveSteps {
+  /**
+   * Runs before validation, for a document that moved with a save to a new
+   * branch. A throw stops the save with nothing written.
+   */
+  check?: (target: SaveTarget, values: TinaDocument) => Promise<void>;
   /** Writes the document after `beforeSave`. */
   write?: SaveHandler | null;
   /** Runs once the write resolves and the form is marked saved, before `afterSave`. */
@@ -588,14 +593,16 @@ const showServerFieldErrors = (
 };
 
 /**
- * The one save flow: validate, digest, `beforeSave`, write, adopt the saved
- * values, `afterSave`. `bindings` is read at each step that needs the form,
- * because the form can mount or unmount while the write runs.
+ * The one save flow: check a moved document (ADR-018 §4), validate, digest,
+ * `beforeSave`, write, adopt the saved values, `afterSave`. The form can mount
+ * or unmount during the save. `saveDocument` reads `bindings` at each step that
+ * needs the form.
  */
 export function saveDocument(
   target: SaveTarget,
   bindings: () => FormBindings | undefined,
   {
+    check,
     write,
     afterWrite,
     onStage,
@@ -614,6 +621,17 @@ export function saveDocument(
     async (report) => {
       stage('validate');
       forgetServerErrors(formId);
+      const { moved, forms } = useFormStore.getState();
+      if (check && moved[formId]) {
+        try {
+          await check(
+            target,
+            bindings()?.getValues() ?? toDocument(forms[formId]?.values ?? {})
+          );
+        } finally {
+          stopIfStale();
+        }
+      }
       const mounted = bindings();
       if (mounted) {
         if (!(await mounted.validate())) throw new FormValidationError();

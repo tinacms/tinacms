@@ -78,9 +78,9 @@ export {
   useFieldSchema,
   useFieldValue,
   useFormId,
-  useFormSave,
   useFormSeedKey,
   useRpcClient,
   useSchemaCollections,
   useTinaStore,
 } from './hooks';
+export { useFormSave } from './form-save';
