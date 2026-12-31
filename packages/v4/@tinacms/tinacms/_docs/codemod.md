@@ -8,7 +8,7 @@ Only fields change values. The command never changes a setting of the config, a 
 
 - It changes a v3 import name to the v4 name.
 - It changes the type `Collection` to `CollectionSchema`.
-- It changes the type `TinaField` to `FieldDefinition` on the way to a field or a list of fields. A field that stays whole keeps it. For an unknown type, the type on a list of fields inside it still changes.
+- It changes the type `TinaField` to `FieldDefinition` on a list of fields or on one field. It does so only when everything inside converted and it knows each type around it. See [Known types](#known-types).
 - It takes `defineSchema(...)` off the object that it returns.
 - It adds `plugins` to a config that has none, when its object is inside the `defineConfig` call.
 - It changes the v3 settings of a field, as [Fields](#fields) says.
@@ -60,7 +60,8 @@ The exit code is 1 when the command cannot run or does not finish.
 A save or a failed write during the run stops it. The message says what to do. A save in any file that the config reaches counts.
 
 - If the command writes files before it stops, check them with `git diff`. An editor can save over them.
-- Search for each changed `const`. The next list can leave it out.
+- The run lists the items and the changed objects of the files that it wrote. A later run can leave them out.
+- Search for each changed `const` in that list.
 - If a write fails, open that file. It can be half-written. Check it. Then commit. `git show HEAD:./<path>` prints its text from the last commit.
 - With `--root` and another folder, the message prints `git -C <root>`. The command works from your folder.
 - If a save stops the run before the first write, check the file.
@@ -96,7 +97,7 @@ After:
 { type: 'select', name: 'mood', validators: [required()], options: [{ value: 'happy' }], label: 'Mood' }
 ```
 
-The command reads each field that the schema reaches, also in a `const`, in a template and inside a `t.*` call. It never changes what an `of` names. See [The `of` of an array](#the-of-of-an-array). The `fields` of each template convert, also of a rich-text embed.
+The command reads each field that the schema reaches, also in a `const`, in a template and inside a `t.*` call. It never changes what an `of` names. See [The `of` of an array](#the-of-of-an-array). The `fields` of each template convert, also of a rich-text embed, but not under the v3 type `Template`.
 
 ### Settings that convert
 
@@ -117,7 +118,11 @@ The command removes `ui` when it is empty. It leaves these as they are:
 - `fields` and `templates` of an array.
 - `isBody`, `overrides` and `templates` of a rich-text field.
 
+A v4 select saves only a value that is in `options`. A document with another value, such as a retired one, cannot save, also after an edit to another field. The list shows it as `now a select` only in the run that converts the string, or in a dry run. Before you deploy, check the stored values. Add each value that is still in use to `options`, or change the documents.
+
 The command reads an `options` array that you write in place. It needs at least one entry and no cast. Each entry must be a string, or an object with only `value` and `label`.
+
+A `ui.label` or `ui.description` that is a getter, a setter or a method stays. Its `this` would change at the top level. Write a plain value there. Then delete it.
 
 The command never writes a name that the object has already. For example, a field has `label` and `ui.label`. Both stay, and the list names `ui.label`.
 
@@ -155,7 +160,7 @@ A field with a single value uses these rows. An array uses one only for a settin
 
 ### Fields that stay whole
 
-A field stays as written, with all that is inside it, in these cases. The list names it on each run. For an unknown type, the type on a list of fields inside it still changes. See [Known types](#known-types).
+A field stays as written, with all that is inside it, in these cases. The list names it on each run.
 
 | Field | Action |
 |---|---|
@@ -165,6 +170,7 @@ A field stays as written, with all that is inside it, in these cases. The list n
 | `type` of a list, or of a string with `options`, with a cast other than `as const` | Write `type` as a plain value. Then run again. |
 | A field that would change, with a type around it that the command does not know. See [Known types](#known-types). | v4 needs other settings here. The command does not know if each type around this field takes them. Look at the field and its list. Look at each object, template and collection that holds it. Look at the schema and the config too. Check the casts at each use. Write the v4 type there, from `@tinacms/tinacms`. Use `FieldDefinition` for a field and `CollectionSchema` for a collection. Use `TinaSchema` for the schema and `TinaConfig` for the config. For a list, add `[]` to the type of its entries. For a template, write `TemplateSchema` in a collection. Write `RichTextTemplate` in rich-text, or `ArrayTemplateSchema` in an array. Write the v4 type in place of a cast to `any` or `unknown`. An embed also needs `key` and `label`. Then run again. |
 | An object that an `of` names. See [The `of` of an array](#the-of-of-an-array). | An `of` names this object, or an object that holds it. The command does not change what an `of` names. v4 takes only a single value in an `of`. An array of objects has `fields`. An array of blocks has `templates`. Neither has an `of`. [`array-field.md`](./array-field.md) has both forms. [Fields](#fields) and [Settings that stay on an array](#settings-that-stay-on-an-array) have the tables of v3 settings. A list of fields can use the same single value. Then first write a copy in its own `const`. Use the copy as the `of`. Change only the copy. Then run again. The command then converts the field. In the `of`, write the v4 settings by hand. This guide has them. v4 takes no `description`, `hidden` or `templates` there. Write `description` and `hidden` on the array. Give a `const` that is an `of` no type. End it with `satisfies FieldDefinition`. Do not write `FieldDefinition` as its type, also when the list says so for the import. Leave this if the `of` is a single value with no type `TinaField` and only settings that v4 takes there. If the `of` reads only one value from this object, write that value there. |
+| A `TinaField` type that stays. See [Known types](#known-types). | This is the v3 type. The command did not convert everything inside it, or it does not know a type around it. The v4 type is `FieldDefinition`. Do the other items for this code. Then run again, or write the v4 type here. |
 | A list that the command does not convert. See [Lists](#lists). | v4 takes a list as an array. See [Lists that stay](#lists-that-stay). |
 | An object with `templates` | Write it with `type: 'array'`, or use `fields`. |
 | `password`, `displayOnly` | Register a field plugin, or remove the field. |
@@ -181,11 +187,15 @@ A computed key in `ui` leaves the whole field.
 
 A field changes only when the command knows each type around it. The command looks at each annotation, `as`, `<T>` and `satisfies` from the default export of the config file to the field. That means the config, the schema, each list and each collection, template, parent object, alias and field. A type on a call, such as `defineConfig` or `defineSchema`, counts too. A known type is one of these, or `[]` of one:
 
-- `TinaField`, `Template` or `Collection`, imported by name from `tinacms`.
+- `TinaField` or `Collection`, imported by name from `tinacms`.
 - `FieldDefinition`, `CollectionSchema`, `TemplateSchema`, `ArrayTemplateSchema`, `RichTextTemplate`, `TinaSchema` or `TinaConfig`, imported by name from `@tinacms/tinacms`.
 - `const`, as in `as const`.
 
-The command does not read what another type takes. This is true for `any`, `Array<TinaField>`, `Extract<…>`, the v3 types `Schema` and `Config`, or a type of your project. Each field under such a type that would change stays whole. A field that needs no change has no item for the type. A list of fields inside such a field still gets `FieldDefinition[]` for `TinaField[]`. Each field in that list follows its own rule. To convert a field, write the v4 type in each place:
+The command does not read what another type takes. This is true for the v3 type `Template`, `any`, `Array<TinaField>`, `Extract<…>`, the v3 types `Schema` and `Config`, or a type of your project. Each field under such a type that would change stays whole, with all that is inside it. A field that needs no change has no item for the type.
+
+It changes the type `TinaField` to `FieldDefinition` on a list of fields or on one field. It does so only when everything inside converted and it knows each type around it. The type itself does not count as a type around it. A `TinaField` that stays also keeps each `TinaField` around it. The list names a type that stays as "still `TinaField`". A field that stays whole has only its own item.
+
+To convert a field, write the v4 type in each place:
 
 - `FieldDefinition` for a field, and `CollectionSchema` for a collection.
 - `TinaSchema` for the schema, and `TinaConfig` for the config.
@@ -234,7 +244,7 @@ Give a block the type `ArrayTemplateSchema`. Give an embed the type `RichTextTem
 
 ### Templates
 
-The fields of a template convert. The command changes no other setting of a block, an embed or a collection template. It does not change their `type`. See [Embeds](#embeds). The list names these settings on each run:
+The fields of a template convert, but not under the v3 type `Template`. That type does not take the v4 settings, so a field that would change stays whole. See [Known types](#known-types). The command changes no other setting of a block, an embed or a collection template. It does not change their `type`. See [Embeds](#embeds). The list names these settings on each run:
 
 | Setting | Action |
 |---|---|
@@ -343,7 +353,7 @@ These facts apply to rich-text:
 
 ### Embeds
 
-The command changes no setting of a block or an embed. v4 needs `key` and `label` on each template of a rich-text field. v3 uses the name for both. Write `key: '<name>'` and `label: '<name>'` when they are missing. Each embed of a field needs its own `key`. The list names each embed with no `key` or no `label`.
+The command changes no setting of a block or an embed. v4 needs `key` and `label` on each template of a rich-text field. v3 uses the name for both. Write `key: '<name>'` and `label: '<name>'` when they are missing. Each embed of a field needs its own `key`. The list names each embed with no `key` or no `label`. A `key` or `label` that is written as `undefined` is missing.
 
 ## The site section
 

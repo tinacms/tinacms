@@ -170,6 +170,12 @@ export const REASONS = {
     "Keep it. v4 reads it. Only the type for rich-text has it. Use `type: 'rich-text'`, or a cast to `FieldDefinition`.",
   unknownType:
     'v4 needs other settings here. The command does not know if each type around this field takes them. Look at the field and its list. Look at each object, template and collection that holds it. Look at the schema and the config too. Check the casts at each use. Write the v4 type there, from `@tinacms/tinacms`. Use `FieldDefinition` for a field and `CollectionSchema` for a collection. Use `TinaSchema` for the schema and `TinaConfig` for the config. For a list, add `[]` to the type of its entries. For a template, write `TemplateSchema` in a collection. Write `RichTextTemplate` in rich-text, or `ArrayTemplateSchema` in an array. Write the v4 type in place of a cast to `any` or `unknown`. An embed also needs `key` and `label`. Then run again.',
+  stillTinaField:
+    'This is the v3 type. The command did not convert everything inside it, or it does not know a type around it. The v4 type is `FieldDefinition`. Do the other items for this code. Then run again, or write the v4 type here.',
+  accessor:
+    'A method or a getter can read `this`, which would change at the top level. Write a plain value there. Then delete this.',
+  newSelect:
+    'v4 saves only a value that is in `options`. A document with another value, such as a retired one, cannot save, also after an edit to another field. Before you deploy, check the stored values. Add each value that is still in use to `options`, or change the documents.',
   byHand: 'This command cannot read this code.',
   unseen:
     'This command cannot read the fields of this one. Check that they have only v4 settings.',

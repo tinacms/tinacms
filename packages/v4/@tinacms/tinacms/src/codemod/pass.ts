@@ -38,6 +38,22 @@ export interface Pass {
   reached: Reached;
   /** Each object that an `of` names. The command changes none of them. */
   inOf: Set<ts.Node>;
+  /** Each type on a list or a field that names v3's `TinaField`. */
+  types: Map<ts.TypeNode, TypeUse>;
+  /** The uses in `types` that are around the current position of the walk. */
+  open: TypeUse[];
+}
+
+/** What all the places that reach one `TinaField` type say about it. */
+export interface TypeUse {
+  /** Each other type around each place is on the list of known types. */
+  known: boolean;
+  /** It has code inside that the command cannot read. */
+  blocked: boolean;
+  /** The field that has the type. A list has none. */
+  self?: ts.Node;
+  fields: Set<ts.Node>;
+  inner: Set<TypeUse>;
 }
 
 /** What all the places that reach one field say about it. */
@@ -66,7 +82,14 @@ export const newPass = (
   objects: [],
   images: false,
   files: new Set(),
+  types: new Map(),
+  open: [],
 });
+
+/** No `TinaField` around the current position can change. */
+export const block = (pass: Pass) => {
+  for (const use of pass.open) use.blocked = true;
+};
 
 export const addEdits = (
   pass: Pass,
@@ -289,6 +312,19 @@ export const rewriteType = (
     ts.forEachChild(node, visit);
   };
   for (const type of types) visit(type);
+};
+
+export const namesTinaField = (pass: Pass, node: ts.Node): boolean => {
+  if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName)) {
+    const from = importOf(pass.project.checker, node.typeName);
+    if (from?.module === V3_PACKAGE && from.imported === 'TinaField') {
+      return true;
+    }
+  }
+  return !!ts.forEachChild(
+    node,
+    (child) => namesTinaField(pass, child) || undefined
+  );
 };
 
 /** The name an expression stands for: `post`, or `ns.post` of a namespace. */

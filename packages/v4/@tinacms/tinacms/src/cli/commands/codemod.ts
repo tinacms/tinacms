@@ -164,8 +164,10 @@ export const runCodemod = async (options: CodemodOptions): Promise<void> => {
   if (options.dryRun) {
     await logDiffs(written, repository, options.log);
   } else if (written.length) {
+    const done: string[] = [];
     await write(
       written,
+      { expected, readText, done },
       async () => {
         const { changed, hidden } = await uncommitted(
           (...args) => git(root, ...args),
@@ -178,7 +180,10 @@ export const runCodemod = async (options: CodemodOptions): Promise<void> => {
       },
       { cwd, root },
       options.log
-    );
+    ).catch(async (cause) => {
+      await logStopped(pass, changed, done, expected, cwd, options);
+      throw cause;
+    });
   }
   const wrote = !options.dryRun && changed.length > 0;
   // The lines and the advice in the list are wrong for a new text.
@@ -255,8 +260,42 @@ const gitCommands = ({ cwd, root }: Folders) => {
 const AGAIN =
   'Commit your work. Then run the same command again. It converts what still has v3 settings, and lists the rest.';
 
+// Lists what the run did in the files that it wrote before it stopped. A later
+// run can leave these out.
+const logStopped = async (
+  pass: Pass,
+  changed: Rewrite[],
+  done: string[],
+  texts: Map<string, string>,
+  cwd: string,
+  options: CodemodOptions
+) => {
+  const wrote = ({ file }: { file: string }) => done.includes(file);
+  const items = pass.items.filter(wrote);
+  const objects = pass.objects.filter(wrote);
+  if (!items.length && !objects.length) return;
+  await logReport(
+    { ...pass, items, objects, images: false },
+    [],
+    changed.filter(wrote),
+    texts,
+    cwd,
+    options,
+    { complete: false }
+  );
+};
+
+interface Run {
+  /** What each file that the run reads holds, if nobody saves it. */
+  expected: Map<string, string>;
+  readText: (file: string) => string | undefined;
+  /** The write adds each file that it writes. */
+  done: string[];
+}
+
 const write = async (
   written: Written[],
+  { expected, readText, done }: Run,
   findDirty: () => Promise<string[]>,
   folders: Folders,
   log: (message: string) => void
@@ -278,8 +317,14 @@ const write = async (
       `Cannot convert files with more than one hard link. The command writes no file. Replace each file with a copy of it. Then run the command again:\n  ${linked.join('\n  ')}`
     );
   }
+  // The loop checks the files to write itself.
+  const toWrite = new Set(written.map(({ file }) => file));
+  for (const [file, text] of expected) {
+    if (!toWrite.has(file) && readText(file) !== text) {
+      throw new Error(savedBeforeWrite(file));
+    }
+  }
   const commands = gitCommands(folders);
-  const done: string[] = [];
   const listWritten = () =>
     done.length
       ? `Before it stops, the command writes these files:\n  ${done.join('\n  ')}\nAn editor can save over them. Check them with \`${commands.diff}\`. Search now for each changed \`const\`. The next list can leave it out.\n`
@@ -352,7 +397,8 @@ const logReport = async (
   changed: Rewrite[],
   texts: Map<string, string>,
   cwd: string,
-  { dryRun, log }: CodemodOptions
+  { dryRun, log }: CodemodOptions,
+  { complete = true } = {}
 ) => {
   if (!items.length && !site.length && !objects.length) {
     if (!changed.length) log('Found nothing to change or list.');
@@ -393,7 +439,8 @@ const logReport = async (
     log(format(site));
   }
   if (!changed.length) log('\nThe command changes no file.');
-  log(`\n${INCOMPLETE}`);
+  // The text is about the site section.
+  if (complete) log(`\n${INCOMPLETE}`);
 };
 
 const logNextSteps = ({ sameFlags, dryRun, log }: CodemodOptions) => {

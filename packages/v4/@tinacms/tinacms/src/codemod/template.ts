@@ -1,4 +1,4 @@
-import type ts from 'typescript';
+import ts from 'typescript';
 import {
   findProperty,
   hasSpreadOrComputed,
@@ -10,6 +10,16 @@ import {
   reportSetting,
 } from './pass';
 import { NO_SUCH_SETTING, REASONS, TEMPLATE_ACTIONS } from './report';
+
+const isWritten = (
+  template: ts.ObjectLiteralExpression,
+  setting: string
+): boolean => {
+  const value = literalValue(template, setting);
+  const isUndefined =
+    !!value && ts.isIdentifier(value) && value.text === 'undefined';
+  return !!findProperty(template, setting) && !isUndefined;
+};
 
 /** Lists what a person changes by hand on a template. Edits nothing. */
 export const reportTemplate = (
@@ -30,7 +40,7 @@ export const reportTemplate = (
     );
   } else if (
     embed &&
-    !(findProperty(template, 'key') && findProperty(template, 'label'))
+    !(isWritten(template, 'key') && isWritten(template, 'label'))
   ) {
     reportSetting(
       pass,

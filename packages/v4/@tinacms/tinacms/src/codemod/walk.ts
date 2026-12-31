@@ -2,18 +2,22 @@ import ts from 'typescript';
 import { convertCollection } from './collection';
 import { leftWhole } from './field';
 import {
+  block,
   constValue,
   declarationOf,
   findProperty,
+  hasSpreadOrComputed,
   importDeclarationOf,
   importOf,
   nameOf,
+  namesTinaField,
   type Pass,
   propertyName,
   report,
   rewriteType,
   type Role,
   stringOf,
+  type TypeUse,
   unwrap,
   valueOf,
   V3_PACKAGE,
@@ -24,13 +28,15 @@ import { REASONS } from './report';
 import { reportTemplate } from './template';
 import { V3_FIELD_TYPES } from './v3-options';
 
-const byHand = (pass: Pass, node: ts.Node, kind: string) =>
+const byHand = (pass: Pass, node: ts.Node, kind: string) => {
+  block(pass);
   report(pass, node, {
     kind: ts.isCallExpression(node) ? 'call' : kind,
     name: ts.isCallExpression(node) ? node.expression.getText() : undefined,
     title: 'check by hand',
     action: REASONS.byHand,
   });
+};
 
 // Points at the import when there is one, because the fix starts there.
 const reportName = (
@@ -39,6 +45,7 @@ const reportName = (
   declaration: ts.Declaration | undefined,
   kind: Role
 ) => {
+  block(pass);
   const { checker, program, editable, optionsFor } = pass.project;
   const importDeclaration = importDeclarationOf(checker, id);
   const specifier =
@@ -107,7 +114,7 @@ export const follow = (
 };
 
 const KNOWN_TYPES: Record<string, string[]> = {
-  [V3_PACKAGE]: ['TinaField', 'Template', 'Collection'],
+  [V3_PACKAGE]: ['TinaField', 'Collection'],
   [V4_PACKAGE]: [
     'FieldDefinition',
     'CollectionSchema',
@@ -119,8 +126,9 @@ const KNOWN_TYPES: Record<string, string[]> = {
   ],
 };
 
-// Each of these takes a `select` where the field has the type `string`. The command
-// checks only the module and the exported name.
+// Each of these takes a `select` where the field has the type `string`. v3's
+// `Template` does not take one. The command does not rename it. The command checks
+// only the module and the exported name.
 const isKnownType = (pass: Pass, type: ts.TypeNode): boolean => {
   if (ts.isArrayTypeNode(type)) return isKnownType(pass, type.elementType);
   if (!ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) {
@@ -160,6 +168,39 @@ const isV4Call = (
   return from?.module === V4_PACKAGE && from.imported === name;
 };
 
+// Records each `TinaField` in `types`, and runs `walk` with them around it.
+const insideTypes = <Result>(
+  pass: Pass,
+  types: ts.TypeNode[],
+  { knownAbove, self }: { knownAbove: boolean; self?: ts.Node },
+  walk: () => Result
+): Result => {
+  const uses = types
+    .filter((type) => namesTinaField(pass, type))
+    .map((type) => {
+      const use: TypeUse = pass.types.get(type) ?? {
+        known: true,
+        blocked: false,
+        self,
+        fields: new Set(),
+        inner: new Set(),
+      };
+      use.known &&=
+        knownAbove &&
+        allKnown(
+          pass,
+          types.filter((other) => other !== type)
+        );
+      pass.types.set(type, use);
+      for (const outer of pass.open) outer.inner.add(use);
+      return use;
+    });
+  pass.open.push(...uses);
+  const result = walk();
+  pass.open.length -= uses.length;
+  return result;
+};
+
 export const walkList = (
   pass: Pass,
   expression: ts.Expression,
@@ -176,18 +217,21 @@ export const walkList = (
   }
   const known = knownAbove && allKnown(pass, types);
   if (role === 'collections') rewriteType(pass, types, 'Collection');
-  if (role === 'fields') rewriteType(pass, types, 'TinaField');
-  for (const element of node.elements) {
-    if (ts.isSpreadElement(element)) {
-      walkList(pass, element.expression, role, known, embeds);
-    } else if (role === 'collections') {
-      walkCollection(pass, element, known);
-    } else if (role === 'fields') {
-      walkField(pass, element, known);
-    } else {
-      walkTemplate(pass, element, known, embeds);
+  const walkElements = () => {
+    for (const element of node.elements) {
+      if (ts.isSpreadElement(element)) {
+        walkList(pass, element.expression, role, known, embeds);
+      } else if (role === 'collections') {
+        walkCollection(pass, element, known);
+      } else if (role === 'fields') {
+        walkField(pass, element, known);
+      } else {
+        walkTemplate(pass, element, known, embeds);
+      }
     }
-  }
+  };
+  if (role === 'fields') insideTypes(pass, types, { knownAbove }, walkElements);
+  else walkElements();
   return true;
 };
 
@@ -228,13 +272,15 @@ const reportUnseen = (
   node: ts.Node,
   kind: 'field' | 'template',
   name: string | undefined
-) =>
+) => {
+  block(pass);
   report(pass, node, {
     kind,
     name,
     title: 'fields out of sight',
     action: REASONS.unseen,
   });
+};
 
 const walkChild = (
   pass: Pass,
@@ -285,10 +331,10 @@ const walkField = (
       byHand(pass, node, 'field');
       return;
     }
-    rewriteType(pass, found.types, 'TinaField');
-    const [options] = node.arguments;
-    const argument = options && follow(pass, options, 'field');
-    if (argument) {
+    insideTypes(pass, found.types, { knownAbove, self: node }, () => {
+      const [options] = node.arguments;
+      const argument = options && follow(pass, options, 'field');
+      if (!argument) return;
       const nests = builder === 'object' || builder === 'array';
       const knownInside = known && allKnown(pass, argument.types);
       const rich = builder === 'richText';
@@ -297,13 +343,24 @@ const walkField = (
         known: knownInside,
         embeds: rich,
       });
-    }
+    });
     return;
   }
   if (!ts.isObjectLiteralExpression(node)) {
     byHand(pass, node, 'field');
     return;
   }
+  insideTypes(pass, found.types, { knownAbove, self: node }, () =>
+    walkObjectField(pass, node, found.types, known)
+  );
+};
+
+const walkObjectField = (
+  pass: Pass,
+  node: ts.ObjectLiteralExpression,
+  types: ts.TypeNode[],
+  known: boolean
+) => {
   const type = stringOf(node, 'type');
   const inOf = pass.inOf.has(node);
   // A plain `array` can hold v3 settings. The command reads it as a field.
@@ -313,15 +370,15 @@ const walkField = (
     type !== 'array' &&
     !V3_FIELD_TYPES.has(type);
   if (v4Type && !inOf) {
-    rewriteType(pass, found.types, 'TinaField');
     walkV4Field(pass, node, { needsChildren: false, known });
     return;
   }
   // A field can have more places. `convertFields` decides after all of them.
   const use = pass.fields.get(node) ?? { known: true, types: [] };
   use.known &&= known;
-  use.types.push(...found.types);
+  use.types.push(...types);
   pass.fields.set(node, use);
+  for (const open of pass.open) open.fields.add(node);
   if (inOf || leftWhole(node)) return;
   if ((type === 'object' || type === 'array') && !hasChildren(node)) {
     reportUnseen(pass, node, 'field', stringOf(node, 'name'));
@@ -347,6 +404,7 @@ const walkTemplate = (
   }
   const name = stringOf(node, 'name');
   reportTemplate(pass, node, name, embed);
+  if (hasSpreadOrComputed(node)) block(pass);
   if (!hasChildren(node)) {
     reportUnseen(pass, node, 'template', name);
     return;

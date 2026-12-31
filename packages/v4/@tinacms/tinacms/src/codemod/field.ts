@@ -18,18 +18,18 @@ import {
   isBooleanLiteral,
   isObject,
   itemAt,
-  importOf,
   literalValue,
   type FieldUse,
+  namesTinaField,
   type Pass,
   propertyName,
   report,
   reportSetting,
   rewriteType,
   stringOf,
+  type TypeUse,
   unparenthesized,
   unwrap,
-  V3_PACKAGE,
   valueOf,
 } from './pass';
 import {
@@ -300,19 +300,6 @@ const needsWorkInOf = (field: ts.ObjectLiteralExpression): boolean => {
   );
 };
 
-const namesTinaField = (pass: Pass, node: ts.Node): boolean => {
-  if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName)) {
-    const from = importOf(pass.project.checker, node.typeName);
-    if (from?.module === V3_PACKAGE && from.imported === 'TinaField') {
-      return true;
-    }
-  }
-  return !!ts.forEachChild(
-    node,
-    (child) => namesTinaField(pass, child) || undefined
-  );
-};
-
 const recordObject = (pass: Pass, field: ts.Node) => {
   for (let node = field.parent; node; node = node.parent) {
     const name =
@@ -449,6 +436,14 @@ const fieldEdits = (pass: Pass, field: ts.ObjectLiteralExpression): Edit[] => {
   const list = isList(field);
   const options = type === 'string' && !list ? readOptions(field) : undefined;
   const kind = list || type === 'array' ? 'array' : options ? 'select' : type;
+  if (options) {
+    report(pass, field, {
+      kind: 'field',
+      name,
+      title: 'now a `select`',
+      action: REASONS.newSelect,
+    });
+  }
   return [
     ...convertSettings(pass, field, kind),
     ...convertUi(pass, field, {
@@ -473,24 +468,27 @@ const draftOf = (pass: Pass): Pass => ({
 
 /**
  * Changes the settings of one field that differ in v4, and lists each v3
- * setting that stays. Returns `false` for a field that it leaves whole.
+ * setting that stays. Adds a field that it leaves whole, with an item, to
+ * `listed`.
  */
 const convertField = (
   pass: Pass,
   field: ts.ObjectLiteralExpression,
-  { known, types }: FieldUse
-): boolean => {
+  { known, types }: FieldUse,
+  listed: Set<ts.Node>
+) => {
   if (stringOf(field, 'type') === 'image') pass.images = true;
   const name = stringOf(field, 'name');
   const stays = (why: Whole) => {
     report(pass, field, { kind: 'field', name, ...why });
-    return false;
+    listed.add(field);
   };
   if (pass.inOf.has(field)) {
-    const listed =
+    const needsWork =
       needsWorkInOf(field) ||
       types.some((written) => namesTinaField(pass, written));
-    return listed && stays({ title: 'in an `of`', action: REASONS.inOf });
+    if (needsWork) stays({ title: 'in an `of`', action: REASONS.inOf });
+    return;
   }
   const whole = leftWhole(field);
   if (whole) return stays(whole);
@@ -505,15 +503,44 @@ const convertField = (
     addEdits(pass, field.getSourceFile(), ...edits);
     recordObject(pass, field);
   }
-  return true;
+};
+
+// Changes each `TinaField` that has only converted code inside it, and lists
+// the others.
+const convertTypes = (pass: Pass, listed: Set<ts.Node>) => {
+  const decided = new Map<TypeUse, boolean>();
+  const stays = (use: TypeUse): boolean => {
+    const known = decided.get(use);
+    if (known !== undefined) return known;
+    const result =
+      !use.known ||
+      use.blocked ||
+      [...use.fields].some((field) => listed.has(field)) ||
+      [...use.inner].some(stays);
+    decided.set(use, result);
+    return result;
+  };
+  for (const [type, use] of pass.types) {
+    if (!stays(use)) rewriteType(pass, [type], 'TinaField');
+    else if (!(use.self && listed.has(use.self))) {
+      const { parent } = type;
+      report(pass, type, {
+        kind: 'type',
+        name: ts.isVariableDeclaration(parent)
+          ? parent.name.getText()
+          : undefined,
+        title: 'still `TinaField`',
+        action: REASONS.stillTinaField,
+      });
+    }
+  }
 };
 
 /** Converts each field once, after the walk finds all its places. */
 export const convertFields = (pass: Pass) => {
+  const listed = new Set<ts.Node>();
   for (const [field, use] of pass.fields) {
-    // A field that stays whole keeps its types too.
-    if (convertField(pass, field, use)) {
-      rewriteType(pass, use.types, 'TinaField');
-    }
+    convertField(pass, field, use, listed);
   }
+  convertTypes(pass, listed);
 };
