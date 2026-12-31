@@ -392,8 +392,12 @@ export const finishMove = (move: DraftMove, open: OpenEdits): boolean => {
     // Both do not fit, so the form's copy under the old path makes room.
     const key = draftKey(from, userId, branch);
     const raw = storage()?.getItem(key);
+    const list = waitingKey(to, userId, branch);
+    const listed = storage()?.getItem(list);
     removeDraft(from, userId, branch);
     if (!write()) {
+      // The list under the new path goes back first, to free the old text's room.
+      restoreQuietly(list, listed);
       restoreQuietly(key, raw);
       return false;
     }

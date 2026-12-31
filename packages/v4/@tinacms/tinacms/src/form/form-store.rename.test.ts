@@ -325,6 +325,19 @@ describe('the drafts of a rename', () => {
     expect(live(from)).toBe('Mine');
   });
 
+  it('frees the new name’s list so the old text fits back', () => {
+    const storage = limitStorage();
+    writeWaitingDrafts(from, [draft(long(3000))]);
+    open();
+    type(long(2000));
+    expect(reserve()).toBe(true);
+    // Another tab loads, which frees the reserve, and fills storage.
+    syncDrafts()();
+    storage.fill(1500);
+    expect(finish()).toBe(false);
+    expect(live(from)).toBe(long(2000));
+  });
+
   it('renames again after a tab closed between the reserve and the finish', () => {
     otherTab(from, 'One');
     reserve();
