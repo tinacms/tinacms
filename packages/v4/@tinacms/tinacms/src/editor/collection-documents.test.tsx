@@ -1,7 +1,15 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest';
 import { createStore } from 'zustand';
 import type { AuthSlice, UserId } from '../core/auth/contract';
 import {
@@ -13,7 +21,7 @@ import {
 import type { FieldRegistry } from '../core/field/registry';
 import type { TinaStoreState } from '../core/plugin';
 import type { CollectionSchema, FieldDefinition } from '../core/schema/types';
-import { readDraft, writeDraft } from '../form/drafts';
+import { draftKey, readDraft, writeDraft } from '../form/drafts';
 import {
   readFormStore,
   syncDrafts,
@@ -21,7 +29,10 @@ import {
   toFormValues,
   useFormStore,
 } from '../form/form-store';
+import { toFieldAddress } from '../core/field/address';
 import { connectionOf } from '../test/connection';
+import { simulateReload } from '../test/simulate-reload';
+import { limitStorage } from '../test/storage-budget';
 import {
   UnsavedReferrersError,
   useCollectionActions,
@@ -1234,5 +1245,308 @@ describe('unsaved copies', () => {
         'content/posts/a/none.mdx',
       ])
     ).toBe(1);
+  });
+});
+
+describe('renames with unsaved drafts', () => {
+  const refusal = new ContentError('draft-not-moved').message;
+  const hello = 'content/posts/a/hello.mdx';
+  const moved = 'content/posts/b/hello.mdx';
+
+  const actions = (content: ContentProvider) => {
+    const { wrapper } = setup(content);
+    return renderHook(() => useCollectionActions('post'), { wrapper }).result;
+  };
+  const snapshot = () => JSON.stringify({ ...localStorage });
+  const titleField = toFieldAddress('title');
+  const textOf = (path: string) => draftOf(path)?.values.title;
+  const type = (path: string, title: string) =>
+    readFormStore().setFieldValue(toFormId(path), titleField, title);
+  const long = 'x'.repeat(300);
+
+  const heldRename = () => {
+    const answer = Promise.withResolvers<void>();
+    const content = provider({
+      renameFolder: vi.fn(async (_c, _from, to) => {
+        await answer.promise;
+        return {
+          folder: { path: to, name: to, documentCount: 1 },
+          moved: [{ from: hello, to: moved }],
+          referrers: [],
+        };
+      }),
+    });
+    return { content, answer };
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    simulateReload();
+  });
+
+  it('refuses a folder rename when one draft does not fit, and changes no key', async () => {
+    const storage = limitStorage();
+    const content = provider();
+    const result = actions(content);
+    keepEditsTo(hello, 'Small');
+    keepEditsTo('content/posts/a/big.mdx', long);
+    const before = snapshot();
+    storage.fill(200);
+    await expect(
+      act(() => result.current.renameFolder('a', 'b'))
+    ).rejects.toThrow(refusal);
+    expect(content.renameFolder).not.toHaveBeenCalled();
+    expect(snapshot()).toBe(before);
+  });
+
+  it('leaves every draft as it was when the server rename fails', async () => {
+    const reason = new ContentError('network');
+    const content = provider({
+      renameFolder: vi.fn(async () => {
+        throw reason;
+      }),
+    });
+    const result = actions(content);
+    keepEditsTo(hello, 'Edited');
+    writeDraft(toFormId(moved), {
+      values: { title: 'Already there' },
+      baseline: { title: 'Gone' },
+    });
+    localStorage.removeItem(draftKey(toFormId(moved)));
+    const before = snapshot();
+    await expect(
+      act(() => result.current.renameFolder('a', 'b'))
+    ).rejects.toThrow(reason.message);
+    expect(snapshot()).toBe(before);
+  });
+
+  it('moves the text typed while the server renames', async () => {
+    const { content, answer } = heldRename();
+    const result = actions(content);
+    keepEditsTo(hello, 'Before');
+    await act(async () => {
+      const renaming = result.current.renameFolder('a', 'b');
+      type(hello, 'During');
+      answer.resolve();
+      await renaming;
+    });
+    expect(textOf(moved)).toBe('During');
+    expect(draftOf(hello)).toBeUndefined();
+  });
+
+  it('leaves no copy behind when a retried rename fails twice', async () => {
+    const answers: (() => void)[] = [];
+    const content = provider({
+      rename: vi.fn(
+        () =>
+          new Promise<never>((_resolve, reject) => {
+            answers.push(() => reject(new ContentError('network')));
+          })
+      ),
+    });
+    const result = actions(content);
+    keepEditsTo(hello, 'Edited');
+    const before = snapshot();
+    await act(async () => {
+      const attempts = [0, 1].map(() =>
+        result.current.renameDocument(hello, moved)
+      );
+      answers.forEach((answer) => answer());
+      await Promise.allSettled(attempts);
+    });
+    expect(content.rename).toHaveBeenCalledTimes(2);
+    expect(snapshot()).toBe(before);
+  });
+
+  it('moves only the drafts of the branch a folder rename started on', async () => {
+    const { content, answer } = heldRename();
+    const result = actions(content);
+    const fresh = 'content/posts/a/fresh.mdx';
+    const theirs = { values: { title: 'On two' }, baseline: {} };
+    readFormStore().setBranch('one');
+    onTestFinished(() => readFormStore().setBranch(undefined));
+    readFormStore().storeNewDocumentDraft(toFormId(fresh), { title: 'Fresh' });
+    writeDraft(toFormId(hello), theirs, undefined, 'two');
+    await act(async () => {
+      const renaming = result.current.renameFolder('a', 'b');
+      readFormStore().setBranch('two');
+      answer.resolve();
+      await renaming;
+    });
+    const movedNew = toFormId('content/posts/b/fresh.mdx');
+    expect(readDraft(movedNew, undefined, 'one')?.values.title).toBe('Fresh');
+    expect(readDraft(toFormId(hello), undefined, 'two')).toEqual(theirs);
+  });
+
+  it.each([
+    ['save', () => readFormStore().markSaved(toFormId(hello))],
+    ['discard', () => readFormStore().discardEdits(toFormId(hello))],
+  ])('renames at full storage after a %s of typed edits', async (_way, out) => {
+    const storage = limitStorage();
+    const content = provider();
+    const result = actions(content);
+    keepEditsTo(hello, long);
+    storage.fill();
+    const rename = () => act(() => result.current.renameDocument(hello, moved));
+    await expect(rename()).rejects.toThrow(refusal);
+    out();
+    await rename();
+    expect(content.rename).toHaveBeenCalledOnce();
+  });
+
+  it('renames a folder again after a tab closed during the rename', async () => {
+    const { content } = heldRename();
+    const fresh = 'content/posts/a/fresh.mdx';
+    readFormStore().storeNewDocumentDraft(toFormId(fresh), { title: 'Fresh' });
+    void actions(content).current.renameFolder('a', 'b');
+    simulateReload();
+    const next = provider();
+    const result = actions(next);
+    await act(() => result.current.renameFolder('a', 'b'));
+    expect(next.renameFolder).toHaveBeenCalledOnce();
+    expect(textOf('content/posts/b/fresh.mdx')).toBe('Fresh');
+  });
+
+  it('keeps every edit when the editor follows the refusal', async () => {
+    const storage = limitStorage();
+    const content = provider({
+      renameFolder: vi.fn(async (_c, _from, to) => ({
+        folder: { path: to, name: to, documentCount: 3 },
+        moved: ['held', 'open', 'closed'].map((name) => ({
+          from: `content/posts/a/${name}.mdx`,
+          to: `content/posts/b/${name}.mdx`,
+        })),
+        referrers: [],
+      })),
+    });
+    const result = actions(content);
+    const [held, open, closed] = ['held', 'open', 'closed'].map(
+      (name) => `content/posts/a/${name}.mdx`
+    ) as [string, string, string];
+    const saved = toFormValues({ title: 'Hello' });
+    const openForm = (path: string) =>
+      readFormStore().registerForm(toFormId(path), saved);
+    const save = (path: string) => readFormStore().markSaved(toFormId(path));
+
+    writeDraft(toFormId(closed), {
+      values: { title: 'Nobody opened this' },
+      baseline: { title: 'Hello' },
+    });
+    writeDraft(toFormId(held), {
+      values: { title: 'Older' },
+      baseline: { title: 'Hello' },
+    });
+    openForm(open);
+    type(open, 'Stored');
+    storage.fill();
+    openForm(held);
+    type(held, `Newest ${long}`);
+    type(open, `Newest ${long}`);
+
+    const rename = () => act(() => result.current.renameFolder('a', 'b'));
+    await expect(rename()).rejects.toThrow(refusal);
+    expect(refusal).toMatch(/save every document.*Then reload/);
+
+    save(held);
+    save(open);
+    simulateReload();
+    openForm(held);
+    readFormStore().discardWaiting(toFormId(held));
+    openForm(closed);
+    readFormStore().resumeWaiting(toFormId(closed));
+    expect(readFormStore().forms[toFormId(closed)]?.values[titleField]).toBe(
+      'Nobody opened this'
+    );
+    save(closed);
+    simulateReload();
+    openForm(closed);
+    await rename();
+    expect(content.renameFolder).toHaveBeenCalledOnce();
+  });
+
+  it('offers nothing under a taken name when the tab reloads before the refusal', async () => {
+    const content = provider({
+      rename: vi.fn(() => new Promise<never>(() => {})),
+    });
+    const result = actions(content);
+    keepEditsTo(hello, 'Unsaved A');
+    void result.current.renameDocument(hello, moved);
+    simulateReload();
+    readFormStore().registerForm(
+      toFormId(moved),
+      toFormValues({ title: 'Saved B' })
+    );
+    readFormStore().resumeWaiting(toFormId(moved));
+    expect(readFormStore().forms[toFormId(moved)]?.values[titleField]).toBe(
+      'Saved B'
+    );
+    expect(textOf(hello)).toBe('Unsaved A');
+  });
+
+  it('says so when text from another tab stays behind, and moves the rest', async () => {
+    const storage = limitStorage();
+    const answer = Promise.withResolvers<void>();
+    const first = 'content/posts/a/first.mdx';
+    const content = provider({
+      renameFolder: vi.fn(async (_c, _from, to) => {
+        await answer.promise;
+        return {
+          folder: { path: to, name: to, documentCount: 2 },
+          moved: ['first', 'hello'].map((name) => ({
+            from: `content/posts/a/${name}.mdx`,
+            to: `content/posts/longer/${name}.mdx`,
+          })),
+          referrers: [],
+        };
+      }),
+    });
+    const result = actions(content);
+    writeDraft(toFormId(hello), { values: { title: 'Drafted' }, baseline: {} });
+    let error: unknown;
+    await act(async () => {
+      const renaming = result.current.renameFolder('a', 'longer');
+      localStorage.setItem(
+        draftKey(toFormId(first)),
+        JSON.stringify({
+          version: 3,
+          values: { title: long.repeat(3) },
+          baseline: {},
+        })
+      );
+      storage.fill();
+      answer.resolve();
+      error = await renaming.catch((cause) => cause);
+    });
+    expect(error).toMatchObject({ code: 'draft-left-behind' });
+    expect(textOf(first)).toBe(long.repeat(3));
+    expect(draftOf(hello)).toBeUndefined();
+    expect(localStorage.getItem('tina-rename-reserve')).toBeNull();
+  });
+
+  it('writes nothing of ours into the file whose name the server refused', async () => {
+    const refused = Promise.withResolvers<never>();
+    const content = provider({ rename: vi.fn(() => refused.promise) });
+    const result = actions(content);
+    keepEditsTo(hello, 'Unsaved A');
+    await act(async () => {
+      const renaming = result.current.renameDocument(hello, moved);
+      readFormStore().registerForm(
+        toFormId(moved),
+        toFormValues({ title: 'Saved B' })
+      );
+      readFormStore().resumeWaiting(toFormId(moved));
+      refused.reject(new ContentError('name-taken'));
+      await expect(renaming).rejects.toMatchObject({ code: 'name-taken' });
+    });
+    simulateReload();
+    readFormStore().registerForm(
+      toFormId(moved),
+      toFormValues({ title: 'Saved B' })
+    );
+    readFormStore().resumeWaiting(toFormId(moved));
+    expect(readFormStore().forms[toFormId(moved)]?.values[titleField]).toBe(
+      'Saved B'
+    );
+    expect(textOf(hello)).toBe('Unsaved A');
   });
 });

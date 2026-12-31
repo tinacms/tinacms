@@ -38,6 +38,7 @@ import { readDraft, writeDraft } from '../../form/drafts';
 import { toFormId, useFormStore } from '../../form/form-store';
 import { guardConsole } from '../../test/console-guard';
 import { CollectionTable } from './collection-table';
+import { limitStorage } from '../../test/storage-budget';
 
 const ROOT = 'content/posts';
 
@@ -50,6 +51,7 @@ interface World {
   renameFails: ContentError | null;
   /** How many times the server was asked to rename a document or folder. */
   renameCalls: number;
+  duringRename?: () => void;
   /** Thrown by every document lookup. */
   getFails: ContentError | null;
   /** Holds every document lookup until it resolves. */
@@ -85,6 +87,7 @@ const provider = (): ContentProvider => ({
   rename: async (_collection, from, to) => {
     world.renameCalls += 1;
     if (world.renameFails) throw world.renameFails;
+    world.duringRename?.();
     world.summaries = world.summaries.map((entry) =>
       entry.path === from ? { ...entry, path: to } : entry
     );
@@ -279,6 +282,7 @@ beforeEach(() => {
     fails: null,
     renameFails: null,
     renameCalls: 0,
+    duringRename: undefined,
     getFails: null,
     getGate: null,
   };
@@ -1041,6 +1045,50 @@ describe('rename refusals from unsaved edits', () => {
       new ContentError('name-taken').message
     );
     expect(world.renameCalls).toBe(0);
+  });
+
+  it('keeps the Rename dialog open and says why when a draft cannot move', async () => {
+    const user = userEvent.setup();
+    writeDraft(toFormId(`${ROOT}/beta.md`), {
+      values: { title: 'Edited beta' },
+      baseline: { title: 'Beta' },
+    });
+    renderTable();
+    const dialog = await renameDialogFor(user, 'Beta');
+    limitStorage().fill();
+    await submitRename(user, dialog, 'File name', 'beta-2');
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      new ContentError('draft-not-moved').message
+    );
+    expect(world.renameCalls).toBe(0);
+    expect(screen.getByRole('dialog')).toBeVisible();
+  });
+
+  it('says so when the server renamed and a draft stays under the old name', async () => {
+    const user = userEvent.setup();
+    const beta = toFormId(`${ROOT}/beta.md`);
+    writeDraft(beta, {
+      values: { title: 'Edited beta' },
+      baseline: { title: 'Beta' },
+    });
+    renderTable();
+    const dialog = await renameDialogFor(user, 'Beta');
+    const storage = limitStorage();
+    world.duringRename = () => storage.write.mockImplementation(() => {});
+    await submitRename(user, dialog, 'File name', 'beta-2');
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      new ContentError('draft-left-behind').message
+    );
+    expect(readDraft(beta)?.values.title).toBe('Edited beta');
+    expect(
+      within(dialog).queryByRole('button', { name: 'Rename document' })
+    ).toBeNull();
+    expect(within(dialog).getByRole('textbox')).toBeDisabled();
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(world.summaries.map((entry) => entry.path)).toContain(
+      `${ROOT}/beta-2.md`
+    );
   });
 
   it('lists the documents whose unsaved edits link to the renamed one, each as a link, and renames nothing', async () => {

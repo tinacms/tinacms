@@ -31,6 +31,7 @@ import {
 import { toast } from '@tinacms/ui/components/toast';
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import {
+  CONTENT_ERROR_MESSAGES,
   ContentError,
   type DocumentReferrer,
 } from '../../core/content/contract';
@@ -188,6 +189,8 @@ function NameForm({
   const presses = useRef(0);
   const [shown, setShown] = useState(0);
   const error = refusal === null ? null : refusal.message;
+  // The server renamed, so a second press would ask for a path that is gone.
+  const renamed = error === CONTENT_ERROR_MESSAGES['draft-left-behind'];
   const nameHelp = templates === undefined ? undefined : description;
   // Without a template select the title and description say what the box asks.
   const labelHidden = templates === undefined;
@@ -300,7 +303,7 @@ function NameForm({
               aria-label={labelHidden ? label : undefined}
               value={name}
               placeholder={placeholder}
-              disabled={busy}
+              disabled={busy || renamed}
               autoComplete='off'
               spellCheck={false}
               aria-invalid={error === null ? undefined : true}
@@ -345,9 +348,11 @@ function NameForm({
         >
           Cancel
         </DialogClose>
-        <Button variant='primary' className='h-8' type='submit' busy={busy}>
-          {confirmLabel}
-        </Button>
+        {renamed ? null : (
+          <Button variant='primary' className='h-8' type='submit' busy={busy}>
+            {confirmLabel}
+          </Button>
+        )}
       </DialogFooter>
     </form>
   );

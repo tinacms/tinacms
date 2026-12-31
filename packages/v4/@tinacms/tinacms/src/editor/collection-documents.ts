@@ -28,12 +28,14 @@ import {
   FORMAT_EXTENSIONS,
 } from '../core/schema/types';
 import { seedItem } from '../plugins/fields/array/seed-item';
-import { listStoredDraftIds, readDraft } from '../form/drafts';
+import { listStoredDraftIds, readDraft, releaseReserve } from '../form/drafts';
 import {
   type FormId,
+  isCurrentScope,
   openFormIds,
   readFormStore,
   readUnsavedDocuments,
+  reserveRename,
   toFormId,
   useNewDocumentIds,
   useUnsavedFormIds,
@@ -363,6 +365,11 @@ const draftIdsUnder = (directory: string): FormId[] => {
   );
 };
 
+const unsavedPathsUnder = (directory: string): string[] => {
+  const paths = readUnsavedDocuments().map(({ path }) => path);
+  return [...new Set(paths)].filter((path) => isUnder(path, directory));
+};
+
 const newDraftIdsUnder = (directory: string): FormId[] => {
   const { userId, branch, forms } = readFormStore();
   const open = openFormIds(forms).filter((id) => {
@@ -375,6 +382,18 @@ const newDraftIdsUnder = (directory: string): FormId[] => {
   return [...new Set([...open, ...stored])].filter((id) =>
     isUnder(id, directory)
   );
+};
+
+const renameWithRoom = async <Result>(
+  pairs: readonly { from: string; to: string }[],
+  rename: () => Promise<Result>
+): Promise<Result> => {
+  if (!reserveRename(pairs)) throw new ContentError('draft-not-moved');
+  try {
+    return await rename();
+  } finally {
+    releaseReserve();
+  }
 };
 
 export const useCollectionActions = (collection: string): CollectionActions => {
@@ -406,16 +425,16 @@ export const useCollectionActions = (collection: string): CollectionActions => {
       assertNoDraft(to);
       refuseUnsavedReferrers((path) => path === from);
       return attempt(async () => {
-        const result = await requireOperation(content.rename)(
-          collection,
-          from,
-          to
+        const scope = readFormStore();
+        const result = await renameWithRoom([{ from, to }], () =>
+          requireOperation(content.rename)(collection, from, to)
         );
-        readFormStore().moveForm(toFormId(from), toFormId(to));
+        const moved = scope.moveForm(toFormId(from), toFormId(to), scope);
         invalidate(
           [from, to, ...result.referrers],
           result.referrers.length > 0
         );
+        if (!moved) throw new ContentError('draft-left-behind');
         return result;
       });
     },
@@ -472,20 +491,25 @@ export const useCollectionActions = (collection: string): CollectionActions => {
       }
       refuseUnsavedReferrers((path) => isUnder(path, fromDirectory));
       return attempt(async () => {
-        const result = await requireOperation(content.renameFolder)(
-          collection,
-          from,
-          to
-        );
-        const store = readFormStore();
-        const copies = newDraftIdsUnder(fromDirectory).map((path) => ({
+        const inFolder = (path: string) => ({
           from: path,
           to: `${toDirectory}${path.slice(fromDirectory.length)}`,
-        }));
-        const pairs = [...result.moved, ...copies];
-        for (const pair of pairs) {
-          store.moveForm(toFormId(pair.from), toFormId(pair.to));
-        }
+        });
+        const scope = readFormStore();
+        const newAtStart = newDraftIdsUnder(fromDirectory);
+        const result = await renameWithRoom(
+          unsavedPathsUnder(fromDirectory).map(inFolder),
+          () => requireOperation(content.renameFolder)(collection, from, to)
+        );
+        // After a branch or user change, only the starting drafts can move.
+        const newIds = isCurrentScope(scope)
+          ? newDraftIdsUnder(fromDirectory)
+          : newAtStart;
+        const pairs = [...result.moved, ...newIds.map(inFolder)];
+        const stayed = pairs.filter(
+          (pair) =>
+            !scope.moveForm(toFormId(pair.from), toFormId(pair.to), scope)
+        );
         invalidate(
           [
             ...pairs.flatMap((pair) => [pair.from, pair.to]),
@@ -493,6 +517,7 @@ export const useCollectionActions = (collection: string): CollectionActions => {
           ],
           result.referrers.length > 0
         );
+        if (stayed.length > 0) throw new ContentError('draft-left-behind');
         return result;
       });
     },
