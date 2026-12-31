@@ -1,6 +1,10 @@
 import { renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AUTH_TOKEN_KEY, PKCE_STORAGE_KEY } from './authenticate';
+import {
+  AUTH_TOKEN_KEY,
+  LOGGED_OUT_KEY_PREFIX,
+  PKCE_STORAGE_KEY,
+} from './authenticate';
 import {
   LOGIN_FAILED_MESSAGE,
   NO_PROJECT_ACCESS_MESSAGE,
@@ -50,6 +54,41 @@ afterEach(() => {
 });
 
 describe('useTinaAuthRedirect', () => {
+  it('shows the plain modal state for login_required, with no message', () => {
+    seedPkceStorage();
+    const { result } = renderHook(() =>
+      useTinaAuthRedirect({ code: null, state: STATE, error: 'login_required' })
+    );
+
+    expect(result.current).toEqual({ status: 'idle' });
+    expect(consoleErrorSpy).not.toHaveBeenCalled();
+    expect(replaceStateSpy).toHaveBeenCalledWith(
+      {},
+      '',
+      window.location.pathname
+    );
+    expect(localStorage.getItem(PKCE_STORAGE_KEY)).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('clears the logout marker when a sign-in completes', async () => {
+    seedPkceStorage();
+    localStorage.setItem(LOGGED_OUT_KEY_PREFIX + CLIENT_ID, '1');
+    fetchSpy.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ access_token: 'a', refresh_token: 'r' }),
+    });
+    renderHook(() =>
+      useTinaAuthRedirect({ code: CODE, state: STATE, error: null })
+    );
+
+    await vi.waitFor(() =>
+      expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBeTruthy()
+    );
+    expect(localStorage.getItem(LOGGED_OUT_KEY_PREFIX + CLIENT_ID)).toBeNull();
+  });
+
   it('reports auth errors and bails without touching storage', () => {
     const { result } = renderHook(() =>
       useTinaAuthRedirect({

@@ -8,7 +8,13 @@ import {
   isSessionCheckUnavailableError,
   SessionCheckUnavailableError,
 } from '@toolkit/core/session-expired';
-import { AUTH_TOKEN_KEY, authenticate } from '../auth/authenticate';
+import {
+  AUTH_REDIRECTING,
+  AUTH_TOKEN_KEY,
+  authenticate,
+  claimSilentAttempt,
+  markLoggedOut,
+} from '../auth/authenticate';
 import {
   canBindTokens,
   createProof,
@@ -362,6 +368,11 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
   async authenticate() {
     return authenticate(this.clientId, this.identityApiUrl);
   }
+  // Redirects once per tab to TinaCloud without a prompt; null when skipped.
+  async authenticateSilently() {
+    if (!claimSilentAttempt(this.clientId)) return null;
+    return authenticate(this.clientId, this.identityApiUrl, { silent: true });
+  }
   async getUser() {
     if (!this.clientId) {
       return null;
@@ -424,6 +435,7 @@ export class TinaCloudAuthProvider extends AbstractAuthProvider {
     }
   }
   async logout() {
+    markLoggedOut(this.clientId);
     if (this.bindsTokens) {
       this.boundSession = undefined;
       const entry = parseStoredEntry(

@@ -1,6 +1,10 @@
 import { TokenObject } from '@tinacms/schema-tools';
 import { useEffect, useRef, useState } from 'react';
-import { AUTH_TOKEN_KEY, PKCE_STORAGE_KEY } from './authenticate';
+import {
+  AUTH_TOKEN_KEY,
+  clearLoggedOut,
+  PKCE_STORAGE_KEY,
+} from './authenticate';
 import {
   canBindTokens,
   createProof,
@@ -90,6 +94,14 @@ export const useTinaAuthRedirect = (
       window.history.replaceState({}, '', window.location.pathname);
       setResult({ status: 'failed', message });
     };
+
+    if (error === 'login_required') {
+      // the silent sign-in found no TinaCloud session: show the plain modal
+      localStorage.removeItem(PKCE_STORAGE_KEY);
+      window.history.replaceState({}, '', window.location.pathname);
+      setResult({ status: 'idle' });
+      return;
+    }
 
     if (error) {
       console.error('Auth error:', error);
@@ -235,6 +247,7 @@ export const useTinaAuthRedirect = (
         };
 
         localStorage.removeItem(PKCE_STORAGE_KEY);
+        clearLoggedOut(client_id);
         window.history.replaceState({}, '', window.location.pathname);
         // the session is stored only after onLogin, so a reload while it is
         // pending lands back on the login screen
