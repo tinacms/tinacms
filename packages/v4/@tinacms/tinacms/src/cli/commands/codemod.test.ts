@@ -5057,6 +5057,8 @@ export const body = { type: 'rich-text', name: 'body', required: true };
         "type: 'object', name: 'off', fields: [], required: false",
         "type: 'rich-text', name: 'own', required: true, validators: []",
         "type: 'object', name: 'whole', list: true, required: true, ...rest, fields: []",
+        "type: 'object', name: 'holds', fields: [{ type: 'string', name: 'a', required: true }]",
+        "type: 'object', name: 'held', list: true, templates: [{ name: 'x', fields: [{ type: 'string', name: 'a', required: true }] }]",
       ].map((rest) => `{ ${rest} }`);
       const fields = `[${[...stricter, ...same].join(', ')}]`;
       await project(withFields(fields, 'const rest = {};'));
@@ -5106,6 +5108,29 @@ export const body = { type: 'rich-text', name: 'body', required: true };
       expect(errors('object', undefined)).toEqual(['f']);
       expect(errors('array', [])).toEqual(['f']);
       expect(errors('object', {})).toEqual([]);
+
+      // A stored block with no value for a required string.
+      const blocks = {
+        type: 'array',
+        name: 'f',
+        templates: [
+          {
+            name: 'x',
+            label: 'X',
+            fields: [{ type: 'string', name: 'a', validators: [required()] }],
+          },
+        ],
+      } as FieldSchema;
+      expect(
+        validateFieldTree(
+          blocks,
+          registry.get('array'),
+          [{ _template: 'x' }],
+          'f',
+          registry,
+          { validators: new Map(Object.entries(coreValidatorFactories)) }
+        )
+      ).toEqual({ 'f.0.a': ['a is required'] });
     });
 
     it('keeps a `ui` with a type whole when only some of its settings would move', async () => {
