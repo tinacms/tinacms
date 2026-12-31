@@ -15,6 +15,7 @@ import {
   TokenRefreshUnavailableError,
 } from '../internalClient/authProvider';
 import { SessionCheckUnavailableError } from '../toolkit/core';
+import { useBranchData } from '../toolkit/plugin-branch-switcher';
 import { AUTH_REDIRECTING, PKCE_STORAGE_KEY } from './authenticate';
 import { TinaCloudProvider } from './TinaCloudProvider';
 
@@ -24,6 +25,11 @@ vi.mock('./tina-login.png', () => ({ default: '' }));
 type ProviderProps = React.ComponentProps<typeof TinaCloudProvider>;
 const schema: ProviderProps['schema'] = { collections: [] };
 const staticMedia: ProviderProps['staticMedia'] = {};
+
+// one component for every call, as the real providers return
+const SessionProvider = ({ children }: { children: React.ReactNode }) => (
+  <>{children}</>
+);
 
 const unavailable = () =>
   new TokenRefreshUnavailableError(new Error('Status: 503'));
@@ -36,13 +42,23 @@ const renderWithBootFailure = (bootError: Error) =>
       .mockResolvedValue(true),
   });
 
-const renderProvider = (overrides: Record<string, unknown> = {}) => {
+const SettingsProbe = () => {
+  const { projectSettings, setCurrentBranch } = useBranchData();
+  return (
+    <button type='button' onClick={() => setCurrentBranch('other')}>
+      settings: {projectSettings ?? 'loaded'}
+    </button>
+  );
+};
+
+const renderProvider = (
+  overrides: Record<string, unknown> = {},
+  clientOverrides: Record<string, unknown> = {}
+) => {
   const authProvider = {
     getLoginStrategy: () => 'Redirect',
     getLoginScreen: () => null,
-    getSessionProvider:
-      () =>
-      ({ children }: { children: React.ReactNode }) => <>{children}</>,
+    getSessionProvider: () => SessionProvider,
     isAuthenticated: vi.fn().mockResolvedValue(true),
     isAuthorized: vi.fn().mockResolvedValue(true),
     getUser: vi.fn().mockResolvedValue({ id: 'user-1' }),
@@ -55,6 +71,7 @@ const renderProvider = (overrides: Record<string, unknown> = {}) => {
     isLocalMode: false,
     schema: { config: { config: {} } },
     setBranch: vi.fn(),
+    ...clientOverrides,
   };
   const cms = new TinaCMS({ enabled: false });
   cms.registerApi('tina', client);
@@ -68,6 +85,7 @@ const renderProvider = (overrides: Record<string, unknown> = {}) => {
       tinaGraphQLVersion=''
     >
       <p>editor content</p>
+      <SettingsProbe />
     </TinaCloudProvider>
   );
   return authProvider;
@@ -166,9 +184,7 @@ const makeCms = (authenticate: () => Promise<unknown>, onLogin = vi.fn()) => {
   const authProvider = {
     getLoginStrategy: () => 'Redirect',
     getLoginScreen: () => null,
-    getSessionProvider:
-      () =>
-      ({ children }: any) => <>{children}</>,
+    getSessionProvider: () => SessionProvider,
     isAuthenticated: vi.fn().mockResolvedValue(false),
     authenticate: vi.fn(authenticate),
     getToken: vi.fn().mockResolvedValue(null),
@@ -355,5 +371,67 @@ describe('TinaCloudProvider login modal', () => {
         token: { access_token: 'a', refresh_token: 'r' },
       })
     );
+  });
+});
+
+describe('TinaCloudProvider project settings', () => {
+  const project = { id: 'app', features: [] };
+  const signedIn = {
+    getToken: vi.fn().mockResolvedValue({ id_token: 'token' }),
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    localStorage.clear();
+  });
+
+  it('is loading until the project answers', async () => {
+    let answer: (value: unknown) => void;
+    const getProject = () => new Promise((resolve) => (answer = resolve));
+    renderProvider(signedIn, { getProject });
+
+    expect(await screen.findByText('settings: loading')).toBeTruthy();
+    await waitFor(() => expect(answer).toBeDefined());
+    await act(async () => answer(project));
+    expect(screen.getByText('settings: loaded')).toBeTruthy();
+  });
+
+  it.each([
+    ['the request fails', vi.fn().mockRejectedValue(new TypeError('offline'))],
+    ['the answer is an error', vi.fn().mockResolvedValue({ message: 'no' })],
+  ])('has failed when %s', async (_, getProject) => {
+    renderProvider(signedIn, { getProject });
+
+    expect(await screen.findByText('settings: failed')).toBeTruthy();
+  });
+
+  it('keeps loaded settings when loading them again fails', async () => {
+    const getProject = vi
+      .fn()
+      .mockResolvedValueOnce(project)
+      .mockRejectedValue(new TypeError('offline'));
+    renderProvider(signedIn, { getProject });
+
+    fireEvent.click(await screen.findByText('settings: loaded'));
+    await waitFor(() => expect(getProject).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    expect(screen.getByText('settings: loaded')).toBeTruthy();
+  });
+
+  it.each([
+    ['local mode', { isLocalMode: true }],
+    [
+      'a custom content API',
+      { schema: { config: { config: { contentApiUrlOverride: '/api' } } } },
+    ],
+  ])('has nothing to load in %s', async (_, clientOverrides) => {
+    renderProvider(signedIn, clientOverrides);
+
+    expect(await screen.findByText('settings: loaded')).toBeTruthy();
   });
 });

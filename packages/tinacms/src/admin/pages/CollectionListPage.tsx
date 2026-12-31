@@ -257,10 +257,8 @@ const CollectionListPage = () => {
     path: string;
     branch: string;
   } | null>(null);
-  const { currentBranch } = useBranchData();
+  const { currentBranch, projectSettings } = useBranchData();
   const previousBranch = useRef(currentBranch);
-  // Delete's list stays as it is when its own prompt changes the branch
-  const branchChangedByDelete = useRef(false);
   const pageCms = useCMS();
   // Replaced or cleared to make a name check still in flight count for nothing
   const pendingNameCheck = useRef<symbol | null>(null);
@@ -307,17 +305,20 @@ const CollectionListPage = () => {
   };
   // nothing is left to report a check to once the page is gone
   useEffect(() => cancelNameCheck, []);
-  // drop what belonged to the old branch
   useEffect(() => {
     if (previousBranch.current === currentBranch) return;
     previousBranch.current = currentBranch;
     cancelNameCheck();
     setRenameModalOpen(false);
     setFolderModalOpen(false);
+    setDeleteModalOpen(false);
     setBranchPrompt(null);
-    if (!branchChangedByDelete.current) setListReloads((count) => count + 1);
-    branchChangedByDelete.current = false;
+    setListReloads((count) => count + 1);
   }, [currentBranch]);
+  // The effect above runs after the render, and Delete must not mount on a
+  // branch it wasn't opened on
+  const showDelete =
+    deleteModalOpen && previousBranch.current === currentBranch;
   useEffect(() => {
     // set sort key to cached value on route change
     setSortKey(
@@ -491,6 +492,16 @@ const CollectionListPage = () => {
 
                 const folderView = folder.fullyQualifiedName !== '';
 
+                // Without the settings, nobody knows whether the branch is
+                // protected, so Add Folder and Rename write nothing
+                const requireProjectSettings = () => {
+                  if (projectSettings !== 'failed') return;
+                  const message =
+                    "Couldn't load the project settings. Nothing was changed. Reload the page and try again.";
+                  cms.alerts.error(message);
+                  throw new Error(message);
+                };
+
                 // Opens the create-branch prompt, or throws so that the name
                 // dialog asking stays as it is
                 const openBranchPrompt = async ({
@@ -537,61 +548,57 @@ const CollectionListPage = () => {
                 return (
                   <>
                     {/* Normal Flow */}
-                    {deleteModalOpen &&
-                      !cms.api.tina.usingProtectedBranch() && (
-                        <DeleteModal
-                          filename={vars.relativePath}
-                          checkRefsFunc={async () => {
-                            try {
-                              const doc = await admin.fetchDocument(
-                                collection.name,
-                                vars.relativePath,
-                                true
-                              );
-                              return doc?.document?._sys?.hasReferences;
-                            } catch (error) {
-                              if (isSessionExpiredError(error)) throw error;
+                    {showDelete && !cms.api.tina.usingProtectedBranch() && (
+                      <DeleteModal
+                        filename={vars.relativePath}
+                        checkRefsFunc={async () => {
+                          try {
+                            const doc = await admin.fetchDocument(
+                              collection.name,
+                              vars.relativePath,
+                              true
+                            );
+                            return doc?.document?._sys?.hasReferences;
+                          } catch (error) {
+                            if (isSessionExpiredError(error)) throw error;
+                            cms.alerts.error(
+                              'Document was not found, ask a developer for help or check the console for an error message'
+                            );
+                            console.error(error);
+                            throw error;
+                          }
+                        }}
+                        deleteFunc={async () => {
+                          try {
+                            await admin.deleteDocument(vars);
+                            cms.alerts.info(
+                              'Document was successfully deleted'
+                            );
+                            reFetchCollection();
+                          } catch (error) {
+                            if (isSessionExpiredError(error)) throw error;
+                            if (error.message.includes(ERR_HAS_REFERENCES)) {
                               cms.alerts.error(
-                                'Document was not found, ask a developer for help or check the console for an error message'
+                                error.message.split('\n\t').filter(Boolean)[1]
                               );
-                              console.error(error);
-                              throw error;
+                              return;
                             }
-                          }}
-                          deleteFunc={async () => {
-                            try {
-                              await admin.deleteDocument(vars);
-                              cms.alerts.info(
-                                'Document was successfully deleted'
-                              );
-                              reFetchCollection();
-                            } catch (error) {
-                              if (isSessionExpiredError(error)) throw error;
-                              if (error.message.includes(ERR_HAS_REFERENCES)) {
-                                cms.alerts.error(
-                                  error.message.split('\n\t').filter(Boolean)[1]
-                                );
-                                return;
-                              }
-                              cms.alerts.warn(
-                                'Document was not deleted, ask a developer for help or check the console for an error message'
-                              );
-                              console.error(error);
-                            }
-                          }}
-                          close={() => setDeleteModalOpen(false)}
-                        />
-                      )}
+                            cms.alerts.warn(
+                              'Document was not deleted, ask a developer for help or check the console for an error message'
+                            );
+                            console.error(error);
+                          }
+                        }}
+                        close={() => setDeleteModalOpen(false)}
+                      />
+                    )}
                     {/* Editorial workflow  */}
-                    {deleteModalOpen && cms.api.tina.usingProtectedBranch() && (
+                    {showDelete && cms.api.tina.usingProtectedBranch() && (
                       <CreateBranchModal
                         crudType='delete'
                         path={`${collectionExtra.path}/${vars.relativePath}`}
                         values={vars}
                         close={() => setDeleteModalOpen(false)}
-                        onSuccess={(left) => {
-                          if (!left) branchChangedByDelete.current = true;
-                        }}
                         safeSubmit={async () => {
                           try {
                             await admin.deleteDocument(vars);
@@ -622,7 +629,9 @@ const CollectionListPage = () => {
                             return { ...vars, newRelativePath };
                           });
                         }}
+                        loading={projectSettings === 'loading'}
                         renameFunc={async () => {
+                          requireProjectSettings();
                           const target = {
                             collection: vars.collection,
                             relativePath: vars.relativePath,
@@ -713,7 +722,9 @@ const CollectionListPage = () => {
                           cms.api.tina?.schema.config.config.ui?.regexValidation
                             ?.folderNameRegex
                         }
+                        loading={projectSettings === 'loading'}
                         createFunc={async () => {
+                          requireProjectSettings();
                           const folderName = folder.name
                             ? [folder.name, vars.folderName].join('/')
                             : vars.folderName;
@@ -1708,6 +1719,7 @@ const DeleteModal = ({
 interface FolderModalProps {
   close(): void;
   createFunc(): Promise<void>;
+  loading: boolean;
   folderName: string;
   setFolderName(folderName: string): void;
   validationRegex?: string;
@@ -1716,6 +1728,7 @@ interface FolderModalProps {
 const FolderModal = ({
   close,
   createFunc,
+  loading,
   folderName,
   setFolderName,
   validationRegex,
@@ -1796,7 +1809,7 @@ const FolderModal = ({
           <Button
             style={{ flexGrow: 3 }}
             variant='primary'
-            disabled={!isFolderNameValid}
+            disabled={loading || !isFolderNameValid}
             onClick={async () => {
               try {
                 await createFunc();
@@ -1806,7 +1819,7 @@ const FolderModal = ({
               }
             }}
           >
-            Create
+            {loading ? 'Loading settings…' : 'Create'}
           </Button>
         </ModalActions>
       </PopupModal>
@@ -1817,6 +1830,7 @@ const FolderModal = ({
 interface ModalProps {
   close(): void;
   renameFunc(): Promise<void>;
+  loading: boolean;
   filename: string;
   setNewRelativePath(newRelativePath: string): void;
   newRelativePath: string;
@@ -1826,6 +1840,7 @@ const RenameModal = ({
   parser,
   close,
   renameFunc,
+  loading,
   filename,
   newRelativePath,
   setNewRelativePath,
@@ -1867,9 +1882,11 @@ const RenameModal = ({
                 // error is already handled by renameFunc
               }
             }}
-            disabled={!newRelativePath || newRelativePath === filename}
+            disabled={
+              loading || !newRelativePath || newRelativePath === filename
+            }
           >
-            Rename
+            {loading ? 'Loading settings…' : 'Rename'}
           </Button>
         </ModalActions>
       </PopupModal>

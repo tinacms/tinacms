@@ -46,6 +46,8 @@ type Request = { query: string; variables: Variables; branch: string };
 
 const isMutation = ({ query }: { query: string }) =>
   /^\s*(#graphql)?\s*mutation/.test(query);
+const isDocumentFetch = ({ query }: { query: string }) =>
+  query.includes('_values');
 const isNameCheck = ({ query }: { query: string }) =>
   query.includes('document(collection: $collection');
 
@@ -253,6 +255,7 @@ let location = '';
 let goBack = () => {};
 let goTo = (_path: string) => {};
 let switchBranch = (_branch: string) => {};
+let setSettings = (_state?: 'loading' | 'failed') => {};
 const Probe = () => {
   location = useLocation().pathname;
   const navigate = useNavigate();
@@ -264,12 +267,17 @@ const Probe = () => {
 const renderPage = async (
   backend: Backend,
   path = '/collections/post/~',
-  { history = [] as string[] } = {}
+  {
+    history = [] as string[],
+    settings = undefined as 'loading' | 'failed' | undefined,
+  } = {}
 ) => {
   const App = () => {
     const [branch, setBranch] = React.useState('main');
     backend.tina.branch = branch;
     switchBranch = setBranch;
+    const [projectSettings, setProjectSettings] = React.useState(settings);
+    setSettings = setProjectSettings;
     return (
       <CMSContext.Provider
         value={{
@@ -278,7 +286,11 @@ const renderPage = async (
           state: {} as never,
         }}
       >
-        <BranchDataProvider currentBranch={branch} setCurrentBranch={setBranch}>
+        <BranchDataProvider
+          currentBranch={branch}
+          setCurrentBranch={setBranch}
+          projectSettings={projectSettings}
+        >
           <ModalProvider>
             <MemoryRouter initialEntries={[...history, path]}>
               <Probe />
@@ -817,6 +829,9 @@ describe('CollectionListPage on a protected branch', () => {
     await findPrompt();
     save();
     await waitFor(() => expect(folderRows('a')).toHaveLength(1));
+    // the list reloads a render after the branch changes
+    await flush();
+    await waitFor(() => expect(folderRows('a')).toHaveLength(1));
 
     await openFolder('a');
     expect(location).toBe('/collections/post/~/a');
@@ -1175,6 +1190,114 @@ describe('CollectionListPage on a protected branch', () => {
     expect(rowNames()).not.toContain('hello');
   });
 
+  it.each([
+    ['is not saved yet', 'other'],
+    ['is for the renamed document', 'hello'],
+  ])(
+    'closes a Delete prompt that %s when the branch changes',
+    async (_, name) => {
+      const backend = createBackend();
+      const finish = lateWorkflow(backend);
+      await renderPage(backend, '/collections/post/~', fromFlatList);
+
+      await rename('hello', 'bye');
+      await saveThenBack(backend);
+      await openRowAction(name, 'Delete');
+      await findPrompt();
+      await finish();
+
+      expect(backend.tina.branch).toBe('tina/posts/hello-rename');
+      expect(queryPrompt()).toBeNull();
+      expect(screen.queryByText(`Delete ${name}.mdx`)).toBeNull();
+      expect(backend.mutations()).toEqual([]);
+      expect(backend.requests.filter(isDocumentFetch)).toEqual([]);
+      expect(backend.cms.alerts.error).not.toHaveBeenCalled();
+    }
+  );
+
+  it('lets a sent Delete finish when another save changes the branch', async () => {
+    const backend = createBackend();
+    const finishRename = lateWorkflow(backend);
+    await renderPage(backend, '/collections/post/~', fromFlatList);
+
+    await rename('hello', 'bye');
+    await saveThenBack(backend);
+    const finishDelete = lateWorkflow(backend);
+    await openRowAction('other', 'Delete');
+    await findPrompt();
+    save();
+    await waitFor(() =>
+      expect(backend.tina.executeEditorialWorkflow).toHaveBeenCalledTimes(2)
+    );
+    await finishRename();
+    expect(screen.queryByText(/Delete other/)).toBeNull();
+    expect(backend.requests.filter(isDocumentFetch)).toEqual([]);
+    await finishDelete();
+
+    expect(backend.mutations()).toEqual([]);
+    expect(backend.files[backend.tina.branch]).not.toContain('other.mdx');
+    expect(rowNames()).not.toContain('other');
+  });
+
+  const nameDialogs = [
+    {
+      action: 'Rename',
+      confirm: 'Rename',
+      open: async () => {
+        await openRowAction('hello', 'Rename');
+        fireEvent.change(renameInput(), { target: { value: 'bye' } });
+      },
+    },
+    {
+      action: 'Add Folder',
+      confirm: 'Create',
+      open: async () => {
+        openAddFolder();
+        fireEvent.change(folderInput(), { target: { value: 'drafts' } });
+      },
+    },
+  ];
+
+  it.each(nameDialogs)(
+    'holds $action back until the project settings have loaded',
+    async ({ open, confirm }) => {
+      const backend = createBackend();
+      await renderPage(backend, '/collections/post/~', {
+        settings: 'loading',
+      });
+
+      await open();
+      const button = screen.getByRole('button', {
+        name: 'Loading settings…',
+      }) as HTMLButtonElement;
+      expect(button.disabled).toBe(true);
+      await act(async () => setSettings(undefined));
+      click(confirm);
+      await findPrompt();
+      expect(backend.mutations()).toEqual([]);
+    }
+  );
+
+  it.each(nameDialogs)(
+    'sends nothing for $action when the project settings failed to load',
+    async ({ open, confirm }) => {
+      const backend = createBackend();
+      backend.state.editorialWorkflow = false;
+      await renderPage(backend, '/collections/post/~', { settings: 'failed' });
+
+      await open();
+      click(confirm);
+      await flush();
+
+      expect(backend.cms.alerts.error).toHaveBeenCalledWith(
+        "Couldn't load the project settings. Nothing was changed. Reload the page and try again."
+      );
+      expect(screen.getByRole('button', { name: confirm })).toBeTruthy();
+      expect(backend.mutations()).toEqual([]);
+      expect(backend.nameChecks()).toEqual([]);
+    }
+  );
+
   it.each([['./docs'], ['docs/.'], ['.']])(
     'treats the folder name %s without its dots',
     async (name) => {
@@ -1288,8 +1411,8 @@ describe('CollectionListPage on a protected branch', () => {
 
     await waitFor(() => expect(queryPrompt()).toBeNull());
     await flush();
-    // Delete's own prompt leaves the list as it was
-    expect(backend.lastListing().branch).toBe('main');
+    await waitFor(() => expect(rowNames()).not.toContain('hello'));
+    expect(backend.lastListing().branch).toBe(backend.tina.branch);
     expect(backend.workflowOps()).toEqual([
       {
         query: DELETE_DOCUMENT_GQL,

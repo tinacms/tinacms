@@ -153,8 +153,8 @@ export const CreateBranchModal = ({
 
     if (success) onSuccess?.(abortController.signal.aborted, branchName);
 
-    // Cancelled mid-run (modal closed, branch renamed, another save started, or
-    // unmounted): skip `close` and analytics, only report a sent failure.
+    // Cancelled mid-run: modal closed, branch renamed, another save started, or
+    // unmounted.
     if (abortController.signal.aborted) {
       if (error) onFailureAfterLeaving?.();
       return;
