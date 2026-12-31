@@ -1,5 +1,18 @@
 # next-tinacms-cloudinary
 
+## 24.0.7
+
+### Patch Changes
+
+- [#8226](https://github.com/tinacms/tinacms/pull/8226) [`bb480dc`](https://github.com/tinacms/tinacms/commit/bb480dc5a83698e76da154c65d970c8544f1c74a) Thanks [@joshbermanssw](https://github.com/joshbermanssw)! - Keep non-English filenames when uploading to DigitalOcean Spaces: `ä.jpg` was saved as `Ã¤.jpg`.
+
+- [#8225](https://github.com/tinacms/tinacms/pull/8225) [`c08e326`](https://github.com/tinacms/tinacms/commit/c08e326d2cb09fc8b5df874f2b1cf768952e1d86) Thanks [@joshbermanssw](https://github.com/joshbermanssw)! - Open and page through media folders whose name has `&`, `+` or `#`.
+
+  Write `uploadDir` unencoded, because the media list now uses its literal name, as uploads do (`album%20one` used to list `album one`).
+
+- Updated dependencies [[`feb1a27`](https://github.com/tinacms/tinacms/commit/feb1a2794667ac41b71a4beafb795d99b94b6dce)]:
+  - tinacms@3.15.5
+
 ## 24.0.6
 
 ### Patch Changes

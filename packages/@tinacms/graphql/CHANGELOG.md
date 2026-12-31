@@ -1,5 +1,11 @@
 # tina-graphql
 
+## 4.2.1
+
+### Patch Changes
+
+- [#8223](https://github.com/tinacms/tinacms/pull/8223) [`7f1ac72`](https://github.com/tinacms/tinacms/commit/7f1ac723c6e2c6c46187a45dde6cbeae1fc66e8b) Thanks [@joshbermanssw](https://github.com/joshbermanssw)! - Sorting a collection's folder view by a date now orders folders and documents together by date.
+
 ## 4.2.0
 
 ### Minor Changes

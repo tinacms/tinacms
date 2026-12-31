@@ -1,5 +1,15 @@
 # tinacms-cli
 
+## 4.0.8
+
+### Patch Changes
+
+- [#8281](https://github.com/tinacms/tinacms/pull/8281) [`9accf67`](https://github.com/tinacms/tinacms/commit/9accf671b566bacb960480c422d384239235ddbf) Thanks [@joshbermanssw](https://github.com/joshbermanssw)! - Support Node 26. On Node 26, `npm install @tinacms/cli` and `npm install create-tina-app` now pick the latest version. If you already installed `@tinacms/cli` 3.0.0, run `npm install @tinacms/cli@latest`, because a `^3.0.0` range never moves to 4.x.
+
+- Updated dependencies [[`feb1a27`](https://github.com/tinacms/tinacms/commit/feb1a2794667ac41b71a4beafb795d99b94b6dce), [`7f1ac72`](https://github.com/tinacms/tinacms/commit/7f1ac723c6e2c6c46187a45dde6cbeae1fc66e8b)]:
+  - tinacms@3.15.5
+  - @tinacms/graphql@4.2.1
+
 ## 4.0.7
 
 ### Patch Changes

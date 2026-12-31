@@ -1,5 +1,11 @@
 # tinacms
 
+## 3.15.5
+
+### Patch Changes
+
+- [#8236](https://github.com/tinacms/tinacms/pull/8236) [`feb1a27`](https://github.com/tinacms/tinacms/commit/feb1a2794667ac41b71a4beafb795d99b94b6dce) Thanks [@joshbermanssw](https://github.com/joshbermanssw)! - The media manager no longer leaves extra file rows or tiles behind when you filter or search after an upload.
+
 ## 3.15.4
 
 ### Patch Changes
