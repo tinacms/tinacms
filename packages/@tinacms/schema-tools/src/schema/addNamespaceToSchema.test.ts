@@ -1,3 +1,4 @@
+import { describe, expect, test } from 'vitest';
 import { addNamespaceToSchema } from './addNamespaceToSchema'; // Adjust the import path as necessary
 
 // Define a mock Node type if it's not provided
