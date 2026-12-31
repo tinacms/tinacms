@@ -39,10 +39,14 @@ const reportName = (
 ) => {
   const { checker, program, editable, optionsFor } = pass.project;
   const importDeclaration = importDeclarationOf(checker, id);
-  const specifier = importDeclaration?.moduleSpecifier;
+  const specifier =
+    importDeclaration &&
+    (ts.isImportDeclaration(importDeclaration)
+      ? importDeclaration.moduleSpecifier
+      : importDeclaration.moduleReference.expression);
   const target =
     specifier && ts.isStringLiteral(specifier)
-      ? resolveModule(specifier.text, id.getSourceFile().fileName, optionsFor)
+      ? resolveModule(specifier, optionsFor)
       : undefined;
   const loaded = target ? program.getSourceFile(target) : undefined;
   const declared = declaration?.getSourceFile();

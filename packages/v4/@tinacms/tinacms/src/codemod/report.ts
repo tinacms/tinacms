@@ -74,7 +74,7 @@ export const REASONS = {
   unreadPath:
     'This command cannot read the value. v4 does not strip a slash at an end. Check that the value has none.',
   format:
-    "The local content plugin reads md, mdx and json. Convert the documents to one of these. Write that format here. To keep YAML, name the files `.yaml`. Then write `format: 'yaml'`. Also give `tinaLocalDataLayerVitePlugin` your own adapter in `formatAdapters`. If you already do, leave this.",
+    'The local content plugin reads md, mdx and json by itself. Keep each of those names that `format` gives. The plugin reads `yaml` only from `.yaml` files, through your own adapter. For `yaml`, keep the name. If you have not already done so, give the adapter to `tinaLocalDataLayerVitePlugin` in `formatAdapters`. For any other name, convert only the documents of that format to md, mdx, json or yaml. Then change only that name. List each name once.',
   noPlugins:
     "v4 needs `plugins`. The command adds none here, because another config can read this object. If another config spreads this object, first write that config's own `plugins` after the spread. Then add `plugins: [localContentPlugin(), localMediaPlugin()]` here. Import both from `@tinacms/tinacms`.",
   noFormat:
@@ -82,7 +82,6 @@ export const REASONS = {
   build:
     'v4 takes only `publicFolder` and `outputFolder` in `build`. Check that it holds nothing else.',
   plainObject: 'Write it as a plain object. Then run again.',
-  v3Import: 'v4 has no `tinacms` package. Replace this import.',
   env: 'v4 also loads the config in the browser. Use what your bundler exposes there. Only expose public values in the browser. Keep tokens and other secrets on the server. This list covers only the files that hold the config. Check the files that the config imports too.',
 };
 

@@ -1,6 +1,6 @@
 # Codemod
 
-`tinacms codemod` moves the config of a v3 project to v4. It reads `tina/config` and follows the schema through your imports. It lists what it sees is left by file and line, with an action.
+`tinacms codemod` moves the config of a v3 project to v4. It reads `tina/config` and follows the schema through your imports. It lists what it sees is left by file and line, with an action. It also lists the v3 module names in your site code.
 
 ## The one rule for edits
 
@@ -24,6 +24,7 @@ Code that reads your collections gets the same values as before. Some things cha
 - Install `vite` and TypeScript 5 or 6 in your project. TypeScript 7 has no compiler API.
 - Commit your work. The command writes only files that git can give back.
 - Do not edit the config while the command runs.
+- A file that the command has to change can have a second hard link. Then a run without `--dry-run` stops and writes no file. Replace that file with a copy of it.
 - The v3 package `@tinacms/cli` owns the `tinacms` command. While you have that package, use this command:
 
   ```sh
@@ -57,6 +58,55 @@ The exit code is 1 only when the command cannot run.
 - A `media.tina.mediaRoot` that is a string in place. It also goes to the `localMediaPlugin` that the command adds.
 - The type `Collection`.
 
+## The site section
+
+The site section lists where your project still names v3 packages. The command changes nothing that this section lists.
+
+### Source files
+
+The command searches the files that git lists under the root with one of these endings: `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.mts`, `.cts`, `.cjs`, `.astro`, `.vue` and `.svelte`. It does not search `node_modules` or `__generated__` folders.
+
+It lists each line that holds one of these names in quotes:
+
+- `tinacms`, or a path that starts with `tinacms/`.
+- A package in [`DEPRECATIONS.md`](../../../DEPRECATIONS.md) or [`INTEGRATIONS.md`](../../../INTEGRATIONS.md), or a path inside one.
+- A path with `tina/__generated__` in it. The command reads a path that starts with `.` from the folder of its file.
+
+A listed line is not always an import. It can be a comment or a bundler option. The command also lists each name of a default import, of `import { … }` and of `export { … } from`. For an `.astro`, `.vue` or `.svelte` file, the command lists no imported names.
+
+### `package.json`
+
+The command lists each script with the word `tinacms`. The package name `@tinacms/tinacms` does not count. The command does not list the script when a v4 command follows each such word:
+
+- `codegen` or `search`.
+- `init` or `codemod` with nothing after it, or with a v4 option after it. The v4 options are `--root`, `--config`, `--dry-run`, `--check`, `-h` and `--help`. The command does not check that `init` or `codemod` takes the option.
+
+Quotes around one word alone change nothing. These forms are not v4 commands. The command lists them:
+
+- `init backend`. v4 has no `init backend`.
+- `--rootPath` after `init` or `codemod`. Use `--root`.
+- `codemod move-tina-folder`. v4 has no `move-tina-folder`.
+- Any other word after `init` or `codemod`.
+
+The command also lists a script that names `@tinacms/cli`, with or without a version. That is the v3 CLI. `npx`, `bunx`, `pnpm dlx`, `yarn dlx` or `npm exec` can start this package. Then the command also reads the next word as a word after `tinacms`.
+
+It also lists each v3 package in the dependencies. An npm alias can name a v3 package, as `"cms": "npm:tinacms@^3"` does. That package then counts. The list shows your name for it. For any other `npm:` value, the key counts. A `@tinacms/ui` with a `workspace:` version is the v4 package. The command does not list it.
+
+v4 has no `dev` or `build` command. Run `tinacms codegen` when the schema changes. Start the site with its own command. Build it with its own command too. In place of `tinacms search-index`, run `tinacms search reindex`.
+
+### Files that the command cannot read
+
+The site section lists a source file or a `package.json` that the command cannot read. Restore read access. Then run the same command again. An unreadable config file stops the run.
+
+### How the v4 calls differ
+
+Change these calls by hand. A new module path alone breaks the page.
+
+- `useTina` from `@tinacms/tinacms/adapters/react` takes `{ data, document }`. v3 takes `{ query, variables, data }`. v4 returns `data`, `isEditing` and `tinaField`.
+- `tinaField` takes `(address, document)`. v3 takes `(object, property)`. v4 returns attributes. Spread them on the element.
+- `TinaMarkdown` does not take `null` or `undefined` as `content`. A `table` component gets its rows as `children`, not as `tableRows`.
+- v4 has no generated client.
+
 ## What you do by hand
 
 - Fields, templates, blocks and embeds. Write them with the `t.*` builders.
@@ -66,7 +116,7 @@ The exit code is 1 only when the command cannot run.
 - `media`, a `path` with a slash at an end and `ui.allowedActions`. They stay until you change them.
 - Code that the command cannot read: function calls, ternaries, computed keys and `let`.
 - Code in `node_modules`, in a file that git ignores, or outside the root.
-- The site code, the custom field components and `package.json`.
+- The site code, the custom field components and `package.json`. The command never edits them.
 
 Other code can read an object that you change. Search your project for its name first.
 
@@ -75,7 +125,8 @@ Other code can read an object that you change. Search your project for its name 
 The command does not check these:
 
 - Settings inside `t.*` calls, or beside them in a template.
-- Imports of `tinacms` outside the schema files, or in another form than `import … from`.
+- A module name that your code builds from parts.
+- Other file types, such as `.mdx`, `.css` and `.json`. It reads only `package.json` of the JSON files.
 
 `tinacms codegen` and the type checker name most of what is left. `git grep tinacms` finds every other use of the package.
 
@@ -84,6 +135,7 @@ The type checker reads a JavaScript file only with `// @ts-check` or `checkJs`. 
 ## Notes for v4
 
 - A `format` of `yaml` needs an adapter of your own in `formatAdapters` of `tinaLocalDataLayerVitePlugin`. The command `tinacms search reindex` cannot read YAML.
+- The list also names a `format` that the command cannot read, such as `FORMATS.posts`. If that `format` gives only `md`, `mdx` or `json`, keep it.
 - `static` and `accept` of `media` have no setting in v4. A media plugin of your own can do both.
 - v3 stores an image as `/uploads/hero.jpg`. v4 stores `hero.jpg`. The command changes no document. A `t.image` field cannot save the v3 form.
 - `required()` has no effect on a boolean field.
