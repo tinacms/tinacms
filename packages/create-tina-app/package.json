@@ -1,6 +1,6 @@
 {
     "name": "create-tina-app",
-    "version": "2.2.6",
+    "version": "2.2.7",
     "type": "module",
     "main": "dist/index.js",
     "files": [

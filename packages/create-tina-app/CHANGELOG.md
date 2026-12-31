@@ -1,5 +1,11 @@
 # create-tina-app
 
+## 2.2.7
+
+### Patch Changes
+
+- [#8281](https://github.com/tinacms/tinacms/pull/8281) [`9accf67`](https://github.com/tinacms/tinacms/commit/9accf671b566bacb960480c422d384239235ddbf) Thanks [@joshbermanssw](https://github.com/joshbermanssw)! - Support Node 26. On Node 26, `npm install @tinacms/cli` and `npm install create-tina-app` now pick the latest version. If you already installed `@tinacms/cli` 3.0.0, run `npm install @tinacms/cli@latest`, because a `^3.0.0` range never moves to 4.x.
+
 ## 2.2.6
 
 ### Patch Changes

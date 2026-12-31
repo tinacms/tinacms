@@ -1,5 +1,18 @@
 # next-tinacms-s3
 
+## 24.0.6
+
+### Patch Changes
+
+- [#8225](https://github.com/tinacms/tinacms/pull/8225) [`c08e326`](https://github.com/tinacms/tinacms/commit/c08e326d2cb09fc8b5df874f2b1cf768952e1d86) Thanks [@joshbermanssw](https://github.com/joshbermanssw)! - Open and page through media folders whose name has `&`, `+` or `#`.
+
+  Write `uploadDir` unencoded, because the media list now uses its literal name, as uploads do (`album%20one` used to list `album one`).
+
+- [#8236](https://github.com/tinacms/tinacms/pull/8236) [`feb1a27`](https://github.com/tinacms/tinacms/commit/feb1a2794667ac41b71a4beafb795d99b94b6dce) Thanks [@joshbermanssw](https://github.com/joshbermanssw)! - Deleting a file just uploaded to a folder no longer deletes a file of the same name at the media root. The uploaded item's `id` now includes its folder.
+
+- Updated dependencies [[`feb1a27`](https://github.com/tinacms/tinacms/commit/feb1a2794667ac41b71a4beafb795d99b94b6dce)]:
+  - tinacms@3.15.5
+
 ## 24.0.5
 
 ### Patch Changes
