@@ -49,12 +49,15 @@ export function useTakeSavedVersion(): (
       if (!entry) return false;
       const shape = documentShapeOf(collection, entry.document[TEMPLATE_KEY]);
       if (!shape) return false;
-      const theirs = ingestShape(entry.document, shape, {
-        documentPath: path,
-        registry,
-      });
+      const theirs = ingestShape(
+        entry.document,
+        shape,
+        { documentPath: path, registry },
+        entry.revision
+      );
       const store = useFormStore.getState();
-      if (!store.setAsideForConflict(formId, toFormValues(theirs))) {
+      const values = toFormValues(theirs);
+      if (!store.setAsideForConflict(formId, values, entry.revision)) {
         return false;
       }
       readFormBindings(formId)?.reset(theirs);

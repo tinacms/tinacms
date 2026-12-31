@@ -25,11 +25,16 @@ import {
 } from '../core/form/hooks';
 import { ingestShape } from '../core/form/ingest';
 import {
+  AmbiguousItemsError,
+  withoutStoredItemMarks,
+} from '../core/form/stored-items';
+import {
   type PluginManifest,
   resolveClientSegments,
   type TinaStoreState,
 } from '../core/plugin';
 import { initializePlugins, validateCapabilityGraph } from '../core/resolve';
+import { STORED_ITEM_KEY } from '../core/schema/children';
 import type { DocumentShape, TinaDocument } from '../core/schema/types';
 import { createScreenRegistry } from '../core/screen/registry';
 import { createGlobalNav } from '../core/slot/global-nav';
@@ -240,20 +245,22 @@ export function TinaProvider({
 const seedSignatureOf = (
   formId: FormId,
   userId: DraftUserScope,
-  seedValues: TinaDocument
+  seedValues: TinaDocument,
+  isKept: boolean
 ) =>
   JSON.stringify([
     formId,
     userId === undefined ? 'unscoped' : userId,
     seedValues,
+    isKept,
   ]);
 
 const readKeptSeed = (
   formId: FormId,
   ingested: TinaDocument,
-  equal: ReturnType<typeof fieldEqualityFor>
+  revision: string | undefined
 ) => {
-  const scope = readOpeningScope(formId, toFormValues(ingested));
+  const scope = readOpeningScope(formId, toFormValues(ingested), revision);
   if (!scope) return { seed: null, errors: {} };
   return {
     seed: toDocument(scope.values),
@@ -267,6 +274,7 @@ const syncSeededForm = (
   formId: FormId,
   userId: DraftUserScope,
   ingested: TinaDocument,
+  revision: string | undefined,
   equal: ReturnType<typeof fieldEqualityFor>,
   seedValues: TinaDocument,
   keptSeed: TinaDocument | null,
@@ -281,6 +289,7 @@ const syncSeededForm = (
   const savedHere =
     seededFormId.current === formId &&
     isEdited(before) &&
+    before.revision === revision &&
     valuesEqual(incoming, before.baseline, equal);
   // The document this form just saved, read back with other keys: the parser's
   // own keys in place of keys the editor minted (rich-text anchors, ADR-009 §5).
@@ -292,9 +301,16 @@ const syncSeededForm = (
     valuesEqual(incoming, before.values, equal) &&
     JSON.stringify(incoming) !== JSON.stringify(before.values);
   seededFormId.current = formId;
-  useFormStore.getState().registerForm(formId, incoming, equal);
+  useFormStore.getState().registerForm(formId, incoming, equal, revision);
   useFormStore.getState().registerCollection(formId, collectionName);
-  const signature = seedSignatureOf(formId, userId, seedValues);
+  // The form can hold newer values than its kept seed. A document that takes the
+  // place of the seed resets the form, also when both read the same.
+  const signature = seedSignatureOf(
+    formId,
+    userId,
+    seedValues,
+    seedValues === keptSeed
+  );
   if (seededSignature.current === null) {
     seededSignature.current = signature;
     return;
@@ -382,11 +398,17 @@ const buildStaleDraftActions = (
     cause: causeOf(newest, ingested, equal),
     leftoverFields: shown,
     resume: () => {
-      const values = readFormStore().resumeWaiting(formId);
-      if (!values) return;
-      resetForm(toDocument(values));
-      advanceSeedKey(formId);
-      dropFieldTargets();
+      try {
+        const values = readFormStore().resumeWaiting(formId, collection.fields);
+        if (!values) return true;
+        resetForm(toDocument(values));
+        advanceSeedKey(formId);
+        dropFieldTargets();
+        return true;
+      } catch (cause) {
+        if (cause instanceof AmbiguousItemsError) return false;
+        throw cause;
+      }
     },
     copies,
     discard: (shown) => readFormStore().discardWaiting(formId, shown),
@@ -429,10 +451,14 @@ const notifyWatchedFieldChange = (
   // every held server message. A list action has already moved the form's
   // errors to new addresses, so the whole form is judged again by the client rules.
   if (endServerErrorsIfChanged(formId, values).length > 0) revalidate();
-  if (name === undefined) return;
+  // The place of a list item is bookkeeping, so its change is no edit.
+  if (name === undefined || name.endsWith(`.${STORED_ITEM_KEY}`)) return;
   runOnChange(
     formHooks,
-    { address: toFieldAddress(name), value: get(values, name) },
+    {
+      address: toFieldAddress(name),
+      value: withoutStoredItemMarks(get(values, name)),
+    },
     { formId, path, collection }
   );
   // react-hook-form refreshes the edited field only, so a rule on one of its
@@ -469,6 +495,7 @@ const resolveSeedValues = (
 function useDocumentIngestion(
   path: string,
   document: TinaDocument | undefined,
+  revision: string | undefined,
   collection: DocumentShape,
   registry: ReturnType<typeof createFieldRegistry>,
   hooks: ReturnType<typeof createFormHookRegistry>
@@ -482,8 +509,8 @@ function useDocumentIngestion(
     [path, registry]
   );
   const ingested = useMemo(
-    () => ingestShape(document, collection, transformContext),
-    [document, collection, transformContext]
+    () => ingestShape(document, collection, transformContext, revision),
+    [document, collection, transformContext, revision]
   );
   const equal = useMemo(
     () => fieldEqualityFor(collection.fields, transformContext),
@@ -496,6 +523,7 @@ function useSeededFormSync(
   formId: FormId,
   userId: DraftUserScope,
   ingested: TinaDocument,
+  revision: string | undefined,
   equal: ReturnType<typeof fieldEqualityFor>,
   seedValues: TinaDocument,
   keptSeed: TinaDocument | null,
@@ -529,6 +557,7 @@ function useSeededFormSync(
       formId,
       userId,
       ingested,
+      revision,
       equal,
       seedValues,
       keptSeed,
@@ -542,6 +571,7 @@ function useSeededFormSync(
     formId,
     userId,
     ingested,
+    revision,
     seedValues,
     keptSeed,
     resetForm,
@@ -559,7 +589,15 @@ function useSeededFormSync(
     discardFormEdits(formId, resetForm, advanceSeedKey, dropFieldTargets);
   }, [formId, resetForm, advanceSeedKey, dropFieldTargets, view]);
 
-  return { seedKey, advanceSeedKey, discardEdits, dropFieldTargets, view };
+  const isLastReseed = () => seedKey === `${formId}#${reseeds.current}`;
+  return {
+    seedKey,
+    isLastReseed,
+    advanceSeedKey,
+    discardEdits,
+    dropFieldTargets,
+    view,
+  };
 }
 
 function useFormMethodSubscriptions(
@@ -609,6 +647,8 @@ export interface FormProviderProps {
   collection: DocumentShape;
   path: string;
   document?: TinaDocument;
+  /** The version that `document` is, when the content provider names one. */
+  revision?: string;
   onSave?: SaveHandler;
   /** Set for a document that has no file yet: Discard drops its copy and calls this. */
   onDiscardNew?: () => void;
@@ -619,6 +659,7 @@ export function FormProvider({
   collection,
   path,
   document,
+  revision,
   onSave,
   onDiscardNew,
   children,
@@ -634,6 +675,7 @@ export function FormProvider({
   const { formHooks, ingested, equal } = useDocumentIngestion(
     path,
     document,
+    revision,
     collection,
     registry,
     hooks
@@ -642,17 +684,23 @@ export function FormProvider({
   // because RHF replaces its full error state each time the `errors` option changes
   // identity — a rebuild on each document would overwrite the live errors of the user.
   const kept = useMemo(
-    () => readKeptSeed(formId, ingested, equal),
+    () => readKeptSeed(formId, ingested, revision),
     [formId, userId]
   );
   // Whether the scope still keeps its values against the document of this render. A
   // clean scope stops keeping them when another writer changes the file, so the test
   // must follow the document, not only the form id.
   const keepsIncoming = useMemo(
-    () => readOpeningScope(formId, toFormValues(ingested)) !== undefined,
-    [formId, userId, ingested, equal]
+    () =>
+      readOpeningScope(formId, toFormValues(ingested), revision) !== undefined,
+    [formId, userId, ingested, equal, revision]
   );
-  const seedValues = resolveSeedValues(keepsIncoming, kept.seed, ingested);
+  // The kept values seed the form only until it loads another version. After that
+  // they are out of date, also when the store keeps newer values again.
+  const [spent, setSpent] = useState<typeof kept | null>(null);
+  if (!keepsIncoming && kept.seed !== null && spent !== kept) setSpent(kept);
+  const keptSeed = spent === kept ? null : kept.seed;
+  const seedValues = resolveSeedValues(keepsIncoming, keptSeed, ingested);
   const resolver = buildFormResolver(collection, registry, validators, formId);
   const methods = useForm<TinaDocument>({
     defaultValues: seedValues,
@@ -675,19 +723,26 @@ export function FormProvider({
   const rememberSaved = useCallback((values: TinaDocument) => {
     savedOver.current ??= values;
   }, []);
-  const { seedKey, advanceSeedKey, discardEdits, dropFieldTargets, view } =
-    useSeededFormSync(
-      formId,
-      userId,
-      ingested,
-      equal,
-      seedValues,
-      kept.seed,
-      methods.reset,
-      dropUploadTargets,
-      collection.name,
-      rememberSaved
-    );
+  const {
+    seedKey,
+    isLastReseed,
+    advanceSeedKey,
+    discardEdits,
+    dropFieldTargets,
+    view,
+  } = useSeededFormSync(
+    formId,
+    userId,
+    ingested,
+    revision,
+    equal,
+    seedValues,
+    keptSeed,
+    methods.reset,
+    dropUploadTargets,
+    collection.name,
+    rememberSaved
+  );
 
   const waiting = useFormStore((state) => offeredCopies(state, formId));
   const staleDraftActions = useMemo(
@@ -749,6 +804,7 @@ export function FormProvider({
           rememberSaved({ ...methods.getValues() });
           methods.setValue(address, value);
         },
+        settleValue: (address, value) => methods.setValue(address, value),
         setServerErrors: (errors) => {
           for (const [address, messages] of Object.entries(errors)) {
             methods.setError(address, toFieldErrorEntry(messages));
@@ -794,6 +850,8 @@ export function FormProvider({
     }
   }, [formId, view, methods, collection, registry]);
   const keepLevelsThroughSave = useEffectEvent(() => {
+    // The save's new document can reseed the form again, which needs the snapshot too.
+    if (!isLastReseed()) return;
     const before = savedOver.current;
     savedOver.current = null;
     const { openLevels, showLevels } = view.getState();

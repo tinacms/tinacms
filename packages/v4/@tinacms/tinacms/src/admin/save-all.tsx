@@ -11,29 +11,29 @@ import { ContentError } from '../core/content/contract';
 import { resolveFormHooks } from '../core/form/hooks';
 import type { CollectionSchema } from '../core/schema/types';
 import { useBranchView } from '../editor/branch';
-import { TinaRuntimeContext } from '../editor/context';
 import {
   useCheckMovedDocument,
   useSaveDocument,
 } from '../editor/content-queries';
+import { TinaRuntimeContext } from '../editor/context';
 import { readFormBindings } from '../editor/form-bindings';
 import { isConflictError, useTakeSavedVersion } from '../editor/save-conflict';
 import {
   AfterSaveHookError,
   FormValidationError,
+  isServerFieldRefusal,
   type SaveStage,
   StaleSaveError,
-  isServerFieldRefusal,
   saveDocument,
 } from '../editor/save-pipeline';
 import {
   type FormId,
-  type SaveAllResult,
-  type ScopeTicket,
-  formStatus,
   formEntries,
+  formStatus,
   isEdited,
   isStaleTicket,
+  type SaveAllResult,
+  type ScopeTicket,
   summarizeSaves,
   takeScopeTicket,
   useAnyFormDirty,
@@ -42,11 +42,11 @@ import {
   useSaveAllFailureCount,
   useSaveAllState,
 } from '../form/form-store';
-import { formatAdminRoute } from './routing';
+import { dismissSaveFailedToast } from './document-form';
 import { firstInvalidField } from './first-invalid-field';
 import { revealForm } from './one-view';
+import { formatAdminRoute } from './routing';
 import { saveFailureWords } from './save-failure';
-import { dismissSaveFailedToast } from './document-form';
 import { statusWords } from './status-words';
 
 const FOCUS_CLICK_MS = 400;
@@ -176,12 +176,13 @@ function useSaveAllRun(): () => Promise<string> {
             () => readFormBindings(formId),
             {
               check,
-              write: (value) =>
+              write: (value, origin) =>
                 save({
                   collection: collection.name,
                   path: formId,
                   value,
                   isNew,
+                  origin,
                 }),
               onStage: (next) => {
                 stage = next;

@@ -3,33 +3,33 @@ import { takenBy } from '@tinacms/ui/lib/branch-name';
 import { create } from 'zustand';
 import { branchSliceOf } from '../core/branch/contract';
 import { isProviderRefusalError } from '../core/content/contract';
-import type { TinaDocument } from '../core/schema/types';
 import { resolveFormHooks } from '../core/form/hooks';
-import type { SavedDocument, TinaRuntime } from '../editor/context';
+import type { TinaDocument } from '../core/schema/types';
+import type { SavedDocument, SaveOrigin, TinaRuntime } from '../editor/context';
 import { readFormBindings } from '../editor/form-bindings';
+import { type ConflictTarget, isConflictError } from '../editor/save-conflict';
 import {
   AfterSaveHookError,
   AfterSaveHookWarning,
-  FormValidationError,
-  type SaveSteps,
-  type SaveTarget,
-  StaleSaveError,
-  type ToastScope,
   currentToastScope,
+  FormValidationError,
   hasKeptAfterSave,
   isServerFieldRefusal,
   markKeptAfterSaveOffered,
   retryAfterSave,
+  type SaveSteps,
+  type SaveTarget,
+  StaleSaveError,
   saveDocument,
+  type ToastScope,
 } from '../editor/save-pipeline';
-import { isConflictError, type ConflictTarget } from '../editor/save-conflict';
 import {
   type FormId,
-  type ScopeTicket,
   formStatus,
-  openFormIds,
   isStaleTicket,
+  openFormIds,
   readSaveOrSaveAllRunning,
+  type ScopeTicket,
   takeScopeTicket,
   useFormStore,
 } from '../form/form-store';
@@ -127,6 +127,7 @@ export type SaveWrite = (input: {
   collection: string;
   path: string;
   value: TinaDocument;
+  origin?: SaveOrigin;
 }) => Promise<SavedDocument | void>;
 
 export interface BranchSaveDeps {
@@ -555,8 +556,13 @@ async function saveOnNewBranch(
       ticket,
       toNewBranch: true,
       check,
-      write: (value) =>
-        write({ collection: record.collection, path: record.path, value }),
+      write: (value, origin) =>
+        write({
+          collection: record.collection,
+          path: record.path,
+          value,
+          ...(origin ? { origin } : {}),
+        }),
     });
     patch(run, { state: 'done', heldOn: branchNow(runtime) });
   } catch (cause) {

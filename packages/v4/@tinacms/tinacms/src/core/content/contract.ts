@@ -18,7 +18,20 @@ export interface DocumentSummary {
 
 export interface DocumentEntry extends DocumentSummary {
   document: TinaDocument;
+  /**
+   * Names this version of the document. A provider that gives one gets it back
+   * as the `baseRef` of the save, with the `blockOrigins`.
+   */
+  revision?: string;
 }
+
+/**
+ * The stored position of each item of each object list, or `null` for a new or
+ * duplicated item. The key is the JSON Pointer of the list in the saved value.
+ * The positions count in the document that `baseRef` names. A list with an item
+ * that the editor cannot place is left out.
+ */
+export type BlockOrigins = Record<string, (number | null)[]>;
 
 export const CONTENT_ERROR_MESSAGES = {
   unauthorized: 'Your session has ended. Sign in again.',
@@ -34,6 +47,10 @@ export const CONTENT_ERROR_MESSAGES = {
   'server-route-missing':
     "This collection runs checks on the site's server, so it needs the site's server route.",
   'write-refused': 'The content server refused this save.',
+  'unplaced-validation':
+    'A save hook changed a value, and the new value is not valid.',
+  'untraceable-items':
+    'A save hook rebuilt, replaced, copied or moved a list item, so fields that only the file holds could be lost. In the hook, change the original item or spread it: { ...item }. To delete an item and add another, use two saves.',
   'name-taken': 'A document or folder with that name already exists.',
   'invalid-path': 'That name is not allowed.',
   'invalid-template': 'Choose a template of this collection.',
@@ -46,6 +63,8 @@ export const CONTENT_ERROR_MESSAGES = {
 export const CONTENT_REFUSALS = {
   hookRejected: 'hook-rejected',
   writeRefused: 'write-refused',
+  unplacedValidation: 'unplaced-validation',
+  untraceableItems: 'untraceable-items',
   invalidTemplate: 'invalid-template',
 } as const;
 
@@ -91,8 +110,8 @@ export const parseFieldErrors = (
 
 /**
  * `message` is the sentence to show the user; `detail` is the technical reason.
- * A `hook-rejected` or `write-refused` error shows its `detail`, the message
- * the server sent.
+ * An error with a code of `CONTENT_REFUSALS` shows its `detail`, the message the
+ * server sent.
  */
 export class ContentError extends Error {
   readonly code: ContentErrorCode;
@@ -182,7 +201,9 @@ export interface ContentProvider {
   update(
     collection: string,
     path: string,
-    value: TinaDocument
+    value: TinaDocument,
+    baseRef?: string,
+    blockOrigins?: BlockOrigins
   ): Promise<DocumentEntry>;
   /** Writes a new document. A path that exists is `name-taken`. */
   create?(
@@ -232,11 +253,15 @@ export interface ContentSaveInput {
   path: string;
   value: TinaDocument;
   branch?: string;
+  baseRef?: string;
+  blockOrigins?: BlockOrigins;
 }
 
 export interface ContentSaveResult {
   entry: DocumentEntry;
   hookWarnings: string[];
+  /** Where each list item of the written document was in the sent one, when server hooks changed it. */
+  itemMoves?: BlockOrigins;
 }
 
 const INVALID_SAVE_INPUT_BRAND: unique symbol = Symbol.for(
@@ -266,6 +291,24 @@ export class ContentWriteError extends Error {
     this.name = 'ContentWriteError';
   }
 }
+
+// A validator refuses a value that a `beforeSave` hook changed so much that no
+// field of the sent document matches it. The message is the validator's own.
+const UNPLACED_VALIDATION_BRAND: unique symbol = Symbol.for(
+  'tinacms.error.unplaced-validation'
+);
+
+export class UnplacedValidationError extends Error {
+  readonly [UNPLACED_VALIDATION_BRAND] = true;
+
+  constructor(message: string) {
+    super(message);
+    this.name = 'UnplacedValidationError';
+  }
+}
+
+export const isUnplacedValidationError = (value: unknown): value is Error =>
+  hasErrorBrand(value, UNPLACED_VALIDATION_BRAND);
 
 // The Backend refuses a save whose document fails the collection's validators
 // (ADR-028 §9). `fieldErrors` maps each field address to its messages.
@@ -307,6 +350,7 @@ const PROVIDER_REFUSAL_CODES = [
   'invalid-template',
   'folder-not-owned',
   'conflict',
+  'untraceable-items',
 ] as const satisfies readonly ContentErrorCode[];
 
 export type ProviderRefusalCode = (typeof PROVIDER_REFUSAL_CODES)[number];

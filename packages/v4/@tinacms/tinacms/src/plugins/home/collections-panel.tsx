@@ -13,6 +13,7 @@ import {
   type CollectionList,
   useCollectionLists,
 } from '../../editor/collection-lists';
+import { useContentSlice } from '../../editor/hooks';
 
 const countOf = (list: CollectionList | undefined): string | undefined => {
   if (list?.status !== 'ready') return undefined;
@@ -21,6 +22,7 @@ const countOf = (list: CollectionList | undefined): string | undefined => {
 };
 
 export function CollectionsPanel({ tier }: { tier: Tier }) {
+  const content = useContentSlice();
   const { collections: all } = useTinaSchema();
   const collections = all.filter(isListedCollection);
   const { navigate } = useAdminRoute();
@@ -121,7 +123,7 @@ export function CollectionsPanel({ tier }: { tier: Tier }) {
             title: entry.label,
             meta: entry.count,
             metaLoading: entry.isLoading,
-            actionLabel: 'New',
+            actionLabel: content.create ? 'New' : undefined,
             actionAria: `New ${entry.label} document`,
             actionDisabled: true,
             onOpen: entry.open,

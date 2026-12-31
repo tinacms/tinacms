@@ -3,17 +3,32 @@ import type { FieldAddress } from '../core/field/address';
 import { toFieldAddress } from '../core/field/address';
 import type { ValidatorRegistry } from '../core/field/contract';
 import type { FieldRegistry } from '../core/field/registry';
-import {
-  captureListItems,
-  withoutStoredSentinels,
-  writesBetween,
-} from '../core/form/absent';
+import { withoutStoredSentinels, writesBetween } from '../core/form/absent';
+import { jsonEqual } from '../core/form/deep-equal';
 import {
   type FormHooks,
   runAfterSaveHooks,
   runBeforeSave,
 } from '../core/form/hooks';
 import { digestShape, ingestShape } from '../core/form/ingest';
+import {
+  blockOriginsOf,
+  captureListItems,
+  copyWithMarks,
+  fieldErrorsBefore,
+  keepUnchangedFields,
+  markNewItems,
+  markOwnItems,
+  movePlaces,
+  placesAfterSave,
+  placesEveryHeld,
+  placesForSentinels,
+  savedIndexIn,
+  traceHooks,
+  undeclaredItemsOf,
+  withoutHiddenMarks,
+  withoutStoredItemMarks,
+} from '../core/form/stored-items';
 import {
   documentShapeOf,
   omitTemplate,
@@ -29,6 +44,7 @@ import {
   type FormId,
   type FormValues,
   formStatus,
+  isEdited,
   isStaleTicket,
   type SavePhase,
   type ScopeTicket,
@@ -38,7 +54,7 @@ import {
   useFormStore,
   valuesEqual,
 } from '../form/form-store';
-import type { SavedDocument, SaveHandler } from './context';
+import type { SavedDocument, SaveHandler, SaveOrigin } from './context';
 import { type FormBindings } from './form-bindings';
 import type { FormViewStore } from './form-view-state';
 import { validateDocument } from './resolver';
@@ -87,16 +103,46 @@ interface Adopted {
   values: FormValues;
 }
 
+// Names the items that this save adds, in the form and in the store, so that the
+// saved positions reach them even when the editor moves them during the write. A
+// provider that gives no revision has no use for them.
+const markNewItemsInForm = (
+  formId: FormId,
+  shape: DocumentShape,
+  bindings: FormBindings | undefined
+) => {
+  const store = useFormStore.getState();
+  const open = store.forms[formId];
+  if (!open || (open.revision === undefined && !(isEdited(open) && open.isNew)))
+    return;
+  const mark = (values: TinaDocument) =>
+    markNewItems(values, shape.fields, open.revision);
+  store.setItemMarks(formId, toFormValues(mark(toDocument(open.values))));
+  if (!bindings) return;
+  const values = bindings.getValues();
+  const marked = mark(values);
+  for (const { name } of shape.fields) {
+    const address = toFieldAddress(name);
+    for (const write of writesBetween(address, values[name], marked[name])) {
+      bindings.settleValue(write.address, write.value);
+    }
+  }
+};
+
 // The mirror is compared only with its own snapshot (`mirrored`): it keeps an
 // untouched object or list field in the file's shape, which `submitted` does not.
 const adoptSavedValues = (
   formId: FormId,
   submitted: FormValues,
   mirrored: FormValues,
-  positions: ReturnType<typeof captureListItems>,
-  live: TinaDocument | undefined,
   saved: FormValues,
-  setValue: (address: FieldAddress, value: unknown) => void
+  revision: string | undefined,
+  settle: (
+    address: FieldAddress,
+    value: unknown,
+    isSubmitted: boolean
+  ) => unknown,
+  bindings: () => FormBindings | undefined
 ): (Adopted & { rewritten: boolean }) | null => {
   const store = useFormStore.getState();
   const open = store.forms[formId];
@@ -119,19 +165,14 @@ const adoptSavedValues = (
     next: unknown
   ) => {
     for (const write of writesBetween(address, current, next)) {
-      setValue(write.address, write.value);
+      bindings()?.settleValue(write.address, write.value);
     }
   };
   let rewritten = false;
   for (const address of Object.keys(saved).map(toFieldAddress)) {
     if (typed.has(address)) {
       const current = open.values[address];
-      const kept = withoutStoredSentinels(
-        current,
-        saved[address],
-        positions,
-        live?.[address]
-      );
+      const kept = settle(address, current, false);
       if (kept !== current) {
         writePaths(address, current, kept);
         stored[address] = kept;
@@ -139,13 +180,9 @@ const adoptSavedValues = (
       continue;
     }
     store.setFieldValue(formId, address, saved[address]);
-    const sent = withoutStoredSentinels(
-      submitted[address],
-      saved[address],
-      'submitted'
-    );
+    const sent = settle(address, submitted[address], true);
     if (!open.equal(address, sent, saved[address])) {
-      setValue(address, saved[address]);
+      bindings()?.setValue(address, saved[address]);
       rewritten = true;
       continue;
     }
@@ -154,7 +191,7 @@ const adoptSavedValues = (
       stored[address] = saved[address];
     }
   }
-  store.markSaved(formId, saved, stored);
+  store.markSaved(formId, saved, stored, revision);
   return {
     typed: typed.size > 0,
     values: useFormStore.getState().forms[formId]?.values ?? saved,
@@ -507,6 +544,24 @@ export const isServerFieldRefusal = (cause: unknown): cause is ContentError => {
   return false;
 };
 
+// The refusal names the document that the `beforeSave` hooks returned. The form
+// shows its messages on the items that it holds, or as one message when any item has no match.
+const refusalInForm = (
+  cause: unknown,
+  written: TinaDocument,
+  unhooked: TinaDocument
+): unknown => {
+  if (!isServerFieldRefusal(cause) || !cause.fieldErrors) return cause;
+  const { fieldErrors, message } = fieldErrorsBefore(
+    cause.fieldErrors,
+    written,
+    unhooked
+  );
+  return message !== undefined
+    ? new ContentError('unplaced-validation', message)
+    : new ContentError(cause.code, cause.detail, fieldErrors);
+};
+
 // Shows the refusal like the form's own errors: on the open form, or in the store for
 // the form that opens later. The values stay as the editor typed them.
 const showServerFieldErrors = (
@@ -584,46 +639,105 @@ export function saveDocument(
         validateWithoutForm(target);
       }
       stopIfStale();
-      const open = useFormStore.getState().forms[formId];
       const current = bindings();
+      const shape = shapeOfValues(
+        collection,
+        current
+          ? current.getValues()
+          : toDocument(useFormStore.getState().forms[formId]?.values ?? {})
+      );
+      markNewItemsInForm(formId, shape, current);
+      const open = useFormStore.getState().forms[formId];
       const values = current
         ? current.getValues()
         : toDocument(open?.values ?? {});
-      const positions = captureListItems(values);
       const submitted = structuredClone(toFormValues(values));
+      const captured = captureListItems(values, submitted);
       const mirrored = structuredClone(open?.values ?? submitted);
       const sent = structuredClone(values);
       const context = { documentPath: path, registry };
-      const shape = shapeOfValues(collection, values);
       const hookScope = { formId, path, collection: shape };
       stage('beforeSave');
-      const hooked = await runBeforeSave(
-        hooks,
-        digestShape(values, shape, context),
-        hookScope
-      );
-      const digested = pinTemplate(hooked, shape);
+      const baseRef = open?.revision;
+      const digest = digestShape(values, shape, context);
+      const document = markOwnItems(digest, shape.fields);
+      const unhooked = copyWithMarks(document);
+      const hooked = await runBeforeSave(hooks, document, hookScope);
+      const placed = keepUnchangedFields(pinTemplate(hooked, shape), unhooked);
+      const digested = withoutHiddenMarks(placed);
+      let origin: SaveOrigin | undefined;
+      if (baseRef !== undefined) {
+        const trace = traceHooks(placed, unhooked, shape.fields);
+        const held = undeclaredItemsOf(unhooked, shape.fields);
+        if (trace.losesFields((pointer) => held.has(pointer))) {
+          throw new ContentError('untraceable-items');
+        }
+        const blockOrigins = trace.originsFrom(
+          blockOriginsOf(unhooked, shape.fields, baseRef)
+        );
+        origin = { baseRef, blockOrigins };
+      }
       stopIfStale();
       stage('write');
       let saved: void | SavedDocument;
       try {
-        saved = await write?.(digested);
+        saved = await (origin ? write?.(digested, origin) : write?.(digested));
       } catch (cause) {
         stopIfStale();
-        showServerFieldErrors(target, bindings(), cause, sent);
-        throw cause;
+        const refusal = refusalInForm(cause, placed, unhooked);
+        showServerFieldErrors(target, bindings(), refusal, sent);
+        throw refusal;
       }
       stopIfStale();
       const savedDocument = saved ? saved.document : digested;
+      const revision = saved ? saved.revision : undefined;
+      const { fields } = shape;
+      const places = placesAfterSave(
+        placed,
+        fields,
+        revision ?? '',
+        savedDocument,
+        saved ? saved.itemMoves : undefined
+      );
+      const live = bindings()?.getValues();
+      const isGone = placesEveryHeld(savedDocument, fields, places);
+      const savedValues = toFormValues(
+        ingestShape(savedDocument, shape, context, revision)
+      );
+      const savedPositions = captureListItems(savedValues);
+      const sentinelPlaces = placesForSentinels(
+        places,
+        unhooked,
+        savedDocument,
+        fields,
+        revision ?? ''
+      );
       const adopted: (Adopted & { rewritten: boolean }) | null =
         adoptSavedValues(
           formId,
           submitted,
           mirrored,
-          positions,
-          bindings()?.getValues(),
-          toFormValues(ingestShape(savedDocument, shape, context)),
-          (address, value) => bindings()?.setValue(address, value)
+          savedValues,
+          revision,
+          (address, value, isSubmitted) => {
+            const settled = withoutStoredSentinels(
+              value,
+              savedValues[address],
+              savedIndexIn(
+                sentinelPlaces,
+                captured,
+                savedPositions,
+                jsonEqual(unhooked[address], savedDocument[address])
+              ),
+              isSubmitted ? value : live?.[address],
+              isSubmitted
+            );
+            const field = fields.find(({ name }) => name === address);
+            return revision === undefined || !field
+              ? withoutStoredItemMarks(settled)
+              : movePlaces(settled, field, places, isGone);
+          },
+          bindings
         );
       if (adopted) report(adopted);
       if (adopted?.rewritten) bindings()?.reseedFields();

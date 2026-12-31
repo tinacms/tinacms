@@ -1,11 +1,17 @@
 import { type FieldAddress, toFieldAddress } from '../field/address';
 import type { FieldTransformContext } from '../field/contract';
-import { fieldsOf, scalarItemOf } from '../schema/children';
+import {
+  fieldsOf,
+  isItemMark,
+  STORED_ITEM_KEY,
+  scalarItemOf,
+} from '../schema/children';
 import type { FieldSchema } from '../schema/types';
 import { ABSENT_OBJECT_KEY, isAbsentObject } from './absent';
 import { jsonEqual } from './deep-equal';
 
-// Ignore the absent sentinel on edited (non-absent) objects so first-save
+// Ignore where a list item was stored: two items that are equal otherwise can
+// swap places without a change. Ignore the absent sentinel on edited (non-absent) objects so first-save
 // adoption does not treat sentinel removal as a server-side change, while
 // untouched absent objects still compare unequal to present `{}` objects.
 const stripEditedSentinels = function (
@@ -13,6 +19,7 @@ const stripEditedSentinels = function (
   key: string,
   value: unknown
 ): unknown {
+  if (key === STORED_ITEM_KEY && isItemMark(value)) return undefined;
   if (key === ABSENT_OBJECT_KEY && !isAbsentObject(this)) {
     return undefined;
   }

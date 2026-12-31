@@ -8,6 +8,7 @@ import {
   isContentWriteError,
   isInvalidSaveInputError,
   isProviderRefusalError,
+  isUnplacedValidationError,
 } from '../core/content/contract';
 import { isHookRejectedError } from '../core/form/hooks';
 import { isRequestBodyTooLargeError } from '../core/request-body';
@@ -40,6 +41,7 @@ const PROVIDER_REFUSAL_STATUS: Record<ProviderRefusalCode, number> = {
   'invalid-template': 422,
   'folder-not-owned': 422,
   conflict: 409,
+  'untraceable-items': 422,
 };
 
 const SEARCH_ERROR_STATUS: Record<SearchErrorCode, number> = {
@@ -57,6 +59,13 @@ export const toErrorResponse = (cause: unknown, label: string): Response => {
   }
   if (isHookRejectedError(cause)) {
     return errorResponse(422, CONTENT_REFUSALS.hookRejected, cause.message);
+  }
+  if (isUnplacedValidationError(cause)) {
+    return errorResponse(
+      422,
+      CONTENT_REFUSALS.unplacedValidation,
+      cause.message
+    );
   }
   if (isInvalidSaveInputError(cause)) {
     return errorResponse(400, 'invalid-input', cause.message);

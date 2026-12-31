@@ -1,9 +1,9 @@
 import {
-  CONTENT_ERROR_MESSAGES,
-  ContentError,
   type ContentSaveInput,
+  ContentWriteError,
   type DocumentConnection,
   type DocumentEntry,
+  DocumentValidationError,
   type ListQuery,
   ProviderRefusalError,
   isProviderRefusalCode,
@@ -17,11 +17,18 @@ import { type TinaCloudOptions, createTinaCloudClient } from '../client';
 import { TINACLOUD_PLUGIN_NAME } from '../name';
 import { toContentError } from './errors';
 import { listDocuments, readDocument } from './read';
-import { createDocument, updateDocument } from './request';
+import { toDocumentEntry, updateDocument } from './request';
 
 const asProviderRefusal = (cause: unknown): unknown => {
   if (isProviderRefusalError(cause)) return cause;
   const error = toContentError(cause);
+  if (
+    error.code === 'validation' &&
+    error.fieldErrors &&
+    Object.keys(error.fieldErrors).length > 0
+  ) {
+    return new DocumentValidationError(error.fieldErrors);
+  }
   if (isProviderRefusalCode(error.code)) {
     return new ProviderRefusalError(error.code, error.message);
   }
@@ -97,33 +104,32 @@ export const createTinaCloudContentServer = (options: TinaCloudOptions) => {
         listDocuments(client, () => branchOf(branch), collection, query)
       );
     },
-    update: async ({ collection, path, value, branch }: ContentSaveInput) => {
+    update: async ({
+      collection,
+      path,
+      value,
+      branch,
+      baseRef,
+      blockOrigins,
+    }: ContentSaveInput) => {
       const target = await resolveBranch(branch);
       const document = await refusingKnownFailures(() =>
-        updateDocument(editorClient(), target, collection, path, value)
-      );
-      return { path: document._sys.path, document: document._values };
-    },
-    create: async ({ collection, path, value, branch }: ContentSaveInput) => {
-      const target = await resolveBranch(branch);
-      const client = editorClient();
-      const reader = readerClient();
-      const document = await refusingKnownFailures(async () => {
-        const existing = await readDocument(
-          reader,
-          async () => target,
+        updateDocument(
+          editorClient(),
+          target,
           collection,
-          path
-        );
-        if (existing) {
-          throw new ContentError(
-            'name-taken',
-            CONTENT_ERROR_MESSAGES['name-taken']
-          );
-        }
-        return createDocument(client, target, collection, path, value);
-      });
-      return { path: document._sys.path, document: document._values };
+          path,
+          value,
+          baseRef,
+          blockOrigins
+        )
+      );
+      return toDocumentEntry(document);
+    },
+    create: async (_input: ContentSaveInput): Promise<DocumentEntry> => {
+      throw new ContentWriteError(
+        "Creating documents through TinaCloud isn't supported yet"
+      );
     },
   } satisfies ServerSegment;
 };

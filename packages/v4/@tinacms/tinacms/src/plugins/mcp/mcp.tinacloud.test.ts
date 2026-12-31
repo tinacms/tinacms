@@ -13,6 +13,7 @@ const IDENTITY_ORIGIN = new URL(TINACLOUD_IDENTITY_URL).origin;
 
 const isIdentityUrl = (url: string): boolean =>
   new URL(url).origin === IDENTITY_ORIGIN;
+
 import { mcpPlugin } from './mcp.plugin';
 
 const MCP_URL = 'https://site.example/api/tina/mcp';
@@ -68,17 +69,7 @@ const stubTinaCloud = (
       return Response.json({
         data: {
           updateDocument: {
-            _sys: { path: variables.path },
-            _values: variables.params,
-          },
-        },
-      });
-    }
-    if (String(query).includes('createDocument')) {
-      return Response.json({
-        data: {
-          createDocument: {
-            _sys: { path: variables.path },
+            _sys: { path: variables.path, revision: 'r1' },
             _values: variables.params,
           },
         },
@@ -90,7 +81,7 @@ const stubTinaCloud = (
           document: options.absent
             ? null
             : {
-                _sys: { path: variables.path },
+                _sys: { path: variables.path, revision: 'r1' },
                 _values: options.savedValues ?? {
                   title: 'A',
                   summary: 'old',
@@ -106,8 +97,11 @@ const stubTinaCloud = (
             edges: [
               {
                 node: {
-                  _sys: { path: 'content/posts/a.mdx', relativePath: 'a.mdx' },
-                  _values: { title: 'A' },
+                  _sys: {
+                    path: 'content/posts/a.mdx',
+                    relativePath: 'a.mdx',
+                    title: 'A',
+                  },
                 },
               },
             ],
@@ -130,7 +124,7 @@ const contentCalls = (fetchMock: ReturnType<typeof vi.fn>) =>
 
 const writesOf = (fetchMock: ReturnType<typeof vi.fn>) =>
   contentCalls(fetchMock).filter(([, init]) =>
-    /updateDocument|createDocument/.test(String(init?.body))
+    String(init?.body).includes('updateDocument')
   );
 
 afterEach(() => vi.unstubAllGlobals());
@@ -202,9 +196,11 @@ describe('the MCP endpoint with tinaCloud()', () => {
       value: { path: 'content/posts/a.mdx', hookWarnings: [] },
     });
     const [write] = writesOf(fetchMock);
-    expect(JSON.parse(String(write?.[1]?.body)).variables.params).toEqual({
-      title: 'A',
-      summary: 'new',
+    expect(JSON.parse(String(write?.[1]?.body)).variables).toEqual({
+      collection: 'post',
+      path: 'content/posts/a.mdx',
+      params: { title: 'A', summary: 'new' },
+      baseRef: 'r1',
     });
     expect(new Headers(write?.[1]?.headers).get('authorization')).toBe(
       `Bearer ${ACCEPTED}`
@@ -240,8 +236,8 @@ describe('the MCP endpoint with tinaCloud()', () => {
     expect(writesOf(fetchMock)).toHaveLength(1);
   });
 
-  it('creates a document with the editor token', async () => {
-    const fetchMock = stubTinaCloud({ absent: true });
+  it('refuses to create a document, and sends nothing to content', async () => {
+    const fetchMock = stubTinaCloud();
     const outcome = await mcpClient(handler, MCP_URL, ACCEPTED).callTool(
       'create_document',
       {
@@ -251,34 +247,13 @@ describe('the MCP endpoint with tinaCloud()', () => {
       }
     );
     expect(outcome).toEqual({
-      isError: false,
-      value: { path: 'content/posts/new.mdx', hookWarnings: [] },
-    });
-    const [write] = writesOf(fetchMock);
-    expect(JSON.parse(String(write?.[1]?.body))).toMatchObject({
-      query: expect.stringContaining('createDocument'),
-      variables: { path: 'content/posts/new.mdx', params: { title: 'N' } },
-    });
-    expect(new Headers(write?.[1]?.headers).get('authorization')).toBe(
-      `Bearer ${ACCEPTED}`
-    );
-  });
-
-  it('refuses to create over an existing document and writes nothing', async () => {
-    const fetchMock = stubTinaCloud();
-    const outcome = await mcpClient(handler, MCP_URL, ACCEPTED).callTool(
-      'create_document',
-      {
-        collection: 'post',
-        path: 'content/posts/a.mdx',
-        value: { title: 'N' },
-      }
-    );
-    expect(outcome).toMatchObject({
       isError: true,
-      value: { code: 'name-taken' },
+      value: {
+        code: 'write-refused',
+        message: "Creating documents through TinaCloud isn't supported yet",
+      },
     });
-    expect(writesOf(fetchMock)).toEqual([]);
+    expect(contentCalls(fetchMock)).toEqual([]);
   });
 });
 
@@ -307,7 +282,7 @@ describe('update_document on TinaCloud', () => {
           return Response.json({
             data: {
               updateDocument: {
-                _sys: { path: variables.path },
+                _sys: { path: variables.path, revision: 'r1' },
                 _values: saved,
               },
             },
@@ -318,7 +293,10 @@ describe('update_document on TinaCloud', () => {
         if (reads === 1) await firstRead;
         return Response.json({
           data: {
-            document: { _sys: { path: variables.path }, _values: saved },
+            document: {
+              _sys: { path: variables.path, revision: 'r1' },
+              _values: saved,
+            },
           },
         });
       })

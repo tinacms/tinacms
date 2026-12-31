@@ -1,7 +1,7 @@
 # ADR-019: Content Capability Contract
 
 ## Status
-**Accepted** — defines the `content` capability whose substance was scattered across [ADR-015](./015-execution-boundary.md) (boundary), [ADR-016](./016-schema-compiled-artifact.md) (schema → GraphQL), [ADR-017](./017-content-model.md) (content model), and [ADR-018](./018-save-flow.md) (save flow). Builds on [ADR-011](./011-reference-fields.md) (references), [ADR-012](./012-form-lifecycle.md) (hydration), [ADR-013](./013-ui-extension-slots.md) (list views).
+**Accepted** — defines the `content` capability whose substance was scattered across [ADR-015](./015-execution-boundary.md) (boundary), [ADR-016](./016-schema-compiled-artifact.md) (schema → GraphQL), [ADR-017](./017-content-model.md) (content model), and [ADR-018](./018-save-flow.md) (save flow). Builds on [ADR-011](./011-reference-fields.md) (references), [ADR-012](./012-form-lifecycle.md) (hydration), [ADR-013](./013-ui-extension-slots.md) (list views). *Amended by [#8258](https://github.com/tinacms/tinacms/issues/8258) so `update` accepts optional `blockOrigins`.*
 
 ## Context
 Every prior ADR leaned on the `content` capability, but none defined its **contract** — the operations, the read/query surface, the developer-facing shape, and (entirely untouched) the fact that content is *also the user's website's data API*. This ADR pins it down.
@@ -29,7 +29,7 @@ A read targets a **state**: **published** (main) for the website, a **preview br
 ### 5. Write operations
 GraphQL mutations, **Client → Data Layer directly, enforced at the Data Layer** (ADR-018). A save to a collection with a server hook or a custom validator goes through the Backend's `content/update` op first ([ADR-028](./028-server-save-hooks.md)). The operations:
 - **`create(collection, path, value, template?)`** — `path` from an explicit slug or a **collection-configured slug pattern**; `template` picks a polymorphic collection's shape.
-- **`update(collection, path, value, baseRef?)`** — the save; optional conflict base-ref (ADR-018).
+- **`update(collection, path, value, baseRef?, blockOrigins?)`** — the save. `baseRef` is the version the editor opened (ADR-018). `blockOrigins` gives each list item's position in that version, so a provider can keep fields the schema doesn't declare when items move. `baseRef` alone can't show which item those fields belong to. TinaCloud requires `baseRef` when `blockOrigins` is sent.
 - **`delete(collection, path)`** — **warn-and-allow**: surfaces referrers ("3 documents reference this"), proceeds on confirm; never a hard block.
 - **`rename(collection, from, to)`** — **first-class and reference-aware** (preserves identity, updates referrers); *not* delete+create (ADR-017).
 - `rename`/`delete` referrer lookup is a **reverse-reference query** — covered by the same index derivation (reference fields get a reverse index because these ops query referrers). Local scans; scaled Data Layers use the index.

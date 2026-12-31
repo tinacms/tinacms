@@ -50,7 +50,7 @@ const stubTinaCloud = (answerWrite?: () => Response) => {
     return Response.json({
       data: {
         updateDocument: {
-          _sys: { path: variables.path },
+          _sys: { path: variables.path, revision: 'r1' },
           _values: variables.params,
         },
       },
@@ -60,7 +60,7 @@ const stubTinaCloud = (answerWrite?: () => Response) => {
   return fetchMock;
 };
 
-const saveRequest = (value: Record<string, unknown>) =>
+const saveRequest = (value: Record<string, unknown>, branch?: string) =>
   new Request('http://tina.local/api/tina/content/update', {
     method: 'POST',
     headers: {
@@ -71,6 +71,7 @@ const saveRequest = (value: Record<string, unknown>) =>
       collection: 'post',
       path: 'content/posts/a.mdx',
       value,
+      branch,
     }),
   });
 
@@ -96,8 +97,63 @@ describe('tinaCloud() content/update on the site server', () => {
       entry: {
         path: 'content/posts/a.mdx',
         document: { title: 'HI', savedBy: tinaCloudUser.id },
+        revision: 'r1',
       },
       hookWarnings: [],
+    });
+  });
+
+  it('writes the full stored document to the branch the save names', async () => {
+    const fetchMock = stubTinaCloud();
+    const value = {
+      title: 'hi',
+      body: 'Intro **bold**\n\n<Callout tone="info" />\n',
+      blocks: [{ _template: 'Callout', text: 'One *two*\n' }],
+      notes: ['First **note**\n', null, 'Last\n'],
+      tags: ['a', null, 'b'],
+    };
+    const response = await handler(saveRequest(value, 'feat/x'));
+
+    expect(response.status).toBe(200);
+    const writes = fetchMock.mock.calls.filter(
+      ([url]) => !url.startsWith(TINACLOUD_IDENTITY_URL)
+    );
+    expect(writes.map(([url]) => url)).toEqual([contentUrl('abc', 'feat/x')]);
+    const [[, init]] = writes;
+    expect(JSON.parse(String(init?.body)).variables).toEqual({
+      collection: 'post',
+      path: 'content/posts/a.mdx',
+      params: { ...value, title: 'HI', savedBy: tinaCloudUser.id },
+    });
+    expect(new Headers(init?.headers).get('x-tina-content-contract')).toBe('4');
+  });
+
+  it('answers a TinaCloud validation failure with its field errors', async () => {
+    stubTinaCloud(() =>
+      Response.json({
+        errors: [
+          {
+            message: 'Title is taken.',
+            extensions: { code: 'VALIDATION', field: 'title' },
+          },
+          {
+            message: 'Text is required.',
+            extensions: { code: 'VALIDATION', field: 'blocks.1.text' },
+          },
+        ],
+      })
+    );
+    const response = await handler(saveRequest({ title: 'hi' }));
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({
+      error: {
+        code: 'validation',
+        message: 'Some fields are not valid. Fix them and try again.',
+        fieldErrors: {
+          title: ['Title is taken.'],
+          'blocks.1.text': ['Text is required.'],
+        },
+      },
     });
   });
 
@@ -259,69 +315,41 @@ describe('tinaCloud() content/create on the site server', () => {
       }),
     });
 
-  const stubCreate = (_role: 'editor', existing: boolean) => {
-    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+  const stubCreate = () => {
+    const fetchMock = vi.fn(async (url: string) => {
       if (url === `${TINACLOUD_IDENTITY_URL}/v2/apps/abc`) {
         return Response.json({ role: 'editor', defaultBranch: 'main' });
       }
       if (url.startsWith(TINACLOUD_IDENTITY_URL)) {
         return tinaCloudIdentity(url, { role: 'editor' });
       }
-      const { query, variables } = JSON.parse(String(init?.body));
-      if (String(query).includes('createDocument')) {
-        return Response.json({
-          data: {
-            createDocument: {
-              _sys: { path: variables.path },
-              _values: variables.params,
-            },
-          },
-        });
-      }
-      return Response.json({
-        data: {
-          document: existing
-            ? { _sys: { path: variables.path }, _values: {} }
-            : null,
-        },
-      });
+      throw new Error(`No content request is expected: ${url}`);
     });
     vi.stubGlobal('fetch', fetchMock);
     return fetchMock;
   };
 
-  const createsOf = (fetchMock: ReturnType<typeof vi.fn>) =>
-    fetchMock.mock.calls.filter(([, init]) =>
-      String(init?.body).includes('createDocument')
+  const contentRequestsOf = (fetchMock: ReturnType<typeof vi.fn>) =>
+    fetchMock.mock.calls.filter(
+      ([url]) => !String(url).startsWith(TINACLOUD_IDENTITY_URL)
     );
 
-  it('runs the server hook, then creates the document with the editor token', async () => {
-    const fetchMock = stubCreate('editor', false);
+  it('refuses every create before any content request', async () => {
+    const fetchMock = stubCreate();
     const response = await handler(createRequest());
 
-    expect(response.status).toBe(200);
-    const [create] = createsOf(fetchMock);
-    expect(JSON.parse(String(create?.[1]?.body)).variables).toEqual({
-      collection: 'post',
-      path: 'content/posts/new.mdx',
-      params: { title: 'HI', savedBy: tinaCloudUser.id },
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: {
+        code: 'write-refused',
+        message: "Creating documents through TinaCloud isn't supported yet",
+      },
     });
-    expect(new Headers(create?.[1]?.headers).get('Authorization')).toBe(
-      'Bearer id-token'
-    );
-  });
-
-  it('refuses a path that already has a document and creates nothing', async () => {
-    const fetchMock = stubCreate('editor', true);
-    const response = await handler(createRequest());
-
-    expect(response.status).toBe(422);
-    expect((await response.json()).error.code).toBe('name-taken');
-    expect(createsOf(fetchMock)).toEqual([]);
+    expect(contentRequestsOf(fetchMock)).toEqual([]);
   });
 
   it('refuses a create in a collection that disallows new documents', async () => {
-    const fetchMock = stubCreate('editor', false);
+    const fetchMock = stubCreate();
     const seen = vi.fn();
     const probe = defineHook('createProbe', {
       server: async () => ({
@@ -355,11 +383,11 @@ describe('tinaCloud() content/create on the site server', () => {
     expect(response.status).toBe(403);
     expect((await response.json()).error.code).toBe('forbidden');
     expect(seen).not.toHaveBeenCalled();
-    expect(createsOf(fetchMock)).toEqual([]);
+    expect(contentRequestsOf(fetchMock)).toEqual([]);
   });
 
   it('needs a session', async () => {
-    const fetchMock = stubCreate('editor', false);
+    const fetchMock = stubCreate();
     const response = await handler(
       new Request('http://tina.local/api/tina/content/create', {
         method: 'POST',
@@ -373,7 +401,7 @@ describe('tinaCloud() content/create on the site server', () => {
     );
 
     expect(response.status).toBe(401);
-    expect(createsOf(fetchMock)).toEqual([]);
+    expect(contentRequestsOf(fetchMock)).toEqual([]);
   });
 });
 
@@ -396,8 +424,8 @@ describe('tinaCloud() content/get and content/list on the site server', () => {
                 _sys: {
                   path,
                   relativePath: path.replace('content/posts/', ''),
+                  title: title ?? null,
                 },
-                _values: title === undefined ? {} : { title },
               },
             })),
             pageInfo: { hasNextPage: endCursor !== null, endCursor },
@@ -425,7 +453,10 @@ describe('tinaCloud() content/get and content/list on the site server', () => {
           data: {
             document:
               variables.path === 'content/posts/a.mdx'
-                ? { _sys: { path: variables.path }, _values: { title: 'A' } }
+                ? {
+                    _sys: { path: variables.path, revision: 'r1' },
+                    _values: { title: 'A' },
+                  }
                 : null,
           },
         });
@@ -483,6 +514,7 @@ describe('tinaCloud() content/get and content/list on the site server', () => {
       expect(await response.json()).toEqual({
         path: 'content/posts/a.mdx',
         document: { title: 'A' },
+        revision: 'r1',
       });
       const [call] = contentCalls(fetchMock);
       expect(call?.[0]).toBe(contentUrl('abc', 'main'));

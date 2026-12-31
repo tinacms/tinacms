@@ -33,8 +33,8 @@ const failure = (
 
 // The words the editor reads, from a fixed set keyed by the reason. Text the
 // server or a provider wrote never reaches the screen; the caller logs it. The
-// one exception is a hook's `reject(message)`, which is written for the editor
-// (ADR-028 §5).
+// exceptions are written for the editor: a hook's `reject(message)` (ADR-028 §5),
+// and a validator's message that no field can show.
 export function saveFailureWords(
   cause: unknown,
   defaultBranch?: string
@@ -116,6 +116,20 @@ export function saveFailureWords(
         return {
           title: `Couldn't save. ${cause.message}`,
           text: 'Your edits are kept.',
+          disk: false,
+          retry: false,
+        };
+      case 'unplaced-validation':
+        return {
+          title: `Couldn't save. ${cause.message}`,
+          text: 'A save hook changed this value, so no field can show the error. Your edits are kept.',
+          disk: false,
+          retry: false,
+        };
+      case 'untraceable-items':
+        return {
+          title: `Couldn't save. ${cause.message}`,
+          text: 'Nothing was saved. Your edits are kept.',
           disk: false,
           retry: false,
         };

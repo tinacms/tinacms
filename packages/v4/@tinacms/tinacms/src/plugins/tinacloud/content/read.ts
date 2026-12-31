@@ -11,6 +11,7 @@ import {
   TinaCloudGraphQLError,
   fetchDocument,
   fetchDocumentPage,
+  toDocumentEntry,
 } from './request';
 
 // `relativePath` is the path inside the collection's configured `path`, so
@@ -41,7 +42,7 @@ export const readDocument = async (
       path
     );
     if (!document) return null;
-    return { path: document._sys.path, document: document._values };
+    return toDocumentEntry(document);
   } catch (cause) {
     const error = toContentError(cause);
     if (cause instanceof TinaCloudGraphQLError && error.code === 'not-found') {
@@ -69,11 +70,11 @@ export const listDocuments = async (
     while (true) {
       const page = await fetchDocumentPage(client, target, collection, after);
       for (const { node } of page.edges) {
-        const title = titleOf(node._values);
-        root = collectionFolderOf(node._sys.path, node._sys.relativePath);
+        const { path, relativePath, title } = node._sys;
+        root = collectionFolderOf(path, relativePath);
         summaries.push({
-          path: node._sys.path,
-          ...(title === undefined ? {} : { title }),
+          path,
+          ...(title ? { title } : {}),
         });
       }
       const { hasNextPage, endCursor } = page.pageInfo;

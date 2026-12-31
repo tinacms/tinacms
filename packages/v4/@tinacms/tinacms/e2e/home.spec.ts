@@ -181,14 +181,19 @@ test('Collections are one-line rows with the count and no New on a phone', async
   await expect(collections.locator('[data-slot=tile]')).toHaveCount(0);
 });
 
-test('Collections are tiles with New on a tablet', async ({ page }) => {
+test('Tablet collection tiles hide New when document creation is unavailable', async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1024, height: 900 });
   await page.goto('/branches.html?docs=12#/');
   const collections = panel(page, /^Collections/);
   await expect(collections.locator('[data-slot=tile]')).toHaveCount(2);
   await expect(
-    collections.getByRole('button', { name: 'New Posts document' })
-  ).toBeDisabled();
+    collections.getByRole('button', { name: 'Posts' })
+  ).toBeVisible();
+  await expect(collections.getByRole('button', { name: /^New/ })).toHaveCount(
+    0
+  );
 });
 
 test('Review N unsaved is full width under the local-files line on a phone, and at the right of the head on a desktop', async ({

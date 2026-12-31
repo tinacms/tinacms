@@ -259,6 +259,51 @@ replace a name on purpose. Refer to
 [ADR-025](../../../../../adr/v4/025-form-hook-registration.md)
 for the decision.
 
+A `beforeSave` hook can move, add or remove list items. To change an item,
+change it in place or spread the original item. The file can hold fields that
+the schema does not declare, and TinaCMS follows the original item to keep them.
+
+```ts
+// Good: each item is the original item, with a new label.
+beforeSave: (document) => ({
+  ...document,
+  blocks: document.blocks.map((item) => ({ ...item, label: item.label.trim() })),
+});
+
+// Refused: each item is a new object, and the original items are gone.
+beforeSave: (document) => ({
+  ...document,
+  blocks: document.blocks.map(({ _template, label }) => ({
+    _template,
+    label: label.trim(),
+  })),
+});
+```
+
+This rule applies when the content provider gives a `revision`, as
+`tinaCloud()` does. The save stops before the write, with the code
+`untraceable-items`, when a hook makes one of these changes and an item can hold
+such a field. The edits stay in the form.
+
+- A hook builds or deep-copies an item and also changes it, as in the second
+  example.
+- A hook removes an item and adds another one in the same save, in any list. To
+  TinaCMS, this looks the same as an item that the hook built again. When you
+  want both changes, delete in one save and add in the next one.
+- A hook moves an item to another list, or changes its template.
+- A hook puts two copies of an item that holds such a field in the document.
+
+A hook that only removes items, only adds items, or only changes their order
+does not stop the save. An editor can remove and add items by hand in one save.
+
+The check covers list items only. TinaCMS does not see these changes, and the
+undeclared fields are lost or stay on the wrong item with no message:
+
+- A hook deletes a list item and builds its content again in an object field.
+- A hook deletes an object field and builds its content again as a list item.
+- A hook spreads one original item and gives it the content of another one. The
+  item keeps the undeclared fields of the item that the hook spread.
+
 ### Client and server hooks
 
 A hook can have a server side. The server side runs on the site's own server
@@ -535,6 +580,8 @@ A content provider tells the shell where it reads from:
 - `local: true` on the content slice makes the Status bar read "Local files"
   and removes the branch button.
 
+A content slice with neither `branches` nor `local` shows no branch spot.
+
 `list` on the content slice returns a `DocumentSummary` for each document
 (`core/content/contract.ts`). `path` is the only required property. Three
 properties are optional, and a provider supplies only the ones it knows:
@@ -551,7 +598,22 @@ of the file. It does not set `lastAuthor`, because it does not read git.
 Do not set `updatedAt` from a time that is not the time of the last change,
 such as the time of an index.
 
-A provider with neither shows no branch spot. A `search` slice with a
+`get` and `update` can also return a `revision`, a string that names the version
+of the document. It turns on two things:
+
+- **Conflict checks.** A save sends the revision that the editor opened as
+  `baseRef`. The provider must refuse the save with the code `conflict` when the
+  stored document has another revision.
+- **Item tracking.** A save sends `blockOrigins`, the stored position of each item
+  of each object list. The provider uses it to keep the fields that the schema
+  does not declare. A list that `blockOrigins` leaves out has no known positions.
+  Refuse a change to it when it can lose such a field. A duplicate item then
+  holds its declared fields only.
+
+Return a `revision` from both methods, or from neither. Refer to
+[Where an item was stored](./array-field.md#where-an-item-was-stored).
+
+A `search` slice with a
 `search(query, { limit, collections?, filters?, cursor? })` method adds content
 results to the Search dialog. The Search control and the ⌘K shortcut always
 show, because the dialog also finds screens. Refer to

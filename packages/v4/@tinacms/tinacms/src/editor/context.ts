@@ -13,16 +13,26 @@ import type {
 import type { TinaStoreState } from '../core/plugin';
 import type { FieldSchema, TinaDocument } from '../core/schema/types';
 import type { FormViewStore } from './form-view-state';
+import type { BlockOrigins } from '../core/content/contract';
 import type { ScreenRegistry } from '../core/screen/registry';
 import type { GlobalNavSection } from '../core/slot/contract';
 
 export interface SavedDocument {
   document: TinaDocument;
   hookWarnings?: string[];
+  revision?: string;
+  itemMoves?: BlockOrigins;
+}
+
+/** What the document of a save was edited from. Only a provider that names revisions gets it. */
+export interface SaveOrigin {
+  baseRef: string;
+  blockOrigins: BlockOrigins;
 }
 
 export type SaveHandler = (
-  document: TinaDocument
+  document: TinaDocument,
+  origin?: SaveOrigin
 ) => void | SavedDocument | Promise<void | SavedDocument>;
 
 export interface TinaRuntime {
@@ -70,7 +80,8 @@ export interface StaleDraftActions {
   leftoverFields: string[];
   /** The waiting copies the editor sees now. Discard removes the ones it was shown. */
   copies: readonly StoredDraft[];
-  resume: () => void;
+  /** False when the copies cannot go on the document. They then keep waiting. */
+  resume: () => boolean;
   /** Removes the given copies. The caller confirms first. */
   discard: (copies: readonly StoredDraft[]) => void;
 }

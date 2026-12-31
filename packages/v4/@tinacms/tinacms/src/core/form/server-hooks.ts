@@ -1,16 +1,17 @@
 import { z } from 'zod';
 import type { Session } from '../auth/contract';
 import {
-  type ContentSaveInput,
-  DocumentValidationError,
-  type ContentSaveResult,
   CONTENT_ERROR_MESSAGES,
+  type ContentSaveInput,
+  type ContentSaveResult,
   type DocumentEntry,
+  DocumentValidationError,
   InvalidSaveInputError,
+  isDocumentValidationError,
   ProviderRefusalError,
+  UnplacedValidationError,
 } from '../content/contract';
 import { invariant } from '../invariant';
-import type { ServerValidatorRegistry } from '../validator/server-registry';
 import type { PluginManifest, ResolvedServerSegment } from '../plugin';
 import {
   documentShapeOf,
@@ -18,17 +19,29 @@ import {
   TEMPLATE_KEY,
 } from '../schema/children';
 import type { CollectionSchema, HookRef } from '../schema/types';
+import type { ServerValidatorRegistry } from '../validator/server-registry';
+import { jsonEqual } from './deep-equal';
+import {
+  hookProvidersOf,
+  runBeforeSave,
+  type ServerFormHooks,
+  type ServerHookFactory,
+  type ServerHookScope,
+} from './hooks';
 import {
   type StoredValidationConfig,
   validateStoredDocument,
 } from './server-validation';
 import {
-  type ServerFormHooks,
-  type ServerHookFactory,
-  type ServerHookScope,
-  hookProvidersOf,
-  runBeforeSave,
-} from './hooks';
+  copyWithMarks,
+  fieldErrorsBefore,
+  keepUnchangedFields,
+  markOwnItems,
+  riskOf,
+  traceHooks,
+  undeclaredItemsOf,
+  withoutHiddenMarks,
+} from './stored-items';
 
 export type ServerHookRegistry = ReadonlyMap<string, ServerHookFactory>;
 
@@ -87,11 +100,18 @@ const resolveServerHooks = (
       : [];
   });
 
+const blockOriginsSchema = z.record(
+  z.string(),
+  z.array(z.number().int().nonnegative().nullable())
+);
+
 const contentSaveInputSchema = z.object({
   collection: z.string(),
   path: z.string(),
   value: z.record(z.string(), z.unknown()),
   branch: z.string().optional(),
+  baseRef: z.string().optional(),
+  blockOrigins: blockOriginsSchema.optional(),
 });
 
 const documentEntrySchema = z.object({
@@ -100,6 +120,7 @@ const documentEntrySchema = z.object({
   updatedAt: z.string().optional(),
   lastAuthor: z.object({ name: z.string() }).optional(),
   document: z.record(z.string(), z.unknown()),
+  revision: z.string().optional(),
 });
 
 export interface ServerSaveConfig {
@@ -111,6 +132,12 @@ export interface ServerSaveConfig {
   // server hook and no custom validator is installed.
   collections: readonly CollectionSchema[] | undefined;
   write: (input: ContentSaveInput) => Promise<unknown>;
+  // The stored document. Without it, a save that a hook makes unsafe is refused.
+  read?: (input: {
+    collection: string;
+    path: string;
+    branch?: string;
+  }) => Promise<unknown>;
   resolveBranch?: (branch: string | undefined) => Promise<string | undefined>;
   resolvePath?: (collection: string, documentPath: string) => Promise<string>;
 }
@@ -145,6 +172,7 @@ export const createServerSave =
     stored,
     collections,
     write,
+    read,
     resolveBranch,
     resolvePath,
   }: ServerSaveConfig): ServerSave =>
@@ -180,13 +208,16 @@ export const createServerSave =
     const scope: ServerHookScope | null = shape
       ? { path: documentPath, collection: shape, session, branch }
       : null;
+    const { baseRef, blockOrigins } = save;
+    const marked = shape ? markOwnItems(save.value, shape.fields) : save.value;
+    const unhooked = copyWithMarks(marked);
     const hooked = scope
       ? await runBeforeSave(
           resolved.map((hook) => hook.hooks),
-          save.value,
+          marked,
           scope
         )
-      : save.value;
+      : marked;
     const declaresTemplate = shape?.fields.some(
       (field) => field.name === TEMPLATE_KEY
     );
@@ -197,12 +228,71 @@ export const createServerSave =
         : declaresTemplate
           ? hooked
           : omitTemplate(hooked);
+    const placed = keepUnchangedFields(value, unhooked);
+    const writeOrRefuse = async (toWrite: ContentSaveInput) => {
+      try {
+        return await write(toWrite);
+      } catch (cause) {
+        if (!isDocumentValidationError(cause)) throw cause;
+        const { fieldErrors, message } = fieldErrorsBefore(
+          cause.fieldErrors,
+          placed,
+          unhooked
+        );
+        throw message !== undefined
+          ? new UnplacedValidationError(message)
+          : new DocumentValidationError(fieldErrors);
+      }
+    };
+    const fields = shape?.fields ?? [];
+    const trace = traceHooks(placed, unhooked, fields);
+    const moves = jsonEqual(
+      trace.moves,
+      traceHooks(unhooked, unhooked, fields).moves
+    )
+      ? undefined
+      : trace.moves;
+    // Nothing that the browser sends can show that a stored item is safe to drop,
+    // because a client hook can have removed its fields. The file can.
+    if (
+      baseRef !== undefined &&
+      trace.losesFields(riskOf(blockOrigins ?? {}))
+    ) {
+      const stored = read
+        ? documentEntrySchema.nullable().parse(
+            await read({
+              collection: save.collection,
+              path: documentPath,
+              branch,
+            })
+          )
+        : undefined;
+      if (stored !== undefined && stored?.revision !== baseRef) {
+        throw new ProviderRefusalError(
+          'conflict',
+          CONTENT_ERROR_MESSAGES.conflict
+        );
+      }
+      const held = stored
+        ? undeclaredItemsOf(stored.document, fields)
+        : undefined;
+      if (trace.losesFields(riskOf(blockOrigins ?? {}, held))) {
+        throw new ProviderRefusalError(
+          'untraceable-items',
+          CONTENT_ERROR_MESSAGES['untraceable-items']
+        );
+      }
+    }
+    const origins =
+      moves && blockOrigins ? trace.originsFrom(blockOrigins) : blockOrigins;
     const written = documentEntrySchema.parse(
-      await write({
+      await writeOrRefuse({
         collection: save.collection,
         path: documentPath,
-        value,
+        value: withoutHiddenMarks(placed),
         branch,
+        ...(baseRef === undefined ? {} : { baseRef }),
+        ...(origins ? { blockOrigins: origins } : {}),
       })
     );
     const entry: DocumentEntry = {
@@ -213,6 +303,7 @@ export const createServerSave =
         ? { name: written.lastAuthor.name }
         : undefined,
       document: written.document,
+      ...(written.revision === undefined ? {} : { revision: written.revision }),
     };
     const hookWarnings: string[] = [];
     if (scope) {
@@ -228,5 +319,5 @@ export const createServerSave =
         }
       }
     }
-    return { entry, hookWarnings };
+    return { entry, hookWarnings, ...(moves ? { itemMoves: moves } : {}) };
   };

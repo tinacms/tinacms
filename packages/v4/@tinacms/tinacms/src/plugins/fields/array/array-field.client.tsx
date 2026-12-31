@@ -80,12 +80,14 @@ export default defineClientPlugin({
       warnKeptItems(field, stored);
       return convertItems(field, stored, (item, fields) => {
         const parsed = ingestObject(item, fields, context);
-        // react-hook-form writes `[]` into a list that the form draws, so the
-        // item records the lists the file does not state.
+        // An unstated field can get an empty value here, or `[]` from
+        // react-hook-form when the form draws a list. The item records these
+        // fields, so a save does not add them to the file.
         const unstated = fields
           .filter(
             (child) =>
-              child.type === ARRAY_FIELD_TYPE && item[child.name] === undefined
+              item[child.name] === undefined &&
+              (child.type === ARRAY_FIELD_TYPE || parsed[child.name] != null)
           )
           .map((child) => child.name);
         if (unstated.length > 0) parsed[ABSENT_OBJECT_KEY] = unstated;
