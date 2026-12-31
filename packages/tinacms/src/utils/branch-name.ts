@@ -11,10 +11,10 @@ export const formatDefaultBranchName = (
     result = result.substring(contentPrefix.length);
   }
 
-  // Remove file extension
+  // Remove file extension. A folder has none: `v1.0` keeps its `.0`
   const lastDot = result.lastIndexOf('.');
   const lastSlash = Math.max(result.lastIndexOf('/'), result.lastIndexOf('\\'));
-  if (lastDot > lastSlash && lastDot > 0) {
+  if (crudType !== 'createFolder' && lastDot > lastSlash && lastDot > 0) {
     result = result.slice(0, lastDot);
   }
 
@@ -23,6 +23,15 @@ export const formatDefaultBranchName = (
   // Add deletion indicator for delete operations
   if (crudType === 'delete') {
     result = `❌-${result}`;
+  }
+
+  // Suffixed so the branch for a folder doesn't block later `folder/document`
+  // branches: git can't hold both `a` and `a/b`
+  if (crudType === 'createFolder') {
+    result = `${result}-folder`;
+  }
+  if (crudType === 'rename') {
+    result = `${result}-rename`;
   }
 
   return result;

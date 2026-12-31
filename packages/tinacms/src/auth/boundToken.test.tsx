@@ -872,7 +872,7 @@ const renderEditor = (authProvider: TinaCloudAuthProvider) => {
     isLocalMode: false,
     schema: { config: { config: {} } },
     setBranch: vi.fn(),
-    getProject: vi.fn().mockResolvedValue({ features: [] }),
+    getProject: vi.fn().mockResolvedValue({ id: 'app', features: [] }),
   };
   const cms = new TinaCMS({ enabled: false });
   cms.registerApi('tina', client);

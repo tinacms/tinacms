@@ -5,6 +5,8 @@ import { useEvent } from '@toolkit/react-core';
 export interface BranchContextData {
   currentBranch: string;
   setCurrentBranch: (string) => void;
+  /** Unset once the project settings have loaded, or with none to load. */
+  projectSettings?: 'loading' | 'failed';
 }
 
 const BranchContext = React.createContext<BranchContextData>({
@@ -17,13 +19,15 @@ const BranchContext = React.createContext<BranchContextData>({
 export const BranchDataProvider = ({
   currentBranch,
   setCurrentBranch,
+  projectSettings = undefined,
   children,
-}) => {
+}: React.PropsWithChildren<BranchContextData>) => {
   return (
     <BranchContext.Provider
       value={{
         currentBranch,
         setCurrentBranch,
+        projectSettings,
       }}
     >
       {children}

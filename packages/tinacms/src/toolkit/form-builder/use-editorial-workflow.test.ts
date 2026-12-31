@@ -70,6 +70,54 @@ describe('editorial workflow branch naming', () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
+  it('runs a finished operation as given, without a path lookup', async () => {
+    const contentOp = { query: 'createFolder', variables: { folderName: 'a' } };
+    const { result } = renderHook(() => useEditorialWorkflow());
+    await act(async () => {
+      await result.current.executeWorkflow({
+        ...options,
+        // a bare folder path, outside what the lookup accepts
+        path: 'somewhere/else',
+        crudType: 'createFolder',
+        contentOp,
+      });
+    });
+    expect(mocks.executeEditorialWorkflow).toHaveBeenCalledWith(
+      expect.objectContaining({ graphQLContentOp: contentOp })
+    );
+    expect(mocks.beforeSubmit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['before', false, undefined],
+    ['after', true, 'Branch operation failed'],
+  ])(
+    'returns the error of an aborted run only if it failed %s it was sent',
+    async (_, sent, message) => {
+      const controller = new AbortController();
+      const abort = () => {
+        controller.abort();
+        throw new Error('offline');
+      };
+      if (sent) mocks.executeEditorialWorkflow.mockImplementation(abort);
+      else mocks.listBranches.mockImplementation(abort);
+      mocks.branchExists.mockResolvedValue(true);
+      const { result } = renderHook(() => useEditorialWorkflow());
+      let outcome: { success: boolean; error?: string };
+      await act(async () => {
+        outcome = await result.current.executeWorkflow({
+          ...options,
+          autoRenameBranch: true,
+          targetBranchExists: !sent,
+          signal: controller.signal,
+        });
+      });
+      expect(outcome.success).toBe(false);
+      if (message) expect(outcome.error).toContain(message);
+      else expect(outcome.error).toBeUndefined();
+    }
+  );
+
   it('renames a generated default and displays and selects the resulting branch', async () => {
     mocks.listBranches.mockResolvedValue([{ protected: false }]);
     const { result } = renderHook(() => useEditorialWorkflow());
@@ -80,7 +128,10 @@ describe('editorial workflow branch naming', () => {
           autoRenameBranch: true,
           targetBranchExists: true,
         })
-      ).toEqual({ success: true });
+      ).toEqual({
+        success: true,
+        branchName: 'tina/rules/example-tina',
+      });
     });
     expect(mocks.executeEditorialWorkflow).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -156,7 +207,10 @@ describe('editorial workflow branch naming', () => {
           autoRenameBranch: true,
           targetBranchExists: false,
         })
-      ).toEqual({ success: true });
+      ).toEqual({
+        success: true,
+        branchName: 'tina/rules/example-tina',
+      });
     });
     expect(mocks.executeEditorialWorkflow).toHaveBeenCalledTimes(2);
     expect(mocks.beforeSubmit).toHaveBeenCalledTimes(1);

@@ -13,6 +13,7 @@ import {
   useLocalStorage,
 } from '@tinacms/toolkit';
 import { isErrorNamed } from '@toolkit/core/errors';
+import type { BranchContextData } from '@toolkit/plugin-branch-switcher';
 import React, { useEffect, useState } from 'react';
 import { TinaAdminApi } from '../admin/api';
 import {
@@ -607,14 +608,22 @@ export const TinaCloudProvider = (
     }
   }, []);
 
+  const [projectSettings, setProjectSettings] = React.useState<
+    BranchContextData['projectSettings']
+  >(isTinaCloud ? 'loading' : undefined);
+
   React.useEffect(() => {
     const setupEditorialWorkflow = async () => {
       try {
         const token = await client.authProvider.getToken();
         if (!token?.access_token && !token?.id_token) {
+          setProjectSettings(undefined);
           return;
         }
         const project = await client.getProject();
+        // an error answer would read as a project without Editorial Workflow
+        if (!project?.id) throw new Error('No project in the answer');
+        setProjectSettings(undefined);
         if (project?.features?.includes('editorial-workflow')) {
           cms.flags.set('branch-switcher', true);
           client.usingEditorialWorkflow = true;
@@ -628,6 +637,8 @@ export const TinaCloudProvider = (
         }
       } catch (e) {
         console.error('TinaCMS: unable to load project settings', e);
+        // settings that loaded before still count
+        setProjectSettings((state) => (state ? 'failed' : undefined));
       }
     };
     if (isTinaCloud) {
@@ -636,6 +647,7 @@ export const TinaCloudProvider = (
     // If the user logs in after the cms is initialized
     const unsubscribe = cms.events.subscribe('cms:login', () => {
       if (isTinaCloud) {
+        setProjectSettings('loading');
         setupEditorialWorkflow();
       }
     });
@@ -649,6 +661,7 @@ export const TinaCloudProvider = (
         setCurrentBranch={(b) => {
           setCurrentBranch(b);
         }}
+        projectSettings={projectSettings}
       >
         <TinaProvider cms={cms}>
           <MediaWorkflowOverlay />

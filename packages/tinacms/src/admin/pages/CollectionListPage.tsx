@@ -21,8 +21,10 @@ import {
   PopupModal,
   Select,
   type TinaCMS,
+  useCMS,
 } from '@tinacms/toolkit';
 import { isSessionExpiredError } from '@tinacms/toolkit';
+import { useBranchData } from '@toolkit/plugin-branch-switcher';
 import { Callout } from '@toolkit/react-sidebar/components/callout';
 import { cn } from '@utils/cn';
 import {
@@ -38,7 +40,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Link,
   Navigate,
@@ -53,7 +55,11 @@ import {
   CollectionListPageSortEvent,
 } from '../../lib/posthog/posthog';
 import { captureEvent } from '../../lib/posthog/posthogProvider';
-import type { TinaAdminApi } from '../api';
+import {
+  CREATE_FOLDER_GQL,
+  RENAME_DOCUMENT_GQL,
+  type TinaAdminApi,
+} from '../api';
 import GetCMS from '../components/GetCMS';
 import GetCollection from '../components/GetCollection';
 import LoadingPage from '../components/LoadingPage';
@@ -67,6 +73,7 @@ import {
 import type { RouteMappingPlugin } from '../plugins/route-mapping';
 import type {
   CollectionResponse,
+  DocumentNode,
   DocumentSys,
   TemplateResponse,
 } from '../types';
@@ -200,12 +207,64 @@ function getUniqueTemplateFields(collection: Collection<true>): TinaField[] {
   return [...fieldSet];
 }
 
+/** What the create-branch prompt runs, captured when the name is confirmed. */
+type BranchPrompt = Pick<
+  React.ComponentProps<typeof CreateBranchModal>,
+  | 'crudType'
+  | 'path'
+  | 'contentOp'
+  | 'safeSubmit'
+  | 'onSuccess'
+  | 'onFailureAfterLeaving'
+>;
+
+/**
+ * Adds the row for `addedPath` (`~/news/drafts`) to the list of a folder above
+ * it, unless the list already has it.
+ */
+const withAddedFolder = (
+  edges: CollectionResponse['documents']['edges'],
+  addedPath: string | undefined,
+  viewedFolder: string
+): typeof edges => {
+  if (!viewedFolder || !addedPath?.startsWith(`${viewedFolder}/`)) return edges;
+  const name = addedPath.slice(viewedFolder.length + 1).split('/')[0];
+  const path = `${viewedFolder}/${name}`;
+  const listed = edges.some(
+    ({ node }) => node.__typename === 'Folder' && node.path === path
+  );
+  return listed
+    ? edges
+    : // a folder row has no `_sys`, which the type does not say
+      [
+        { node: { __typename: 'Folder', name, path } } as DocumentNode,
+        ...edges,
+      ];
+};
+
 const CollectionListPage = () => {
   const navigate = useNavigate();
   const { collectionName } = useParams();
   const [deleteModalOpen, setDeleteModalOpen] = React.useState(false);
   const [renameModalOpen, setRenameModalOpen] = React.useState(false);
   const [folderModalOpen, setFolderModalOpen] = React.useState(false);
+  const [branchPrompt, setBranchPrompt] = useState<BranchPrompt | null>(null);
+  // Keys the list, so raising it loads the current route and branch afresh
+  const [listReloads, setListReloads] = useState(0);
+  // The content API can list a new folder some time after it is written
+  const [addedFolder, setAddedFolder] = useState<{
+    collection: string;
+    path: string;
+    branch: string;
+  } | null>(null);
+  const { currentBranch, projectSettings } = useBranchData();
+  const previousBranch = useRef(currentBranch);
+  const pageCms = useCMS();
+  // Replaced or cleared to make a name check still in flight count for nothing
+  const pendingNameCheck = useRef<symbol | null>(null);
+  const cancelNameCheck = () => {
+    pendingNameCheck.current = null;
+  };
   const [vars, setVars] = React.useState({
     collection: collectionName,
     relativePath: '',
@@ -238,6 +297,28 @@ const CollectionListPage = () => {
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>(order);
   const loc = useLocation();
   const folder = useCollectionFolder();
+  const clearListPosition = () => {
+    setSearch('');
+    setSearchInput('');
+    setEndCursor('');
+    setPrevCursors([]);
+  };
+  // nothing is left to report a check to once the page is gone
+  useEffect(() => cancelNameCheck, []);
+  useEffect(() => {
+    if (previousBranch.current === currentBranch) return;
+    previousBranch.current = currentBranch;
+    cancelNameCheck();
+    setRenameModalOpen(false);
+    setFolderModalOpen(false);
+    setDeleteModalOpen(false);
+    setBranchPrompt(null);
+    setListReloads((count) => count + 1);
+  }, [currentBranch]);
+  // The effect above runs after the render, and Delete must not mount on a
+  // branch it wasn't opened on
+  const showDelete =
+    deleteModalOpen && previousBranch.current === currentBranch;
   useEffect(() => {
     // set sort key to cached value on route change
     setSortKey(
@@ -248,10 +329,14 @@ const CollectionListPage = () => {
         })
     );
     // reset state when the route is changed
-    setEndCursor('');
-    setPrevCursors([]);
-    setSearch('');
-    setSearchInput('');
+    clearListPosition();
+    setBranchPrompt(null);
+    cancelNameCheck();
+    // the name must not be confirmed for another collection or folder
+    if (pageCms.api.tina.usingProtectedBranch()) {
+      setRenameModalOpen(false);
+      setFolderModalOpen(false);
+    }
   }, [loc]);
 
   useEffect(() => {
@@ -290,6 +375,7 @@ const CollectionListPage = () => {
         return (
           <PageWrapper>
             <GetCollection
+              key={listReloads}
               cms={cms}
               collectionName={collectionName}
               includeDocuments
@@ -322,7 +408,17 @@ const CollectionListPage = () => {
                 reFetchCollection,
                 collectionExtra: Collection<true>
               ) => {
-                const documents = collection.documents.edges;
+                const documents = withAddedFolder(
+                  collection.documents.edges,
+                  addedFolder?.collection === collection.name &&
+                    collection.name === collectionName &&
+                    !search &&
+                    !endCursor &&
+                    addedFolder.branch === currentBranch
+                    ? addedFolder.path
+                    : undefined,
+                  folder.fullyQualifiedName
+                );
                 const admin: TinaAdminApi = cms.api.admin;
                 const pageInfo = collection.documents.pageInfo;
 
@@ -396,56 +492,108 @@ const CollectionListPage = () => {
 
                 const folderView = folder.fullyQualifiedName !== '';
 
+                // Without the settings, nobody knows whether the branch is
+                // protected, so Add Folder and Rename write nothing
+                const requireProjectSettings = () => {
+                  if (projectSettings !== 'failed') return;
+                  const message =
+                    "Couldn't load the project settings. Nothing was changed. Reload the page and try again.";
+                  cms.alerts.error(message);
+                  throw new Error(message);
+                };
+
+                // Opens the create-branch prompt, or throws so that the name
+                // dialog asking stays as it is
+                const openBranchPrompt = async ({
+                  paths,
+                  invalidPathMessage,
+                  isNameTaken,
+                  nameTakenMessage,
+                  prompt,
+                }: {
+                  paths: string[];
+                  invalidPathMessage: string;
+                  isNameTaken: () => Promise<boolean>;
+                  nameTakenMessage: string;
+                  prompt: BranchPrompt;
+                }) => {
+                  if (!paths.every(isValidRelativePath)) {
+                    cms.alerts.error(invalidPathMessage);
+                    throw new Error(invalidPathMessage);
+                  }
+                  const check = Symbol();
+                  pendingNameCheck.current = check;
+                  const taken = await isNameTaken().catch((error) => {
+                    if (
+                      pendingNameCheck.current === check &&
+                      !isSessionExpiredError(error)
+                    ) {
+                      cms.alerts.error(
+                        "Couldn't check this name. Nothing was changed. Try again."
+                      );
+                      console.error(error);
+                    }
+                    throw error;
+                  });
+                  if (pendingNameCheck.current !== check) {
+                    throw new Error('Name check superseded');
+                  }
+                  if (taken) {
+                    cms.alerts.error(nameTakenMessage);
+                    throw new Error(nameTakenMessage);
+                  }
+                  setBranchPrompt(prompt);
+                };
+
                 return (
                   <>
                     {/* Normal Flow */}
-                    {deleteModalOpen &&
-                      !cms.api.tina.usingProtectedBranch() && (
-                        <DeleteModal
-                          filename={vars.relativePath}
-                          checkRefsFunc={async () => {
-                            try {
-                              const doc = await admin.fetchDocument(
-                                collection.name,
-                                vars.relativePath,
-                                true
-                              );
-                              return doc?.document?._sys?.hasReferences;
-                            } catch (error) {
-                              if (isSessionExpiredError(error)) throw error;
+                    {showDelete && !cms.api.tina.usingProtectedBranch() && (
+                      <DeleteModal
+                        filename={vars.relativePath}
+                        checkRefsFunc={async () => {
+                          try {
+                            const doc = await admin.fetchDocument(
+                              collection.name,
+                              vars.relativePath,
+                              true
+                            );
+                            return doc?.document?._sys?.hasReferences;
+                          } catch (error) {
+                            if (isSessionExpiredError(error)) throw error;
+                            cms.alerts.error(
+                              'Document was not found, ask a developer for help or check the console for an error message'
+                            );
+                            console.error(error);
+                            throw error;
+                          }
+                        }}
+                        deleteFunc={async () => {
+                          try {
+                            await admin.deleteDocument(vars);
+                            cms.alerts.info(
+                              'Document was successfully deleted'
+                            );
+                            reFetchCollection();
+                          } catch (error) {
+                            if (isSessionExpiredError(error)) throw error;
+                            if (error.message.includes(ERR_HAS_REFERENCES)) {
                               cms.alerts.error(
-                                'Document was not found, ask a developer for help or check the console for an error message'
+                                error.message.split('\n\t').filter(Boolean)[1]
                               );
-                              console.error(error);
-                              throw error;
+                              return;
                             }
-                          }}
-                          deleteFunc={async () => {
-                            try {
-                              await admin.deleteDocument(vars);
-                              cms.alerts.info(
-                                'Document was successfully deleted'
-                              );
-                              reFetchCollection();
-                            } catch (error) {
-                              if (isSessionExpiredError(error)) throw error;
-                              if (error.message.includes(ERR_HAS_REFERENCES)) {
-                                cms.alerts.error(
-                                  error.message.split('\n\t').filter(Boolean)[1]
-                                );
-                                return;
-                              }
-                              cms.alerts.warn(
-                                'Document was not deleted, ask a developer for help or check the console for an error message'
-                              );
-                              console.error(error);
-                            }
-                          }}
-                          close={() => setDeleteModalOpen(false)}
-                        />
-                      )}
+                            cms.alerts.warn(
+                              'Document was not deleted, ask a developer for help or check the console for an error message'
+                            );
+                            console.error(error);
+                          }
+                        }}
+                        close={() => setDeleteModalOpen(false)}
+                      />
+                    )}
                     {/* Editorial workflow  */}
-                    {deleteModalOpen && cms.api.tina.usingProtectedBranch() && (
+                    {showDelete && cms.api.tina.usingProtectedBranch() && (
                       <CreateBranchModal
                         crudType='delete'
                         path={`${collectionExtra.path}/${vars.relativePath}`}
@@ -476,48 +624,88 @@ const CollectionListPage = () => {
                         filename={vars.relativePathWithoutExtension}
                         newRelativePath={vars.newRelativePath}
                         setNewRelativePath={(newRelativePath) => {
+                          cancelNameCheck();
                           setVars((vars) => {
                             return { ...vars, newRelativePath };
                           });
                         }}
+                        loading={projectSettings === 'loading'}
                         renameFunc={async () => {
-                          try {
+                          requireProjectSettings();
+                          const target = {
+                            collection: vars.collection,
+                            relativePath: vars.relativePath,
                             // add the file extension
-                            const newRelativePath = `${vars.newRelativePath}.${collection.format}`;
-                            await admin.renameDocument({
-                              collection: vars.collection,
-                              relativePath: vars.relativePath,
-                              newRelativePath,
-                            });
-                            cms.alerts.info(
-                              'Document was successfully renamed'
-                            );
-                            reFetchCollection();
-                          } catch (error) {
-                            if (isSessionExpiredError(error)) throw error;
-                            if (
-                              error.message &&
-                              error.message.includes(ERR_ALREADY_EXISTS)
-                            ) {
-                              cms.alerts.error(
-                                `Document was not renamed. The filename "${vars.newRelativePath}" is already used by another document, please choose a different name.`
+                            newRelativePath: `${vars.newRelativePath}.${collection.format}`,
+                          };
+                          const nameTakenMessage = `Document was not renamed. The filename "${vars.newRelativePath}" is already used by another document, please choose a different name.`;
+                          const rename = async () => {
+                            try {
+                              await admin.renameDocument(target);
+                              cms.alerts.info(
+                                'Document was successfully renamed'
                               );
-                            } else if (
-                              error.message &&
-                              error.message.includes(ERR_HAS_REFERENCES)
-                            ) {
-                              cms.alerts.error(
-                                error.message.split('\n\t').filter(Boolean)[1]
-                              );
-                            } else {
-                              cms.alerts.error(
-                                'There was an error renaming the document. Please try again. If the problem continues, please contact the developer.'
-                              );
+                              reFetchCollection();
+                            } catch (error) {
+                              if (isSessionExpiredError(error)) throw error;
+                              if (
+                                error.message &&
+                                error.message.includes(ERR_ALREADY_EXISTS)
+                              ) {
+                                cms.alerts.error(nameTakenMessage);
+                              } else if (
+                                error.message &&
+                                error.message.includes(ERR_HAS_REFERENCES)
+                              ) {
+                                cms.alerts.error(
+                                  error.message.split('\n\t').filter(Boolean)[1]
+                                );
+                              } else {
+                                cms.alerts.error(
+                                  'There was an error renaming the document. Please try again. If the problem continues, please contact the developer.'
+                                );
+                              }
+                              throw error;
                             }
-                            throw error;
+                          };
+
+                          if (!cms.api.tina.usingProtectedBranch()) {
+                            return rename();
                           }
+                          await openBranchPrompt({
+                            paths: [
+                              target.relativePath,
+                              target.newRelativePath,
+                            ],
+                            invalidPathMessage: `Document was not renamed. Its current and new path ${RELATIVE_PATH_ALLOWED_CHARS_MESSAGE.replace('Must', 'must')}`,
+                            isNameTaken: () =>
+                              admin.documentExists(
+                                target.collection,
+                                target.newRelativePath
+                              ),
+                            nameTakenMessage,
+                            prompt: {
+                              crudType: 'rename',
+                              path: `${collectionExtra.path}/${target.relativePath}`,
+                              contentOp: {
+                                query: RENAME_DOCUMENT_GQL,
+                                variables: target,
+                              },
+                              safeSubmit: rename,
+                              onSuccess: (left) => {
+                                if (!left && search) clearListPosition();
+                              },
+                              onFailureAfterLeaving: () =>
+                                cms.alerts.error(
+                                  `We couldn't confirm that "${target.relativePath}" was renamed to "${target.newRelativePath}". Look for the new branch in the branch menu before you try again.`
+                                ),
+                            },
+                          });
                         }}
-                        close={() => setRenameModalOpen(false)}
+                        close={() => {
+                          cancelNameCheck();
+                          setRenameModalOpen(false);
+                        }}
                       />
                     )}
 
@@ -525,6 +713,7 @@ const CollectionListPage = () => {
                       <FolderModal
                         folderName={vars.folderName}
                         setFolderName={(folderName) => {
+                          cancelNameCheck();
                           setVars((vars) => {
                             return { ...vars, folderName };
                           });
@@ -533,46 +722,120 @@ const CollectionListPage = () => {
                           cms.api.tina?.schema.config.config.ui?.regexValidation
                             ?.folderNameRegex
                         }
+                        loading={projectSettings === 'loading'}
                         createFunc={async () => {
-                          try {
-                            await admin.createFolder(
-                              vars.collection,
-                              folder.name
-                                ? [folder.name, vars.folderName].join('/')
-                                : vars.folderName
-                            );
+                          requireProjectSettings();
+                          const folderName = folder.name
+                            ? [folder.name, vars.folderName].join('/')
+                            : vars.folderName;
+                          const target = {
+                            collection: vars.collection,
+                            folderName,
+                          };
+                          const nameTakenMessage = `Folder was not created, folder with name "${vars.folderName}" already exists ${folder.name ? `in ${folder.name}` : ''}`;
+                          const create = async () => {
+                            try {
+                              await admin.createFolder(
+                                target.collection,
+                                target.folderName
+                              );
 
-                            reFetchCollection();
-                            navigate(
-                              `/${[
-                                'collections',
-                                collectionName,
-                                '~',
-                                ...(folder.name
-                                  ? [folder.name, vars.folderName]
-                                  : [vars.folderName]),
-                              ].join('/')}`,
-                              { replace: true }
-                            );
-                            cms.alerts.info('Folder was successfully created');
-                          } catch (error) {
-                            if (isSessionExpiredError(error)) throw error;
-                            if (
-                              error.message &&
-                              error.message.includes(ERR_ALREADY_EXISTS)
-                            ) {
-                              cms.alerts.error(
-                                `Folder was not created, folder with name "${vars.folderName}" already exists ${folder.name ? `in ${folder.name}` : ''}`
+                              reFetchCollection();
+                              navigate(
+                                `/${[
+                                  'collections',
+                                  collectionName,
+                                  '~',
+                                  folderName,
+                                ].join('/')}`,
+                                { replace: true }
                               );
-                            } else {
-                              cms.alerts.error(
-                                'There was an error creating the folder. Please try again. If the problem continues, please contact the developer'
+                              cms.alerts.info(
+                                'Folder was successfully created'
                               );
+                            } catch (error) {
+                              if (isSessionExpiredError(error)) throw error;
+                              if (
+                                error.message &&
+                                error.message.includes(ERR_ALREADY_EXISTS)
+                              ) {
+                                cms.alerts.error(nameTakenMessage);
+                              } else {
+                                cms.alerts.error(
+                                  'There was an error creating the folder. Please try again. If the problem continues, please contact the developer'
+                                );
+                              }
+                              throw error;
                             }
-                            throw error;
+                          };
+
+                          if (!cms.api.tina.usingProtectedBranch()) {
+                            return create();
                           }
+                          // `news/`, `./news` and `news` are the same folder
+                          const segments = folderName
+                            .split('/')
+                            .filter((part) => part !== '' && part !== '.');
+                          const path = segments.join('/');
+                          await openBranchPrompt({
+                            // `..` could put the folder outside this one
+                            paths: segments.includes('..') ? [''] : [path],
+                            invalidPathMessage: `Folder was not created. Its path can't use ".." and ${RELATIVE_PATH_ALLOWED_CHARS_MESSAGE.replace('Must', 'must')}`,
+                            isNameTaken: () =>
+                              admin.folderExists(
+                                target.collection,
+                                path,
+                                collection.format || 'md'
+                              ),
+                            nameTakenMessage,
+                            prompt: {
+                              crudType: 'createFolder',
+                              path: `${collectionExtra.path}/${path}`,
+                              contentOp: {
+                                query: CREATE_FOLDER_GQL,
+                                variables: { ...target, folderName: path },
+                              },
+                              safeSubmit: create,
+                              onSuccess: (left, branch) => {
+                                setAddedFolder({
+                                  collection: target.collection,
+                                  path: `~/${path}`,
+                                  branch,
+                                });
+                                if (left) return;
+                                clearListPosition();
+                                // the flat list shows documents, not folders
+                                if (!folder.fullyQualifiedName) {
+                                  navigate(`/collections/${collectionName}/~`, {
+                                    replace: true,
+                                  });
+                                }
+                              },
+                              onFailureAfterLeaving: () =>
+                                cms.alerts.error(
+                                  `We couldn't confirm that the folder "${path}" was created. Look for the new branch in the branch menu before you try again.`
+                                ),
+                            },
+                          });
                         }}
-                        close={() => setFolderModalOpen(false)}
+                        close={() => {
+                          cancelNameCheck();
+                          setFolderModalOpen(false);
+                        }}
+                      />
+                    )}
+
+                    {branchPrompt && (
+                      <CreateBranchModal
+                        {...branchPrompt}
+                        values={{}}
+                        close={() => setBranchPrompt(null)}
+                        onBaseBranchDeleted={() => {
+                          setBranchPrompt(null);
+                          cms.alerts.error(
+                            `The branch "${decodeURIComponent(cms.api.tina.branch)}" no longer exists. Switch to another branch from the branch menu and try again.`
+                          );
+                        }}
                       />
                     )}
 
@@ -1455,7 +1718,8 @@ const DeleteModal = ({
 
 interface FolderModalProps {
   close(): void;
-  createFunc(): void;
+  createFunc(): Promise<void>;
+  loading: boolean;
   folderName: string;
   setFolderName(folderName: string): void;
   validationRegex?: string;
@@ -1464,6 +1728,7 @@ interface FolderModalProps {
 const FolderModal = ({
   close,
   createFunc,
+  loading,
   folderName,
   setFolderName,
   validationRegex,
@@ -1544,7 +1809,7 @@ const FolderModal = ({
           <Button
             style={{ flexGrow: 3 }}
             variant='primary'
-            disabled={!isFolderNameValid}
+            disabled={loading || !isFolderNameValid}
             onClick={async () => {
               try {
                 await createFunc();
@@ -1554,7 +1819,7 @@ const FolderModal = ({
               }
             }}
           >
-            Create
+            {loading ? 'Loading settings…' : 'Create'}
           </Button>
         </ModalActions>
       </PopupModal>
@@ -1564,7 +1829,8 @@ const FolderModal = ({
 
 interface ModalProps {
   close(): void;
-  renameFunc(): void;
+  renameFunc(): Promise<void>;
+  loading: boolean;
   filename: string;
   setNewRelativePath(newRelativePath: string): void;
   newRelativePath: string;
@@ -1574,6 +1840,7 @@ const RenameModal = ({
   parser,
   close,
   renameFunc,
+  loading,
   filename,
   newRelativePath,
   setNewRelativePath,
@@ -1615,9 +1882,11 @@ const RenameModal = ({
                 // error is already handled by renameFunc
               }
             }}
-            disabled={!newRelativePath || newRelativePath === filename}
+            disabled={
+              loading || !newRelativePath || newRelativePath === filename
+            }
           >
-            Rename
+            {loading ? 'Loading settings…' : 'Rename'}
           </Button>
         </ModalActions>
       </PopupModal>
