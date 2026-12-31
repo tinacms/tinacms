@@ -13,6 +13,7 @@ const makeConfigManager = (
   { isUsingLegacyFolder }: { isUsingLegacyFolder: boolean }
 ): ConfigManager =>
   ({
+    rootPath: dir,
     tinaFolderPath: dir,
     isUsingLegacyFolder,
     generatedSchemaJSONPath: path.join(dir, '__generated__', '_schema.json'),
