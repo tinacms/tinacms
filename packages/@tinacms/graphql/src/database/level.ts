@@ -41,6 +41,10 @@ export type BatchOp = PutOp | DelOp;
 
 export const ARRAY_ITEM_VALUE_SEPARATOR = ',';
 export const INDEX_KEY_FIELD_SEPARATOR = '\x1D';
+// Starts a subfolder's key, so it sorts below the separator and any date.
+export const FOLDER_KEY_PREFIX = '\x1C';
+// Ends a cursor of a folder view sorted by date. No document path ends in it.
+export const DATE_ORDER_CURSOR_SUFFIX = '\x1F';
 export const CONTENT_ROOT_PREFIX = '~';
 export const SUBLEVEL_OPTIONS: AbstractSublevelOptions<
   string,

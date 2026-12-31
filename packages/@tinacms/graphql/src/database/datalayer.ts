@@ -685,35 +685,43 @@ export class FolderTreeBuilder {
   }
 
   update(documentPath: string, collectionPath: string) {
-    let folderPath = path.dirname(normalizePath(documentPath));
-    if (folderPath === '.') {
-      folderPath = '';
-    }
-    if (collectionPath) {
-      folderPath = stripCollectionFromPath(collectionPath, folderPath);
-    }
-    // split folder path into parts
-    // for each part, add to folder paths establishing parent / child relationships
-    const parent = [FOLDER_ROOT];
-    folderPath
-      .split('/')
-      .filter((part) => part.length)
-      .forEach((part) => {
-        const current = parent.join('/');
-        if (!this._tree[current]) {
-          this._tree[current] = new Set<string>();
-        }
-        this._tree[current].add(normalizePath(path.join(current, part)));
-        parent.push(part);
-      });
-    const current = parent.join('/');
-    if (!this._tree[current]) {
-      this._tree[current] = new Set<string>();
-    }
+    const folders = folderNamesForDocument(documentPath, collectionPath);
+    folders.forEach((folder, index) => {
+      this._tree[folder] ??= new Set<string>();
+      const child = folders[index + 1];
+      if (child) {
+        this._tree[folder].add(child);
+      }
+    });
 
+    const current = folders[folders.length - 1];
     return current === FOLDER_ROOT ? FOLDER_ROOT : sha.hex(current);
   }
 }
+
+// The folders holding a document, outermost first: ['~', '~/a', '~/a/deep'].
+export const folderNamesForDocument = (
+  documentPath: string,
+  collectionPath: string
+) => {
+  let folderPath = path.dirname(normalizePath(documentPath));
+  if (folderPath === '.') {
+    folderPath = '';
+  }
+  if (collectionPath) {
+    folderPath = stripCollectionFromPath(collectionPath, folderPath);
+  }
+  const folders = [FOLDER_ROOT];
+  for (const part of folderPath.split('/').filter((part) => part.length)) {
+    folders.push(normalizePath(path.join(folders[folders.length - 1], part)));
+  }
+  return folders;
+};
+
+export const folderRecordPath = (
+  collection: Collection<true>,
+  folderHash: string
+) => `${collection.path}/${folderHash}.${collection.format}`;
 
 export const makeFolderOpsForCollection = <T extends object>(
   folderTree: FolderTree,
@@ -750,7 +758,7 @@ export const makeFolderOpsForCollection = <T extends object>(
         if (sort === DEFAULT_COLLECTION_SORT_KEY) {
           result.push({
             type: opType,
-            key: `${collection.path}/${subFolderKey}.${collection.format}`, // replace the root with the collection path
+            key: folderRecordPath(collection, subFolderKey),
             sublevel: indexSublevel,
             value: {} as T,
           });
@@ -761,7 +769,7 @@ export const makeFolderOpsForCollection = <T extends object>(
           )}${indexedValues[sort].substring(1)}`;
           result.push({
             type: opType,
-            key: `${indexValue}${INDEX_KEY_FIELD_SEPARATOR}${collection.path}/${subFolderKey}.${collection.format}`,
+            key: `${indexValue}${INDEX_KEY_FIELD_SEPARATOR}${folderRecordPath(collection, subFolderKey)}`,
             sublevel: indexSublevel,
             value: {} as T,
           });
@@ -773,7 +781,7 @@ export const makeFolderOpsForCollection = <T extends object>(
     if (folderName !== FOLDER_ROOT) {
       result.push({
         type: 'put',
-        key: `${collection.path}/${parentFolderKey}.${collection.format}`,
+        key: folderRecordPath(collection, parentFolderKey),
         value: {
           __collection: collection.name,
           __folderBasename: path.basename(folderName),
