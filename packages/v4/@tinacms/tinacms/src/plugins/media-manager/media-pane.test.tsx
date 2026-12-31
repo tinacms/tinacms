@@ -39,11 +39,7 @@ import stringFieldPlugin from '../fields/string/string-field.plugin';
 import homePlugin from '../home/home.plugin';
 import { TinaProvider } from '../../editor';
 import { writeWaitingDrafts } from '../../form/drafts';
-import {
-  type SavePhase,
-  toFormId,
-  useFormStore,
-} from '../../form/form-store';
+import { type SavePhase, toFormId, useFormStore } from '../../form/form-store';
 import { MEDIA_EXTENSIONS } from './media-types';
 import { MediaPane } from './media-pane';
 import { mediaManagerPlugin } from './media-manager.plugin';
