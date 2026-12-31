@@ -14,8 +14,8 @@ on:
         default: ''
         type: string
   schedule:
-    # Daily at 09:00 UTC. The workflow's full matrix (7 templates × 3 PMs × 2
-    # Node versions = 42 jobs) is the broader safety net for starter-template
+    # Daily at 09:00 UTC. The workflow's full matrix (7 templates × 3 PMs on
+    # Node 22 and 24, plus 6 × 2 on Node 26 = 54 jobs) is the broader safety net for starter-template
     # drift — daily cadence keeps worst-case detection latency under ~1 day,
     # so a regression that lands today gets caught tomorrow, not next week.
     - cron: '0 9 * * *'
@@ -42,7 +42,16 @@ jobs:
           - tina-docs
           - tinasaurus
           - basic
-        node-version: [22, 24]
+        node-version: [22, 24, 26]
+        # Remove `tinasaurus` once its lockfiles use a CLI that accepts 26.
+        # `yarn` needs both a CLI release that accepts 26 (Yarn 1 stops on
+        # `engines`) and a `tina-remix-starter` that accepts 26, and covers
+        # `tinasaurus` too, so remove it after that one.
+        exclude:
+          - node-version: 26
+            package-manager: yarn
+          - node-version: 26
+            template: tinasaurus
     outputs:
       failed: ${{ steps.report-errors.outputs.failed }}
 
