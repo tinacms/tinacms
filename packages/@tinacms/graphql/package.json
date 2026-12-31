@@ -36,7 +36,7 @@
         "@tinacms/schema-tools": "workspace:^",
         "abstract-level": "catalog:",
         "date-fns": "4.1.0",
-        "es-toolkit": "^1.42.0",
+        "es-toolkit": "^1.53.1",
         "fast-glob": "catalog:",
         "fs-extra": "catalog:",
         "glob-parent": "catalog:",
