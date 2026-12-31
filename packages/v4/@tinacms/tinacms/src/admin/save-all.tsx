@@ -12,7 +12,10 @@ import { resolveFormHooks } from '../core/form/hooks';
 import type { CollectionSchema } from '../core/schema/types';
 import { useBranchView } from '../editor/branch';
 import { TinaRuntimeContext } from '../editor/context';
-import { useSaveDocument } from '../editor/content-queries';
+import {
+  useCheckMovedDocument,
+  useSaveDocument,
+} from '../editor/content-queries';
 import { readFormBindings } from '../editor/form-bindings';
 import { isConflictError, useTakeSavedVersion } from '../editor/save-conflict';
 import {
@@ -103,6 +106,7 @@ const failureOf = (
 function useSaveAllRun(): () => Promise<string> {
   const runtime = use(TinaRuntimeContext);
   const { save } = useSaveDocument();
+  const check = useCheckMovedDocument();
   const takeSavedVersion = useTakeSavedVersion();
   // Pending while the conflict settles, so Discard waits as it does for Save.
   const settleConflict = async (
@@ -171,6 +175,7 @@ function useSaveAllRun(): () => Promise<string> {
             },
             () => readFormBindings(formId),
             {
+              check,
               write: (value) =>
                 save({
                   collection: collection.name,

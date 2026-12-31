@@ -63,10 +63,10 @@ import {
   useFieldRegistry,
   useFormCheck,
   useFormId,
-  useFormSave,
   useOptionalContentSlice,
   useStaleDraft,
 } from '../editor/hooks';
+import { useFormSave } from '../editor/form-save';
 import {
   type FormId,
   useFormErrors,
@@ -994,10 +994,20 @@ const documentTitle = (values: TinaDocument | undefined, path: string) => {
   return path.split('/').at(-1) ?? path;
 };
 
-// After Resume of edits set aside by a conflict: they sit on top of the saved version, unsaved.
-const showResumed = (formId: FormId, narrow: boolean) =>
+// After Resume of edits set aside by a conflict: they sit on top of the saved version. They
+// are unsaved unless that version already includes them.
+const showResumed = (formId: FormId, narrow: boolean) => {
+  const id = `resumed:${formId}`;
+  if (formStatus(useFormStore.getState().forms[formId]) !== 'dirty') {
+    toast({
+      id,
+      tone: 'neutral',
+      title: 'This version already includes your edits.',
+    });
+    return;
+  }
   toast({
-    id: `resumed:${formId}`,
+    id,
     tone: 'neutral',
     title: 'Your changes are back on top of the saved version.',
     text: 'Save again to add them.',
@@ -1007,11 +1017,12 @@ const showResumed = (formId: FormId, narrow: boolean) =>
       onClick: () => {
         leaveToaster();
         if (saveGates.get(formId)?.again()) {
-          toast.dismiss(`resumed:${formId}`);
+          toast.dismiss(id);
         }
       },
     },
   });
+};
 
 // The prompt is a bottom-right toast, so the form stays editable behind it. One
 // toast per document: its id holds the path, and leaving the document removes it

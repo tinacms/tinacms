@@ -21,6 +21,8 @@ import {
   type FormId,
   type FormStore,
   type FormValues,
+  formStatus,
+  openFormIds,
   toDocument,
   toFormId,
   useFormStore,
@@ -141,7 +143,21 @@ function createHandlers(deps: Deps) {
   const post = (message: unknown) => {
     if (persistent.heard) target()?.postMessage(message, targetOrigin);
   };
-  const forms = () => useFormStore.getState().forms;
+  // An `unread` form without edits holds the old branch's values. The preview
+  // reads such a form only while its document is open.
+  const forms = (): FormStore['forms'] => {
+    const { forms: all, moved } = useFormStore.getState();
+    return Object.fromEntries(
+      openFormIds(all)
+        .filter(
+          (formId) =>
+            moved[formId] !== 'unread' ||
+            formId === (open && toFormId(open.path)) ||
+            formStatus(all[formId]) === 'dirty'
+        )
+        .map((formId) => [formId, all[formId]])
+    );
+  };
   const follower = () => persistent.follower;
 
   const collectionFor = (path: string): CollectionSchema | undefined => {
