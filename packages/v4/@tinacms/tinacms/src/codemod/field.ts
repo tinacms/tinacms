@@ -1,0 +1,436 @@
+import ts from 'typescript';
+import type { BaseFieldSchema } from '../core/schema/types';
+import type { BooleanFieldSchema } from '../plugins/fields/boolean/boolean-field.schema';
+import type { DatetimeFieldSchema } from '../plugins/fields/datetime/datetime-field.schema';
+import type { ImageFieldSchema } from '../plugins/fields/image/image-field.schema';
+import type { NumberFieldSchema } from '../plugins/fields/number/number-field.schema';
+import type { ReferenceFieldSchema } from '../plugins/fields/reference/reference-field.schema';
+import type { RichTextFieldSchema } from '../plugins/fields/rich-text/rich-text-field.schema';
+import type { SelectFieldSchema } from '../plugins/fields/select/select-field.schema';
+import type { StringFieldSchema } from '../plugins/fields/string/string-field.schema';
+import { type Edit, removeSetting, renameSetting } from './edits';
+import { addImport } from './imports';
+import {
+  addEdits,
+  findProperty,
+  hasNameTwice,
+  hasSpreadOrComputed,
+  isBooleanLiteral,
+  isObject,
+  itemAt,
+  importOf,
+  literalValue,
+  type FieldUse,
+  type Pass,
+  propertyName,
+  report,
+  reportSetting,
+  rewriteType,
+  stringOf,
+  unparenthesized,
+  unwrap,
+  V3_PACKAGE,
+  valueOf,
+} from './pass';
+import {
+  FIELD_ACTIONS,
+  NO_SUCH_SETTING,
+  OBJECT_HEADINGS,
+  REASONS,
+} from './report';
+import { convertUi } from './ui';
+import { V3_FIELD_TYPES, V3_OPTIONS } from './v3-options';
+
+// The name that v3 uses for the component of a field that names none.
+const DEFAULT_COMPONENTS: Record<string, string> = {
+  string: 'text',
+  select: 'select',
+  number: 'number',
+  datetime: 'date',
+  boolean: 'toggle',
+  image: 'image',
+  reference: 'reference',
+  'rich-text': 'rich-text',
+  object: 'group',
+};
+
+// The v3 names that are valid in v4 only for some types.
+const ONLY_FOR: Record<string, string[]> = {
+  fields: ['object'],
+  options: ['select'],
+  collections: ['reference'],
+  isBody: ['rich-text'],
+  overrides: ['rich-text'],
+  templates: ['rich-text'],
+};
+
+const isReadableOption = (element: ts.Expression): boolean => {
+  const option = unparenthesized(element);
+  if (ts.isStringLiteralLike(option)) return true;
+  return (
+    isObject(option) &&
+    !hasSpreadOrComputed(option) &&
+    !hasNameTwice(option) &&
+    !!findProperty(option, 'value') &&
+    option.properties.every((property) =>
+      ['value', 'label'].includes(propertyName(property)!)
+    )
+  );
+};
+
+// A v4 select reads `''` as no value. This check reads only a literal in the
+// array.
+const hasEmptyOption = (field: ts.ObjectLiteralExpression): boolean => {
+  const options = literalValue(field, 'options');
+  return (
+    !!options &&
+    ts.isArrayLiteralExpression(options) &&
+    options.elements.some((element) => {
+      const option = unwrap(element);
+      const value = isObject(option) ? literalValue(option, 'value') : option;
+      return !!value && ts.isStringLiteralLike(value) && !value.text;
+    })
+  );
+};
+
+// The options of a string that the command can write as a select.
+const readOptions = (
+  field: ts.ObjectLiteralExpression
+): ts.NodeArray<ts.Expression> | undefined => {
+  const property = findProperty(field, 'options');
+  const value = property && valueOf(property);
+  const options = value && unparenthesized(value);
+  return options &&
+    ts.isArrayLiteralExpression(options) &&
+    options.elements.length &&
+    options.elements.every(isReadableOption)
+    ? options.elements
+    : undefined;
+};
+
+const isConstAssertion = (
+  node: ts.Node
+): node is ts.AsExpression | ts.TypeAssertion =>
+  (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) &&
+  node.type.getText() === 'const';
+
+const isReadOnly = (node: ts.Node): boolean =>
+  !!node.parent && (isConstAssertion(node.parent) || isReadOnly(node.parent));
+
+// The type literal that takes the text `select`. Any other cast hides it.
+const typeLiteral = (
+  field: ts.ObjectLiteralExpression
+): ts.StringLiteralLike | undefined => {
+  const property = findProperty(field, 'type');
+  const value = property && valueOf(property);
+  if (!value) return undefined;
+  const written = unparenthesized(value);
+  const inner = isConstAssertion(written)
+    ? unparenthesized(written.expression)
+    : written;
+  return ts.isStringLiteralLike(inner) ? inner : undefined;
+};
+
+interface Whole {
+  title: string;
+  action: string;
+}
+
+const TWICE: Whole = { title: 'a name twice', action: REASONS.twice };
+const PLAIN_VALUES: Whole = { title: 'field', action: REASONS.plainValues };
+
+const uiProblem = (field: ts.ObjectLiteralExpression): Whole | undefined => {
+  if (!findProperty(field, 'ui')) return undefined;
+  const ui = literalValue(field, 'ui');
+  if (!isObject(ui)) return { title: 'ui', action: REASONS.plainObject };
+  if (hasSpreadOrComputed(ui)) return { title: 'ui', action: REASONS.spread };
+  return hasNameTwice(ui) ? TWICE : undefined;
+};
+
+/** Why the field must stay as written, with everything inside it. */
+export const leftWhole = (
+  field: ts.ObjectLiteralExpression
+): Whole | undefined => {
+  if (hasSpreadOrComputed(field)) {
+    return { title: 'spread or computed key', action: REASONS.spreadField };
+  }
+  if (hasNameTwice(field)) return TWICE;
+  const type = stringOf(field, 'type');
+  if (type === undefined) return PLAIN_VALUES;
+  if (type === 'password' || type === 'displayOnly') {
+    return { title: type, action: REASONS.missingType };
+  }
+  const written = findProperty(field, 'list');
+  const list = literalValue(field, 'list');
+  if (written && !(list && isBooleanLiteral(list))) return PLAIN_VALUES;
+  if (list?.kind === ts.SyntaxKind.TrueKeyword) {
+    return { title: 'list', action: REASONS.list };
+  }
+  if (type === 'object' && findProperty(field, 'templates')) {
+    return { title: 'templates', action: REASONS.objectTemplates };
+  }
+  const options = type === 'string' && !!findProperty(field, 'options');
+  if (options && hasEmptyOption(field)) {
+    return { title: 'empty option value', action: REASONS.emptyOption };
+  }
+  if (options && !readOptions(field)) {
+    return { title: 'options', action: REASONS.options };
+  }
+  if (options && !typeLiteral(field)) return PLAIN_VALUES;
+  const problem = uiProblem(field);
+  if (problem) return problem;
+  const required =
+    literalValue(field, 'required')?.kind === ts.SyntaxKind.TrueKeyword &&
+    !findProperty(field, 'validators');
+  return (required || options) && isReadOnly(field)
+    ? { title: 'read-only', action: REASONS.readOnly }
+    : undefined;
+};
+
+// An array refuses these in the field of its `of`.
+type NotInOf = 'hidden' | 'description' | 'fields' | 'templates' | 'of';
+type NamesInOf<Schema> = Record<Exclude<keyof Schema, NotInOf> | 'type', true>;
+
+const BASE: NamesInOf<BaseFieldSchema> = {
+  type: true,
+  name: true,
+  label: true,
+  defaultValue: true,
+  disabled: true,
+  disabledNote: true,
+  readOnly: true,
+  validators: true,
+};
+
+// The names that v4 takes in an `of`, for each single-value type.
+const OF_NAMES = new Map(
+  Object.entries({
+    string: { ...BASE, multiline: true, mono: true, placeholder: true },
+    number: { ...BASE, step: true },
+    boolean: BASE,
+    datetime: { ...BASE, placeholder: true },
+    image: { ...BASE, cover: true },
+    reference: { ...BASE, collections: true },
+    'rich-text': { ...BASE, isBody: true, overrides: true, codec: true },
+    select: { ...BASE, options: true },
+  } satisfies {
+    string: NamesInOf<StringFieldSchema>;
+    number: NamesInOf<NumberFieldSchema>;
+    boolean: NamesInOf<BooleanFieldSchema>;
+    datetime: NamesInOf<DatetimeFieldSchema>;
+    image: NamesInOf<ImageFieldSchema>;
+    reference: NamesInOf<ReferenceFieldSchema>;
+    'rich-text': NamesInOf<RichTextFieldSchema>;
+    select: NamesInOf<SelectFieldSchema>;
+  })
+);
+
+// v4 code already: the type is not of v3, and not of v4's own objects or lists.
+const isCustomType = (type: string): boolean =>
+  !V3_FIELD_TYPES.has(type) && !OF_NAMES.has(type) && type !== 'array';
+
+// An object that an `of` names needs no work only when v4 takes all of it there.
+const needsWorkInOf = (field: ts.ObjectLiteralExpression): boolean => {
+  const type = stringOf(field, 'type');
+  if (type !== undefined && isCustomType(type)) return false;
+  const names = type === undefined ? undefined : OF_NAMES.get(type);
+  const label = literalValue(field, 'label');
+  return (
+    !names ||
+    !!leftWhole(field) ||
+    !!(label && isBooleanLiteral(label)) ||
+    field.properties.some(
+      (property) => !Object.hasOwn(names, propertyName(property)!)
+    )
+  );
+};
+
+const namesTinaField = (pass: Pass, node: ts.Node): boolean => {
+  if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName)) {
+    const from = importOf(pass.project.checker, node.typeName);
+    if (from?.module === V3_PACKAGE && from.imported === 'TinaField') {
+      return true;
+    }
+  }
+  return !!ts.forEachChild(
+    node,
+    (child) => namesTinaField(pass, child) || undefined
+  );
+};
+
+const recordObject = (pass: Pass, field: ts.Node) => {
+  for (let node = field.parent; node; node = node.parent) {
+    const name =
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      ts.getCombinedNodeFlags(node) & ts.NodeFlags.Const
+        ? node.name.text
+        : undefined;
+    if (name === undefined && !ts.isExportAssignment(node)) continue;
+    const kind = name === undefined ? 'default export' : 'const';
+    pass.objects.push(
+      itemAt(pass, node, {
+        kind,
+        name,
+        title: OBJECT_HEADINGS[kind],
+        action: '',
+      })
+    );
+    return;
+  }
+};
+
+const convertSettings = (
+  pass: Pass,
+  field: ts.ObjectLiteralExpression,
+  kind: string
+): Edit[] => {
+  const source = field.getSourceFile();
+  const name = stringOf(field, 'name');
+  const type = stringOf(field, 'type')!;
+  const edits: Edit[] = [];
+  for (const property of field.properties) {
+    const key = propertyName(property)!;
+    const value = literalValue(field, key);
+    const list = (action: string) =>
+      reportSetting(pass, property, 'field', name, key, action);
+
+    if (key === 'list') edits.push(removeSetting(source, property));
+    else if (key === 'required') {
+      if (value?.kind === ts.SyntaxKind.FalseKeyword) {
+        edits.push(removeSetting(source, property));
+      } else if (value?.kind !== ts.SyntaxKind.TrueKeyword) {
+        list(REASONS.required);
+      } else if (findProperty(field, 'validators')) {
+        list(REASONS.requiredBeside);
+      } else {
+        const required = addImport(pass, source, 'required');
+        edits.push(
+          ...renameSetting(
+            source,
+            property as ts.PropertyAssignment,
+            'validators',
+            `[${required}()]`
+          )
+        );
+      }
+    } else if (key === 'label') {
+      if (value && isBooleanLiteral(value)) list(REASONS.label);
+    } else if (key === 'isBody' && type !== 'rich-text') {
+      list(REASONS.isBody);
+    } else if (
+      !['type', 'name', 'description', 'ui'].includes(key) &&
+      V3_OPTIONS.field.has(key) &&
+      !ONLY_FOR[key]?.includes(kind)
+    ) {
+      list(FIELD_ACTIONS.get(key) ?? NO_SUCH_SETTING);
+    }
+  }
+  return edits;
+};
+
+const selectEdits = (
+  field: ts.ObjectLiteralExpression,
+  options: ts.NodeArray<ts.Expression>
+): Edit[] => {
+  const source = field.getSourceFile();
+  const type = typeLiteral(field)!;
+  const quote = type.getText(source)[0];
+  const edits = [
+    {
+      start: type.getStart(source),
+      end: type.end,
+      text: `${quote}select${quote}`,
+    },
+  ];
+  for (const option of options) {
+    if (!ts.isStringLiteralLike(unparenthesized(option))) continue;
+    const start = option.getStart(source);
+    edits.push(
+      { start, end: start, text: '{ value: ' },
+      { start: option.end, end: option.end, text: ' }' }
+    );
+  }
+  return edits;
+};
+
+// The edits of one field. It also adds the imports and items of `pass`.
+const fieldEdits = (pass: Pass, field: ts.ObjectLiteralExpression): Edit[] => {
+  const name = stringOf(field, 'name');
+  const type = stringOf(field, 'type')!;
+  const options = type === 'string' ? readOptions(field) : undefined;
+  const kind = options ? 'select' : type;
+  if (options) {
+    report(pass, field, {
+      kind: 'field',
+      name,
+      title: 'now a `select`',
+      action: REASONS.newSelect,
+    });
+  }
+  return [
+    ...convertSettings(pass, field, kind),
+    ...convertUi(pass, field, {
+      name,
+      component: DEFAULT_COMPONENTS[kind]!,
+      takesMultiline: kind === 'string',
+    }),
+    ...(options ? selectEdits(field, options) : []),
+  ];
+};
+
+// A copy holds the imports and the items until the command accepts the edits.
+const draftOf = (pass: Pass): Pass => ({
+  ...pass,
+  items: [],
+  additions: new Map(
+    [...pass.additions].map(([source, names]) => [source, new Map(names)])
+  ),
+});
+
+/**
+ * Changes the settings of one field that differ in v4, and lists each v3
+ * setting that stays. Returns `false` for a field that it leaves whole.
+ */
+const convertField = (
+  pass: Pass,
+  field: ts.ObjectLiteralExpression,
+  { known, types }: FieldUse
+): boolean => {
+  if (stringOf(field, 'type') === 'image') pass.images = true;
+  const name = stringOf(field, 'name');
+  const stays = (why: Whole) => {
+    report(pass, field, { kind: 'field', name, ...why });
+    return false;
+  };
+  if (pass.inOf.has(field)) {
+    const listed =
+      needsWorkInOf(field) ||
+      types.some((written) => namesTinaField(pass, written));
+    return listed && stays({ title: 'in an `of`', action: REASONS.inOf });
+  }
+  const whole = leftWhole(field);
+  if (whole) return stays(whole);
+  const draft = draftOf(pass);
+  const edits = fieldEdits(draft, field);
+  if (edits.length && !known) {
+    return stays({ title: 'unknown type', action: REASONS.unknownType });
+  }
+  pass.items.push(...draft.items);
+  pass.additions = draft.additions;
+  if (edits.length) {
+    addEdits(pass, field.getSourceFile(), ...edits);
+    recordObject(pass, field);
+  }
+  return true;
+};
+
+/** Converts each field once, after the walk finds all its places. */
+export const convertFields = (pass: Pass) => {
+  for (const [field, use] of pass.fields) {
+    // A field that stays whole keeps its types too.
+    if (convertField(pass, field, use)) {
+      rewriteType(pass, use.types, 'TinaField');
+    }
+  }
+};

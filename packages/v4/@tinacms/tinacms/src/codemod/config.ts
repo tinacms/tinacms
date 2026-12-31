@@ -22,13 +22,14 @@ import {
   V4_PACKAGE,
   valueOf,
 } from './pass';
-import { follow, walkList } from './walk';
+import { allKnown, follow, walkList } from './walk';
 
 const V4_ONLY = ['rpcUrl', 'projectName'];
 
 const defaultExport = (
   checker: ts.TypeChecker,
-  source: ts.SourceFile
+  source: ts.SourceFile,
+  types: ts.TypeNode[]
 ): ts.Expression | undefined => {
   const module = checker.getSymbolAtLocation(source);
   let symbol =
@@ -43,8 +44,11 @@ const defaultExport = (
   const seen = new Set<ts.Declaration>();
   while (declaration && !seen.has(declaration)) {
     seen.add(declaration);
+    if (ts.isVariableDeclaration(declaration) && declaration.type) {
+      types.push(declaration.type);
+    }
     const value = constValue(declaration);
-    const node = value && unwrap(value);
+    const node = value && unwrap(value, types);
     const id = node && nameOf(checker, node);
     if (!id) return node;
     declaration = declarationOf(checker, id);
@@ -59,15 +63,17 @@ const defaultExport = (
 export const findDefineConfig = (
   { checker, editable }: Project,
   source: ts.SourceFile
-): { call: ts.CallExpression; v4: boolean } => {
-  const call = defaultExport(checker, source);
+): { call: ts.CallExpression; v4: boolean; types: ts.TypeNode[] } => {
+  const types: ts.TypeNode[] = [];
+  const call = defaultExport(checker, source, types);
   if (call && ts.isCallExpression(call) && ts.isIdentifier(call.expression)) {
     const from = importOf(checker, call.expression);
     const v3 =
       from?.module === V3_PACKAGE &&
       ['defineConfig', 'defineStaticConfig'].includes(from.imported);
     const v4 = from?.module === V4_PACKAGE && from.imported === 'defineConfig';
-    if ((v3 || v4) && editable.has(call.getSourceFile())) return { call, v4 };
+    if ((v3 || v4) && editable.has(call.getSourceFile()))
+      return { call, v4, types };
   }
   throw new Error(
     `tinacms codemod finds no \`defineConfig\` call from \`tinacms\` behind the default export of ${source.fileName}. Export the call as the default from a file of your project. You can also pass the config with \`--config <path>\`. The command writes no file.`
@@ -134,7 +140,8 @@ const need = (
 export const walkConfig = (
   pass: Pass,
   source: ts.SourceFile,
-  call: ts.CallExpression
+  call: ts.CallExpression,
+  types: ts.TypeNode[]
 ) => {
   const scanned = new Set([source, call.getSourceFile()]);
   for (const file of scanned) {
@@ -143,7 +150,9 @@ export const walkConfig = (
   }
   const what = 'the argument of `defineConfig`';
   const argument = call.arguments[0];
-  const { node: config } = need(pass, argument, 'config', what);
+  const found = need(pass, argument, 'config', what);
+  const config = found.node;
+  const known = allKnown(pass, [...types, ...found.types]);
   if (!ts.isObjectLiteralExpression(config)) {
     throw unreadableAt(pass, config, what);
   }
@@ -164,12 +173,17 @@ export const walkConfig = (
     pass.replaced.set(call.expression, 'defineConfig');
   }
   // Other code can read an object that has a name. Nothing goes into it.
-  convertConfig(pass, config, unwrap(argument!) === config);
+  convertConfig(pass, config, unwrap(argument!) === config, known);
 };
 
-const walkSchema = (pass: Pass, expression: ts.Expression | undefined) => {
+const walkSchema = (
+  pass: Pass,
+  expression: ts.Expression | undefined,
+  knownAbove: boolean
+) => {
   let found = need(pass, expression, 'schema', '`schema`');
   const { node } = found;
+  let known = knownAbove && allKnown(pass, found.types);
   if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
     const from = importOf(pass.project.checker, node.expression);
     const argument = node.arguments[0];
@@ -197,6 +211,7 @@ const walkSchema = (pass: Pass, expression: ts.Expression | undefined) => {
         unwrapped(argument.end, node.end)
       );
       found = need(pass, argument, 'schema', '`schema`');
+      known &&= allKnown(pass, found.types);
     }
   }
   const schema = found.node;
@@ -214,7 +229,7 @@ const walkSchema = (pass: Pass, expression: ts.Expression | undefined) => {
   const property = findProperty(schema, 'collections');
   const collections = property && valueOf(property);
   const before = pass.items.length;
-  if (!collections || !walkList(pass, collections, 'collections')) {
+  if (!collections || !walkList(pass, collections, 'collections', known)) {
     const array = 'an array, or a `const` that holds one';
     throw cannotRead(pass, before, '`schema.collections`', array);
   }
@@ -284,7 +299,8 @@ const addPlugins = (
 const convertConfig = (
   pass: Pass,
   config: ts.ObjectLiteralExpression,
-  inCall: boolean
+  inCall: boolean,
+  known: boolean
 ) => {
   for (const property of config.properties) {
     const key = propertyName(property)!;
@@ -293,7 +309,7 @@ const convertConfig = (
       continue;
     }
     if (key === 'schema') {
-      walkSchema(pass, value);
+      walkSchema(pass, value, known);
     } else if (key === 'build' || key === 'ui') {
       reportKeys(
         pass,

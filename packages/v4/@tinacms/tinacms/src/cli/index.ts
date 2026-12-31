@@ -16,7 +16,7 @@ const USAGE = `tinacms <command> [options]
 Commands:
   init        Write the starter tina/config.ts and a first document
   codegen     Compile the schema in tina/config.ts to tina/tina-lock.json
-  codemod     Convert a v3 config and collections to v4, and list what is left
+  codemod     Convert a v3 config, collections and fields to v4. List what is left
   search reindex  Replace the search index with every document of the searchable collections
 
 Options:

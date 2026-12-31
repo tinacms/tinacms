@@ -10,7 +10,7 @@ import {
   propertyName,
   report,
   reportSetting,
-  rewriteCollectionType,
+  rewriteType,
   stringOf,
   unwrap,
   valueOf,
@@ -56,7 +56,7 @@ export const convertCollection = (
     });
     return;
   }
-  rewriteCollectionType(pass, types);
+  rewriteType(pass, types, 'Collection');
 
   for (const property of object.properties) {
     const key = propertyName(property)!;

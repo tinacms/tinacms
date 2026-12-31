@@ -203,7 +203,7 @@ const resolveLiteral = (
 };
 
 export const resolveModule = (
-  literal: ts.StringLiteral,
+  literal: ts.StringLiteralLike,
   optionsFor: OptionsFor
 ): string | undefined => {
   const resolved = resolveLiteral(literal, literal.getSourceFile(), optionsFor)

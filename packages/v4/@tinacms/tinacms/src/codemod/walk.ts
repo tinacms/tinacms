@@ -1,25 +1,27 @@
 import ts from 'typescript';
 import { convertCollection } from './collection';
+import { leftWhole } from './field';
 import {
   constValue,
   declarationOf,
   findProperty,
   importDeclarationOf,
   importOf,
-  literalValue,
   nameOf,
   type Pass,
   propertyName,
   report,
-  rewriteCollectionType,
+  rewriteType,
   type Role,
   stringOf,
   unwrap,
   valueOf,
+  V3_PACKAGE,
   V4_PACKAGE,
 } from './pass';
-import { type Project, resolveModule } from './project';
+import { resolveModule } from './project';
 import { REASONS } from './report';
+import { reportTemplate } from './template';
 import { V3_FIELD_TYPES } from './v3-options';
 
 const byHand = (pass: Pass, node: ts.Node, kind: string) =>
@@ -104,6 +106,35 @@ export const follow = (
   return follow(pass, initializer, role, types, seen);
 };
 
+const KNOWN_TYPES: Record<string, string[]> = {
+  [V3_PACKAGE]: ['TinaField', 'Collection'],
+  [V4_PACKAGE]: [
+    'FieldDefinition',
+    'CollectionSchema',
+    'TemplateSchema',
+    'ArrayTemplateSchema',
+    'RichTextTemplate',
+    'TinaSchema',
+    'TinaConfig',
+  ],
+};
+
+// Each of these takes a `select` where the field has the type `string`. v3's
+// `Template` stays in the code and does not. The command checks only the module and
+// the exported name.
+const isKnownType = (pass: Pass, type: ts.TypeNode): boolean => {
+  if (ts.isArrayTypeNode(type)) return isKnownType(pass, type.elementType);
+  if (!ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) {
+    return false;
+  }
+  if (type.typeName.text === 'const') return true;
+  const from = importOf(pass.project.checker, type.typeName);
+  return !!from && !!KNOWN_TYPES[from.module]?.includes(from.imported);
+};
+
+export const allKnown = (pass: Pass, types: ts.TypeNode[]): boolean =>
+  types.every((type) => isKnownType(pass, type));
+
 const builderOf = (pass: Pass, call: ts.CallExpression): string | undefined => {
   const { expression } = call;
   if (
@@ -133,7 +164,8 @@ const isV4Call = (
 export const walkList = (
   pass: Pass,
   expression: ts.Expression,
-  role: 'collections' | 'fields' | 'templates'
+  role: 'collections' | 'fields' | 'templates',
+  knownAbove: boolean
 ): boolean => {
   const found = follow(pass, expression, role);
   if (!found) return false;
@@ -142,22 +174,28 @@ export const walkList = (
     byHand(pass, node, role);
     return false;
   }
-  if (role === 'collections') rewriteCollectionType(pass, types);
+  const known = knownAbove && allKnown(pass, types);
+  if (role === 'collections') rewriteType(pass, types, 'Collection');
+  if (role === 'fields') rewriteType(pass, types, 'TinaField');
   for (const element of node.elements) {
     if (ts.isSpreadElement(element)) {
-      walkList(pass, element.expression, role);
+      walkList(pass, element.expression, role, known);
     } else if (role === 'collections') {
-      walkCollection(pass, element);
+      walkCollection(pass, element, known);
     } else if (role === 'fields') {
-      walkField(pass, element);
+      walkField(pass, element, known);
     } else {
-      walkTemplate(pass, element);
+      walkTemplate(pass, element, known);
     }
   }
   return true;
 };
 
-const walkCollection = (pass: Pass, expression: ts.Expression) => {
+const walkCollection = (
+  pass: Pass,
+  expression: ts.Expression,
+  known: boolean
+) => {
   const found = follow(pass, expression, 'collection');
   if (!found) return;
   const { node, types } = found;
@@ -175,7 +213,8 @@ const walkCollection = (pass: Pass, expression: ts.Expression) => {
   convertCollection(pass, object, {
     v4Node: pass.v4 || defined,
     types,
-    walkList,
+    walkList: (inner, list, role) =>
+      walkList(inner, list, role, known && allKnown(inner, types)),
   });
 };
 
@@ -197,45 +236,58 @@ const reportUnseen = (
     action: REASONS.unseen,
   });
 
-const walkChild = (pass: Pass, property: ts.ObjectLiteralElementLike) => {
+const walkChild = (
+  pass: Pass,
+  property: ts.ObjectLiteralElementLike,
+  known: boolean
+) => {
   const key = propertyName(property);
   if (!key || !CHILD_KEYS.includes(key)) return;
   const value = valueOf(property);
   if (!value) byHand(pass, property, key);
-  else if (key === 'fields') walkList(pass, value, 'fields');
-  else if (key === 'templates') walkList(pass, value, 'templates');
-  else walkField(pass, value);
+  else if (key === 'of') walkField(pass, value, known);
+  else walkList(pass, value, key as 'fields' | 'templates', known);
 };
 
 // A field that is v4 code already. Only the fields inside it can be v3 ones.
 const walkV4Field = (
   pass: Pass,
   node: ts.Expression,
-  needsChildren: boolean
+  needsChildren: boolean,
+  known: boolean
 ) => {
   const object = ts.isObjectLiteralExpression(node) ? node : undefined;
   if (needsChildren && !(object && hasChildren(object))) {
     const name = object && stringOf(object, 'name');
     reportUnseen(pass, node, 'field', name);
   }
-  for (const property of object?.properties ?? []) walkChild(pass, property);
+  for (const property of object?.properties ?? []) {
+    walkChild(pass, property, known);
+  }
 };
 
-const walkField = (pass: Pass, expression: ts.Expression) => {
+const walkField = (
+  pass: Pass,
+  expression: ts.Expression,
+  knownAbove: boolean
+) => {
   const found = follow(pass, expression, 'field');
   if (!found) return;
   const { node } = found;
+  const known = knownAbove && allKnown(pass, found.types);
   if (ts.isCallExpression(node)) {
     const builder = builderOf(pass, node);
     if (!builder) {
       byHand(pass, node, 'field');
       return;
     }
+    rewriteType(pass, found.types, 'TinaField');
     const [options] = node.arguments;
     const argument = options && follow(pass, options, 'field');
     if (argument) {
       const nests = builder === 'object' || builder === 'array';
-      walkV4Field(pass, argument.node, nests);
+      const knownInside = known && allKnown(pass, argument.types);
+      walkV4Field(pass, argument.node, nests, knownInside);
     }
     return;
   }
@@ -244,76 +296,44 @@ const walkField = (pass: Pass, expression: ts.Expression) => {
     return;
   }
   const type = stringOf(node, 'type');
-  if (type !== undefined && !V3_FIELD_TYPES.has(type)) {
-    walkV4Field(pass, node, type === 'array');
+  const inOf = pass.inOf.has(node);
+  const v4Type =
+    type !== undefined && type !== 'select' && !V3_FIELD_TYPES.has(type);
+  if (v4Type && !inOf) {
+    rewriteType(pass, found.types, 'TinaField');
+    walkV4Field(pass, node, type === 'array', known);
     return;
   }
-  const missing = type === 'password' || type === 'displayOnly';
-  report(pass, node, {
-    kind: 'field',
-    name: stringOf(node, 'name'),
-    title: missing ? type : 'field',
-    action: missing ? REASONS.missingType : REASONS.builders,
-  });
+  // A field can have more places. `convertFields` decides after all of them.
+  const use = pass.fields.get(node) ?? { known: true, types: [] };
+  use.known &&= known;
+  use.types.push(...found.types);
+  pass.fields.set(node, use);
+  if (inOf || leftWhole(node)) return;
+  if (type === 'object' && !hasChildren(node)) {
+    reportUnseen(pass, node, 'field', stringOf(node, 'name'));
+  }
+  for (const property of node.properties) walkChild(pass, property, known);
 };
 
-// Only a v3 field that the command can read, in a file that it edits, counts.
-// The walk reports every other name at its import.
-const holdsV3Fields = (
-  project: Project,
+const walkTemplate = (
+  pass: Pass,
   expression: ts.Expression,
-  seen: Set<ts.Node> = new Set()
-): boolean => {
-  const { checker, editable } = project;
-  const node = unwrap(expression);
-  const id = nameOf(checker, node);
-  if (id) {
-    const declaration = declarationOf(checker, id);
-    const value = declaration && constValue(declaration);
-    return (
-      !!value &&
-      editable.has(declaration.getSourceFile()) &&
-      holdsV3Fields(project, value, seen)
-    );
-  }
-  if (seen.has(node)) return false;
-  seen.add(node);
-  if (ts.isArrayLiteralExpression(node)) {
-    return node.elements.some((element) =>
-      holdsV3Fields(
-        project,
-        ts.isSpreadElement(element) ? element.expression : element,
-        seen
-      )
-    );
-  }
-  if (!ts.isObjectLiteralExpression(node)) return false;
-  const type = stringOf(node, 'type');
-  return type === undefined || V3_FIELD_TYPES.has(type);
-};
-
-const walkTemplate = (pass: Pass, expression: ts.Expression) => {
+  knownAbove: boolean
+) => {
   const found = follow(pass, expression, 'template');
   if (!found) return;
   const { node } = found;
+  const known = knownAbove && allKnown(pass, found.types);
   if (!ts.isObjectLiteralExpression(node)) {
     byHand(pass, node, 'template');
     return;
   }
   const name = stringOf(node, 'name');
+  reportTemplate(pass, node, name);
   if (!hasChildren(node)) {
     reportUnseen(pass, node, 'template', name);
     return;
   }
-  const fields = literalValue(node, 'fields');
-  if (fields && holdsV3Fields(pass.project, fields)) {
-    report(pass, node, {
-      kind: 'template',
-      name,
-      title: 'field',
-      action: REASONS.builders,
-    });
-    return;
-  }
-  for (const property of node.properties) walkChild(pass, property);
+  for (const property of node.properties) walkChild(pass, property, known);
 };

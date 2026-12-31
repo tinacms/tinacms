@@ -56,16 +56,105 @@ export const ACTIONS: Record<string, string> = {
   media: MEDIA,
 };
 
+const PLUGIN_HOOKS =
+  'On a field plugin, `parse` turns the stored value into the form value. `serialize` turns the form value into the stored one. Declare the one that you need, or use a collection hook.';
+const DEFAULT_VALUE =
+  'Write it as `defaultValue` at the top level. Use a plain value in the form v4 stores. That is markdown text for rich-text. It is a path in the media root for an image. It is an object for an object field. v4 does not call a function. Write the value that it returns. Leave out a value that is new each time, such as the date.';
+
+export const FIELD_ACTIONS = new Map(
+  Object.entries({
+    isTitle: 'Delete it. v4 titles a document by its field named `title`.',
+    toolbarOverride: 'Use `overrides: { toolbar: [ … ] }`.',
+    searchable: SEARCH,
+    uploadDir: NOT_YET,
+    accept: NOT_YET,
+    parser: NOT_YET,
+    uid: NOT_YET,
+    nameOverride: NOT_YET,
+    indexed: DELETE,
+    templateKey:
+      "v4 always stores the block's name under `_template`. Existing blocks need that key.",
+    'ui.defaultValue': DEFAULT_VALUE,
+    'ui.defaultItem': DEFAULT_VALUE,
+    'ui.hidden': 'Write it as `hidden` at the top level. Then delete this.',
+    'ui.validate':
+      'Use `required`, `min`, `max`, `pattern` or a custom validator in `validators`.',
+    'ui.component': 'Register a field plugin. Use its type.',
+    'ui.parse': PLUGIN_HOOKS,
+    'ui.format': PLUGIN_HOOKS,
+    'ui.dateFormat': NOT_YET,
+    'ui.timeFormat': NOT_YET,
+    'ui.collectionFilter': NOT_YET,
+    'ui.optionComponent': NOT_YET,
+    'ui.colorFormat': NOT_YET,
+    'ui.widget': NOT_YET,
+    'ui.width': NOT_YET,
+    'ui.colors': NOT_YET,
+    'ui.visualSelector': DELETE,
+    'ui.itemProps': DELETE,
+    'ui.previewSrc': DELETE,
+    'ui.min': DELETE,
+    'ui.max': DELETE,
+  })
+);
+
+export const TEMPLATE_ACTIONS = new Map(
+  Object.entries({
+    match: NOT_YET,
+    nameOverride: NOT_YET,
+    'ui.defaultItem':
+      'Move it to the top level of the template, as a plain object in the form v4 stores. v4 fills a new document or block from it. v4 does not call a function. Write the object that it returns. Leave out a value that is new each time, such as the date.',
+    'ui.previewSrc':
+      'On a block, move the image into the media root. Set `previewImage` to its path there. On any other template, delete it.',
+    'ui.itemProps':
+      'On a block, write `itemLabel`, a function that returns the label. On any other template, delete it.',
+  })
+);
+
+const OTHER_CODE = 'Other code can read this.';
+
+export const OBJECT_HEADINGS = {
+  const: `${OTHER_CODE} Search for its name. Then search for the name of each object that holds it.`,
+  'default export': `${OTHER_CODE} Find the files that import this file. Check how they use its default export.`,
+};
+
 export const REASONS = {
   spread: 'Write the settings out. Then run again.',
   unresolved: 'The command cannot resolve the name. Check the import.',
   outside:
     'The command does not edit this code. Move it into a file of the project that the command edits. You can also ask its package for a v4 version.',
   missingType: 'Register a field plugin with that type, or remove the field.',
-  builders: 'Write it with the `t.*` builders.',
+  plainValues: 'Write `type` and `list` as plain values. Then run again.',
+  spreadField:
+    'This command does not read a spread. The object that it spreads can change too. Write the settings out. Then run again. If all of them are v4 settings, leave this.',
+  twice: 'Keep one. Then run again.',
+  options:
+    "Write `type: 'select'` and options of the form `{ value, label }`. v4 has no icon here. It takes no empty value.",
+  emptyOption:
+    'v4 reads an empty value as no value. An optional select has its own "None". If this option means "no choice", delete it. If not, give it another value. Then change that value in your documents. Check your site code. Then run again.',
+  list: "v4 has no `list` setting. It reads this as a single value. Write the field with `type: 'array'`.",
+  objectTemplates:
+    "v4 has blocks only in a list. Write it with `type: 'array'`, or use `fields`.",
+  readOnly:
+    'v4 takes no read-only array. Write `satisfies FieldDefinition` in place of `as const`. On a list, write `satisfies FieldDefinition[]`. Then run again.',
+  required:
+    'Use the `required()` validator in `validators` when it applies. Then delete this.',
+  requiredBeside: 'Check that `validators` has `required()`. Then delete this.',
+  v4Text:
+    'v3 shows this text, not the one at the top level. Put the text that editors must see at the top level. Then delete this.',
+  v4Flag: 'v4 reads the one at the top level. Check it. Then delete this.',
+  inOf: 'An `of` names this object, or an object that holds it. The command does not change what an `of` names. v4 takes only a single value in an `of`. For an object, first copy its other settings to the array. Write `required()` in `validators`. Write `ui.itemProps` as `itemLabel`, a function that returns the label text. Write `ui.defaultItem` as `defaultItem`, a plain object. v4 does not call a function. Write the object that it returns. Then delete the `of`. Write `fields` on the array, with the fields of the object. For blocks, write `templates` on the array. A list of fields can use the same single value. Then first write a copy in its own `const`. Use the copy as the `of`. Change only the copy. Then run again. The command then converts the field. In the `of`, write the v4 settings by hand. `_docs/codemod.md` has them. v4 takes no `description`, `hidden` or `templates` there. Write `description` and `hidden` on the array. Give a `const` that is an `of` no type. End it with `satisfies FieldDefinition`. Do not write `FieldDefinition` as its type, also when the list says so for the import. Leave this if the `of` is a single value with no type `TinaField` and only settings that v4 takes there. If the `of` reads only one value from this object, write that value there.',
+  isBody:
+    "Keep it. v4 reads it. Only the type for rich-text has it. Use `type: 'rich-text'`, or a cast to `FieldDefinition`.",
+  unknownType:
+    'v4 needs other settings here. The command does not know if each type around this field takes them. Look at the field and its list. Look at each object, template and collection that holds it. Look at the schema and the config too. Check the casts at each use. Write the v4 type there, from `@tinacms/tinacms`. Use `FieldDefinition` for a field and `CollectionSchema` for a collection. Use `TinaSchema` for the schema and `TinaConfig` for the config. For a list, add `[]` to the type of its entries. For a template, write `TemplateSchema` in a collection. Write `RichTextTemplate` in rich-text, or `ArrayTemplateSchema` in an array. Write the v4 type in place of a cast to `any` or `unknown`. An embed also needs `key` and `label`. Then run again.',
+  accessor:
+    'A method or a getter reads `this`, which would change at the top level. Write a plain value there. Then delete this.',
+  newSelect:
+    'v4 saves only a value that is in `options`. A document with another value, such as a retired one, cannot save, also after an edit to another field. Before you deploy, check the stored values. Add each value that is still in use to `options`, or change the documents.',
   byHand: 'This command cannot read this code.',
   unseen:
-    'This command cannot read the fields of this one. Check that they use the `t.*` builders.',
+    'This command cannot read the fields of this one. Check that they have only v4 settings.',
   delete: DELETE,
   label: 'v4 takes a string here.',
   emptyPath:
@@ -105,7 +194,7 @@ export const formatReport = (
         a.at.column - b.at.column
     );
   for (const { item, at } of placed) {
-    const heading = `${item.title}: ${item.action}`;
+    const heading = item.action ? `${item.title}: ${item.action}` : item.title;
     const places =
       groups.get(heading) ?? new Map<string, { text: string; at: Place }>();
     const name = item.name === undefined ? '' : ` "${item.name}"`;

@@ -1,15 +1,20 @@
 import ts from 'typescript';
 import { findDefineConfig, walkConfig } from './config';
 import { applyEdits, type Edit } from './edits';
+import { convertFields } from './field';
 import { migrateImports } from './imports';
 import { newPass, type Pass } from './pass';
 import type { Project } from './project';
+import { namedByOf, reachedFrom } from './reach';
 
 export const walkProject = (project: Project, configPath: string): Pass => {
   const source = project.program.getSourceFile(configPath)!;
-  const { call, v4 } = findDefineConfig(project, source);
-  const pass = newPass(project, v4);
-  walkConfig(pass, source, call);
+  const { call, v4, types } = findDefineConfig(project, source);
+  const reached = reachedFrom(project, configPath);
+  const inOf = namedByOf(project.checker, reached.sources);
+  const pass = newPass(project, v4, reached, inOf);
+  walkConfig(pass, source, call, types);
+  convertFields(pass);
   migrateImports(pass);
   return pass;
 };
