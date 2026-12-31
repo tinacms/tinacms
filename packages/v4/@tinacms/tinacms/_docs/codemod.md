@@ -115,7 +115,7 @@ The command removes `ui` when it is empty. It leaves these as they are:
 - `fields` of an object, `options` of a select and `collections` of a reference.
 - `isBody`, `overrides` and `templates` of a rich-text field.
 
-A v4 select saves only a value that is in `options`. A document with another value, such as a retired one, cannot save, also after an edit to another field. The run that converts a string lists it as `now a select`. A later run does not. Before you deploy, check the stored values. Add each value that is still in use to `options`, or change the documents.
+A v4 select saves only a value that is in `options`. A document with another value, such as a retired one, cannot save, also after an edit to another field. The list shows it as `now a select` only in the run that converts the string. Before you deploy, check the stored values. Add each value that is still in use to `options`, or change the documents.
 
 The command reads an `options` array that you write in place. It needs at least one entry and no cast. Each entry must be a string, or an object with only `value` and `label`.
 
