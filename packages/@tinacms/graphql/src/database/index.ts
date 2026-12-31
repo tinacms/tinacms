@@ -1127,6 +1127,8 @@ export class Database {
     const legacyScalars = !(
       collection.fields ?? collection.templates?.[0]?.fields
     )?.some((field) => field.partialUpdates);
+    const identityStringEscaper = <T extends string | string[]>(input: T) =>
+      input;
     const filterChain = coerceFilterChainOperands(
       rawFilterChain,
       stringEscaper,
@@ -1141,7 +1143,7 @@ export class Database {
               legacyScalars,
               filterChain: coerceFilterChainOperands(
                 chain,
-                stringEscaper,
+                identityStringEscaper,
                 legacyScalars
               ),
             }),
@@ -1234,7 +1236,16 @@ export class Database {
     const valuesRegex = indexDefinition
       ? new RegExp(`^${fieldsPattern}(?<_filepath_>.+)`)
       : new RegExp(`^(?<_filepath_>.+)`);
-    const itemFilter = makeFilter({ filterChain, legacyScalars });
+    const itemFilter = makeFilter({
+      filterChain: filterSuffixes
+        ? filterChain
+        : coerceFilterChainOperands(
+            rawFilterChain,
+            identityStringEscaper,
+            legacyScalars
+          ),
+      legacyScalars,
+    });
 
     // A cursor from before folders had a date order goes on in the order it had.
     const isDateSortedFolder =
