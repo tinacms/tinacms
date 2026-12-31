@@ -12,12 +12,14 @@ export const ModalHeader = ({ children, close }: ModalHeaderProps) => {
       <TinaIcon className='w-10 h-auto -ml-1 mr-1 fill-tina-orange' />
       <ModalTitle>{children}</ModalTitle>
       {close && (
-        <div
+        <button
+          type='button'
+          aria-label='Close dialog'
           onClick={close}
           className='ml-auto flex justify-self-end items-center fill-gray-400 cursor-pointer transition-colors duration-100 ease-out hover:fill-gray-700'
         >
           <CloseIcon className='w-6 h-auto' />
-        </div>
+        </button>
       )}
     </div>
   );

@@ -16,7 +16,7 @@ export const ErrorModal = ({
   close,
   children,
 }: ErrorModalProps) => (
-  <Modal>
+  <Modal focusTrapLabel={title}>
     <PopupModal>
       <ModalHeader close={close}>
         <CircleAlert className='mr-1 w-6 h-auto inline-block text-red-600' />{' '}

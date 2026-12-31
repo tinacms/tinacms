@@ -11,8 +11,12 @@ import type {
 // into its own chunk in the production bundle; the setup meta-assertion greps
 // for that chunk to prove the fixture isn't accidentally tame.
 export class FixtureMediaStore implements MediaStore {
-  accept = '*';
-  isStatic = true;
+  private testErrors =
+    typeof window !== 'undefined' &&
+    !!(window as unknown as { __TINA_FIXTURE_MEDIA_ERRORS__?: boolean })
+      .__TINA_FIXTURE_MEDIA_ERRORS__;
+  accept = this.testErrors ? 'image/*' : '*';
+  isStatic = !this.testErrors;
 
   async persist(_files: MediaUploadOptions[]): Promise<Media[]> {
     return [];

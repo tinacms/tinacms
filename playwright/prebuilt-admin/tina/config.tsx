@@ -54,6 +54,27 @@ export default defineConfig({
     },
   },
   cmsCallback: (cms) => {
+    if (
+      typeof window !== 'undefined' &&
+      (window as unknown as { __TINA_FIXTURE_MEDIA_ERRORS__?: boolean })
+        .__TINA_FIXTURE_MEDIA_ERRORS__
+    ) {
+      const originalPersist = cms.media.persist.bind(cms.media);
+      cms.media.persist = async (files) => {
+        const result = await originalPersist(files);
+        if (files.some(({ file }) => file.name === 'branch.png')) {
+          cms.events.dispatch({
+            type: 'media:workflow:error',
+            message: 'Branch failed',
+          });
+        } else {
+          cms.alerts.error('Saved file: example.png', {
+            title: 'Uploaded but not shown',
+          });
+        }
+        return result;
+      };
+    }
     // Registering a screen plugin exercises the admin's screen/react-router
     // path — it catches a second react-router-dom if the ABI misses it.
     cms.plugins.add({

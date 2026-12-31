@@ -256,7 +256,7 @@ export const MediaWorkflowOverlay = () => {
 
   const dismissError = () => setState({ phase: 'idle' });
   return (
-    <Modal className='flex'>
+    <Modal className='flex' focusTrapLabel='Branch creation failed'>
       <PopupModal className='w-auto'>
         <ModalHeader close={dismissError}>Branch creation failed</ModalHeader>
         <ModalBody padded={true}>
