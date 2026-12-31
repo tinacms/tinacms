@@ -520,7 +520,8 @@ export class Resolver {
       );
     }
     const folderRecord = folderRecords.get(indexEntry);
-    if (folderRecord) {
+    // A document can be saved at a folder record path.
+    if (folderRecord?.__folderBasename) {
       return {
         __typename: 'Folder',
         name: folderRecord.__folderBasename,

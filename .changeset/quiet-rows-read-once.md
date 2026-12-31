@@ -2,4 +2,4 @@
 "@tinacms/graphql": patch
 ---
 
-Date-sorted folder views read each folder record once instead of twice.
+Date-sorted folder views no longer read a folder's record again to show its row.

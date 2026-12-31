@@ -1747,6 +1747,44 @@ describe('folder rows through GraphQL', () => {
     ).toHaveLength(1);
   });
 
+  it('skips folders whose record belongs to another detached collection', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const [post] = posts({ match: { include: '**/index' } }).collections;
+    const { database } = await setup(
+      { index: doc(year(2000)), 'x/index': doc(year(2001)) },
+      {
+        collections: [
+          {
+            ...post,
+            name: 'content',
+            path: 'content',
+            match: undefined,
+            isDetached: true,
+          },
+          post,
+        ],
+      }
+    );
+
+    const page = await folderPage(database, 'first: 50');
+
+    expect(rowsOf(page)).toEqual([at('index')]);
+  });
+
+  it('lists a document saved at a folder record path', async () => {
+    const { database } = await setup({ 'a/1': doc(year(2030)) });
+    const { edges } = await database.query(
+      { collection: 'post', folder: '~', sort: 'when', filterChain: [] },
+      async (path: string) => path
+    );
+    const [recordPath] = edges.map(({ node }) => node as string);
+    await database.put(recordPath, { title: 'T' }, 'post');
+
+    const page = await folderPage(database, 'first: 50');
+
+    expect(rowsOf(page)).toContain(recordPath);
+  });
+
   it('gives a custom query callback two arguments', async () => {
     const { database } = await setup({ 'a/1': doc(year(2030)) });
 
