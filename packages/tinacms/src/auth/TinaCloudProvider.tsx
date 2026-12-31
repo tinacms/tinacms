@@ -638,7 +638,7 @@ export const TinaCloudProvider = (
       } catch (e) {
         console.error('TinaCMS: unable to load project settings', e);
         // settings that loaded before still count
-        setProjectSettings((state) => state && 'failed');
+        setProjectSettings((state) => (state ? 'failed' : undefined));
       }
     };
     if (isTinaCloud) {
