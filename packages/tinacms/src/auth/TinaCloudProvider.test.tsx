@@ -53,7 +53,8 @@ const SettingsProbe = () => {
 
 const renderProvider = (
   overrides: Record<string, unknown> = {},
-  clientOverrides: Record<string, unknown> = {}
+  clientOverrides: Record<string, unknown> = {},
+  cms = new TinaCMS({ enabled: false })
 ) => {
   const authProvider = {
     getLoginStrategy: () => 'Redirect',
@@ -73,7 +74,6 @@ const renderProvider = (
     setBranch: vi.fn(),
     ...clientOverrides,
   };
-  const cms = new TinaCMS({ enabled: false });
   cms.registerApi('tina', client);
 
   render(
@@ -421,6 +421,20 @@ describe('TinaCloudProvider project settings', () => {
     await waitFor(() => expect(getProject).toHaveBeenCalledTimes(2));
     await act(async () => {});
     expect(screen.getByText('settings: loaded')).toBeTruthy();
+  });
+
+  it('loads the settings again after a new sign-in', async () => {
+    const getProject = vi
+      .fn()
+      .mockResolvedValueOnce(project)
+      .mockReturnValue(new Promise(() => {}));
+    const cms = new TinaCMS({ enabled: false });
+    renderProvider(signedIn, { getProject }, cms);
+    await screen.findByText('settings: loaded');
+
+    act(() => cms.events.dispatch({ type: 'cms:login' }));
+
+    expect(screen.getByText('settings: loading')).toBeTruthy();
   });
 
   it.each([
