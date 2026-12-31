@@ -159,7 +159,11 @@ describe('TinaCloudProvider boot error modal', () => {
   });
 });
 
-const makeCms = (authenticate: () => Promise<unknown>, onLogin = vi.fn()) => {
+const makeCms = (
+  authenticate: () => Promise<unknown>,
+  onLogin = vi.fn(),
+  getAnnouncements?: () => Promise<unknown>
+) => {
   const cms = new TinaCMS({ enabled: true, sidebar: false });
   const events: string[] = [];
   cms.events.subscribe('cms:login', () => events.push('cms:login'));
@@ -179,6 +183,7 @@ const makeCms = (authenticate: () => Promise<unknown>, onLogin = vi.fn()) => {
     schema: { config: { config: {} } },
     onLogin,
     setBranch: vi.fn(),
+    getAnnouncements,
   };
   cms.registerApi('tina', client as any);
   return { cms, events, authProvider, onLogin };
@@ -355,5 +360,65 @@ describe('TinaCloudProvider login modal', () => {
         token: { access_token: 'a', refresh_token: 'r' },
       })
     );
+  });
+});
+
+describe('TinaCloudProvider login modal announcements', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it('shows an announcement above the Log in button', async () => {
+    const { cms } = makeCms(
+      async () => AUTH_REDIRECTING,
+      vi.fn(),
+      async () => [
+        {
+          id: 'a-1',
+          headline: 'Scheduled maintenance',
+          body: 'Read-only tonight.',
+          severity: 'warning',
+        },
+      ]
+    );
+    renderWithCms(cms);
+
+    expect(await screen.findByText('Scheduled maintenance')).toBeTruthy();
+    expect(screen.getByText('Read-only tonight.')).toBeTruthy();
+    expect(loginButton()).toBeTruthy();
+  });
+
+  it('keeps Log in working when the announcement request rejects', async () => {
+    const { cms, authProvider } = makeCms(
+      async () => AUTH_REDIRECTING,
+      vi.fn(),
+      async () => {
+        throw new Error('network down');
+      }
+    );
+    renderWithCms(cms);
+
+    await logIn();
+
+    expect(authProvider.authenticate).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps Log in working while the announcement request never resolves', async () => {
+    const { cms, authProvider } = makeCms(
+      async () => AUTH_REDIRECTING,
+      vi.fn(),
+      () => new Promise(() => {})
+    );
+    renderWithCms(cms);
+
+    await logIn();
+
+    expect(authProvider.authenticate).toHaveBeenCalledTimes(1);
   });
 });
