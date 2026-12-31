@@ -24,6 +24,7 @@ import {
   useCMS,
 } from '@tinacms/toolkit';
 import { isSessionExpiredError } from '@tinacms/toolkit';
+import { useBranchData } from '@toolkit/plugin-branch-switcher';
 import { Callout } from '@toolkit/react-sidebar/components/callout';
 import { cn } from '@utils/cn';
 import {
@@ -209,7 +210,12 @@ function getUniqueTemplateFields(collection: Collection<true>): TinaField[] {
 /** What the create-branch prompt runs, captured when the name is confirmed. */
 type BranchPrompt = Pick<
   React.ComponentProps<typeof CreateBranchModal>,
-  'crudType' | 'path' | 'contentOp' | 'safeSubmit' | 'onSuccess'
+  | 'crudType'
+  | 'path'
+  | 'contentOp'
+  | 'safeSubmit'
+  | 'onSuccess'
+  | 'onFailureAfterLeaving'
 >;
 
 /**
@@ -249,7 +255,12 @@ const CollectionListPage = () => {
   const [addedFolder, setAddedFolder] = useState<{
     collection: string;
     path: string;
+    branch: string;
   } | null>(null);
+  const { currentBranch } = useBranchData();
+  const previousBranch = useRef(currentBranch);
+  // Delete's list stays as it is when its own prompt changes the branch
+  const branchChangedByDelete = useRef(false);
   const pageCms = useCMS();
   // Replaced or cleared to make a name check still in flight count for nothing
   const pendingNameCheck = useRef<symbol | null>(null);
@@ -288,6 +299,25 @@ const CollectionListPage = () => {
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>(order);
   const loc = useLocation();
   const folder = useCollectionFolder();
+  const clearListPosition = () => {
+    setSearch('');
+    setSearchInput('');
+    setEndCursor('');
+    setPrevCursors([]);
+  };
+  // nothing is left to report a check to once the page is gone
+  useEffect(() => cancelNameCheck, []);
+  // drop what belonged to the old branch
+  useEffect(() => {
+    if (previousBranch.current === currentBranch) return;
+    previousBranch.current = currentBranch;
+    cancelNameCheck();
+    setRenameModalOpen(false);
+    setFolderModalOpen(false);
+    setBranchPrompt(null);
+    if (!branchChangedByDelete.current) setListReloads((count) => count + 1);
+    branchChangedByDelete.current = false;
+  }, [currentBranch]);
   useEffect(() => {
     // set sort key to cached value on route change
     setSortKey(
@@ -298,10 +328,7 @@ const CollectionListPage = () => {
         })
     );
     // reset state when the route is changed
-    setEndCursor('');
-    setPrevCursors([]);
-    setSearch('');
-    setSearchInput('');
+    clearListPosition();
     setBranchPrompt(null);
     cancelNameCheck();
     // the name must not be confirmed for another collection or folder
@@ -386,7 +413,7 @@ const CollectionListPage = () => {
                     collection.name === collectionName &&
                     !search &&
                     !endCursor &&
-                    !cms.api.tina.usingProtectedBranch()
+                    addedFolder.branch === currentBranch
                     ? addedFolder.path
                     : undefined,
                   folder.fullyQualifiedName
@@ -463,13 +490,6 @@ const CollectionListPage = () => {
                     true);
 
                 const folderView = folder.fullyQualifiedName !== '';
-
-                const clearListPosition = () => {
-                  setSearch('');
-                  setSearchInput('');
-                  setEndCursor('');
-                  setPrevCursors([]);
-                };
 
                 // Opens the create-branch prompt, or throws so that the name
                 // dialog asking stays as it is
@@ -569,6 +589,9 @@ const CollectionListPage = () => {
                         path={`${collectionExtra.path}/${vars.relativePath}`}
                         values={vars}
                         close={() => setDeleteModalOpen(false)}
+                        onSuccess={(left) => {
+                          if (!left) branchChangedByDelete.current = true;
+                        }}
                         safeSubmit={async () => {
                           try {
                             await admin.deleteDocument(vars);
@@ -661,10 +684,12 @@ const CollectionListPage = () => {
                               },
                               safeSubmit: rename,
                               onSuccess: (left) => {
-                                setListReloads((count) => count + 1);
-                                setBranchPrompt(null);
                                 if (!left && search) clearListPosition();
                               },
+                              onFailureAfterLeaving: () =>
+                                cms.alerts.error(
+                                  `We couldn't confirm that "${target.relativePath}" was renamed to "${target.newRelativePath}". Look for the new branch in the branch menu before you try again.`
+                                ),
                             },
                           });
                         }}
@@ -736,14 +761,15 @@ const CollectionListPage = () => {
                           if (!cms.api.tina.usingProtectedBranch()) {
                             return create();
                           }
-                          // `news/` and `news` are the same folder
-                          const path = folderName
+                          // `news/`, `./news` and `news` are the same folder
+                          const segments = folderName
                             .split('/')
-                            .filter(Boolean)
-                            .join('/');
+                            .filter((part) => part !== '' && part !== '.');
+                          const path = segments.join('/');
                           await openBranchPrompt({
-                            paths: [path],
-                            invalidPathMessage: `Folder was not created. Its path ${RELATIVE_PATH_ALLOWED_CHARS_MESSAGE.replace('Must', 'must')}`,
+                            // `..` could put the folder outside this one
+                            paths: segments.includes('..') ? [''] : [path],
+                            invalidPathMessage: `Folder was not created. Its path can't use ".." and ${RELATIVE_PATH_ALLOWED_CHARS_MESSAGE.replace('Must', 'must')}`,
                             isNameTaken: () =>
                               admin.folderExists(
                                 target.collection,
@@ -759,13 +785,12 @@ const CollectionListPage = () => {
                                 variables: { ...target, folderName: path },
                               },
                               safeSubmit: create,
-                              onSuccess: (left) => {
+                              onSuccess: (left, branch) => {
                                 setAddedFolder({
                                   collection: target.collection,
                                   path: `~/${path}`,
+                                  branch,
                                 });
-                                setListReloads((count) => count + 1);
-                                setBranchPrompt(null);
                                 if (left) return;
                                 clearListPosition();
                                 // the flat list shows documents, not folders
@@ -775,6 +800,10 @@ const CollectionListPage = () => {
                                   });
                                 }
                               },
+                              onFailureAfterLeaving: () =>
+                                cms.alerts.error(
+                                  `We couldn't confirm that the folder "${path}" was created. Look for the new branch in the branch menu before you try again.`
+                                ),
                             },
                           });
                         }}

@@ -1,3 +1,4 @@
+import { ERR_RECORD_NOT_FOUND } from '@tinacms/schema-tools';
 import type { TinaCMS } from '@tinacms/toolkit';
 import { buildSchema, print } from 'graphql';
 
@@ -117,7 +118,7 @@ export class TinaAdminApi {
     } catch (error) {
       if (
         error instanceof Error &&
-        error.message.includes('Unable to find record')
+        error.message.includes(ERR_RECORD_NOT_FOUND)
       ) {
         return false;
       }

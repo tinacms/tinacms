@@ -6,6 +6,7 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react';
+import { ERR_RECORD_NOT_FOUND } from '@tinacms/schema-tools';
 import { ModalProvider, type TinaCMS } from '@tinacms/toolkit';
 import { SessionExpiredError } from '@toolkit/core/session-expired';
 import { BranchDataProvider } from '@toolkit/plugin-branch-switcher';
@@ -181,7 +182,7 @@ const createBackend = () => {
           if (files[tina.branch].includes(variables.relativePath)) {
             return { document: { __typename: 'Post' } };
           }
-          throw new Error('Unable to find record');
+          throw new Error(ERR_RECORD_NOT_FOUND);
         }
         apply(tina.branch, { query, variables });
         return {};
@@ -286,6 +287,7 @@ const renderPage = async (
                   path='/collections/:collectionName/*'
                   element={<CollectionListPage />}
                 />
+                <Route path='/' element={<p>Dashboard</p>} />
               </Routes>
             </MemoryRouter>
           </ModalProvider>
@@ -567,7 +569,7 @@ describe('CollectionListPage on a protected branch', () => {
     expect(backend.cms.alerts.error).not.toHaveBeenCalled();
   });
 
-  it('refuses characters the content API does not allow', async () => {
+  it('refuses disallowed characters', async () => {
     const backend = createBackend();
     await renderPage(backend);
 
@@ -594,7 +596,7 @@ describe('CollectionListPage on a protected branch', () => {
     await flush();
 
     expect(backend.cms.alerts.error).toHaveBeenCalledWith(
-      'Folder was not created. Its path must contain only a-z, A-Z, 0-9, -, _, ., or /.'
+      'Folder was not created. Its path can\'t use ".." and must contain only a-z, A-Z, 0-9, -, _, ., or /.'
     );
     expect(backend.nameChecks()).toEqual([]);
     expect(queryPrompt()).toBeNull();
@@ -923,7 +925,7 @@ describe('CollectionListPage on a protected branch', () => {
 
   it('keeps a search typed since, on the new branch', async () => {
     const backend = createBackend();
-    backend.cms.api.tina.schema.config.config = { search: {} };
+    backend.tina.schema.config.config = { search: {} };
     backend.cms.api.search = {
       supportsClientSideIndexing: () => false,
       query: vi.fn(async () => ({ results: [] })),
@@ -970,20 +972,260 @@ describe('CollectionListPage on a protected branch', () => {
     expect(rowNames()).not.toContain('hello');
   });
 
-  it('changes nothing when the workflow fails after Back', async () => {
+  it.each([
+    [
+      'Rename',
+      () => rename('hello', 'bye'),
+      'We couldn\'t confirm that "hello.mdx" was renamed to "bye.mdx".',
+    ],
+    [
+      'Add Folder',
+      () => addFolder('drafts'),
+      'We couldn\'t confirm that the folder "drafts" was created.',
+    ],
+  ])('reports a sent %s that fails after Back', async (_, act_, message) => {
     const backend = createBackend();
     const finish = lateWorkflow(backend);
     await renderPage(backend, '/collections/post/~', fromFlatList);
 
-    await rename('hello', 'bye');
+    await act_();
     await saveThenBack(backend);
     await finish(new Error('Something broke'));
 
     expect(backend.tina.branch).toBe('main');
     expect(backend.lastListing().branch).toBe('main');
     expect(rowNames()).toContain('hello');
+    expect(backend.cms.alerts.error.mock.calls).toEqual([
+      [
+        `${message} Look for the new branch in the branch menu before you try again.`,
+      ],
+    ]);
+  });
+
+  it('shows no alert when the editor leaves before the request is sent', async () => {
+    const backend = createBackend();
+    let release: (value: Record<string, boolean>) => void;
+    await renderPage(backend, '/collections/post/~', fromFlatList);
+
+    await rename('hello', 'bye');
+    await findPrompt();
+    backend.tina.branchesExist.mockReturnValueOnce(
+      new Promise((resolve) => {
+        release = resolve;
+      })
+    );
+    save();
+    await act(async () => goBack());
+    release({ main: true });
+    await flush();
+
+    expect(backend.tina.executeEditorialWorkflow).not.toHaveBeenCalled();
     expect(backend.cms.alerts.error).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['fails', new Error('offline')],
+    ['finds the name taken', undefined],
+  ])(
+    'shows no alert on the dashboard when a check %s there',
+    async (_, error) => {
+      const backend = createBackend();
+      let settle: () => void;
+      backend.state.nameCheck = new Promise<void>((resolve, reject) => {
+        settle = () => (error ? reject(error) : resolve());
+      });
+      await renderPage(backend, '/collections/post/~', { history: ['/'] });
+
+      await rename('hello', 'other');
+      await act(async () => goBack());
+      screen.getByText('Dashboard');
+      settle();
+      await flush();
+
+      expect(backend.cms.alerts.error).not.toHaveBeenCalled();
+      expect(queryPrompt()).toBeNull();
+    }
+  );
+
+  it.each([
+    ['Rename', async () => openRowAction('hello', 'Rename')],
+    ['Add Folder', async () => openAddFolder()],
+  ])('closes the %s dialog when the branch changes', async (_, open) => {
+    const backend = createBackend();
+    await renderPage(backend);
+
+    await open();
+    backend.files.other = [...backend.files.main];
+    await act(async () => switchBranch('other'));
+    await flush();
+
+    expect(screen.queryByText(/Create Folder|Rename hello/)).toBeNull();
+    expect(backend.lastListing().branch).toBe('other');
+  });
+
+  it('ignores a name check that spans a branch change', async () => {
+    const backend = createBackend();
+    const finishCheck = lateCheck(backend);
+    await renderPage(backend);
+
+    await rename('hello', 'bye');
+    backend.files.other = [...backend.files.main];
+    await act(async () => switchBranch('other'));
+    await finishCheck();
+
+    expect(queryPrompt()).toBeNull();
+  });
+
+  const reopen = async (path: string) => {
+    await act(async () => goTo('/'));
+    await act(async () => goTo(path));
+    await flush();
+  };
+
+  it.each([
+    ['the dashboard', '/collections/post/~'],
+    ['the flat list', '/collections/post'],
+  ])(
+    'reloads a list opened again from %s before the save finishes',
+    async (_, path) => {
+      const backend = createBackend();
+      const finish = lateWorkflow(backend);
+      await renderPage(backend);
+
+      await rename('hello', 'bye');
+      await findPrompt();
+      save();
+      await waitFor(() =>
+        expect(backend.tina.executeEditorialWorkflow).toHaveBeenCalled()
+      );
+      await reopen(path);
+      await finish();
+
+      expect(backend.lastListing().branch).toBe('tina/posts/hello-rename');
+      expect(rowNames()).toContain('bye');
+      expect(rowNames()).not.toContain('hello');
+    }
+  );
+
+  it.each([
+    ['in order', false],
+    ['the other way round', true],
+  ])(
+    'keeps the added row off the branch of a later save, finishing %s',
+    async (_, reversed) => {
+      const backend = createBackend();
+      backend.state.unlistedFolders = ['drafts'];
+      const finishFolder = lateWorkflow(backend);
+      await renderPage(backend, '/collections/post/~', fromFlatList);
+      addFolder('drafts');
+      await saveThenBack(backend);
+      // queued second, so it takes the second workflow call
+      const finishRename = lateWorkflow(backend);
+      await rename('hello', 'bye');
+      await findPrompt();
+      save();
+      await waitFor(() =>
+        expect(backend.tina.executeEditorialWorkflow).toHaveBeenCalledTimes(2)
+      );
+      await act(async () => goTo('/collections/post/~'));
+      await flush();
+
+      for (const finish of reversed
+        ? [finishRename, finishFolder]
+        : [finishFolder, finishRename]) {
+        await finish();
+      }
+
+      expect(folderRows('drafts')).toHaveLength(reversed ? 1 : 0);
+      expect(backend.lastListing().branch).toBe(backend.tina.branch);
+    }
+  );
+
+  it('reloads for a Delete that finishes last, after Back from Rename', async () => {
+    const backend = createBackend();
+    const finishRename = lateWorkflow(backend);
+    await renderPage(backend, '/collections/post/~', fromFlatList);
+    await rename('hello', 'bye');
+    await saveThenBack(backend);
+    const finishDelete = lateWorkflow(backend);
+    await openRowAction('other', 'Delete');
+    await findPrompt();
+    save();
+    await waitFor(() =>
+      expect(backend.tina.executeEditorialWorkflow).toHaveBeenCalledTimes(2)
+    );
+    await act(async () => goTo('/collections/post/~'));
+    await finishRename();
+    await finishDelete();
+
+    expect(backend.lastListing().branch).toBe(backend.tina.branch);
+    expect(rowNames()).toContain('hello');
+  });
+
+  it('reloads the list the editor went Back to during Delete', async () => {
+    const backend = createBackend();
+    const finish = lateWorkflow(backend);
+    await renderPage(backend, '/collections/post/~', fromFlatList);
+
+    await openRowAction('hello', 'Delete');
+    await saveThenBack(backend);
+    await finish();
+
+    expect(backend.lastListing().branch).toBe(backend.tina.branch);
+    expect(rowNames()).not.toContain('hello');
+  });
+
+  it.each([['./docs'], ['docs/.'], ['.']])(
+    'treats the folder name %s without its dots',
+    async (name) => {
+      const backend = createBackend();
+      backend.files.main.push('docs/a.mdx');
+      await renderPage(backend, '/collections/post/~', fromFlatList);
+
+      addFolder(name);
+      await flush();
+
+      expect(backend.cms.alerts.error).toHaveBeenCalledWith(
+        expect.stringContaining(
+          name === '.' ? 'must contain' : 'already exists'
+        )
+      );
+      expect(queryPrompt()).toBeNull();
+    }
+  );
+
+  it('creates ./drafts as drafts', async () => {
+    const backend = createBackend();
+    backend.state.unlistedFolders = ['drafts'];
+    await renderPage(backend);
+
+    addFolder('./drafts');
+    await findPrompt();
+    save();
+
+    await waitFor(() => expect(folderRows('drafts')).toHaveLength(1));
+    expect(folderRows('.')).toEqual([]);
+    expect(backend.workflowOps()[0].variables.folderName).toBe('drafts');
+  });
+
+  it.each([['../x'], ['a/../news']])(
+    'refuses the folder name %s',
+    async (name) => {
+      const backend = createBackend();
+      await renderPage(backend);
+
+      addFolder(name);
+      await flush();
+
+      expect(backend.cms.alerts.error).toHaveBeenCalledWith(
+        'Folder was not created. Its path can\'t use ".." and must contain only a-z, A-Z, 0-9, -, _, ., or /.'
+      );
+      expect(
+        backend.requests.filter((r) => r.query.includes('documents(first: 1'))
+      ).toEqual([]);
+      expect(queryPrompt()).toBeNull();
+    }
+  );
 
   it('closes a second prompt when the first one finishes', async () => {
     const backend = createBackend();
@@ -1045,6 +1287,9 @@ describe('CollectionListPage on a protected branch', () => {
     save();
 
     await waitFor(() => expect(queryPrompt()).toBeNull());
+    await flush();
+    // Delete's own prompt leaves the list as it was
+    expect(backend.lastListing().branch).toBe('main');
     expect(backend.workflowOps()).toEqual([
       {
         query: DELETE_DOCUMENT_GQL,

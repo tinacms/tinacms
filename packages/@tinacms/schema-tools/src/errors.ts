@@ -3,6 +3,9 @@
 /** Path-collision fragment thrown by the @tinacms/graphql resolver. */
 export const ERR_ALREADY_EXISTS = 'already exists';
 
+/** The @tinacms/graphql database has no record at the path. TinaCloud emits it too. */
+export const ERR_RECORD_NOT_FOUND = 'Unable to find record';
+
 /** AsyncPoller lifecycle signals (tinacms internalClient). */
 export const ASYNC_POLLER_ERROR = {
   CANCELLED: 'AsyncPoller: cancelled',

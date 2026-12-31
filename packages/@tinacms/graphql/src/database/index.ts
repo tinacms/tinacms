@@ -12,6 +12,7 @@ import type {
   TinaField,
   TinaSchema,
 } from '@tinacms/schema-tools';
+import { ERR_RECORD_NOT_FOUND } from '@tinacms/schema-tools';
 import sha from 'js-sha1';
 import { set } from 'es-toolkit/compat';
 import { FilesystemBridge, TinaLevelClient } from '..';
@@ -391,7 +392,7 @@ export class Database {
         .get(normalizePath(filepath));
 
       if (!contentObject) {
-        throw new NotFoundError(`Unable to find record ${filepath}`);
+        throw new NotFoundError(`${ERR_RECORD_NOT_FOUND} ${filepath}`);
       }
       return transformDocument(
         filepath,

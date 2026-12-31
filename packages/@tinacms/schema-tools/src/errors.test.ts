@@ -5,6 +5,7 @@ import {
   ERR_BRANCH_EXISTS,
   ERR_HAS_REFERENCES,
   ERR_NOT_INDEXED,
+  ERR_RECORD_NOT_FOUND,
 } from './errors';
 
 describe('shared error constants', () => {
@@ -14,6 +15,7 @@ describe('shared error constants', () => {
     expect(ERR_HAS_REFERENCES).toBe('has references');
     expect(ERR_NOT_INDEXED).toBe('has not been indexed by TinaCloud');
     expect(ERR_BRANCH_CONFLICT).toBe('conflict');
+    expect(ERR_RECORD_NOT_FOUND).toBe('Unable to find record');
     expect(ASYNC_POLLER_ERROR.CANCELLED).toBe('AsyncPoller: cancelled');
     expect(ASYNC_POLLER_ERROR.TIMEOUT).toBe('AsyncPoller: reached timeout');
     expect(ASYNC_POLLER_ERROR.STATUS_UNKNOWN).toBe(

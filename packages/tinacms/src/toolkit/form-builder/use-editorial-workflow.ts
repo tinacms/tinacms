@@ -87,15 +87,23 @@ export interface ExecuteWorkflowOptions {
   contentOp?: { query: string; variables: Record<string, unknown> };
 }
 
+type WorkflowOutcome = {
+  success: boolean;
+  error?: string;
+  /** The branch the change is on, when `success`. */
+  branchName?: string;
+};
+
 export interface UseEditorialWorkflowResult {
   isExecuting: boolean;
   error?: EditorialWorkflowErrorCopy;
   currentStep: number;
   elapsedTime: number;
-  /** Resolves with the outcome; on failure `error` holds the message. */
-  executeWorkflow: (
-    opts: ExecuteWorkflowOptions
-  ) => Promise<{ success: boolean; error?: string }>;
+  /**
+   * Resolves with the outcome; on failure `error` holds the message. A run
+   * aborted before its request was sent has none.
+   */
+  executeWorkflow: (opts: ExecuteWorkflowOptions) => Promise<WorkflowOutcome>;
   /** Reset error/executing state so the form can be retried */
   reset: () => void;
 }
@@ -144,7 +152,8 @@ export function useEditorialWorkflow(): UseEditorialWorkflowResult {
     targetBranchExists: precomputedTargetBranchExists,
     autoRenameBranch = false,
     contentOp,
-  }: ExecuteWorkflowOptions): Promise<{ success: boolean; error?: string }> => {
+  }: ExecuteWorkflowOptions): Promise<WorkflowOutcome> => {
+    let requestSent = false;
     try {
       if (signal?.aborted) return { success: false };
 
@@ -198,8 +207,9 @@ export function useEditorialWorkflow(): UseEditorialWorkflowResult {
       };
       const documentOp = contentOp ? undefined : await buildDocumentOp();
 
-      const create = (resolvedBranchName: string) =>
-        tinaApi.executeEditorialWorkflow({
+      const create = (resolvedBranchName: string) => {
+        requestSent = true;
+        return tinaApi.executeEditorialWorkflow({
           branchName: resolvedBranchName,
           baseBranch,
           prTitle: getEditorialWorkflowPrTitle(resolvedBranchName),
@@ -224,6 +234,7 @@ export function useEditorialWorkflow(): UseEditorialWorkflowResult {
             }
           },
         });
+      };
 
       const result = autoRenameBranch
         ? await createWorkflowBranch({
@@ -274,9 +285,9 @@ export function useEditorialWorkflow(): UseEditorialWorkflowResult {
         }`;
       }
 
-      return { success: true };
+      return { success: true, branchName: result.branchName };
     } catch (e: unknown) {
-      if (signal?.aborted) return { success: false };
+      if (signal?.aborted && !requestSent) return { success: false };
       console.error(e);
       const copy = getEditorialWorkflowError(
         e,

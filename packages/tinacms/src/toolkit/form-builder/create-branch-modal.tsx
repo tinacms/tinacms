@@ -53,6 +53,7 @@ export const CreateBranchModal = ({
   onBaseBranchDeleted,
   contentOp,
   onSuccess,
+  onFailureAfterLeaving,
 }: {
   safeSubmit: (editorialWorkflowChoice?: SaveChoice) => Promise<void>;
   close: () => void;
@@ -66,7 +67,9 @@ export const CreateBranchModal = ({
    * Runs once the change is on the new branch, before `close`. `left` is true
    * when the prompt was unmounted while the workflow ran; `close` is then skipped.
    */
-  onSuccess?: (left: boolean) => void;
+  onSuccess?: (left: boolean, branchName: string) => void;
+  /** Runs when a request that was sent fails after the prompt was unmounted. */
+  onFailureAfterLeaving?: () => void;
 }) => {
   const cms = useCMS();
   const tinaApi = cms.api.tina;
@@ -131,7 +134,7 @@ export const CreateBranchModal = ({
 
     setIsBranchGuardChecking(false);
 
-    const { success, error } = await executeWorkflow({
+    const { success, error, branchName } = await executeWorkflow({
       branchName: targetBranch,
       baseBranch,
       path,
@@ -148,11 +151,14 @@ export const CreateBranchModal = ({
       branchGuardAbortRef.current = null;
     }
 
-    if (success) onSuccess?.(abortController.signal.aborted);
+    if (success) onSuccess?.(abortController.signal.aborted, branchName);
 
     // Cancelled mid-run (modal closed, branch renamed, another save started, or
-    // unmounted) — treat as a no-op and record nothing.
-    if (abortController.signal.aborted) return;
+    // unmounted): skip `close` and analytics, only report a sent failure.
+    if (abortController.signal.aborted) {
+      if (error) onFailureAfterLeaving?.();
+      return;
+    }
 
     captureEvent(EditorialWorkflowSaveEvent, {
       choice: isDraft ? 'draft' : 'review',
