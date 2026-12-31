@@ -18,18 +18,18 @@ import {
   isBooleanLiteral,
   isObject,
   itemAt,
-  importOf,
   literalValue,
   type FieldUse,
+  namesTinaField,
   type Pass,
   propertyName,
   report,
   reportSetting,
   rewriteType,
   stringOf,
+  type TypeUse,
   unparenthesized,
   unwrap,
-  V3_PACKAGE,
   valueOf,
 } from './pass';
 import {
@@ -56,12 +56,54 @@ const DEFAULT_COMPONENTS: Record<string, string> = {
 
 // The v3 names that are valid in v4 only for some types.
 const ONLY_FOR: Record<string, string[]> = {
-  fields: ['object'],
+  fields: ['object', 'array'],
   options: ['select'],
   collections: ['reference'],
   isBody: ['rich-text'],
   overrides: ['rich-text'],
-  templates: ['rich-text'],
+  templates: ['rich-text', 'array'],
+};
+
+const LIST_TYPES = new Set([
+  'string',
+  'number',
+  'boolean',
+  'datetime',
+  'image',
+]);
+
+// Another setting can mean something else on the `of`. v4 does not report that.
+const LIST_NAMES = new Set([
+  'type',
+  'name',
+  'label',
+  'description',
+  'required',
+  'list',
+]);
+
+const isList = (field: ts.ObjectLiteralExpression): boolean =>
+  literalValue(field, 'list')?.kind === ts.SyntaxKind.TrueKeyword &&
+  stringOf(field, 'type') !== 'array';
+
+const isEverydayList = (
+  field: ts.ObjectLiteralExpression,
+  type: string
+): boolean => {
+  if (type === 'object') {
+    return (
+      !!findProperty(field, 'fields') !== !!findProperty(field, 'templates')
+    );
+  }
+  const name = literalValue(field, 'name');
+  return (
+    LIST_TYPES.has(type) &&
+    !!name &&
+    ts.isStringLiteralLike(name) &&
+    field.properties.every((property) =>
+      LIST_NAMES.has(propertyName(property)!)
+    )
+  );
 };
 
 const isReadableOption = (element: ts.Expression): boolean => {
@@ -117,7 +159,8 @@ const isConstAssertion = (
 const isReadOnly = (node: ts.Node): boolean =>
   !!node.parent && (isConstAssertion(node.parent) || isReadOnly(node.parent));
 
-// The type literal that takes the text `select`. Any other cast hides it.
+// The `type` literal that takes a new text. A cast other than `as const`
+// hides it.
 const typeLiteral = (
   field: ts.ObjectLiteralExpression
 ): ts.StringLiteralLike | undefined => {
@@ -147,6 +190,21 @@ const uiProblem = (field: ts.ObjectLiteralExpression): Whole | undefined => {
   return hasNameTwice(ui) ? TWICE : undefined;
 };
 
+const listProblem = (
+  field: ts.ObjectLiteralExpression,
+  type: string
+): Whole | undefined => {
+  if (!isList(field)) {
+    return type === 'object' && findProperty(field, 'templates')
+      ? { title: 'templates', action: REASONS.objectTemplates }
+      : undefined;
+  }
+  if (!isEverydayList(field, type)) {
+    return { title: 'list', action: REASONS.list };
+  }
+  return typeLiteral(field) ? undefined : PLAIN_VALUES;
+};
+
 /** Why the field must stay as written, with everything inside it. */
 export const leftWhole = (
   field: ts.ObjectLiteralExpression
@@ -163,12 +221,8 @@ export const leftWhole = (
   const written = findProperty(field, 'list');
   const list = literalValue(field, 'list');
   if (written && !(list && isBooleanLiteral(list))) return PLAIN_VALUES;
-  if (list?.kind === ts.SyntaxKind.TrueKeyword) {
-    return { title: 'list', action: REASONS.list };
-  }
-  if (type === 'object' && findProperty(field, 'templates')) {
-    return { title: 'templates', action: REASONS.objectTemplates };
-  }
+  const listed = listProblem(field, type);
+  if (listed) return listed;
   const options = type === 'string' && !!findProperty(field, 'options');
   if (options && hasEmptyOption(field)) {
     return { title: 'empty option value', action: REASONS.emptyOption };
@@ -182,7 +236,8 @@ export const leftWhole = (
   const required =
     literalValue(field, 'required')?.kind === ts.SyntaxKind.TrueKeyword &&
     !findProperty(field, 'validators');
-  return (required || options) && isReadOnly(field)
+  const objects = type === 'object' && isList(field);
+  return (required || options || objects) && isReadOnly(field)
     ? { title: 'read-only', action: REASONS.readOnly }
     : undefined;
 };
@@ -245,19 +300,6 @@ const needsWorkInOf = (field: ts.ObjectLiteralExpression): boolean => {
   );
 };
 
-const namesTinaField = (pass: Pass, node: ts.Node): boolean => {
-  if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName)) {
-    const from = importOf(pass.project.checker, node.typeName);
-    if (from?.module === V3_PACKAGE && from.imported === 'TinaField') {
-      return true;
-    }
-  }
-  return !!ts.forEachChild(
-    node,
-    (child) => namesTinaField(pass, child) || undefined
-  );
-};
-
 const recordObject = (pass: Pass, field: ts.Node) => {
   for (let node = field.parent; node; node = node.parent) {
     const name =
@@ -280,6 +322,35 @@ const recordObject = (pass: Pass, field: ts.Node) => {
   }
 };
 
+// The `of` of a list of single values. v3 has no other name for it. v3 also
+// requires each item of a required list.
+const ofText = (pass: Pass, field: ts.ObjectLiteralExpression): string => {
+  const written = valueOf(findProperty(field, 'type')!)!;
+  const asConst = isConstAssertion(unparenthesized(written)) ? ' as const' : '';
+  const type = `${typeLiteral(field)!.getText()}${asConst}`;
+  const required =
+    literalValue(field, 'required')?.kind === ts.SyntaxKind.TrueKeyword
+      ? `, validators: [${addImport(pass, field.getSourceFile(), 'required')}()]`
+      : '';
+  return `{ type: ${type}, name: ${literalValue(field, 'name')!.getText()}${required} }`;
+};
+
+const listEdit = (
+  pass: Pass,
+  field: ts.ObjectLiteralExpression,
+  property: ts.ObjectLiteralElementLike
+): Edit[] => {
+  const source = field.getSourceFile();
+  return isList(field) && stringOf(field, 'type') !== 'object'
+    ? renameSetting(
+        source,
+        property as ts.PropertyAssignment,
+        'of',
+        ofText(pass, field)
+      )
+    : [removeSetting(source, property)];
+};
+
 const convertSettings = (
   pass: Pass,
   field: ts.ObjectLiteralExpression,
@@ -295,8 +366,9 @@ const convertSettings = (
     const list = (action: string) =>
       reportSetting(pass, property, 'field', name, key, action);
 
-    if (key === 'list') edits.push(removeSetting(source, property));
-    else if (key === 'required') {
+    if (key === 'list') {
+      edits.push(...listEdit(pass, field, property));
+    } else if (key === 'required') {
       if (value?.kind === ts.SyntaxKind.FalseKeyword) {
         edits.push(removeSetting(source, property));
       } else if (value?.kind !== ts.SyntaxKind.TrueKeyword) {
@@ -329,20 +401,23 @@ const convertSettings = (
   return edits;
 };
 
+const typeEdit = (field: ts.ObjectLiteralExpression, to: string): Edit => {
+  const source = field.getSourceFile();
+  const type = typeLiteral(field)!;
+  const quote = type.getText(source)[0];
+  return {
+    start: type.getStart(source),
+    end: type.end,
+    text: `${quote}${to}${quote}`,
+  };
+};
+
 const selectEdits = (
   field: ts.ObjectLiteralExpression,
   options: ts.NodeArray<ts.Expression>
 ): Edit[] => {
   const source = field.getSourceFile();
-  const type = typeLiteral(field)!;
-  const quote = type.getText(source)[0];
-  const edits = [
-    {
-      start: type.getStart(source),
-      end: type.end,
-      text: `${quote}select${quote}`,
-    },
-  ];
+  const edits = [typeEdit(field, 'select')];
   for (const option of options) {
     if (!ts.isStringLiteralLike(unparenthesized(option))) continue;
     const start = option.getStart(source);
@@ -358,8 +433,9 @@ const selectEdits = (
 const fieldEdits = (pass: Pass, field: ts.ObjectLiteralExpression): Edit[] => {
   const name = stringOf(field, 'name');
   const type = stringOf(field, 'type')!;
-  const options = type === 'string' ? readOptions(field) : undefined;
-  const kind = options ? 'select' : type;
+  const list = isList(field);
+  const options = type === 'string' && !list ? readOptions(field) : undefined;
+  const kind = list || type === 'array' ? 'array' : options ? 'select' : type;
   if (options) {
     report(pass, field, {
       kind: 'field',
@@ -368,14 +444,28 @@ const fieldEdits = (pass: Pass, field: ts.ObjectLiteralExpression): Edit[] => {
       action: REASONS.newSelect,
     });
   }
+  const newlyRequired =
+    ['rich-text', 'object', 'array'].includes(kind) &&
+    literalValue(field, 'required')?.kind === ts.SyntaxKind.TrueKeyword &&
+    !findProperty(field, 'validators');
+  if (newlyRequired) {
+    report(pass, field, {
+      kind: 'field',
+      name,
+      title: 'now `required()`',
+      action: REASONS.newRequired,
+    });
+  }
   return [
     ...convertSettings(pass, field, kind),
     ...convertUi(pass, field, {
       name,
-      component: DEFAULT_COMPONENTS[kind]!,
+      component: DEFAULT_COMPONENTS[kind],
       takesMultiline: kind === 'string',
+      isArray: kind === 'array',
     }),
     ...(options ? selectEdits(field, options) : []),
+    ...(list ? [typeEdit(field, 'array')] : []),
   ];
 };
 
@@ -390,24 +480,27 @@ const draftOf = (pass: Pass): Pass => ({
 
 /**
  * Changes the settings of one field that differ in v4, and lists each v3
- * setting that stays. Returns `false` for a field that it leaves whole.
+ * setting that stays. Adds a field that it leaves whole, with an item, to
+ * `listed`.
  */
 const convertField = (
   pass: Pass,
   field: ts.ObjectLiteralExpression,
-  { known, types }: FieldUse
-): boolean => {
+  { known, types }: FieldUse,
+  listed: Set<ts.Node>
+) => {
   if (stringOf(field, 'type') === 'image') pass.images = true;
   const name = stringOf(field, 'name');
   const stays = (why: Whole) => {
     report(pass, field, { kind: 'field', name, ...why });
-    return false;
+    listed.add(field);
   };
   if (pass.inOf.has(field)) {
-    const listed =
+    const needsWork =
       needsWorkInOf(field) ||
       types.some((written) => namesTinaField(pass, written));
-    return listed && stays({ title: 'in an `of`', action: REASONS.inOf });
+    if (needsWork) stays({ title: 'in an `of`', action: REASONS.inOf });
+    return;
   }
   const whole = leftWhole(field);
   if (whole) return stays(whole);
@@ -422,15 +515,42 @@ const convertField = (
     addEdits(pass, field.getSourceFile(), ...edits);
     recordObject(pass, field);
   }
-  return true;
+};
+
+const convertTypes = (pass: Pass, listed: Set<ts.Node>) => {
+  const decided = new Map<TypeUse, boolean>();
+  const stays = (use: TypeUse): boolean => {
+    const known = decided.get(use);
+    if (known !== undefined) return known;
+    const result =
+      !use.known ||
+      use.blocked ||
+      [...use.fields].some((field) => listed.has(field)) ||
+      [...use.inner].some(stays);
+    decided.set(use, result);
+    return result;
+  };
+  for (const [type, use] of pass.types) {
+    if (!stays(use)) rewriteType(pass, [type], 'TinaField');
+    else if (!(use.self && listed.has(use.self))) {
+      const { parent } = type;
+      report(pass, type, {
+        kind: 'type',
+        name: ts.isVariableDeclaration(parent)
+          ? parent.name.getText()
+          : undefined,
+        title: 'still `TinaField`',
+        action: REASONS.stillTinaField,
+      });
+    }
+  }
 };
 
 /** Converts each field once, after the walk finds all its places. */
 export const convertFields = (pass: Pass) => {
+  const listed = new Set<ts.Node>();
   for (const [field, use] of pass.fields) {
-    // A field that stays whole keeps its types too.
-    if (convertField(pass, field, use)) {
-      rewriteType(pass, use.types, 'TinaField');
-    }
+    convertField(pass, field, use, listed);
   }
+  convertTypes(pass, listed);
 };

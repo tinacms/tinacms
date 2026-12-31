@@ -22,16 +22,23 @@ import {
   type Pass,
   propertyName,
   reportSetting,
+  unwrap,
   valueOf,
 } from './pass';
-import { FIELD_ACTIONS, NO_SUCH_SETTING, REASONS } from './report';
+import {
+  ARRAY_ACTIONS,
+  FIELD_ACTIONS,
+  NO_SUCH_SETTING,
+  REASONS,
+} from './report';
 
 interface Target {
   name: string | undefined;
   /** The component that v3 uses for this field when it names none. */
-  component: string;
+  component: string | undefined;
   /** A string without options. */
   takesMultiline: boolean;
+  isArray: boolean;
 }
 
 /** What each `ui` setting becomes: new text, removed, or listed and kept. */
@@ -39,7 +46,7 @@ const sortUi = (
   pass: Pass,
   field: ts.ObjectLiteralExpression,
   ui: ts.ObjectLiteralExpression,
-  { name, component, takesMultiline }: Target
+  { name, component, takesMultiline, isArray }: Target
 ) => {
   const source = field.getSourceFile();
   const moved = new Map<ts.ObjectLiteralElementLike, string>();
@@ -48,8 +55,11 @@ const sortUi = (
     const key = propertyName(setting)!;
     const title = `ui.${key}`;
     const value = literalValue(ui, key);
-    const list = (action = FIELD_ACTIONS.get(title) ?? NO_SUCH_SETTING) =>
-      reportSetting(pass, setting, 'field', name, title, action);
+    const list = (
+      action = (isArray ? ARRAY_ACTIONS.get(title) : undefined) ??
+        FIELD_ACTIONS.get(title) ??
+        NO_SUCH_SETTING
+    ) => reportSetting(pass, setting, 'field', name, title, action);
     const text = () => setting.getText(source);
     const move = (to: string, clash: string, written = text()) => {
       if (findProperty(field, to)) list(clash);
@@ -66,7 +76,7 @@ const sortUi = (
       move(to, REASONS.v4Flag, applyEdits(text(), edits));
     };
 
-    // A getter's `this` is the object around it, so it can't move.
+    // The `this` of an accessor is the object around it. It cannot move.
     if (!valueOf(setting) && (key === 'description' || key === 'label')) {
       list(REASONS.accessor);
     } else if (key === 'description') move(key, REASONS.v4Text);
@@ -85,11 +95,22 @@ const sortUi = (
         value.kind === ts.SyntaxKind.NullKeyword
       ) {
         flag('hidden');
-      } else if (written === component) dropped.add(setting);
-      else list();
+      } else if (written !== undefined && written === component) {
+        dropped.add(setting);
+      } else list();
     } else list();
   }
   return { moved, dropped };
+};
+
+// `as const` and `as any` accept what is left of an object.
+const hasType = (property: ts.PropertyAssignment): boolean => {
+  const types: ts.TypeNode[] = [];
+  unwrap(property.initializer, types);
+  return types.some(
+    (type) =>
+      type.kind !== ts.SyntaxKind.AnyKeyword && type.getText() !== 'const'
+  );
 };
 
 const codeParts = (setting: Setting, code: string, comma: boolean): Part[] => [
@@ -208,6 +229,11 @@ export const convertUi = (
   }
   const source = field.getSourceFile();
   const { moved, dropped } = sortUi(pass, field, ui, target);
+  const changes = moved.size + dropped.size;
+  if (changes && changes < ui.properties.length && hasType(property)) {
+    reportSetting(pass, property, 'field', target.name, 'ui', REASONS.typedUi);
+    return [];
+  }
   const start = property.getStart(source);
   const indent = indentAt(source.text, start);
   // A comment keeps its own line also when `ui` shares its first one.
@@ -217,7 +243,7 @@ export const convertUi = (
   const outer = settingsOf(source, field).find(
     ({ node }) => node === property
   )!;
-  return moved.size + dropped.size === ui.properties.length
+  return changes === ui.properties.length
     ? [replaceUi(source, property, outer, ui, moved, indent, multiline)]
     : splitUi(source, property, outer, ui, moved, dropped, indent, multiline);
 };

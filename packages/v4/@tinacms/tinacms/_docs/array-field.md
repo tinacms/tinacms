@@ -65,8 +65,7 @@ const collection = {
 | `of` | `ScalarFieldSchema` | single values; an object or array here is rejected (ADR-017 §4) | `['news', 'release']` |
 
 A template of a templates array has `name`, `label?`, `fields`, `defaultItem?`,
-`itemLabel?` and `previewImage?`. A rich-text embed template takes only `name`,
-`label?`, `fields` and `defaultItem?`.
+`itemLabel?` and `previewImage?`.
 
 ### Array options
 
@@ -106,7 +105,7 @@ const blocks: FieldDefinition = {
   templates: [
     {
       name: 'hero',
-      previewImage: '/blocks/hero.png',
+      previewImage: 'blocks/hero.png',
       defaultItem: { headline: 'New hero' },
       itemLabel: (item) => String(item.headline ?? ''),
       fields: [{ type: 'string', name: 'headline' }],
@@ -163,15 +162,13 @@ does with its gallery. Without one, the list draws one row per item.
 
 `arraySchema(node)` checks that the value is a list: a list of objects for
 `fields` and `templates`, any list for `of`. A value of the wrong shape fails
-with `<label> must be a list of items`. The `required`, `min` and `max`
-validators check the item count.
-`required` implies `min: 1` unless `min` is set explicitly:
+with `<label> must be a list of items`.
 
-| Config | Rule | Message |
-|---|---|---|
-| `required` (no `min`) | fewer than 1 item | `<label> needs at least 1 item` |
+On the array, `required`, `min` and `max` check the list. `required` refuses an
+empty list. `min` and `max` accept one. The `validators` of the `of` field check
+each item.
 
-That schema checks the array's own shape only — it does not look inside an
+`arraySchema` checks the array's own shape only — it does not look inside an
 item. Each item's own rules run through `validateChildren(value, node,
 address, registry)`, which calls `validateFieldTree` (`core/validation.ts`)
 and merges what it returns:

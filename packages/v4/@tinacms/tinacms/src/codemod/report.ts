@@ -26,7 +26,7 @@ const MEDIA = [
   '(5) Delete `media` last.',
 ].join(' ');
 
-export const NO_SUCH_SETTING = 'v4 has no such setting.';
+export const NO_SUCH_SETTING = 'v4 does not take this here.';
 
 export const ACTIONS: Record<string, string> = {
   clientId: CLOUD,
@@ -98,6 +98,24 @@ export const FIELD_ACTIONS = new Map(
   })
 );
 
+export const ARRAY_ACTIONS = new Map(
+  Object.entries({
+    'ui.itemProps':
+      'The v4 setting is `itemLabel`. `_docs/array-field.md` says where it goes. Then delete this.',
+    'ui.visualSelector':
+      'The v4 setting is `picker`. `_docs/array-field.md` says where it goes. Then delete this.',
+    'ui.defaultItem':
+      'The v4 setting is `defaultItem`. `_docs/array-field.md` says where it goes. v4 does not call a function. Then delete this.',
+    'ui.defaultValue':
+      'The v4 setting is `defaultValue`, at the top level. v4 does not call a function. Then delete this.',
+    'ui.min':
+      'The v4 form is `min(n)` in `validators`. It accepts an empty list. `required()` refuses one. Then delete this.',
+    'ui.max': 'The v4 form is `max(n)` in `validators`. Then delete this.',
+    'ui.component':
+      'v4 does not read this. A component of your own needs a field plugin (`_docs/field-plugins.md`). Then delete this.',
+  })
+);
+
 export const TEMPLATE_ACTIONS = new Map(
   Object.entries({
     match: NOT_YET,
@@ -118,6 +136,9 @@ export const OBJECT_HEADINGS = {
   'default export': `${OTHER_CODE} Find the files that import this file. Check how they use its default export.`,
 };
 
+const ARRAY_VALIDATORS =
+  'On an array, `validators` check the list. In its `of`, they check each item.';
+
 export const REASONS = {
   spread: 'Write the settings out. Then run again.',
   unresolved: 'The command cannot resolve the name. Check the import.',
@@ -132,26 +153,33 @@ export const REASONS = {
     "Write `type: 'select'` and options of the form `{ value, label }`. v4 has no icon here. It takes no empty value.",
   emptyOption:
     'v4 reads an empty value as no value. An optional select has its own "None". If this option means "no choice", delete it. If not, give it another value. Then change that value in your documents. Check your site code. Then run again.',
-  list: "v4 has no `list` setting. It reads this as a single value. Write the field with `type: 'array'`.",
+  list: `v4 has no \`list\` setting. It reads this as a single value. The command does not convert this list. It does not check its settings. Write it as a v4 array. \`_docs/array-field.md\` has the forms. \`_docs/codemod.md\` has an example. ${ARRAY_VALIDATORS} Then run again.`,
+  embed:
+    "v4 needs both on an embed. v3 uses the name for both. Write `key: '<name>'` and `label: '<name>'` when they are missing. Each embed of a field needs its own `key`.",
   objectTemplates:
     "v4 has blocks only in a list. Write it with `type: 'array'`, or use `fields`.",
   readOnly:
-    'v4 takes no read-only array. Write `satisfies FieldDefinition` in place of `as const`. On a list, write `satisfies FieldDefinition[]`. Then run again.',
-  required:
-    'Use the `required()` validator in `validators` when it applies. Then delete this.',
+    'v4 takes no read-only array. Write `satisfies FieldDefinition` in place of `as const`. On a list of fields, write `satisfies FieldDefinition[]`. On a block, write `satisfies ArrayTemplateSchema`. On a list of blocks, write `satisfies ArrayTemplateSchema[]`. Then run again.',
+  required: `Use the \`required()\` validator in \`validators\` when it applies. ${ARRAY_VALIDATORS} Then delete this.`,
   requiredBeside: 'Check that `validators` has `required()`. Then delete this.',
   v4Text:
     'v3 shows this text, not the one at the top level. Put the text that editors must see at the top level. Then delete this.',
   v4Flag: 'v4 reads the one at the top level. Check it. Then delete this.',
-  inOf: 'An `of` names this object, or an object that holds it. The command does not change what an `of` names. v4 takes only a single value in an `of`. For an object, first copy its other settings to the array. Write `required()` in `validators`. Write `ui.itemProps` as `itemLabel`, a function that returns the label text. Write `ui.defaultItem` as `defaultItem`, a plain object. v4 does not call a function. Write the object that it returns. Then delete the `of`. Write `fields` on the array, with the fields of the object. For blocks, write `templates` on the array. A list of fields can use the same single value. Then first write a copy in its own `const`. Use the copy as the `of`. Change only the copy. Then run again. The command then converts the field. In the `of`, write the v4 settings by hand. `_docs/codemod.md` has them. v4 takes no `description`, `hidden` or `templates` there. Write `description` and `hidden` on the array. Give a `const` that is an `of` no type. End it with `satisfies FieldDefinition`. Do not write `FieldDefinition` as its type, also when the list says so for the import. Leave this if the `of` is a single value with no type `TinaField` and only settings that v4 takes there. If the `of` reads only one value from this object, write that value there.',
+  inOf: 'An `of` names this object, or an object that holds it. The command does not change what an `of` names. v4 takes only a single value in an `of`. An array of objects has `fields`. An array of blocks has `templates`. Neither has an `of`. `_docs/array-field.md` has both forms. `_docs/codemod.md` has the tables of v3 settings. A list of fields can use the same single value. Then first write a copy in its own `const`. Use the copy as the `of`. Change only the copy. Then run again. The command then converts the field. In the `of`, write the v4 settings by hand. `_docs/codemod.md` has them. v4 takes no `description`, `hidden` or `templates` there. Write `description` and `hidden` on the array. Give a `const` that is an `of` no type. End it with `satisfies FieldDefinition`. Do not write `FieldDefinition` as its type, also when the list says so for the import. Leave this if the `of` is a single value with no type `TinaField` and only settings that v4 takes there. If the `of` reads only one value from this object, write that value there.',
   isBody:
     "Keep it. v4 reads it. Only the type for rich-text has it. Use `type: 'rich-text'`, or a cast to `FieldDefinition`.",
   unknownType:
     'v4 needs other settings here. The command does not know if each type around this field takes them. Look at the field and its list. Look at each object, template and collection that holds it. Look at the schema and the config too. Check the casts at each use. Write the v4 type there, from `@tinacms/tinacms`. Use `FieldDefinition` for a field and `CollectionSchema` for a collection. Use `TinaSchema` for the schema and `TinaConfig` for the config. For a list, add `[]` to the type of its entries. For a template, write `TemplateSchema` in a collection. Write `RichTextTemplate` in rich-text, or `ArrayTemplateSchema` in an array. Write the v4 type in place of a cast to `any` or `unknown`. An embed also needs `key` and `label`. Then run again.',
+  stillTinaField:
+    'This is the v3 type. The command did not convert everything inside it, or it does not know a type around it. The v4 type is `FieldDefinition`. Do the other items for this code. Then run again, or write the v4 type here.',
   accessor:
-    'A method or a getter reads `this`, which would change at the top level. Write a plain value there. Then delete this.',
+    'A method or a getter can read `this`, which would change at the top level. Write a plain value there. Then delete this.',
   newSelect:
     'v4 saves only a value that is in `options`. A document with another value, such as a retired one, cannot save, also after an edit to another field. Before you deploy, check the stored values. Add each value that is still in use to `options`, or change the documents.',
+  newRequired:
+    'The v3 editor does not refuse a blank rich-text, a missing object or an empty list. It does not refuse an empty text, image, date or number in a list. In a required field, v4 refuses to save a document with one of these. It refuses it also after an edit to another field. Before you deploy, check the stored documents. Fill in the empty values, or delete `required()`.',
+  typedUi:
+    'The command can move only some of these settings. The type on `ui` can refuse the rest. Thus the command changes nothing in it. Delete the type. Then run again.',
   byHand: 'This command cannot read this code.',
   unseen:
     'This command cannot read the fields of this one. Check that they have only v4 settings.',

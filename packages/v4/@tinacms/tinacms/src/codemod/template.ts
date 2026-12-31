@@ -1,5 +1,6 @@
-import type ts from 'typescript';
+import ts from 'typescript';
 import {
+  findProperty,
   hasSpreadOrComputed,
   isBooleanLiteral,
   isObject,
@@ -10,11 +11,22 @@ import {
 } from './pass';
 import { NO_SUCH_SETTING, REASONS, TEMPLATE_ACTIONS } from './report';
 
-/** Lists the settings of a template that only v3 has. Edits nothing. */
+const isWritten = (
+  template: ts.ObjectLiteralExpression,
+  setting: string
+): boolean => {
+  const value = literalValue(template, setting);
+  const isUndefined =
+    !!value && ts.isIdentifier(value) && value.text === 'undefined';
+  return !!findProperty(template, setting) && !isUndefined;
+};
+
+/** Lists what a person changes by hand on a template. Edits nothing. */
 export const reportTemplate = (
   pass: Pass,
   template: ts.ObjectLiteralExpression,
-  name: string | undefined
+  name: string | undefined,
+  embed: boolean
 ) => {
   // The spread can hide a setting, such as `ui.defaultItem`.
   if (hasSpreadOrComputed(template)) {
@@ -25,6 +37,18 @@ export const reportTemplate = (
       name,
       'spread or computed key',
       REASONS.spreadField
+    );
+  } else if (
+    embed &&
+    !(isWritten(template, 'key') && isWritten(template, 'label'))
+  ) {
+    reportSetting(
+      pass,
+      template,
+      'template',
+      name,
+      'no `key` or `label`',
+      REASONS.embed
     );
   }
   for (const property of template.properties) {
