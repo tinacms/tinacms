@@ -115,7 +115,11 @@ The command removes `ui` when it is empty. It leaves these as they are:
 - `fields` of an object, `options` of a select and `collections` of a reference.
 - `isBody`, `overrides` and `templates` of a rich-text field.
 
+A v4 select saves only a value that is in `options`. A document with another value, such as a retired one, cannot save, also after an edit to another field. The run that converts a string lists it as `now a select`. A later run does not. Before you deploy, check the stored values. Add each value that is still in use to `options`, or change the documents.
+
 The command reads an `options` array that you write in place. It needs at least one entry and no cast. Each entry must be a string, or an object with only `value` and `label`.
+
+A `ui.label` or `ui.description` that is a getter, a setter or a method stays. Its `this` would change at the top level. Write a plain value there. Then delete it.
 
 The command never writes a name that the object has already. For example, a field has `label` and `ui.label`. Both stay, and the list names `ui.label`.
 
@@ -177,11 +181,11 @@ A computed key in `ui` leaves the whole field.
 
 A field changes only when the command knows each type around it. The command looks at each annotation, `as`, `<T>` and `satisfies` from the default export of the config file to the field. That means the config, the schema, each list and each collection, template, parent object, alias and field. A type on a call, such as `defineConfig` or `defineSchema`, counts too. A known type is one of these, or `[]` of one:
 
-- `TinaField`, `Template` or `Collection`, imported by name from `tinacms`.
+- `TinaField` or `Collection`, imported by name from `tinacms`.
 - `FieldDefinition`, `CollectionSchema`, `TemplateSchema`, `ArrayTemplateSchema`, `RichTextTemplate`, `TinaSchema` or `TinaConfig`, imported by name from `@tinacms/tinacms`.
 - `const`, as in `as const`.
 
-The command does not read what another type takes. This is true for `any`, `Array<TinaField>`, `Extract<…>`, the v3 types `Schema` and `Config`, or a type of your project. Each field under such a type that would change stays whole. A field that needs no change has no item for the type. To convert a field, write the v4 type in each place:
+The command does not read what another type takes. This is true for the v3 type `Template`, `any`, `Array<TinaField>`, `Extract<…>`, the v3 types `Schema` and `Config`, or a type of your project. Each field under such a type that would change stays whole. A field that needs no change has no item for the type. To convert a field, write the v4 type in each place:
 
 - `FieldDefinition` for a field, and `CollectionSchema` for a collection.
 - `TinaSchema` for the schema, and `TinaConfig` for the config.
@@ -234,7 +238,7 @@ An embed needs `key` and `label`.
 
 ### Templates
 
-The fields of a template convert. The command changes no other setting of the template. The list names these settings on each run:
+The fields of a template convert, but not under the v3 type `Template`. That type does not take the v4 settings, so a field that would change stays whole. See [Known types](#known-types). The command changes no other setting of the template. The list names these settings on each run:
 
 | Setting | Action |
 |---|---|

@@ -360,6 +360,14 @@ const fieldEdits = (pass: Pass, field: ts.ObjectLiteralExpression): Edit[] => {
   const type = stringOf(field, 'type')!;
   const options = type === 'string' ? readOptions(field) : undefined;
   const kind = options ? 'select' : type;
+  if (options) {
+    report(pass, field, {
+      kind: 'field',
+      name,
+      title: 'now a `select`',
+      action: REASONS.newSelect,
+    });
+  }
   return [
     ...convertSettings(pass, field, kind),
     ...convertUi(pass, field, {

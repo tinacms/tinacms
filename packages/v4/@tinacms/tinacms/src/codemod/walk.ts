@@ -107,7 +107,7 @@ export const follow = (
 };
 
 const KNOWN_TYPES: Record<string, string[]> = {
-  [V3_PACKAGE]: ['TinaField', 'Template', 'Collection'],
+  [V3_PACKAGE]: ['TinaField', 'Collection'],
   [V4_PACKAGE]: [
     'FieldDefinition',
     'CollectionSchema',
@@ -119,8 +119,9 @@ const KNOWN_TYPES: Record<string, string[]> = {
   ],
 };
 
-// Each of these takes a `select` where the field has the type `string`. The command
-// checks only the module and the exported name.
+// Each of these takes a `select` where the field has the type `string`. v3's
+// `Template` stays in the code and does not. The command checks only the module and
+// the exported name.
 const isKnownType = (pass: Pass, type: ts.TypeNode): boolean => {
   if (ts.isArrayTypeNode(type)) return isKnownType(pass, type.elementType);
   if (!ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) {

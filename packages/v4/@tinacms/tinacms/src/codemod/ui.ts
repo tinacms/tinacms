@@ -22,6 +22,7 @@ import {
   type Pass,
   propertyName,
   reportSetting,
+  valueOf,
 } from './pass';
 import { FIELD_ACTIONS, NO_SUCH_SETTING, REASONS } from './report';
 
@@ -65,7 +66,10 @@ const sortUi = (
       move(to, REASONS.v4Flag, applyEdits(text(), edits));
     };
 
-    if (key === 'description') move(key, REASONS.v4Text);
+    // A getter's `this` is the object around it, so it can't move.
+    if (!valueOf(setting) && (key === 'description' || key === 'label')) {
+      list(REASONS.accessor);
+    } else if (key === 'description') move(key, REASONS.v4Text);
     else if (key === 'label') {
       if (value && isBooleanLiteral(value)) list(REASONS.label);
       else move(key, REASONS.v4Text);

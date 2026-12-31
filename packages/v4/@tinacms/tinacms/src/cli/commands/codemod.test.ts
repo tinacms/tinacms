@@ -3706,13 +3706,6 @@ export default defineConfig({ schema: { collections: [Post] } });
       ),
     ],
     [
-      '`Template`',
-      inConfig(
-        "{ collections: [{ name: 'a', path: 'a', format: 'md', templates: [hero] }] }",
-        `${V3}\nconst hero: Template = { name: 'hero', label: 'H', fields: [MOOD] };`
-      ),
-    ],
-    [
       '`Collection`',
       inConfig(
         '{ collections: [post] }',
@@ -3739,6 +3732,30 @@ export default defineConfig({ schema: { collections: [Post] } });
     expect(await config()).toContain(SELECT);
     expect(out).not.toContain(UNKNOWN);
   });
+
+  it('lists a string that became a `select`, once for the converting run', async () => {
+    const first = await run(withFields(`[${MOOD}]`));
+    const second = await rerun();
+
+    expect(first.out).toContain(
+      'now a `select`: v4 saves only a value that is in `options`.'
+    );
+    expect(first.out).toContain('field "mood"');
+    expect(second.out).not.toContain('now a `select`');
+  });
+
+  it.each(['label', 'description'])(
+    'leaves a getter `ui.%s` under `ui` and lists it',
+    async (key) => {
+      const getter = `get ${key}() { return this.component; }`;
+      const { out } = await run(
+        withFields(`[{ type: 'string', name: 's', ui: { ${getter} } }]`)
+      );
+
+      expect(await config()).toContain(`ui: { ${getter} }`);
+      expect(out).toContain(`ui.${key}: A method or a getter reads \`this\``);
+    }
+  );
 
   const NARROW = "Extract<TinaField, { type: 'string' }>";
 
@@ -3791,6 +3808,13 @@ export default defineConfig({ schema: { collections: [Post] } });
       inConfig(
         '{ collections: [post] }',
         "const post: any = { name: 'a', path: 'a', format: 'md', fields: [MOOD] };"
+      ),
+    ],
+    [
+      'the v3 `Template` type',
+      inConfig(
+        "{ collections: [{ name: 'a', path: 'a', format: 'md', templates: [hero] }] }",
+        `${V3}\nconst hero: Template = { name: 'hero', label: 'H', fields: [MOOD] };`
       ),
     ],
     [
@@ -4148,8 +4172,8 @@ export default defineConfig({ schema: { collections: [Post] } });
         "import { hero } from './hero';",
         "{ collections: [{ name: 'a', path: 'a', format: 'md', templates: [hero] }] }"
       ),
-      'tina/hero.ts': `import type { Template } from 'tinacms';
-export const hero: Template = {
+      'tina/hero.ts': `import type { TemplateSchema } from '@tinacms/tinacms';
+export const hero: TemplateSchema = {
   name: 'hero',
   label: false,
   nameOverride: 'Hero',
