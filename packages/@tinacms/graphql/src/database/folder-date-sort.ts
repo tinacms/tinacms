@@ -397,6 +397,10 @@ const readUndatedSubfolders = async (
   return reverse ? subfolders.reverse() : subfolders;
 };
 
+// Lets the resolver reuse a folder record `Database.query` read, keyed by the
+// hydrator's index entry. Set only when `get` would read the same store.
+export const folderRecords = new WeakMap<object, Record<string, any>>();
+
 // The third value is the index key that `Database.query` reads a subfolder's
 // path, and the record it gives the hydrator, from.
 type FolderRow = [key: string, value: undefined, subfolderKey?: string];

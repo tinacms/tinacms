@@ -7,6 +7,7 @@ import { isValid } from 'date-fns';
 import { JSONPath } from 'jsonpath-plus';
 import { NAMER } from '../ast-builder';
 import { Database } from '../database';
+import { folderRecords } from '../database/folder-date-sort';
 import { parseMDX, serializeMDX } from '../mdx';
 import { assertShape, lastItem, sequential, storageKeys } from '../util';
 import { visitReferences } from '../references/visit';
@@ -509,11 +510,23 @@ export class Resolver {
     }>(fullPath);
   };
 
-  public getDocumentOrDirectory = async (fullPath: unknown) => {
+  public getDocumentOrDirectory = async (
+    fullPath: unknown,
+    indexEntry?: object
+  ) => {
     if (typeof fullPath !== 'string') {
       throw new Error(
         `fullPath must be of type string for getDocumentOrDirectory request`
       );
+    }
+    const folderRecord = folderRecords.get(indexEntry);
+    // A document can be saved at a folder record path.
+    if (folderRecord?.__folderBasename) {
+      return {
+        __typename: 'Folder',
+        name: folderRecord.__folderBasename,
+        path: folderRecord.__folderPath,
+      };
     }
     const rawData = await this.getRaw(fullPath);
     if (rawData['__folderBasename']) {

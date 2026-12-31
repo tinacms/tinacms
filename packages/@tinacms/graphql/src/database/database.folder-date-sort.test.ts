@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryLevel } from 'memory-level';
-import { buildSchema, createDatabaseInternal } from '..';
+import { buildSchema, createDatabaseInternal, resolve } from '..';
 import { InMemoryBridge } from '../../tests/in-memory-bridge';
 import type { Schema } from '@tinacms/schema-tools';
 import { makeFilterChain } from './datalayer';
@@ -1536,4 +1536,285 @@ describe('date sort in the folder view', () => {
       }
     }
   );
+});
+
+describe('folder rows through GraphQL', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const posts = (options: object): Schema => ({
+    collections: [{ ...testSchema.collections[0], ...options }],
+  });
+
+  const folderPage = async (
+    database: Awaited<ReturnType<typeof setup>>['database'],
+    args: string
+  ) => {
+    const { data, errors } = await resolve({
+      database,
+      query: `{ collection(collection: "post") {
+        documents(folder: "~", sort: "when", ${args}) {
+          pageInfo { hasNextPage hasPreviousPage startCursor endCursor }
+          edges { cursor node {
+            ... on Folder { name path }
+            ... on Document { id }
+          } }
+        }
+      } }`,
+      variables: {},
+      verbose: false,
+    });
+    expect(errors).toBeUndefined();
+    return (data as any).collection.documents;
+  };
+
+  const rowsOf = (page: { edges: { node: any }[] }) =>
+    page.edges.map(({ node }) => node.name ?? node.id);
+
+  // The store gets a key prefixed by its sublevels.
+  const isFolderRecord = (key: unknown) =>
+    /content\/posts\/[0-9a-f]{40}\.json$/.test(String(key));
+
+  const readable = (cursor: string) =>
+    Buffer.from(cursor, 'base64')
+      .toString()
+      .replace(/[\x00-\x1F]/g, (char) => `<${char.charCodeAt(0)}>`);
+
+  const sixtyFolders = Object.fromEntries(
+    Array.from({ length: 60 }, (_, i) => [`f${i}/index`, doc(year(2000 + i))])
+  );
+
+  it.each([
+    ['a collection', {}],
+    ['a detached collection', { isDetached: true }],
+    ['a collection with match', { match: { include: '**/index' } }],
+  ])('reads each folder record of %s once', async (_, options) => {
+    const { database, level } = await setup(sixtyFolders, posts(options));
+    // `get` is replayed while a sublevel opens, so count what reaches the store.
+    const get = vi.spyOn(prototypeWith(level, '_get'), '_get');
+
+    for (const direction of ['first', 'last']) {
+      get.mockClear();
+      const page = await folderPage(database, `${direction}: 50`);
+
+      expect(page.edges).toHaveLength(50);
+      const reads = get.mock.calls.filter(([key]) => isFolderRecord(key));
+      expect(reads.length).toBeLessThanOrEqual(51);
+    }
+  });
+
+  it('keeps the rows, cursors and page flags of a mixed view', async () => {
+    const { database } = await setup();
+    await database.put(at('new/1'), { title: 'T', when: year(2010) }, 'post');
+
+    const pages: unknown[] = [];
+    for (const direction of ['first', 'last'] as const) {
+      let after: string | undefined;
+      let more = true;
+      while (more) {
+        const bound = direction === 'first' ? 'after' : 'before';
+        const page = await folderPage(
+          database,
+          `${direction}: 4${after ? `, ${bound}: "${after}"` : ''}`
+        );
+        const { pageInfo } = page;
+        pages.push({
+          rows: rowsOf(page),
+          cursors: page.edges.map(({ cursor }) => readable(cursor)),
+          hasNextPage: pageInfo.hasNextPage,
+          hasPreviousPage: pageInfo.hasPreviousPage,
+        });
+        expect([pageInfo.startCursor, pageInfo.endCursor]).toEqual([
+          page.edges[0].cursor,
+          page.edges.at(-1).cursor,
+        ]);
+        after = pageInfo.endCursor;
+        more =
+          direction === 'first'
+            ? pageInfo.hasNextPage
+            : pageInfo.hasPreviousPage;
+      }
+    }
+    expect(pages).toMatchInlineSnapshot(`
+      [
+        {
+          "cursors": [
+            "<28>~/e<0><29>content/posts/dd303c82de6e1a7fe4ab05e2031ec75b73ad58e5.json<31>",
+            "<28>~/z<0><29>content/posts/173e474cbfd566267bbd0e029329ba71ea982e83.json<31>",
+            "2000-01-01T00:00:00.000Z<29>content/posts/root-old.json<31>",
+            "2015-01-01T00:00:00.000Z<28>content/posts/ab/<31>",
+          ],
+          "hasNextPage": true,
+          "hasPreviousPage": false,
+          "rows": [
+            "e",
+            "z",
+            "content/posts/root-old.json",
+            "ab",
+          ],
+        },
+        {
+          "cursors": [
+            "2022-01-01T00:00:00.000Z<28>content/posts/c/<31>",
+            "2023-01-01T00:00:00.000Z<28>content/posts/b/<31>",
+            "2023-01-01T00:00:00.000Z<29>content/posts/root-tie.json<31>",
+            "2024-01-01T00:00:00.000Z<28>content/posts/日本/<31>",
+          ],
+          "hasNextPage": true,
+          "hasPreviousPage": false,
+          "rows": [
+            "c",
+            "b",
+            "content/posts/root-tie.json",
+            "日本",
+          ],
+        },
+        {
+          "cursors": [
+            "2029-01-01T00:00:00.000Z<28>content/posts/a/<31>",
+            "2030-01-01T00:00:00.000Z<29>content/posts/root-new.json<31>",
+          ],
+          "hasNextPage": false,
+          "hasPreviousPage": false,
+          "rows": [
+            "a",
+            "content/posts/root-new.json",
+          ],
+        },
+        {
+          "cursors": [
+            "2030-01-01T00:00:00.000Z<29>content/posts/root-new.json<31>",
+            "2029-01-01T00:00:00.000Z<28>content/posts/a/<31>",
+            "2024-01-01T00:00:00.000Z<28>content/posts/日本/<31>",
+            "2023-01-01T00:00:00.000Z<29>content/posts/root-tie.json<31>",
+          ],
+          "hasNextPage": false,
+          "hasPreviousPage": true,
+          "rows": [
+            "content/posts/root-new.json",
+            "a",
+            "日本",
+            "content/posts/root-tie.json",
+          ],
+        },
+        {
+          "cursors": [
+            "2023-01-01T00:00:00.000Z<28>content/posts/b/<31>",
+            "2022-01-01T00:00:00.000Z<28>content/posts/c/<31>",
+            "2015-01-01T00:00:00.000Z<28>content/posts/ab/<31>",
+            "2000-01-01T00:00:00.000Z<29>content/posts/root-old.json<31>",
+          ],
+          "hasNextPage": false,
+          "hasPreviousPage": true,
+          "rows": [
+            "b",
+            "c",
+            "ab",
+            "content/posts/root-old.json",
+          ],
+        },
+        {
+          "cursors": [
+            "<28>~/z<0><29>content/posts/173e474cbfd566267bbd0e029329ba71ea982e83.json<31>",
+            "<28>~/e<0><29>content/posts/dd303c82de6e1a7fe4ab05e2031ec75b73ad58e5.json<31>",
+          ],
+          "hasNextPage": false,
+          "hasPreviousPage": false,
+          "rows": [
+            "z",
+            "e",
+          ],
+        },
+      ]
+    `);
+  });
+
+  it('skips the folders of a detached collection with match', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { database } = await setup(
+      { index: doc(year(2000)), 'a/index': doc(year(2001)) },
+      posts({ isDetached: true, match: { include: '**/index' } })
+    );
+
+    const page = await folderPage(database, 'first: 50');
+
+    expect(rowsOf(page)).toEqual([at('index')]);
+    expect(
+      warn.mock.calls.filter(([message]) =>
+        String(message).includes('its index entry has no record')
+      )
+    ).toHaveLength(1);
+  });
+
+  it('skips folders whose record belongs to another detached collection', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const [post] = posts({ match: { include: '**/index' } }).collections;
+    const { database } = await setup(
+      { index: doc(year(2000)), 'x/index': doc(year(2001)) },
+      {
+        collections: [
+          {
+            ...post,
+            name: 'content',
+            path: 'content',
+            match: undefined,
+            isDetached: true,
+          },
+          post,
+        ],
+      }
+    );
+
+    const page = await folderPage(database, 'first: 50');
+
+    expect(rowsOf(page)).toEqual([at('index')]);
+  });
+
+  it('lists a document saved at a folder record path', async () => {
+    const { database } = await setup({ 'a/1': doc(year(2030)) });
+    const { edges } = await database.query(
+      { collection: 'post', folder: '~', sort: 'when', filterChain: [] },
+      async (path: string) => path
+    );
+    const [recordPath] = edges.map(({ node }) => node as string);
+    await database.put(recordPath, { title: 'T' }, 'post');
+
+    const page = await folderPage(database, 'first: 50');
+
+    expect(rowsOf(page)).toContain(recordPath);
+  });
+
+  it('gives a custom query callback two arguments', async () => {
+    const { database } = await setup({ 'a/1': doc(year(2030)) });
+
+    const { edges } = await database.query(
+      { collection: 'post', folder: '~', sort: 'when', filterChain: [] },
+      async (...args: unknown[]) => args.length
+    );
+
+    expect(edges.map(({ node }) => node)).toEqual([2]);
+  });
+
+  it('lists a folder whose record is deleted while its page loads', async () => {
+    const { database, level } = await setup({ 'a/1': doc(year(2030)) });
+    const prototype = prototypeWith(level, 'get');
+    const get = prototype.get;
+    vi.spyOn(prototype, 'get').mockImplementation(async function (
+      this: MemoryLevel,
+      ...args: unknown[]
+    ) {
+      const value = await get.apply(this, args);
+      if (isFolderRecord(args[0])) {
+        await this.del(args[0] as string);
+      }
+      return value;
+    });
+
+    const page = await folderPage(database, 'first: 50');
+
+    expect(page.edges.map(({ node }) => node)).toEqual([
+      { name: 'a', path: '~/a' },
+    ]);
+  });
 });

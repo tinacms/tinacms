@@ -44,7 +44,7 @@ import {
   makeIndexSublevel,
   makeRefOpsForDocument,
 } from './datalayer';
-import { makeDateSortedFolderRows } from './folder-date-sort';
+import { folderRecords, makeDateSortedFolderRows } from './folder-date-sort';
 import {
   ARRAY_ITEM_VALUE_SEPARATOR,
   type BatchOp,
@@ -1280,12 +1280,24 @@ export class Database {
 
       const filepath = matcher.groups['_filepath_'];
       // A document can be saved into a folder that isn't indexed yet.
-      if (subfolderKey && !(await rootLevel.get(filepath))) {
+      const folderRecord = subfolderKey && (await rootLevel.get(filepath));
+      if (subfolderKey && !folderRecord) {
         continue;
       }
       let itemRecord: Record<string, any>;
       if (filterSuffixes) {
         itemRecord = matcher.groups;
+        if (folderRecord) {
+          const owner = await this.collectionForPath(filepath);
+          // `get` reads the level of the collection that owns the path.
+          if (
+            owner?.isDetached
+              ? owner.name === collection.name
+              : !collection.isDetached
+          ) {
+            folderRecords.set(itemRecord, folderRecord);
+          }
+        }
         // for index match fields, convert the array value from comma-separated string to array
         for (const field of indexDefinition.fields) {
           if (itemRecord[field.name]) {
